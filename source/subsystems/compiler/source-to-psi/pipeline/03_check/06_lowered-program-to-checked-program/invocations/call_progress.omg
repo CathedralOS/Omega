@@ -2500,7 +2500,7 @@ machine is_tail_return_call(
     let caller_ret_ty: u32 = |ir|::machines_at(program, caller_slot).return_type as u32;
     let unit_ret: bool8 = caller_ret_ty == |types|::TYPE_UNIT;
     let passes_direct: bool8 = at_end && (body.term_val_a == instruction || (body.term_val_a == 0u32 && unit_ret));
-    let trailing_unit_or_cast: bool8 = match !at_end && value + 1u64 == block_end && value < program.insts.length {
+    let trailing_unit_or_cast: bool8 = match !at_end && value < block_end && value < 4294967295u64 && value + 1u64 == block_end && value < program.insts.length {
         false -> false,
         true -> {
             let next_row: |ir|::LoweredInst = |ir|::insts_at(program, value);

@@ -889,12 +889,16 @@ machine scalar_range_pass3_holds(
             );
             let aiv: |cp_shared|::CpInterval = |cp_shared|::cp_merge_interval(a_nat, a_raw.has_min, a_raw.min_val, a_raw.has_max, a_raw.max_val);
             let siv: |cp_shared|::CpInterval = |cp_shared|::cp_const_i128(verdict, inst.arg_b);
-            match aiv.has_min && aiv.has_max && aiv.min_val >= 0i128 && aiv.max_val <= 18446744073709551615i128 && siv.has_min && siv.has_max
-                    && siv.min_val >= 0i128 && siv.max_val < 64i128 {
+            let a_lo_i: i128 = aiv.min_val;
+            let a_hi_i: i128 = aiv.max_val;
+            let sh_lo_i: i128 = siv.min_val;
+            let sh_hi_i: i128 = siv.max_val;
+            match aiv.has_min && aiv.has_max && a_lo_i >= 0i128 && a_lo_i <= 18446744073709551615i128 && a_hi_i >= 0i128 && a_hi_i <= 18446744073709551615i128
+                    && siv.has_min && siv.has_max && sh_lo_i >= 0i128 && sh_lo_i < 64i128 && sh_hi_i >= 0i128 && sh_hi_i < 64i128 {
                 false -> false,
                 true -> {
-                    let lo_val: u64 = (aiv.min_val as u64) >>(siv.max_val as u64);
-                    let hi_val: u64 = (aiv.max_val as u64) >>(siv.min_val as u64);
+                    let lo_val: u64 = (a_lo_i as u64) >>(sh_hi_i as u64);
+                    let hi_val: u64 = (a_hi_i as u64) >>(sh_lo_i as u64);
                     (lo_val as i128) >= minimum && (hi_val as i128) <= maximum
                 }
             }
@@ -910,12 +914,16 @@ machine scalar_range_pass3_holds(
             );
             let aiv: |cp_shared|::CpInterval = |cp_shared|::cp_merge_interval(a_nat, a_raw.has_min, a_raw.min_val, a_raw.has_max, a_raw.max_val);
             let div_iv: |cp_shared|::CpInterval = |cp_shared|::cp_const_i128(verdict, inst.arg_b);
-            match aiv.has_min && aiv.has_max && aiv.min_val >= 0i128 && aiv.max_val <= 18446744073709551615i128 && div_iv.has_min && div_iv.has_max
-                    && div_iv.min_val >= 1i128 && div_iv.max_val <= 18446744073709551615i128 {
+            let a_lo_i: i128 = aiv.min_val;
+            let a_hi_i: i128 = aiv.max_val;
+            let d_lo_i: i128 = div_iv.min_val;
+            let d_hi_i: i128 = div_iv.max_val;
+            match aiv.has_min && aiv.has_max && a_lo_i >= 0i128 && a_lo_i <= 18446744073709551615i128 && a_hi_i >= 0i128 && a_hi_i <= 18446744073709551615i128
+                    && div_iv.has_min && div_iv.has_max && d_lo_i >= 1i128 && d_lo_i <= 18446744073709551615i128 && d_hi_i >= 1i128 && d_hi_i <= 18446744073709551615i128 {
                 false -> false,
                 true -> {
-                    let lo_val: u64 = (aiv.min_val as u64) / (div_iv.max_val as u64);
-                    let hi_val: u64 = (aiv.max_val as u64) / (div_iv.min_val as u64);
+                    let lo_val: u64 = (a_lo_i as u64) / (d_hi_i as u64);
+                    let hi_val: u64 = (a_hi_i as u64) / (d_lo_i as u64);
                     (lo_val as i128) >= minimum && (hi_val as i128) <= maximum
                 }
             }

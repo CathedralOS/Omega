@@ -8878,23 +8878,24 @@ machine branch_peer_or_sub_below_length(
     let coll_local: u32 = |branch_bounds|::stable_collection_local(program, facts, collection_val);
     let idx_u: u32 = |branch_bounds|::unique_immutable_init(program, index_val);
     let idx_slot: u64 = (idx_u as u64) -| 1u64;
-    let sub_peer_ok: bool8 = idx_u != 0u32 && idx_slot < program.insts.length && idx_slot < |cverdict|::exact_arithmetic_proved_len(verdict) && |cverdict|::exact_arithmetic_proved_at(
-        verdict,
-        idx_slot
-    ) && |lpir|::insts_at(program, idx_slot).op == |lpir|::OP_SUB && |lpir|::insts_at(program, idx_slot).imm_u64 == 0u64 && |lpir|::insts_at(program, idx_slot).type_id == |lowered_types|::TYPE_U64
-        && |lpir|::insts_at(program, idx_slot).arg_b > 0u32 && (|lpir|::insts_at(program, idx_slot).arg_b as u64) <= |cverdict|::MAX_CHECKED_VALUES
-        && |cverdict|::range_known_at(verdict, (|lpir|::insts_at(program, idx_slot).arg_b as u64) - 1u64) && |cverdict|::value_range_at(
-        verdict,
-        (|lpir|::insts_at(program, idx_slot).arg_b as u64) - 1u64
-    ).minimum >= 1i128 && |collection_bounds|::value_bounded_by_collection_length(
-        program,
-        facts,
-        machine_idx,
-        |lpir|::insts_at(program, idx_slot).arg_a,
-        collection_val,
-        coll_local,
-        extent
-    );
+    let sub_peer_ok: bool8 = match idx_u != 0u32 && idx_slot < program.insts.length && idx_slot < |cverdict|::exact_arithmetic_proved_len(verdict)
+            && |cverdict|::exact_arithmetic_proved_at(verdict, idx_slot) {
+        false -> false,
+        true -> {
+            let idx_row: |lpir|::LoweredInst = |lpir|::insts_at(program, idx_slot);
+            let b_id: u64 = idx_row.arg_b as u64;
+            idx_row.op == |lpir|::OP_SUB && idx_row.imm_u64 == 0u64 && idx_row.type_id == |lowered_types|::TYPE_U64 && b_id > 0u64 && b_id <= |cverdict|::MAX_CHECKED_VALUES
+                && |cverdict|::range_known_at(verdict, b_id - 1u64) && |cverdict|::value_range_at(verdict, b_id - 1u64).minimum >= 1i128 && |collection_bounds|::value_bounded_by_collection_length(
+                program,
+                facts,
+                machine_idx,
+                idx_row.arg_a,
+                collection_val,
+                coll_local,
+                extent
+            )
+        }
+    };
     transition sub_peer_ok {
         true -> true,
         false -> scan_branches(program, facts, workspace, machine_idx, block_local_slot, collection_val, coll_local, index_val, extent, 0u64)

@@ -5506,18 +5506,10 @@ machine cp_conj_branch_proves_eq(
                             true -> row.arg_a,
                             false -> row.arg_b
                         };
-                        l_hit || r_hit || walk_eq_expr(
-                            program,
-                            facts,
-                            workspace,
-                            next_id,
-                            truth,
-                            eff_left,
-                            eff_left_length,
-                            eff_right,
-                            eff_right_length,
-                            fuel - 1u8
-                        )
+                        match l_hit || r_hit {
+                            true -> true,
+                            false -> walk_eq_expr(program, facts, workspace, next_id, truth, eff_left, eff_left_length, eff_right, eff_right_length, fuel - 1u8)
+                        }
                     },
                     _ -> eval_eq_leaf(program, facts, workspace, row.op, row.arg_a, row.arg_b, truth, eff_left, eff_left_length, eff_right, eff_right_length)
                 }

@@ -10615,7 +10615,8 @@ machine signed_transitivity_cast_fits(
                 true -> eff_unw as u64,
                 false -> eff_source as u64
             };
-            let bias_in_range: bool8 = eff_bias >= -limit_bias && eff_bias <= limit_bias;
+            let bias_in_range: bool8 = eff_bias >= -limit_bias && eff_bias <= limit_bias && target_iv.known && target_iv.minimum >= -limit_bias
+                && target_iv.minimum <= limit_bias && target_iv.maximum >= -limit_bias && target_iv.maximum <= limit_bias;
             let want_lo: i128 = match bias_in_range {
                 true -> target_iv.minimum - eff_bias,
                 false -> 0i128

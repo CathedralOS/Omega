@@ -2728,7 +2728,7 @@ machine pfb_field_untouched_in_machine(
             let m: |lpir|::LoweredMachine = |lpir|::machines_at(program, midx);
             let b_start: u64 = m.block_start as u64;
             let b_end: u64 = b_start +| (m.block_count as u64);
-            b_end <= program.blocks.length && scan_blocks(program, call_inst_id, root_loc, depth, inner_off, outer_off, b_start, b_end)
+            b_start <= b_end && b_end <= program.blocks.length && scan_blocks(program, call_inst_id, root_loc, depth, inner_off, outer_off, b_start, b_end)
         }
     }
 
@@ -2811,7 +2811,10 @@ machine pfb_field_untouched_in_machine(
             true -> true,
             false -> {
                 let inst: |lpir|::LoweredInst = |lpir|::insts_at(program, idx);
-                let cur_id: u32 = (idx + 1u64) as u32;
+                let cur_id: u32 = match idx < 4294967295u64 {
+                    true -> (idx + 1u64) as u32,
+                    false -> 0u32
+                };
                 let bad_store: bool8 = inst.op == |lpir|::OP_STORE_LOCAL && inst.arg_a == root_loc;
                 let bad_write_d1: bool8 = depth == 1u64 && inst.op == |lpir|::OP_FIELD_WRITE && derives_from_root(program, inst.arg_a, root_loc, 4u8)
                     && inst.imm_u64 == (inner_off as u64);
@@ -2857,7 +2860,16 @@ machine pfb_field_untouched_in_machine(
                 let blk: |lpir|::LoweredBlock = |lpir|::blocks_at(program, b_idx);
                 let istart: u64 = blk.inst_start as u64;
                 let iend: u64 = istart +| (blk.inst_count as u64);
-                let ok: bool8 = iend <= program.insts.length && scan_insts(program, call_inst_id, root_loc, depth, inner_off, outer_off, istart, iend);
+                let ok: bool8 = istart <= iend && iend <= program.insts.length && scan_insts(
+                    program,
+                    call_inst_id,
+                    root_loc,
+                    depth,
+                    inner_off,
+                    outer_off,
+                    istart,
+                    iend
+                );
                 transition ok {
                     false -> false,
                     true -> scan_blocks(program, call_inst_id, root_loc, depth, inner_off, outer_off, b_idx + 1u64, b_end)

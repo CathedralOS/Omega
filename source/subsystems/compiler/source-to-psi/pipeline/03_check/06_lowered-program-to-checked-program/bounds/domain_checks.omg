@@ -341,7 +341,8 @@ machine establishes_domain(
     let domain: u64 = inst.arg_b as u64;
     let source: u64 = inst.arg_a as u64;
     transition {
-        domain == 0 || domain > |lpir|::MAX_RECORD_SYMBOLS || inst.imm_u64 != 0 || source == 0 || source > |cverdict|::MAX_CHECKED_VALUES -> false,
+        domain == 0 || domain > |lpir|::MAX_RECORD_SYMBOLS || inst.imm_u64 != 0 || source == 0 || source > |cverdict|::MAX_CHECKED_VALUES || block_local_slot >= |check_workspace|::MAX_MACHINE_BLOCKS ->
+            false,
         _ -> {
             let predicate: |lpir|::DomainBounds = |lpir|::domain_bounds(program, domain);
             let raw_actual: |cverdict|::Interval = |cverdict|::value_range_at(verdict, source - 1);

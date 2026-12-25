@@ -1304,7 +1304,7 @@ machine same_scalar_target(
                     let ia: |ir|::LoweredInst = inst_at(program, a);
                     let ib: |ir|::LoweredInst = inst_at(program, b);
                     let same_field: bool8 = !same_loc && ia.op == |ir|::OP_FIELD_READ && ib.op == |ir|::OP_FIELD_READ && ia.imm_u64 == ib.imm_u64
-                        && eg_same_receiver_path(program, facts, ia.arg_a, ib.arg_a);
+                        && eg_same_receiver_path(program, facts, ia.arg_a, ib.arg_a, 4u8);
                     same_loc || same_field
                 }
             }
@@ -1330,7 +1330,14 @@ machine exact_int_const(
             let row: |ir|::LoweredInst = inst_at(program, val);
             match {
                 row.op == |ir|::OP_CONST_UINT -> EqLeafConst { matched: true, const_val: row.imm_u64 as i128 },
-                row.op == |ir|::OP_CONST_INT -> EqLeafConst { matched: true, const_val: (row.imm_u64 as i64) as i128 },
+                row.op == |ir|::OP_CONST_INT ->
+                    match row.imm_u64 <= 9223372036854775807u64 {
+                        true -> EqLeafConst { matched: true, const_val: row.imm_u64 as i128 },
+                        false -> EqLeafConst {
+                                matched: true,
+                                const_val: (row.imm_u64 as i128) - 18446744073709551616i128
+                            }
+                    },
                 _ -> EqLeafConst { .. }
             }
         }

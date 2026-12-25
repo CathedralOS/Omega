@@ -9146,24 +9146,29 @@ machine s06_wrap_check_p13_bool_flag(
 public trait Shard1Pass14Tests {
     machine run()
         reaches |vm|::OsPageMemory
-        crashes? Trap {
-        // P14-1a: `!use_mask || ac <= 64u64` (const upper bound RBG_KIND_ENTRY_COND_ORDER)
-        require_true(check_p14_cond_const_upper(true, 64u64) == 0u8);
-        require_true(check_p14_cond_const_upper(false, 100u64) == 0u8);
-        require_true(check_p14_cond_const_upper(true, 65u64) == |verdict|::CHECK_REFUSAL_PRECONDITION);
+        crashes? Trap;
+}
 
-        // P14-1b: `locals.length == 0u64 || slots.length > 0u64` (slice-len-zero flag + const lower bound)
-        require_true(check_p14_cond_slice_len_zero(true) == 0u8);
-        require_true(check_p14_cond_slice_len_zero(false) == |verdict|::CHECK_REFUSAL_PRECONDITION);
+public machine test_pass14_all()
+    satisfies Shard1Pass14Tests::run
+    reaches |vm|::OsPageMemory
+    crashes? Trap {
+    // P14-1a: `!use_mask || ac <= 64u64` (const upper bound RBG_KIND_ENTRY_COND_ORDER)
+    require_true(check_p14_cond_const_upper(true, 64u64) == 0u8);
+    require_true(check_p14_cond_const_upper(false, 100u64) == 0u8);
+    require_true(check_p14_cond_const_upper(true, 65u64) == |verdict|::CHECK_REFUSAL_PRECONDITION);
 
-        // P14-2: Disjunctive equality branch narrowing (`valid_radix = r == 2 || 8 || 10 || 16`)
-        require_true(check_p14_eq_disj_range_and_ne(3i128) == 0u8);
-        require_true(check_p14_eq_disj_range_and_ne(10i128) == |verdict|::CHECK_REFUSAL_PRECONDITION);
+    // P14-1b: `locals.length == 0u64 || slots.length > 0u64` (slice-len-zero flag + const lower bound)
+    require_true(check_p14_cond_slice_len_zero(true) == 0u8);
+    require_true(check_p14_cond_slice_len_zero(false) == |verdict|::CHECK_REFUSAL_PRECONDITION);
 
-        // P14-1c: Caller inheritance for const-bound RBG_KIND_ENTRY_COND_ORDER
-        require_true(check_p14_cond_const_inherit(32u64) == 0u8);
-        require_true(check_p14_cond_const_inherit(128u64) == |verdict|::CHECK_REFUSAL_PRECONDITION);
-    }
+    // P14-2: Disjunctive equality branch narrowing (`valid_radix = r == 2 || 8 || 10 || 16`)
+    require_true(check_p14_eq_disj_range_and_ne(3i128) == 0u8);
+    require_true(check_p14_eq_disj_range_and_ne(10i128) == |verdict|::CHECK_REFUSAL_PRECONDITION);
+
+    // P14-1c: Caller inheritance for const-bound RBG_KIND_ENTRY_COND_ORDER
+    require_true(check_p14_cond_const_inherit(32u64) == 0u8);
+    require_true(check_p14_cond_const_inherit(128u64) == |verdict|::CHECK_REFUSAL_PRECONDITION);
 }
 
 machine check_p14_cond_const_upper(
@@ -9229,7 +9234,7 @@ machine s06_wrap_check_p14_cond_const_upper(
             ..
         }
     );
-    program.result_bool_guard_count = slot + 1u64;
+    program.result_bool_guard_count = slot +| 1u64;
 
     let b2: u32 = |ir|::append_block(program);
     |ir|::begin_block_insts(program, b2);
@@ -9324,7 +9329,7 @@ machine s06_wrap_check_p14_cond_slice_len_zero(
             ..
         }
     );
-    program.result_bool_guard_count = slot + 1u64;
+    program.result_bool_guard_count = slot +| 1u64;
 
     let p_locals: u32 = |ir|::append_local(program, 3713u32, slice_ty, true, false);
     let p_slots: u32 = |ir|::append_local(program, 3714u32, slice_ty, true, false);
@@ -9537,7 +9542,7 @@ machine s06_wrap_check_p14_cond_const_inherit(
             ..
         }
     );
-    program.result_bool_guard_count = s0 + 1u64;
+    program.result_bool_guard_count = s0 +| 1u64;
 
     let p_flag: u32 = |ir|::append_local(program, 3733u32, |types|::TYPE_BOOL, true, false);
     let p_ac: u32 = |ir|::append_local(program, 3734u32, |types|::TYPE_U64, true, false);
@@ -9586,36 +9591,41 @@ machine s06_wrap_check_p14_cond_const_inherit(
             ..
         }
     );
-    program.result_bool_guard_count = s1 + 1u64;
+    program.result_bool_guard_count = s1 +| 1u64;
     run_checker_kind(program)
 }
 
 public trait Shard1Pass15Tests {
     machine run()
         reaches |vm|::OsPageMemory
-        crashes? Trap {
-        // P15-3a: `(idx & mask) < slots.length` when `mask == slots.length - 1` (positive) vs `mask == slots.length` (negative)
-        require_true(check_p15_bit_and_lt_len(true) == 0u8);
-        require_true(check_p15_bit_and_lt_len(false) == |verdict|::CHECK_REFUSAL_PRECONDITION);
+        crashes? Trap;
+}
 
-        // P15-3b: `(x & mask) <= mask` (positive) vs `(x | mask) <= mask` (negative)
-        require_true(check_p15_bit_and_le_mask(true) == 0u8);
-        require_true(check_p15_bit_and_le_mask(false) == |verdict|::CHECK_REFUSAL_PRECONDITION);
+public machine test_pass15_all()
+    satisfies Shard1Pass15Tests::run
+    reaches |vm|::OsPageMemory
+    crashes? Trap {
+    // P15-3a: `(idx & mask) < slots.length` when `mask == slots.length - 1` (positive) vs `mask == slots.length` (negative)
+    require_true(check_p15_bit_and_lt_len(true) == 0u8);
+    require_true(check_p15_bit_and_lt_len(false) == |verdict|::CHECK_REFUSAL_PRECONDITION);
 
-        // P15-4: Unsigned `OP_SHR` and `OP_DIV` interval bounds on EntryRange [0, 31]
-        require_true(check_p15_shr_div_range(false, 3u64) == 0u8);
-        require_true(check_p15_shr_div_range(false, 2u64) == |verdict|::CHECK_REFUSAL_PRECONDITION);
-        require_true(check_p15_shr_div_range(true, 9u64) == 0u8);
-        require_true(check_p15_shr_div_range(true, 7u64) == |verdict|::CHECK_REFUSAL_PRECONDITION);
+    // P15-3b: `(x & mask) <= mask` (positive) vs `(x | mask) <= mask` (negative)
+    require_true(check_p15_bit_and_le_mask(true) == 0u8);
+    require_true(check_p15_bit_and_le_mask(false) == |verdict|::CHECK_REFUSAL_PRECONDITION);
 
-        // P15-1 + P15-5: Mixed-width unsigned ScalarGuard::Ordered `(exact_count as u64) <= cursor`
-        require_true(check_p15_widened_ordered(true) == 0u8);
-        require_true(check_p15_widened_ordered(false) == |verdict|::CHECK_REFUSAL_PRECONDITION);
+    // P15-4: Unsigned `OP_SHR` and `OP_DIV` interval bounds on EntryRange [0, 31]
+    require_true(check_p15_shr_div_range(false, 3u64) == 0u8);
+    require_true(check_p15_shr_div_range(false, 2u64) == |verdict|::CHECK_REFUSAL_PRECONDITION);
+    require_true(check_p15_shr_div_range(true, 9u64) == 0u8);
+    require_true(check_p15_shr_div_range(true, 7u64) == |verdict|::CHECK_REFUSAL_PRECONDITION);
 
-        // P15-2: Conditional equality (`!use_keep || a.length == b.length`) via paired RBG_KIND_ENTRY_COND_ORDER rows
-        require_true(check_p15_cond_eq_disj(true) == 0u8);
-        require_true(check_p15_cond_eq_disj(false) == |verdict|::CHECK_REFUSAL_PRECONDITION);
-    }
+    // P15-1 + P15-5: Mixed-width unsigned ScalarGuard::Ordered `(exact_count as u64) <= cursor`
+    require_true(check_p15_widened_ordered(true) == 0u8);
+    require_true(check_p15_widened_ordered(false) == |verdict|::CHECK_REFUSAL_PRECONDITION);
+
+    // P15-2: Conditional equality (`!use_keep || a.length == b.length`) via paired RBG_KIND_ENTRY_COND_ORDER rows
+    require_true(check_p15_cond_eq_disj(true) == 0u8);
+    require_true(check_p15_cond_eq_disj(false) == |verdict|::CHECK_REFUSAL_PRECONDITION);
 }
 
 machine check_p15_bit_and_lt_len(
@@ -10089,27 +10099,32 @@ machine s06_wrap_check_p15_cond_eq_disj(
 public trait Shard1Pass16Tests {
     machine run()
         reaches |vm|::OsPageMemory
-        crashes? Trap {
-        // P16-1: Mixed-width unsigned ScalarGuard::SubConstUpper (`du < (radix as u64)`)
-        require_true(check_p16_widened_sub_const_upper(true) == 0u8);
-        require_true(check_p16_widened_sub_const_upper(false) == |verdict|::CHECK_REFUSAL_PRECONDITION);
+        crashes? Trap;
+}
 
-        // P16-2: Mixed-width unsigned ScalarGuard::LengthBound (`(idx as u64) < slice.length`)
-        require_true(check_p16_widened_length_bound(true) == 0u8);
-        require_true(check_p16_widened_length_bound(false) == |verdict|::CHECK_REFUSAL_PRECONDITION);
+public machine test_pass16_all()
+    satisfies Shard1Pass16Tests::run
+    reaches |vm|::OsPageMemory
+    crashes? Trap {
+    // P16-1: Mixed-width unsigned ScalarGuard::SubConstUpper (`du < (radix as u64)`)
+    require_true(check_p16_widened_sub_const_upper(true) == 0u8);
+    require_true(check_p16_widened_sub_const_upper(false) == |verdict|::CHECK_REFUSAL_PRECONDITION);
 
-        // P16-3a: Unsigned `OP_MOD` monotone `< slots.length` (`hash % cap < slots.length` when `cap <= slots.length`)
-        require_true(check_p16_mod_lt_len(true) == 0u8);
-        require_true(check_p16_mod_lt_len(false) == |verdict|::CHECK_REFUSAL_PRECONDITION);
+    // P16-2: Mixed-width unsigned ScalarGuard::LengthBound (`(idx as u64) < slice.length`)
+    require_true(check_p16_widened_length_bound(true) == 0u8);
+    require_true(check_p16_widened_length_bound(false) == |verdict|::CHECK_REFUSAL_PRECONDITION);
 
-        // P16-3b: Unsigned `OP_SUB` monotone `a - b < a` (exact `b >= 1`) vs saturating/zero `b`
-        require_true(check_p16_sub_lt_self(1u64) == 0u8);
-        require_true(check_p16_sub_lt_self(0u64) == |verdict|::CHECK_REFUSAL_PRECONDITION);
+    // P16-3a: Unsigned `OP_MOD` monotone `< slots.length` (`hash % cap < slots.length` when `cap <= slots.length`)
+    require_true(check_p16_mod_lt_len(true) == 0u8);
+    require_true(check_p16_mod_lt_len(false) == |verdict|::CHECK_REFUSAL_PRECONDITION);
 
-        // P16-4: Right-hand exact unsigned `OP_ADD(a, b)` monotone (`a <= a + b`, `a < a + b` when `b >= 1`)
-        require_true(check_p16_le_right_add(true) == 0u8);
-        require_true(check_p16_le_right_add(false) == |verdict|::CHECK_REFUSAL_PRECONDITION);
-    }
+    // P16-3b: Unsigned `OP_SUB` monotone `a - b < a` (exact `b >= 1`) vs saturating/zero `b`
+    require_true(check_p16_sub_lt_self(1u64) == 0u8);
+    require_true(check_p16_sub_lt_self(0u64) == |verdict|::CHECK_REFUSAL_PRECONDITION);
+
+    // P16-4: Right-hand exact unsigned `OP_ADD(a, b)` monotone (`a <= a + b`, `a < a + b` when `b >= 1`)
+    require_true(check_p16_le_right_add(true) == 0u8);
+    require_true(check_p16_le_right_add(false) == |verdict|::CHECK_REFUSAL_PRECONDITION);
 }
 
 machine check_p16_widened_sub_const_upper(
@@ -10594,23 +10609,28 @@ machine s06_wrap_check_p16_le_right_add(
 public trait Shard1Pass17Tests {
     machine run()
         reaches |vm|::OsPageMemory
-        crashes? Trap {
-        // P17-4: Compound dominating branch (`if flag && a == b`) for ParameterRelation::Equal
-        require_true(check_p17_conj_branch_eq(true) == 0u8);
-        require_true(check_p17_conj_branch_eq(false) == |verdict|::CHECK_REFUSAL_PRECONDITION);
+        crashes? Trap;
+}
 
-        // P17-5: Transitive equality bridging (`cap == slots.length && idx < cap => idx < slots.length`)
-        require_true(check_p17_eq_bridge(true) == 0u8);
-        require_true(check_p17_eq_bridge(false) == |verdict|::CHECK_REFUSAL_PRECONDITION);
+public machine test_pass17_all()
+    satisfies Shard1Pass17Tests::run
+    reaches |vm|::OsPageMemory
+    crashes? Trap {
+    // P17-4: Compound dominating branch (`if flag && a == b`) for ParameterRelation::Equal
+    require_true(check_p17_conj_branch_eq(true) == 0u8);
+    require_true(check_p17_conj_branch_eq(false) == |verdict|::CHECK_REFUSAL_PRECONDITION);
 
-        // P17-3: Parameterized EnsuresFieldBound (`ensures result.count <= limit` with `limit <= 32`) -> PFB `<= 64`
-        require_true(check_p17_param_ensures_pfb(32u64) == 0u8);
-        require_true(check_p17_param_ensures_pfb(100u64) == |verdict|::CHECK_REFUSAL_PRECONDITION);
+    // P17-5: Transitive equality bridging (`cap == slots.length && idx < cap => idx < slots.length`)
+    require_true(check_p17_eq_bridge(true) == 0u8);
+    require_true(check_p17_eq_bridge(false) == |verdict|::CHECK_REFUSAL_PRECONDITION);
 
-        // P17-2: `pfb_last_field_write_in_block` using `scalar_range_extra_holds` (`state.count = b >> 3 <= 31`)
-        require_true(check_p17_field_write_shr(3u64) == 0u8);
-        require_true(check_p17_field_write_shr(2u64) == |verdict|::CHECK_REFUSAL_PRECONDITION);
-    }
+    // P17-3: Parameterized EnsuresFieldBound (`ensures result.count <= limit` with `limit <= 32`) -> PFB `<= 64`
+    require_true(check_p17_param_ensures_pfb(32u64) == 0u8);
+    require_true(check_p17_param_ensures_pfb(100u64) == |verdict|::CHECK_REFUSAL_PRECONDITION);
+
+    // P17-2: `pfb_last_field_write_in_block` using `scalar_range_extra_holds` (`state.count = b >> 3 <= 31`)
+    require_true(check_p17_field_write_shr(3u64) == 0u8);
+    require_true(check_p17_field_write_shr(2u64) == |verdict|::CHECK_REFUSAL_PRECONDITION);
 }
 
 machine check_p17_conj_branch_eq(
@@ -10848,11 +10868,16 @@ machine s06_wrap_check_p17_param_ensures_pfb(
     reaches |vm|::OsPageMemory
     crashes? Trap {
     init_test_program(program);
-    let rec_ty: u32 = |types|::intern(@mutable program.types.pool, |types|::TY_KIND_RECORD, 4020u32, 0u32);
+    let rec_ty: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |types|::TY_KIND_DATA, 4020u32, 0u32, 0u32);
     _ = |types|::set_sym_type_at(@mutable program.types, 4020u64 - 1u64, rec_ty);
     let f_idx: u64 = program.field_count;
-    _ = |ir|::set_fields_at(program, f_idx, |ir|::LoweredField { owner_sym: 4020u32, field_sym: 4029u32, type_id: |types|::TYPE_U64, offset: 0u32,.. });
-    program.field_count = f_idx + 1u64;
+    let f_first: u32 = match f_idx <= 4294967295u64 {
+        true -> f_idx as u32,
+        false -> 0u32
+    };
+    _ = |ir|::set_fields_at(program, f_idx, |ir|::SourceField { symbol: 4029u32, type_id: |types|::TYPE_U64, erased: false,.. });
+    |ir|::set_record_at(program, (4020u32 -| 1u32) as u64, |ir|::SourceRecord::Fields { first: f_first, count: 1u32 });
+    program.field_count = f_idx +| 1u64;
 
     // Machine 0: `make(limit: u64) -> Rec` ensures `result.count <= limit`
     let m0_lim: u32 = |ir|::append_local(program, 4021u32, |types|::TYPE_U64, true, false);
@@ -10978,12 +11003,17 @@ machine s06_wrap_check_p17_field_write_shr(
     reaches |vm|::OsPageMemory
     crashes? Trap {
     init_test_program(program);
-    let rec_ty: u32 = |types|::intern(@mutable program.types.pool, |types|::TY_KIND_RECORD, 4030u32, 0u32);
-    let mut_ref_ty: u32 = |types|::intern(@mutable program.types.pool, |types|::TY_KIND_REFERENCE, rec_ty, |types|::REF_ACCESS_MUTABLE);
+    let rec_ty: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |types|::TY_KIND_DATA, 4030u32, 0u32, 0u32);
+    let mut_ref_ty: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |types|::TY_KIND_REFERENCE, rec_ty, |types|::REF_ACCESS_MUTABLE, 0u32);
     _ = |types|::set_sym_type_at(@mutable program.types, 4030u64 - 1u64, rec_ty);
     let f_idx: u64 = program.field_count;
-    _ = |ir|::set_fields_at(program, f_idx, |ir|::LoweredField { owner_sym: 4030u32, field_sym: 4039u32, type_id: |types|::TYPE_U64, offset: 0u32,.. });
-    program.field_count = f_idx + 1u64;
+    let f_first: u32 = match f_idx <= 4294967295u64 {
+        true -> f_idx as u32,
+        false -> 0u32
+    };
+    _ = |ir|::set_fields_at(program, f_idx, |ir|::SourceField { symbol: 4039u32, type_id: |types|::TYPE_U64, erased: false,.. });
+    |ir|::set_record_at(program, (4030u32 -| 1u32) as u64, |ir|::SourceRecord::Fields { first: f_first, count: 1u32 });
+    program.field_count = f_idx +| 1u64;
 
     // Machine 0: `consume(s: @mutable Rec)` requires `s.count <= 31u64`
     let m0_s: u32 = |ir|::append_local(program, 4031u32, mut_ref_ty, true, false);
