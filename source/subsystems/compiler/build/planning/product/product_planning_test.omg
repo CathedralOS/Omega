@@ -487,3 +487,41 @@ public machine test_wire_compat_opaque_repr_and_artifacts()
     require_true(|entrypoints|::fail_artifact_transition(@mutable rows[..], count, 200u64) == |checked_product|::ARTIFACT_OK);
     require_true(|entrypoints|::complete_artifact_transition(@mutable rows[..], count, 200u64, 3u64, 4u64) == |checked_product|::ARTIFACT_ERR_STICKY_FAILED);
 }
+
+public machine test_verify_flag_bound_row_lockfile_consent()
+    satisfies BuildPlanningProductTests::run
+    crashes? Trap {
+    // Mirrors `dd9b4f9f` (`checked.rs:307`): selected targets always require consent;
+    // unrequested bound rows require consent iff `require_all_consents` (`--check --verify`).
+    require_true(|entrypoints|::row_requires_lockfile_consent(true, false));
+    require_true(|entrypoints|::row_requires_lockfile_consent(true, true));
+    require_true(!|entrypoints|::row_requires_lockfile_consent(false, false));
+    require_true(|entrypoints|::row_requires_lockfile_consent(false, true));
+
+    let bound_rows: [|checked_product|::BoundRowConsentState; 2] = [
+        |checked_product|::BoundRowConsentState {
+            target: |catalog|::PROFILE_LINUX_X64,
+            selected: true,
+            has_accepted_consent: true
+        },
+        |checked_product|::BoundRowConsentState {
+            target: |catalog|::PROFILE_WINDOWS_X64,
+            selected: false,
+            has_accepted_consent: false
+        }
+    ];
+    let plain_check: |checked_product|::BoundRowConsentOutcome = |entrypoints|::check_bound_row_consents(@bound_rows[..], false);
+    require_true(plain_check.status == |checked_product|::CONSENT_OK);
+
+    let verify_check: |checked_product|::BoundRowConsentOutcome = |entrypoints|::check_bound_row_consents(@bound_rows[..], true);
+    require_true(verify_check.status == |checked_product|::CONSENT_ERR_MISSING_ACCEPTED_CONSENT && verify_check.failing_target == |catalog|::PROFILE_WINDOWS_X64
+        && verify_check.failing_index == 1u64);
+
+    let selected_missing: [|checked_product|::BoundRowConsentState; 1] = [|checked_product|::BoundRowConsentState { target: |catalog|::PROFILE_MACOS_ARM64, selected: true, has_accepted_consent: false }];
+    let sel_res: |checked_product|::BoundRowConsentOutcome = |entrypoints|::check_bound_row_consents(@selected_missing[..], false);
+    require_true(sel_res.status == |checked_product|::CONSENT_ERR_MISSING_ACCEPTED_CONSENT && sel_res.failing_target == |catalog|::PROFILE_MACOS_ARM64
+        && sel_res.failing_index == 0u64);
+
+    let invalid_target: [|checked_product|::BoundRowConsentState; 1] = [|checked_product|::BoundRowConsentState { target: 255u8, selected: false, has_accepted_consent: true }];
+    require_true(|entrypoints|::check_bound_row_consents(@invalid_target[..], false).status == |checked_product|::CONSENT_ERR_INVALID_TARGET);
+}

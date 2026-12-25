@@ -76,3 +76,10 @@ public machine target_and_acceptance_row_initial_requires_decision(
 ) -> u64 {
     |oa|::row_initial_requires_decision(kind)
 }
+
+public machine target_and_acceptance_row_retained_in_acceptance(
+    kind: u64,
+    initial: u64
+) -> u64 {
+    |oa|::row_retained_in_acceptance(kind, initial)
+}

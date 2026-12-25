@@ -113,6 +113,24 @@ public machine row_requires_runtime_consent(
     }
 }
 
+// Mirrors `PackagePolicyRowKind::retained_in_acceptance(initial)`:
+// initial acceptance retains every row, while subsequent checks still retain
+// `ROW_KIND_DOMAIN_ISSUANCE` so changes to unrestricted issuance are surfaced.
+// Fails closed to 0 if `initial > 1u64`.
+public machine row_retained_in_acceptance(
+    kind: u64,
+    initial: u64
+) -> u64 {
+    match initial > 1u64 {
+        true -> 0u64,
+        false ->
+            match initial == 1u64 || kind == ROW_KIND_DOMAIN_ISSUANCE {
+                true -> 1u64,
+                false -> 0u64
+            }
+    }
+}
+
 machine row_lt_full(
     left: AcceptanceRow,
     right: AcceptanceRow

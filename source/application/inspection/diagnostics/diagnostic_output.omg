@@ -775,9 +775,26 @@ machine build_cause_groups_loop(
         false -> GroupBuildResult { ok: true, cause_count: cause_count },
         true -> {
             let row: DiagnosticRow = rows[position];
-            match row.message_offset <= messages_pool.length && row.message_length <= messages_pool.length - row.message_offset {
-                false -> GroupBuildResult { ok: false, cause_count: cause_count },
-                true -> {
+            let is_attached_note: bool8 = position != 0u64 && row.severity in DiagnosticSeverityKind::Note;
+            match {
+                is_attached_note ->
+                    build_cause_groups_loop(
+                        messages_pool,
+                        rows,
+                        every,
+                        causes,
+                        cause_arena,
+                        cause_buf,
+                        cause_slots,
+                        next_member,
+                        cause_count,
+                        arena_used,
+                        active_slots,
+                        position + 1u64
+                    ),
+                !(row.message_offset <= messages_pool.length && row.message_length <= messages_pool.length - row.message_offset) ->
+                    GroupBuildResult { ok: false, cause_count: cause_count },
+                _ -> {
                     let c_res: |sum|::SummaryWriteResult = write_cause_of(
                         @messages_pool[row.message_offset..row.message_offset + row.message_length],
                         cause_buf
@@ -1068,6 +1085,56 @@ machine sort_causes_desc_loop(
     }
 }
 
+machine write_attached_notes_loop(
+    out: @mutable [u8],
+    position: u64,
+    messages_pool: @[u8],
+    rows: @[DiagnosticRow],
+    note_index: u64,
+    every: bool8,
+    write_output: bool8
+) -> |sum|::SummaryWriteResult
+    requires position <= out.length
+    requires note_index <= rows.length
+    ensures result.written <= out.length
+    terminates by rows.length - note_index {
+    match note_index < rows.length {
+        false -> |sum|::SummaryWriteResult { ok: true, written: position },
+        true -> {
+            let note_row: DiagnosticRow = rows[note_index];
+            match note_row.severity in DiagnosticSeverityKind::Note {
+                false -> |sum|::SummaryWriteResult { ok: true, written: position },
+                true -> {
+                    let note_written: |sum|::SummaryWriteResult = write_diagnostic_row_inner(out, position, messages_pool, note_row, every, write_output);
+                    match note_written.ok {
+                        false -> note_written,
+                        true -> write_attached_notes_loop(out, note_written.written, messages_pool, rows, note_index + 1u64, every, write_output)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine write_primary_with_notes(
+    out: @mutable [u8],
+    position: u64,
+    messages_pool: @[u8],
+    rows: @[DiagnosticRow],
+    row_index: u64,
+    every: bool8,
+    write_output: bool8
+) -> |sum|::SummaryWriteResult
+    requires position <= out.length
+    requires row_index < rows.length
+    ensures result.written <= out.length {
+    let primary_res: |sum|::SummaryWriteResult = write_diagnostic_row_inner(out, position, messages_pool, rows[row_index], every, write_output);
+    match primary_res.ok {
+        false -> primary_res,
+        true -> write_attached_notes_loop(out, primary_res.written, messages_pool, rows, row_index + 1u64, every, write_output)
+    }
+}
+
 machine write_verbose_chain_loop(
     out: @mutable [u8],
     position: u64,
@@ -1088,7 +1155,7 @@ machine write_verbose_chain_loop(
             match current < rows.length {
                 false -> |sum|::SummaryWriteResult { ok: false, written: position },
                 true -> {
-                    let range_value: |sum|::SummaryWriteResult = write_diagnostic_row_inner(out, position, messages_pool, rows[current], true, write_output);
+                    let range_value: |sum|::SummaryWriteResult = write_primary_with_notes(out, position, messages_pool, rows, current, true, write_output);
                     match range_value.ok {
                         false -> range_value,
                         true -> {
@@ -1150,11 +1217,12 @@ machine write_sorted_groups_loop(
                     match group.first_position < rows.length {
                         false -> |sum|::SummaryWriteResult { ok: false, written: position },
                         true -> {
-                            let r_first: |sum|::SummaryWriteResult = write_diagnostic_row_inner(
+                            let r_first: |sum|::SummaryWriteResult = write_primary_with_notes(
                                 out,
                                 position,
                                 messages_pool,
-                                rows[group.first_position],
+                                rows,
+                                group.first_position,
                                 false,
                                 write_output
                             );

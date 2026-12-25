@@ -1,4 +1,6 @@
 use validation.omg as cap;
+use version.omg;
+use {backend_target}/target_profile.omg as targets;
 use build_profile.omg;
 use build_section.omg as section;
 use test_selection.omg as filters;
@@ -361,4 +363,40 @@ public machine test_refused_test_selector_preserves_the_request()
     assert_true(|filters|::push(@mutable request, |filters|::Kind::Tag, "new") in |filters|::Result::Capacity);
     assert_true(request.count == 1 && request.used == request.text.length);
     assert_true(|views|::view_bytes_equal(@request.text[..], |views|::FieldSpan { offset: 0, length: 5 }, "-fast"));
+}
+
+public machine test_cli_version_line_formatting()
+    satisfies CliArgumentPoliciesTests::run
+    crashes? Trap {
+    mutable line_buf: [u8; 96];
+    let linux_res: |version|::VersionWriteResult = |version|::format_cli_version_line(|targets|::PROFILE_LINUX_X64, @mutable line_buf[..]);
+    let expected_linux: @[u8] = "omega 0.1.0-dev (unrecorded; linux_x86_64)";
+    match linux_res.ok && linux_res.len == expected_linux.length && linux_res.len <= line_buf.length {
+        false -> assert_true(false),
+        true -> assert_true(|views|::view_bytes_equal(@line_buf[..], |views|::FieldSpan { offset: 0, length: linux_res.len }, expected_linux))
+    };
+
+    let mac_res: |version|::VersionWriteResult = |version|::format_cli_version_line(|targets|::PROFILE_MACOS_ARM64, @mutable line_buf[..]);
+    let expected_mac: @[u8] = "omega 0.1.0-dev (unrecorded; macos_arm64)";
+    match mac_res.ok && mac_res.len == expected_mac.length && mac_res.len <= line_buf.length {
+        false -> assert_true(false),
+        true -> assert_true(|views|::view_bytes_equal(@line_buf[..], |views|::FieldSpan { offset: 0, length: mac_res.len }, expected_mac))
+    };
+
+    let win_res: |version|::VersionWriteResult = |version|::format_cli_version_line(|targets|::PROFILE_WINDOWS_X64, @mutable line_buf[..]);
+    let expected_win: @[u8] = "omega 0.1.0-dev (unrecorded; windows_x86_64)";
+    match win_res.ok && win_res.len == expected_win.length && win_res.len <= line_buf.length {
+        false -> assert_true(false),
+        true -> assert_true(|views|::view_bytes_equal(@line_buf[..], |views|::FieldSpan { offset: 0, length: win_res.len }, expected_win))
+    };
+
+    let fallback_res: |version|::VersionWriteResult = |version|::format_cli_version_line(|targets|::PROFILE_NONE, @mutable line_buf[..]);
+    let expected_fallback: @[u8] = "omega 0.1.0-dev (unrecorded; hosted)";
+    match fallback_res.ok && fallback_res.len == expected_fallback.length && fallback_res.len <= line_buf.length {
+        false -> assert_true(false),
+        true -> assert_true(|views|::view_bytes_equal(@line_buf[..], |views|::FieldSpan { offset: 0, length: fallback_res.len }, expected_fallback))
+    };
+
+    let tiny_res: |version|::VersionWriteResult = |version|::format_cli_version_line(|targets|::PROFILE_LINUX_X64, @mutable line_buf[0u64..12u64]);
+    assert_true(!tiny_res.ok && tiny_res.len == 0u64);
 }

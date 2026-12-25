@@ -1,5 +1,6 @@
 use {cli_command_policies}/policy.omg as cmd_policies;
 use {cli_options}/compile.omg;
+use {cli_options}/version.omg;
 use {cli_options}/subcommands.omg as tokens;
 use {backend_target}/explicit_target_set.omg as sets;
 use {cli_options}/build_section.omg as section;
@@ -7,6 +8,7 @@ use arguments/build_inputs.omg as capture;
 use arguments/arguments.omg as parser;
 use arguments/invocation.omg as args;
 use arguments/usage.omg;
+use project_build/inputs/host_target.omg as hosted;
 use commands/analyze/analyze.omg as analyze_cmd;
 use commands/compile/compile.omg as compile_cmd;
 use commands/complexity/complexity.omg as complexity_cmd;
@@ -226,7 +228,12 @@ machine execute(
             |process_exit|::ProcessExit::exit_process(|cmd_policies|::USAGE_ERROR_EXIT);
         },
         |args|::Invocation::Version -> {
-            |out|::Console::write_line("omega 0.1.0-dev (unrecorded; hosted)");
+            mutable version_line: [u8; 96];
+            let written: |version|::VersionWriteResult = |version|::format_cli_version_line(|hosted|::HostTarget::profile(), @mutable version_line[..]);
+            match written.ok && written.len <= version_line.length {
+                true -> |out|::Console::write_line(@version_line[0u64..written.len]),
+                false -> |out|::Console::write_line("omega 0.1.0-dev (unrecorded; hosted)")
+            };
         },
         |args|::Invocation::VersionUsage -> {
             |err|::ErrorConsole::write_line("omega --version takes no arguments");
