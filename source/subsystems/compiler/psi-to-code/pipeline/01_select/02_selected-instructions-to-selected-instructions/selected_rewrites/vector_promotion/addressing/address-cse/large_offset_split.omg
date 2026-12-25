@@ -314,6 +314,9 @@ machine apply_one_def(
                 unprotected: old.unprotected,
                 has_mem_access: old.has_mem_access,
                 other_origin_dep: old.other_origin_dep,
+                op0_constrained: old.op0_constrained,
+                op1_constrained: old.op1_constrained,
+                may_clobber: old.may_clobber,
                 block_idx: old.block_idx
             };
             true
@@ -364,6 +367,9 @@ machine apply_one_user(
                 unprotected: old.unprotected,
                 has_mem_access: old.has_mem_access,
                 other_origin_dep: old.other_origin_dep,
+                op0_constrained: old.op0_constrained,
+                op1_constrained: old.op1_constrained,
+                may_clobber: old.may_clobber,
                 block_idx: old.block_idx
             };
             1u64

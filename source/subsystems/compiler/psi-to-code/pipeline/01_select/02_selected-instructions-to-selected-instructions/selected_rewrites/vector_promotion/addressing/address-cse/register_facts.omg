@@ -30,6 +30,9 @@ public data InstRec [copy] {
     unprotected: bool8;
     has_mem_access: bool8;
     other_origin_dep: bool8;
+    op0_constrained: bool8;
+    op1_constrained: bool8;
+    may_clobber: bool8;
 }
 
 public machine inst_empty(
@@ -47,6 +50,9 @@ public machine inst_empty(
         unprotected: true,
         has_mem_access: false,
         other_origin_dep: false,
+        op0_constrained: false,
+        op1_constrained: false,
+        may_clobber: false,
         block_idx: 0u64
     }
 }
@@ -61,6 +67,8 @@ public data RegisterFacts [copy] {
     external_use: bool8;
     has_use: bool8;
     multiple_blocks: bool8;
+    constrained_use: bool8;
+    clobbered_constrained_use: bool8;
     use_block: u64;
 }
 
@@ -101,7 +109,9 @@ machine operand(
     facts: @mutable [RegisterFacts],
     value: u64,
     access: u8,
-    block_idx: u64
+    block_idx: u64,
+    constrained: bool8,
+    may_clobber: bool8
 ) -> bool8 {
     transition {
         value >= facts.length -> false,
@@ -115,11 +125,35 @@ machine operand(
                     facts[value].has_use = true;
                 }
             };
+            match constrained {
+                true -> {
+                    facts[value].constrained_use = true;
+                    match may_clobber {
+                        true -> {
+                            facts[value].clobbered_constrained_use = true;
+                        },
+                        false -> {}
+                    };
+                },
+                false -> {}
+            };
             true
         },
         access == ACCESS_DEF || access == ACCESS_USE_DEF -> {
             facts[value].definitions = facts[value].definitions +| 1;
             facts[value].external_use = facts[value].external_use || access == ACCESS_USE_DEF;
+            match access == ACCESS_USE_DEF && constrained {
+                true -> {
+                    facts[value].constrained_use = true;
+                    match may_clobber {
+                        true -> {
+                            facts[value].clobbered_constrained_use = true;
+                        },
+                        false -> {}
+                    };
+                },
+                false -> {}
+            };
             true
         },
         _ -> false
@@ -137,10 +171,11 @@ machine instructions(
         false -> true,
         true -> {
             let ins: InstRec = insts[index];
+            let clobbers: bool8 = ins.may_clobber || ins.kind == INST_CALL_LIKE;
             transition {
                 ins.op_count > 2 -> false,
-                ins.op_count >= 1 && !operand(facts, ins.op0, ins.op0_access, ins.block_idx) -> false,
-                ins.op_count == 2 && !operand(facts, ins.op1, ins.op1_access, ins.block_idx) -> false,
+                ins.op_count >= 1 && !operand(facts, ins.op0, ins.op0_access, ins.block_idx, ins.op0_constrained, clobbers) -> false,
+                ins.op_count == 2 && !operand(facts, ins.op1, ins.op1_access, ins.block_idx, ins.op1_constrained, clobbers) -> false,
                 _ -> instructions(insts, facts, index + 1)
             }
         }

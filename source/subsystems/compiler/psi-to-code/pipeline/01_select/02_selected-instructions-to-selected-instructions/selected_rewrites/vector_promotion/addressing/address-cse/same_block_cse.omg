@@ -341,7 +341,9 @@ machine cse_scan_block_loop(
                         true ->
                             cse_scan_block_loop(block_idx, insts, inst_count, facts, vreg_meta, seen, repl_map, delete_flags, prov_moves, inst_index + 1u64, st),
                         false -> {
-                            let local_ok: bool8 = |regs|::local_use(facts, ext.dst, block_idx) && !ins.other_origin_dep;
+                            let dst_constrained: bool8 = ext.dst < facts.length && facts[ext.dst].constrained_use;
+                            let dst_clobbered_constrained: bool8 = ext.dst < facts.length && facts[ext.dst].clobbered_constrained_use;
+                            let local_ok: bool8 = !dst_constrained && |regs|::local_use(facts, ext.dst, block_idx) && !ins.other_origin_dep;
                             let slot_pos: u64 = lower_bound_seen(seen, st.seen_len, ext.key);
                             let exact_hit: bool8 = slot_pos < st.seen_len && slot_pos < seen.length && key_eq(seen[slot_pos].key, ext.key);
                             transition exact_hit && slot_pos < seen.length {
@@ -373,7 +375,12 @@ machine cse_scan_block_loop(
                                             )
                                         },
                                         false -> {
-                                            seen[slot_pos] = SeenEntry { key: ext.key, vreg: ext.dst, inst_idx: inst_index };
+                                            match !dst_clobbered_constrained {
+                                                true -> {
+                                                    seen[slot_pos] = SeenEntry { key: ext.key, vreg: ext.dst, inst_idx: inst_index };
+                                                },
+                                                false -> {}
+                                            };
                                             cse_scan_block_loop(
                                                 block_idx,
                                                 insts,
@@ -391,7 +398,10 @@ machine cse_scan_block_loop(
                                     }
                                 },
                                 false -> {
-                                    let next_seen: u64 = insert_seen_at_sorted(seen, st.seen_len, slot_pos, ext.key, ext.dst, inst_index);
+                                    let next_seen: u64 = match !dst_clobbered_constrained {
+                                        true -> insert_seen_at_sorted(seen, st.seen_len, slot_pos, ext.key, ext.dst, inst_index),
+                                        false -> st.seen_len
+                                    };
                                     cse_scan_block_loop(
                                         block_idx,
                                         insts,
