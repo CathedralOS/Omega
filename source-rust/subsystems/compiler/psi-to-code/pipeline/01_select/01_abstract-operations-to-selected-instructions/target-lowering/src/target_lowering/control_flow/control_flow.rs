@@ -348,6 +348,15 @@ impl<'a> LiveStructuralHome<'a> {
         }
     }
 
+    #[inline]
+    pub(crate) fn claims(&self) -> Option<&[terminal_psi::StructuralResultClaimBinding]> {
+        match &self.origin {
+            LiveStructuralHomeOrigin::OperationResult { result, .. } => Some(&result.claims),
+            LiveStructuralHomeOrigin::OwnedOperationResult { result, .. } => Some(&result.claims),
+            LiveStructuralHomeOrigin::BlockParameter { .. } => None,
+        }
+    }
+
     pub(crate) fn to_requirement(
         &self,
         types: &StructuralTypeLookup<'_>,

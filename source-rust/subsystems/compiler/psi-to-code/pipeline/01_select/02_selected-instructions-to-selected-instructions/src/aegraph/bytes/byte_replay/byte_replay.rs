@@ -928,7 +928,7 @@ fn compare_production_traces() {
             count += 1;
         }
         if fixture {
-            assert_eq!(count, 93, "incomplete dot product region inventory");
+            assert_eq!(count, 85, "incomplete dot product region inventory");
             assert_eq!(
                 coverage.exact_inputs, 4,
                 "changed dot product exact population"

@@ -47,8 +47,9 @@ pub use byte_views::{
     typed_collection_layout_matches,
 };
 pub use collection_views::{
-    collection_view_geometry, collection_view_region_geometry, projected_collection,
-    whole_representation_length_scale,
+    collection_view_geometry, collection_view_region_geometry,
+    collection_view_region_geometry_with_claims, linear_collection_backing_disjoint,
+    projected_collection, whole_representation_length_scale,
 };
 pub use field_access::{
     case_field_read, element_leaf_geometry, element_leaf_projection, field_read,
