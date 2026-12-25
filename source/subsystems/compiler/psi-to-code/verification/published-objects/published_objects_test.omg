@@ -8,6 +8,8 @@ use geometry/backing_geometry.omg as bg;
 use verify_published_objects.omg as vpo;
 use fact_transport/fact_transport.omg as ft;
 use fact_transport/entry_and_widening.omg as ftew;
+use fact_transport/facts/contracts.omg as fc;
+use fact_transport/facts/register_fields.omg as frf;
 use containers/obj_verify.omg as ov;
 use published_objects.omg as poe;
 
@@ -1482,13 +1484,33 @@ public machine test_exact_word_operations_preserve_signedness()
     ));
     require_true(|ft|::report_is_clean(@narrow_report, true));
 
-    // Ambiguous duplicate proof key is rejected and recorded as SilentSubstitution.
+    // Agreeing duplicate inlined definitions pass `audit_selected_word` (`881cfc61`),
+    // while `checked_exact_definition` stays strict and conflicting types fail closed.
     let dup_defs: [|ft|::ExactDefinitionRecord; 2] = [narrow_defs[0u64], narrow_defs[0u64]];
     require_true(|ft|::checked_exact_definition(@dup_defs[..], 2u64, 1u64, 2u64, @fact, |ft|::SELECTED_EXACT_DIVIDE_U64).status == |ft|::EXACT_DEF_ERR_AMBIGUOUS);
+    mutable dup_ok_report: |ft|::FactTransportAuditReport = |ft|::empty_fact_transport_audit_report();
+    mutable dup_ok_viol_n: u64 = 0u64;
+    require_true(|ft|::audit_selected_word(
+        @dup_defs[..],
+        2u64,
+        1u64,
+        2u64,
+        @fact,
+        |ft|::EXACT_DIVIDE,
+        |ft|::SELECTED_EXACT_DIVIDE_U64,
+        @mutable dup_ok_report,
+        @mutable viols[..],
+        @mutable dup_ok_viol_n
+    ));
+    require_true(|ft|::report_is_clean(@dup_ok_report, true) && dup_ok_viol_n == 0u64);
+    mutable conflict_defs: [|ft|::ExactDefinitionRecord; 2] = dup_defs;
+    conflict_defs[1u64].scalar_type_id = 64u32;
+    conflict_defs[1u64].is_signed = true;
+    conflict_defs[1u64].bit_width = 64u16;
     mutable dup_report: |ft|::FactTransportAuditReport = |ft|::empty_fact_transport_audit_report();
     mutable dup_viol_n: u64 = 0u64;
     require_true(!|ft|::audit_selected_word(
-        @dup_defs[..],
+        @conflict_defs[..],
         2u64,
         1u64,
         2u64,
@@ -3200,4 +3222,690 @@ public machine test_fact_transport_entry_widening_and_loop_header_hardening()
         @cast_ev[..],
         @mutable alias_out[..]
     ) == 1u64 && alias_out[0u64].alias_from == 21u64 && alias_out[0u64].alias_to == 22u64);
+}
+
+public machine test_fact_transport_881cfc61_contracts_and_register_fields()
+    satisfies PublishedObjectsTests::run
+    crashes? Trap {
+    // 1. Multi-site inlined proof-key disambiguation (`881cfc61` Fix #1).
+    let fact42: [u8; 32] = key32(0x42u8);
+    let site_a: |ft|::ExactOperationTokenRecord = |ft|::ExactOperationTokenRecord {
+        machine_id: 1u64,
+        operator_kind: |ft|::EXACT_SUBTRACT,
+        obligation_id: 2u64,
+        accepted_fact: fact42,
+        has_left_value: true,
+        left_value_id: 26u64,
+        has_right_value: true,
+        right_value_id: 25u64
+    };
+    let site_b: |ft|::ExactOperationTokenRecord = |ft|::ExactOperationTokenRecord {
+        machine_id: 1u64,
+        operator_kind: |ft|::EXACT_SUBTRACT,
+        obligation_id: 2u64,
+        accepted_fact: fact42,
+        has_left_value: true,
+        left_value_id: 44u64,
+        has_right_value: true,
+        right_value_id: 42u64
+    };
+    let sel_a: |ft|::SelectedExactTokenRecord = |ft|::SelectedExactTokenRecord {
+        record: |ft|::ExactOperationTokenRecord {
+            machine_id: 1u64,
+            operator_kind: |ft|::EXACT_SUBTRACT,
+            obligation_id: 2u64,
+            accepted_fact: fact42,
+            has_left_value: true,
+            left_value_id: 26u64,
+            has_right_value: false,
+            right_value_id: 0u64
+        },
+        has_left_literal: false,
+        left_literal_hi: 0i64,
+        left_literal_lo: 0u64,
+        has_right_literal: true,
+        right_literal_hi: 0i64,
+        right_literal_lo: 5u64
+    };
+    let sel_b: |ft|::SelectedExactTokenRecord = |ft|::SelectedExactTokenRecord {
+        record: site_b,
+        has_left_literal: false,
+        left_literal_hi: 0i64,
+        left_literal_lo: 0u64,
+        has_right_literal: false,
+        right_literal_hi: 0i64,
+        right_literal_lo: 0u64
+    };
+    let forged_a: |ft|::SelectedExactTokenRecord = |ft|::SelectedExactTokenRecord {
+        record: sel_a.record,
+        has_left_literal: false,
+        left_literal_hi: 0i64,
+        left_literal_lo: 0u64,
+        has_right_literal: true,
+        right_literal_hi: 0i64,
+        right_literal_lo: 6u64
+    };
+    mutable upstream_two: [|ft|::ExactOperationTokenRecord; 2] = [site_b, site_a];
+    mutable empty_backed: [|ft|::BackedNonExactFact; 1];
+    mutable consts_five: [|ft|::IntegerConstantRecord; 1] = [make_constant_record(1u64, 25u64, 0i64, 5u64)];
+    let selected_ok: [|ft|::SelectedExactTokenRecord; 2] = [sel_a, sel_b];
+    let selected_forged: [|ft|::SelectedExactTokenRecord; 2] = [forged_a, sel_b];
+    mutable rem_scratch: [|ft|::ExactOperationTokenRecord; 2];
+    mutable retained_flags: [bool8; 2];
+    mutable invalid_flags: [bool8; 2];
+    let multi_ok: |ft|::FactTransportAuditReport = |ft|::reconcile_selected_exact_tokens(
+        @mutable upstream_two[..],
+        2u64,
+        @mutable empty_backed[..],
+        0u64,
+        @mutable consts_five[..],
+        1u64,
+        @selected_ok[..],
+        2u64,
+        @mutable rem_scratch[..],
+        @mutable retained_flags[..],
+        @mutable invalid_flags[..],
+        true
+    );
+    require_true(|ft|::report_is_clean(@multi_ok, true) && |ft|::report_denominators_conserved(@multi_ok) && multi_ok.exact_tokens_retained == 2u64);
+    let multi_forged: |ft|::FactTransportAuditReport = |ft|::reconcile_selected_exact_tokens(
+        @mutable upstream_two[..],
+        2u64,
+        @mutable empty_backed[..],
+        0u64,
+        @mutable consts_five[..],
+        1u64,
+        @selected_forged[..],
+        2u64,
+        @mutable rem_scratch[..],
+        @mutable retained_flags[..],
+        @mutable invalid_flags[..],
+        true
+    );
+    require_true(!|ft|::report_is_clean(@multi_forged, true) && |ft|::report_denominators_conserved(@multi_forged) && multi_forged.silent_substitution_violations == 1u64);
+
+    // 2. Duplicate agreeing inlined ExactDefinition rows (`881cfc61` Fix #2).
+    let fact55: [u8; 32] = key32(0x55u8);
+    let copy_a: |ft|::ExactDefinitionRecord = |ft|::ExactDefinitionRecord {
+        machine_id: 1u64,
+        obligation_id: 1u64,
+        accepted_fact: fact55,
+        operator_kind: |ft|::EXACT_DIVIDE,
+        value_id: 3u64,
+        scalar_type_id: 11u32,
+        is_fixed_integer: true,
+        is_signed: true,
+        bit_width: 8u16
+    };
+    let copy_b: |ft|::ExactDefinitionRecord = |ft|::ExactDefinitionRecord {
+        machine_id: 1u64,
+        obligation_id: 1u64,
+        accepted_fact: fact55,
+        operator_kind: |ft|::EXACT_DIVIDE,
+        value_id: 4u64,
+        scalar_type_id: 11u32,
+        is_fixed_integer: true,
+        is_signed: true,
+        bit_width: 8u16
+    };
+    let conflict: |ft|::ExactDefinitionRecord = |ft|::ExactDefinitionRecord {
+        machine_id: 1u64,
+        obligation_id: 1u64,
+        accepted_fact: fact55,
+        operator_kind: |ft|::EXACT_DIVIDE,
+        value_id: 5u64,
+        scalar_type_id: 22u32,
+        is_fixed_integer: true,
+        is_signed: false,
+        bit_width: 64u16
+    };
+    let agreeing_defs: [|ft|::ExactDefinitionRecord; 2] = [copy_a, copy_b];
+    let conflicting_defs: [|ft|::ExactDefinitionRecord; 2] = [copy_a, conflict];
+    mutable word_report: |ft|::FactTransportAuditReport = |ft|::empty_fact_transport_audit_report();
+    mutable word_viols: [|ft|::FactTransportViolationRecord; 2];
+    mutable word_viol_count: u64 = 0u64;
+    require_true(|ft|::audit_selected_word(
+        @agreeing_defs[..],
+        2u64,
+        1u64,
+        1u64,
+        @fact55,
+        |ft|::EXACT_DIVIDE,
+        |ft|::SELECTED_EXACT_DIVIDE_I64,
+        @mutable word_report,
+        @mutable word_viols[..],
+        @mutable word_viol_count
+    ));
+    require_true(|ft|::report_is_clean(@word_report, true));
+    require_true(!|ft|::temporary_exact_result(@agreeing_defs[..], 2u64, 1u64, 1u64, @fact55, |ft|::EXACT_DIVIDE, |ft|::SELECTED_EXACT_DIVIDE_I64, 11u32).found);
+    mutable err_report: |ft|::FactTransportAuditReport = |ft|::empty_fact_transport_audit_report();
+    mutable err_viol_count: u64 = 0u64;
+    require_true(!|ft|::audit_selected_word(
+        @conflicting_defs[..],
+        2u64,
+        1u64,
+        1u64,
+        @fact55,
+        |ft|::EXACT_DIVIDE,
+        |ft|::SELECTED_EXACT_DIVIDE_I64,
+        @mutable err_report,
+        @mutable word_viols[..],
+        @mutable err_viol_count
+    ));
+    require_true(err_report.silent_substitution_violations == 1u64 && |ft|::report_denominators_conserved(@err_report));
+
+    // 3. Per-register unnormalized external-entry taint (`881cfc61` Fix #3).
+    let u8_ty: |ftew|::IntegerTypeTag = |ftew|::IntegerTypeTag {
+        is_integer: true,
+        signed: false,
+        bits: 8u16,
+        is_address: false
+    };
+    let u64_ty: |ftew|::IntegerTypeTag = |ftew|::IntegerTypeTag {
+        is_integer: true,
+        signed: false,
+        bits: 64u16,
+        is_address: false
+    };
+    let taint_vregs: [|ftew|::SelectedVregInfo; 4] = [
+        // vreg 0: raw narrow u8 entry param (tainted)
+        |ftew|::SelectedVregInfo {
+            vreg_id: 0u64,
+            origin_kind: |ftew|::VREG_ORIGIN_ENTRY_PARAM,
+            origin_place: 0u64,
+            origin_param_index: 0u64,
+            origin_inst: 0u64,
+            origin_operand: 0u64,
+            origin_source_value: 10u64,
+            has_def_site: true,
+            def_site_id: 1u64,
+            scalar_kind: |ftew|::SCALAR_KIND_INTEGER,
+            scalar_signed: false,
+            scalar_bits: 8u16,
+            scalar_is_address: false
+        },
+        // vreg 1: untrusted copy of vreg 0 (propagates taint)
+        |ftew|::SelectedVregInfo {
+            vreg_id: 1u64,
+            origin_kind: |ftew|::VREG_ORIGIN_INST_RESULT,
+            origin_place: 0u64,
+            origin_param_index: 0u64,
+            origin_inst: 1u64,
+            origin_operand: 1u64,
+            origin_source_value: 10u64,
+            has_def_site: true,
+            def_site_id: 1u64,
+            scalar_kind: |ftew|::SCALAR_KIND_INTEGER,
+            scalar_signed: false,
+            scalar_bits: 8u16,
+            scalar_is_address: false
+        },
+        // vreg 2: ZeroExtendU8(vreg 0) (strictly normalized, untainted!)
+        |ftew|::SelectedVregInfo {
+            vreg_id: 2u64,
+            origin_kind: |ftew|::VREG_ORIGIN_INST_RESULT,
+            origin_place: 0u64,
+            origin_param_index: 0u64,
+            origin_inst: 2u64,
+            origin_operand: 1u64,
+            origin_source_value: 10u64,
+            has_def_site: true,
+            def_site_id: 1u64,
+            scalar_kind: |ftew|::SCALAR_KIND_INTEGER,
+            scalar_signed: false,
+            scalar_bits: 8u16,
+            scalar_is_address: false
+        },
+        // vreg 3: 64-bit entry param (untainted)
+        |ftew|::SelectedVregInfo {
+            vreg_id: 3u64,
+            origin_kind: |ftew|::VREG_ORIGIN_ENTRY_PARAM,
+            origin_place: 0u64,
+            origin_param_index: 1u64,
+            origin_inst: 0u64,
+            origin_operand: 0u64,
+            origin_source_value: 20u64,
+            has_def_site: true,
+            def_site_id: 2u64,
+            scalar_kind: |ftew|::SCALAR_KIND_INTEGER,
+            scalar_signed: false,
+            scalar_bits: 64u16,
+            scalar_is_address: false
+        }
+    ];
+    let taint_insts: [|ftew|::SelectedTaintInst; 2] = [
+        |ftew|::SelectedTaintInst {
+            norm_kind: |ftew|::NORM_KIND_OTHER,
+            ext_signed: false,
+            ext_bits: 0u16,
+            operand_count: 2u8,
+            op0_vreg: 0u64,
+            op0_reads: true,
+            op0_writes: false,
+            op0_class: 1u16,
+            op1_vreg: 1u64,
+            op1_reads: false,
+            op1_writes: true,
+            op1_class: 1u16
+        },
+        |ftew|::SelectedTaintInst {
+            norm_kind: |ftew|::NORM_KIND_ZERO_EXTEND_U8,
+            ext_signed: false,
+            ext_bits: 8u16,
+            operand_count: 2u8,
+            op0_vreg: 0u64,
+            op0_reads: true,
+            op0_writes: false,
+            op0_class: 1u16,
+            op1_vreg: 2u64,
+            op1_reads: false,
+            op1_writes: true,
+            op1_class: 1u16
+        }
+    ];
+    let empty_edges: [|ftew|::SelectedTaintEdge; 0] = [];
+    mutable tainted_buf: [bool8; 4];
+    require_true(|ftew|::compute_unnormalized_entry_taint(@taint_vregs[..], @taint_insts[..], @empty_edges[..], @mutable tainted_buf[..]));
+    require_true(tainted_buf[0u64] && tainted_buf[1u64] && !tainted_buf[2u64] && !tainted_buf[3u64]);
+    mutable tiny_tainted: [bool8; 2];
+    require_true(!|ftew|::compute_unnormalized_entry_taint(@taint_vregs[..], @taint_insts[..], @empty_edges[..], @mutable tiny_tainted[..]));
+
+    // Widening with taint admits normalized vreg 2 and blocks untrusted vreg 1.
+    let widen_rows: [|ftew|::WideningInstRow; 1] = [|ftew|::WideningInstRow { kind: |ftew|::CONV_KIND_INTEGER_WIDEN, has_result: true, result_value: 11u64, result_type: u64_ty, operand: 10u64, source_type: u8_ty, ownership_len: 0u64, operation_id: 1u64, obligation_id: 0u64, accepted_fact: key32(0u8) }];
+    let widen_defs: [|ftew|::LegalizedDefRow; 2] = [
+        |ftew|::LegalizedDefRow { value_id: 10u64, scalar_type: u8_ty, def_site_id: 1u64 },
+        |ftew|::LegalizedDefRow { value_id: 11u64, scalar_type: u64_ty, def_site_id: 2u64 }
+    ];
+    let norm_use: [|ftew|::TaintedExactOperandUse; 1] = [|ftew|::TaintedExactOperandUse { vreg_id: 2u64, source_value: 10u64, has_carrier: true, carrier_type: u8_ty, carrier_def_site: 1u64 }];
+    let raw_use: [|ftew|::TaintedExactOperandUse; 1] = [|ftew|::TaintedExactOperandUse { vreg_id: 1u64, source_value: 10u64, has_carrier: true, carrier_type: u8_ty, carrier_def_site: 1u64 }];
+    let empty_single: [|ftew|::SingleEdgeBinding; 0] = [];
+    let empty_ev: [|ftew|::VerifiedCastEvidence; 0] = [];
+    mutable filtered_scratch: [|ftew|::ExactOperandUse; 1];
+    mutable widen_out: [|ftew|::WideningAliasRow; 2];
+    require_true(|ftew|::collect_widening_and_exact_cast_aliases_with_taint(
+        1u64,
+        true,
+        @taint_vregs[..],
+        @taint_insts[..],
+        @empty_edges[..],
+        @mutable tainted_buf[..],
+        @widen_rows[..],
+        @widen_defs[..],
+        @norm_use[..],
+        @mutable filtered_scratch[..],
+        @empty_single[..],
+        @empty_ev[..],
+        @mutable widen_out[..]
+    ) == 1u64);
+    require_true(|ftew|::collect_widening_and_exact_cast_aliases_with_taint(
+        1u64,
+        true,
+        @taint_vregs[..],
+        @taint_insts[..],
+        @empty_edges[..],
+        @mutable tainted_buf[..],
+        @widen_rows[..],
+        @widen_defs[..],
+        @raw_use[..],
+        @mutable filtered_scratch[..],
+        @empty_single[..],
+        @empty_ev[..],
+        @mutable widen_out[..]
+    ) == 0u64);
+
+    // 4. Verifier-side inlined edge resolution & pruned callee provenance (`881cfc61` Fix #4).
+    let edge_origins: [|ft|::InlinedEdgeOriginRecord; 2] = [
+        |ft|::InlinedEdgeOriginRecord {
+            edge_id: 41u64,
+            origin_machine_id: 9u64,
+            origin_edge_id: 2u64
+        },
+        |ft|::InlinedEdgeOriginRecord {
+            edge_id: 42u64,
+            origin_machine_id: 9u64,
+            origin_edge_id: 3u64
+        }
+    ];
+    let agreeing_edges: [u64; 2] = [41u64, 42u64];
+    let mixed_edges: [u64; 2] = [41u64, 99u64];
+    let resolved_ok: |ft|::ResolvedEdgeMachine = |ft|::resolve_inlined_edge_machine(@edge_origins[..], 1u64, @agreeing_edges[..]);
+    require_true(resolved_ok.has_origin && resolved_ok.origin_machine_id == 9u64);
+    require_true(!|ft|::resolve_inlined_edge_machine(@edge_origins[..], 1u64, @mixed_edges[..]).has_origin);
+    require_true(!|ft|::resolve_inlined_edge_machine(@edge_origins[..], 9u64, @agreeing_edges[..]).has_origin);
+
+    let lowered: [u64; 1] = [1u64];
+    let inlined_obls: [|ft|::InlinedObligationOriginRecord; 1] = [|ft|::InlinedObligationOriginRecord { origin_machine_id: 9u64, origin_obligation_id: 77u64 }];
+    let terminal_obls: [|ft|::InlinedObligationOriginRecord; 2] = [
+        |ft|::InlinedObligationOriginRecord { origin_machine_id: 9u64, origin_obligation_id: 77u64 },
+        |ft|::InlinedObligationOriginRecord { origin_machine_id: 12u64, origin_obligation_id: 88u64 }
+    ];
+    require_true(|ft|::obligation_is_known_with_pruned_callees(@lowered[..], @inlined_obls[..], @terminal_obls[..], 9u64, 77u64));
+    require_true(!|ft|::obligation_is_known_with_pruned_callees(@lowered[..], @inlined_obls[..], @terminal_obls[..], 12u64, 88u64));
+    require_true(!|ft|::obligation_is_known_with_pruned_callees(@lowered[..], @inlined_obls[..], @terminal_obls[..], 9u64, 999u64));
+
+    // 5. `contracts.omg` independent extraction + singleton parameter constant bridge (`881cfc61` Fix #5).
+    let params: [|fc|::ContractParameterDecl; 3] = [
+        |fc|::ContractParameterDecl {
+            value_id: 1u64,
+            scalar_class: |fc|::SCALAR_CLASS_INTEGER,
+            is_signed: false,
+            bit_width: 64u16
+        },
+        |fc|::ContractParameterDecl {
+            value_id: 2u64,
+            scalar_class: |fc|::SCALAR_CLASS_INTEGER,
+            is_signed: false,
+            bit_width: 64u16
+        },
+        |fc|::ContractParameterDecl {
+            value_id: 3u64,
+            scalar_class: |fc|::SCALAR_CLASS_INTEGER,
+            is_signed: false,
+            bit_width: 64u16
+        }
+    ];
+    let terms: [|fc|::ContractTermNode; 6] = [
+        // 0: Value(1) ("one")
+        |fc|::ContractTermNode {
+            kind: |fc|::TERM_SCALAR_VALUE,
+            value_id: 1u64,
+            int_hi: 0i64,
+            int_lo: 0u64,
+            int_fits_i128: false,
+            bool_flag: false,
+            left_index: 0u64,
+            right_index: 0u64
+        },
+        // 1: Int(1)
+        |fc|::ContractTermNode {
+            kind: |fc|::TERM_SCALAR_INTEGER,
+            value_id: 0u64,
+            int_hi: 0i64,
+            int_lo: 1u64,
+            int_fits_i128: true,
+            bool_flag: false,
+            left_index: 0u64,
+            right_index: 0u64
+        },
+        // 2: Value(2)
+        |fc|::ContractTermNode {
+            kind: |fc|::TERM_SCALAR_VALUE,
+            value_id: 2u64,
+            int_hi: 0i64,
+            int_lo: 0u64,
+            int_fits_i128: false,
+            bool_flag: false,
+            left_index: 0u64,
+            right_index: 0u64
+        },
+        // 3: Value(3)
+        |fc|::ContractTermNode {
+            kind: |fc|::TERM_SCALAR_VALUE,
+            value_id: 3u64,
+            int_hi: 0i64,
+            int_lo: 0u64,
+            int_fits_i128: false,
+            bool_flag: false,
+            left_index: 0u64,
+            right_index: 0u64
+        },
+        // 4: Int(10)
+        |fc|::ContractTermNode {
+            kind: |fc|::TERM_SCALAR_INTEGER,
+            value_id: 0u64,
+            int_hi: 0i64,
+            int_lo: 10u64,
+            int_fits_i128: true,
+            bool_flag: false,
+            left_index: 0u64,
+            right_index: 0u64
+        },
+        // 5: Bool(false)
+        |fc|::ContractTermNode {
+            kind: |fc|::TERM_SCALAR_BOOLEAN,
+            value_id: 0u64,
+            int_hi: 0i64,
+            int_lo: 0u64,
+            int_fits_i128: false,
+            bool_flag: false,
+            left_index: 0u64,
+            right_index: 0u64
+        }
+    ];
+    let props: [|fc|::ContractPropositionNode; 4] = [
+        // 0: p1 == 1
+        |fc|::ContractPropositionNode {
+            kind: |fc|::PROP_EQUAL,
+            left_index: 0u64,
+            right_index: 1u64,
+            children_start: 0u64,
+            children_len: 0u64
+        },
+        // 1: p2 <= 10
+        |fc|::ContractPropositionNode {
+            kind: |fc|::PROP_LESS_OR_EQUAL,
+            left_index: 2u64,
+            right_index: 4u64,
+            children_start: 0u64,
+            children_len: 0u64
+        },
+        // 2: p3 <= p2 (reverses to (p2, p3, GREATER_OR_EQUAL))
+        |fc|::ContractPropositionNode {
+            kind: |fc|::PROP_LESS_OR_EQUAL,
+            left_index: 3u64,
+            right_index: 2u64,
+            children_start: 0u64,
+            children_len: 0u64
+        },
+        // 3: p2 < p3 (conflicts -> EMPTY when intersected with GREATER_OR_EQUAL; test p2 == p3? No, use p2 >= p3 via p3 < p2 -> GREATER)
+        |fc|::ContractPropositionNode {
+            kind: |fc|::PROP_LESS_THAN,
+            left_index: 3u64,
+            right_index: 2u64,
+            children_start: 0u64,
+            children_len: 0u64
+        }
+    ];
+    let empty_children: [u64; 0] = [];
+    let req_roots: [u64; 4] = [0u64, 1u64, 2u64, 3u64];
+    let empty_ensures: [u64; 0] = [];
+    mutable bound_scratch: [|fc|::ContractBoundSlot; 4];
+    mutable prop_stack: [u64; 8];
+    mutable param_ranges: [|fc|::ExpectedParameterRange; 4];
+    mutable param_orders: [|fc|::ExpectedParameterOrder; 4];
+    let facts_res: |fc|::ExpectedMachineFactsResult = |fc|::independent_extract_machine_facts(
+        @params[..],
+        @props[..],
+        @empty_children[..],
+        @terms[..],
+        @req_roots[..],
+        false,
+        params[0u64],
+        @empty_ensures[..],
+        @mutable bound_scratch[..],
+        @mutable prop_stack[..],
+        @mutable param_ranges[..],
+        @mutable param_orders[..]
+    );
+    require_true(facts_res.ok && facts_res.parameter_count == 3u64 && facts_res.order_count == 1u64);
+    require_true(|fc|::contract_range_is_singleton(param_ranges[0u64].range) && param_ranges[0u64].range.min_lo == 1u64);
+    require_true(param_ranges[1u64].range.max_lo == 10u64);
+    require_true(param_orders[0u64].first_value_id == 2u64 && param_orders[0u64].second_value_id == 3u64 && param_orders[0u64].order == |fc|::ORDER_GREATER);
+
+    mutable bridged_consts: [|ft|::IntegerConstantRecord; 4];
+    let bridged_count: u64 = |ft|::append_singleton_parameter_constants(1u64, @param_ranges[..], facts_res.parameter_count, @mutable bridged_consts[..], 0u64);
+    require_true(bridged_count == 1u64 && bridged_consts[0u64].value_id == 1u64 && bridged_consts[0u64].value_lo == 1u64);
+
+    mutable tiny_scratch: [|fc|::ContractBoundSlot; 1];
+    require_true(!|fc|::independent_extract_machine_facts(
+        @params[..],
+        @props[..],
+        @empty_children[..],
+        @terms[..],
+        @req_roots[..],
+        false,
+        params[0u64],
+        @empty_ensures[..],
+        @mutable tiny_scratch[..],
+        @mutable prop_stack[..],
+        @mutable param_ranges[..],
+        @mutable param_orders[..]
+    ).ok);
+
+    // 6. `register_fields.omg` immutable 8-byte GPR ABI parameter fragment verification.
+    let copy_insts: [|frf|::SelectedCopyInst; 1] = [|frf|::SelectedCopyInst { inst_id: 10u64, is_copy_i64: true, use_count: 1u8, use0: 1u64, def_count: 1u8, def0: 2u64, operand1_is_def: true }];
+    let rf_vregs: [|frf|::RegisterFieldVreg; 2] = [
+        |frf|::RegisterFieldVreg {
+            vreg_id: 1u64,
+            origin_kind: |frf|::VREG_ORIGIN_STRUCTURAL_PARAMETER,
+            origin_place: 5u64,
+            origin_param_index: 0u64,
+            origin_inst: 0u64,
+            origin_byte_offset: 0u32,
+            is_integer: true,
+            bit_width: 64u16,
+            is_address: false
+        },
+        |frf|::RegisterFieldVreg {
+            vreg_id: 2u64,
+            origin_kind: |frf|::VREG_ORIGIN_ABI_TRANSPORT,
+            origin_place: 5u64,
+            origin_param_index: 0u64,
+            origin_inst: 10u64,
+            origin_byte_offset: 8u32,
+            is_integer: true,
+            bit_width: 64u16,
+            is_address: false
+        }
+    ];
+    let rf_params: [|frf|::StructuralParameterInfo; 1] = [|frf|::StructuralParameterInfo { place: 5u64, decl_is_parameter: true, decl_position: 0u64, semantic_position: 0u64, semantic_structural_type: 9u64, semantic_access: |frf|::ACCESS_OWNED, target_place: 5u64, target_structural_type: 9u64, module_type_matches_contract: true }];
+    let gpr_locs: [|frf|::ParameterLocationRow; 1] = [|frf|::ParameterLocationRow { parameter_index: 0u64, register_class: |frf|::REG_CLASS_GPR, value_byte_offset: 8u32, byte_size: 8u32 }];
+    let xmm_locs: [|frf|::ParameterLocationRow; 1] = [|frf|::ParameterLocationRow { parameter_index: 0u64, register_class: |frf|::REG_CLASS_X86_XMM, value_byte_offset: 8u32, byte_size: 8u32 }];
+    let rf_reads: [|frf|::LegalPlaceUsageInst; 2] = [
+        |frf|::LegalPlaceUsageInst {
+            kind: |frf|::LEGAL_INST_STRUCTURAL_SCALAR_FIELD_READ,
+            source_place: 5u64,
+            dest_place: 0u64,
+            path_len: 0u64,
+            indices_len: 0u64,
+            ownership_len: 0u64,
+            value_place: 0u64,
+            args_start: 0u64,
+            args_len: 0u64,
+            call_result_place: 0u64,
+            has_call_result: false,
+            has_result_value: true,
+            result_value_id: 100u64,
+            result_is_integer: true,
+            result_bits: 64u16,
+            result_is_address: false,
+            has_case: false,
+            storage_matches_scalar: true,
+            geometry_ok: true,
+            geometry_byte_offset: 8u32,
+            geometry_byte_size: 8u32
+        },
+        |frf|::LegalPlaceUsageInst {
+            kind: |frf|::LEGAL_INST_STRUCTURAL_SCALAR_FIELD_READ,
+            source_place: 5u64,
+            dest_place: 0u64,
+            path_len: 0u64,
+            indices_len: 0u64,
+            ownership_len: 0u64,
+            value_place: 0u64,
+            args_start: 0u64,
+            args_len: 0u64,
+            call_result_place: 0u64,
+            has_call_result: false,
+            has_result_value: true,
+            result_value_id: 101u64,
+            result_is_integer: true,
+            result_bits: 64u16,
+            result_is_address: false,
+            has_case: false,
+            storage_matches_scalar: true,
+            geometry_ok: true,
+            geometry_byte_offset: 8u32,
+            geometry_byte_size: 8u32
+        }
+    ];
+    let mutated_insts: [|frf|::LegalPlaceUsageInst; 2] = [
+        rf_reads[0u64],
+        |frf|::LegalPlaceUsageInst {
+            kind: |frf|::LEGAL_INST_FIELD_OR_LOCAL_STORE,
+            source_place: 0u64,
+            dest_place: 5u64,
+            path_len: 0u64,
+            indices_len: 0u64,
+            ownership_len: 0u64,
+            value_place: 0u64,
+            args_start: 0u64,
+            args_len: 0u64,
+            call_result_place: 0u64,
+            has_call_result: false,
+            has_result_value: false,
+            result_value_id: 0u64,
+            result_is_integer: false,
+            result_bits: 0u16,
+            result_is_address: false,
+            has_case: false,
+            storage_matches_scalar: false,
+            geometry_ok: false,
+            geometry_byte_offset: 0u32,
+            geometry_byte_size: 0u32
+        }
+    ];
+    let empty_terms: [|frf|::LegalPlaceTerminator; 0] = [];
+    let empty_args: [|frf|::StructuralPlaceArg; 0] = [];
+    mutable rf_hoisted: [|frf|::HoistedRegisterField; 2];
+    mutable rf_forwarded: [|frf|::ForwardedRegisterField; 2];
+    let rf_ok: |frf|::CollectRegisterFieldsResult = |frf|::collect_register_fields(
+        1u64,
+        true,
+        @copy_insts[..],
+        @copy_insts[..],
+        @rf_vregs[..],
+        @rf_params[..],
+        @gpr_locs[..],
+        @rf_reads[..],
+        @empty_terms[..],
+        @empty_args[..],
+        @mutable rf_hoisted[..],
+        @mutable rf_forwarded[..]
+    );
+    require_true(rf_ok.hoisted_count == 1u64 && rf_ok.forwarded_count == 1u64);
+    require_true(rf_hoisted[0u64].register_id == 2u64 && rf_hoisted[0u64].first_value_id == 100u64);
+    require_true(rf_forwarded[0u64].value_id == 101u64 && rf_forwarded[0u64].first_value_id == 100u64);
+
+    // Negative: XMM vector register rejected; mutated place rejected.
+    let rf_xmm: |frf|::CollectRegisterFieldsResult = |frf|::collect_register_fields(
+        1u64,
+        true,
+        @copy_insts[..],
+        @copy_insts[..],
+        @rf_vregs[..],
+        @rf_params[..],
+        @xmm_locs[..],
+        @rf_reads[..],
+        @empty_terms[..],
+        @empty_args[..],
+        @mutable rf_hoisted[..],
+        @mutable rf_forwarded[..]
+    );
+    require_true(rf_xmm.hoisted_count == 0u64 && rf_xmm.forwarded_count == 0u64);
+    let rf_mut: |frf|::CollectRegisterFieldsResult = |frf|::collect_register_fields(
+        1u64,
+        true,
+        @copy_insts[..],
+        @copy_insts[..],
+        @rf_vregs[..],
+        @rf_params[..],
+        @gpr_locs[..],
+        @mutated_insts[..],
+        @empty_terms[..],
+        @empty_args[..],
+        @mutable rf_hoisted[..],
+        @mutable rf_forwarded[..]
+    );
+    require_true(rf_mut.hoisted_count == 0u64 && rf_mut.forwarded_count == 0u64);
 }

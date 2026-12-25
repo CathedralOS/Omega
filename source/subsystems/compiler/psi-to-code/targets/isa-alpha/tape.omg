@@ -23,7 +23,10 @@ public const WRITE: u8 = 18;
 public const CALL: u8 = 19;
 public const RET: u8 = 20;
 public const TRAP: u8 = 255;
-public const MAX_BYTES: u64 = 16777212;
+// Streaming AlphaBootstrapV6 seeds load raw tapes directly into `[0 .. sp)`
+// (`sp = 0x1000_0000` = 256 MiB); reserve the upper 128 MiB for the descending
+// return stack, matching Gamma's Alpha code budget.
+public const MAX_BYTES: u64 = 134217728u64;
 public const FRAME_STACK_ORIGIN: u64 = 268435456u64;
 // AlphaBootstrapV5 has 128 GiB. Keep upward-growing frames below
 // the heap cursor word. Both cursors can reach their one-past-end address.

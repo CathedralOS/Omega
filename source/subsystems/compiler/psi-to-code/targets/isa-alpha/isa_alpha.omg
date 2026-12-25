@@ -211,6 +211,25 @@ public machine alpha_emit_indirect_dispatch_stub(
     |enc|::emit_indirect_dispatch_stub(table, out, targets)
 }
 
+public machine alpha_peephole_pass(
+    code: @[|ab|::AlphaInst],
+    out: @mutable [|ab|::AlphaInst]
+) -> u64 {
+    |enc|::peephole_pass(code, out)
+}
+
+public machine alpha_compact_code(
+    input: @[|ab|::AlphaInst],
+    pass1_buf: @mutable [|ab|::AlphaInst],
+    const_vals_buf: @mutable [u64],
+    pool_vals_buf: @mutable [u64],
+    pool_regs_buf: @mutable [u8],
+    startup_out: @mutable [|ab|::AlphaInst],
+    compacted_out: @mutable [|ab|::AlphaInst]
+) -> |enc|::AlphaCompactResult {
+    |enc|::compact_code(input, pass1_buf, const_vals_buf, pool_vals_buf, pool_regs_buf, startup_out, compacted_out)
+}
+
 // 3. frame.omg
 public machine alpha_read_home(
     table: @mutable |tape|::Tape,
