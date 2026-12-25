@@ -14,7 +14,7 @@ use inspection/module_psi_report/extended_operation_writers.omg as ext_w;
 use inspection/module_psi_report/block_and_sync_writers.omg as blk_w;
 use {psi_declaration_encoding}/wire.omg;
 use {psi_declaration_encoding}/tags.omg;
-use {psi_artifact_wire}/codecs/storage/atomic_operations/atomic_operations.omg as atomic_wire;
+use {psi_wire_atomic_operations}/atomic_operations.omg as atomic_wire;
 
 public trait ExtendedModuleReportTests {
     machine run()

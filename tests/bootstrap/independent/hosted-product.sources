@@ -131,6 +131,7 @@ edge	backend_calling_conventions	wire	wire
 edge	backend_image_emission	backend_native_artifact	backend_native_artifact
 edge	backend_image_emission	backend_target	backend_target
 edge	backend_image_emission	encoding_and_layout	encoding_and_layout
+edge	backend_image_emission	image_pe	image_pe
 edge	backend_image_emission	native_image	native_image
 edge	backend_isa_aarch64	backend_calling_conventions	backend_calling_conventions
 edge	backend_isa_aarch64	backend_target	backend_target
@@ -1097,6 +1098,7 @@ edge	psi_artifact_codec	psi_semantics_proof_bearing_scalar	psi_semantics_proof_b
 edge	psi_artifact_codec	psi_semantics_structural_projections	psi_semantics_structural_projections
 edge	psi_artifact_codec	psi_service_surface	psi_service_surface
 edge	psi_artifact_codec	psi_types_portable_propositions	psi_types_portable_propositions
+edge	psi_artifact_codec	psi_wire_atomic_operations	psi_wire_atomic_operations
 edge	psi_artifact_codec	psi_wire_block_wire	psi_wire_block_wire
 edge	psi_artifact_codec	psi_wire_call_operations	psi_wire_call_operations
 edge	psi_artifact_codec	psi_wire_machine_wire	psi_wire_machine_wire
@@ -1980,6 +1982,7 @@ package	psi_types_structural_queries	source/subsystems/compiler/psi/types/struct
 package	psi_types_values	source/subsystems/compiler/psi/types/values
 package	psi_validated_placements	source/subsystems/compiler/psi/access/validated-placements
 package	psi_verify	source/subsystems/compiler/psi/verify
+package	psi_wire_atomic_operations	source/subsystems/compiler/psi/artifact/wire/codecs/storage/atomic_operations
 package	psi_wire_block_wire	source/subsystems/compiler/psi/artifact/wire/codecs/machines/block_wire
 package	psi_wire_call_operations	source/subsystems/compiler/psi/artifact/wire/codecs/calls/call_operations
 package	psi_wire_callable_contracts	source/subsystems/compiler/psi/artifact/wire/foundation_validation/calls/callable_contracts
