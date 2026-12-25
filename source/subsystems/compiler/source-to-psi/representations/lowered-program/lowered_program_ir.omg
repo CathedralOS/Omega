@@ -613,6 +613,8 @@ public data ResultUpperBound [copy] {
     strict: bool8;
     equal: bool8;
     field_offset: u32;
+    // Nonzero encodes depth-2 `param.field_offset.field_offset_inner` (e.g. `buffer.run.count`).
+    field_offset_inner: u32;
     has_sentinel: bool8;
     // Nonzero encodes `result <= param[.length] - sub_param_local` (fits in trailing padding).
     sub_param_local: u32;
@@ -898,7 +900,8 @@ public data EnsuresFieldBound [copy] {
     strict: bool8;
     endpoint: u64;
     // Nonzero one-based boolean field offset of `result` for guarded postconditions
-    // (`ensures !result.<guard_field> || <bound>`). Zero means unconditional.
+    // (`ensures !result.<guard_field> || <bound>`). `GUARD_RESULT_BOOL` means `!result || <bound>`.
+    // Zero means unconditional.
     guard_field: u32;
     // Nonzero variant symbol ID for variant-guarded sum postconditions
     // (`ensures ((result in V1) && <bound>) || ...`). Zero means non-variant-guarded.
@@ -906,6 +909,7 @@ public data EnsuresFieldBound [copy] {
 }
 
 // Negated variant membership postcondition (`ensures !(result in Sum::Variant)`).
+public const GUARD_RESULT_BOOL: u32 = 4294967295u32;
 public const MAX_RESULT_EXCLUDED_VARIANTS: u64 = 1024u64;
 public data ResultExcludedVariant [copy] {
     owner: u64;
@@ -1880,7 +1884,7 @@ public machine append_result_upper_bound_exact(
     strict: bool8,
     equal: bool8
 ) -> bool8 {
-    append_result_upper_bound_full(program, owner, param_local, is_length, offset, strict, equal, 0u32, false, 0u64, 0u32)
+    append_result_upper_bound_full(program, owner, param_local, is_length, offset, strict, equal, 0u32, 0u32, false, 0u64, 0u32)
 }
 
 public machine append_result_upper_bound_field(
@@ -1893,7 +1897,21 @@ public machine append_result_upper_bound_field(
 ) -> bool8 {
     transition field_offset == 0u32 || strict {
         true -> false,
-        false -> append_result_upper_bound_full(program, owner, param_local, false, 0u64, false, equal, field_offset, false, 0u64, 0u32)
+        false -> append_result_upper_bound_full(program, owner, param_local, false, 0u64, false, equal, field_offset, 0u32, false, 0u64, 0u32)
+    }
+}
+
+public machine append_result_upper_bound_field2(
+    program: @mutable LoweredProgram,
+    owner: u64,
+    param_local: u32,
+    field_offset: u32,
+    field_offset_inner: u32,
+    equal: bool8
+) -> bool8 {
+    transition field_offset == 0u32 || field_offset_inner == 0u32 {
+        true -> false,
+        false -> append_result_upper_bound_full(program, owner, param_local, false, 0u64, false, equal, field_offset, field_offset_inner, false, 0u64, 0u32)
     }
 }
 
@@ -1904,7 +1922,7 @@ public machine append_result_upper_bound_sentinel(
     is_length: bool8,
     sentinel: u64
 ) -> bool8 {
-    append_result_upper_bound_full(program, owner, param_local, is_length, 0u64, false, false, 0u32, true, sentinel, 0u32)
+    append_result_upper_bound_full(program, owner, param_local, is_length, 0u64, false, false, 0u32, 0u32, true, sentinel, 0u32)
 }
 
 public machine append_result_upper_bound_sub(
@@ -1916,7 +1934,7 @@ public machine append_result_upper_bound_sub(
 ) -> bool8 {
     transition sub_param_local == 0u32 || sub_param_local == param_local {
         true -> false,
-        false -> append_result_upper_bound_full(program, owner, param_local, is_length, 0u64, false, false, 0u32, false, 0u64, sub_param_local)
+        false -> append_result_upper_bound_full(program, owner, param_local, is_length, 0u64, false, false, 0u32, 0u32, false, 0u64, sub_param_local)
     }
 }
 
@@ -1929,6 +1947,7 @@ machine append_result_upper_bound_full(
     strict: bool8,
     equal: bool8,
     field_offset: u32,
+    field_offset_inner: u32,
     has_sentinel: bool8,
     sentinel: u64,
     sub_param_local: u32
@@ -1945,6 +1964,7 @@ machine append_result_upper_bound_full(
                 strict,
                 equal,
                 field_offset,
+                field_offset_inner,
                 has_sentinel,
                 sentinel,
                 sub_param_local,
@@ -1964,6 +1984,7 @@ machine append_result_upper_bound_full(
                         strict: strict,
                         equal: equal,
                         field_offset: field_offset,
+                        field_offset_inner: field_offset_inner,
                         has_sentinel: has_sentinel,
                         sub_param_local: sub_param_local,
                         sentinel: sentinel
@@ -1991,6 +2012,7 @@ machine append_result_upper_bound_full(
         strict: bool8,
         equal: bool8,
         field_offset: u32,
+        field_offset_inner: u32,
         has_sentinel: bool8,
         sentinel: u64,
         sub_param_local: u32,
@@ -2004,8 +2026,8 @@ machine append_result_upper_bound_full(
             false -> {
                 let row: ResultUpperBound = program.result_upper_bounds[index];
                 transition row.owner == owner && row.param_local == param_local && row.is_length == is_length && row.offset == offset && row.strict == strict
-                        && row.equal == equal && row.field_offset == field_offset && row.has_sentinel == has_sentinel && (!has_sentinel || row.sentinel == sentinel)
-                        && row.sub_param_local == sub_param_local {
+                        && row.equal == equal && row.field_offset == field_offset && row.field_offset_inner == field_offset_inner && row.has_sentinel == has_sentinel
+                        && (!has_sentinel || row.sentinel == sentinel) && row.sub_param_local == sub_param_local {
                     true -> true,
                     false ->
                         has_upper_bound(
@@ -2017,6 +2039,7 @@ machine append_result_upper_bound_full(
                             strict,
                             equal,
                             field_offset,
+                            field_offset_inner,
                             has_sentinel,
                             sentinel,
                             sub_param_local,

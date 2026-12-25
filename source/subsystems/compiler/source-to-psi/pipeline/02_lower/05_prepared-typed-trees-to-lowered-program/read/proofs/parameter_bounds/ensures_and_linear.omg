@@ -1613,6 +1613,23 @@ public machine retain_ensures_field_bound_param(
     strict: bool8,
     program: @mutable |ir|::LoweredProgram
 ) -> bool8 {
+    retain_ensures_field_bound_param_mode(tables, resolved, typed, prepared, target, variable, input, lower, upper, strict, false, program)
+}
+
+machine retain_ensures_field_bound_param_mode(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    typed: @|tside|::TypedSyntaxSideTable,
+    prepared: @|pside|::PreparedSyntaxSideTable,
+    target: |pb_root|::Target,
+    variable: u64,
+    input: u64,
+    lower: bool8,
+    upper: bool8,
+    strict: bool8,
+    allow_param_field: bool8,
+    program: @mutable |ir|::LoweredProgram
+) -> bool8 {
     transition target {
         |pb_root|::Target::Machine { machine_index, postcondition } -> {
             transition !postcondition || machine_index >= (program.machine_count as u64) || machine_index >= program.machines.length || variable >= typed.expr_types.length
@@ -1684,8 +1701,12 @@ public machine retain_ensures_field_bound_param(
                             let found: bool8 = match upper || lower {
                                 true ->
                                     extract_ensures_field_path(tables, resolved, typed, prepared, variable, row, program, false, @mutable bound)
-                                        && bound.param_local == 0 && bound.prefix_depth == 1,
-                                false -> extract_ensures_field_path(tables, resolved, typed, prepared, variable, row, program, true, @mutable bound)
+                                        && ((bound.param_local == 0u32 && bound.prefix_depth == 1u64) || (allow_param_field && !sibling && bound.param_local != 0u32
+                                        && bound.prefix_depth >= 1u64 && bound.prefix_depth <= 2u64)),
+                                false ->
+                                    extract_ensures_field_path(tables, resolved, typed, prepared, variable, row, program, true, @mutable bound)
+                                        && (!allow_param_field || bound.param_local == 0u32 || (!sibling && !bound.has_index && bound.suffix_depth == 0u64
+                                        && bound.prefix_depth >= 1u64 && bound.prefix_depth <= 2u64))
                             };
                             let appended: bool8 = found && |ir|::append_ensures_field_bound(program, bound, row.sym_id);
                             match appended && machine_index < program.guarantees.length {
@@ -1738,9 +1759,27 @@ public machine retain_result_field_guard_disjunction(
             let saved: u64 = program.ensures_field_bound_count;
             mutable stack: [u64; 16];
             stack[0] = body_slot;
-            let ok: bool8 = lower_conj(tables, resolved, typed, prepared, target_row, owner, generation, @mutable stack[..], 1u64, program, 32u64);
+            let allow_param_field: bool8 = guard_field == |ir|::GUARD_RESULT_BOOL;
+            let ok: bool8 = lower_conj(
+                tables,
+                resolved,
+                typed,
+                prepared,
+                target_row,
+                owner,
+                generation,
+                allow_param_field,
+                @mutable stack[..],
+                1u64,
+                program,
+                32u64
+            );
             let after: u64 = program.ensures_field_bound_count;
-            transition ok && after > saved && after <= program.ensures_field_bounds.length {
+            transition ok && after > saved && after <= program.ensures_field_bounds.length && (!allow_param_field || all_bool_param_bounds(
+                    program,
+                    saved,
+                    after
+                )) {
                 true -> {
                     stamp_guard(program, saved, after, guard_field);
                     match owner < program.guarantees.length {
@@ -1779,22 +1818,30 @@ public machine retain_result_field_guard_disjunction(
                                 && op_idx <= slot && op_idx <= typed.expr_types.length && |tside|::type_kind(@typed.pool, typed.expr_types[op_idx - 1u64]) == |tside|::TY_KIND_BOOL {
                             false -> 0u32,
                             true -> {
-                                mutable probe: |ir|::EnsuresFieldBound = |ir|::EnsuresFieldBound { .. };
-                                let ok: bool8 = extract_ensures_field_path(
-                                    tables,
-                                    resolved,
-                                    typed,
-                                    prepared,
-                                    op_idx - 1u64,
-                                    target_row,
-                                    program,
-                                    false,
-                                    @mutable probe
-                                );
-                                match ok && probe.param_local == 0u32 && probe.prefix_depth == 1u64 && !probe.has_index && probe.suffix_depth == 0u64
-                                        && probe.prefix_offsets[0] < 4294967295u32 {
-                                    true -> probe.prefix_offsets[0] + 1u32,
-                                    false -> 0u32
+                                let bare_result: bool8 = (op_idx - 1u64) < tables.expressions.nodes.length && (op_idx - 1u64) < resolved.result_owner.length
+                                    && target_row.sym_id != 0u32 && (tables.expressions.nodes[op_idx - 1u64] in |exprs|::ExpressionNode::Name)
+                                    && resolved.result_owner[op_idx - 1u64] == target_row.sym_id;
+                                match bare_result {
+                                    true -> |ir|::GUARD_RESULT_BOOL,
+                                    false -> {
+                                        mutable probe: |ir|::EnsuresFieldBound = |ir|::EnsuresFieldBound { .. };
+                                        let ok: bool8 = extract_ensures_field_path(
+                                            tables,
+                                            resolved,
+                                            typed,
+                                            prepared,
+                                            op_idx - 1u64,
+                                            target_row,
+                                            program,
+                                            false,
+                                            @mutable probe
+                                        );
+                                        match ok && probe.param_local == 0u32 && probe.prefix_depth == 1u64 && !probe.has_index && probe.suffix_depth == 0u64
+                                                && probe.prefix_offsets[0] < 4294967295u32 {
+                                            true -> probe.prefix_offsets[0] + 1u32,
+                                            false -> 0u32
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -1821,6 +1868,27 @@ public machine retain_result_field_guard_disjunction(
         }
     }
 
+    machine all_bool_param_bounds(
+        program: @|ir|::LoweredProgram,
+        index: u64,
+        limit: u64
+    ) -> bool8
+        requires index <= limit && limit <= program.ensures_field_bounds.length
+        terminates by limit - index {
+        transition index >= limit {
+            true -> true,
+            false -> {
+                let row: |ir|::EnsuresFieldBound = program.ensures_field_bounds[index];
+                let ok: bool8 = row.param_local != 0u32 && row.value_param != 0u32 && !row.value_param_is_length && !row.has_index && row.suffix_depth == 0u64
+                    && row.prefix_depth >= 1u64 && row.prefix_depth <= 2u64 && row.result_peer == 0u32;
+                match ok {
+                    true -> all_bool_param_bounds(program, index + 1u64, limit),
+                    false -> false
+                }
+            }
+        }
+    }
+
     machine lower_conj(
         tables: @|trees|::SyntaxTreeTables,
         resolved: @|rside|::ResolvedSyntaxSideTable,
@@ -1829,6 +1897,7 @@ public machine retain_result_field_guard_disjunction(
         target_row: |ir|::LoweredMachine,
         owner: u64,
         generation: u32,
+        allow_param_field: bool8,
         stack: @mutable [u64],
         count: u64,
         program: @mutable |ir|::LoweredProgram,
@@ -1860,6 +1929,7 @@ public machine retain_result_field_guard_disjunction(
                                             target_row,
                                             owner,
                                             generation,
+                                            allow_param_field,
                                             stack,
                                             top + 2u64,
                                             program,
@@ -1868,8 +1938,21 @@ public machine retain_result_field_guard_disjunction(
                                     }
                                 }
                             },
-                            lower_leaf(tables, resolved, typed, prepared, target_row, owner, slot, program) ->
-                                lower_conj(tables, resolved, typed, prepared, target_row, owner, generation, stack, top, program, remaining - 1u64),
+                            lower_leaf(tables, resolved, typed, prepared, target_row, owner, slot, allow_param_field, program) ->
+                                lower_conj(
+                                    tables,
+                                    resolved,
+                                    typed,
+                                    prepared,
+                                    target_row,
+                                    owner,
+                                    generation,
+                                    allow_param_field,
+                                    stack,
+                                    top,
+                                    program,
+                                    remaining - 1u64
+                                ),
                             _ -> false
                         }
                     }
@@ -1886,6 +1969,7 @@ public machine retain_result_field_guard_disjunction(
         target_row: |ir|::LoweredMachine,
         owner: u64,
         slot: u64,
+        allow_param_field: bool8,
         program: @mutable |ir|::LoweredProgram
     ) -> bool8 {
         let pair: Pair = binary_pair(tables, typed, slot);
@@ -1945,8 +2029,20 @@ public machine retain_result_field_guard_disjunction(
                                 )
                             },
                             is_eq ->
-                                retain_ensures_field_bound_param(tables, resolved, typed, prepared, target, pair.left, pair.right, false, false, false, program)
-                                    || retain_ensures_field_bound_param(
+                                retain_ensures_field_bound_param_mode(
+                                    tables,
+                                    resolved,
+                                    typed,
+                                    prepared,
+                                    target,
+                                    pair.left,
+                                    pair.right,
+                                    false,
+                                    false,
+                                    false,
+                                    allow_param_field,
+                                    program
+                                ) || retain_ensures_field_bound_param_mode(
                                     tables,
                                     resolved,
                                     typed,
@@ -1957,6 +2053,7 @@ public machine retain_result_field_guard_disjunction(
                                     false,
                                     false,
                                     false,
+                                    allow_param_field,
                                     program
                                 ),
                             _ -> {
@@ -1970,7 +2067,7 @@ public machine retain_result_field_guard_disjunction(
                                     true -> pair.left,
                                     false -> pair.right
                                 };
-                                retain_ensures_field_bound_param(
+                                retain_ensures_field_bound_param_mode(
                                     tables,
                                     resolved,
                                     typed,
@@ -1981,8 +2078,9 @@ public machine retain_result_field_guard_disjunction(
                                     false,
                                     true,
                                     strict,
+                                    allow_param_field,
                                     program
-                                ) || retain_ensures_field_bound_param(
+                                ) || retain_ensures_field_bound_param_mode(
                                     tables,
                                     resolved,
                                     typed,
@@ -1993,6 +2091,7 @@ public machine retain_result_field_guard_disjunction(
                                     true,
                                     false,
                                     strict,
+                                    allow_param_field,
                                     program
                                 )
                             }
