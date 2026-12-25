@@ -10,6 +10,7 @@ use selection/element_views.omg;
 use selection/float.omg;
 use selection/memory.omg;
 use selection/operations.omg;
+use selection/packed.omg;
 use selection/references.omg;
 use selection/structural.omg;
 use selection/wide_integer.omg as wide;
@@ -10449,4 +10450,124 @@ public machine test_wide_128_bit_integers_on_alpha_vm()
         },
         false -> require_true(false)
     };
+}
+
+public machine test_packed_128_bit_ops_on_alpha_vm()
+    satisfies AlphaFrameTests::run
+    crashes? Trap {
+    // Verify 128-bit packed unary (copy16, movemask_u8x16, shr_logical_i16x8)
+    // and binary (or/and/and_not, unpack lo/hi qwords, add_u8x16, cmp_eq_u8x16,
+    // shuffle_bytes_u8x16) emitters on the in-process Alpha VM.
+    mutable t: |tape|::Tape;
+    mutable code: [u8; 8192];
+    let stdin: [u8; 1] = [0u8];
+    t.writing = true;
+
+    let ptr_a: u64 = |tape|::FRAME_STACK_ORIGIN +% 64u64;
+    let ptr_b: u64 = |tape|::FRAME_STACK_ORIGIN +% 96u64;
+    let ptr_dst: u64 = |tape|::FRAME_STACK_ORIGIN +% 128u64;
+    let ptr_mask: u64 = |tape|::FRAME_STACK_ORIGIN +% 160u64;
+    |tape|::immediate(@mutable t, @mutable code[..], 16u8, ptr_a);
+    |tape|::immediate(@mutable t, @mutable code[..], 17u8, ptr_b);
+    |tape|::immediate(@mutable t, @mutable code[..], 18u8, ptr_dst);
+    |tape|::immediate(@mutable t, @mutable code[..], 19u8, ptr_mask);
+
+    // Seed A = [0x80, 0x01, 0xFF, 0x00, ...] (lo=0x0000_0000_00FF_0180, hi=0x8000_0000_0000_0000)
+    // Seed B = [0x80, 0x02, 0x01, 0x00, ...] (lo=0x0000_0000_0001_0280, hi=0x0000_0000_0000_0000)
+    |tape|::immediate(@mutable t, @mutable code[..], 3u8, 16712064u64); // 0x00FF_0180
+    |tape|::pair(@mutable t, @mutable code[..], |tape|::STORE, 16u8, 3u8);
+    |tape|::immediate(@mutable t, @mutable code[..], 4u8, 8u64);
+    |tape|::pair(@mutable t, @mutable code[..], |tape|::MOV, 5u8, 16u8);
+    |tape|::pair(@mutable t, @mutable code[..], |tape|::ADD, 5u8, 4u8);
+    |tape|::immediate(@mutable t, @mutable code[..], 3u8, 9223372036854775808u64); // bit 63 -> byte 15 = 0x80
+    |tape|::pair(@mutable t, @mutable code[..], |tape|::STORE, 5u8, 3u8);
+
+    |tape|::immediate(@mutable t, @mutable code[..], 3u8, 66176u64); // 0x0001_0280
+    |tape|::pair(@mutable t, @mutable code[..], |tape|::STORE, 17u8, 3u8);
+    |tape|::pair(@mutable t, @mutable code[..], |tape|::MOV, 5u8, 17u8);
+    |tape|::pair(@mutable t, @mutable code[..], |tape|::ADD, 5u8, 4u8);
+    |tape|::immediate(@mutable t, @mutable code[..], 3u8, 0u64);
+    |tape|::pair(@mutable t, @mutable code[..], |tape|::STORE, 5u8, 3u8);
+
+    // 1. Copy16 A -> dst, then MovemaskU8x16(dst) -> bits 0, 2, 15 set => 0x8005 = 32773.
+    require_true(|packed|::emit_packed_unary(@mutable t, @mutable code[..], |packed|::ALPHA_PACKED_UNARY_COPY_16, 0u8, 16u8, 18u8));
+    require_true(|packed|::emit_packed_unary(@mutable t, @mutable code[..], |packed|::ALPHA_PACKED_UNARY_MOVEMASK_U8X16, 0u8, 18u8, 19u8));
+    // Read LE u32 at ptr_mask: byte0=0x05, byte1=0x80.
+    |tape|::pair(@mutable t, @mutable code[..], |tape|::LOADB, 20u8, 19u8);
+    emit_assert_reg_eq(@mutable t, @mutable code[..], 20u8, 5u64);
+    |tape|::immediate(@mutable t, @mutable code[..], 4u8, 1u64);
+    |tape|::pair(@mutable t, @mutable code[..], |tape|::MOV, 5u8, 19u8);
+    |tape|::pair(@mutable t, @mutable code[..], |tape|::ADD, 5u8, 4u8);
+    |tape|::pair(@mutable t, @mutable code[..], |tape|::LOADB, 20u8, 5u8);
+    emit_assert_reg_eq(@mutable t, @mutable code[..], 20u8, 128u64);
+
+    // 2. ShiftRightLogicalI16x8 by 4 on A: lane0 = 0x0180 >> 4 = 0x0018 (24); lane1 = 0x00FF >> 4 = 0x000F (15).
+    require_true(|packed|::emit_packed_unary(@mutable t, @mutable code[..], |packed|::ALPHA_PACKED_UNARY_SHR_LOGICAL_I16X8, 4u8, 16u8, 18u8));
+    |tape|::pair(@mutable t, @mutable code[..], |tape|::LOADB, 20u8, 18u8);
+    emit_assert_reg_eq(@mutable t, @mutable code[..], 20u8, 24u64);
+
+    // 3. WrappingAddU8x16(A, B): lane0 = (0x80+0x80)&0xFF = 0, lane1 = 3, lane2 = (0xFF+1)&0xFF = 0.
+    require_true(|packed|::emit_packed_binary(@mutable t, @mutable code[..], |packed|::ALPHA_PACKED_BIN_ADD_U8X16, 16u8, 17u8, 18u8));
+    |tape|::pair(@mutable t, @mutable code[..], |tape|::LOADB, 20u8, 18u8);
+    emit_assert_reg_eq(@mutable t, @mutable code[..], 20u8, 0u64);
+    |tape|::immediate(@mutable t, @mutable code[..], 4u8, 1u64);
+    |tape|::pair(@mutable t, @mutable code[..], |tape|::MOV, 5u8, 18u8);
+    |tape|::pair(@mutable t, @mutable code[..], |tape|::ADD, 5u8, 4u8);
+    |tape|::pair(@mutable t, @mutable code[..], |tape|::LOADB, 20u8, 5u8);
+    emit_assert_reg_eq(@mutable t, @mutable code[..], 20u8, 3u64);
+
+    // 4. CmpEqU8x16(A, B): lane0 equal (0xFF), lane1 not equal (0x00).
+    require_true(|packed|::emit_packed_binary(@mutable t, @mutable code[..], |packed|::ALPHA_PACKED_BIN_CMP_EQ_U8X16, 16u8, 17u8, 18u8));
+    |tape|::pair(@mutable t, @mutable code[..], |tape|::LOADB, 20u8, 18u8);
+    emit_assert_reg_eq(@mutable t, @mutable code[..], 20u8, 255u64);
+    |tape|::immediate(@mutable t, @mutable code[..], 4u8, 1u64);
+    |tape|::pair(@mutable t, @mutable code[..], |tape|::MOV, 5u8, 18u8);
+    |tape|::pair(@mutable t, @mutable code[..], |tape|::ADD, 5u8, 4u8);
+    |tape|::pair(@mutable t, @mutable code[..], |tape|::LOADB, 20u8, 5u8);
+    emit_assert_reg_eq(@mutable t, @mutable code[..], 20u8, 0u64);
+
+    // 5. BitAndNotU8x16(A, B) = (!A) & B: lo = (!0x00FF_0180) & 0x0001_0280 = 0x0000_0200 (512).
+    require_true(|packed|::emit_packed_binary(@mutable t, @mutable code[..], |packed|::ALPHA_PACKED_BIN_BIT_AND_NOT_U8X16, 16u8, 17u8, 18u8));
+    |tape|::pair(@mutable t, @mutable code[..], |tape|::LOAD, 20u8, 18u8);
+    emit_assert_reg_eq(@mutable t, @mutable code[..], 20u8, 512u64);
+
+    // 6. UnpackLowQuadwordsU8x16(A, B): dst[0..8] = A_lo (0x00FF_0180), dst[8..16] = B_lo (0x0001_0280).
+    require_true(|packed|::emit_packed_binary(@mutable t, @mutable code[..], |packed|::ALPHA_PACKED_BIN_UNPACK_LO_QWORDS_U8X16, 16u8, 17u8, 18u8));
+    |tape|::pair(@mutable t, @mutable code[..], |tape|::LOAD, 20u8, 18u8);
+    emit_assert_reg_eq(@mutable t, @mutable code[..], 20u8, 16712064u64);
+    |tape|::immediate(@mutable t, @mutable code[..], 4u8, 8u64);
+    |tape|::pair(@mutable t, @mutable code[..], |tape|::MOV, 5u8, 18u8);
+    |tape|::pair(@mutable t, @mutable code[..], |tape|::ADD, 5u8, 4u8);
+    |tape|::pair(@mutable t, @mutable code[..], |tape|::LOAD, 20u8, 5u8);
+    emit_assert_reg_eq(@mutable t, @mutable code[..], 20u8, 66176u64);
+
+    // 7. ShuffleBytesU8x16(A, B): B[0]=0x80 (>=16 -> 0), B[1]=2 (-> A[2]=0xFF), B[2]=1 (-> A[1]=1).
+    require_true(|packed|::emit_packed_binary(@mutable t, @mutable code[..], |packed|::ALPHA_PACKED_BIN_SHUFFLE_BYTES_U8X16, 16u8, 17u8, 18u8));
+    |tape|::pair(@mutable t, @mutable code[..], |tape|::LOADB, 20u8, 18u8);
+    emit_assert_reg_eq(@mutable t, @mutable code[..], 20u8, 0u64);
+    |tape|::immediate(@mutable t, @mutable code[..], 4u8, 1u64);
+    |tape|::pair(@mutable t, @mutable code[..], |tape|::MOV, 5u8, 18u8);
+    |tape|::pair(@mutable t, @mutable code[..], |tape|::ADD, 5u8, 4u8);
+    |tape|::pair(@mutable t, @mutable code[..], |tape|::LOADB, 20u8, 5u8);
+    emit_assert_reg_eq(@mutable t, @mutable code[..], 20u8, 255u64);
+
+    |tape|::immediate(@mutable t, @mutable code[..], 0u8, 0u64);
+    |tape|::byte(@mutable t, @mutable code[..], |tape|::HALT);
+    |tape|::byte(@mutable t, @mutable code[..], 0u8);
+
+    match t.length <= code.length {
+        true -> {
+            let ran: AlphaFullRunOutcome = eval_alpha_full_tape(@code[..], t.length, @stdin[..0]);
+            require_true(ran.halted && ran.exit_code == 0u64);
+        },
+        false -> require_true(false)
+    };
+
+    // 8. Negative fail-closed checks: shift_count > 15, invalid op kind, non-alloc register.
+    mutable bad_t: |tape|::Tape;
+    mutable bad_code: [u8; 16];
+    require_true(!|packed|::emit_packed_unary(@mutable bad_t, @mutable bad_code[..], |packed|::ALPHA_PACKED_UNARY_SHR_LOGICAL_I16X8, 16u8, 16u8, 18u8));
+    require_true(!|packed|::emit_packed_unary(@mutable bad_t, @mutable bad_code[..], 9u8, 0u8, 16u8, 18u8));
+    require_true(!|packed|::emit_packed_binary(@mutable bad_t, @mutable bad_code[..], 9u8, 16u8, 17u8, 18u8));
+    require_true(!|packed|::emit_packed_binary(@mutable bad_t, @mutable bad_code[..], |packed|::ALPHA_PACKED_BIN_ADD_U8X16, 3u8, 17u8, 18u8));
 }

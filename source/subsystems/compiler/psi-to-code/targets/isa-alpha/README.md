@@ -13,7 +13,7 @@ Each value already has a register or spill slot.
 | [Tape layout](encoding.omg) | Start at `encode`. Resolve machine entries and local jumps in a sizing pass, then emit the program. |
 | [Calling convention](../target/alpha_abi.omg) | R0 carries results. R16 through R23 carry arguments. R24 through R31 survive calls. |
 | [Frames and calls](lowering/frame.omg) | Address spills, preserve live registers and stage simultaneous arguments. |
-| [Instruction forms](selection/operations.omg) | Emit wrapping, saturating and trapping integer arithmetic, shifts, width conversions, flag-free comparisons and console ops (with sibling selection modules `memory.omg`, `byte_sequences.omg`, `element_views.omg`, `structural.omg`, `references.omg`, `float.omg` and `wide_integer.omg`). |
+| [Instruction forms](selection/operations.omg) | Emit wrapping, saturating and trapping integer arithmetic, shifts, width conversions, flag-free comparisons and console ops (with sibling selection modules `memory.omg`, `byte_sequences.omg`, `element_views.omg`, `structural.omg`, `references.omg`, `float.omg`, `wide_integer.omg` and `packed.omg`). |
 | [Tape writer](tape.omg) | Encode little-endian operands and absolute offsets for the [Alpha VM](../../../../../../bootstrap/alpha/SEMANTICS.md). |
 
 ## Try it
