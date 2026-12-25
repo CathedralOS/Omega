@@ -84,7 +84,9 @@ continue or stop. Its private `stepV`, `stepI`, `stepE` and
 `stepP` helpers return `NextV`, `NextI`, `NextE` or `NextP` when execution
 can continue. The matching `Stop` variant carries the entire terminal outcome.
 The checked store uses `checkV`, a bound integer uses `stepB`, a bound view or
-array `.len` uses `stepL`, and a checked pure scalar outcome uses `stepC`. Delta
+array `.len` uses `stepL`, a checked pure scalar outcome uses `stepC`, a direct
+static place scalar read uses `readI`, a direct immutable record scalar field
+uses `fldI`, and a direct-base scalar index read uses `idxI`. Delta
 parentheses delimit tokens, so the emitter omits whitespace beside them
 in these repeated patterns. This saves space in the construction profile
 without changing the operands or the order of the arms. The compiler and
@@ -114,9 +116,12 @@ Replay a saved module with the runtime from its compiler revision.
 
 A machine keeps its mutable parameter storage across state transfers. The
 compiler records the next root identifier after allocating those parameters.
-A state with ordinary value arguments can release every root allocated since
-that point. A view argument can borrow a local array, so transfers into a state
-with view parameters also preserve any roots referenced by its arguments.
+A state with ordinary value arguments calls `rel_since` to release every root
+allocated since that point, returning the existing store untouched when no newer
+roots exist. A view argument can borrow a local array, so transfers into a state
+with view parameters pass only those view arguments to `epsilon_compiled_retain_state`
+(which likewise returns the store untouched when no newer roots exist) and leave
+non-view scalar arguments on the direct/unboxed path.
 Returning from the machine releases its parameter storage as well.
 
 On Linux x86-64, run this from the repository root with a complete Epsilon

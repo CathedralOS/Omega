@@ -60,6 +60,62 @@
     ((EpsilonCompiledTrap kind) (StopB (EpsilonEvaluatorTrap kind output)))
     ((EpsilonCompiledInternal offset) (StopB (EpsilonEvaluatorInternal offset)))))
 
+(def readI ((place EpsilonRuntimePlace) (store EpsilonRuntimeStore)
+  (offset Int)) EpsilonCompiledBindingStep
+  (match (epsilon_runtime_read place store)
+    (NoEpsilonRuntimeValue (StopB (EpsilonEvaluatorInternal offset)))
+    ((SomeEpsilonRuntimeValue value) (stepB value offset))))
+
+(def fldI ((value EpsilonRuntimeValue) (field EpsilonCompiledField)
+  (offset Int)) EpsilonCompiledBindingStep
+  (match field
+    ((FieldInfo low high start end t)
+      (match (epsilon_runtime_project value (EpsilonRuntimeField start t))
+        (NoEpsilonRuntimeValue (StopB (EpsilonEvaluatorInternal 0)))
+        ((SomeEpsilonRuntimeValue projected) (stepB projected offset))))))
+
+(def idxI ((baseValue EpsilonRuntimeValue) (index Int)
+  (store EpsilonRuntimeStore) (output Bytes)) EpsilonCompiledBindingStep
+  (match baseValue
+    ((EpsilonRuntimeInteger scalar) (StopB (EpsilonEvaluatorInternal 0)))
+    ((EpsilonRuntimeSumValue caseValue payloads) (StopB (EpsilonEvaluatorInternal 0)))
+    ((EpsilonRuntimeViewValue view)
+      (match view
+        ((EpsilonRuntimeViewAt backing element low high)
+          (if (if (lt index 0) 1 (if (lt index (- high low)) 0 1))
+            (StopB (EpsilonEvaluatorTrap 6 output))
+            (if (if (lt low 0) 1 (lt high low))
+              (StopB (EpsilonEvaluatorInternal 0))
+              (match backing
+                ((EpsilonRuntimeLiteralBacking bytes)
+                  (if (lt (bytes_length bytes) high)
+                    (StopB (EpsilonEvaluatorInternal 0))
+                    (NextB (bytes_get bytes (+ low index)))))
+                ((EpsilonRuntimeSnapshotBacking snapshot)
+                  (match (epsilon_runtime_view_read_snapshot snapshot (+ low index) high)
+                    (NoEpsilonRuntimeValue (StopB (EpsilonEvaluatorInternal 0)))
+                    ((SomeEpsilonRuntimeValue value) (stepB value 0))))
+                ((EpsilonRuntimePlaceBacking place)
+                  (match (epsilon_runtime_read place store)
+                    (NoEpsilonRuntimeValue (StopB (EpsilonEvaluatorInternal 0)))
+                    ((SomeEpsilonRuntimeValue value)
+                      (match (epsilon_runtime_view_read_snapshot value (+ low index) high)
+                        (NoEpsilonRuntimeValue (StopB (EpsilonEvaluatorInternal 0)))
+                        ((SomeEpsilonRuntimeValue elem) (stepB elem 0))))))))))))
+    ((EpsilonRuntimeAggregate typeValue children)
+      (match typeValue
+        ((EpsilonArrayType start end element lengthValue)
+          (if (if (lt index 0) 1 (if (lt index (epsilon_integer_literal_value lengthValue)) 0 1))
+            (StopB (EpsilonEvaluatorTrap 6 output))
+            (match (epsilon_runtime_read_array_child typeValue index children)
+              (NoEpsilonRuntimeValue (StopB (EpsilonEvaluatorInternal 0)))
+              ((SomeEpsilonRuntimeValue elem) (stepB elem 0)))))
+        ((EpsilonI32Type start end) (StopB (EpsilonEvaluatorInternal start)))
+        ((EpsilonU8Type start end) (StopB (EpsilonEvaluatorInternal start)))
+        ((EpsilonNeverType start end) (StopB (EpsilonEvaluatorInternal start)))
+        ((EpsilonNamedType start end name) (StopB (EpsilonEvaluatorInternal start)))
+        ((EpsilonViewType start end element) (StopB (EpsilonEvaluatorInternal start)))))))
+
 (def stepI ((outcome EpsilonEvaluatorOutcome) (offset Int)) EpsilonCompiledScalarStep
   (match outcome
     ((EpsilonEvaluatorValue value place store output)
