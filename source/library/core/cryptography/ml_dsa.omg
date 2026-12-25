@@ -6,6 +6,7 @@
 // memory-erasure audit. Callers must supply cryptographically secure random
 // bytes for `seed` (and `rnd` when using hedged signing) from an OS CSPRNG.
 use collections/byte_observation.omg as byte_obs;
+use collections/slice.omg as slice_ops;
 use cryptography/sha3.omg;
 use math/nat.omg;
 
@@ -27,7 +28,29 @@ const TWO_GAMMA2: u32 = 523776u32;
 const OMEGA_MAX: u64 = 55u64;
 const C_TILDE_LEN: u64 = 48u64;
 const INV_256_MOD_Q: u32 = 8347681u32;
-const ROOT_ZETA: u32 = 1753u32;
+
+const NTT_ZETAS: [u32; 256] = [
+    1u32, 4808194u32, 3765607u32, 3761513u32, 5178923u32, 5496691u32, 5234739u32, 5178987u32, 7778734u32, 3542485u32, 2682288u32, 2129892u32, 3764867u32,
+    7375178u32, 557458u32, 7159240u32, 5010068u32, 4317364u32, 2663378u32, 6705802u32, 4855975u32, 7946292u32, 676590u32, 7044481u32, 5152541u32, 1714295u32,
+    2453983u32, 1460718u32, 7737789u32, 4795319u32, 2815639u32, 2283733u32, 3602218u32, 3182878u32, 2740543u32, 4793971u32, 5269599u32, 2101410u32, 3704823u32,
+    1159875u32, 394148u32, 928749u32, 1095468u32, 4874037u32, 2071829u32, 4361428u32, 3241972u32, 2156050u32, 3415069u32, 1759347u32, 7562881u32, 4805951u32,
+    3756790u32, 6444618u32, 6663429u32, 4430364u32, 5483103u32, 3192354u32, 556856u32, 3870317u32, 2917338u32, 1853806u32, 3345963u32, 1858416u32, 3073009u32,
+    1277625u32, 5744944u32, 3852015u32, 4183372u32, 5157610u32, 5258977u32, 8106357u32, 2508980u32, 2028118u32, 1937570u32, 4564692u32, 2811291u32, 5396636u32,
+    7270901u32, 4158088u32, 1528066u32, 482649u32, 1148858u32, 5418153u32, 7814814u32, 169688u32, 2462444u32, 5046034u32, 4213992u32, 4892034u32, 1987814u32,
+    5183169u32, 1736313u32, 235407u32, 5130263u32, 3258457u32, 5801164u32, 1787943u32, 5989328u32, 6125690u32, 3482206u32, 4197502u32, 7080401u32, 6018354u32,
+    7062739u32, 2461387u32, 3035980u32, 621164u32, 3901472u32, 7153756u32, 2925816u32, 3374250u32, 1356448u32, 5604662u32, 2683270u32, 5601629u32, 4912752u32,
+    2312838u32, 7727142u32, 7921254u32, 348812u32, 8052569u32, 1011223u32, 6026202u32, 4561790u32, 6458164u32, 6143691u32, 1744507u32, 1753u32, 6444997u32,
+    5720892u32, 6924527u32, 2660408u32, 6600190u32, 8321269u32, 2772600u32, 1182243u32, 87208u32, 636927u32, 4415111u32, 4423672u32, 6084020u32, 5095502u32,
+    4663471u32, 8352605u32, 822541u32, 1009365u32, 5926272u32, 6400920u32, 1596822u32, 4423473u32, 4620952u32, 6695264u32, 4969849u32, 2678278u32, 4611469u32,
+    4829411u32, 635956u32, 8129971u32, 5925040u32, 4234153u32, 6607829u32, 2192938u32, 6653329u32, 2387513u32, 4768667u32, 8111961u32, 5199961u32, 3747250u32,
+    2296099u32, 1239911u32, 4541938u32, 3195676u32, 2642980u32, 1254190u32, 8368000u32, 2998219u32, 141835u32, 8291116u32, 2513018u32, 7025525u32, 613238u32,
+    7070156u32, 6161950u32, 7921677u32, 6458423u32, 4040196u32, 4908348u32, 2039144u32, 6500539u32, 7561656u32, 6201452u32, 6757063u32, 2105286u32, 6006015u32,
+    6346610u32, 586241u32, 7200804u32, 527981u32, 5637006u32, 6903432u32, 1994046u32, 2491325u32, 6987258u32, 507927u32, 7192532u32, 7655613u32, 6545891u32,
+    5346675u32, 8041997u32, 2647994u32, 3009748u32, 5767564u32, 4148469u32, 749577u32, 4357667u32, 3980599u32, 2569011u32, 6764887u32, 1723229u32, 1665318u32,
+    2028038u32, 1163598u32, 5011144u32, 3994671u32, 8368538u32, 7009900u32, 3020393u32, 3363542u32, 214880u32, 545376u32, 7609976u32, 3105558u32, 7277073u32,
+    508145u32, 7826699u32, 860144u32, 3430436u32, 140244u32, 6866265u32, 6195333u32, 3123762u32, 2358373u32, 6187330u32, 5365997u32, 6663603u32, 2926054u32,
+    7987710u32, 8077412u32, 3531229u32, 4405932u32, 4606686u32, 1900052u32, 7598542u32, 1054478u32, 7648983u32
+];
 
 data Poly [copy] {
     coeffs: [u32; 256];
@@ -41,10 +64,6 @@ data PolyVecL [copy] {
     polys: [Poly; 5];
 }
 
-data NttTable {
-    zetas: [u32; 256];
-}
-
 data DecomposeResult [copy] {
     high_bits: u32;
     low_mod_q: u32;
@@ -54,6 +73,17 @@ data DecomposeResult [copy] {
 data Power2RoundResult [copy] {
     high_bits: u32;
     low_biased: u32;
+}
+
+machine load_mod_q(
+    raw: u32
+) -> u32
+    ensures result < 8380417u32
+    reaches none {
+    match raw < 8380417u32 {
+        true -> raw,
+        false -> raw % 8380417u32
+    }
 }
 
 machine add_mod_q(
@@ -95,6 +125,8 @@ machine neg_mod_q(
     }
 }
 
+// Exact single-subtraction Barrett reduction mod 8,380,417 for products < Q^2:
+// floor(2^48 / 8380417) = 33,587,228 guarantees 0 <= prod - q_hat * Q < 2 * Q.
 machine mul_mod_q(
     left: u32,
     right: u32
@@ -102,7 +134,17 @@ machine mul_mod_q(
     requires left < 8380417u32 && right < 8380417u32
     ensures result < 8380417u32
     reaches none {
-    (((left as u64) * (right as u64)) % 8380417u64) as u32
+    let product: u64 = (left as u64) * (right as u64);
+    let quotient: u64 = ((product >> 16u64) *% 33587228u64) >> 32u64;
+    let rem: u64 = product -% (quotient *% 8380417u64);
+    let reduced: u64 = match rem >= 8380417u64 {
+        true -> rem -% 8380417u64,
+        false -> rem
+    };
+    match reduced < 8380417u64 {
+        true -> reduced as u32,
+        false -> (reduced % 8380417u64) as u32
+    }
 }
 
 machine centered_abs(
@@ -113,79 +155,6 @@ machine centered_abs(
     match value <= 4190208u32 {
         true -> value,
         false -> 8380417u32 - value
-    }
-}
-
-machine bit_rev8(
-    value: u64
-) -> u64
-    requires value < 256u64
-    ensures result < 256u64
-    reaches none {
-    let b0: u64 = (value & 1u64) << 7u64;
-    let b1: u64 = ((value >> 1u64) & 1u64) << 6u64;
-    let b2: u64 = ((value >> 2u64) & 1u64) << 5u64;
-    let b3: u64 = ((value >> 3u64) & 1u64) << 4u64;
-    let b4: u64 = ((value >> 4u64) & 1u64) << 3u64;
-    let b5: u64 = ((value >> 5u64) & 1u64) << 2u64;
-    let b6: u64 = ((value >> 6u64) & 1u64) << 1u64;
-    let b7: u64 = (value >> 7u64) & 1u64;
-    (b0 | b1 | b2 | b3 | b4 | b5 | b6 | b7) & 255u64
-}
-
-machine pow_zeta(
-    exponent: u64
-) -> u32
-    requires exponent < 256u64
-    ensures result < 8380417u32
-    reaches none {
-    pow_loop(1u32, ROOT_ZETA, exponent, 0u64)
-
-    machine pow_loop(
-        accumulator: u32,
-        base: u32,
-        remaining: u64,
-        step_index: u64
-    ) -> u32
-        requires accumulator < 8380417u32 && base < 8380417u32 && step_index <= 8u64
-        ensures result < 8380417u32
-        reaches none
-        terminates by step_index -> |nat|::Nat::IncreasingTo(8u64) {
-        transition step_index < 8u64 {
-            true -> {
-                let next_acc: u32 = match (remaining & 1u64) == 1u64 {
-                    true -> mul_mod_q(accumulator, base),
-                    false -> accumulator
-                };
-                let next_base: u32 = mul_mod_q(base, base);
-                pow_loop(next_acc, next_base, remaining >> 1u64, step_index + 1u64)
-            },
-            _ -> accumulator
-        }
-    }
-}
-
-machine init_ntt_table(
-) -> NttTable
-    reaches none {
-    mutable table: NttTable;
-    fill_loop(@mutable table, 0u64);
-    table
-
-    machine fill_loop(
-        table: @mutable NttTable,
-        entry_index: u64
-    )
-        requires entry_index <= 256u64
-        reaches none
-        terminates by entry_index -> |nat|::Nat::IncreasingTo(256u64) {
-        transition entry_index < 256u64 {
-            true -> {
-                table.zetas[entry_index] = pow_zeta(bit_rev8(entry_index));
-                fill_loop(table, entry_index + 1u64)
-            },
-            _ -> {}
-        }
     }
 }
 
@@ -201,13 +170,16 @@ machine zero_poly(
     )
         requires coeff_index <= 256u64
         reaches none
-        terminates by coeff_index -> |nat|::Nat::IncreasingTo(256u64) {
-        transition coeff_index < 256u64 {
+        terminates by 256u64 - coeff_index {
+        transition coeff_index + 4u64 <= 256u64 {
             true -> {
                 poly.coeffs[coeff_index] = 0u32;
-                clear_loop(poly, coeff_index + 1u64)
+                poly.coeffs[coeff_index + 1u64] = 0u32;
+                poly.coeffs[coeff_index + 2u64] = 0u32;
+                poly.coeffs[coeff_index + 3u64] = 0u32;
+                clear_loop(poly, coeff_index + 4u64)
             },
-            _ -> {}
+            false -> {}
         }
     }
 }
@@ -229,8 +201,8 @@ machine poly_add_in_place(
         terminates by coeff_index -> |nat|::Nat::IncreasingTo(256u64) {
         transition coeff_index < 256u64 {
             true -> {
-                let left: u32 = accumulator.coeffs[coeff_index] % 8380417u32;
-                let right: u32 = other.coeffs[coeff_index] % 8380417u32;
+                let left: u32 = load_mod_q(accumulator.coeffs[coeff_index]);
+                let right: u32 = load_mod_q(other.coeffs[coeff_index]);
                 accumulator.coeffs[coeff_index] = add_mod_q(left, right);
                 add_loop(accumulator, other, coeff_index + 1u64)
             },
@@ -256,8 +228,8 @@ machine poly_sub_in_place(
         terminates by coeff_index -> |nat|::Nat::IncreasingTo(256u64) {
         transition coeff_index < 256u64 {
             true -> {
-                let left: u32 = accumulator.coeffs[coeff_index] % 8380417u32;
-                let right: u32 = other.coeffs[coeff_index] % 8380417u32;
+                let left: u32 = load_mod_q(accumulator.coeffs[coeff_index]);
+                let right: u32 = load_mod_q(other.coeffs[coeff_index]);
                 accumulator.coeffs[coeff_index] = sub_mod_q(left, right);
                 sub_loop(accumulator, other, coeff_index + 1u64)
             },
@@ -285,9 +257,9 @@ machine poly_pointwise_mul_acc(
         terminates by coeff_index -> |nat|::Nat::IncreasingTo(256u64) {
         transition coeff_index < 256u64 {
             true -> {
-                let first: u32 = left.coeffs[coeff_index] % 8380417u32;
-                let second: u32 = right.coeffs[coeff_index] % 8380417u32;
-                let current: u32 = accumulator.coeffs[coeff_index] % 8380417u32;
+                let first: u32 = load_mod_q(left.coeffs[coeff_index]);
+                let second: u32 = load_mod_q(right.coeffs[coeff_index]);
+                let current: u32 = load_mod_q(accumulator.coeffs[coeff_index]);
                 accumulator.coeffs[coeff_index] = add_mod_q(current, mul_mod_q(first, second));
                 mul_loop(left, right, accumulator, coeff_index + 1u64)
             },
@@ -313,8 +285,8 @@ machine poly_pointwise_mul_in_place(
         terminates by coeff_index -> |nat|::Nat::IncreasingTo(256u64) {
         transition coeff_index < 256u64 {
             true -> {
-                let left: u32 = accumulator.coeffs[coeff_index] % 8380417u32;
-                let right: u32 = other.coeffs[coeff_index] % 8380417u32;
+                let left: u32 = load_mod_q(accumulator.coeffs[coeff_index]);
+                let right: u32 = load_mod_q(other.coeffs[coeff_index]);
                 accumulator.coeffs[coeff_index] = mul_mod_q(left, right);
                 mul_loop(accumulator, other, coeff_index + 1u64)
             },
@@ -340,7 +312,7 @@ machine poly_norm_lt(
         terminates by coeff_index -> |nat|::Nat::IncreasingTo(256u64) {
         transition coeff_index < 256u64 {
             true ->
-                match centered_abs(poly.coeffs[coeff_index] % 8380417u32) < bound {
+                match centered_abs(load_mod_q(poly.coeffs[coeff_index])) < bound {
                     true -> check_loop(poly, bound, coeff_index + 1u64),
                     false -> false
                 },
@@ -351,15 +323,13 @@ machine poly_norm_lt(
 
 // Algorithm 41: Forward NTT for ML-DSA (8 layers: half_len = 128 down to 1).
 machine ntt(
-    poly: @mutable Poly,
-    table: @NttTable
+    poly: @mutable Poly
 )
     reaches none {
-    layer_loop(poly, table, 128u64, 0u64, 0u64)
+    layer_loop(poly, 128u64, 0u64, 0u64)
 
     machine layer_loop(
         poly: @mutable Poly,
-        table: @NttTable,
         half_len: u64,
         zeta_cursor: u64,
         layer_index: u64
@@ -369,8 +339,8 @@ machine ntt(
         terminates by layer_index -> |nat|::Nat::IncreasingTo(8u64) {
         transition layer_index < 8u64 && half_len >= 1u64 {
             true -> {
-                let next_cursor: u64 = block_loop(poly, table, half_len, 0u64, zeta_cursor, 128u64);
-                layer_loop(poly, table, half_len / 2u64, next_cursor, layer_index + 1u64)
+                let next_cursor: u64 = block_loop(poly, half_len, 0u64, zeta_cursor, 128u64);
+                layer_loop(poly, half_len >> 1u64, next_cursor, layer_index + 1u64)
             },
             _ -> {}
         }
@@ -378,7 +348,6 @@ machine ntt(
 
     machine block_loop(
         poly: @mutable Poly,
-        table: @NttTable,
         half_len: u64,
         start: u64,
         zeta_cursor: u64,
@@ -392,9 +361,9 @@ machine ntt(
         transition fuel > 0u64 && start + step <= 256u64 && zeta_cursor + 1u64 < 256u64 {
             true -> {
                 let next_cursor: u64 = zeta_cursor + 1u64;
-                let zeta: u32 = table.zetas[next_cursor] % 8380417u32;
+                let zeta: u32 = load_mod_q(NTT_ZETAS[next_cursor]);
                 butterfly_loop(poly, start, half_len, zeta, 0u64);
-                block_loop(poly, table, half_len, start + step, next_cursor, fuel - 1u64)
+                block_loop(poly, half_len, start + step, next_cursor, fuel - 1u64)
             },
             _ -> zeta_cursor
         }
@@ -416,8 +385,8 @@ machine ntt(
                 let hi_index: u64 = lo_index + half_len;
                 match lo_index < 256u64 && hi_index < 256u64 {
                     true -> {
-                        let lo_val: u32 = poly.coeffs[lo_index] % 8380417u32;
-                        let hi_val: u32 = poly.coeffs[hi_index] % 8380417u32;
+                        let lo_val: u32 = load_mod_q(poly.coeffs[lo_index]);
+                        let hi_val: u32 = load_mod_q(poly.coeffs[hi_index]);
                         let prod: u32 = mul_mod_q(zeta, hi_val);
                         poly.coeffs[hi_index] = sub_mod_q(lo_val, prod);
                         poly.coeffs[lo_index] = add_mod_q(lo_val, prod);
@@ -433,16 +402,14 @@ machine ntt(
 
 // Algorithm 42: Inverse NTT for ML-DSA (8 layers: half_len = 1 up to 128).
 machine inv_ntt(
-    poly: @mutable Poly,
-    table: @NttTable
+    poly: @mutable Poly
 )
     reaches none {
-    layer_loop(poly, table, 1u64, 256u64, 0u64);
+    layer_loop(poly, 1u64, 256u64, 0u64);
     scale_loop(poly, 0u64)
 
     machine layer_loop(
         poly: @mutable Poly,
-        table: @NttTable,
         half_len: u64,
         zeta_cursor: u64,
         layer_index: u64
@@ -452,8 +419,8 @@ machine inv_ntt(
         terminates by layer_index -> |nat|::Nat::IncreasingTo(8u64) {
         transition layer_index < 8u64 && half_len <= 128u64 {
             true -> {
-                let next_cursor: u64 = block_loop(poly, table, half_len, 0u64, zeta_cursor, 128u64);
-                layer_loop(poly, table, half_len + half_len, next_cursor, layer_index + 1u64)
+                let next_cursor: u64 = block_loop(poly, half_len, 0u64, zeta_cursor, 128u64);
+                layer_loop(poly, half_len + half_len, next_cursor, layer_index + 1u64)
             },
             _ -> {}
         }
@@ -461,7 +428,6 @@ machine inv_ntt(
 
     machine block_loop(
         poly: @mutable Poly,
-        table: @NttTable,
         half_len: u64,
         start: u64,
         zeta_cursor: u64,
@@ -475,9 +441,9 @@ machine inv_ntt(
         transition fuel > 0u64 && start + step <= 256u64 && zeta_cursor > 0u64 {
             true -> {
                 let next_cursor: u64 = zeta_cursor - 1u64;
-                let zeta: u32 = table.zetas[next_cursor] % 8380417u32;
+                let zeta: u32 = load_mod_q(NTT_ZETAS[next_cursor]);
                 butterfly_loop(poly, start, half_len, zeta, 0u64);
-                block_loop(poly, table, half_len, start + step, next_cursor, fuel - 1u64)
+                block_loop(poly, half_len, start + step, next_cursor, fuel - 1u64)
             },
             _ -> zeta_cursor
         }
@@ -499,8 +465,8 @@ machine inv_ntt(
                 let hi_index: u64 = lo_index + half_len;
                 match lo_index < 256u64 && hi_index < 256u64 {
                     true -> {
-                        let lo_val: u32 = poly.coeffs[lo_index] % 8380417u32;
-                        let hi_val: u32 = poly.coeffs[hi_index] % 8380417u32;
+                        let lo_val: u32 = load_mod_q(poly.coeffs[lo_index]);
+                        let hi_val: u32 = load_mod_q(poly.coeffs[hi_index]);
                         poly.coeffs[lo_index] = add_mod_q(lo_val, hi_val);
                         poly.coeffs[hi_index] = mul_mod_q(zeta, sub_mod_q(hi_val, lo_val));
                     },
@@ -521,7 +487,7 @@ machine inv_ntt(
         terminates by coeff_index -> |nat|::Nat::IncreasingTo(256u64) {
         transition coeff_index < 256u64 {
             true -> {
-                let value: u32 = poly.coeffs[coeff_index] % 8380417u32;
+                let value: u32 = load_mod_q(poly.coeffs[coeff_index]);
                 poly.coeffs[coeff_index] = mul_mod_q(value, INV_256_MOD_Q);
                 scale_loop(poly, coeff_index + 1u64)
             },
@@ -553,14 +519,29 @@ machine power2_round(
 }
 
 // Algorithm 36: Decompose(r) for gamma2 = 261888 (2*gamma2 = 523776, m = 16).
+// Exact Barrett division by 523,776 using floor(2^32 / 523776) = 8,200.
 machine decompose(
     value: u32
 ) -> DecomposeResult
     requires value < 8380417u32
     ensures result.low_mod_q < 8380417u32
     reaches none {
-    let remaining: u32 = value % TWO_GAMMA2;
-    let base_high: u32 = value / TWO_GAMMA2;
+    let value64: u64 = value as u64;
+    let q_hat: u64 = (value64 *% 8200u64) >> 32u64;
+    let r_hat: u64 = value64 -% (q_hat *% 523776u64);
+    let exact_high: u64 = match r_hat >= 523776u64 {
+        true -> q_hat +% 1u64,
+        false -> q_hat
+    };
+    let exact_rem: u64 = match r_hat >= 523776u64 {
+        true -> r_hat -% 523776u64,
+        false -> r_hat
+    };
+    let remaining: u32 = match exact_rem < 523776u64 {
+        true -> exact_rem as u32,
+        false -> value % TWO_GAMMA2
+    };
+    let base_high: u32 = exact_high as u32;
     match remaining > GAMMA2 {
         true -> {
             let neg_r0: u32 = TWO_GAMMA2 - remaining;
@@ -631,7 +612,8 @@ machine use_hint_coeff(
     }
 }
 
-// Algorithm 30: RejNTTPoly(rho || byte0 || byte1).
+// Algorithm 30: RejNTTPoly(rho || byte0 || byte1), squeezing full 168-byte
+// SHAKE128 blocks at a time.
 machine rej_ntt_poly(
     rho: @[u8],
     col_byte: u8,
@@ -646,10 +628,12 @@ machine rej_ntt_poly(
     |sha3|::absorb_byte(@mutable sponge, col_byte);
     |sha3|::absorb_byte(@mutable sponge, row_byte);
     |sha3|::finalize(@mutable sponge);
-    reject_loop(@mutable sponge, output, 0u64)
+    mutable block: [u8; 168];
+    block_loop(@mutable sponge, @mutable block, output, 0u64)
 
-    machine reject_loop(
+    machine block_loop(
         sponge: @mutable |sha3|::Sponge,
+        block: @mutable [u8; 168],
         output: @mutable Poly,
         filled: u64
     )
@@ -658,9 +642,29 @@ machine rej_ntt_poly(
         terminates? {
         transition filled < 256u64 {
             true -> {
-                let b0: u32 = |sha3|::squeeze_byte(sponge) as u32;
-                let b1: u32 = |sha3|::squeeze_byte(sponge) as u32;
-                let b2: u32 = (|sha3|::squeeze_byte(sponge) as u32) & 0x7fu32;
+                |sha3|::squeeze(sponge, @mutable block[..]);
+                let next_filled: u64 = consume_block(block, output, 0u64, filled);
+                block_loop(sponge, block, output, next_filled)
+            },
+            false -> {}
+        }
+    }
+
+    machine consume_block(
+        block: @[u8; 168],
+        output: @mutable Poly,
+        pos: u64,
+        filled: u64
+    ) -> u64
+        requires pos <= 168u64 && filled <= 256u64
+        ensures result <= 256u64
+        reaches none
+        terminates by 168u64 - pos {
+        transition pos + 3u64 <= 168u64 && filled < 256u64 {
+            true -> {
+                let b0: u32 = block[pos] as u32;
+                let b1: u32 = block[pos + 1u64] as u32;
+                let b2: u32 = (block[pos + 2u64] as u32) & 0x7fu32;
                 let cand: u32 = b0 | (b1 <<% 8u32) | (b2 <<% 16u32);
                 let next_filled: u64 = match cand < 8380417u32 {
                     true -> {
@@ -669,14 +673,15 @@ machine rej_ntt_poly(
                     },
                     false -> filled
                 };
-                reject_loop(sponge, output, next_filled)
+                consume_block(block, output, pos + 3u64, next_filled)
             },
-            _ -> {}
+            false -> filled
         }
     }
 }
 
-// Algorithm 31: RejBoundedPoly for eta = 4 from SHAKE256(rho_prime || lo || hi).
+// Algorithm 31: RejBoundedPoly for eta = 4 from SHAKE256(rho_prime || lo || hi),
+// squeezing full 136-byte SHAKE256 blocks at a time.
 machine rej_bounded_poly_eta4(
     rho_prime: @[u8],
     nonce: u64,
@@ -690,10 +695,12 @@ machine rej_bounded_poly_eta4(
     |sha3|::absorb_byte(@mutable sponge, (nonce & 0xffu64) as u8);
     |sha3|::absorb_byte(@mutable sponge, 0u8);
     |sha3|::finalize(@mutable sponge);
-    reject_loop(@mutable sponge, output, 0u64)
+    mutable block: [u8; 136];
+    block_loop(@mutable sponge, @mutable block, output, 0u64)
 
-    machine reject_loop(
+    machine block_loop(
         sponge: @mutable |sha3|::Sponge,
+        block: @mutable [u8; 136],
         output: @mutable Poly,
         filled: u64
     )
@@ -702,7 +709,27 @@ machine rej_bounded_poly_eta4(
         terminates? {
         transition filled < 256u64 {
             true -> {
-                let raw: u32 = |sha3|::squeeze_byte(sponge) as u32;
+                |sha3|::squeeze(sponge, @mutable block[..]);
+                let next_filled: u64 = consume_block(block, output, 0u64, filled);
+                block_loop(sponge, block, output, next_filled)
+            },
+            false -> {}
+        }
+    }
+
+    machine consume_block(
+        block: @[u8; 136],
+        output: @mutable Poly,
+        pos: u64,
+        filled: u64
+    ) -> u64
+        requires pos <= 136u64 && filled <= 256u64
+        ensures result <= 256u64
+        reaches none
+        terminates by 136u64 - pos {
+        transition pos < 136u64 && filled < 256u64 {
+            true -> {
+                let raw: u32 = block[pos] as u32;
                 let z0: u32 = raw & 0x0fu32;
                 let z1: u32 = raw >> 4u32;
                 let after0: u64 = match z0 < 9u32 {
@@ -719,9 +746,9 @@ machine rej_bounded_poly_eta4(
                     },
                     false -> after0
                 };
-                reject_loop(sponge, output, after1)
+                consume_block(block, output, pos + 1u64, after1)
             },
-            _ -> {}
+            false -> filled
         }
     }
 }
@@ -777,7 +804,7 @@ machine sample_in_ball(
     |sha3|::finalize(@mutable sponge);
     mutable sign_bytes: [u8; 8];
     |sha3|::squeeze(@mutable sponge, @mutable sign_bytes[..]);
-    let signs: u64 = (sign_bytes[0] as u64) | ((sign_bytes[1] as u64) <<% 8u64) | ((sign_bytes[2] as u64) <<% 16u64) | ((sign_bytes[3] as u64) <<% 24u64) | ((sign_bytes[4] as u64) <<% 32u64) | ((sign_bytes[5] as u64) <<% 40u64) | ((sign_bytes[6] as u64) <<% 48u64) | ((sign_bytes[7] as u64) <<% 56u64);
+    let signs: u64 = |byte_obs|::load_u64_le(@sign_bytes[..], 0u64);
     ball_loop(@mutable sponge, output, signs, 207u64)
 
     machine ball_loop(
@@ -917,8 +944,8 @@ machine pack_eta4_poly(
         terminates by pair_index -> |nat|::Nat::IncreasingTo(128u64) {
         transition pair_index < 128u64 {
             true -> {
-                let c0: u32 = sub_mod_q(ETA, poly.coeffs[2u64 * pair_index] % 8380417u32) & 0x0fu32;
-                let c1: u32 = sub_mod_q(ETA, poly.coeffs[2u64 * pair_index + 1u64] % 8380417u32) & 0x0fu32;
+                let c0: u32 = sub_mod_q(ETA, load_mod_q(poly.coeffs[2u64 * pair_index])) & 0x0fu32;
+                let c1: u32 = sub_mod_q(ETA, load_mod_q(poly.coeffs[2u64 * pair_index + 1u64])) & 0x0fu32;
                 output[pair_index] = ((c0 | (c1 <<% 4u32)) & 0xffu32) as u8;
                 pack_loop(poly, output, pair_index + 1u64)
             },
@@ -1084,8 +1111,8 @@ machine pack_z_poly(
         terminates by pair_index -> |nat|::Nat::IncreasingTo(128u64) {
         transition pair_index < 128u64 {
             true -> {
-                let z0: u32 = sub_mod_q(GAMMA1, poly.coeffs[2u64 * pair_index] % 8380417u32) & 0xfffffu32;
-                let z1: u32 = sub_mod_q(GAMMA1, poly.coeffs[2u64 * pair_index + 1u64] % 8380417u32) & 0xfffffu32;
+                let z0: u32 = sub_mod_q(GAMMA1, load_mod_q(poly.coeffs[2u64 * pair_index])) & 0xfffffu32;
+                let z1: u32 = sub_mod_q(GAMMA1, load_mod_q(poly.coeffs[2u64 * pair_index + 1u64])) & 0xfffffu32;
                 let out_pos: u64 = 5u64 * pair_index;
                 output[out_pos] = (z0 & 0xffu32) as u8;
                 output[out_pos + 1u64] = ((z0 >> 8u32) & 0xffu32) as u8;
@@ -1208,48 +1235,7 @@ machine copy_bytes(
 )
     requires src_offset <= source.length && source.length - src_offset >= count && dst_offset <= destination.length && destination.length - dst_offset >= count
     reaches none {
-    copy_loop(source, src_offset, destination, dst_offset, count, 0u64)
-
-    machine copy_loop(
-        source: @[u8],
-        src_offset: u64,
-        destination: @mutable [u8],
-        dst_offset: u64,
-        count: u64,
-        byte_index: u64
-    )
-        requires src_offset <= source.length
-            && source.length - src_offset >= count
-            && dst_offset <= destination.length
-            && destination.length - dst_offset >= count
-            && byte_index <= count
-        reaches none
-        terminates by count - byte_index {
-        transition count - byte_index >= 8u64 {
-            true -> {
-                let src_pos: u64 = src_offset + byte_index;
-                let dst_pos: u64 = dst_offset + byte_index;
-                let word_ok: bool8 = source.length >= 8u64 && src_pos <= source.length - 8u64 && destination.length >= 8u64 && dst_pos <= destination.length - 8u64;
-                transition word_ok {
-                    true -> {
-                        let word: u64 = |byte_obs|::load_u64_le(source, src_pos);
-                        |byte_obs|::store_u64_le(destination, dst_pos, word);
-                        copy_loop(source, src_offset, destination, dst_offset, count, byte_index + 8u64)
-                    },
-                    _ -> {}
-                }
-            },
-            _ -> {
-                transition byte_index < count {
-                    true -> {
-                        destination[dst_offset + byte_index] = source[src_offset + byte_index];
-                        copy_loop(source, src_offset, destination, dst_offset, count, byte_index + 1u64)
-                    },
-                    _ -> {}
-                }
-            }
-        }
-    }
+    _ = |slice_ops|::copy_bytes_range(source, destination, src_offset, dst_offset, count);
 }
 
 machine slices_equal(
@@ -1258,20 +1244,24 @@ machine slices_equal(
 ) -> bool8
     requires left.length == right.length
     reaches none {
-    eq_loop(left, right, 0u64, 0u8)
+    eq_loop(left, right, 0u64, 0u64) == 0u64
 
     machine eq_loop(
         left: @[u8],
         right: @[u8],
         byte_index: u64,
-        diff_acc: u8
-    ) -> bool8
+        diff_acc: u64
+    ) -> u64
         requires left.length == right.length && byte_index <= left.length
         reaches none
         terminates by left.length - byte_index {
-        transition byte_index < left.length {
-            true -> eq_loop(left, right, byte_index + 1u64, diff_acc | (left[byte_index] ^ right[byte_index])),
-            _ -> diff_acc == 0u8
+        transition {
+            left.length >= 8u64 && byte_index <= left.length - 8u64 -> {
+                let diff: u64 = |byte_obs|::load_u64_le(left, byte_index) ^ |byte_obs|::load_u64_le(right, byte_index);
+                eq_loop(left, right, byte_index + 8u64, diff_acc | diff)
+            },
+            byte_index < left.length -> eq_loop(left, right, byte_index + 1u64, diff_acc | ((left[byte_index] ^ right[byte_index]) as u64)),
+            _ -> diff_acc
         }
     }
 }
@@ -1295,8 +1285,8 @@ machine pack_high_bits_w1_poly(
         terminates by pair_index -> |nat|::Nat::IncreasingTo(128u64) {
         transition pair_index < 128u64 {
             true -> {
-                let c0: u32 = decompose(poly.coeffs[2u64 * pair_index] % 8380417u32).high_bits & 0x0fu32;
-                let c1: u32 = decompose(poly.coeffs[2u64 * pair_index + 1u64] % 8380417u32).high_bits & 0x0fu32;
+                let c0: u32 = decompose(load_mod_q(poly.coeffs[2u64 * pair_index])).high_bits & 0x0fu32;
+                let c1: u32 = decompose(load_mod_q(poly.coeffs[2u64 * pair_index + 1u64])).high_bits & 0x0fu32;
                 output[pair_index] = ((c0 | (c1 <<% 4u32)) & 0xffu32) as u8;
                 pack_loop(poly, output, pair_index + 1u64)
             },
@@ -1321,11 +1311,9 @@ public machine keygen_internal(
     mutable expanded: [u8; 128];
     |sha3|::shake256(@h_input[..], @mutable expanded[..]);
 
-    let table: NttTable = init_ntt_table();
-
     // Sample s1, pack directly into sk[128..768], then transform s1 to NTT in place.
     mutable s1_hat: PolyVecL;
-    sample_and_pack_s1(@expanded[32..96], @mutable s1_hat, @table, sk, 0u64);
+    sample_and_pack_s1(@expanded[32..96], @mutable s1_hat, sk, 0u64);
 
     // Encode pk prefix (rho) and sk prefix (rho || K); tr is written after t1 is packed.
     copy_bytes(@expanded[..], 0u64, @mutable pk[..], 0u64, 32u64);
@@ -1333,7 +1321,7 @@ public machine keygen_internal(
     copy_bytes(@expanded[..], 96u64, @mutable sk[..], 32u64, 32u64);
 
     // Stream each row of A * s1_hat + s2, split via Power2Round, and pack t1/s2/t0 directly.
-    build_rows(@expanded[0..32], @expanded[32..96], @s1_hat, @table, pk, sk);
+    build_rows(@expanded[0..32], @expanded[32..96], @s1_hat, pk, sk);
 
     // tr = H(pk, 64), written into sk[64..128].
     mutable tr: [u8; 64];
@@ -1343,7 +1331,6 @@ public machine keygen_internal(
     machine sample_and_pack_s1(
         rho_prime: @[u8],
         s1_hat: @mutable PolyVecL,
-        table: @NttTable,
         sk: @mutable [u8; 4032],
         poly_index: u64
     )
@@ -1355,8 +1342,8 @@ public machine keygen_internal(
                 rej_bounded_poly_eta4(rho_prime, poly_index, @mutable s1_hat.polys[poly_index]);
                 let sk_off: u64 = 128u64 + poly_index * 128u64;
                 pack_eta4_poly(@s1_hat.polys[poly_index], @mutable sk[sk_off..sk_off + 128u64]);
-                ntt(@mutable s1_hat.polys[poly_index], table);
-                sample_and_pack_s1(rho_prime, s1_hat, table, sk, poly_index + 1u64)
+                ntt(@mutable s1_hat.polys[poly_index]);
+                sample_and_pack_s1(rho_prime, s1_hat, sk, poly_index + 1u64)
             },
             _ -> {}
         }
@@ -1366,7 +1353,6 @@ public machine keygen_internal(
         rho: @[u8],
         rho_prime: @[u8],
         s1_hat: @PolyVecL,
-        table: @NttTable,
         pk: @mutable [u8; 1952],
         sk: @mutable [u8; 4032]
     )
@@ -1375,14 +1361,13 @@ public machine keygen_internal(
         terminates? {
         mutable t_poly: Poly;
         mutable scratch_poly: Poly;
-        row_loop(rho, rho_prime, s1_hat, table, @mutable t_poly, @mutable scratch_poly, pk, sk, 0u64)
+        row_loop(rho, rho_prime, s1_hat, @mutable t_poly, @mutable scratch_poly, pk, sk, 0u64)
     }
 
     machine row_loop(
         rho: @[u8],
         rho_prime: @[u8],
         s1_hat: @PolyVecL,
-        table: @NttTable,
         t_poly: @mutable Poly,
         scratch_poly: @mutable Poly,
         pk: @mutable [u8; 1952],
@@ -1395,7 +1380,7 @@ public machine keygen_internal(
         transition row_index < 6u64 {
             true -> {
                 mat_row_dot_ntt(rho, row_index, s1_hat, scratch_poly, t_poly);
-                inv_ntt(t_poly, table);
+                inv_ntt(t_poly);
                 rej_bounded_poly_eta4(rho_prime, row_index + 5u64, scratch_poly);
                 let s2_off: u64 = 768u64 + row_index * 128u64;
                 pack_eta4_poly(scratch_poly, @mutable sk[s2_off..s2_off + 128u64]);
@@ -1405,7 +1390,7 @@ public machine keygen_internal(
                 pack_t1_poly(t_poly, @mutable pk[t1_off..t1_off + 320u64]);
                 let t0_off: u64 = 1536u64 + row_index * 416u64;
                 pack_t0_poly(scratch_poly, @mutable sk[t0_off..t0_off + 416u64]);
-                row_loop(rho, rho_prime, s1_hat, table, t_poly, scratch_poly, pk, sk, row_index + 1u64)
+                row_loop(rho, rho_prime, s1_hat, t_poly, scratch_poly, pk, sk, row_index + 1u64)
             },
             _ -> {}
         }
@@ -1421,7 +1406,7 @@ public machine keygen_internal(
         terminates by coeff_index -> |nat|::Nat::IncreasingTo(256u64) {
         transition coeff_index < 256u64 {
             true -> {
-                let outcome: Power2RoundResult = power2_round(t_and_t1.coeffs[coeff_index] % 8380417u32);
+                let outcome: Power2RoundResult = power2_round(load_mod_q(t_and_t1.coeffs[coeff_index]));
                 t_and_t1.coeffs[coeff_index] = outcome.high_bits;
                 dst_t0.coeffs[coeff_index] = outcome.low_biased;
                 split_poly_in_place(t_and_t1, dst_t0, coeff_index + 1u64)
@@ -1440,8 +1425,6 @@ machine sign_with_mu(
 )
     reaches none
     terminates? {
-    let table: NttTable = init_ntt_table();
-
     // rho'' = H(K || rnd || mu, 64).
     mutable rho_dp_sponge: |sha3|::Sponge = |sha3|::init_shake256();
     |sha3|::absorb(@mutable rho_dp_sponge, @sk[32..64]);
@@ -1451,11 +1434,10 @@ machine sign_with_mu(
     mutable rho_double_prime: [u8; 64];
     |sha3|::squeeze(@mutable rho_dp_sponge, @mutable rho_double_prime[..]);
 
-    attempt_loop(sk, mu, @rho_double_prime, @table, signature, 0u64)
+    attempt_loop(sk, mu, @rho_double_prime, signature, 0u64)
 
     machine ntt_l(
         vector: @mutable PolyVecL,
-        table: @NttTable,
         poly_index: u64
     )
         requires poly_index <= 5u64
@@ -1463,8 +1445,8 @@ machine sign_with_mu(
         terminates by poly_index -> |nat|::Nat::IncreasingTo(5u64) {
         transition poly_index < 5u64 {
             true -> {
-                ntt(@mutable vector.polys[poly_index], table);
-                ntt_l(vector, table, poly_index + 1u64)
+                ntt(@mutable vector.polys[poly_index]);
+                ntt_l(vector, poly_index + 1u64)
             },
             _ -> {}
         }
@@ -1474,7 +1456,6 @@ machine sign_with_mu(
         sk: @[u8; 4032],
         mu: @[u8; 64],
         rho_double_prime: @[u8; 64],
-        table: @NttTable,
         signature: @mutable [u8; 3309],
         kappa: u64
     )
@@ -1482,33 +1463,33 @@ machine sign_with_mu(
         terminates? {
         mutable y_vec: PolyVecL;
         expand_mask(rho_double_prime, kappa, @mutable y_vec);
-        ntt_l(@mutable y_vec, table, 0u64);
+        ntt_l(@mutable y_vec, 0u64);
 
         // Stream A * y_hat row-by-row, store w in w_vec, and absorb w1Encode(w1) directly.
         mutable w_vec: PolyVecK;
         mutable scratch_poly: Poly;
         mutable c_sponge: |sha3|::Sponge = |sha3|::init_shake256();
         |sha3|::absorb(@mutable c_sponge, @mu[..]);
-        compute_w_and_absorb_w1(@sk[0..32], @y_vec, table, @mutable scratch_poly, @mutable w_vec, @mutable c_sponge, 0u64);
+        compute_w_and_absorb_w1(@sk[0..32], @y_vec, @mutable scratch_poly, @mutable w_vec, @mutable c_sponge, 0u64);
         |sha3|::finalize(@mutable c_sponge);
         mutable c_tilde: [u8; 48];
         |sha3|::squeeze(@mutable c_sponge, @mutable c_tilde[..]);
 
         mutable c_poly: Poly;
         sample_in_ball(@c_tilde[..], @mutable c_poly);
-        ntt(@mutable c_poly, table);
+        ntt(@mutable c_poly);
 
         // z = y + INTT(c_hat * s1_hat); recover y in place via INTT(y_hat), check bound, and pack into signature.
-        let z_ok: bool8 = compute_pack_z_and_check(@c_poly, sk, @mutable y_vec, table, @mutable scratch_poly, signature, 0u64);
+        let z_ok: bool8 = compute_pack_z_and_check(@c_poly, sk, @mutable y_vec, @mutable scratch_poly, signature, 0u64);
         transition z_ok {
-            false -> attempt_loop(sk, mu, rho_double_prime, table, signature, kappa +% 5u64),
+            false -> attempt_loop(sk, mu, rho_double_prime, signature, kappa +% 5u64),
             true -> {
                 // r = w - INTT(c_hat * s2_hat) in place in w_vec; check LowBits(r), ct0 norm, and hints <= omega.
                 mutable hint_buf: [u8; 61];
-                zero_hint_buf(@mutable hint_buf, 0u64);
-                let r_and_hints_ok: bool8 = compute_r_ct0_and_hints(@c_poly, sk, @mutable w_vec, table, @mutable scratch_poly, @mutable hint_buf, 0u64, 0u64);
+                |slice_ops|::fill_bytes(@mutable hint_buf[..], 0u8);
+                let r_and_hints_ok: bool8 = compute_r_ct0_and_hints(@c_poly, sk, @mutable w_vec, @mutable scratch_poly, @mutable hint_buf, 0u64, 0u64);
                 transition r_and_hints_ok {
-                    false -> attempt_loop(sk, mu, rho_double_prime, table, signature, kappa +% 5u64),
+                    false -> attempt_loop(sk, mu, rho_double_prime, signature, kappa +% 5u64),
                     true -> {
                         // z is already packed into signature[48..3248]; finish c_tilde and hints.
                         copy_bytes(@c_tilde[..], 0u64, @mutable signature[..], 0u64, 48u64);
@@ -1522,7 +1503,6 @@ machine sign_with_mu(
     machine compute_w_and_absorb_w1(
         rho: @[u8],
         y_hat: @PolyVecL,
-        table: @NttTable,
         scratch_poly: @mutable Poly,
         w_vec: @mutable PolyVecK,
         c_sponge: @mutable |sha3|::Sponge,
@@ -1540,11 +1520,11 @@ machine sign_with_mu(
         transition row_index < 6u64 {
             true -> {
                 mat_row_dot_ntt(rho, row_index, y_hat, scratch_poly, @mutable w_vec.polys[row_index]);
-                inv_ntt(@mutable w_vec.polys[row_index], table);
+                inv_ntt(@mutable w_vec.polys[row_index]);
                 mutable w1_chunk: [u8; 128];
                 pack_high_bits_w1_poly(@w_vec.polys[row_index], @mutable w1_chunk[..]);
                 |sha3|::absorb(c_sponge, @w1_chunk[..]);
-                compute_w_and_absorb_w1(rho, y_hat, table, scratch_poly, w_vec, c_sponge, row_index + 1u64)
+                compute_w_and_absorb_w1(rho, y_hat, scratch_poly, w_vec, c_sponge, row_index + 1u64)
             },
             _ -> {}
         }
@@ -1554,7 +1534,6 @@ machine sign_with_mu(
         c_hat: @Poly,
         sk: @[u8; 4032],
         y_hat_in_out: @mutable PolyVecL,
-        table: @NttTable,
         scratch_poly: @mutable Poly,
         signature: @mutable [u8; 3309],
         poly_index: u64
@@ -1564,18 +1543,18 @@ machine sign_with_mu(
         terminates by poly_index -> |nat|::Nat::IncreasingTo(5u64) {
         transition poly_index < 5u64 {
             true -> {
-                inv_ntt(@mutable y_hat_in_out.polys[poly_index], table);
+                inv_ntt(@mutable y_hat_in_out.polys[poly_index]);
                 let s1_off: u64 = 128u64 + poly_index * 128u64;
                 unpack_eta4_poly(@sk[s1_off..s1_off + 128u64], scratch_poly);
-                ntt(scratch_poly, table);
+                ntt(scratch_poly);
                 poly_pointwise_mul_in_place(scratch_poly, c_hat);
-                inv_ntt(scratch_poly, table);
+                inv_ntt(scratch_poly);
                 poly_add_in_place(@mutable y_hat_in_out.polys[poly_index], scratch_poly);
                 match poly_norm_lt(@y_hat_in_out.polys[poly_index], GAMMA1 - BETA) {
                     true -> {
                         let sig_off: u64 = 48u64 + poly_index * 640u64;
                         pack_z_poly(@y_hat_in_out.polys[poly_index], @mutable signature[sig_off..sig_off + 640u64]);
-                        compute_pack_z_and_check(c_hat, sk, y_hat_in_out, table, scratch_poly, signature, poly_index + 1u64)
+                        compute_pack_z_and_check(c_hat, sk, y_hat_in_out, scratch_poly, signature, poly_index + 1u64)
                     },
                     false -> false
                 }
@@ -1593,7 +1572,7 @@ machine sign_with_mu(
         terminates by coeff_index -> |nat|::Nat::IncreasingTo(256u64) {
         transition coeff_index < 256u64 {
             true -> {
-                let low: u32 = decompose(poly.coeffs[coeff_index] % 8380417u32).low_mod_q;
+                let low: u32 = decompose(load_mod_q(poly.coeffs[coeff_index])).low_mod_q;
                 match centered_abs(low) < GAMMA2 - BETA {
                     true -> check_low_bits_poly(poly, coeff_index + 1u64),
                     false -> false
@@ -1603,27 +1582,10 @@ machine sign_with_mu(
         }
     }
 
-    machine zero_hint_buf(
-        hint_buf: @mutable [u8; 61],
-        byte_index: u64
-    )
-        requires byte_index <= 61u64
-        reaches none
-        terminates by byte_index -> |nat|::Nat::IncreasingTo(61u64) {
-        transition byte_index < 61u64 {
-            true -> {
-                hint_buf[byte_index] = 0u8;
-                zero_hint_buf(hint_buf, byte_index + 1u64)
-            },
-            _ -> {}
-        }
-    }
-
     machine compute_r_ct0_and_hints(
         c_hat: @Poly,
         sk: @[u8; 4032],
         w_and_r_vec: @mutable PolyVecK,
-        table: @NttTable,
         scratch_poly: @mutable Poly,
         hint_buf: @mutable [u8; 61],
         poly_index: u64,
@@ -1636,18 +1598,18 @@ machine sign_with_mu(
             true -> {
                 let s2_off: u64 = 768u64 + poly_index * 128u64;
                 unpack_eta4_poly(@sk[s2_off..s2_off + 128u64], scratch_poly);
-                ntt(scratch_poly, table);
+                ntt(scratch_poly);
                 poly_pointwise_mul_in_place(scratch_poly, c_hat);
-                inv_ntt(scratch_poly, table);
+                inv_ntt(scratch_poly);
                 poly_sub_in_place(@mutable w_and_r_vec.polys[poly_index], scratch_poly);
                 match check_low_bits_poly(@w_and_r_vec.polys[poly_index], 0u64) {
                     false -> false,
                     true -> {
                         let t0_off: u64 = 1536u64 + poly_index * 416u64;
                         unpack_t0_poly(@sk[t0_off..t0_off + 416u64], scratch_poly);
-                        ntt(scratch_poly, table);
+                        ntt(scratch_poly);
                         poly_pointwise_mul_in_place(scratch_poly, c_hat);
-                        inv_ntt(scratch_poly, table);
+                        inv_ntt(scratch_poly);
                         match poly_norm_lt(scratch_poly, GAMMA2) {
                             false -> false,
                             true -> {
@@ -1656,7 +1618,7 @@ machine sign_with_mu(
                                     false -> false,
                                     true -> {
                                         hint_buf[55u64 + poly_index] = next_count as u8;
-                                        compute_r_ct0_and_hints(c_hat, sk, w_and_r_vec, table, scratch_poly, hint_buf, poly_index + 1u64, next_count)
+                                        compute_r_ct0_and_hints(c_hat, sk, w_and_r_vec, scratch_poly, hint_buf, poly_index + 1u64, next_count)
                                     }
                                 }
                             }
@@ -1682,8 +1644,8 @@ machine sign_with_mu(
         terminates by coeff_index -> |nat|::Nat::IncreasingTo(256u64) {
         transition coeff_index < 256u64 && hint_count <= 55u64 {
             true -> {
-                let ct0_c: u32 = ct0.coeffs[coeff_index] % 8380417u32;
-                let r_c: u32 = r_poly.coeffs[coeff_index] % 8380417u32;
+                let ct0_c: u32 = load_mod_q(ct0.coeffs[coeff_index]);
+                let r_c: u32 = load_mod_q(r_poly.coeffs[coeff_index]);
                 let neg_ct0: u32 = neg_mod_q(ct0_c);
                 let r_plus_ct0: u32 = add_mod_q(r_c, ct0_c);
                 match make_hint_coeff(neg_ct0, r_plus_ct0) {
@@ -1773,16 +1735,15 @@ machine verify_with_mu(
     match z_ok && hints_ok {
         false -> false,
         true -> {
-            let table: NttTable = init_ntt_table();
-            ntt_l(@mutable z_vec, @table, 0u64);
+            ntt_l(@mutable z_vec, 0u64);
 
             mutable c_poly: Poly;
             sample_in_ball(@signature[0..48], @mutable c_poly);
-            ntt(@mutable c_poly, @table);
+            ntt(@mutable c_poly);
 
             mutable c_sponge: |sha3|::Sponge = |sha3|::init_shake256();
             |sha3|::absorb(@mutable c_sponge, @mu[..]);
-            verify_rows(pk, @signature[3248..3309], @z_vec, @c_poly, @table, @mutable c_sponge);
+            verify_rows(pk, @signature[3248..3309], @z_vec, @c_poly, @mutable c_sponge);
             |sha3|::finalize(@mutable c_sponge);
             mutable c_tilde_prime: [u8; 48];
             |sha3|::squeeze(@mutable c_sponge, @mutable c_tilde_prime[..]);
@@ -1881,7 +1842,6 @@ machine verify_with_mu(
 
     machine ntt_l(
         vector: @mutable PolyVecL,
-        table: @NttTable,
         poly_index: u64
     )
         requires poly_index <= 5u64
@@ -1889,8 +1849,8 @@ machine verify_with_mu(
         terminates by poly_index -> |nat|::Nat::IncreasingTo(5u64) {
         transition poly_index < 5u64 {
             true -> {
-                ntt(@mutable vector.polys[poly_index], table);
-                ntt_l(vector, table, poly_index + 1u64)
+                ntt(@mutable vector.polys[poly_index]);
+                ntt_l(vector, poly_index + 1u64)
             },
             _ -> {}
         }
@@ -1901,7 +1861,6 @@ machine verify_with_mu(
         encoded_hints: @[u8],
         z_hat: @PolyVecL,
         c_hat: @Poly,
-        table: @NttTable,
         c_sponge: @mutable |sha3|::Sponge
     )
         requires encoded_hints.length == 61u64 && c_sponge.rate > 0u64 && c_sponge.rate <= 200u64 && c_sponge.position < c_sponge.rate && !c_sponge.squeezing
@@ -1912,7 +1871,7 @@ machine verify_with_mu(
         mutable scratch_poly: Poly;
         mutable row_hints: [u8; 256];
         mutable w1_chunk: [u8; 128];
-        row_loop(pk, encoded_hints, z_hat, c_hat, table, @mutable w_row, @mutable scratch_poly, @mutable row_hints, @mutable w1_chunk, c_sponge, 0u64, 0u64)
+        row_loop(pk, encoded_hints, z_hat, c_hat, @mutable w_row, @mutable scratch_poly, @mutable row_hints, @mutable w1_chunk, c_sponge, 0u64, 0u64)
     }
 
     machine row_loop(
@@ -1920,7 +1879,6 @@ machine verify_with_mu(
         encoded_hints: @[u8],
         z_hat: @PolyVecL,
         c_hat: @Poly,
-        table: @NttTable,
         w_row: @mutable Poly,
         scratch_poly: @mutable Poly,
         row_hints: @mutable [u8; 256],
@@ -1945,12 +1903,12 @@ machine verify_with_mu(
                 let t1_off: u64 = 32u64 + row_index * 320u64;
                 unpack_t1_poly(@pk[t1_off..t1_off + 320u64], scratch_poly);
                 scale_t1_2d(scratch_poly, 0u64);
-                ntt(scratch_poly, table);
+                ntt(scratch_poly);
                 poly_pointwise_mul_in_place(scratch_poly, c_hat);
                 poly_sub_in_place(w_row, scratch_poly);
-                inv_ntt(w_row, table);
+                inv_ntt(w_row);
 
-                zero_row_hints(row_hints, 0u64);
+                |slice_ops|::fill_bytes(@mutable row_hints[..], 0u8);
                 let raw_limit: u64 = encoded_hints[55u64 + row_index] as u64;
                 let limit: u64 = match raw_limit >= hint_cursor && raw_limit <= 55u64 {
                     true -> raw_limit,
@@ -1960,23 +1918,7 @@ machine verify_with_mu(
                 apply_poly_hints_in_place(w_row, row_hints, 0u64);
                 pack_w1_poly(w_row, @mutable w1_chunk[..]);
                 |sha3|::absorb(c_sponge, @w1_chunk[..]);
-                row_loop(pk, encoded_hints, z_hat, c_hat, table, w_row, scratch_poly, row_hints, w1_chunk, c_sponge, row_index + 1u64, limit)
-            },
-            _ -> {}
-        }
-    }
-
-    machine zero_row_hints(
-        row_hints: @mutable [u8; 256],
-        index: u64
-    )
-        requires index <= 256u64
-        reaches none
-        terminates by index -> |nat|::Nat::IncreasingTo(256u64) {
-        transition index < 256u64 {
-            true -> {
-                row_hints[index] = 0u8;
-                zero_row_hints(row_hints, index + 1u64)
+                row_loop(pk, encoded_hints, z_hat, c_hat, w_row, scratch_poly, row_hints, w1_chunk, c_sponge, row_index + 1u64, limit)
             },
             _ -> {}
         }
@@ -2011,7 +1953,11 @@ machine verify_with_mu(
         transition coeff_index < 256u64 {
             true -> {
                 let raw: u32 = poly.coeffs[coeff_index] & 0x3ffu32;
-                poly.coeffs[coeff_index] = (raw <<% 13u32) % 8380417u32;
+                let shifted: u32 = raw <<% 13u32;
+                poly.coeffs[coeff_index] = match shifted >= 8380417u32 {
+                    true -> shifted - 8380417u32,
+                    false -> shifted
+                };
                 scale_t1_2d(poly, coeff_index + 1u64)
             },
             _ -> {}
@@ -2029,7 +1975,7 @@ machine verify_with_mu(
         transition coeff_index < 256u64 {
             true -> {
                 let hint: u8 = row_hints[coeff_index];
-                poly.coeffs[coeff_index] = use_hint_coeff(hint, poly.coeffs[coeff_index] % 8380417u32);
+                poly.coeffs[coeff_index] = use_hint_coeff(hint, load_mod_q(poly.coeffs[coeff_index]));
                 apply_poly_hints_in_place(poly, row_hints, coeff_index + 1u64)
             },
             _ -> {}

@@ -59,8 +59,8 @@ public machine copy_range<Element [copy]>(
     }
 }
 
-// Copy bytes between disjoint slices using unaligned 64-bit word moves (32 B,
-// 8 B, and 4 B steps) with a single upfront extent check and a byte tail.
+// Copy bytes between disjoint slices using small-size overlapping word fast
+// paths (1..32 B), a 64 B unrolled word loop, and an overlapping 32 B tail.
 public machine copy_bytes_range(
     input: @[u8],
     output: @mutable [u8],
@@ -74,99 +74,184 @@ public machine copy_bytes_range(
         destination > output.length || count > output.length - destination -> false,
         count == 0u64 -> true,
         _ -> {
-            copy_words(@input[first..first + count], @mutable output[destination..destination + count], 0u64);
+            copy_exact(@input[first..first + count], @mutable output[destination..destination + count]);
             true
         }
     }
 
-    machine copy_words(
+    machine copy_exact(
+        source: @[u8],
+        target: @mutable [u8]
+    )
+        requires source.length == target.length && source.length > 0u64
+        reaches none {
+        let len: u64 = source.length;
+        transition {
+            len <= 3u64 -> {
+                target [0u64] = source[0u64];
+                match len >= 2u64 {
+                    true -> {
+                        target [1u64] = source[1u64];
+                        match len == 3u64 {
+                            true -> {
+                                target [2u64] = source[2u64];
+                            },
+                            false -> {}
+                        };
+                    },
+                    false -> {}
+                };
+            },
+            len <= 7u64 -> {
+                let tail_off: u64 = len - 4u64;
+                |byte_obs|::store_u32_le(target, 0u64, |byte_obs|::load_u32_le(source, 0u64));
+                |byte_obs|::store_u32_le(target, tail_off, |byte_obs|::load_u32_le(source, tail_off));
+            },
+            len <= 16u64 -> {
+                let tail_off: u64 = len - 8u64;
+                |byte_obs|::store_u64_le(target, 0u64, |byte_obs|::load_u64_le(source, 0u64));
+                |byte_obs|::store_u64_le(target, tail_off, |byte_obs|::load_u64_le(source, tail_off));
+            },
+            len <= 32u64 -> {
+                let tail_off: u64 = len - 16u64;
+                |byte_obs|::store_u64_le(target, 0u64, |byte_obs|::load_u64_le(source, 0u64));
+                |byte_obs|::store_u64_le(target, 8u64, |byte_obs|::load_u64_le(source, 8u64));
+                |byte_obs|::store_u64_le(target, tail_off, |byte_obs|::load_u64_le(source, tail_off));
+                |byte_obs|::store_u64_le(target, tail_off + 8u64, |byte_obs|::load_u64_le(source, tail_off + 8u64));
+            },
+            _ -> copy_large(source, target, 0u64)
+        }
+    }
+
+    machine copy_large(
         source: @[u8],
         target: @mutable [u8],
         index: u64
     )
-        requires index <= source.length && source.length == target.length
+        requires index <= source.length && source.length == target.length && source.length > 32u64
         reaches none
         terminates by source.length - index {
         transition {
-            source.length >= 32u64 && index <= source.length - 32u64 -> {
+            source.length >= 64u64 && index <= source.length - 64u64 -> {
                 |byte_obs|::store_u64_le(target, index, |byte_obs|::load_u64_le(source, index));
                 |byte_obs|::store_u64_le(target, index + 8u64, |byte_obs|::load_u64_le(source, index + 8u64));
                 |byte_obs|::store_u64_le(target, index + 16u64, |byte_obs|::load_u64_le(source, index + 16u64));
                 |byte_obs|::store_u64_le(target, index + 24u64, |byte_obs|::load_u64_le(source, index + 24u64));
-                copy_words(source, target, index + 32u64)
+                |byte_obs|::store_u64_le(target, index + 32u64, |byte_obs|::load_u64_le(source, index + 32u64));
+                |byte_obs|::store_u64_le(target, index + 40u64, |byte_obs|::load_u64_le(source, index + 40u64));
+                |byte_obs|::store_u64_le(target, index + 48u64, |byte_obs|::load_u64_le(source, index + 48u64));
+                |byte_obs|::store_u64_le(target, index + 56u64, |byte_obs|::load_u64_le(source, index + 56u64));
+                copy_large(source, target, index + 64u64)
             },
-            source.length >= 8u64 && index <= source.length - 8u64 -> {
+            index <= source.length - 32u64 -> {
                 |byte_obs|::store_u64_le(target, index, |byte_obs|::load_u64_le(source, index));
-                copy_words(source, target, index + 8u64)
-            },
-            source.length >= 4u64 && index <= source.length - 4u64 -> {
-                |byte_obs|::store_u32_le(target, index, |byte_obs|::load_u32_le(source, index));
-                copy_words(source, target, index + 4u64)
+                |byte_obs|::store_u64_le(target, index + 8u64, |byte_obs|::load_u64_le(source, index + 8u64));
+                |byte_obs|::store_u64_le(target, index + 16u64, |byte_obs|::load_u64_le(source, index + 16u64));
+                |byte_obs|::store_u64_le(target, index + 24u64, |byte_obs|::load_u64_le(source, index + 24u64));
+                copy_large(source, target, index + 32u64)
             },
             index < source.length -> {
-                target [index] = source[index];
-                copy_words(source, target, index + 1u64)
+                let tail_off: u64 = source.length - 32u64;
+                |byte_obs|::store_u64_le(target, tail_off, |byte_obs|::load_u64_le(source, tail_off));
+                |byte_obs|::store_u64_le(target, tail_off + 8u64, |byte_obs|::load_u64_le(source, tail_off + 8u64));
+                |byte_obs|::store_u64_le(target, tail_off + 16u64, |byte_obs|::load_u64_le(source, tail_off + 16u64));
+                |byte_obs|::store_u64_le(target, tail_off + 24u64, |byte_obs|::load_u64_le(source, tail_off + 24u64));
             },
             _ -> {}
         }
     }
 }
 
-// Compare two byte slices for equality using unaligned 64-bit and 32-bit word
-// loads with a byte tail.
+// Compare two byte slices for equality using small-size overlapping word fast
+// paths (1..32 B), a 64 B unrolled XOR-OR loop, and an overlapping 32 B tail.
 public machine bytes_equal(
     left: @[u8],
     right: @[u8]
 ) -> bool8
     reaches none {
-    transition left.length != right.length {
-        true -> false,
-        false -> equal_step(left, right, 0u64)
+    transition {
+        left.length != right.length -> false,
+        left.length == 0u64 -> true,
+        _ -> equal_exact(left, right)
     }
 
-    machine equal_step(
+    machine equal_exact(
+        left: @[u8],
+        right: @[u8]
+    ) -> bool8
+        requires left.length == right.length && left.length > 0u64
+        reaches none {
+        let len: u64 = left.length;
+        transition {
+            len == 1u64 -> left[0u64] == right[0u64],
+            len == 2u64 -> left[0u64] == right[0u64] && left[1u64] == right[1u64],
+            len == 3u64 -> left[0u64] == right[0u64] && left[1u64] == right[1u64] && left[2u64] == right[2u64],
+            len <= 7u64 -> {
+                let tail_off: u64 = len - 4u64;
+                let diff0: u32 = |byte_obs|::load_u32_le(left, 0u64) ^ |byte_obs|::load_u32_le(right, 0u64);
+                let diff1: u32 = |byte_obs|::load_u32_le(left, tail_off) ^ |byte_obs|::load_u32_le(right, tail_off);
+                (diff0 | diff1) == 0u32
+            },
+            len <= 16u64 -> {
+                let tail_off: u64 = len - 8u64;
+                let diff0: u64 = |byte_obs|::load_u64_le(left, 0u64) ^ |byte_obs|::load_u64_le(right, 0u64);
+                let diff1: u64 = |byte_obs|::load_u64_le(left, tail_off) ^ |byte_obs|::load_u64_le(right, tail_off);
+                (diff0 | diff1) == 0u64
+            },
+            len <= 32u64 -> {
+                let tail_off: u64 = len - 16u64;
+                let d0: u64 = |byte_obs|::load_u64_le(left, 0u64) ^ |byte_obs|::load_u64_le(right, 0u64);
+                let d1: u64 = |byte_obs|::load_u64_le(left, 8u64) ^ |byte_obs|::load_u64_le(right, 8u64);
+                let d2: u64 = |byte_obs|::load_u64_le(left, tail_off) ^ |byte_obs|::load_u64_le(right, tail_off);
+                let d3: u64 = |byte_obs|::load_u64_le(left, tail_off + 8u64) ^ |byte_obs|::load_u64_le(right, tail_off + 8u64);
+                ((d0 | d1) | (d2 | d3)) == 0u64
+            },
+            _ -> equal_large(left, right, 0u64)
+        }
+    }
+
+    machine equal_32(
         left: @[u8],
         right: @[u8],
         offset: u64
     ) -> bool8
-        requires left.length == right.length && offset <= left.length
+        requires left.length == right.length && left.length >= 32u64 && offset <= left.length - 32u64
+        reaches none {
+        let d0: u64 = |byte_obs|::load_u64_le(left, offset) ^ |byte_obs|::load_u64_le(right, offset);
+        let d1: u64 = |byte_obs|::load_u64_le(left, offset + 8u64) ^ |byte_obs|::load_u64_le(right, offset + 8u64);
+        let d2: u64 = |byte_obs|::load_u64_le(left, offset + 16u64) ^ |byte_obs|::load_u64_le(right, offset + 16u64);
+        let d3: u64 = |byte_obs|::load_u64_le(left, offset + 24u64) ^ |byte_obs|::load_u64_le(right, offset + 24u64);
+        ((d0 | d1) | (d2 | d3)) == 0u64
+    }
+
+    machine equal_large(
+        left: @[u8],
+        right: @[u8],
+        offset: u64
+    ) -> bool8
+        requires left.length == right.length && left.length > 32u64 && offset <= left.length
         reaches none
         terminates by left.length - offset {
         transition {
-            left.length >= 32u64 && offset <= left.length - 32u64 ->
-                match |byte_obs|::load_u64_le(left, offset) == |byte_obs|::load_u64_le(right, offset) && |byte_obs|::load_u64_le(left, offset + 8u64) == |byte_obs|::load_u64_le(
-                        right,
-                        offset + 8u64
-                    ) && |byte_obs|::load_u64_le(left, offset + 16u64) == |byte_obs|::load_u64_le(right, offset + 16u64) && |byte_obs|::load_u64_le(
-                        left,
-                        offset + 24u64
-                    ) == |byte_obs|::load_u64_le(right, offset + 24u64) {
-                    true -> equal_step(left, right, offset + 32u64),
+            left.length >= 64u64 && offset <= left.length - 64u64 ->
+                match equal_32(left, right, offset) && equal_32(left, right, offset + 32u64) {
+                    true -> equal_large(left, right, offset + 64u64),
                     false -> false
                 },
-            left.length - offset >= 8u64 ->
-                match |byte_obs|::load_u64_le(left, offset) == |byte_obs|::load_u64_le(right, offset) {
-                    true -> equal_step(left, right, offset + 8u64),
+            offset <= left.length - 32u64 ->
+                match equal_32(left, right, offset) {
+                    true -> equal_large(left, right, offset + 32u64),
                     false -> false
                 },
-            left.length - offset >= 4u64 ->
-                match |byte_obs|::load_u32_le(left, offset) == |byte_obs|::load_u32_le(right, offset) {
-                    true -> equal_step(left, right, offset + 4u64),
-                    false -> false
-                },
-            offset < left.length ->
-                match left[offset] == right[offset] {
-                    true -> equal_step(left, right, offset + 1u64),
-                    false -> false
-                },
+            offset < left.length -> equal_32(left, right, left.length - 32u64),
             _ -> true
         }
     }
 }
 
 // Lexicographic unsigned byte-slice comparison returning -1, 0, or 1. Skips
-// matching 64-bit and 32-bit word prefixes before resolving the first differing
-// byte in at most 8 iterations.
+// matching 32-byte blocks via XOR-OR, then resolves the first differing byte
+// in O(1) using trailing-zero counts on 64-bit and 32-bit word loads.
 public machine bytes_compare(
     left: @[u8],
     right: @[u8]
@@ -210,6 +295,20 @@ public machine bytes_compare(
         }
     }
 
+    machine resolve_u64_diff(
+        left_word: u64,
+        right_word: u64
+    ) -> i8
+        reaches none {
+        let shift: u64 = (|int_ops|::trailing_zeros_u64(left_word ^ right_word) as u64) & 56u64;
+        let left_byte: u64 = (left_word >> shift) & 255u64;
+        let right_byte: u64 = (right_word >> shift) & 255u64;
+        match left_byte < right_byte {
+            true -> -1i8,
+            false -> 1i8
+        }
+    }
+
     machine compare_prefix(
         left: @[u8],
         right: @[u8],
@@ -221,24 +320,42 @@ public machine bytes_compare(
         reaches none
         terminates by left.length - offset {
         transition {
+            left.length >= 32u64 && offset <= left.length - 32u64 -> {
+                let l0: u64 = |byte_obs|::load_u64_le(left, offset);
+                let r0: u64 = |byte_obs|::load_u64_le(right, offset);
+                let l1: u64 = |byte_obs|::load_u64_le(left, offset + 8u64);
+                let r1: u64 = |byte_obs|::load_u64_le(right, offset + 8u64);
+                let l2: u64 = |byte_obs|::load_u64_le(left, offset + 16u64);
+                let r2: u64 = |byte_obs|::load_u64_le(right, offset + 16u64);
+                let l3: u64 = |byte_obs|::load_u64_le(left, offset + 24u64);
+                let r3: u64 = |byte_obs|::load_u64_le(right, offset + 24u64);
+                transition (((l0 ^ r0) | (l1 ^ r1)) | ((l2 ^ r2) | (l3 ^ r3))) == 0u64 {
+                    true -> compare_prefix(left, right, offset + 32u64, left_total, right_total),
+                    false ->
+                        match {
+                            l0 != r0 -> resolve_u64_diff(l0, r0),
+                            l1 != r1 -> resolve_u64_diff(l1, r1),
+                            l2 != r2 -> resolve_u64_diff(l2, r2),
+                            _ -> resolve_u64_diff(l3, r3)
+                        }
+                }
+            },
             left.length - offset >= 8u64 -> {
                 let left_word: u64 = |byte_obs|::load_u64_le(left, offset);
                 let right_word: u64 = |byte_obs|::load_u64_le(right, offset);
                 transition left_word == right_word {
                     true -> compare_prefix(left, right, offset + 8u64, left_total, right_total),
-                    false -> {
-                        let shift: u64 = (|int_ops|::trailing_zeros_u64(left_word ^ right_word) as u64) & 56u64;
-                        let left_byte: u64 = (left_word >> shift) & 255u64;
-                        let right_byte: u64 = (right_word >> shift) & 255u64;
-                        match left_byte < right_byte {
-                            true -> -1i8,
-                            false -> 1i8
-                        }
-                    }
+                    false -> resolve_u64_diff(left_word, right_word)
                 }
             },
-            left.length - offset >= 4u64 && |byte_obs|::load_u32_le(left, offset) == |byte_obs|::load_u32_le(right, offset) ->
-                compare_prefix(left, right, offset + 4u64, left_total, right_total),
+            left.length - offset >= 4u64 -> {
+                let left_word: u64 = |byte_obs|::load_u32_le(left, offset) as u64;
+                let right_word: u64 = |byte_obs|::load_u32_le(right, offset) as u64;
+                transition left_word == right_word {
+                    true -> compare_tail_bytes(left, right, offset + 4u64, left_total, right_total),
+                    false -> resolve_u64_diff(left_word, right_word)
+                }
+            },
             _ -> compare_tail_bytes(left, right, offset, left_total, right_total)
         }
     }
@@ -266,46 +383,88 @@ public machine bytes_ends_with(
     }
 }
 
-// Fill a byte slice with `value` using 32 B unrolled 64-bit word stores,
-// followed by 8 B, 4 B, and byte tails.
+// Fill a byte slice with `value` using small-size overlapping word fast paths
+// (1..32 B), a 64 B unrolled word loop, and an overlapping 32 B tail.
 public machine fill_bytes(
     output: @mutable [u8],
     value: u8
 )
     reaches none {
-    let word64: u64 = (value as u64) *% SWAR_LO_BITS;
-    let word32: u32 = (word64 & 0xffffffffu64) as u32;
-    fill_step(output, value, word32, word64, 0u64)
+    let len: u64 = output.length;
+    transition {
+        len == 0u64 -> {},
+        len <= 3u64 -> {
+            output[0u64] = value;
+            match len >= 2u64 {
+                true -> {
+                    output[1u64] = value;
+                    match len == 3u64 {
+                        true -> {
+                            output[2u64] = value;
+                        },
+                        false -> {}
+                    };
+                },
+                false -> {}
+            };
+        },
+        _ -> {
+            let word64: u64 = (value as u64) *% SWAR_LO_BITS;
+            transition {
+                len <= 7u64 -> {
+                    let word32: u32 = (word64 & 0xffffffffu64) as u32;
+                    |byte_obs|::store_u32_le(output, 0u64, word32);
+                    |byte_obs|::store_u32_le(output, len - 4u64, word32);
+                },
+                len <= 16u64 -> {
+                    |byte_obs|::store_u64_le(output, 0u64, word64);
+                    |byte_obs|::store_u64_le(output, len - 8u64, word64);
+                },
+                len <= 32u64 -> {
+                    let tail_off: u64 = len - 16u64;
+                    |byte_obs|::store_u64_le(output, 0u64, word64);
+                    |byte_obs|::store_u64_le(output, 8u64, word64);
+                    |byte_obs|::store_u64_le(output, tail_off, word64);
+                    |byte_obs|::store_u64_le(output, tail_off + 8u64, word64);
+                },
+                _ -> fill_large(output, word64, 0u64)
+            }
+        }
+    }
 
-    machine fill_step(
+    machine fill_large(
         target: @mutable [u8],
-        byte_value: u8,
-        word32: u32,
         word64: u64,
         offset: u64
     )
-        requires offset <= target.length
+        requires offset <= target.length && target.length > 32u64
         reaches none
         terminates by target.length - offset {
         transition {
-            target.length >= 32u64 && offset <= target.length - 32u64 -> {
+            target.length >= 64u64 && offset <= target.length - 64u64 -> {
                 |byte_obs|::store_u64_le(target, offset, word64);
                 |byte_obs|::store_u64_le(target, offset + 8u64, word64);
                 |byte_obs|::store_u64_le(target, offset + 16u64, word64);
                 |byte_obs|::store_u64_le(target, offset + 24u64, word64);
-                fill_step(target, byte_value, word32, word64, offset + 32u64)
+                |byte_obs|::store_u64_le(target, offset + 32u64, word64);
+                |byte_obs|::store_u64_le(target, offset + 40u64, word64);
+                |byte_obs|::store_u64_le(target, offset + 48u64, word64);
+                |byte_obs|::store_u64_le(target, offset + 56u64, word64);
+                fill_large(target, word64, offset + 64u64)
             },
-            target.length >= 8u64 && offset <= target.length - 8u64 -> {
+            offset <= target.length - 32u64 -> {
                 |byte_obs|::store_u64_le(target, offset, word64);
-                fill_step(target, byte_value, word32, word64, offset + 8u64)
-            },
-            target.length >= 4u64 && offset <= target.length - 4u64 -> {
-                |byte_obs|::store_u32_le(target, offset, word32);
-                fill_step(target, byte_value, word32, word64, offset + 4u64)
+                |byte_obs|::store_u64_le(target, offset + 8u64, word64);
+                |byte_obs|::store_u64_le(target, offset + 16u64, word64);
+                |byte_obs|::store_u64_le(target, offset + 24u64, word64);
+                fill_large(target, word64, offset + 32u64)
             },
             offset < target.length -> {
-                target [offset] = byte_value;
-                fill_step(target, byte_value, word32, word64, offset + 1u64)
+                let tail_off: u64 = target.length - 32u64;
+                |byte_obs|::store_u64_le(target, tail_off, word64);
+                |byte_obs|::store_u64_le(target, tail_off + 8u64, word64);
+                |byte_obs|::store_u64_le(target, tail_off + 16u64, word64);
+                |byte_obs|::store_u64_le(target, tail_off + 24u64, word64);
             },
             _ -> {}
         }
@@ -313,7 +472,8 @@ public machine fill_bytes(
 }
 
 // Find the first index `>= start` where `bytes[index] == target`, or
-// `bytes.length` if absent. Scans 8 bytes per iteration using zero-borrow SWAR.
+// `bytes.length` if absent. Scans 32 bytes per iteration using zero-borrow SWAR,
+// falling back to 8-byte SWAR and a byte tail.
 public machine find_byte(
     bytes: @[u8],
     target: u8,
@@ -329,6 +489,32 @@ public machine find_byte(
         false -> bytes.length
     }
 
+    machine match_mask(
+        word: u64,
+        splat: u64
+    ) -> u64
+        reaches none {
+        let diff: u64 = word ^ splat;
+        let non_zero: u64 = (((diff & SWAR_LO7_BITS) +% SWAR_LO7_BITS) | diff) & SWAR_HI_BITS;
+        non_zero ^ SWAR_HI_BITS
+    }
+
+    machine first_lane_pos(
+        haystack_len: u64,
+        base_offset: u64,
+        matched: u64
+    ) -> u64
+        requires base_offset <= haystack_len
+        ensures result <= haystack_len
+        reaches none {
+        let lane: u64 = (|int_ops|::trailing_zeros_u64(matched) as u64) >> 3u64;
+        let position: u64 = base_offset +| lane;
+        transition lane < 8u64 && position >= base_offset && position < haystack_len {
+            true -> position,
+            false -> base_offset
+        }
+    }
+
     machine scan_step(
         haystack: @[u8],
         needle: u8,
@@ -340,20 +526,26 @@ public machine find_byte(
         reaches none
         terminates by haystack.length - offset {
         transition {
-            haystack.length - offset >= 8u64 -> {
-                let word: u64 = |byte_obs|::load_u64_le(haystack, offset);
-                let diff: u64 = word ^ splat;
-                let non_zero: u64 = (((diff & SWAR_LO7_BITS) +% SWAR_LO7_BITS) | diff) & SWAR_HI_BITS;
-                let matched: u64 = non_zero ^ SWAR_HI_BITS;
-                transition matched != 0u64 {
-                    true -> {
-                        let lane: u64 = (|int_ops|::trailing_zeros_u64(matched) as u64) >> 3u64;
-                        let position: u64 = offset +| lane;
-                        transition lane < 8u64 && position >= offset && position < haystack.length {
-                            true -> position,
-                            false -> offset
+            haystack.length >= 32u64 && offset <= haystack.length - 32u64 -> {
+                let m0: u64 = match_mask(|byte_obs|::load_u64_le(haystack, offset), splat);
+                let m1: u64 = match_mask(|byte_obs|::load_u64_le(haystack, offset + 8u64), splat);
+                let m2: u64 = match_mask(|byte_obs|::load_u64_le(haystack, offset + 16u64), splat);
+                let m3: u64 = match_mask(|byte_obs|::load_u64_le(haystack, offset + 24u64), splat);
+                transition ((m0 | m1) | (m2 | m3)) == 0u64 {
+                    true -> scan_step(haystack, needle, splat, offset + 32u64),
+                    false ->
+                        match {
+                            m0 != 0u64 -> first_lane_pos(haystack.length, offset, m0),
+                            m1 != 0u64 -> first_lane_pos(haystack.length, offset + 8u64, m1),
+                            m2 != 0u64 -> first_lane_pos(haystack.length, offset + 16u64, m2),
+                            _ -> first_lane_pos(haystack.length, offset + 24u64, m3)
                         }
-                    },
+                }
+            },
+            haystack.length - offset >= 8u64 -> {
+                let matched: u64 = match_mask(|byte_obs|::load_u64_le(haystack, offset), splat);
+                transition matched != 0u64 {
+                    true -> first_lane_pos(haystack.length, offset, matched),
                     false -> scan_step(haystack, needle, splat, offset + 8u64)
                 }
             },
