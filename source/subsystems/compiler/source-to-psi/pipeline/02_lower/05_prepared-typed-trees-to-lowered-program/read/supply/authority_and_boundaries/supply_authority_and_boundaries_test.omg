@@ -548,14 +548,85 @@ public machine test_core_resident_each_and_constrained_arg_refs_twins()
     assert_true(|ep|::core_execution_is_each_merge(each_merge));
     assert_true(!|ep|::core_execution_is_each_merge(each_borrow));
 
-    // `constrained_arg_refs` deduplication positive + negative twins.
-    mutable cache: [|bnd|::ConstrainedArgRefEntry; 4];
-    let first: |bnd|::ConstrainedArgDedupResult = |ep|::dedup_constrained_arg_ref(@mutable cache[..], 0u64, 10u32, 20u32, 501u32, false, true);
-    assert_true(first.inserted && first.count == 1u64 && first.canonical_ref == 501u32);
-    let duplicate: |bnd|::ConstrainedArgDedupResult = |ep|::dedup_constrained_arg_ref(@mutable cache[..], first.count, 10u32, 20u32, 599u32, false, true);
-    assert_true(!duplicate.inserted && duplicate.count == 1u64 && duplicate.canonical_ref == 501u32);
-    let nested_bypass: |bnd|::ConstrainedArgDedupResult = |ep|::dedup_constrained_arg_ref(@mutable cache[..], duplicate.count, 10u32, 20u32, 600u32, true, true);
-    assert_true(!nested_bypass.inserted && nested_bypass.canonical_ref == 600u32);
+    // `constrained_arg_refs` deduplication positive + negative twins (including capacity overflow).
+    mutable entries: [|bnd|::ConstrainedArgRefEntry; 1];
+    let first: |bnd|::ConstrainedArgDedupResult = |ep|::dedup_constrained_arg_ref(@mutable entries[..], 0u64, 10u32, 20u32, 501u32, false, true);
+    assert_true(first.inserted && !first.overflow && first.count == 1u64 && first.canonical_ref == 501u32);
+    let duplicate: |bnd|::ConstrainedArgDedupResult = |ep|::dedup_constrained_arg_ref(@mutable entries[..], first.count, 10u32, 20u32, 599u32, false, true);
+    assert_true(!duplicate.inserted && !duplicate.overflow && duplicate.count == 1u64 && duplicate.canonical_ref == 501u32);
+    let nested_bypass: |bnd|::ConstrainedArgDedupResult = |ep|::dedup_constrained_arg_ref(
+        @mutable entries[..],
+        duplicate.count,
+        10u32,
+        20u32,
+        600u32,
+        true,
+        true
+    );
+    assert_true(!nested_bypass.inserted && !nested_bypass.overflow && nested_bypass.canonical_ref == 600u32);
+    let full_overflow: |bnd|::ConstrainedArgDedupResult = |ep|::dedup_constrained_arg_ref(
+        @mutable entries[..],
+        duplicate.count,
+        11u32,
+        22u32,
+        601u32,
+        false,
+        true
+    );
+    assert_true(!full_overflow.inserted && full_overflow.overflow && full_overflow.count == 1u64 && full_overflow.canonical_ref == 601u32);
+
+    // O(V + E) worklist disposal reachability: transitive cleanup, cycle without disposal, and fail-closed overflow.
+    let disp_records: [|bnd|::RecordDisposalNode; 4] = [
+        |bnd|::RecordDisposalNode {
+            is_linear: false,
+            has_cleanup: false,
+            first_child_edge: 0u64,
+            child_edge_count: 1u64
+        },
+        |bnd|::RecordDisposalNode {
+            is_linear: false,
+            has_cleanup: false,
+            first_child_edge: 1u64,
+            child_edge_count: 1u64
+        },
+        |bnd|::RecordDisposalNode {
+            is_linear: false,
+            has_cleanup: true,
+            first_child_edge: 0u64,
+            child_edge_count: 0u64
+        },
+        |bnd|::RecordDisposalNode {
+            is_linear: false,
+            has_cleanup: false,
+            first_child_edge: 2u64,
+            child_edge_count: 1u64
+        }
+    ];
+    let disp_edges: [u64; 3] = [1u64, 2u64, 3u64];
+    mutable disp_visited: [bool8; 4];
+    mutable disp_worklist: [u64; 4];
+    assert_true(|ep|::record_requires_explicit_disposal_worklist(
+        @disp_records[..],
+        @disp_edges[..],
+        0u64,
+        @mutable disp_visited[..],
+        @mutable disp_worklist[..]
+    ));
+    assert_true(!|ep|::record_requires_explicit_disposal_worklist(
+        @disp_records[..],
+        @disp_edges[..],
+        3u64,
+        @mutable disp_visited[..],
+        @mutable disp_worklist[..]
+    ));
+    // Negative twin: zero-capacity worklist on non-disposal cycle fails closed to true.
+    assert_true(|ep|::record_requires_explicit_disposal_worklist(
+        @disp_records[..],
+        @disp_edges[..],
+        3u64,
+        @mutable disp_visited[..],
+        @mutable disp_worklist[0u64..0u64]
+    ));
 
     machine verify_resident_range(
         op_code: u8

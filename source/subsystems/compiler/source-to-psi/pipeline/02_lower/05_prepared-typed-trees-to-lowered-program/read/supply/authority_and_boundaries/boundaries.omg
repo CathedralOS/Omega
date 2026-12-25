@@ -218,6 +218,24 @@ public machine boundary_application_is_empty(
     }
 }
 
+machine check_slot_parent_scope(
+    input: @SlotBoundaryInput
+) -> u64 {
+    let is_closed: bool8 = input.target_is_closed_req;
+    match input.declaring_owner_has_params && !is_closed {
+        true -> bnd_err_declaring_unclosed(),
+        false ->
+            match !input.slot_inherits_declaring_owner {
+                true -> bnd_err_slot_not_inheriting(),
+                false ->
+                    match is_closed && !input.req_matches_declaring_scope {
+                        true -> bnd_err_slot_wrong_parent_app(),
+                        false -> bnd_route_register_slot()
+                    }
+            }
+    }
+}
+
 public machine read_slot_boundary_route(
     input: @SlotBoundaryInput
 ) -> u64 {
@@ -232,22 +250,62 @@ public machine read_slot_boundary_route(
                         false ->
                             match input.cached_row_exists {
                                 true -> bnd_route_cached(),
-                                false -> {
-                                    // Inspect closed requirement status once for both checks.
-                                    let is_closed: bool8 = input.target_is_closed_req;
-                                    match input.declaring_owner_has_params && !is_closed {
-                                        true -> bnd_err_declaring_unclosed(),
-                                        false ->
-                                            match !input.slot_inherits_declaring_owner {
-                                                true -> bnd_err_slot_not_inheriting(),
-                                                false ->
-                                                    match is_closed && !input.req_matches_declaring_scope {
-                                                        true -> bnd_err_slot_wrong_parent_app(),
-                                                        false -> bnd_route_register_slot()
-                                                    }
-                                            }
-                                    }
-                                }
+                                false -> check_slot_parent_scope(input)
+                            }
+                    }
+            }
+    }
+}
+
+machine dispatch_trait_boundary(
+    input: @BoundaryReadDispatchInput
+) -> u64 {
+    match !input.is_trait_machine {
+        true -> disp_native_boundary(),
+        false ->
+            match !input.trait_owner_is_boundary {
+                true -> disp_none(),
+                false ->
+                    match input.trait_owner_has_params && !input.has_closed_application {
+                        true -> disp_err_trait_unclosed(),
+                        false -> disp_trait_req()
+                    }
+            }
+    }
+}
+
+machine dispatch_non_sealed_boundary(
+    input: @BoundaryReadDispatchInput
+) -> u64 {
+    match input.is_boundary_operator {
+        true -> disp_boundary_op(),
+        false ->
+            match input.is_standalone_req {
+                false -> dispatch_trait_boundary(input),
+                true ->
+                    match !input.standalone_single_state {
+                        true -> disp_err_standalone_entry(),
+                        false -> disp_standalone_req()
+                    }
+            }
+    }
+}
+
+machine dispatch_hosted_or_non_sealed(
+    input: @BoundaryReadDispatchInput
+) -> u64 {
+    match input.sealed_intrinsic_kind == si_float_op() {
+        true -> disp_float_op(),
+        false ->
+            match input.sealed_intrinsic_kind == si_hosted_prim() {
+                false -> dispatch_non_sealed_boundary(input),
+                true ->
+                    match !input.hosted_unique_req_matches {
+                        true -> disp_err_hosted_req(),
+                        false ->
+                            match !input.hosted_sig_matches {
+                                true -> disp_err_hosted_sig(),
+                                false -> disp_hosted_prim()
                             }
                     }
             }
@@ -266,47 +324,7 @@ public machine read_boundary_dispatch(
                     let is_placement: bool8 = input.sealed_callable_kind == sc_placement_lifecycle() && !input.has_borrow_factory;
                     match is_placement || input.sealed_callable_kind == sc_layout_or_bodyless() {
                         true -> disp_compiler_op(),
-                        false ->
-                            match input.sealed_intrinsic_kind == si_float_op() {
-                                true -> disp_float_op(),
-                                false ->
-                                    match input.sealed_intrinsic_kind == si_hosted_prim() {
-                                        true ->
-                                            match !input.hosted_unique_req_matches {
-                                                true -> disp_err_hosted_req(),
-                                                false ->
-                                                    match !input.hosted_sig_matches {
-                                                        true -> disp_err_hosted_sig(),
-                                                        false -> disp_hosted_prim()
-                                                    }
-                                            },
-                                        false ->
-                                            match input.is_boundary_operator {
-                                                true -> disp_boundary_op(),
-                                                false ->
-                                                    match input.is_standalone_req {
-                                                        true ->
-                                                            match !input.standalone_single_state {
-                                                                true -> disp_err_standalone_entry(),
-                                                                false -> disp_standalone_req()
-                                                            },
-                                                        false ->
-                                                            match !input.is_trait_machine {
-                                                                true -> disp_native_boundary(),
-                                                                false ->
-                                                                    match !input.trait_owner_is_boundary {
-                                                                        true -> disp_none(),
-                                                                        false ->
-                                                                            match input.trait_owner_has_params && !input.has_closed_application {
-                                                                                true -> disp_err_trait_unclosed(),
-                                                                                false -> disp_trait_req()
-                                                                            }
-                                                                    }
-                                                            }
-                                                    }
-                                            }
-                                    }
-                            }
+                        false -> dispatch_hosted_or_non_sealed(input)
                     }
                 }
             }
@@ -541,11 +559,164 @@ public machine record_requires_explicit_disposal(
     match target_record_index < records.length {
         false -> false,
         true -> {
-            zero_disposal_marks(visiting, records.length, 0u64);
-            visiting[target_record_index] = true;
-            let result: bool8 = disposal_reach_loop(records, child_edges, visiting, records.length);
-            zero_disposal_marks(visiting, records.length, 0u64);
-            result
+            let root: RecordDisposalNode = records[target_record_index];
+            match root.is_linear || root.has_cleanup {
+                true -> true,
+                false -> {
+                    zero_disposal_marks(visiting, records.length, 0u64);
+                    visiting[target_record_index] = true;
+                    let result: bool8 = disposal_reach_loop(records, child_edges, visiting, records.length);
+                    zero_disposal_marks(visiting, records.length, 0u64);
+                    result
+                }
+            }
+        }
+    }
+}
+
+data DisposalPushResult [copy] {
+    found_or_overflow: bool8;
+    sp: u64;
+}
+
+machine push_one_disposal_child(
+    records: @[RecordDisposalNode],
+    child_idx: u64,
+    visited: @mutable [bool8],
+    worklist: @mutable [u64],
+    sp: u64
+) -> DisposalPushResult
+    requires records.length <= visited.length && sp <= worklist.length
+    ensures result.sp <= worklist.length {
+    match child_idx < records.length {
+        false -> DisposalPushResult { found_or_overflow: false, sp: sp },
+        true ->
+            match visited[child_idx] {
+                true -> DisposalPushResult { found_or_overflow: false, sp: sp },
+                false -> {
+                    let child: RecordDisposalNode = records[child_idx];
+                    match child.is_linear || child.has_cleanup {
+                        true -> DisposalPushResult { found_or_overflow: true, sp: sp },
+                        false ->
+                            match sp < worklist.length {
+                                false -> DisposalPushResult { found_or_overflow: true, sp: sp },
+                                true -> {
+                                    visited[child_idx] = true;
+                                    worklist[sp] = child_idx;
+                                    DisposalPushResult { found_or_overflow: false, sp: sp + 1u64 }
+                                }
+                            }
+                    }
+                }
+            }
+    }
+}
+
+machine push_disposal_children_worklist(
+    records: @[RecordDisposalNode],
+    child_edges: @[u64],
+    edge_index: u64,
+    edge_end: u64,
+    visited: @mutable [bool8],
+    worklist: @mutable [u64],
+    sp: u64
+) -> DisposalPushResult
+    requires records.length <= visited.length
+    requires edge_index <= edge_end && edge_end <= child_edges.length
+    requires sp <= worklist.length
+    ensures result.sp <= worklist.length
+    terminates by edge_end - edge_index {
+    transition edge_index < edge_end {
+        false -> DisposalPushResult { found_or_overflow: false, sp: sp },
+        true -> {
+            let step: DisposalPushResult = push_one_disposal_child(records, child_edges[edge_index], visited, worklist, sp);
+            match step.found_or_overflow {
+                true -> step,
+                false -> push_disposal_children_worklist(records, child_edges, edge_index + 1u64, edge_end, visited, worklist, step.sp)
+            }
+        }
+    }
+}
+
+machine expand_disposal_worklist_node(
+    records: @[RecordDisposalNode],
+    child_edges: @[u64],
+    node_idx: u64,
+    visited: @mutable [bool8],
+    worklist: @mutable [u64],
+    top: u64
+) -> DisposalPushResult
+    requires records.length <= visited.length && top <= worklist.length
+    ensures result.sp <= worklist.length {
+    match node_idx < records.length {
+        false -> DisposalPushResult { found_or_overflow: false, sp: top },
+        true -> {
+            let node: RecordDisposalNode = records[node_idx];
+            let edge_start: u64 = node.first_child_edge;
+            match node.child_edge_count > 0u64 && edge_start <= child_edges.length && node.child_edge_count <= child_edges.length - edge_start {
+                false -> DisposalPushResult { found_or_overflow: false, sp: top },
+                true -> push_disposal_children_worklist(records, child_edges, edge_start, edge_start + node.child_edge_count, visited, worklist, top)
+            }
+        }
+    }
+}
+
+machine disposal_worklist_loop(
+    records: @[RecordDisposalNode],
+    child_edges: @[u64],
+    visited: @mutable [bool8],
+    worklist: @mutable [u64],
+    sp: u64,
+    steps_left: u64
+) -> bool8
+    requires records.length <= visited.length && sp <= worklist.length
+    terminates by steps_left {
+    match sp == 0u64 {
+        true -> false,
+        false ->
+            match steps_left == 0u64 {
+                true -> true,
+                false -> {
+                    let top: u64 = sp - 1u64;
+                    let pushed: DisposalPushResult = expand_disposal_worklist_node(records, child_edges, worklist[top], visited, worklist, top);
+                    match pushed.found_or_overflow {
+                        true -> true,
+                        false -> disposal_worklist_loop(records, child_edges, visited, worklist, pushed.sp, steps_left - 1u64)
+                    }
+                }
+            }
+    }
+}
+
+// O(V + E) worklist DFS reachability for explicit disposal. Fails closed (`true`)
+// if `worklist` overflows so a caller never skips required disposal.
+public machine record_requires_explicit_disposal_worklist(
+    records: @[RecordDisposalNode],
+    child_edges: @[u64],
+    target_record_index: u64,
+    visited: @mutable [bool8],
+    worklist: @mutable [u64]
+) -> bool8
+    requires records.length <= visited.length {
+    match target_record_index < records.length {
+        false -> false,
+        true -> {
+            let root: RecordDisposalNode = records[target_record_index];
+            match root.is_linear || root.has_cleanup {
+                true -> true,
+                false ->
+                    match worklist.length == 0u64 {
+                        true -> true,
+                        false -> {
+                            zero_disposal_marks(visited, records.length, 0u64);
+                            visited[target_record_index] = true;
+                            worklist[0u64] = target_record_index;
+                            let result: bool8 = disposal_worklist_loop(records, child_edges, visited, worklist, 1u64, records.length);
+                            zero_disposal_marks(visited, records.length, 0u64);
+                            result
+                        }
+                    }
+            }
         }
     }
 }
@@ -716,31 +887,32 @@ public data ConstrainedArgRefEntry [copy] {
 public data ConstrainedArgDedupResult [copy] {
     canonical_ref: u32;
     inserted: bool8;
+    overflow: bool8;
     count: u64;
 }
 
 machine find_constrained_arg_ref(
-    cache: @[ConstrainedArgRefEntry],
+    entries: @[ConstrainedArgRefEntry],
     count: u64,
     carrier: u32,
     domain: u32,
     entry_index: u64
 ) -> u64
-    requires count <= cache.length && entry_index <= count
+    requires count <= entries.length && entry_index <= count
     ensures result <= count
     terminates by count - entry_index {
     transition entry_index == count {
         true -> count,
         false ->
-            match cache[entry_index].carrier == carrier && cache[entry_index].domain == domain {
+            match entries[entry_index].carrier == carrier && entries[entry_index].domain == domain {
                 true -> entry_index,
-                false -> find_constrained_arg_ref(cache, count, carrier, domain, entry_index + 1u64)
+                false -> find_constrained_arg_ref(entries, count, carrier, domain, entry_index + 1u64)
             }
     }
 }
 
 public machine dedup_constrained_arg_ref(
-    cache: @mutable [ConstrainedArgRefEntry],
+    entries: @mutable [ConstrainedArgRefEntry],
     count: u64,
     carrier: u32,
     domain: u32,
@@ -748,20 +920,31 @@ public machine dedup_constrained_arg_ref(
     has_constrained_descendant: bool8,
     single_unarged_constraint: bool8
 ) -> ConstrainedArgDedupResult
-    requires count <= cache.length {
+    requires count <= entries.length {
     transition candidate_ref == 0u32 || carrier == 0u32 || domain == 0u32 || has_constrained_descendant || !single_unarged_constraint {
-        true -> ConstrainedArgDedupResult { canonical_ref: candidate_ref, inserted: false, count: count },
+        true -> ConstrainedArgDedupResult {
+                canonical_ref: candidate_ref,
+                inserted: false,
+                overflow: false,
+                count: count
+            },
         false -> {
-            let hit: u64 = find_constrained_arg_ref(@cache[..], count, carrier, domain, 0u64);
+            let hit: u64 = find_constrained_arg_ref(@entries[..], count, carrier, domain, 0u64);
             transition {
                 hit < count -> ConstrainedArgDedupResult {
-                        canonical_ref: cache[hit].canonical_ref,
+                        canonical_ref: entries[hit].canonical_ref,
                         inserted: false,
+                        overflow: false,
                         count: count
                     },
-                count >= cache.length -> ConstrainedArgDedupResult { canonical_ref: candidate_ref, inserted: false, count: count },
+                count >= entries.length -> ConstrainedArgDedupResult {
+                        canonical_ref: candidate_ref,
+                        inserted: false,
+                        overflow: true,
+                        count: count
+                    },
                 _ -> {
-                    cache[count] = ConstrainedArgRefEntry {
+                    entries[count] = ConstrainedArgRefEntry {
                         carrier: carrier,
                         domain: domain,
                         canonical_ref: candidate_ref
@@ -769,6 +952,7 @@ public machine dedup_constrained_arg_ref(
                     ConstrainedArgDedupResult {
                         canonical_ref: candidate_ref,
                         inserted: true,
+                        overflow: false,
                         count: count + 1u64
                     }
                 }
