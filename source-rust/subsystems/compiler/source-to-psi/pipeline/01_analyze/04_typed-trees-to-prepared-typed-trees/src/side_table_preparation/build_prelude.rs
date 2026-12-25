@@ -29,7 +29,6 @@ impl PreparedBuildPrelude {
             resolved,
             typed,
             PreparationOptions::default(),
-            &[],
         );
         Self {
             expressions: Self::take_expressions(&mut prepared),

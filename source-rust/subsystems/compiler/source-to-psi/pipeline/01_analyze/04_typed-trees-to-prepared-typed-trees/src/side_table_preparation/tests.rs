@@ -42,7 +42,7 @@ use typed_trees::side_table::{
 
 use super::{
     ExplicitProviderBinding, PreparationOptions, SpecializationRequest, prepare_syntax_side_table,
-    prepare_syntax_side_table_with_options, prepare_syntax_side_table_with_requests,
+    prepare_syntax_side_table_with_options,
 };
 
 fn build_typed_side_table(syntax: &SyntaxTrees, symbol_count: usize) -> TypedSideTable {
@@ -460,15 +460,18 @@ fn explicit_specialization_request_refuses_static_arity_mismatch() {
     resolved.bind_item_symbol(&dense_index, machine_item, sym_machine);
     let typed = build_typed_side_table(&syntax, 10);
 
-    let prepared = prepare_syntax_side_table_with_requests(
+    let prepared = prepare_syntax_side_table_with_options(
         &syntax,
         &dense_index,
         &resolved,
         &typed,
-        &[SpecializationRequest {
-            declaration_symbol_id: sym_machine.raw(),
-            type_args: vec![TypeId::U32.raw(), TypeId::U64.raw()],
-        }],
+        PreparationOptions {
+            specialization_requests: &[SpecializationRequest {
+                declaration_symbol_id: sym_machine.raw(),
+                type_args: vec![TypeId::U32.raw(), TypeId::U64.raw()],
+            }],
+            ..Default::default()
+        },
     );
 
     assert!(!prepared.is_ok());
@@ -818,6 +821,7 @@ fn explicit_provider_binding_closes_provider_machine_and_substitutes_compound_re
                 provider_symbol_id: sym_impl.raw(),
                 kind: ProviderBindingKind::HostService,
             }],
+            ..Default::default()
         },
     );
 

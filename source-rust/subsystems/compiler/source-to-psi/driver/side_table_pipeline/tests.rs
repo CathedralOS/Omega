@@ -3339,12 +3339,15 @@ fn dungeon_crawler_gui_samples_pass_stage03_and_stage04_with_qualified_const_ext
             "{rel}: expected 0 Stage 03 refusals, got {:?}",
             typed.typed.refusals()
         );
-        let prepared = typed_trees_to_prepared_typed_trees::prepare_syntax_side_table_with_requests(
+        let prepared = typed_trees_to_prepared_typed_trees::prepare_syntax_side_table_with_options(
             &typed.ast,
             &typed.dense_index,
             &typed.resolved,
             &typed.typed,
-            &request.specialization_requests,
+            typed_trees_to_prepared_typed_trees::PreparationOptions {
+                specialization_requests: &request.specialization_requests,
+                ..Default::default()
+            },
         );
         assert!(
             prepared.refusals().is_empty(),
@@ -6950,10 +6953,7 @@ fn synthetic_conformance_body_resolves_nested_generic_boundary_calls() {
             &typed.dense_index,
             &typed.resolved,
             &typed.typed,
-            typed_trees_to_prepared_typed_trees::PreparationOptions {
-                specialization_requests: &[],
-                explicit_provider_bindings: &[],
-            },
+            typed_trees_to_prepared_typed_trees::PreparationOptions::default(),
         );
         let provider_conformances: Vec<(u32, bool)> = typed
             .ast
@@ -9974,12 +9974,11 @@ fn recursive_runtime_parameter_still_requires_finite_storage() {
     assert!(resolved.is_ok(), "Stage 02 resolution should succeed");
     let typed = symbol_resolved_trees_to_typed_trees::type_resolved_syntax_program(resolved);
     assert!(typed.is_ok(), "Stage 03 typing should succeed");
-    let prepared = typed_trees_to_prepared_typed_trees::prepare_syntax_side_table_with_requests(
+    let prepared = typed_trees_to_prepared_typed_trees::prepare_syntax_side_table(
         &typed.ast,
         &typed.dense_index,
         &typed.resolved,
         &typed.typed,
-        &[],
     );
     use terminal_check_tables::{Construct, RefusalReason, RefusalSite};
     let Err(refusal) = prepared_typed_trees_to_lowered_program::lower_side_table_compilation(
