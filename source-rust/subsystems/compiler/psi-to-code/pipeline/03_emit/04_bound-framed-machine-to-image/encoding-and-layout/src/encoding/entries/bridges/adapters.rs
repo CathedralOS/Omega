@@ -378,11 +378,15 @@ fn encode_aarch64_operation(
         }
         Op::Call => bytes.extend_from_slice(&isa_aarch64::ORDINARY_DIRECT_CALL_BYTES),
         Op::Return => bytes.extend_from_slice(&isa_aarch64::ORDINARY_RETURN_BYTES),
-        Op::SaveFloatingControl { offset, scratch } => {
+        Op::SaveFloatingControl {
+            offset,
+            scratch,
+            address_scratch,
+        } => {
             let MachineRegister::Aarch64X(rd) = scratch else {
                 return Err(AdapterEncodingError);
             };
-            if rd >= 31 {
+            if rd >= 31 || scratch == address_scratch {
                 return Err(AdapterEncodingError);
             }
             // `mrs x<rd>, fpcr`
@@ -394,7 +398,7 @@ fn encode_aarch64_operation(
                     offset,
                     size: 8,
                     load: false,
-                    scratch,
+                    scratch: address_scratch,
                 },
                 bytes,
             )?;
@@ -403,11 +407,15 @@ fn encode_aarch64_operation(
             // `msr fpcr, xzr` (canonical FPCR = 0)
             bytes.extend_from_slice(&0xd51b_441fu32.to_le_bytes());
         }
-        Op::RestoreFloatingControl { offset, scratch } => {
+        Op::RestoreFloatingControl {
+            offset,
+            scratch,
+            address_scratch,
+        } => {
             let MachineRegister::Aarch64X(rt) = scratch else {
                 return Err(AdapterEncodingError);
             };
-            if rt >= 31 {
+            if rt >= 31 || scratch == address_scratch {
                 return Err(AdapterEncodingError);
             }
             encode_aarch64_operation(
@@ -417,7 +425,7 @@ fn encode_aarch64_operation(
                     offset,
                     size: 8,
                     load: true,
-                    scratch,
+                    scratch: address_scratch,
                 },
                 bytes,
             )?;

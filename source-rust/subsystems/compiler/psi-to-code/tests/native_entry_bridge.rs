@@ -352,9 +352,29 @@ mod entry_tests {
             )
         });
         let bridge = emit_native_entry_bridge(request).unwrap();
-        assert_eq!(bridge.frame_bytes(), 32);
+        assert_eq!(bridge.frame_bytes(), 48);
         let before_call = &bridge.bytes()[..bridge.call_field_offset()];
         let after_call = &bridge.bytes()[bridge.call_field_offset() + 4..];
+        // AArch64 `CallReturn` bridges save FPCR, install canonical FPCR=0, and restore FPCR.
+        assert!(
+            before_call
+                .windows(4)
+                .any(|bytes| bytes == 0xd51b_441f_u32.to_le_bytes())
+        );
+        assert!(
+            before_call
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .any(|word| (u32::from_le_bytes(*word) & !0x1f) == 0xd53b_4400)
+        );
+        assert!(
+            after_call
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .any(|word| (u32::from_le_bytes(*word) & !0x1f) == 0xd51b_4400)
+        );
         for (save, restore) in [
             (0xf900_07e9_u32, 0xf940_07e9_u32),
             (0x3d80_07f0, 0x3dc0_07f0),
@@ -416,7 +436,19 @@ mod entry_tests {
             Some(ValueShape::integer(8, 8)),
         );
         narrow_inbound_clobbers(&mut request, |r| *r != MachineRegister::Aarch64X(0));
-        assert_eq!(emit_native_entry_bridge(request).unwrap().frame_bytes(), 16);
+        let bridge = emit_native_entry_bridge(request).unwrap();
+        // result snapshot (8) + link register (8) + FP control slot (8) -> 32 aligned bytes.
+        assert_eq!(bridge.frame_bytes(), 32);
+        // `x0` is loaded once to distribute the result, never restored from a preserved slot.
+        let after_call = &bridge.bytes()[bridge.call_field_offset() + 4..];
+        let x0_frame_loads = after_call
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .filter(|word| (u32::from_le_bytes(**word) & 0xffc0_03ff) == 0xf940_03e0)
+            .count();
+        assert_eq!(x0_frame_loads, 1);
+        validate_native_entry_bridge(&bridge).unwrap();
     }
 
     #[test]
@@ -431,7 +463,7 @@ mod entry_tests {
         );
         narrow_inbound_clobbers(&mut request, |r| *r != MachineRegister::Aarch64X(8));
         let bridge = emit_native_entry_bridge(request).unwrap();
-        assert_eq!(bridge.frame_bytes(), 48);
+        assert_eq!(bridge.frame_bytes(), 64);
         for word in [0xf900_17e8_u32, 0xf940_17e8] {
             assert!(
                 bridge
@@ -449,7 +481,7 @@ mod entry_tests {
         request.internal =
             evaluate_call_plan(CallingPolicy::SystemVAMD64, &CallSignature::default()).unwrap();
         let bridge = emit_native_entry_bridge(request).unwrap();
-        assert_eq!(bridge.frame_bytes(), 184);
+        assert_eq!(bridge.frame_bytes(), 200);
         let before_call = &bridge.bytes()[..bridge.call_field_offset() - 1];
         let after_call = &bridge.bytes()[bridge.call_field_offset() + 4..];
         for (register_bits, offset) in [(0x34, 0), (0x7c, 8)] {
