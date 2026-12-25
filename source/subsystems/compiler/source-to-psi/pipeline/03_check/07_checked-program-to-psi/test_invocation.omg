@@ -2,21 +2,68 @@
 // synchronous call closure onto Psi's normal-return invocation analysis.
 use {compiler_psi}/required_invocation.omg as solver;
 use {lowered_program_names}/lowered_program_ir.omg as ir;
+use {system}/virtual_memory/dynamic_buffer.omg as dyn;
+use {system}/virtual_memory/virtual_memory.omg as vm;
 
-// Each direct edge comes from a lowered instruction, including repeats.
-data Graph {
-    bodies: [|solver|::DirectBodySpan; |ir|::MAX_LOWERED_MACHINES];
-    blocks: [|solver|::DirectBlockSpan; |ir|::MAX_LOWERED_BLOCKS];
-    calls: [u32; |ir|::MAX_LOWERED_INSTS];
-    successors: [u32; |ir|::MAX_LOWERED_BLOCKS * 2u64];
+const SMALL_MACHINES: u64 = 64u64;
+const SMALL_BLOCKS: u64 = 256u64;
+const SMALL_INSTS: u64 = 512u64;
+
+data GraphCounts [copy] {
     call_count: u32;
     successor_count: u32;
-    pending: [u32; |ir|::MAX_LOWERED_MACHINES];
     discovered: u64;
-    occupied: [bool8; |ir|::MAX_LOWERED_BLOCKS];
-    transparent_calls: [|solver|::BeforeInvocation; |ir|::MAX_LOWERED_MACHINES];
-    visited: [bool8; |ir|::MAX_LOWERED_BLOCKS];
-    stack: [u32; |ir|::MAX_LOWERED_BLOCKS];
+}
+
+data SmallGraph {
+    bodies: [|solver|::DirectBodySpan; SMALL_MACHINES];
+    blocks: [|solver|::DirectBlockSpan; SMALL_BLOCKS];
+    calls: [u32; SMALL_INSTS];
+    successors: [u32; SMALL_BLOCKS * 2u64];
+    pending: [u32; SMALL_MACHINES];
+    occupied: [bool8; SMALL_BLOCKS];
+    transparent_calls: [|solver|::BeforeInvocation; SMALL_MACHINES];
+    visited: [bool8; SMALL_BLOCKS];
+    stack: [u32; SMALL_BLOCKS];
+}
+
+data DynamicGraphA [linear] {
+    bodies: |dyn|::DynamicBuffer<|solver|::DirectBodySpan>;
+    blocks: |dyn|::DynamicBuffer<|solver|::DirectBlockSpan>;
+    calls: |dyn|::DynamicBuffer<u32>;
+    successors: |dyn|::DynamicBuffer<u32>;
+}
+
+data DynamicGraphACreate {
+    case Ok(part: DynamicGraphA);
+    case Failed;
+}
+
+data DynamicGraphB [linear] {
+    pending: |dyn|::DynamicBuffer<u32>;
+    occupied: |dyn|::DynamicBuffer<bool8>;
+    transparent_calls: |dyn|::DynamicBuffer<|solver|::BeforeInvocation>;
+    visited: |dyn|::DynamicBuffer<bool8>;
+    stack: |dyn|::DynamicBuffer<u32>;
+}
+
+data DynamicGraphBCreate {
+    case Ok(part: DynamicGraphB);
+    case Failed;
+}
+
+data DynamicSolveBuffers [linear] {
+    head: |dyn|::DynamicBuffer<u32>;
+    callers: |dyn|::DynamicBuffer<u32>;
+    links: |dyn|::DynamicBuffer<u32>;
+    summaries: |dyn|::DynamicBuffer<|solver|::BeforeInvocation>;
+    queued: |dyn|::DynamicBuffer<bool8>;
+    machines: |dyn|::DynamicBuffer<u32>;
+}
+
+data DynamicSolveCreate {
+    case Ok(buffers: DynamicSolveBuffers);
+    case Failed;
 }
 
 public machine required(
@@ -24,14 +71,567 @@ public machine required(
     adapter_id: u32,
     test_id: u32
 ) -> bool8 {
-    let count: u64 = program.machine_count as u64;
-    mutable graph: Graph;
+    let machine_count: u64 = program.machine_count as u64;
+    let block_count: u64 = program.block_count as u64;
+    let inst_count: u64 = program.inst_count as u64;
     transition {
-        !|ir|::is_ok(program) || count > program.machines.length || (program.block_count as u64) > program.blocks.length || (program.inst_count as u64) > program.insts.length ->
-            false,
-        adapter_id == test_id || !discover(program, @mutable graph, test_id) || !discover(program, @mutable graph, adapter_id) -> false,
-        !project(program, @mutable graph, 0) -> false,
-        _ -> solve(@graph, count, (adapter_id as u64) -| 1, (test_id as u64) -| 1)
+        !|ir|::is_ok(program) || machine_count == 0u64 || block_count == 0u64 -> false,
+        machine_count > program.machines.length || block_count > program.blocks.length || inst_count > program.insts.length -> false,
+        machine_count > |ir|::MAX_LOWERED_MACHINES || block_count > |ir|::MAX_LOWERED_BLOCKS || inst_count > |ir|::MAX_LOWERED_INSTS -> false,
+        adapter_id == test_id -> false,
+        machine_count <= SMALL_MACHINES && block_count <= SMALL_BLOCKS && inst_count <= SMALL_INSTS ->
+            required_small(program, adapter_id, test_id, machine_count),
+        _ -> required_dynamic(program, adapter_id, test_id, machine_count, block_count, inst_count)
+    }
+}
+
+machine required_small(
+    program: @|ir|::LoweredProgram,
+    adapter_id: u32,
+    test_id: u32,
+    machine_count: u64
+) -> bool8
+    requires machine_count <= SMALL_MACHINES && machine_count <= program.machines.length {
+    mutable graph: SmallGraph;
+    mutable counts: GraphCounts;
+    let built: bool8 = build_graph(
+        program,
+        adapter_id,
+        test_id,
+        @mutable counts,
+        @mutable graph.bodies[..],
+        @mutable graph.blocks[..],
+        @mutable graph.calls[..],
+        @mutable graph.successors[..],
+        @mutable graph.pending[..],
+        @mutable graph.occupied[..],
+        @mutable graph.transparent_calls[..],
+        @mutable graph.visited[..],
+        @mutable graph.stack[..]
+    );
+    transition built {
+        false -> false,
+        true ->
+            solve_small(
+                @graph.bodies[..],
+                @graph.blocks[..],
+                @graph.calls[..],
+                @graph.successors[..],
+                counts.call_count as u64,
+                machine_count,
+                (adapter_id as u64) -| 1u64,
+                (test_id as u64) -| 1u64,
+                @mutable graph.visited[..],
+                @mutable graph.stack[..]
+            )
+    }
+}
+
+machine solve_small(
+    bodies: @[|solver|::DirectBodySpan],
+    blocks: @[|solver|::DirectBlockSpan],
+    calls: @[u32],
+    successors: @[u32],
+    call_count: u64,
+    machine_count: u64,
+    adapter: u64,
+    test: u64,
+    visited: @mutable [bool8],
+    block_pending: @mutable [u32]
+) -> bool8 {
+    mutable head: [u32; SMALL_MACHINES];
+    mutable callers: [u32; SMALL_INSTS];
+    mutable links: [u32; SMALL_INSTS];
+    mutable summaries: [|solver|::BeforeInvocation; SMALL_MACHINES];
+    mutable queued: [bool8; SMALL_MACHINES];
+    mutable machines: [u32; SMALL_MACHINES];
+    transition machine_count <= bodies.length && machine_count <= SMALL_MACHINES && call_count <= calls.length && call_count <= SMALL_INSTS {
+        false -> false,
+        true -> {
+            let result: |solver|::Invocation = |solver|::invocation_on_return(
+                bodies,
+                blocks,
+                @calls[0..call_count],
+                successors,
+                machine_count,
+                adapter,
+                test,
+                @mutable head[..],
+                @mutable callers[..],
+                @mutable links[..],
+                @mutable summaries[..],
+                @mutable queued[..],
+                @mutable machines[..],
+                visited,
+                block_pending
+            );
+            result in |solver|::Invocation::Required
+        }
+    }
+}
+
+machine create_dynamic_graph_a(
+    machine_count: u64,
+    block_count: u64,
+    call_alloc: u64,
+    succ_count: u64
+) -> DynamicGraphACreate
+    reaches |vm|::OsPageMemory {
+    match |dyn|::allocate_zeroed::<|solver|::DirectBodySpan>(machine_count) {
+        |dyn|::CreateOutcome::Failed -> DynamicGraphACreate::Failed,
+        |dyn|::CreateOutcome::Ok { buffer as bodies } -> with_blocks(bodies, block_count, call_alloc, succ_count)
+    }
+
+    machine with_blocks(
+        bodies: |dyn|::DynamicBuffer<|solver|::DirectBodySpan>,
+        block_count: u64,
+        call_alloc: u64,
+        succ_count: u64
+    ) -> DynamicGraphACreate
+        reaches |vm|::OsPageMemory {
+        match |dyn|::allocate_zeroed::<|solver|::DirectBlockSpan>(block_count) {
+            |dyn|::CreateOutcome::Failed -> {
+                |dyn|::release::<|solver|::DirectBodySpan>(move bodies);
+                DynamicGraphACreate::Failed
+            },
+            |dyn|::CreateOutcome::Ok { buffer as blocks } -> with_calls(bodies, blocks, call_alloc, succ_count)
+        }
+    }
+
+    machine with_calls(
+        bodies: |dyn|::DynamicBuffer<|solver|::DirectBodySpan>,
+        blocks: |dyn|::DynamicBuffer<|solver|::DirectBlockSpan>,
+        call_alloc: u64,
+        succ_count: u64
+    ) -> DynamicGraphACreate
+        reaches |vm|::OsPageMemory {
+        match |dyn|::allocate_zeroed::<u32>(call_alloc) {
+            |dyn|::CreateOutcome::Failed -> {
+                |dyn|::release::<|solver|::DirectBlockSpan>(move blocks);
+                |dyn|::release::<|solver|::DirectBodySpan>(move bodies);
+                DynamicGraphACreate::Failed
+            },
+            |dyn|::CreateOutcome::Ok { buffer as calls } -> with_succs(bodies, blocks, calls, succ_count)
+        }
+    }
+
+    machine with_succs(
+        bodies: |dyn|::DynamicBuffer<|solver|::DirectBodySpan>,
+        blocks: |dyn|::DynamicBuffer<|solver|::DirectBlockSpan>,
+        calls: |dyn|::DynamicBuffer<u32>,
+        succ_count: u64
+    ) -> DynamicGraphACreate
+        reaches |vm|::OsPageMemory {
+        match |dyn|::allocate_zeroed::<u32>(succ_count) {
+            |dyn|::CreateOutcome::Failed -> {
+                |dyn|::release::<u32>(move calls);
+                |dyn|::release::<|solver|::DirectBlockSpan>(move blocks);
+                |dyn|::release::<|solver|::DirectBodySpan>(move bodies);
+                DynamicGraphACreate::Failed
+            },
+            |dyn|::CreateOutcome::Ok { buffer as successors } ->
+                DynamicGraphACreate::Ok {
+                    part: DynamicGraphA {
+                        bodies: move bodies,
+                        blocks: move blocks,
+                        calls: move calls,
+                        successors: move successors
+                    }
+                }
+        }
+    }
+}
+
+machine release_dynamic_graph_a(
+    part: DynamicGraphA
+)
+    reaches |vm|::OsPageMemory {
+    let { bodies, blocks, calls, successors } = move part;
+    |dyn|::release::<u32>(move successors);
+    |dyn|::release::<u32>(move calls);
+    |dyn|::release::<|solver|::DirectBlockSpan>(move blocks);
+    |dyn|::release::<|solver|::DirectBodySpan>(move bodies);
+}
+
+machine create_dynamic_graph_b(
+    machine_count: u64,
+    block_count: u64
+) -> DynamicGraphBCreate
+    reaches |vm|::OsPageMemory {
+    match |dyn|::allocate_zeroed::<u32>(machine_count) {
+        |dyn|::CreateOutcome::Failed -> DynamicGraphBCreate::Failed,
+        |dyn|::CreateOutcome::Ok { buffer as pending } -> with_occupied(pending, machine_count, block_count)
+    }
+
+    machine with_occupied(
+        pending: |dyn|::DynamicBuffer<u32>,
+        machine_count: u64,
+        block_count: u64
+    ) -> DynamicGraphBCreate
+        reaches |vm|::OsPageMemory {
+        match |dyn|::allocate_zeroed::<bool8>(block_count) {
+            |dyn|::CreateOutcome::Failed -> {
+                |dyn|::release::<u32>(move pending);
+                DynamicGraphBCreate::Failed
+            },
+            |dyn|::CreateOutcome::Ok { buffer as occupied } -> with_transparent(pending, occupied, machine_count, block_count)
+        }
+    }
+
+    machine with_transparent(
+        pending: |dyn|::DynamicBuffer<u32>,
+        occupied: |dyn|::DynamicBuffer<bool8>,
+        machine_count: u64,
+        block_count: u64
+    ) -> DynamicGraphBCreate
+        reaches |vm|::OsPageMemory {
+        match |dyn|::allocate_zeroed::<|solver|::BeforeInvocation>(machine_count) {
+            |dyn|::CreateOutcome::Failed -> {
+                |dyn|::release::<bool8>(move occupied);
+                |dyn|::release::<u32>(move pending);
+                DynamicGraphBCreate::Failed
+            },
+            |dyn|::CreateOutcome::Ok { buffer as transparent_calls } -> with_visited(pending, occupied, transparent_calls, block_count)
+        }
+    }
+
+    machine with_visited(
+        pending: |dyn|::DynamicBuffer<u32>,
+        occupied: |dyn|::DynamicBuffer<bool8>,
+        transparent_calls: |dyn|::DynamicBuffer<|solver|::BeforeInvocation>,
+        block_count: u64
+    ) -> DynamicGraphBCreate
+        reaches |vm|::OsPageMemory {
+        match |dyn|::allocate_zeroed::<bool8>(block_count) {
+            |dyn|::CreateOutcome::Failed -> {
+                |dyn|::release::<|solver|::BeforeInvocation>(move transparent_calls);
+                |dyn|::release::<bool8>(move occupied);
+                |dyn|::release::<u32>(move pending);
+                DynamicGraphBCreate::Failed
+            },
+            |dyn|::CreateOutcome::Ok { buffer as visited } -> with_stack(pending, occupied, transparent_calls, visited, block_count)
+        }
+    }
+
+    machine with_stack(
+        pending: |dyn|::DynamicBuffer<u32>,
+        occupied: |dyn|::DynamicBuffer<bool8>,
+        transparent_calls: |dyn|::DynamicBuffer<|solver|::BeforeInvocation>,
+        visited: |dyn|::DynamicBuffer<bool8>,
+        block_count: u64
+    ) -> DynamicGraphBCreate
+        reaches |vm|::OsPageMemory {
+        match |dyn|::allocate_zeroed::<u32>(block_count) {
+            |dyn|::CreateOutcome::Failed -> {
+                |dyn|::release::<bool8>(move visited);
+                |dyn|::release::<|solver|::BeforeInvocation>(move transparent_calls);
+                |dyn|::release::<bool8>(move occupied);
+                |dyn|::release::<u32>(move pending);
+                DynamicGraphBCreate::Failed
+            },
+            |dyn|::CreateOutcome::Ok { buffer as stack } ->
+                DynamicGraphBCreate::Ok {
+                    part: DynamicGraphB {
+                        pending: move pending,
+                        occupied: move occupied,
+                        transparent_calls: move transparent_calls,
+                        visited: move visited,
+                        stack: move stack
+                    }
+                }
+        }
+    }
+}
+
+machine release_dynamic_graph_b(
+    part: DynamicGraphB
+)
+    reaches |vm|::OsPageMemory {
+    let { pending, occupied, transparent_calls, visited, stack } = move part;
+    |dyn|::release::<u32>(move stack);
+    |dyn|::release::<bool8>(move visited);
+    |dyn|::release::<|solver|::BeforeInvocation>(move transparent_calls);
+    |dyn|::release::<bool8>(move occupied);
+    |dyn|::release::<u32>(move pending);
+}
+
+machine create_dynamic_solve(
+    machine_count: u64,
+    edge_alloc: u64
+) -> DynamicSolveCreate
+    reaches |vm|::OsPageMemory {
+    match |dyn|::allocate_zeroed::<u32>(machine_count) {
+        |dyn|::CreateOutcome::Failed -> DynamicSolveCreate::Failed,
+        |dyn|::CreateOutcome::Ok { buffer as head } -> with_callers(head, machine_count, edge_alloc)
+    }
+
+    machine with_callers(
+        head: |dyn|::DynamicBuffer<u32>,
+        machine_count: u64,
+        edge_alloc: u64
+    ) -> DynamicSolveCreate
+        reaches |vm|::OsPageMemory {
+        match |dyn|::allocate_zeroed::<u32>(edge_alloc) {
+            |dyn|::CreateOutcome::Failed -> {
+                |dyn|::release::<u32>(move head);
+                DynamicSolveCreate::Failed
+            },
+            |dyn|::CreateOutcome::Ok { buffer as callers } -> with_links(head, callers, machine_count, edge_alloc)
+        }
+    }
+
+    machine with_links(
+        head: |dyn|::DynamicBuffer<u32>,
+        callers: |dyn|::DynamicBuffer<u32>,
+        machine_count: u64,
+        edge_alloc: u64
+    ) -> DynamicSolveCreate
+        reaches |vm|::OsPageMemory {
+        match |dyn|::allocate_zeroed::<u32>(edge_alloc) {
+            |dyn|::CreateOutcome::Failed -> {
+                |dyn|::release::<u32>(move callers);
+                |dyn|::release::<u32>(move head);
+                DynamicSolveCreate::Failed
+            },
+            |dyn|::CreateOutcome::Ok { buffer as links } -> with_summaries(head, callers, links, machine_count)
+        }
+    }
+
+    machine with_summaries(
+        head: |dyn|::DynamicBuffer<u32>,
+        callers: |dyn|::DynamicBuffer<u32>,
+        links: |dyn|::DynamicBuffer<u32>,
+        machine_count: u64
+    ) -> DynamicSolveCreate
+        reaches |vm|::OsPageMemory {
+        match |dyn|::allocate_zeroed::<|solver|::BeforeInvocation>(machine_count) {
+            |dyn|::CreateOutcome::Failed -> {
+                |dyn|::release::<u32>(move links);
+                |dyn|::release::<u32>(move callers);
+                |dyn|::release::<u32>(move head);
+                DynamicSolveCreate::Failed
+            },
+            |dyn|::CreateOutcome::Ok { buffer as summaries } -> with_queued(head, callers, links, summaries, machine_count)
+        }
+    }
+
+    machine with_queued(
+        head: |dyn|::DynamicBuffer<u32>,
+        callers: |dyn|::DynamicBuffer<u32>,
+        links: |dyn|::DynamicBuffer<u32>,
+        summaries: |dyn|::DynamicBuffer<|solver|::BeforeInvocation>,
+        machine_count: u64
+    ) -> DynamicSolveCreate
+        reaches |vm|::OsPageMemory {
+        match |dyn|::allocate_zeroed::<bool8>(machine_count) {
+            |dyn|::CreateOutcome::Failed -> {
+                |dyn|::release::<|solver|::BeforeInvocation>(move summaries);
+                |dyn|::release::<u32>(move links);
+                |dyn|::release::<u32>(move callers);
+                |dyn|::release::<u32>(move head);
+                DynamicSolveCreate::Failed
+            },
+            |dyn|::CreateOutcome::Ok { buffer as queued } -> with_machines(head, callers, links, summaries, queued, machine_count)
+        }
+    }
+
+    machine with_machines(
+        head: |dyn|::DynamicBuffer<u32>,
+        callers: |dyn|::DynamicBuffer<u32>,
+        links: |dyn|::DynamicBuffer<u32>,
+        summaries: |dyn|::DynamicBuffer<|solver|::BeforeInvocation>,
+        queued: |dyn|::DynamicBuffer<bool8>,
+        machine_count: u64
+    ) -> DynamicSolveCreate
+        reaches |vm|::OsPageMemory {
+        match |dyn|::allocate_zeroed::<u32>(machine_count) {
+            |dyn|::CreateOutcome::Failed -> {
+                |dyn|::release::<bool8>(move queued);
+                |dyn|::release::<|solver|::BeforeInvocation>(move summaries);
+                |dyn|::release::<u32>(move links);
+                |dyn|::release::<u32>(move callers);
+                |dyn|::release::<u32>(move head);
+                DynamicSolveCreate::Failed
+            },
+            |dyn|::CreateOutcome::Ok { buffer as machines } ->
+                DynamicSolveCreate::Ok {
+                    buffers: DynamicSolveBuffers {
+                        head: move head,
+                        callers: move callers,
+                        links: move links,
+                        summaries: move summaries,
+                        queued: move queued,
+                        machines: move machines
+                    }
+                }
+        }
+    }
+}
+
+machine release_dynamic_solve(
+    buffers: DynamicSolveBuffers
+)
+    reaches |vm|::OsPageMemory {
+    let { head, callers, links, summaries, queued, machines } = move buffers;
+    |dyn|::release::<u32>(move machines);
+    |dyn|::release::<bool8>(move queued);
+    |dyn|::release::<|solver|::BeforeInvocation>(move summaries);
+    |dyn|::release::<u32>(move links);
+    |dyn|::release::<u32>(move callers);
+    |dyn|::release::<u32>(move head);
+}
+
+machine required_dynamic(
+    program: @|ir|::LoweredProgram,
+    adapter_id: u32,
+    test_id: u32,
+    machine_count: u64,
+    block_count: u64,
+    inst_count: u64
+) -> bool8
+    reaches |vm|::OsPageMemory
+    requires machine_count >= 1u64 && block_count >= 1u64 && block_count <= |ir|::MAX_LOWERED_BLOCKS {
+    let call_alloc: u64 = match inst_count == 0u64 {
+        true -> 1u64,
+        false -> inst_count
+    };
+    let succ_count: u64 = block_count * 2u64;
+    transition create_dynamic_graph_a(machine_count, block_count, call_alloc, succ_count) {
+        DynamicGraphACreate::Failed -> false,
+        DynamicGraphACreate::Ok { part as created_a } -> {
+            mutable part_a: DynamicGraphA = move created_a;
+            transition create_dynamic_graph_b(machine_count, block_count) {
+                DynamicGraphBCreate::Failed -> {
+                    release_dynamic_graph_a(move part_a);
+                    false
+                },
+                DynamicGraphBCreate::Ok { part as created_b } -> {
+                    mutable part_b: DynamicGraphB = move created_b;
+                    mutable counts: GraphCounts;
+                    let built: bool8 = build_graph(
+                        program,
+                        adapter_id,
+                        test_id,
+                        @mutable counts,
+                        |dyn|::as_mut_slice::<|solver|::DirectBodySpan>(@mutable part_a.bodies),
+                        |dyn|::as_mut_slice::<|solver|::DirectBlockSpan>(@mutable part_a.blocks),
+                        |dyn|::as_mut_slice::<u32>(@mutable part_a.calls),
+                        |dyn|::as_mut_slice::<u32>(@mutable part_a.successors),
+                        |dyn|::as_mut_slice::<u32>(@mutable part_b.pending),
+                        |dyn|::as_mut_slice::<bool8>(@mutable part_b.occupied),
+                        |dyn|::as_mut_slice::<|solver|::BeforeInvocation>(@mutable part_b.transparent_calls),
+                        |dyn|::as_mut_slice::<bool8>(@mutable part_b.visited),
+                        |dyn|::as_mut_slice::<u32>(@mutable part_b.stack)
+                    );
+                    match built {
+                        false -> {
+                            release_dynamic_graph_b(move part_b);
+                            release_dynamic_graph_a(move part_a);
+                            false
+                        },
+                        true -> {
+                            let ok: bool8 = solve_dynamic(
+                                |dyn|::as_slice::<|solver|::DirectBodySpan>(@part_a.bodies),
+                                |dyn|::as_slice::<|solver|::DirectBlockSpan>(@part_a.blocks),
+                                |dyn|::as_slice::<u32>(@part_a.calls),
+                                |dyn|::as_slice::<u32>(@part_a.successors),
+                                counts.call_count as u64,
+                                machine_count,
+                                (adapter_id as u64) -| 1u64,
+                                (test_id as u64) -| 1u64,
+                                |dyn|::as_mut_slice::<bool8>(@mutable part_b.visited),
+                                |dyn|::as_mut_slice::<u32>(@mutable part_b.stack)
+                            );
+                            release_dynamic_graph_b(move part_b);
+                            release_dynamic_graph_a(move part_a);
+                            ok
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine solve_dynamic(
+    bodies: @[|solver|::DirectBodySpan],
+    blocks: @[|solver|::DirectBlockSpan],
+    calls: @[u32],
+    successors: @[u32],
+    call_count: u64,
+    machine_count: u64,
+    adapter: u64,
+    test: u64,
+    visited: @mutable [bool8],
+    block_pending: @mutable [u32]
+) -> bool8
+    reaches |vm|::OsPageMemory
+    requires machine_count >= 1u64 {
+    let edge_alloc: u64 = match call_count == 0u64 {
+        true -> 1u64,
+        false -> call_count
+    };
+    match machine_count <= bodies.length && call_count <= calls.length && call_count <= edge_alloc {
+        false -> false,
+        true ->
+            match create_dynamic_solve(machine_count, edge_alloc) {
+                DynamicSolveCreate::Failed -> false,
+                DynamicSolveCreate::Ok { buffers as created } -> {
+                    mutable buffers: DynamicSolveBuffers = move created;
+                    let head: @mutable [u32] = |dyn|::as_mut_slice::<u32>(@mutable buffers.head);
+                    let callers: @mutable [u32] = |dyn|::as_mut_slice::<u32>(@mutable buffers.callers);
+                    let links: @mutable [u32] = |dyn|::as_mut_slice::<u32>(@mutable buffers.links);
+                    let summaries: @mutable [|solver|::BeforeInvocation] = |dyn|::as_mut_slice::<|solver|::BeforeInvocation>(@mutable buffers.summaries);
+                    let queued: @mutable [bool8] = |dyn|::as_mut_slice::<bool8>(@mutable buffers.queued);
+                    let machines: @mutable [u32] = |dyn|::as_mut_slice::<u32>(@mutable buffers.machines);
+                    let ok: bool8 = match machine_count <= head.length && call_count <= callers.length && call_count <= links.length && machine_count <= summaries.length
+                            && machine_count <= queued.length && machine_count <= machines.length && call_count <= 4294967295u64 && machine_count <= 4294967295u64 {
+                        false -> false,
+                        true ->
+                            |solver|::invocation_on_return(
+                                bodies,
+                                blocks,
+                                @calls[0..call_count],
+                                successors,
+                                machine_count,
+                                adapter,
+                                test,
+                                head,
+                                callers,
+                                links,
+                                summaries,
+                                queued,
+                                machines,
+                                visited,
+                                block_pending
+                            ) in |solver|::Invocation::Required
+                    };
+                    release_dynamic_solve(move buffers);
+                    ok
+                }
+            }
+    }
+}
+
+machine build_graph(
+    program: @|ir|::LoweredProgram,
+    adapter_id: u32,
+    test_id: u32,
+    counts: @mutable GraphCounts,
+    bodies: @mutable [|solver|::DirectBodySpan],
+    blocks: @mutable [|solver|::DirectBlockSpan],
+    calls: @mutable [u32],
+    successors: @mutable [u32],
+    pending: @mutable [u32],
+    occupied: @mutable [bool8],
+    transparent_calls: @mutable [|solver|::BeforeInvocation],
+    visited: @mutable [bool8],
+    stack: @mutable [u32]
+) -> bool8 {
+    transition {
+        !discover(program, counts, bodies, blocks, pending, transparent_calls, test_id) -> false,
+        !discover(program, counts, bodies, blocks, pending, transparent_calls, adapter_id) -> false,
+        _ -> project(program, counts, bodies, blocks, calls, successors, pending, occupied, transparent_calls, visited, stack, 0u64)
     }
 }
 
@@ -39,32 +639,36 @@ public machine required(
 // slots, global block spans and body-local entry and successor offsets.
 machine discover(
     program: @|ir|::LoweredProgram,
-    graph: @mutable Graph,
+    counts: @mutable GraphCounts,
+    bodies: @mutable [|solver|::DirectBodySpan],
+    blocks: @[|solver|::DirectBlockSpan],
+    pending: @mutable [u32],
+    transparent_calls: @mutable [|solver|::BeforeInvocation],
     id: u32
 ) -> bool8 {
-    let slot: u64 = (id as u64) -| 1;
-    let next: u64 = graph.discovered;
+    let slot: u64 = (id as u64) -| 1u64;
+    let next: u64 = counts.discovered;
     transition {
-        id == 0 || id > program.machine_count || slot >= program.machines.length || slot >= graph.bodies.length -> false,
-        graph.bodies[slot].has_body -> true,
-        next >= graph.pending.length -> false,
+        id == 0u32 || id > program.machine_count || slot >= program.machines.length || slot >= bodies.length -> false,
+        bodies[slot].has_body -> true,
+        next >= pending.length || slot >= transparent_calls.length -> false,
         _ -> {
             let row: |ir|::LoweredMachine = |ir|::machines_at(program, slot);
             let first: u64 = row.block_start as u64;
             let end: u64 = first +| (row.block_count as u64);
             let entry: u64 = row.entry_block as u64;
-            transition entry > first && entry <= end && end <= (program.block_count as u64) && end <= graph.blocks.length {
+            transition entry > first && entry <= end && end <= (program.block_count as u64) && end <= blocks.length && end <= 4294967295u64 {
                 false -> false,
                 true -> {
-                    graph.bodies[slot] = |solver|::DirectBodySpan {
+                    bodies[slot] = |solver|::DirectBodySpan {
                         has_body: true,
                         block_start: row.block_start,
                         block_end: end as u32,
-                        entry: (entry - first - 1) as u32
+                        entry: (entry - first - 1u64) as u32
                     };
-                    graph.transparent_calls[slot] = |solver|::BeforeInvocation { enters: false, returns: true };
-                    graph.pending[next] = slot as u32;
-                    graph.discovered = next + 1;
+                    transparent_calls[slot] = |solver|::BeforeInvocation { enters: false, returns: true };
+                    pending[next] = slot as u32;
+                    counts.discovered = next + 1u64;
                     true
                 }
             }
@@ -74,31 +678,49 @@ machine discover(
 
 machine project(
     program: @|ir|::LoweredProgram,
-    graph: @mutable Graph,
+    counts: @mutable GraphCounts,
+    bodies: @mutable [|solver|::DirectBodySpan],
+    blocks: @mutable [|solver|::DirectBlockSpan],
+    calls: @mutable [u32],
+    successors: @mutable [u32],
+    pending: @mutable [u32],
+    occupied: @mutable [bool8],
+    transparent_calls: @mutable [|solver|::BeforeInvocation],
+    visited: @mutable [bool8],
+    stack: @mutable [u32],
     cursor: u64
 ) -> bool8
-    requires cursor <= |ir|::MAX_LOWERED_MACHINES
-    terminates by |ir|::MAX_LOWERED_MACHINES - cursor {
+    requires cursor <= pending.length
+    terminates by pending.length - cursor {
     transition {
-        cursor == graph.discovered -> true,
-        cursor >= graph.pending.length -> false,
+        cursor == counts.discovered -> true,
+        cursor >= pending.length -> false,
         _ -> {
-            let slot: u64 = graph.pending[cursor] as u64;
-            transition slot < graph.bodies.length {
+            let slot: u64 = pending[cursor] as u64;
+            transition slot < bodies.length {
                 false -> false,
                 true -> {
-                    let body: |solver|::DirectBodySpan = graph.bodies[slot];
+                    let body: |solver|::DirectBodySpan = bodies[slot];
                     // The first queued body is the required test. Validate its
                     // blocks but stop following calls at the invocation itself.
-                    transition (body.block_start as u64) <= |ir|::MAX_LOWERED_BLOCKS && project_blocks(
+                    transition (body.block_start as u64) <= blocks.length && project_blocks(
                             program,
-                            graph,
+                            counts,
+                            bodies,
+                            blocks,
+                            calls,
+                            successors,
+                            pending,
+                            occupied,
+                            transparent_calls,
+                            visited,
+                            stack,
                             body,
-                            cursor == 0,
+                            cursor == 0u64,
                             body.block_start as u64
                         ) {
                         false -> false,
-                        true -> project(program, graph, cursor + 1)
+                        true -> project(program, counts, bodies, blocks, calls, successors, pending, occupied, transparent_calls, visited, stack, cursor + 1u64)
                     }
                 }
             }
@@ -108,36 +730,62 @@ machine project(
 
 machine project_blocks(
     program: @|ir|::LoweredProgram,
-    graph: @mutable Graph,
+    counts: @mutable GraphCounts,
+    bodies: @mutable [|solver|::DirectBodySpan],
+    blocks: @mutable [|solver|::DirectBlockSpan],
+    calls: @mutable [u32],
+    successors: @mutable [u32],
+    pending: @mutable [u32],
+    occupied: @mutable [bool8],
+    transparent_calls: @mutable [|solver|::BeforeInvocation],
+    visited: @mutable [bool8],
+    stack: @mutable [u32],
     body: |solver|::DirectBodySpan,
     selected: bool8,
     slot: u64
 ) -> bool8
-    requires slot <= |ir|::MAX_LOWERED_BLOCKS
-    terminates by |ir|::MAX_LOWERED_BLOCKS - slot {
+    requires slot <=
+    blocks.length
+    terminates by
+    blocks.length - slot {
     transition {
-        slot == (body.block_end as u64) -> connected(graph, body),
-        slot >= graph.blocks.length || slot >= program.blocks.length || slot >= graph.occupied.length || graph.occupied[slot] -> false,
+        slot == (body.block_end as u64) -> connected(blocks, calls, successors, transparent_calls, visited, stack, body),
+        slot >= blocks.length || slot >= program.blocks.length || slot >= occupied.length || occupied[slot] -> false,
         _ -> {
             let block: |ir|::LoweredBlock = |ir|::blocks_at(program, slot);
             let first: u64 = block.inst_start as u64;
             let end: u64 = first +| (block.inst_count as u64);
-            let call_start: u32 = graph.call_count;
-            let succ_start: u32 = graph.successor_count;
+            let call_start: u32 = counts.call_count;
+            let succ_start: u32 = counts.successor_count;
             transition {
                 first > end || end >(program.inst_count as u64) || end > program.insts.length -> false,
-                !selected && !record_calls(program, graph, first, end) -> false,
-                !record_exit(graph, body, block) -> false,
+                !selected && !record_calls(program, counts, bodies, blocks, calls, pending, transparent_calls, first, end) -> false,
+                !record_exit(counts, successors, body, block) -> false,
                 _ -> {
-                    graph.occupied[slot] = true;
-                    graph.blocks[slot] = |solver|::DirectBlockSpan {
+                    occupied[slot] = true;
+                    blocks[slot] = |solver|::DirectBlockSpan {
                         call_start: call_start,
-                        call_end: graph.call_count,
+                        call_end: counts.call_count,
                         succ_start: succ_start,
-                        succ_end: graph.successor_count,
+                        succ_end: counts.successor_count,
                         returns: block.terminator_kind == |ir|::TERM_RETURN
                     };
-                    project_blocks(program, graph, body, selected, slot + 1)
+                    project_blocks(
+                        program,
+                        counts,
+                        bodies,
+                        blocks,
+                        calls,
+                        successors,
+                        pending,
+                        occupied,
+                        transparent_calls,
+                        visited,
+                        stack,
+                        body,
+                        selected,
+                        slot + 1u64
+                    )
                 }
             }
         }
@@ -148,31 +796,32 @@ machine project_blocks(
 // structural CFG first, treating each call as transparent. The later fixed
 // point accounts for callees that have no finite normal return.
 machine connected(
-    graph: @mutable Graph,
+    blocks: @[|solver|::DirectBlockSpan],
+    calls: @[u32],
+    successors: @[u32],
+    transparent_calls: @[|solver|::BeforeInvocation],
+    visited: @mutable [bool8],
+    stack: @mutable [u32],
     body: |solver|::DirectBodySpan
 ) -> bool8 {
     let count: u64 = (body.block_end as u64) -| (body.block_start as u64);
-    transition count > 0 && count <= graph.visited.length && count <= graph.stack.length {
+    transition count > 0u64 && count <= visited.length && count <= stack.length {
         false -> false,
         true -> {
-            _ = |solver|::eval_body_before_invocation(
-                body,
-                @graph.blocks[..],
-                @graph.calls[..],
-                @graph.successors[..],
-                @graph.transparent_calls[..],
-                |ir|::MAX_LOWERED_MACHINES,
-                @mutable graph.visited[..],
-                @mutable graph.stack[..]
-            );
-            all_visited(@graph.visited[..], count)
+            _ = |solver|::eval_body_before_invocation(body, blocks, calls, successors, transparent_calls, transparent_calls.length, visited, stack);
+            all_visited(@visited[..], count)
         }
     }
 }
 
 machine record_calls(
     program: @|ir|::LoweredProgram,
-    graph: @mutable Graph,
+    counts: @mutable GraphCounts,
+    bodies: @mutable [|solver|::DirectBodySpan],
+    blocks: @[|solver|::DirectBlockSpan],
+    calls: @mutable [u32],
+    pending: @mutable [u32],
+    transparent_calls: @mutable [|solver|::BeforeInvocation],
     slot: u64,
     end: u64
 ) -> bool8
@@ -187,18 +836,19 @@ machine record_calls(
                 // LoweredProgram. They cannot establish a direct path here.
                 inst.op == |ir|::OP_INDIRECT_CALL || inst.op == |ir|::OP_BOUNDARY_CALL || inst.op == |ir|::OP_AUTHORED_ASSEMBLY -> false,
                 inst.op == |ir|::OP_NONE || inst.op > |ir|::OP_FLOAT_OPERATION -> false,
-                inst.op != |ir|::OP_CALL -> record_calls(program, graph, slot + 1, end),
+                inst.op != |ir|::OP_CALL -> record_calls(program, counts, bodies, blocks, calls, pending, transparent_calls, slot + 1u64, end),
                 _ -> {
                     // Match publication's call_arguments::direct: arg_a is
                     // a specialization ID, never a symbol or machine ID.
                     let id: u32 = |ir|::find_machine_by_spec(program, inst.arg_a);
-                    let next: u64 = graph.call_count as u64;
+                    let next: u64 = counts.call_count as u64;
                     transition {
-                        inst.selection != 0 || id == 0 || next >= graph.calls.length || !discover(program, graph, id) -> false,
+                        inst.selection != 0u32 || id == 0u32 || next >= calls.length || next >= 4294967295u64 || !discover(program, counts, bodies, blocks, pending, transparent_calls, id) ->
+                            false,
                         _ -> {
-                            graph.calls[next] = id - 1;
-                            graph.call_count = (next + 1) as u32;
-                            record_calls(program, graph, slot + 1, end)
+                            calls[next] = id - 1u32;
+                            counts.call_count = (next + 1u64) as u32;
+                            record_calls(program, counts, bodies, blocks, calls, pending, transparent_calls, slot + 1u64, end)
                         }
                     }
                 }
@@ -208,7 +858,8 @@ machine record_calls(
 }
 
 machine record_exit(
-    graph: @mutable Graph,
+    counts: @mutable GraphCounts,
+    successors: @mutable [u32],
     body: |solver|::DirectBodySpan,
     block: |ir|::LoweredBlock
 ) -> bool8 {
@@ -216,62 +867,24 @@ machine record_exit(
     transition {
         kind == |ir|::TERM_RETURN || kind == |ir|::TERM_CRASH -> true,
         kind != |ir|::TERM_JUMP && kind != |ir|::TERM_BRANCH -> false,
-        !successor(graph, body, block.term_target_true) -> false,
-        _ -> kind == |ir|::TERM_JUMP || successor(graph, body, block.term_target_false)
+        !successor(counts, successors, body, block.term_target_true) -> false,
+        _ -> kind == |ir|::TERM_JUMP || successor(counts, successors, body, block.term_target_false)
     }
 }
 
 machine successor(
-    graph: @mutable Graph,
+    counts: @mutable GraphCounts,
+    successors: @mutable [u32],
     body: |solver|::DirectBodySpan,
     target: u32
 ) -> bool8 {
-    let next: u64 = graph.successor_count as u64;
-    transition target > body.block_start && target <= body.block_end && next < graph.successors.length {
+    let next: u64 = counts.successor_count as u64;
+    transition target > body.block_start && target <= body.block_end && next < successors.length && next < 4294967295u64 {
         false -> false,
         true -> {
-            graph.successors[next] = target -body.block_start - 1;
-            graph.successor_count = (next + 1) as u32;
+            successors[next] = target -body.block_start - 1u32;
+            counts.successor_count = (next + 1u64) as u32;
             true
-        }
-    }
-}
-
-machine solve(
-    graph: @Graph,
-    count: u64,
-    adapter: u64,
-    test: u64
-) -> bool8 {
-    mutable head: [u32; |ir|::MAX_LOWERED_MACHINES];
-    mutable callers: [u32; |ir|::MAX_LOWERED_INSTS];
-    mutable links: [u32; |ir|::MAX_LOWERED_INSTS];
-    mutable summaries: [|solver|::BeforeInvocation; |ir|::MAX_LOWERED_MACHINES];
-    mutable queued: [bool8; |ir|::MAX_LOWERED_MACHINES];
-    mutable machines: [u32; |ir|::MAX_LOWERED_MACHINES];
-    mutable visited: [bool8; |ir|::MAX_LOWERED_BLOCKS];
-    mutable blocks: [u32; |ir|::MAX_LOWERED_BLOCKS];
-    transition count <= |ir|::MAX_LOWERED_MACHINES && (graph.call_count as u64) <= |ir|::MAX_LOWERED_INSTS {
-        false -> false,
-        true -> {
-            let result: |solver|::Invocation = |solver|::invocation_on_return(
-                @graph.bodies[..],
-                @graph.blocks[..],
-                @graph.calls[0..graph.call_count as u64],
-                @graph.successors[..],
-                count,
-                adapter,
-                test,
-                @mutable head[..],
-                @mutable callers[..],
-                @mutable links[..],
-                @mutable summaries[..],
-                @mutable queued[..],
-                @mutable machines[..],
-                @mutable visited[..],
-                @mutable blocks[..]
-            );
-            result in |solver|::Invocation::Required
         }
     }
 }
@@ -283,8 +896,8 @@ machine all_visited(
     requires remaining <= flags.length
     terminates by remaining {
     transition {
-        remaining == 0 -> true,
-        !flags[remaining - 1] -> false,
-        _ -> all_visited(flags, remaining - 1)
+        remaining == 0u64 -> true,
+        !flags[remaining - 1u64] -> false,
+        _ -> all_visited(flags, remaining - 1u64)
     }
 }
