@@ -4525,37 +4525,17 @@ public machine retain_entry_cond_order_disjunction(
                                         !r_expr.negation && (r_expr.operator in |exprs|::BinaryOperator::And),
                                     _ -> false
                                 };
-                                match right_is_and {
-                                    false ->
-                                        try_arm_single(tables, resolved, typed, prepared, target, owner, flag_local, flag_val, b_idx - 1u64, program)
-                                            && try_arm_conj(
-                                            tables,
-                                            resolved,
-                                            typed,
-                                            prepared,
-                                            target,
-                                            owner,
-                                            flag_local,
-                                            flag_val,
-                                            a_idx - 1u64,
-                                            fuel - 1u8,
-                                            program
-                                        ),
-                                    true ->
-                                        try_arm_single(tables, resolved, typed, prepared, target, owner, flag_local, flag_val, a_idx - 1u64, program)
-                                            && try_arm_conj(
-                                            tables,
-                                            resolved,
-                                            typed,
-                                            prepared,
-                                            target,
-                                            owner,
-                                            flag_local,
-                                            flag_val,
-                                            b_idx - 1u64,
-                                            fuel - 1u8,
-                                            program
-                                        )
+                                let leaf_slot: u64 = match right_is_and {
+                                    false -> b_idx - 1u64,
+                                    true -> a_idx - 1u64
+                                };
+                                let next_slot: u64 = match right_is_and {
+                                    false -> a_idx - 1u64,
+                                    true -> b_idx - 1u64
+                                };
+                                match try_arm_single(tables, resolved, typed, prepared, target, owner, flag_local, flag_val, leaf_slot, program) {
+                                    false -> false,
+                                    true -> try_arm_conj(tables, resolved, typed, prepared, target, owner, flag_local, flag_val, next_slot, fuel - 1u8, program)
                                 }
                             }
                         }
