@@ -820,12 +820,12 @@ machine lower_operation_entry(
                                                                 && source_op.result_value_id > 0 && source_op.result_value_id < |abstract_ir|::MAX_ABSTRACT_VREGS
                                                                 && (source_op.result_field_count as u64) <= |abstract_ir|::MAX_ABSTRACT_VREGS - source_op.result_value_id))
                                                                 && true,
-                                                        false -> source_op.arguments.count == 0 && source_op.result_field_count == 0u32
+                                                        false -> (is_byte_equal || source_op.arguments.count == 0) && source_op.result_field_count == 0u32
                                                     };
                                                     match call_ok {
                                                         false -> fail_state(state, |abstract_ir|::ADMIT_REFUSAL_CALLING_POLICY, operation_index),
                                                         true -> {
-                                                            let copied_args: SpanCopy = match is_call {
+                                                            let copied_args: SpanCopy = match is_call || is_byte_equal {
                                                                 true ->
                                                                     admit_arguments(
                                                                         @input.arguments,

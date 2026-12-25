@@ -2108,8 +2108,17 @@ machine alloc_zeroed_local<T [copy]>(
     }
 }
 
+machine min_u64(
+    left: u64,
+    right: u64
+) -> u64 {
+    match left <= right {
+        true -> left,
+        false -> right
+    }
+}
+
 machine fold_recursive_groups_with_rows(
-    program: @|scalar_inspection|::ScalarProgram,
     input_program: @mutable |abstract_ir|::AdmittedNativeInputProgram,
     ad_types: @mutable [u8],
     ad_bindings: @mutable [|abstract_ir|::ScalarBinding],
@@ -2127,7 +2136,7 @@ machine fold_recursive_groups_with_rows(
     out_bindings: @mutable [|abstract_ir|::ScalarBinding],
     out_evidence_indices: @mutable [u16],
     out_evidence_rows: @mutable [|abstract_ir|::IntegerEvidence]
-) -> bool8
+) -> u8
     requires ad_ops.length == OP_CAPACITY
         && ad_blks.length == |abstract_ir|::MAX_ABSTRACT_BLOCKS
         && ad_fns.length == |abstract_ir|::MAX_ABSTRACT_FUNCTIONS
@@ -2135,42 +2144,90 @@ machine fold_recursive_groups_with_rows(
         && ad_bindings.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS
         && ad_ev_idx.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS
         && ad_ev_rows.length == |abstract_ir|::MAX_INTEGER_EVIDENCE {
-    transition !populate_tail_plan_rows(
-            program,
-            input_program,
-            @ad_types[..],
-            @ad_bindings[..],
-            @ad_args[..],
-            @ad_ev_idx[..],
-            @ad_ev_rows[..],
-            @ad_fns[..],
-            @ad_blks[..],
-            @ad_ops[..],
-            plan_rows,
-            0u64,
-            input_program.function_count
-        ) {
-        true -> false,
-        false ->
-            |tail_transfers|::fold_into(
-                input_program,
-                ad_fns,
-                ad_blks,
-                ad_ops,
-                ad_args,
-                ad_bindings,
-                ad_ev_idx,
-                ad_ev_rows,
-                @ad_types[..],
-                plan_rows,
-                out_functions,
-                out_blocks,
-                out_operations,
-                out_arguments,
-                out_bindings,
-                out_evidence_indices,
-                out_evidence_rows
-            ) == |tail_transfers|::FOLD_OK
+    |tail_transfers|::fold_into(
+        input_program,
+        ad_fns,
+        ad_blks,
+        ad_ops,
+        ad_args,
+        ad_bindings,
+        ad_ev_idx,
+        ad_ev_rows,
+        @ad_types[..],
+        plan_rows,
+        out_functions,
+        out_blocks,
+        out_operations,
+        out_arguments,
+        out_bindings,
+        out_evidence_indices,
+        out_evidence_rows
+    )
+}
+
+machine fold_recursive_groups_attempt(
+    input_program: @mutable |abstract_ir|::AdmittedNativeInputProgram,
+    ad_types: @mutable [u8],
+    ad_bindings: @mutable [|abstract_ir|::ScalarBinding],
+    ad_args: @mutable [u32],
+    ad_ev_idx: @mutable [u16],
+    ad_ev_rows: @mutable [|abstract_ir|::IntegerEvidence],
+    ad_fns: @mutable [|abstract_ir|::AdmittedFunctionInput],
+    ad_blks: @mutable [|abstract_ir|::AdmittedBlockInput],
+    ad_ops: @mutable [|abstract_ir|::AdmittedOpInput],
+    plan_rows: @mutable [|tail_transfers|::Member],
+    fn_cap: u64,
+    blk_cap: u64,
+    op_cap: u64,
+    arg_cap: u64,
+    bind_cap: u64,
+    ev_cap: u64
+) -> u8
+    reaches |vm|::OsPageMemory
+    requires ad_ops.length == OP_CAPACITY
+        && ad_blks.length == |abstract_ir|::MAX_ABSTRACT_BLOCKS
+        && ad_fns.length == |abstract_ir|::MAX_ABSTRACT_FUNCTIONS
+        && ad_args.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS
+        && ad_bindings.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS
+        && ad_ev_idx.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS
+        && ad_ev_rows.length == |abstract_ir|::MAX_INTEGER_EVIDENCE {
+    match alloc_zeroed_local::<|abstract_ir|::AdmittedFunctionInput>(fn_cap) {
+        |dyn|::CreateOutcome::Failed -> |tail_transfers|::FOLD_INVALID,
+        |dyn|::CreateOutcome::Ok { buffer as f_buf } ->
+            match alloc_zeroed_local::<|abstract_ir|::AdmittedBlockInput>(blk_cap) {
+                |dyn|::CreateOutcome::Failed -> {
+                    |dyn|::release(move f_buf);
+                    |tail_transfers|::FOLD_INVALID
+                },
+                |dyn|::CreateOutcome::Ok { buffer as b_buf } ->
+                    match alloc_zeroed_local::<|abstract_ir|::AdmittedOpInput>(op_cap) {
+                        |dyn|::CreateOutcome::Failed -> {
+                            |dyn|::release(move b_buf);
+                            |dyn|::release(move f_buf);
+                            |tail_transfers|::FOLD_INVALID
+                        },
+                        |dyn|::CreateOutcome::Ok { buffer as o_buf } ->
+                            fold_recursive_groups_tail(
+                                input_program,
+                                ad_types,
+                                ad_bindings,
+                                ad_args,
+                                ad_ev_idx,
+                                ad_ev_rows,
+                                ad_fns,
+                                ad_blks,
+                                ad_ops,
+                                plan_rows,
+                                arg_cap,
+                                bind_cap,
+                                op_cap,
+                                ev_cap,
+                                move f_buf,
+                                move b_buf,
+                                move o_buf
+                            )
+                    }
+            }
     }
 }
 
@@ -2195,63 +2252,97 @@ machine fold_recursive_groups(
         && ad_ev_idx.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS
         && ad_ev_rows.length == |abstract_ir|::MAX_INTEGER_EVIDENCE {
     let fn_cap: u64 = input_program.function_count;
-    let blk_cap: u64 = input_program.block_count;
-    let op_cap: u64 = input_program.operation_count;
-    let arg_cap: u64 = input_program.arguments.count;
-    let bind_cap: u64 = input_program.bindings.count;
-    let ev_cap: u64 = input_program.evidence_count;
     match alloc_zeroed_local::<|tail_transfers|::Member>(fn_cap) {
         |dyn|::CreateOutcome::Failed -> false,
-        |dyn|::CreateOutcome::Ok { buffer as r_buf } ->
-            match alloc_zeroed_local::<|abstract_ir|::AdmittedFunctionInput>(fn_cap) {
-                |dyn|::CreateOutcome::Failed -> {
+        |dyn|::CreateOutcome::Ok { buffer as r_buf_in } -> {
+            mutable r_buf: |dyn|::DynamicBuffer<|tail_transfers|::Member> = move r_buf_in;
+            mutable extra_blocks: u64 = 0u64;
+            mutable extra_bindings: u64 = 0u64;
+            let plan_ok: bool8 = populate_tail_plan_rows(
+                program,
+                input_program,
+                @ad_types[..],
+                @ad_bindings[..],
+                @ad_args[..],
+                @ad_ev_idx[..],
+                @ad_ev_rows[..],
+                @ad_fns[..],
+                @ad_blks[..],
+                @ad_ops[..],
+                |dyn|::as_mut_slice::<|tail_transfers|::Member>(@mutable r_buf),
+                0u64,
+                input_program.function_count,
+                @mutable extra_blocks,
+                @mutable extra_bindings
+            );
+            match plan_ok {
+                false -> {
                     |dyn|::release(move r_buf);
                     false
                 },
-                |dyn|::CreateOutcome::Ok { buffer as f_buf } ->
-                    match alloc_zeroed_local::<|abstract_ir|::AdmittedBlockInput>(blk_cap) {
-                        |dyn|::CreateOutcome::Failed -> {
-                            |dyn|::release(move f_buf);
+                true -> {
+                    // Tight headroom covers every single-entry recursive group without
+                    // allocating full MAX_ABSTRACT_* buffers; multi-entry groups that
+                    // duplicate members retry once at the exact in-buffer capacities.
+                    let blk_cap: u64 = min_u64(ad_blks.length, input_program.block_count +| extra_blocks);
+                    let bind_cap: u64 = min_u64(ad_bindings.length, input_program.bindings.count +| extra_bindings);
+                    let first_status: u8 = fold_recursive_groups_attempt(
+                        input_program,
+                        ad_types,
+                        ad_bindings,
+                        ad_args,
+                        ad_ev_idx,
+                        ad_ev_rows,
+                        ad_fns,
+                        ad_blks,
+                        ad_ops,
+                        |dyn|::as_mut_slice::<|tail_transfers|::Member>(@mutable r_buf),
+                        fn_cap,
+                        blk_cap,
+                        input_program.operation_count,
+                        input_program.arguments.count,
+                        bind_cap,
+                        input_program.evidence_count
+                    );
+                    match first_status {
+                        |tail_transfers|::FOLD_OK -> {
+                            |dyn|::release(move r_buf);
+                            true
+                        },
+                        |tail_transfers|::FOLD_OVERFLOW -> {
+                            let retry_ok: bool8 = fold_recursive_groups_attempt(
+                                input_program,
+                                ad_types,
+                                ad_bindings,
+                                ad_args,
+                                ad_ev_idx,
+                                ad_ev_rows,
+                                ad_fns,
+                                ad_blks,
+                                ad_ops,
+                                |dyn|::as_mut_slice::<|tail_transfers|::Member>(@mutable r_buf),
+                                ad_fns.length,
+                                ad_blks.length,
+                                ad_ops.length,
+                                ad_args.length,
+                                ad_bindings.length,
+                                ad_ev_rows.length
+                            ) == |tail_transfers|::FOLD_OK;
+                            |dyn|::release(move r_buf);
+                            retry_ok
+                        },
+                        _ -> {
                             |dyn|::release(move r_buf);
                             false
-                        },
-                        |dyn|::CreateOutcome::Ok { buffer as b_buf } ->
-                            match alloc_zeroed_local::<|abstract_ir|::AdmittedOpInput>(op_cap) {
-                                |dyn|::CreateOutcome::Failed -> {
-                                    |dyn|::release(move b_buf);
-                                    |dyn|::release(move f_buf);
-                                    |dyn|::release(move r_buf);
-                                    false
-                                },
-                                |dyn|::CreateOutcome::Ok { buffer as o_buf } ->
-                                    fold_recursive_groups_tail(
-                                        program,
-                                        input_program,
-                                        ad_types,
-                                        ad_bindings,
-                                        ad_args,
-                                        ad_ev_idx,
-                                        ad_ev_rows,
-                                        ad_fns,
-                                        ad_blks,
-                                        ad_ops,
-                                        arg_cap,
-                                        bind_cap,
-                                        op_cap,
-                                        ev_cap,
-                                        move r_buf,
-                                        move f_buf,
-                                        move b_buf,
-                                        move o_buf
-                                    )
-                            }
+                        }
                     }
+                }
             }
+        }
     }
 }
 
 machine fold_recursive_groups_tail(
-    program: @|scalar_inspection|::ScalarProgram,
     input_program: @mutable |abstract_ir|::AdmittedNativeInputProgram,
     ad_types: @mutable [u8],
     ad_bindings: @mutable [|abstract_ir|::ScalarBinding],
@@ -2261,15 +2352,15 @@ machine fold_recursive_groups_tail(
     ad_fns: @mutable [|abstract_ir|::AdmittedFunctionInput],
     ad_blks: @mutable [|abstract_ir|::AdmittedBlockInput],
     ad_ops: @mutable [|abstract_ir|::AdmittedOpInput],
+    plan_rows: @mutable [|tail_transfers|::Member],
     arg_cap: u64,
     bind_cap: u64,
     op_cap: u64,
     ev_cap: u64,
-    r_buf_in: |dyn|::DynamicBuffer<|tail_transfers|::Member>,
     f_buf_in: |dyn|::DynamicBuffer<|abstract_ir|::AdmittedFunctionInput>,
     b_buf_in: |dyn|::DynamicBuffer<|abstract_ir|::AdmittedBlockInput>,
     o_buf_in: |dyn|::DynamicBuffer<|abstract_ir|::AdmittedOpInput>
-) -> bool8
+) -> u8
     reaches |vm|::OsPageMemory
     requires ad_ops.length == OP_CAPACITY
         && ad_blks.length == |abstract_ir|::MAX_ABSTRACT_BLOCKS
@@ -2283,8 +2374,7 @@ machine fold_recursive_groups_tail(
             |dyn|::release(move o_buf_in);
             |dyn|::release(move b_buf_in);
             |dyn|::release(move f_buf_in);
-            |dyn|::release(move r_buf_in);
-            false
+            |tail_transfers|::FOLD_INVALID
         },
         |dyn|::CreateOutcome::Ok { buffer as a_buf } ->
             match alloc_zeroed_local::<|abstract_ir|::ScalarBinding>(bind_cap) {
@@ -2293,8 +2383,7 @@ machine fold_recursive_groups_tail(
                     |dyn|::release(move o_buf_in);
                     |dyn|::release(move b_buf_in);
                     |dyn|::release(move f_buf_in);
-                    |dyn|::release(move r_buf_in);
-                    false
+                    |tail_transfers|::FOLD_INVALID
                 },
                 |dyn|::CreateOutcome::Ok { buffer as bi_buf } ->
                     match alloc_zeroed_local::<u16>(op_cap) {
@@ -2304,8 +2393,7 @@ machine fold_recursive_groups_tail(
                             |dyn|::release(move o_buf_in);
                             |dyn|::release(move b_buf_in);
                             |dyn|::release(move f_buf_in);
-                            |dyn|::release(move r_buf_in);
-                            false
+                            |tail_transfers|::FOLD_INVALID
                         },
                         |dyn|::CreateOutcome::Ok { buffer as ei_buf } ->
                             match alloc_zeroed_local::<|abstract_ir|::IntegerEvidence>(ev_cap) {
@@ -2316,11 +2404,9 @@ machine fold_recursive_groups_tail(
                                     |dyn|::release(move o_buf_in);
                                     |dyn|::release(move b_buf_in);
                                     |dyn|::release(move f_buf_in);
-                                    |dyn|::release(move r_buf_in);
-                                    false
+                                    |tail_transfers|::FOLD_INVALID
                                 },
                                 |dyn|::CreateOutcome::Ok { buffer as er_buf } -> {
-                                    mutable r_buf: |dyn|::DynamicBuffer<|tail_transfers|::Member> = move r_buf_in;
                                     mutable f_buf: |dyn|::DynamicBuffer<|abstract_ir|::AdmittedFunctionInput> = move f_buf_in;
                                     mutable b_buf: |dyn|::DynamicBuffer<|abstract_ir|::AdmittedBlockInput> = move b_buf_in;
                                     mutable o_buf: |dyn|::DynamicBuffer<|abstract_ir|::AdmittedOpInput> = move o_buf_in;
@@ -2328,8 +2414,7 @@ machine fold_recursive_groups_tail(
                                     mutable bi_buf_m: |dyn|::DynamicBuffer<|abstract_ir|::ScalarBinding> = move bi_buf;
                                     mutable ei_buf_m: |dyn|::DynamicBuffer<u16> = move ei_buf;
                                     mutable er_buf_m: |dyn|::DynamicBuffer<|abstract_ir|::IntegerEvidence> = move er_buf;
-                                    let ok: bool8 = fold_recursive_groups_with_rows(
-                                        program,
+                                    let status: u8 = fold_recursive_groups_with_rows(
                                         input_program,
                                         ad_types,
                                         ad_bindings,
@@ -2339,7 +2424,7 @@ machine fold_recursive_groups_tail(
                                         ad_fns,
                                         ad_blks,
                                         ad_ops,
-                                        |dyn|::as_mut_slice::<|tail_transfers|::Member>(@mutable r_buf),
+                                        plan_rows,
                                         |dyn|::as_mut_slice::<|abstract_ir|::AdmittedFunctionInput>(@mutable f_buf),
                                         |dyn|::as_mut_slice::<|abstract_ir|::AdmittedBlockInput>(@mutable b_buf),
                                         |dyn|::as_mut_slice::<|abstract_ir|::AdmittedOpInput>(@mutable o_buf),
@@ -2355,8 +2440,7 @@ machine fold_recursive_groups_tail(
                                     |dyn|::release(move o_buf);
                                     |dyn|::release(move b_buf);
                                     |dyn|::release(move f_buf);
-                                    |dyn|::release(move r_buf);
-                                    ok
+                                    status
                                 }
                             }
                     }
@@ -2377,7 +2461,9 @@ machine populate_tail_plan_rows(
     ad_ops: @[|abstract_ir|::AdmittedOpInput],
     rows: @mutable [|tail_transfers|::Member],
     start: u64,
-    limit: u64
+    limit: u64,
+    extra_blocks: @mutable u64,
+    extra_bindings: @mutable u64
 ) -> bool8
     requires ad_ops.length == OP_CAPACITY
         && ad_blks.length == |abstract_ir|::MAX_ABSTRACT_BLOCKS
@@ -2387,7 +2473,23 @@ machine populate_tail_plan_rows(
         && ad_ev_idx.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS
         && ad_ev_rows.length == |abstract_ir|::MAX_INTEGER_EVIDENCE
         && start <= limit {
-    populate_plan(program, input_program, ad_types, ad_bindings, ad_args, ad_ev_idx, ad_ev_rows, ad_fns, ad_blks, ad_ops, rows, start, limit)
+    populate_plan(
+        program,
+        input_program,
+        ad_types,
+        ad_bindings,
+        ad_args,
+        ad_ev_idx,
+        ad_ev_rows,
+        ad_fns,
+        ad_blks,
+        ad_ops,
+        rows,
+        start,
+        limit,
+        extra_blocks,
+        extra_bindings
+    )
 
     machine max_u64(
         left: u64,
@@ -2449,7 +2551,9 @@ machine populate_tail_plan_rows(
         ad_ops: @[|abstract_ir|::AdmittedOpInput],
         op_index: u64,
         op_end: u64,
-        best: u64
+        best: u64,
+        accumulate_calls: bool8,
+        extra_bindings: @mutable u64
     ) -> u64
         requires ad_ops.length == OP_CAPACITY
             && ad_blks.length == |abstract_ir|::MAX_ABSTRACT_BLOCKS
@@ -2464,13 +2568,34 @@ machine populate_tail_plan_rows(
             true -> best,
             false -> {
                 let op: |abstract_ir|::AdmittedOpInput = ad_ops[op_index];
+                match accumulate_calls && op.operation_kind == |abstract_ir|::ADMIT_OP_CALL_MACHINE {
+                    true -> {
+                        $extra_bindings = $extra_bindings +| (op.arguments.count as u64);
+                    },
+                    false -> {}
+                };
                 let res_end: u64 = match op.result_field_count > 0u32 {
                     true -> op.result_value_id +| ((op.result_field_count as u64) -| 1u64),
                     false -> op.result_value_id
                 };
                 let step0: u64 = max_u64(best, max_u64(res_end, max_u64(op.left_value_id, op.right_value_id)));
                 let step1: u64 = max_arg_reg(@input.arguments, ad_args, op.arguments.start as u64, op.arguments.count as u64, 0u64, step0);
-                max_op_reg(input, ad_types, ad_bindings, ad_args, ad_ev_idx, ad_ev_rows, ad_fns, ad_blks, ad_ops, op_index + 1u64, op_end, step1)
+                max_op_reg(
+                    input,
+                    ad_types,
+                    ad_bindings,
+                    ad_args,
+                    ad_ev_idx,
+                    ad_ev_rows,
+                    ad_fns,
+                    ad_blks,
+                    ad_ops,
+                    op_index + 1u64,
+                    op_end,
+                    step1,
+                    accumulate_calls,
+                    extra_bindings
+                )
             }
         }
     }
@@ -2487,7 +2612,9 @@ machine populate_tail_plan_rows(
         ad_ops: @[|abstract_ir|::AdmittedOpInput],
         block_index: u64,
         block_end: u64,
-        best: u64
+        best: u64,
+        accumulate_calls: bool8,
+        extra_bindings: @mutable u64
     ) -> u64
         requires ad_ops.length == OP_CAPACITY
             && ad_blks.length == |abstract_ir|::MAX_ABSTRACT_BLOCKS
@@ -2523,10 +2650,41 @@ machine populate_tail_plan_rows(
                 let op_start: u64 = blk.operations_start as u64;
                 let op_end: u64 = op_start +| (blk.operations_len as u64);
                 let step4: u64 = match op_end >= op_start {
-                    true -> max_op_reg(input, ad_types, ad_bindings, ad_args, ad_ev_idx, ad_ev_rows, ad_fns, ad_blks, ad_ops, op_start, op_end, step3),
+                    true ->
+                        max_op_reg(
+                            input,
+                            ad_types,
+                            ad_bindings,
+                            ad_args,
+                            ad_ev_idx,
+                            ad_ev_rows,
+                            ad_fns,
+                            ad_blks,
+                            ad_ops,
+                            op_start,
+                            op_end,
+                            step3,
+                            accumulate_calls,
+                            extra_bindings
+                        ),
                     false -> step3
                 };
-                max_block_reg(input, ad_types, ad_bindings, ad_args, ad_ev_idx, ad_ev_rows, ad_fns, ad_blks, ad_ops, block_index + 1u64, block_end, step4)
+                max_block_reg(
+                    input,
+                    ad_types,
+                    ad_bindings,
+                    ad_args,
+                    ad_ev_idx,
+                    ad_ev_rows,
+                    ad_fns,
+                    ad_blks,
+                    ad_ops,
+                    block_index + 1u64,
+                    block_end,
+                    step4,
+                    accumulate_calls,
+                    extra_bindings
+                )
             }
         }
     }
@@ -2544,7 +2702,9 @@ machine populate_tail_plan_rows(
         ad_ops: @[|abstract_ir|::AdmittedOpInput],
         plan_rows: @mutable [|tail_transfers|::Member],
         index: u64,
-        limit: u64
+        limit: u64,
+        extra_blocks: @mutable u64,
+        extra_bindings: @mutable u64
     ) -> bool8
         requires ad_ops.length == OP_CAPACITY
             && ad_blks.length == |abstract_ir|::MAX_ABSTRACT_BLOCKS
@@ -2563,6 +2723,14 @@ machine populate_tail_plan_rows(
                     false -> {
                         let fn_row: |abstract_ir|::AdmittedFunctionInput = ad_fns[index];
                         let group_u64: u64 = program.machines[index].recursive_group;
+                        let in_group: bool8 = group_u64 != 0u64;
+                        match in_group {
+                            true -> {
+                                $extra_blocks = $extra_blocks +| 1u64;
+                                $extra_bindings = $extra_bindings +| (fn_row.parameter_types.count as u64);
+                            },
+                            false -> {}
+                        };
                         let blocks_end: u64 = fn_row.blocks_start +| fn_row.blocks_len;
                         let regs_u64: u64 = match blocks_end >= fn_row.blocks_start {
                             true ->
@@ -2578,7 +2746,9 @@ machine populate_tail_plan_rows(
                                     ad_ops,
                                     fn_row.blocks_start,
                                     blocks_end,
-                                    fn_row.parameter_types.count as u64
+                                    fn_row.parameter_types.count as u64,
+                                    in_group,
+                                    extra_bindings
                                 ),
                             false -> fn_row.parameter_types.count as u64
                         };
@@ -2603,7 +2773,9 @@ machine populate_tail_plan_rows(
                             ad_ops,
                             plan_rows,
                             index + 1u64,
-                            limit
+                            limit,
+                            extra_blocks,
+                            extra_bindings
                         )
                     }
                 }

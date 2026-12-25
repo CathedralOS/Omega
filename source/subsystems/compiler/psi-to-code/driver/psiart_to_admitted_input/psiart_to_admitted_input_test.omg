@@ -417,3 +417,312 @@ public machine test_native_machine_summary_stream_reads_aligned_rows(
     slab_bytes[48u64] = slab_bytes[48u64] ^ 1u8;
     require_ok(|bridge|::open_native_machine_summary_slab(@mutable enc, @slab_bytes[..]).status == |slab_stream|::STREAM_ERR_DIGEST_MISMATCH);
 }
+
+// Regression for #28068: recursive groups allocate stub blocks and simultaneous
+// parameter-transfer bindings even when input bindings and evidence counts are zero.
+public machine test_recursive_count_down_and_multi_entry_group_fold(
+    bufs: @mutable BridgeLookupTestBufs
+)
+    satisfies PsiartToAdmittedInputTests::run
+    crashes? Trap {
+    let u64_ty: |scalar_body|::ScalarType = |scalar_body|::unsigned_type(64u16);
+    let bool_ty: |scalar_body|::ScalarType = |scalar_body|::boolean_type();
+    let imports: |publication|::ExternalImportTable = |publication|::ExternalImportTable { .. };
+
+    // Case 1: Entry machine calls a single-entry self-recursive `count_down(n: u64)`
+    // with zero input bindings and zero evidence rows.
+    bufs.program.identity.vocabulary_marker = 143u16;
+    bufs.program.identity.program_fingerprint[0u64] = 4u8;
+    bufs.program.entry = |semantic_prefix|::CallableEntry::Machine { id: 1u64 };
+    bufs.program.count = 2u64;
+    bufs.program.machines[0u64].id = 1u64;
+    bufs.program.machines[0u64].recursive_group = 0u64;
+    bufs.program.machines[0u64].first_parameter = 0u64;
+    bufs.program.machines[0u64].first_operation = 0u64;
+    bufs.program.machines[0u64].body.ok = true;
+    bufs.program.machines[0u64].body.parameter_count = 0u64;
+    bufs.program.machines[0u64].body.operation_count = 2u64;
+    bufs.program.machines[0u64].body.argument_end = 1u64;
+    bufs.program.machines[0u64].body.entry_block = 1u64;
+    bufs.program.machines[0u64].body.first_block = 0u64;
+    bufs.program.machines[0u64].body.block_count = 1u64;
+    bufs.program.machines[0u64].body.result = |scalar_body|::ScalarValue { id: 2u64, scalar_type: u64_ty };
+
+    bufs.program.machines[1u64].id = 2u64;
+    bufs.program.machines[1u64].recursive_group = 1u64;
+    bufs.program.machines[1u64].first_parameter = 0u64;
+    bufs.program.machines[1u64].first_operation = 2u64;
+    bufs.program.machines[1u64].body.ok = true;
+    bufs.program.machines[1u64].body.parameter_count = 1u64;
+    bufs.program.machines[1u64].body.operation_count = 5u64;
+    bufs.program.machines[1u64].body.argument_end = 2u64;
+    bufs.program.machines[1u64].body.entry_block = 1u64;
+    bufs.program.machines[1u64].body.first_block = 1u64;
+    bufs.program.machines[1u64].body.block_count = 3u64;
+    bufs.program.machines[1u64].body.result = |scalar_body|::ScalarValue { id: 6u64, scalar_type: u64_ty };
+
+    bufs.parameters[0u64] = |scalar_body|::ScalarValue { id: 1u64, scalar_type: u64_ty };
+    bufs.arguments[0u64] = 1u64;
+    bufs.arguments[1u64] = 5u64;
+    bufs.operations[0u64] = |scalar_body|::ScalarOperation {
+        id: 1u64,
+        result: |scalar_body|::ScalarValue { id: 1u64, scalar_type: u64_ty },
+        kind: |scalar_body|::INTEGER_CONSTANT,
+        constant: 5u64,
+        ..
+    };
+    bufs.operations[1u64] = |scalar_body|::ScalarOperation {
+        id: 2u64,
+        result: |scalar_body|::ScalarValue { id: 2u64, scalar_type: u64_ty },
+        kind: |scalar_body|::SCALAR_CALL,
+        callee: 2u64,
+        argument_start: 0u64,
+        argument_count: 1u64,
+        ..
+    };
+    bufs.operations[2u64] = |scalar_body|::ScalarOperation {
+        id: 1u64,
+        result: |scalar_body|::ScalarValue { id: 2u64, scalar_type: u64_ty },
+        kind: |scalar_body|::INTEGER_CONSTANT,
+        constant: 0u64,
+        ..
+    };
+    bufs.operations[3u64] = |scalar_body|::ScalarOperation {
+        id: 2u64,
+        result: |scalar_body|::ScalarValue { id: 3u64, scalar_type: bool_ty },
+        kind: |scalar_body|::INTEGER_EQUAL,
+        left: 1u64,
+        right: 2u64,
+        ..
+    };
+    bufs.operations[4u64] = |scalar_body|::ScalarOperation {
+        id: 3u64,
+        result: |scalar_body|::ScalarValue { id: 4u64, scalar_type: u64_ty },
+        kind: |scalar_body|::INTEGER_CONSTANT,
+        constant: 1u64,
+        ..
+    };
+    bufs.operations[5u64] = |scalar_body|::ScalarOperation {
+        id: 4u64,
+        result: |scalar_body|::ScalarValue { id: 5u64, scalar_type: u64_ty },
+        kind: |scalar_body|::WRAPPING_INTEGER_ADD,
+        left: 1u64,
+        right: 4u64,
+        ..
+    };
+    bufs.operations[6u64] = |scalar_body|::ScalarOperation {
+        id: 5u64,
+        result: |scalar_body|::ScalarValue { id: 6u64, scalar_type: u64_ty },
+        kind: |scalar_body|::SCALAR_CALL,
+        callee: 2u64,
+        argument_start: 1u64,
+        argument_count: 1u64,
+        ..
+    };
+    bufs.program.blocks.param_count = 0u64;
+    bufs.program.blocks.count = 4u64;
+    bufs.program.blocks.rows[0u64] = |scalar_body|::ScalarBlock {
+        id: 1u64,
+        first_param: 0u64,
+        param_count: 0u64,
+        first_op: 0u64,
+        op_count: 2u64,
+        exit: |scalar_body|::ScalarExit::Return { edge: 1u64, value: 2u64 }
+    };
+    bufs.program.blocks.rows[1u64] = |scalar_body|::ScalarBlock {
+        id: 1u64,
+        first_param: 0u64,
+        param_count: 0u64,
+        first_op: 0u64,
+        op_count: 2u64,
+        exit: |scalar_body|::ScalarExit::Conditional {
+            condition: 3u64,
+            when_true: |scalar_body|::ScalarSuccessor {
+                edge: 2u64,
+                target: 2u64,
+                argument_start: 0u64,
+                argument_count: 0u64
+            },
+            when_false: |scalar_body|::ScalarSuccessor {
+                edge: 3u64,
+                target: 3u64,
+                argument_start: 0u64,
+                argument_count: 0u64
+            }
+        }
+    };
+    bufs.program.blocks.rows[2u64] = |scalar_body|::ScalarBlock {
+        id: 2u64,
+        first_param: 0u64,
+        param_count: 0u64,
+        first_op: 2u64,
+        op_count: 0u64,
+        exit: |scalar_body|::ScalarExit::Return { edge: 4u64, value: 2u64 }
+    };
+    bufs.program.blocks.rows[3u64] = |scalar_body|::ScalarBlock {
+        id: 3u64,
+        first_param: 0u64,
+        param_count: 0u64,
+        first_op: 2u64,
+        op_count: 3u64,
+        exit: |scalar_body|::ScalarExit::Return { edge: 5u64, value: 6u64 }
+    };
+
+    let self_rec: |bridge|::BlockTranslationStatus = |bridge|::lower_input(
+        |target_profile_mod|::PROFILE_LINUX_X64,
+        @mutable bufs.program,
+        imports,
+        @mutable bufs.parameters[..],
+        @mutable bufs.operations[..],
+        @mutable bufs.arguments[..],
+        @mutable bufs.input_program,
+        @mutable bufs.ad_types[..],
+        @mutable bufs.ad_bindings[..],
+        @mutable bufs.ad_args[..],
+        @mutable bufs.ad_ev_idx[..],
+        @mutable bufs.ad_ev_rows[..],
+        @mutable bufs.ad_fns[..],
+        @mutable bufs.ad_blks[..],
+        @mutable bufs.ad_ops[..]
+    );
+    require_ok(self_rec.ok && bufs.input_program.function_count == 2u64 && bufs.input_program.block_count == 5u64 && bufs.input_program.operation_count == 6u64
+        && bufs.input_program.bindings.count == 2u64);
+
+    // Case 2: Multi-entry mutually recursive group (both `even` and `odd` called
+    // from `entry`), exercising the `FOLD_OVERFLOW` full-capacity retry path.
+    bufs.program.identity.program_fingerprint[0u64] = 5u8;
+    bufs.program.entry = |semantic_prefix|::CallableEntry::Machine { id: 1u64 };
+    bufs.program.count = 3u64;
+    bufs.program.machines[0u64].id = 1u64;
+    bufs.program.machines[0u64].recursive_group = 0u64;
+    bufs.program.machines[0u64].first_parameter = 0u64;
+    bufs.program.machines[0u64].first_operation = 0u64;
+    bufs.program.machines[0u64].body.ok = true;
+    bufs.program.machines[0u64].body.parameter_count = 0u64;
+    bufs.program.machines[0u64].body.operation_count = 3u64;
+    bufs.program.machines[0u64].body.argument_end = 1u64;
+    bufs.program.machines[0u64].body.entry_block = 1u64;
+    bufs.program.machines[0u64].body.first_block = 0u64;
+    bufs.program.machines[0u64].body.block_count = 1u64;
+    bufs.program.machines[0u64].body.result = |scalar_body|::ScalarValue { id: 3u64, scalar_type: u64_ty };
+
+    bufs.program.machines[1u64].id = 2u64;
+    bufs.program.machines[1u64].recursive_group = 2u64;
+    bufs.program.machines[1u64].first_parameter = 0u64;
+    bufs.program.machines[1u64].first_operation = 3u64;
+    bufs.program.machines[1u64].body.ok = true;
+    bufs.program.machines[1u64].body.parameter_count = 1u64;
+    bufs.program.machines[1u64].body.operation_count = 1u64;
+    bufs.program.machines[1u64].body.argument_end = 2u64;
+    bufs.program.machines[1u64].body.entry_block = 1u64;
+    bufs.program.machines[1u64].body.first_block = 1u64;
+    bufs.program.machines[1u64].body.block_count = 1u64;
+    bufs.program.machines[1u64].body.result = |scalar_body|::ScalarValue { id: 2u64, scalar_type: u64_ty };
+
+    bufs.program.machines[2u64].id = 3u64;
+    bufs.program.machines[2u64].recursive_group = 2u64;
+    bufs.program.machines[2u64].first_parameter = 1u64;
+    bufs.program.machines[2u64].first_operation = 4u64;
+    bufs.program.machines[2u64].body.ok = true;
+    bufs.program.machines[2u64].body.parameter_count = 1u64;
+    bufs.program.machines[2u64].body.operation_count = 1u64;
+    bufs.program.machines[2u64].body.argument_end = 3u64;
+    bufs.program.machines[2u64].body.entry_block = 1u64;
+    bufs.program.machines[2u64].body.first_block = 2u64;
+    bufs.program.machines[2u64].body.block_count = 1u64;
+    bufs.program.machines[2u64].body.result = |scalar_body|::ScalarValue { id: 2u64, scalar_type: u64_ty };
+
+    bufs.parameters[0u64] = |scalar_body|::ScalarValue { id: 1u64, scalar_type: u64_ty };
+    bufs.parameters[1u64] = |scalar_body|::ScalarValue { id: 1u64, scalar_type: u64_ty };
+    bufs.arguments[0u64] = 1u64;
+    bufs.arguments[1u64] = 1u64;
+    bufs.arguments[2u64] = 1u64;
+    bufs.operations[0u64] = |scalar_body|::ScalarOperation {
+        id: 1u64,
+        result: |scalar_body|::ScalarValue { id: 1u64, scalar_type: u64_ty },
+        kind: |scalar_body|::INTEGER_CONSTANT,
+        constant: 7u64,
+        ..
+    };
+    bufs.operations[1u64] = |scalar_body|::ScalarOperation {
+        id: 2u64,
+        result: |scalar_body|::ScalarValue { id: 2u64, scalar_type: u64_ty },
+        kind: |scalar_body|::SCALAR_CALL,
+        callee: 2u64,
+        argument_start: 0u64,
+        argument_count: 1u64,
+        ..
+    };
+    bufs.operations[2u64] = |scalar_body|::ScalarOperation {
+        id: 3u64,
+        result: |scalar_body|::ScalarValue { id: 3u64, scalar_type: u64_ty },
+        kind: |scalar_body|::SCALAR_CALL,
+        callee: 3u64,
+        argument_start: 0u64,
+        argument_count: 1u64,
+        ..
+    };
+    bufs.operations[3u64] = |scalar_body|::ScalarOperation {
+        id: 1u64,
+        result: |scalar_body|::ScalarValue { id: 2u64, scalar_type: u64_ty },
+        kind: |scalar_body|::SCALAR_CALL,
+        callee: 3u64,
+        argument_start: 1u64,
+        argument_count: 1u64,
+        ..
+    };
+    bufs.operations[4u64] = |scalar_body|::ScalarOperation {
+        id: 1u64,
+        result: |scalar_body|::ScalarValue { id: 2u64, scalar_type: u64_ty },
+        kind: |scalar_body|::SCALAR_CALL,
+        callee: 2u64,
+        argument_start: 2u64,
+        argument_count: 1u64,
+        ..
+    };
+    bufs.program.blocks.count = 3u64;
+    bufs.program.blocks.rows[0u64] = |scalar_body|::ScalarBlock {
+        id: 1u64,
+        first_param: 0u64,
+        param_count: 0u64,
+        first_op: 0u64,
+        op_count: 3u64,
+        exit: |scalar_body|::ScalarExit::Return { edge: 1u64, value: 3u64 }
+    };
+    bufs.program.blocks.rows[1u64] = |scalar_body|::ScalarBlock {
+        id: 1u64,
+        first_param: 0u64,
+        param_count: 0u64,
+        first_op: 0u64,
+        op_count: 1u64,
+        exit: |scalar_body|::ScalarExit::Return { edge: 2u64, value: 2u64 }
+    };
+    bufs.program.blocks.rows[2u64] = |scalar_body|::ScalarBlock {
+        id: 1u64,
+        first_param: 0u64,
+        param_count: 0u64,
+        first_op: 0u64,
+        op_count: 1u64,
+        exit: |scalar_body|::ScalarExit::Return { edge: 3u64, value: 2u64 }
+    };
+
+    let multi_entry: |bridge|::BlockTranslationStatus = |bridge|::lower_input(
+        |target_profile_mod|::PROFILE_LINUX_X64,
+        @mutable bufs.program,
+        imports,
+        @mutable bufs.parameters[..],
+        @mutable bufs.operations[..],
+        @mutable bufs.arguments[..],
+        @mutable bufs.input_program,
+        @mutable bufs.ad_types[..],
+        @mutable bufs.ad_bindings[..],
+        @mutable bufs.ad_args[..],
+        @mutable bufs.ad_ev_idx[..],
+        @mutable bufs.ad_ev_rows[..],
+        @mutable bufs.ad_fns[..],
+        @mutable bufs.ad_blks[..],
+        @mutable bufs.ad_ops[..]
+    );
+    require_ok(multi_entry.ok && bufs.input_program.function_count == 3u64 && bufs.input_program.block_count == 7u64 && bufs.input_program.operation_count == 3u64
+        && bufs.input_program.bindings.count == 6u64);
+}
