@@ -45,29 +45,56 @@ public machine test_sorted_ids_preserve_slots_and_replace_in_a_full_prefix()
     require_true(rows[1].key == 51 && rows[1].value == 19 && rows[2].key == 700);
 }
 
+machine insert_many_map(
+    entries: @mutable [|wasm_mod|::FlatIdEntry],
+    count_ref: @mutable u64,
+    offset: u64
+)
+    crashes? Trap
+    requires offset <= 45u64
+    terminates by 45u64 - offset {
+    transition offset == 45u64 {
+        true -> {},
+        false -> {
+            mutable replaced: bool8 = false;
+            mutable prev: u64 = 0u64;
+            require_true(|wasm_mod|::flat_id_map_insert_slice(entries, count_ref, 1000u64 + offset, offset * 10u64, @mutable replaced, @mutable prev));
+            require_true(!replaced);
+            insert_many_map(entries, count_ref, offset + 1u64)
+        }
+    }
+}
+
 public machine test_flat_id_map_and_flat_set_operations()
     satisfies BackendWasmIdTableAndImportsExportsTests::run
     crashes? Trap {
-    mutable map: |wasm_mod|::FlatIdMapTable;
-    |wasm_mod|::flat_id_map_reset(@mutable map);
+    mutable map_entries: [|wasm_mod|::FlatIdEntry; 48];
+    mutable map_count: u64 = 0u64;
 
     mutable replaced: bool8 = false;
     mutable prev: u64 = 0u64;
-    |wasm_mod|::flat_id_map_insert(@mutable map, 10u64, 100u64, @mutable replaced, @mutable prev);
+    require_true(|wasm_mod|::flat_id_map_insert_slice(@mutable map_entries[..], @mutable map_count, 10u64, 100u64, @mutable replaced, @mutable prev));
     require_true(!replaced);
-    |wasm_mod|::flat_id_map_insert(@mutable map, 30u64, 300u64, @mutable replaced, @mutable prev);
+    require_true(|wasm_mod|::flat_id_map_insert_slice(@mutable map_entries[..], @mutable map_count, 30u64, 300u64, @mutable replaced, @mutable prev));
     require_true(!replaced);
-    |wasm_mod|::flat_id_map_insert(@mutable map, 20u64, 200u64, @mutable replaced, @mutable prev);
+    require_true(|wasm_mod|::flat_id_map_insert_slice(@mutable map_entries[..], @mutable map_count, 20u64, 200u64, @mutable replaced, @mutable prev));
     require_true(!replaced);
-    |wasm_mod|::flat_id_map_insert(@mutable map, 20u64, 222u64, @mutable replaced, @mutable prev);
-    require_true(replaced && prev == 200u64 && map.entry_count == 3u64);
+    require_true(|wasm_mod|::flat_id_map_insert_slice(@mutable map_entries[..], @mutable map_count, 20u64, 222u64, @mutable replaced, @mutable prev));
+    require_true(replaced && prev == 200u64 && map_count == 3u64);
 
     mutable found: bool8 = false;
     mutable value: u64 = 0u64;
-    |wasm_mod|::flat_id_map_get(@map, 20u64, @mutable found, @mutable value);
+    |wasm_mod|::flat_id_map_get_slice(@map_entries[..], map_count, 20u64, @mutable found, @mutable value);
     require_true(found && value == 222u64);
-    |wasm_mod|::flat_id_map_get(@map, 25u64, @mutable found, @mutable value);
+    |wasm_mod|::flat_id_map_get_slice(@map_entries[..], map_count, 25u64, @mutable found, @mutable value);
     require_true(!found);
+
+    // Insert beyond the former 32-entry table cap to verify unbounded slice storage.
+    insert_many_map(@mutable map_entries[..], @mutable map_count, 0u64);
+    require_true(map_count == 48u64);
+    require_true(!|wasm_mod|::flat_id_map_insert_slice(@mutable map_entries[..], @mutable map_count, 9999u64, 1u64, @mutable replaced, @mutable prev));
+    |wasm_mod|::flat_id_map_get_slice(@map_entries[..], map_count, 1044u64, @mutable found, @mutable value);
+    require_true(found && value == 440u64);
 
     mutable set_items: [u64; 8];
     mutable set_count: u64 = 0u64;

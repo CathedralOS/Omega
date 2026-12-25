@@ -54,11 +54,9 @@ const MAX_OPS_POOL: u64 = 2048u64;
 const MAX_PARAMETERS: u64 = |ir|::MAX_ABSTRACT_CALL_ARGS;
 const MAX_LOCAL_VALUES: u64 = MAX_LOCALS_POOL + MAX_PARAMETERS;
 public const MAX_ARGUMENTS: u64 = 256u64;
-public const MAX_CORE_SCRATCH: u64 = 8192u64;
-
 // The caller provides storage for one core module and its optional component.
 public data WasmWorkspace {
-    machine_func_map: |wasm_ids|::FlatIdMapTable;
+    machine_func_count: u64;
     memory: LinearMemory;
     val_type_count: u64;
     exports: [|module_codec|::WasmExportDesc; 4];
@@ -495,6 +493,7 @@ machine plan_module_signatures(
     ab_arguments: @[u32],
     ab_types: @[u8],
     workspace: @mutable WasmWorkspace,
+    machine_func_entries: @mutable [|wasm_ids|::FlatIdEntry],
     val_type_pool: @mutable [u8],
     func_types: @mutable [|module_codec|::WasmFuncTypeSpan],
     index: u64,
@@ -545,16 +544,18 @@ machine plan_module_signatures(
                             };
                             mutable replaced: bool8 = false;
                             mutable previous: u64 = 0;
-                            |wasm_ids|::flat_id_map_insert(
-                                @mutable workspace.machine_func_map,
+                            let inserted: bool8 = |wasm_ids|::flat_id_map_insert_slice(
+                                machine_func_entries,
+                                @mutable workspace.machine_func_count,
                                 function.row.machine_id,
                                 index,
                                 @mutable replaced,
                                 @mutable previous
                             );
-                            transition replaced {
-                                true -> WASM_COMPILE_ERR_UNSUPPORTED_PSI_SHAPE,
-                                false ->
+                            transition {
+                                !inserted -> WASM_COMPILE_ERR_CAPACITY_EXCEEDED,
+                                replaced -> WASM_COMPILE_ERR_UNSUPPORTED_PSI_SHAPE,
+                                _ ->
                                     plan_module_signatures(
                                         program,
                                         ab_functions,
@@ -565,6 +566,7 @@ machine plan_module_signatures(
                                         ab_arguments,
                                         ab_types,
                                         workspace,
+                                        machine_func_entries,
                                         val_type_pool,
                                         func_types,
                                         index + 1,
@@ -874,6 +876,7 @@ machine lower_scalar_operation_to_wasm(
     binding_count: u64,
     ops_cursor: u64,
     workspace: @WasmWorkspace,
+    machine_func_entries: @[|wasm_ids|::FlatIdEntry],
     func_types: @[|module_codec|::WasmFuncTypeSpan],
     ops_pool: @mutable [|atomics|::WasmOp],
     bindings: @[LocalBinding]
@@ -1042,7 +1045,13 @@ machine lower_scalar_operation_to_wasm(
         kind == |ir|::ADMIT_OP_CALL_MACHINE -> {
             mutable callee_found: bool8 = false;
             mutable callee_func_u64: u64 = 0u64;
-            |wasm_ids|::flat_id_map_get(@workspace.machine_func_map, operation.call_target_id, @mutable callee_found, @mutable callee_func_u64);
+            |wasm_ids|::flat_id_map_get_slice(
+                machine_func_entries,
+                workspace.machine_func_count,
+                operation.call_target_id,
+                @mutable callee_found,
+                @mutable callee_func_u64
+            );
             transition !callee_found || callee_func_u64 >= MAX_FUNCTIONS {
                 true -> MAX_OPS_POOL + 2u64,
                 false -> {
@@ -1287,6 +1296,7 @@ machine lower_block_operations_loop(
     binding_count: u64,
     ops_cursor: u64,
     workspace: @WasmWorkspace,
+    machine_func_entries: @[|wasm_ids|::FlatIdEntry],
     func_types: @[|module_codec|::WasmFuncTypeSpan],
     ops_pool: @mutable [|atomics|::WasmOp],
     bindings: @[LocalBinding]
@@ -1305,7 +1315,17 @@ machine lower_block_operations_loop(
         false -> {
             let abs_op_index: u64 = abs_first_op + op_offset;
             let operation: |ir|::AbstractOperationEntry = instructions[abs_op_index];
-            let next_cursor: u64 = lower_scalar_operation_to_wasm(operands, operation, binding_count, ops_cursor, workspace, func_types, ops_pool, bindings);
+            let next_cursor: u64 = lower_scalar_operation_to_wasm(
+                operands,
+                operation,
+                binding_count,
+                ops_cursor,
+                workspace,
+                machine_func_entries,
+                func_types,
+                ops_pool,
+                bindings
+            );
             transition next_cursor > MAX_OPS_POOL {
                 true -> next_cursor,
                 false ->
@@ -1318,6 +1338,7 @@ machine lower_block_operations_loop(
                         binding_count,
                         next_cursor,
                         workspace,
+                        machine_func_entries,
                         func_types,
                         ops_pool,
                         bindings
@@ -2700,6 +2721,7 @@ machine lower_one_machine_to_wasm(
     locals_start: u64,
     ops_start: u64,
     workspace: @WasmWorkspace,
+    machine_func_entries: @[|wasm_ids|::FlatIdEntry],
     func_types: @[|module_codec|::WasmFuncTypeSpan],
     val_type_pool: @[u8],
     locals_pool: @mutable [u8],
@@ -2824,6 +2846,7 @@ machine lower_one_machine_to_wasm(
                 0,
                 start,
                 workspace,
+                machine_func_entries,
                 func_types,
                 ops_pool,
                 bindings,
@@ -2900,6 +2923,7 @@ machine lower_blocks(
     offset: u64,
     cursor: u64,
     state: @WasmWorkspace,
+    machine_func_entries: @[|wasm_ids|::FlatIdEntry],
     func_types: @[|module_codec|::WasmFuncTypeSpan],
     ops_pool: @mutable [|atomics|::WasmOp],
     bindings: @[LocalBinding],
@@ -2946,6 +2970,7 @@ machine lower_blocks(
                         function.locals,
                         guarded,
                         state,
+                        machine_func_entries,
                         func_types,
                         ops_pool,
                         bindings
@@ -2998,6 +3023,7 @@ machine lower_blocks(
                                         offset + 1,
                                         close,
                                         state,
+                                        machine_func_entries,
                                         func_types,
                                         ops_pool,
                                         bindings,
@@ -3489,44 +3515,114 @@ machine lower_realloc(
 // BA1-07 (entry_roots.md:104): closed call-graph WCSU verification for the
 // WebAssembly shadow stack using an iterative 3-color DFS (0=unvisited,
 // 1=visiting, 2=done) over an adjacency matrix of size `function_count^2`.
-public machine verify_shadow_stack_wcsu(
+data WcsuScratch [linear] {
+    state: |dyn|::DynamicBuffer<u8>;
+    memo: |dyn|::DynamicBuffer<u64>;
+    best_child: |dyn|::DynamicBuffer<u64>;
+    stack_node: |dyn|::DynamicBuffer<u64>;
+    stack_next: |dyn|::DynamicBuffer<u64>;
+}
+
+data WcsuScratchOutcome {
+    case Failed;
+    case Ok(scratch: WcsuScratch);
+}
+
+machine alloc_wcsu_scratch(
+    count: u64
+) -> WcsuScratchOutcome
+    reaches |vm|::OsPageMemory {
+    match |dyn|::allocate_zeroed::<u8>(count) {
+        |dyn|::CreateOutcome::Failed -> WcsuScratchOutcome::Failed,
+        |dyn|::CreateOutcome::Ok { buffer as state } ->
+            match |dyn|::allocate_zeroed::<u64>(count) {
+                |dyn|::CreateOutcome::Failed -> {
+                    |dyn|::release::<u8>(move state);
+                    WcsuScratchOutcome::Failed
+                },
+                |dyn|::CreateOutcome::Ok { buffer as memo } ->
+                    match |dyn|::allocate_zeroed::<u64>(count) {
+                        |dyn|::CreateOutcome::Failed -> {
+                            |dyn|::release::<u8>(move state);
+                            |dyn|::release::<u64>(move memo);
+                            WcsuScratchOutcome::Failed
+                        },
+                        |dyn|::CreateOutcome::Ok { buffer as best_child } ->
+                            match |dyn|::allocate_zeroed::<u64>(count) {
+                                |dyn|::CreateOutcome::Failed -> {
+                                    |dyn|::release::<u8>(move state);
+                                    |dyn|::release::<u64>(move memo);
+                                    |dyn|::release::<u64>(move best_child);
+                                    WcsuScratchOutcome::Failed
+                                },
+                                |dyn|::CreateOutcome::Ok { buffer as stack_node } ->
+                                    match |dyn|::allocate_zeroed::<u64>(count) {
+                                        |dyn|::CreateOutcome::Failed -> {
+                                            |dyn|::release::<u8>(move state);
+                                            |dyn|::release::<u64>(move memo);
+                                            |dyn|::release::<u64>(move best_child);
+                                            |dyn|::release::<u64>(move stack_node);
+                                            WcsuScratchOutcome::Failed
+                                        },
+                                        |dyn|::CreateOutcome::Ok { buffer as stack_next } ->
+                                            WcsuScratchOutcome::Ok {
+                                                scratch: WcsuScratch {
+                                                    state: move state,
+                                                    memo: move memo,
+                                                    best_child: move best_child,
+                                                    stack_node: move stack_node,
+                                                    stack_next: move stack_next
+                                                }
+                                            }
+                                    }
+                            }
+                    }
+            }
+    }
+}
+
+machine release_wcsu_scratch(
+    scratch: WcsuScratch
+)
+    reaches |vm|::OsPageMemory {
+    |dyn|::release::<u8>(move scratch.state);
+    |dyn|::release::<u64>(move scratch.memo);
+    |dyn|::release::<u64>(move scratch.best_child);
+    |dyn|::release::<u64>(move scratch.stack_node);
+    |dyn|::release::<u64>(move scratch.stack_next);
+}
+
+machine verify_shadow_stack_wcsu_in(
     frame_sizes: @[u64],
     adjacency: @[u8],
     function_count: u64,
     root_index: u64,
-    supply_bytes: u64
-) -> u8 {
+    supply_bytes: u64,
+    state: @mutable [u8],
+    memo: @mutable [u64],
+    best_child: @mutable [u64],
+    stack_node: @mutable [u64],
+    stack_next: @mutable [u64]
+) -> u8
+    requires function_count > 0u64
+        && function_count <= 4294967294u64
+        && root_index < function_count
+        && frame_sizes.length >= function_count
+        && adjacency.length >= function_count * function_count
+        && state.length >= function_count
+        && memo.length >= function_count
+        && best_child.length >= function_count
+        && stack_node.length >= function_count
+        && stack_next.length >= function_count {
+    state [root_index] = 1u8;
+    stack_node[0u64] = root_index;
+    stack_next[0u64] = 0u64;
+    let budget: u64 = function_count * function_count + function_count * 2u64 + 2u64;
+    let error: u8 = step(frame_sizes, adjacency, function_count, 1u64, budget, state, memo, best_child, stack_node, stack_next);
     transition {
-        function_count == 0u64 || function_count > MAX_FUNCTIONS || root_index >= function_count || frame_sizes.length < function_count || adjacency.length < function_count * function_count ->
-            WASM_COMPILE_ERR_UNSUPPORTED_PSI_SHAPE,
-        _ -> {
-            mutable state: [u8; MAX_FUNCTIONS];
-            mutable memo: [u64; MAX_FUNCTIONS];
-            mutable best_child: [u64; MAX_FUNCTIONS];
-            mutable stack_node: [u64; MAX_FUNCTIONS];
-            mutable stack_next: [u64; MAX_FUNCTIONS];
-            state [root_index] = 1u8;
-            stack_node[0u64] = root_index;
-            stack_next[0u64] = 0u64;
-            let budget: u64 = function_count * function_count + function_count * 2u64 + 2u64;
-            let error: u8 = step(
-                frame_sizes,
-                adjacency,
-                function_count,
-                1u64,
-                budget,
-                @mutable state [..],
-                @mutable memo[..],
-                @mutable best_child[..],
-                @mutable stack_node[..],
-                @mutable stack_next[..]
-            );
-            transition {
-                error != WASM_COMPILE_OK -> error,
-                memo[root_index] <= supply_bytes -> WASM_COMPILE_OK,
-                _ -> WASM_COMPILE_ERR_SHADOW_STACK_OVERFLOW
-            }
-        }
+        error != WASM_COMPILE_OK -> error,
+        memo[root_index] <= supply_bytes -> WASM_COMPILE_OK,
+        _ -> WASM_COMPILE_ERR_SHADOW_STACK_OVERFLOW
     }
 
     machine step(
@@ -3541,7 +3637,7 @@ public machine verify_shadow_stack_wcsu(
         stack_node: @mutable [u64],
         stack_next: @mutable [u64]
     ) -> u8
-        requires count <= MAX_FUNCTIONS
+        requires count <= 4294967294u64
             && depth <= count
             && frame_sizes.length >= count
             && adjacency.length >= count * count
@@ -3618,7 +3714,52 @@ public machine verify_shadow_stack_wcsu(
     }
 }
 
-machine verify_program_shadow_stack_wcsu(
+public machine verify_shadow_stack_wcsu(
+    frame_sizes: @[u64],
+    adjacency: @[u8],
+    function_count: u64,
+    root_index: u64,
+    supply_bytes: u64
+) -> u8
+    reaches |vm|::OsPageMemory {
+    transition {
+        function_count == 0u64 || function_count > 4294967294u64 || root_index >= function_count || frame_sizes.length < function_count || adjacency.length < function_count * function_count ->
+            WASM_COMPILE_ERR_UNSUPPORTED_PSI_SHAPE,
+        _ -> {
+            match alloc_wcsu_scratch(function_count) {
+                WcsuScratchOutcome::Failed -> WASM_COMPILE_ERR_CAPACITY_EXCEEDED,
+                WcsuScratchOutcome::Ok { scratch as scratch_init } -> {
+                    mutable scratch: WcsuScratch = move scratch_init;
+                    let state: @mutable [u8] = |dyn|::as_mut_slice::<u8>(@mutable scratch.state);
+                    let memo: @mutable [u64] = |dyn|::as_mut_slice::<u64>(@mutable scratch.memo);
+                    let best_child: @mutable [u64] = |dyn|::as_mut_slice::<u64>(@mutable scratch.best_child);
+                    let stack_node: @mutable [u64] = |dyn|::as_mut_slice::<u64>(@mutable scratch.stack_node);
+                    let stack_next: @mutable [u64] = |dyn|::as_mut_slice::<u64>(@mutable scratch.stack_next);
+                    let status: u8 = match
+                    state.length >= function_count && memo.length >= function_count && best_child.length >= function_count && stack_node.length >= function_count && stack_next.length >= function_count {
+                        true -> verify_shadow_stack_wcsu_in(
+                            frame_sizes,
+                            adjacency,
+                            function_count,
+                            root_index,
+                            supply_bytes,
+                            state,
+                            memo,
+                            best_child,
+                            stack_node,
+                            stack_next
+                        ), false -> WASM_COMPILE_ERR_CAPACITY_EXCEEDED
+                    }
+                    ;
+                    release_wcsu_scratch(move scratch);
+                    status
+                }
+            }
+        }
+    }
+}
+
+machine collect_shadow_stack_edges(
     summary: @|ir|::AbstractOperationProgram,
     ab_functions: @[|ir|::AbstractFunctionEntry],
     ab_blocks: @[|ir|::AbstractBlockEntry],
@@ -3628,86 +3769,55 @@ machine verify_program_shadow_stack_wcsu(
     ab_arguments: @[u32],
     ab_types: @[u8],
     workspace: @WasmWorkspace,
-    root_index: u64,
-    supply_bytes: u64
-) -> u8
-    requires summary.function_count <= MAX_FUNCTIONS && root_index < summary.function_count {
-    let count: u64 = summary.function_count;
-    mutable frame_sizes: [u64; MAX_FUNCTIONS];
-    mutable adjacency: [u8; MAX_FUNCTIONS * MAX_FUNCTIONS];
-    collect_functions(
-        summary,
-        ab_functions,
-        ab_blocks,
-        ab_terminators,
-        ab_operations,
-        ab_bindings,
-        ab_arguments,
-        ab_types,
-        workspace,
-        count,
-        0u64,
-        @mutable adjacency[..]
-    );
-    verify_shadow_stack_wcsu(@frame_sizes[..], @adjacency[..], count, root_index, supply_bytes)
-
-    machine collect_functions(
-        summary: @|ir|::AbstractOperationProgram,
-        ab_functions: @[|ir|::AbstractFunctionEntry],
-        ab_blocks: @[|ir|::AbstractBlockEntry],
-        ab_terminators: @[|ir|::AbstractTerminatorEntry],
-        ab_operations: @[|ir|::AbstractOperationEntry],
-        ab_bindings: @[|ir|::ScalarBinding],
-        ab_arguments: @[u32],
-        ab_types: @[u8],
-        workspace: @WasmWorkspace,
-        count: u64,
-        fn_idx: u64,
-        adj: @mutable [u8]
-    )
-        requires count <= MAX_FUNCTIONS && fn_idx <= count && adj.length >= MAX_FUNCTIONS * MAX_FUNCTIONS
-        terminates by count - fn_idx {
-        transition fn_idx >= count || fn_idx >= ab_functions.length {
-            true -> {},
-            false -> {
-                let function: |ir|::AbstractFunctionEntry = ab_functions[fn_idx];
-                let bstart: u64 = function.row.blocks_start as u64;
-                let blen: u64 = function.row.blocks_len as u64;
-                match bstart <= ab_blocks.length && blen <= ab_blocks.length - bstart {
-                    true ->
-                        collect_blocks(
-                            summary,
-                            ab_functions,
-                            ab_blocks,
-                            ab_terminators,
-                            ab_operations,
-                            ab_bindings,
-                            ab_arguments,
-                            ab_types,
-                            workspace,
-                            count,
-                            fn_idx,
-                            bstart,
-                            bstart + blen,
-                            adj
-                        ),
-                    false -> {}
-                };
-                collect_functions(
-                    summary,
-                    ab_functions,
-                    ab_blocks,
-                    ab_terminators,
-                    ab_operations,
-                    ab_bindings,
-                    ab_arguments,
-                    ab_types,
-                    workspace,
-                    count,
-                    fn_idx + 1u64,
-                    adj
-                )
-            }
+    machine_func_entries: @[|wasm_ids|::FlatIdEntry],
+    count: u64,
+    fn_idx: u64,
+    adj: @mutable [u8]
+)
+    requires count <= 4294967294u64 && fn_idx <= count && adj.length >= count * count
+    terminates by count - fn_idx {
+    transition fn_idx >= count || fn_idx >= ab_functions.length {
+        true -> {},
+        false -> {
+            let function: |ir|::AbstractFunctionEntry = ab_functions[fn_idx];
+            let bstart: u64 = function.row.blocks_start as u64;
+            let blen: u64 = function.row.blocks_len as u64;
+            match bstart <= ab_blocks.length && blen <= ab_blocks.length - bstart {
+                true ->
+                    collect_blocks(
+                        summary,
+                        ab_functions,
+                        ab_blocks,
+                        ab_terminators,
+                        ab_operations,
+                        ab_bindings,
+                        ab_arguments,
+                        ab_types,
+                        workspace,
+                        machine_func_entries,
+                        count,
+                        fn_idx,
+                        bstart,
+                        bstart + blen,
+                        adj
+                    ),
+                false -> {}
+            };
+            collect_shadow_stack_edges(
+                summary,
+                ab_functions,
+                ab_blocks,
+                ab_terminators,
+                ab_operations,
+                ab_bindings,
+                ab_arguments,
+                ab_types,
+                workspace,
+                machine_func_entries,
+                count,
+                fn_idx + 1u64,
+                adj
+            )
         }
     }
 
@@ -3721,13 +3831,14 @@ machine verify_program_shadow_stack_wcsu(
         ab_arguments: @[u32],
         ab_types: @[u8],
         workspace: @WasmWorkspace,
+        machine_func_entries: @[|wasm_ids|::FlatIdEntry],
         count: u64,
         fn_idx: u64,
         blk_idx: u64,
         blk_end: u64,
         adj: @mutable [u8]
     )
-        requires count <= MAX_FUNCTIONS && fn_idx < count && blk_idx <= blk_end && blk_end <= ab_blocks.length && adj.length >= MAX_FUNCTIONS * MAX_FUNCTIONS
+        requires count <= 4294967294u64 && fn_idx < count && blk_idx <= blk_end && blk_end <= ab_blocks.length && adj.length >= count * count
         terminates by blk_end - blk_idx {
         transition blk_idx >= blk_end {
             true -> {},
@@ -3747,6 +3858,7 @@ machine verify_program_shadow_stack_wcsu(
                             ab_arguments,
                             ab_types,
                             workspace,
+                            machine_func_entries,
                             count,
                             fn_idx,
                             ostart,
@@ -3765,6 +3877,7 @@ machine verify_program_shadow_stack_wcsu(
                     ab_arguments,
                     ab_types,
                     workspace,
+                    machine_func_entries,
                     count,
                     fn_idx,
                     blk_idx + 1u64,
@@ -3785,13 +3898,14 @@ machine verify_program_shadow_stack_wcsu(
         ab_arguments: @[u32],
         ab_types: @[u8],
         workspace: @WasmWorkspace,
+        machine_func_entries: @[|wasm_ids|::FlatIdEntry],
         count: u64,
         fn_idx: u64,
         op_idx: u64,
         op_end: u64,
         adj: @mutable [u8]
     )
-        requires count <= MAX_FUNCTIONS && fn_idx < count && op_idx <= op_end && op_end <= ab_operations.length && adj.length >= MAX_FUNCTIONS * MAX_FUNCTIONS
+        requires count <= 4294967294u64 && fn_idx < count && op_idx <= op_end && op_end <= ab_operations.length && adj.length >= count * count
         terminates by op_end - op_idx {
         transition op_idx >= op_end {
             true -> {},
@@ -3801,10 +3915,22 @@ machine verify_program_shadow_stack_wcsu(
                     true -> {
                         mutable found: bool8 = false;
                         mutable target_idx: u64 = 0u64;
-                        |wasm_ids|::flat_id_map_get(@workspace.machine_func_map, operation.call_target_id, @mutable found, @mutable target_idx);
+                        |wasm_ids|::flat_id_map_get_slice(
+                            machine_func_entries,
+                            workspace.machine_func_count,
+                            operation.call_target_id,
+                            @mutable found,
+                            @mutable target_idx
+                        );
                         match found && target_idx < count {
                             true -> {
-                                adj[fn_idx * count + target_idx] = 1u8;
+                                let edge_slot: u64 = fn_idx * count + target_idx;
+                                match edge_slot < adj.length {
+                                    true -> {
+                                        adj[edge_slot] = 1u8;
+                                    },
+                                    false -> {}
+                                }
                             },
                             false -> {}
                         }
@@ -3821,6 +3947,7 @@ machine verify_program_shadow_stack_wcsu(
                     ab_arguments,
                     ab_types,
                     workspace,
+                    machine_func_entries,
                     count,
                     fn_idx,
                     op_idx + 1u64,
@@ -3832,7 +3959,64 @@ machine verify_program_shadow_stack_wcsu(
     }
 }
 
+machine verify_program_shadow_stack_wcsu(
+    summary: @|ir|::AbstractOperationProgram,
+    ab_functions: @[|ir|::AbstractFunctionEntry],
+    ab_blocks: @[|ir|::AbstractBlockEntry],
+    ab_terminators: @[|ir|::AbstractTerminatorEntry],
+    ab_operations: @[|ir|::AbstractOperationEntry],
+    ab_bindings: @[|ir|::ScalarBinding],
+    ab_arguments: @[u32],
+    ab_types: @[u8],
+    workspace: @WasmWorkspace,
+    machine_func_entries: @[|wasm_ids|::FlatIdEntry],
+    root_index: u64,
+    supply_bytes: u64
+) -> u8
+    requires summary.function_count > 0u64 && summary.function_count <= 4294967294u64 && root_index < summary.function_count
+    reaches |vm|::OsPageMemory {
+    let count: u64 = summary.function_count;
+    let adj_len: u64 = count * count;
+    match |dyn|::allocate_zeroed::<u64>(count) {
+        |dyn|::CreateOutcome::Failed -> WASM_COMPILE_ERR_CAPACITY_EXCEEDED,
+        |dyn|::CreateOutcome::Ok { buffer as frame_init } -> {
+            match |dyn|::allocate_zeroed::<u8>(adj_len) {
+                |dyn|::CreateOutcome::Failed -> {
+                    |dyn|::release::<u64>(move frame_init);
+                    WASM_COMPILE_ERR_CAPACITY_EXCEEDED
+                },
+                |dyn|::CreateOutcome::Ok { buffer as adj_init } -> {
+                    mutable frame_buf: |dyn|::DynamicBuffer<u64> = move frame_init;
+                    mutable adj_buf: |dyn|::DynamicBuffer<u8> = move adj_init;
+                    let frame_sizes: @[u64] = |dyn|::as_slice::<u64>(@frame_buf);
+                    let adjacency: @mutable [u8] = |dyn|::as_mut_slice::<u8>(@mutable adj_buf);
+                    collect_shadow_stack_edges(
+                        summary,
+                        ab_functions,
+                        ab_blocks,
+                        ab_terminators,
+                        ab_operations,
+                        ab_bindings,
+                        ab_arguments,
+                        ab_types,
+                        workspace,
+                        machine_func_entries,
+                        count,
+                        0u64,
+                        adjacency
+                    );
+                    let status: u8 = verify_shadow_stack_wcsu(frame_sizes, @adjacency[..], count, root_index, supply_bytes);
+                    |dyn|::release::<u8>(move adj_buf);
+                    |dyn|::release::<u64>(move frame_buf);
+                    status
+                }
+            }
+        }
+    }
+}
+
 data WasmCoreBuffers [linear] {
+    machine_func_entries: |dyn|::DynamicBuffer<|wasm_ids|::FlatIdEntry>;
     func_types: |dyn|::DynamicBuffer<|module_codec|::WasmFuncTypeSpan>;
     val_type_pool: |dyn|::DynamicBuffer<u8>;
     functions: |dyn|::DynamicBuffer<|module_codec|::WasmFunctionMeta>;
@@ -3881,6 +4065,7 @@ machine release_core_buffers(
     bufs: WasmCoreBuffers
 )
     reaches |vm|::OsPageMemory {
+    |dyn|::release::<|wasm_ids|::FlatIdEntry>(move bufs.machine_func_entries);
     |dyn|::release::<|module_codec|::WasmFuncTypeSpan>(move bufs.func_types);
     |dyn|::release::<u8>(move bufs.val_type_pool);
     |dyn|::release::<|module_codec|::WasmFunctionMeta>(move bufs.functions);
@@ -3919,6 +4104,7 @@ machine release_flow_buffers(
 }
 
 machine release_core_prefix(
+    machine_func_entries: |dyn|::DynamicBuffer<|wasm_ids|::FlatIdEntry>,
     func_types: |dyn|::DynamicBuffer<|module_codec|::WasmFuncTypeSpan>,
     val_type_pool: |dyn|::DynamicBuffer<u8>,
     functions: |dyn|::DynamicBuffer<|module_codec|::WasmFunctionMeta>,
@@ -3927,6 +4113,7 @@ machine release_core_prefix(
     name_pool: |dyn|::DynamicBuffer<u8>
 )
     reaches |vm|::OsPageMemory {
+    |dyn|::release::<|wasm_ids|::FlatIdEntry>(move machine_func_entries);
     |dyn|::release::<|module_codec|::WasmFuncTypeSpan>(move func_types);
     |dyn|::release::<u8>(move val_type_pool);
     |dyn|::release::<|module_codec|::WasmFunctionMeta>(move functions);
@@ -3936,6 +4123,7 @@ machine release_core_prefix(
 }
 
 machine alloc_core_buffers_tail(
+    machine_func_entries: |dyn|::DynamicBuffer<|wasm_ids|::FlatIdEntry>,
     func_types: |dyn|::DynamicBuffer<|module_codec|::WasmFuncTypeSpan>,
     val_type_pool: |dyn|::DynamicBuffer<u8>,
     functions: |dyn|::DynamicBuffer<|module_codec|::WasmFunctionMeta>,
@@ -3946,20 +4134,36 @@ machine alloc_core_buffers_tail(
     reaches |vm|::OsPageMemory {
     match |dyn|::allocate_zeroed::<|stackifier|::CopyPair>(MAX_ARGUMENTS) {
         |dyn|::CreateOutcome::Failed -> {
-            release_core_prefix(move func_types, move val_type_pool, move functions, move locals_pool, move ops_pool, move name_pool);
+            release_core_prefix(move machine_func_entries, move func_types, move val_type_pool, move functions, move locals_pool, move ops_pool, move name_pool);
             CoreAllocOutcome::Failed
         },
         |dyn|::CreateOutcome::Ok { buffer as edge_copies } ->
             match |dyn|::allocate_zeroed::<u8>(MAX_ARGUMENTS) {
                 |dyn|::CreateOutcome::Failed -> {
-                    release_core_prefix(move func_types, move val_type_pool, move functions, move locals_pool, move ops_pool, move name_pool);
+                    release_core_prefix(
+                        move machine_func_entries,
+                        move func_types,
+                        move val_type_pool,
+                        move functions,
+                        move locals_pool,
+                        move ops_pool,
+                        move name_pool
+                    );
                     |dyn|::release::<|stackifier|::CopyPair>(move edge_copies);
                     CoreAllocOutcome::Failed
                 },
                 |dyn|::CreateOutcome::Ok { buffer as stack_vals } ->
                     match |dyn|::allocate_zeroed::<|validator|::ControlFrame>(MAX_OPS_POOL + 1u64) {
                         |dyn|::CreateOutcome::Failed -> {
-                            release_core_prefix(move func_types, move val_type_pool, move functions, move locals_pool, move ops_pool, move name_pool);
+                            release_core_prefix(
+                                move machine_func_entries,
+                                move func_types,
+                                move val_type_pool,
+                                move functions,
+                                move locals_pool,
+                                move ops_pool,
+                                move name_pool
+                            );
                             |dyn|::release::<|stackifier|::CopyPair>(move edge_copies);
                             |dyn|::release::<u8>(move stack_vals);
                             CoreAllocOutcome::Failed
@@ -3967,7 +4171,15 @@ machine alloc_core_buffers_tail(
                         |dyn|::CreateOutcome::Ok { buffer as ctrl_frames } ->
                             match |dyn|::allocate_zeroed::<u8>(4096u64) {
                                 |dyn|::CreateOutcome::Failed -> {
-                                    release_core_prefix(move func_types, move val_type_pool, move functions, move locals_pool, move ops_pool, move name_pool);
+                                    release_core_prefix(
+                                        move machine_func_entries,
+                                        move func_types,
+                                        move val_type_pool,
+                                        move functions,
+                                        move locals_pool,
+                                        move ops_pool,
+                                        move name_pool
+                                    );
                                     |dyn|::release::<|stackifier|::CopyPair>(move edge_copies);
                                     |dyn|::release::<u8>(move stack_vals);
                                     |dyn|::release::<|validator|::ControlFrame>(move ctrl_frames);
@@ -3977,6 +4189,7 @@ machine alloc_core_buffers_tail(
                                     match |dyn|::allocate_zeroed::<u8>(4096u64) {
                                         |dyn|::CreateOutcome::Failed -> {
                                             release_core_prefix(
+                                                move machine_func_entries,
                                                 move func_types,
                                                 move val_type_pool,
                                                 move functions,
@@ -3993,6 +4206,7 @@ machine alloc_core_buffers_tail(
                                         |dyn|::CreateOutcome::Ok { buffer as body_scratch } ->
                                             CoreAllocOutcome::Ok {
                                                 bufs: WasmCoreBuffers {
+                                                    machine_func_entries: move machine_func_entries,
                                                     func_types: move func_types,
                                                     val_type_pool: move val_type_pool,
                                                     functions: move functions,
@@ -4013,20 +4227,26 @@ machine alloc_core_buffers_tail(
     }
 }
 
-machine alloc_core_buffers(
+machine alloc_core_buffers_with_map(
+    machine_func_entries: |dyn|::DynamicBuffer<|wasm_ids|::FlatIdEntry>
 ) -> CoreAllocOutcome
     reaches |vm|::OsPageMemory {
     match |dyn|::allocate_zeroed::<|module_codec|::WasmFuncTypeSpan>(MAX_FUNCTIONS + 2u64) {
-        |dyn|::CreateOutcome::Failed -> CoreAllocOutcome::Failed,
+        |dyn|::CreateOutcome::Failed -> {
+            |dyn|::release::<|wasm_ids|::FlatIdEntry>(move machine_func_entries);
+            CoreAllocOutcome::Failed
+        },
         |dyn|::CreateOutcome::Ok { buffer as func_types } ->
             match |dyn|::allocate_zeroed::<u8>(MAX_VAL_TYPES) {
                 |dyn|::CreateOutcome::Failed -> {
+                    |dyn|::release::<|wasm_ids|::FlatIdEntry>(move machine_func_entries);
                     |dyn|::release::<|module_codec|::WasmFuncTypeSpan>(move func_types);
                     CoreAllocOutcome::Failed
                 },
                 |dyn|::CreateOutcome::Ok { buffer as val_type_pool } ->
                     match |dyn|::allocate_zeroed::<|module_codec|::WasmFunctionMeta>(MAX_FUNCTIONS + 2u64) {
                         |dyn|::CreateOutcome::Failed -> {
+                            |dyn|::release::<|wasm_ids|::FlatIdEntry>(move machine_func_entries);
                             |dyn|::release::<|module_codec|::WasmFuncTypeSpan>(move func_types);
                             |dyn|::release::<u8>(move val_type_pool);
                             CoreAllocOutcome::Failed
@@ -4034,6 +4254,7 @@ machine alloc_core_buffers(
                         |dyn|::CreateOutcome::Ok { buffer as functions } ->
                             match |dyn|::allocate_zeroed::<u8>(MAX_LOCALS_POOL) {
                                 |dyn|::CreateOutcome::Failed -> {
+                                    |dyn|::release::<|wasm_ids|::FlatIdEntry>(move machine_func_entries);
                                     |dyn|::release::<|module_codec|::WasmFuncTypeSpan>(move func_types);
                                     |dyn|::release::<u8>(move val_type_pool);
                                     |dyn|::release::<|module_codec|::WasmFunctionMeta>(move functions);
@@ -4042,6 +4263,7 @@ machine alloc_core_buffers(
                                 |dyn|::CreateOutcome::Ok { buffer as locals_pool } ->
                                     match |dyn|::allocate_zeroed::<|atomics|::WasmOp>(MAX_OPS_POOL) {
                                         |dyn|::CreateOutcome::Failed -> {
+                                            |dyn|::release::<|wasm_ids|::FlatIdEntry>(move machine_func_entries);
                                             |dyn|::release::<|module_codec|::WasmFuncTypeSpan>(move func_types);
                                             |dyn|::release::<u8>(move val_type_pool);
                                             |dyn|::release::<|module_codec|::WasmFunctionMeta>(move functions);
@@ -4051,6 +4273,7 @@ machine alloc_core_buffers(
                                         |dyn|::CreateOutcome::Ok { buffer as ops_pool } ->
                                             match |dyn|::allocate_zeroed::<u8>(256u64) {
                                                 |dyn|::CreateOutcome::Failed -> {
+                                                    |dyn|::release::<|wasm_ids|::FlatIdEntry>(move machine_func_entries);
                                                     |dyn|::release::<|module_codec|::WasmFuncTypeSpan>(move func_types);
                                                     |dyn|::release::<u8>(move val_type_pool);
                                                     |dyn|::release::<|module_codec|::WasmFunctionMeta>(move functions);
@@ -4060,6 +4283,7 @@ machine alloc_core_buffers(
                                                 },
                                                 |dyn|::CreateOutcome::Ok { buffer as name_pool } ->
                                                     alloc_core_buffers_tail(
+                                                        move machine_func_entries,
                                                         move func_types,
                                                         move val_type_pool,
                                                         move functions,
@@ -4107,6 +4331,20 @@ machine release_flow_prefix2(
     |dyn|::release::<|graph|::Visit>(move g_frames);
     |dyn|::release::<bool8>(move g_reach);
     |dyn|::release::<u64>(move g_comp);
+}
+
+machine alloc_core_buffers(
+    function_count: u64
+) -> CoreAllocOutcome
+    reaches |vm|::OsPageMemory {
+    let map_cap: u64 = match function_count > MAX_FUNCTIONS {
+        true -> function_count,
+        false -> MAX_FUNCTIONS
+    };
+    match |dyn|::allocate_zeroed::<|wasm_ids|::FlatIdEntry>(map_cap) {
+        |dyn|::CreateOutcome::Failed -> CoreAllocOutcome::Failed,
+        |dyn|::CreateOutcome::Ok { buffer as machine_func_entries } -> alloc_core_buffers_with_map(move machine_func_entries)
+    }
 }
 
 machine alloc_flow_buffers_tail(
@@ -4401,13 +4639,13 @@ public machine emit_program(
                 layout: |arena|::finalize_memory_layout(false, false, false, 0, 0)
             }
     };
-    |wasm_ids|::flat_id_map_reset(@mutable workspace.machine_func_map);
+    workspace.machine_func_count = 0u64;
     transition {
         export_name_bytes.length == 0 || export_name_bytes.length > 256 -> failed_module(WASM_COMPILE_ERR_INVALID_EXPORT_NAME, |validator|::VALIDATE_OK),
         !summary.admitted || summary.target_arch != |ir|::TARGET_ARCH_WASM || summary.function_count == 0 || summary.function_count > MAX_FUNCTIONS || ab_functions.length < MAX_FUNCTIONS ->
             failed_module(WASM_COMPILE_ERR_UNSUPPORTED_PSI_SHAPE, |validator|::VALIDATE_OK),
         _ -> {
-            match alloc_core_buffers() {
+            match alloc_core_buffers(summary.function_count) {
                 CoreAllocOutcome::Failed -> failed_module(WASM_COMPILE_ERR_CAPACITY_EXCEEDED, |validator|::VALIDATE_OK),
                 CoreAllocOutcome::Ok { bufs as core_bufs } ->
                     emit_program_with_core(
@@ -4533,6 +4771,7 @@ machine emit_program_bound(
     requires ab_functions.length >= MAX_FUNCTIONS {
     mutable core_bufs: WasmCoreBuffers = move core_bufs_in;
     mutable flow_bufs: WasmFlowBuffers = move flow_bufs_in;
+    let machine_func_entries: @mutable [|wasm_ids|::FlatIdEntry] = |dyn|::as_mut_slice::<|wasm_ids|::FlatIdEntry>(@mutable core_bufs.machine_func_entries);
     let func_types: @mutable [|module_codec|::WasmFuncTypeSpan] = |dyn|::as_mut_slice::<|module_codec|::WasmFuncTypeSpan>(@mutable core_bufs.func_types);
     let val_type_pool: @mutable [u8] = |dyn|::as_mut_slice::<u8>(@mutable core_bufs.val_type_pool);
     let functions: @mutable [|module_codec|::WasmFunctionMeta] = |dyn|::as_mut_slice::<|module_codec|::WasmFunctionMeta>(@mutable core_bufs.functions);
@@ -4564,9 +4803,10 @@ machine emit_program_bound(
     let a_forwards: @mutable [|stackifier|::ScopeSpan] = |dyn|::as_mut_slice::<|stackifier|::ScopeSpan>(@mutable flow_bufs.a_forwards);
     let blks: u64 = |ir|::MAX_ABSTRACT_BLOCKS;
     let vregs: u64 = |ir|::MAX_ABSTRACT_VREGS;
-    let ok_core: bool8 = func_types.length == MAX_FUNCTIONS + 2u64 && val_type_pool.length == MAX_VAL_TYPES && functions.length == MAX_FUNCTIONS + 2u64
-        && locals_pool.length == MAX_LOCALS_POOL && ops_pool.length == MAX_OPS_POOL && name_pool.length == 256u64 && edge_copies.length == MAX_ARGUMENTS
-        && stack_vals.length == MAX_ARGUMENTS && ctrl_frames.length == MAX_OPS_POOL + 1u64 && section_scratch.length == 4096u64 && body_scratch.length == 4096u64;
+    let ok_core: bool8 = machine_func_entries.length >= summary.function_count && func_types.length == MAX_FUNCTIONS + 2u64 && val_type_pool.length == MAX_VAL_TYPES
+        && functions.length == MAX_FUNCTIONS + 2u64 && locals_pool.length == MAX_LOCALS_POOL && ops_pool.length == MAX_OPS_POOL && name_pool.length == 256u64
+        && edge_copies.length == MAX_ARGUMENTS && stack_vals.length == MAX_ARGUMENTS && ctrl_frames.length == MAX_OPS_POOL + 1u64 && section_scratch.length == 4096u64
+        && body_scratch.length == 4096u64;
     let ok_flow: bool8 = bindings.length == vregs && flow_pos.length == blks && flow_rows.length == blks && flow_scopes.length == blks * 2u64
         && ord_block.length == blks && ord_pos.length == blks && ord_cond.length == blks && ord_edges.length == blks * 2u64 && g_nodes.length == blks
         && g_frames.length == blks && g_reach.length == blks && g_comp.length == blks && g_sizes.length == blks && g_members.length == blks && a_offsets.length == blks + 1u64
@@ -4589,6 +4829,7 @@ machine emit_program_bound(
                 ab_arguments,
                 ab_types,
                 workspace,
+                machine_func_entries,
                 val_type_pool,
                 func_types,
                 0,
@@ -4596,7 +4837,7 @@ machine emit_program_bound(
             );
             mutable found: bool8 = false;
             mutable index: u64 = 0;
-            |wasm_ids|::flat_id_map_get(@workspace.machine_func_map, id, @mutable found, @mutable index);
+            |wasm_ids|::flat_id_map_get_slice(@machine_func_entries[..], workspace.machine_func_count, id, @mutable found, @mutable index);
             let outcome: CompiledWasmModule = match {
                 sig_status != WASM_COMPILE_OK -> failed_module(sig_status, |validator|::VALIDATE_OK),
                 !found || index >= summary.function_count || index >= MAX_FUNCTIONS ->
@@ -4612,6 +4853,7 @@ machine emit_program_bound(
                         ab_arguments,
                         ab_types,
                         workspace,
+                        @machine_func_entries[..],
                         index,
                         WASM_SHADOW_STACK_RESERVE_BYTES
                     );
@@ -4632,6 +4874,7 @@ machine emit_program_bound(
                                 0u64,
                                 0u64,
                                 workspace,
+                                @machine_func_entries[..],
                                 func_types,
                                 val_type_pool,
                                 functions,
@@ -4791,6 +5034,7 @@ machine lower_all_machines_loop(
     locals_cursor: u64,
     ops_cursor: u64,
     state: @WasmWorkspace,
+    machine_func_entries: @[|wasm_ids|::FlatIdEntry],
     func_types: @[|module_codec|::WasmFuncTypeSpan],
     val_type_pool: @[u8],
     functions: @mutable [|module_codec|::WasmFunctionMeta],
@@ -4861,6 +5105,7 @@ machine lower_all_machines_loop(
                 locals_cursor,
                 ops_cursor,
                 state,
+                machine_func_entries,
                 func_types,
                 val_type_pool,
                 locals_pool,
@@ -4914,6 +5159,7 @@ machine lower_all_machines_loop(
                         one_res.next_locals_cursor,
                         one_res.next_ops_cursor,
                         state,
+                        machine_func_entries,
                         func_types,
                         val_type_pool,
                         functions,
@@ -4941,6 +5187,118 @@ machine lower_all_machines_loop(
                         a_loops,
                         a_forwards
                     )
+                }
+            }
+        }
+    }
+}
+
+machine emit_component_encode_with_scratch(
+    surface: ComponentExport,
+    command: bool8,
+    byte_length: u64,
+    package_name_bytes: @[u8],
+    export_name: @[u8],
+    core: @CompiledWasmModule,
+    module_bytes: @[u8],
+    component_output: @mutable [u8],
+    wit_output: @mutable [u8]
+) -> CompiledWasmComponent
+    reaches |vm|::OsPageMemory {
+    mutable signature: |iface|::Signature;
+    mutable sig_params: [|iface|::Parameter; |iface|::MAX_FLAT_PARAMS];
+    transition {
+        core.status != WASM_COMPILE_OK -> failed_component(core.status, core.validator_status),
+        core.wasm_byte_length > module_bytes.length -> failed_component(WASM_COMPILE_ERR_CAPACITY_EXCEEDED, |comp_val|::COMP_VAL_OK),
+        !|iface|::describe(surface, core, @mutable signature, @mutable sig_params[..]) ->
+            failed_component(WASM_COMPILE_ERR_UNSUPPORTED_SIGNATURE, |comp_val|::COMP_VAL_OK),
+        _ -> {
+            match |dyn|::allocate_zeroed::<u8>(4096u64) {
+                |dyn|::CreateOutcome::Failed -> failed_component(WASM_COMPILE_ERR_CAPACITY_EXCEEDED, |comp_val|::COMP_VAL_OK),
+                |dyn|::CreateOutcome::Ok { buffer as raw_sec } -> {
+                    mutable section_buf: |dyn|::DynamicBuffer<u8> = move raw_sec;
+                    let section_scratch: @mutable [u8] = |dyn|::as_mut_slice::<u8>(@mutable section_buf);
+                    let outcome: CompiledWasmComponent = match section_scratch.length != 4096u64 {
+                        true -> failed_component(WASM_COMPILE_ERR_CAPACITY_EXCEEDED, |comp_val|::COMP_VAL_OK),
+                        false ->
+                            emit_component_finalize(
+                                command,
+                                byte_length,
+                                package_name_bytes,
+                                export_name,
+                                core,
+                                @signature,
+                                @sig_params[..],
+                                @module_bytes[..core.wasm_byte_length],
+                                section_scratch,
+                                component_output,
+                                wit_output
+                            )
+                    };
+                    |dyn|::release::<u8>(move section_buf);
+                    outcome
+                }
+            }
+        }
+    }
+}
+
+machine emit_component_finalize(
+    command: bool8,
+    byte_length: u64,
+    package_name_bytes: @[u8],
+    export_name: @[u8],
+    core: @CompiledWasmModule,
+    signature: @|iface|::Signature,
+    sig_params: @[|iface|::Parameter],
+    core_bytes: @[u8],
+    section_scratch: @mutable [u8],
+    component_output: @mutable [u8],
+    wit_output: @mutable [u8]
+) -> CompiledWasmComponent
+    requires section_scratch.length == 4096u64
+    reaches none {
+    mutable kebab_scratch: [u8; 128];
+    let wit: |leb|::EncodeResult = |iface|::render(signature, sig_params, package_name_bytes, export_name, @mutable kebab_scratch[..], wit_output);
+    transition {
+        wit.status == |leb|::CODEC_ERR_BUFFER_TOO_SMALL -> failed_component(WASM_COMPILE_ERR_OUTPUT_BUFFER_TOO_SMALL, |comp_val|::COMP_VAL_OK),
+        wit.status != |leb|::CODEC_OK || wit.next_cursor > wit_output.length -> failed_component(WASM_COMPILE_ERR_WIT_RENDER_FAILED, |comp_val|::COMP_VAL_OK),
+        _ -> {
+            let encoded: |leb|::EncodeResult = |component_binary|::encode(
+                signature,
+                sig_params,
+                core_bytes,
+                export_name,
+                @wit_output[..wit.next_cursor],
+                section_scratch,
+                component_output
+            );
+            transition {
+                encoded.status == |leb|::CODEC_ERR_BUFFER_TOO_SMALL -> failed_component(WASM_COMPILE_ERR_OUTPUT_BUFFER_TOO_SMALL, |comp_val|::COMP_VAL_OK),
+                encoded.status != |leb|::CODEC_OK -> failed_component(WASM_COMPILE_ERR_COMPONENT_ENCODE_FAILED, |comp_val|::COMP_VAL_OK),
+                _ -> {
+                    let check: |comp_val|::ComponentValidationFullResult = validate_component_wasm_binary(@component_output[..], encoded.next_cursor);
+                    let wrapper_policy: u64 = match command {
+                        true -> |emit_wrap|::ENTRY_WRAPPER_COMPONENT_RUN,
+                        false -> DIRECT_EXPORT_POLICY
+                    };
+                    transition check.status == |comp_val|::COMP_VAL_OK {
+                        false -> failed_component(WASM_COMPILE_ERR_COMPONENT_VALIDATION_FAILED, check.status),
+                        true ->
+                            CompiledWasmComponent {
+                                status: WASM_COMPILE_OK,
+                                core_wasm_byte_length: core.wasm_byte_length,
+                                component_byte_length: encoded.next_cursor,
+                                wit_byte_length: wit.next_cursor,
+                                kebab_export_length: byte_length,
+                                component_section_count: check.section_count,
+                                core_module_count: check.core_module_section_count,
+                                component_export_count: check.seen_export_count,
+                                component_validator_status: check.status,
+                                entry_wrapper_policy: wrapper_policy,
+                                program_fingerprint: core.program_fingerprint
+                            }
+                    }
                 }
             }
         }
@@ -4980,102 +5338,42 @@ public machine emit_component(
                 true -> "wasi:cli/run@0.2.0#run",
                 false -> @name[..byte_length]
             };
-            mutable module: [u8; MAX_CORE_SCRATCH];
-            let core: CompiledWasmModule = emit_program(
-                CoreEntry::Component { surface: surface },
-                export_name,
-                program,
-                ab_functions,
-                ab_blocks,
-                ab_terminators,
-                ab_operations,
-                ab_bindings,
-                ab_arguments,
-                ab_types,
-                workspace,
-                @mutable module[..]
-            );
-            mutable signature: |iface|::Signature;
-            mutable sig_params: [|iface|::Parameter; |iface|::MAX_FLAT_PARAMS];
-            transition {
-                core.status != WASM_COMPILE_OK -> failed_component(core.status, core.validator_status),
-                core.wasm_byte_length > module.length -> failed_component(WASM_COMPILE_ERR_CAPACITY_EXCEEDED, |comp_val|::COMP_VAL_OK),
-                !|iface|::describe(surface, @core, @mutable signature, @mutable sig_params[..]) ->
-                    failed_component(WASM_COMPILE_ERR_UNSUPPORTED_SIGNATURE, |comp_val|::COMP_VAL_OK),
-                _ -> {
-                    match |dyn|::allocate_zeroed::<u8>(4096u64) {
-                        |dyn|::CreateOutcome::Failed -> failed_component(WASM_COMPILE_ERR_CAPACITY_EXCEEDED, |comp_val|::COMP_VAL_OK),
-                        |dyn|::CreateOutcome::Ok { buffer as raw_sec } -> {
-                            mutable section_buf: |dyn|::DynamicBuffer<u8> = move raw_sec;
-                            mutable kebab_scratch: [u8; 128];
-                            let section_scratch: @mutable [u8] = |dyn|::as_mut_slice::<u8>(@mutable section_buf);
-                            let outcome: CompiledWasmComponent = match section_scratch.length != 4096u64 {
-                                true -> failed_component(WASM_COMPILE_ERR_CAPACITY_EXCEEDED, |comp_val|::COMP_VAL_OK),
-                                false -> {
-                                    let wit: |leb|::EncodeResult = |iface|::render(
-                                        @signature,
-                                        @sig_params[..],
-                                        package_name_bytes,
-                                        export_name,
-                                        @mutable kebab_scratch[..],
-                                        wit_output
-                                    );
-                                    match {
-                                        wit.status == |leb|::CODEC_ERR_BUFFER_TOO_SMALL ->
-                                            failed_component(WASM_COMPILE_ERR_OUTPUT_BUFFER_TOO_SMALL, |comp_val|::COMP_VAL_OK),
-                                        wit.status != |leb|::CODEC_OK || wit.next_cursor > wit_output.length ->
-                                            failed_component(WASM_COMPILE_ERR_WIT_RENDER_FAILED, |comp_val|::COMP_VAL_OK),
-                                        _ -> {
-                                            let encoded: |leb|::EncodeResult = |component_binary|::encode(
-                                                @signature,
-                                                @sig_params[..],
-                                                @module[..core.wasm_byte_length],
-                                                export_name,
-                                                @wit_output[..wit.next_cursor],
-                                                section_scratch,
-                                                component_output
-                                            );
-                                            match {
-                                                encoded.status == |leb|::CODEC_ERR_BUFFER_TOO_SMALL ->
-                                                    failed_component(WASM_COMPILE_ERR_OUTPUT_BUFFER_TOO_SMALL, |comp_val|::COMP_VAL_OK),
-                                                encoded.status != |leb|::CODEC_OK ->
-                                                    failed_component(WASM_COMPILE_ERR_COMPONENT_ENCODE_FAILED, |comp_val|::COMP_VAL_OK),
-                                                _ -> {
-                                                    let check: |comp_val|::ComponentValidationFullResult = validate_component_wasm_binary(
-                                                        @component_output[..],
-                                                        encoded.next_cursor
-                                                    );
-                                                    let wrapper_policy: u64 = match command {
-                                                        true -> |emit_wrap|::ENTRY_WRAPPER_COMPONENT_RUN,
-                                                        false -> DIRECT_EXPORT_POLICY
-                                                    };
-                                                    match check.status == |comp_val|::COMP_VAL_OK {
-                                                        false -> failed_component(WASM_COMPILE_ERR_COMPONENT_VALIDATION_FAILED, check.status),
-                                                        true ->
-                                                            CompiledWasmComponent {
-                                                                status: WASM_COMPILE_OK,
-                                                                core_wasm_byte_length: core.wasm_byte_length,
-                                                                component_byte_length: encoded.next_cursor,
-                                                                wit_byte_length: wit.next_cursor,
-                                                                kebab_export_length: byte_length,
-                                                                component_section_count: check.section_count,
-                                                                core_module_count: check.core_module_section_count,
-                                                                component_export_count: check.seen_export_count,
-                                                                component_validator_status: check.status,
-                                                                entry_wrapper_policy: wrapper_policy,
-                                                                program_fingerprint: core.program_fingerprint
-                                                            }
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            };
-                            |dyn|::release::<u8>(move section_buf);
-                            outcome
-                        }
-                    }
+            let core_scratch_cap: u64 = match component_output.length > 8192u64 {
+                true -> component_output.length,
+                false -> 8192u64
+            };
+            match |dyn|::allocate_zeroed::<u8>(core_scratch_cap) {
+                |dyn|::CreateOutcome::Failed -> failed_component(WASM_COMPILE_ERR_CAPACITY_EXCEEDED, |comp_val|::COMP_VAL_OK),
+                |dyn|::CreateOutcome::Ok { buffer as raw_module } -> {
+                    mutable module_buf: |dyn|::DynamicBuffer<u8> = move raw_module;
+                    let module: @mutable [u8] = |dyn|::as_mut_slice::<u8>(@mutable module_buf);
+                    let core: CompiledWasmModule = emit_program(
+                        CoreEntry::Component { surface: surface },
+                        export_name,
+                        program,
+                        ab_functions,
+                        ab_blocks,
+                        ab_terminators,
+                        ab_operations,
+                        ab_bindings,
+                        ab_arguments,
+                        ab_types,
+                        workspace,
+                        module
+                    );
+                    let result: CompiledWasmComponent = emit_component_encode_with_scratch(
+                        surface,
+                        command,
+                        byte_length,
+                        package_name_bytes,
+                        export_name,
+                        @core,
+                        @module[..],
+                        component_output,
+                        wit_output
+                    );
+                    |dyn|::release::<u8>(move module_buf);
+                    result
                 }
             }
         }
