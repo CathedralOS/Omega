@@ -448,7 +448,6 @@ mod subst_target_set_tests;
 pub(super) use arm_lowering_and_branch_extract::{
     is_unconditionally_total_imm_shift, merge_provenance_data,
 };
-pub(super) use diamond_rewrite::if_convert_diamonds_with_evidence_and_scratch;
 
 #[derive(Default)]
 struct FlagLivenessScratch {
@@ -539,7 +538,24 @@ pub(super) fn if_convert_diamonds(
     keys: &SelectedConstraintKeys,
     gpr64_class: RegisterClassId,
 ) -> bool {
-    if_convert_diamonds_with_ranges(function, environment, keys, gpr64_class, None)
+    if_convert_diamonds_in(
+        function,
+        environment,
+        keys,
+        gpr64_class,
+        IfConvertOptions::default(),
+    )
+}
+
+/// Optional value-range evidence, publication facts, and reusable scratch
+/// workspace for [`if_convert_diamonds_in`].
+#[derive(Default)]
+pub(super) struct IfConvertOptions<'a> {
+    pub(super) ranges: Option<&'a selected_instructions::SelectedValueRanges>,
+    /// Enables speculation of proved in-bounds published-literal loads; see
+    /// `literal_speculation.rs`.
+    pub(super) publication: Option<&'a target_vocabulary::NativePublicationFacts>,
+    pub(super) scratch: Option<&'a mut IfConvertScratch>,
 }
 
 pub(super) struct IfConvertScratch {
@@ -590,55 +606,28 @@ impl Default for IfConvertScratch {
     }
 }
 
-pub(super) fn if_convert_diamonds_with_publication(
+pub(super) fn if_convert_diamonds_in(
     function: &mut SelectedFunction,
     environment: &ValidatedTargetRegisterEnvironment,
     keys: &SelectedConstraintKeys,
     gpr64_class: RegisterClassId,
-    publication: Option<&target_vocabulary::NativePublicationFacts>,
-    scratch: &mut IfConvertScratch,
+    options: IfConvertOptions<'_>,
 ) -> bool {
-    if_convert_diamonds_with_evidence_and_scratch(
+    let mut local_scratch;
+    let scratch = match options.scratch {
+        Some(scratch) => scratch,
+        None => {
+            local_scratch = IfConvertScratch::default();
+            &mut local_scratch
+        }
+    };
+    diamond_rewrite::if_convert_diamonds_core(
         function,
         environment,
         keys,
         gpr64_class,
-        None,
-        publication,
+        options.ranges,
+        options.publication,
         scratch,
-    )
-}
-
-#[cfg(test)]
-pub(super) fn if_convert_diamonds_with_ranges(
-    function: &mut SelectedFunction,
-    environment: &ValidatedTargetRegisterEnvironment,
-    keys: &SelectedConstraintKeys,
-    gpr64_class: RegisterClassId,
-    ranges: Option<&selected_instructions::SelectedValueRanges>,
-) -> bool {
-    if_convert_diamonds_with_evidence(function, environment, keys, gpr64_class, ranges, None)
-}
-
-/// `publication` enables speculation of proved in-bounds published-literal
-/// loads; see `literal_speculation.rs`.
-#[cfg(test)]
-pub(super) fn if_convert_diamonds_with_evidence(
-    function: &mut SelectedFunction,
-    environment: &ValidatedTargetRegisterEnvironment,
-    keys: &SelectedConstraintKeys,
-    gpr64_class: RegisterClassId,
-    ranges: Option<&selected_instructions::SelectedValueRanges>,
-    publication: Option<&target_vocabulary::NativePublicationFacts>,
-) -> bool {
-    let mut scratch = IfConvertScratch::default();
-    if_convert_diamonds_with_evidence_and_scratch(
-        function,
-        environment,
-        keys,
-        gpr64_class,
-        ranges,
-        publication,
-        &mut scratch,
     )
 }

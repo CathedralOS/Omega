@@ -2886,15 +2886,20 @@ fn licm_deduplicates_identical_byte_literals_by_content_and_hoists_before_barrie
     let identical_publication = make_publication([76u8; 16], 2, 2);
     let mut identical_function = build_loop_function();
     let identical_machine = FunctionMachineContext::baseline(&identical_function, &environment);
-    assert!(hoist_with_machine_and_publication(
-        &identical_machine,
-        &mut identical_function,
-        &environment,
-        Some(&identical_publication),
-        vec_class,
-        |_| 0,
-        |_| false,
-    ));
+    assert!(
+        hoist_invariants_for_machine(
+            &identical_machine,
+            &mut identical_function,
+            &environment,
+            vec_class,
+            |_| 0,
+            |_| false,
+            LicmHoistOptions {
+                publication: Some(&identical_publication),
+                scratch: None,
+            },
+        ) == HoistOutcome::Changed
+    );
     let preheader_image_count = identical_function.blocks[0]
         .instructions
         .iter()
@@ -2957,15 +2962,20 @@ fn licm_deduplicates_identical_byte_literals_by_content_and_hoists_before_barrie
     let distinct_publication = make_publication([150u8; 16], 2, 2);
     let mut distinct_function = build_loop_function();
     let distinct_machine = FunctionMachineContext::baseline(&distinct_function, &environment);
-    assert!(hoist_with_machine_and_publication(
-        &distinct_machine,
-        &mut distinct_function,
-        &environment,
-        Some(&distinct_publication),
-        vec_class,
-        |_| 0,
-        |_| false,
-    ));
+    assert!(
+        hoist_invariants_for_machine(
+            &distinct_machine,
+            &mut distinct_function,
+            &environment,
+            vec_class,
+            |_| 0,
+            |_| false,
+            LicmHoistOptions {
+                publication: Some(&distinct_publication),
+                scratch: None,
+            },
+        ) == HoistOutcome::Changed
+    );
     let distinct_load_count = distinct_function.blocks[0]
         .instructions
         .iter()

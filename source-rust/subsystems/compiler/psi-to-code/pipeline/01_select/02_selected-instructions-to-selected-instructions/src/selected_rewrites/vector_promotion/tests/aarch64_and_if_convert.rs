@@ -6223,12 +6223,15 @@ fn if_convert_collapses_return_diamond_flag_chain_and_total_imm_shift_across_tar
                 block_entries: [(VirtualRegisterId(0), ValueRange::new(0, upper).unwrap())].into(),
             };
             ranges.verify_for_function(&guarded).unwrap();
-            assert!(super::if_convert::if_convert_diamonds_with_ranges(
+            assert!(super::if_convert::if_convert_diamonds_in(
                 &mut guarded,
                 &env,
                 &keys,
                 gpr_class,
-                Some(&ranges)
+                super::if_convert::IfConvertOptions {
+                    ranges: Some(&ranges),
+                    ..Default::default()
+                },
             ));
             let header = &guarded.blocks[0];
             assert_eq!(
@@ -6315,12 +6318,15 @@ fn if_convert_collapses_return_diamond_flag_chain_and_total_imm_shift_across_tar
                 block_entries: [(word, ValueRange::new(0, upper).unwrap())].into(),
             };
             ranges.verify_for_function(&guarded).unwrap();
-            assert!(super::if_convert::if_convert_diamonds_with_ranges(
+            assert!(super::if_convert::if_convert_diamonds_in(
                 &mut guarded,
                 &env,
                 &keys,
                 gpr_class,
-                Some(&ranges)
+                super::if_convert::IfConvertOptions {
+                    ranges: Some(&ranges),
+                    ..Default::default()
+                },
             ));
             let select = guarded.blocks[0]
                 .instructions
