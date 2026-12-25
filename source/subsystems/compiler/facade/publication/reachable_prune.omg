@@ -715,8 +715,7 @@ machine prune_with_buffers(
     entry_machine_id: u64,
     old_count: u64,
     kept: @mutable [u8],
-    queue: @mutable [u32],
-    remap: @mutable [u32],
+    queue_or_remap: @mutable [u32],
     comp_remap: @mutable [u32]
 ) -> u64
     requires old_count > 1u64
@@ -724,8 +723,7 @@ machine prune_with_buffers(
         && entry_machine_id <= old_count
         && old_count <= input.machines.length
         && old_count <= kept.length
-        && old_count <= queue.length
-        && old_count <= remap.length
+        && old_count <= queue_or_remap.length
         && old_count <= comp_remap.length
         && input.candidate_count <= input.candidates.length
         && input.external_exit_count <= input.external_exits.length
@@ -739,33 +737,33 @@ machine prune_with_buffers(
         true -> input.interfaces.entries[0].policy,
         false -> |interfaces|::PolicyProgram { .. }
     };
-    let seeded: bool8 = enqueue_machine(entry_machine_id, old_count, kept, queue, @mutable tail) && match has_entry_contract {
+    let seeded: bool8 = enqueue_machine(entry_machine_id, old_count, kept, queue_or_remap, @mutable tail) && match has_entry_contract {
         true ->
             match old_policy.selected != 0u64 {
-                true -> enqueue_machine(old_policy.selected, old_count, kept, queue, @mutable tail),
+                true -> enqueue_machine(old_policy.selected, old_count, kept, queue_or_remap, @mutable tail),
                 false -> true
-            } && seed_all_candidates(input, old_count, 0u64, cand_count, kept, queue, @mutable tail),
+            } && seed_all_candidates(input, old_count, 0u64, cand_count, kept, queue_or_remap, @mutable tail),
         false -> true
     };
-    transition !seeded || !run_bfs(input, old_count, cand_count, exit_count, 0u64, kept, queue, @mutable tail) || tail == 0u64 || tail >= old_count {
+    transition !seeded || !run_bfs(input, old_count, cand_count, exit_count, 0u64, kept, queue_or_remap, @mutable tail) || tail == 0u64 || tail >= old_count {
         true -> entry_machine_id,
         false -> {
             mutable new_base: u64 = 0u64;
-            let kept_count: u64 = build_remap_and_compact_machines(input, old_count, old_policy.base, @kept[..], remap, 0u64, 0u64, @mutable new_base);
-            let new_entry_id: u64 = remap[entry_machine_id - 1u64] as u64;
+            let kept_count: u64 = build_remap_and_compact_machines(input, old_count, old_policy.base, @kept[..], queue_or_remap, 0u64, 0u64, @mutable new_base);
+            let new_entry_id: u64 = queue_or_remap[entry_machine_id - 1u64] as u64;
             transition kept_count == 0u64 || kept_count >= old_count || new_entry_id == 0u64 {
                 true -> entry_machine_id,
                 false -> {
                     input.machine_count = kept_count;
                     input.entry = |prefix|::CallableEntry::Machine { id: new_entry_id };
-                    remap_all_kept_machine_ops(input, old_count, kept_count, @remap[..], 0u64);
-                    input.candidate_count = compact_and_remap_candidates(input, old_count, @remap[..], 0u64, cand_count, 0u64);
+                    remap_all_kept_machine_ops(input, old_count, kept_count, @queue_or_remap[..], 0u64);
+                    input.candidate_count = compact_and_remap_candidates(input, old_count, @queue_or_remap[..], 0u64, cand_count, 0u64);
                     match has_entry_contract {
                         true -> {
                             input.interfaces.entries[0].machine_id = new_entry_id;
                             match old_policy.selected != 0u64 && old_policy.selected <= old_count {
                                 true -> {
-                                    let new_selected_u32: u32 = remap[old_policy.selected - 1u64];
+                                    let new_selected_u32: u32 = queue_or_remap[old_policy.selected - 1u64];
                                     let new_selected: u64 = new_selected_u32 as u64;
                                     input.interfaces.entries[0].policy = |interfaces|::PolicyProgram { base: new_base, selected: new_selected, end: kept_count };
                                     input.interfaces.calling.instances[0].machine_id = new_selected;
@@ -777,8 +775,8 @@ machine prune_with_buffers(
                         false -> {}
                     };
                     input.external_exit_count = compact_external_exits(input, kept_count, 0u64, exit_count, 0u64);
-                    input.evidence_seal_count = compact_evidence_seals(input, old_count, @remap[..], 0u64, seal_count, 0u64);
-                    remap_recursion_scope(@mutable input.recursion, old_count, kept_count, @remap[..], comp_remap);
+                    input.evidence_seal_count = compact_evidence_seals(input, old_count, @queue_or_remap[..], 0u64, seal_count, 0u64);
+                    remap_recursion_scope(@mutable input.recursion, old_count, kept_count, @queue_or_remap[..], comp_remap);
                     new_entry_id
                 }
             }
@@ -796,28 +794,18 @@ machine prune_with_kept_and_queue(
     reaches |vm|::OsPageMemory {
     match |dyn|::allocate_zeroed::<u32>(old_count) {
         |dyn|::CreateOutcome::Failed -> entry_machine_id,
-        |dyn|::CreateOutcome::Ok { buffer as remap_raw } ->
-            match |dyn|::allocate_zeroed::<u32>(old_count) {
-                |dyn|::CreateOutcome::Failed -> {
-                    |dyn|::release::<u32>(move remap_raw);
-                    entry_machine_id
-                },
-                |dyn|::CreateOutcome::Ok { buffer as comp_raw } -> {
-                    mutable remap_buf: |dyn|::DynamicBuffer<u32> = move remap_raw;
-                    mutable comp_buf: |dyn|::DynamicBuffer<u32> = move comp_raw;
-                    let remap_s: @mutable [u32] = |dyn|::as_mut_slice::<u32>(@mutable remap_buf);
-                    let comp_s: @mutable [u32] = |dyn|::as_mut_slice::<u32>(@mutable comp_buf);
-                    let res: u64 = match old_count > 1u64 && entry_machine_id > 0u64 && entry_machine_id <= old_count && old_count <= input.machines.length
-                            && input.candidate_count <= input.candidates.length && input.external_exit_count <= input.external_exits.length && input.evidence_seal_count <= input.evidence_seals.length
-                            && kept_s.length == old_count && queue_s.length == old_count && remap_s.length == old_count && comp_s.length == old_count {
-                        true -> prune_with_buffers(input, entry_machine_id, old_count, kept_s, queue_s, remap_s, comp_s),
-                        false -> entry_machine_id
-                    };
-                    |dyn|::release::<u32>(move remap_buf);
-                    |dyn|::release::<u32>(move comp_buf);
-                    res
-                }
-            }
+        |dyn|::CreateOutcome::Ok { buffer as comp_raw } -> {
+            mutable comp_buf: |dyn|::DynamicBuffer<u32> = move comp_raw;
+            let comp_s: @mutable [u32] = |dyn|::as_mut_slice::<u32>(@mutable comp_buf);
+            let res: u64 = match old_count > 1u64 && entry_machine_id > 0u64 && entry_machine_id <= old_count && old_count <= input.machines.length
+                    && input.candidate_count <= input.candidates.length && input.external_exit_count <= input.external_exits.length && input.evidence_seal_count <= input.evidence_seals.length
+                    && kept_s.length == old_count && queue_s.length == old_count && comp_s.length == old_count {
+                true -> prune_with_buffers(input, entry_machine_id, old_count, kept_s, queue_s, comp_s),
+                false -> entry_machine_id
+            };
+            |dyn|::release::<u32>(move comp_buf);
+            res
+        }
     }
 }
 

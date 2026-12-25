@@ -211,12 +211,7 @@ machine uses_exit(
 
 data SavedBlockBuffers [linear] {
     block_rows: |dyn|::DynamicBuffer<|scalar_body|::ScalarBlock>;
-    block_params: |dyn|::DynamicBuffer<|scalar_body|::ScalarValue>;
-    block_literals: |dyn|::DynamicBuffer<u8>;
-    record_rows: |dyn|::DynamicBuffer<|inputs|::Input>;
-    proof_rows: |dyn|::DynamicBuffer<[u64; 4]>;
-    rt_rows: |dyn|::DynamicBuffer<|scalar_body|::RuntimeIndex>;
-    rr_rows: |dyn|::DynamicBuffer<|inputs|::RecordResult>;
+    slab: |page_slab|::PageHetero8<|scalar_body|::ScalarValue, u8, |inputs|::Input, [u64; 4], |scalar_body|::RuntimeIndex, |inputs|::RecordResult, u8, u8>;
 }
 
 data SavedBlockBuffersOutcome {
@@ -228,22 +223,9 @@ machine release_saved_block_bufs(
     bufs: SavedBlockBuffers
 )
     reaches |vm|::OsPageMemory {
-    let SavedBlockBuffers {
-        block_rows,
-        block_params,
-        block_literals,
-        record_rows,
-        proof_rows,
-        rt_rows,
-        rr_rows
-    } = move bufs;
+    let SavedBlockBuffers { block_rows, slab } = move bufs;
     |dyn|::release::<|scalar_body|::ScalarBlock>(move block_rows);
-    |dyn|::release::<|scalar_body|::ScalarValue>(move block_params);
-    |dyn|::release::<u8>(move block_literals);
-    |dyn|::release::<|inputs|::Input>(move record_rows);
-    |dyn|::release::<[u64; 4]>(move proof_rows);
-    |dyn|::release::<|scalar_body|::RuntimeIndex>(move rt_rows);
-    |dyn|::release::<|inputs|::RecordResult>(move rr_rows);
+    |page_slab|::release_hetero8::<|scalar_body|::ScalarValue, u8, |inputs|::Input, [u64; 4], |scalar_body|::RuntimeIndex, |inputs|::RecordResult, u8, u8>(move slab);
 }
 
 machine alloc_saved_block_bufs(
@@ -252,82 +234,25 @@ machine alloc_saved_block_bufs(
     match |dyn|::allocate_zeroed::<|scalar_body|::ScalarBlock>(|scalar_body|::MAX_BLOCKS) {
         |dyn|::CreateOutcome::Failed -> SavedBlockBuffersOutcome::Failed,
         |dyn|::CreateOutcome::Ok { buffer as br_buf } ->
-            match |dyn|::allocate_zeroed::<|scalar_body|::ScalarValue>(|scalar_body|::MAX_BLOCK_PARAMS) {
-                |dyn|::CreateOutcome::Failed -> {
-                    |dyn|::release::<|scalar_body|::ScalarBlock>(move br_buf);
-                    SavedBlockBuffersOutcome::Failed
-                },
-                |dyn|::CreateOutcome::Ok { buffer as bp_buf } ->
-                    match |dyn|::allocate_zeroed::<u8>(|scalar_body|::MAX_BYTE_LITERAL_POOL) {
-                        |dyn|::CreateOutcome::Failed -> {
-                            |dyn|::release::<|scalar_body|::ScalarBlock>(move br_buf);
-                            |dyn|::release::<|scalar_body|::ScalarValue>(move bp_buf);
-                            SavedBlockBuffersOutcome::Failed
-                        },
-                        |dyn|::CreateOutcome::Ok { buffer as bl_buf } -> alloc_saved_block_bufs_tail(move br_buf, move bp_buf, move bl_buf)
-                    }
+            match |page_slab|::alloc_hetero8::<|scalar_body|::ScalarValue,
+        u8, |inputs|::Input, [u64; 4], |scalar_body|::RuntimeIndex, |inputs|::RecordResult, u8, u8>(
+            |scalar_body|::MAX_BLOCK_PARAMS,
+            |scalar_body|::MAX_BYTE_LITERAL_POOL,
+            |inputs|::MAX_INPUTS,
+            |scalar_body|::MAX_COLD_PROOFS,
+            |scalar_body|::MAX_COLD_RUNTIME_INDICES,
+            |scalar_body|::MAX_COLD_RECORD_RESULTS,
+            1u64,
+            1u64
+        ) {
+            |page_slab|::PageHetero8Outcome::Failed -> {
+                |dyn|::release::<|scalar_body|::ScalarBlock>(move br_buf);
+                SavedBlockBuffersOutcome::Failed
+            },
+            |page_slab|::PageHetero8Outcome::Ok { slab } -> SavedBlockBuffersOutcome::Ok {
+                bufs: SavedBlockBuffers { block_rows: move br_buf, slab: move slab }
             }
-    }
-}
-
-machine alloc_saved_block_bufs_tail(
-    br_buf: |dyn|::DynamicBuffer<|scalar_body|::ScalarBlock>,
-    bp_buf: |dyn|::DynamicBuffer<|scalar_body|::ScalarValue>,
-    bl_buf: |dyn|::DynamicBuffer<u8>
-) -> SavedBlockBuffersOutcome
-    reaches |vm|::OsPageMemory {
-    match |dyn|::allocate_zeroed::<|inputs|::Input>(|inputs|::MAX_INPUTS) {
-        |dyn|::CreateOutcome::Failed -> {
-            |dyn|::release::<|scalar_body|::ScalarBlock>(move br_buf);
-            |dyn|::release::<|scalar_body|::ScalarValue>(move bp_buf);
-            |dyn|::release::<u8>(move bl_buf);
-            SavedBlockBuffersOutcome::Failed
-        },
-        |dyn|::CreateOutcome::Ok { buffer as rec_buf } ->
-            match |dyn|::allocate_zeroed::<[u64; 4]>(|scalar_body|::MAX_COLD_PROOFS) {
-                |dyn|::CreateOutcome::Failed -> {
-                    |dyn|::release::<|scalar_body|::ScalarBlock>(move br_buf);
-                    |dyn|::release::<|scalar_body|::ScalarValue>(move bp_buf);
-                    |dyn|::release::<u8>(move bl_buf);
-                    |dyn|::release::<|inputs|::Input>(move rec_buf);
-                    SavedBlockBuffersOutcome::Failed
-                },
-                |dyn|::CreateOutcome::Ok { buffer as pr_buf } ->
-                    match |dyn|::allocate_zeroed::<|scalar_body|::RuntimeIndex>(|scalar_body|::MAX_COLD_RUNTIME_INDICES) {
-                        |dyn|::CreateOutcome::Failed -> {
-                            |dyn|::release::<|scalar_body|::ScalarBlock>(move br_buf);
-                            |dyn|::release::<|scalar_body|::ScalarValue>(move bp_buf);
-                            |dyn|::release::<u8>(move bl_buf);
-                            |dyn|::release::<|inputs|::Input>(move rec_buf);
-                            |dyn|::release::<[u64; 4]>(move pr_buf);
-                            SavedBlockBuffersOutcome::Failed
-                        },
-                        |dyn|::CreateOutcome::Ok { buffer as rt_buf } ->
-                            match |dyn|::allocate_zeroed::<|inputs|::RecordResult>(|scalar_body|::MAX_COLD_RECORD_RESULTS) {
-                                |dyn|::CreateOutcome::Failed -> {
-                                    |dyn|::release::<|scalar_body|::ScalarBlock>(move br_buf);
-                                    |dyn|::release::<|scalar_body|::ScalarValue>(move bp_buf);
-                                    |dyn|::release::<u8>(move bl_buf);
-                                    |dyn|::release::<|inputs|::Input>(move rec_buf);
-                                    |dyn|::release::<[u64; 4]>(move pr_buf);
-                                    |dyn|::release::<|scalar_body|::RuntimeIndex>(move rt_buf);
-                                    SavedBlockBuffersOutcome::Failed
-                                },
-                                |dyn|::CreateOutcome::Ok { buffer as rr_buf } ->
-                                    SavedBlockBuffersOutcome::Ok {
-                                        bufs: SavedBlockBuffers {
-                                            block_rows: move br_buf,
-                                            block_params: move bp_buf,
-                                            block_literals: move bl_buf,
-                                            record_rows: move rec_buf,
-                                            proof_rows: move pr_buf,
-                                            rt_rows: move rt_buf,
-                                            rr_rows: move rr_buf
-                                        }
-                                    }
-                            }
-                    }
-            }
+        }
     }
 }
 
@@ -567,12 +492,12 @@ machine run_saved_psi_with_sbufs(
                 operations,
                 arguments,
                 |dyn|::as_mut_slice::<|scalar_body|::ScalarBlock>(@mutable sbufs.block_rows),
-                |dyn|::as_mut_slice::<|scalar_body|::ScalarValue>(@mutable sbufs.block_params),
-                |dyn|::as_mut_slice::<u8>(@mutable sbufs.block_literals),
-                |dyn|::as_mut_slice::<|inputs|::Input>(@mutable sbufs.record_rows),
-                |dyn|::as_mut_slice::<[u64; 4]>(@mutable sbufs.proof_rows),
-                |dyn|::as_mut_slice::<|scalar_body|::RuntimeIndex>(@mutable sbufs.rt_rows),
-                |dyn|::as_mut_slice::<|inputs|::RecordResult>(@mutable sbufs.rr_rows),
+                |page_slab|::as_chunk_mut_slice::<|scalar_body|::ScalarValue>(@mutable sbufs.slab.tree.lo.lo.a),
+                |page_slab|::as_chunk_mut_slice::<u8>(@mutable sbufs.slab.tree.lo.lo.b),
+                |page_slab|::as_chunk_mut_slice::<|inputs|::Input>(@mutable sbufs.slab.tree.lo.hi.a),
+                |page_slab|::as_chunk_mut_slice::<[u64; 4]>(@mutable sbufs.slab.tree.lo.hi.b),
+                |page_slab|::as_chunk_mut_slice::<|scalar_body|::RuntimeIndex>(@mutable sbufs.slab.tree.hi.lo.a),
+                |page_slab|::as_chunk_mut_slice::<|inputs|::RecordResult>(@mutable sbufs.slab.tree.hi.lo.b),
                 workspace,
                 image_output,
                 ids,
@@ -581,6 +506,63 @@ machine run_saved_psi_with_sbufs(
             release_saved_block_bufs(move sbufs);
             res
         }
+    }
+}
+
+// Compiles a verified in-memory `ScalarProgram` directly into a caller-mapped
+// output slice with zero intermediate full-image byte-buffer copy; fails closed
+// on an empty slice with `STAGE_EMIT` / `EMIT_REFUSAL_BUFFER_TOO_SMALL`.
+public machine compile_program_into_mapped_slice_with_imports_and_optimizations(
+    selected_profile: u8,
+    optimizations: SavedOptimizationSelections,
+    imports: ExternalImports,
+    program: @mutable |scalar_inspection|::ScalarProgram,
+    machines: @[|scalar_inspection|::MachineSummary],
+    parameters: @mutable [|scalar_body|::ScalarValue],
+    operations: @mutable [|scalar_body|::ScalarOperation],
+    arguments: @mutable [u64],
+    block_rows: @mutable [|scalar_body|::ScalarBlock],
+    block_params: @mutable [|scalar_body|::ScalarValue],
+    block_literals: @[u8],
+    record_rows: @[|inputs|::Input],
+    proof_rows: @[[u64; 4]],
+    rt_rows: @mutable [|scalar_body|::RuntimeIndex],
+    rr_rows: @[|inputs|::RecordResult],
+    workspace: @mutable PsiartCanonicalNativeWorkspace,
+    mapped_output: @mutable [u8]
+) -> |driver|::CanonicalNativeResult
+    reaches |vm|::OsPageMemory {
+    transition mapped_output.length == 0u64 {
+        true ->
+            |driver|::CanonicalNativeResult {
+                admitted: false,
+                failed_stage: |driver|::STAGE_EMIT,
+                status_code: |driver|::EMIT_REFUSAL_BUFFER_TOO_SMALL,
+                refusal_site: 0u64,
+                target_profile: selected_profile,
+                ..
+            },
+        false ->
+            emit_inspected_program(
+                selected_profile,
+                optimizations,
+                imports,
+                program,
+                machines,
+                parameters,
+                operations,
+                arguments,
+                block_rows,
+                block_params,
+                block_literals,
+                record_rows,
+                proof_rows,
+                rt_rows,
+                rr_rows,
+                @mutable workspace.input_program,
+                @mutable workspace.pipeline_workspace,
+                mapped_output
+            )
     }
 }
 
@@ -1120,12 +1102,12 @@ machine run_saved_psi_wasm_with_sbufs(
                 operations,
                 arguments,
                 |dyn|::as_mut_slice::<|scalar_body|::ScalarBlock>(@mutable sbufs.block_rows),
-                |dyn|::as_mut_slice::<|scalar_body|::ScalarValue>(@mutable sbufs.block_params),
-                |dyn|::as_mut_slice::<u8>(@mutable sbufs.block_literals),
-                |dyn|::as_mut_slice::<|inputs|::Input>(@mutable sbufs.record_rows),
-                |dyn|::as_mut_slice::<[u64; 4]>(@mutable sbufs.proof_rows),
-                |dyn|::as_mut_slice::<|scalar_body|::RuntimeIndex>(@mutable sbufs.rt_rows),
-                |dyn|::as_mut_slice::<|inputs|::RecordResult>(@mutable sbufs.rr_rows),
+                |page_slab|::as_chunk_mut_slice::<|scalar_body|::ScalarValue>(@mutable sbufs.slab.tree.lo.lo.a),
+                |page_slab|::as_chunk_mut_slice::<u8>(@mutable sbufs.slab.tree.lo.lo.b),
+                |page_slab|::as_chunk_mut_slice::<|inputs|::Input>(@mutable sbufs.slab.tree.lo.hi.a),
+                |page_slab|::as_chunk_mut_slice::<[u64; 4]>(@mutable sbufs.slab.tree.lo.hi.b),
+                |page_slab|::as_chunk_mut_slice::<|scalar_body|::RuntimeIndex>(@mutable sbufs.slab.tree.hi.lo.a),
+                |page_slab|::as_chunk_mut_slice::<|inputs|::RecordResult>(@mutable sbufs.slab.tree.hi.lo.b),
                 workspace,
                 wasm_workspace,
                 image_output,
@@ -1711,12 +1693,12 @@ machine run_inc_with_ad_alloc(
                         ops,
                         arg_vals,
                         |dyn|::as_mut_slice::<|scalar_body|::ScalarBlock>(@mutable sbufs.block_rows),
-                        |dyn|::as_mut_slice::<|scalar_body|::ScalarValue>(@mutable sbufs.block_params),
-                        |dyn|::as_mut_slice::<u8>(@mutable sbufs.block_literals),
-                        |dyn|::as_mut_slice::<|inputs|::Input>(@mutable sbufs.record_rows),
-                        |dyn|::as_mut_slice::<[u64; 4]>(@mutable sbufs.proof_rows),
-                        |dyn|::as_mut_slice::<|scalar_body|::RuntimeIndex>(@mutable sbufs.rt_rows),
-                        |dyn|::as_mut_slice::<|inputs|::RecordResult>(@mutable sbufs.rr_rows),
+                        |page_slab|::as_chunk_mut_slice::<|scalar_body|::ScalarValue>(@mutable sbufs.slab.tree.lo.lo.a),
+                        |page_slab|::as_chunk_mut_slice::<u8>(@mutable sbufs.slab.tree.lo.lo.b),
+                        |page_slab|::as_chunk_mut_slice::<|inputs|::Input>(@mutable sbufs.slab.tree.lo.hi.a),
+                        |page_slab|::as_chunk_mut_slice::<[u64; 4]>(@mutable sbufs.slab.tree.lo.hi.b),
+                        |page_slab|::as_chunk_mut_slice::<|scalar_body|::RuntimeIndex>(@mutable sbufs.slab.tree.hi.lo.a),
+                        |page_slab|::as_chunk_mut_slice::<|inputs|::RecordResult>(@mutable sbufs.slab.tree.hi.lo.b),
                         workspace,
                         incremental_workspace,
                         image_output,
