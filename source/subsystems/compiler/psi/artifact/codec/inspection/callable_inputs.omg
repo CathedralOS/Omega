@@ -59,7 +59,7 @@ public machine resolve(
     }
 }
 
-const SMALL_CALL_SITE_SCRATCH: u64 = 256u64;
+const SMALL_CALL_SITE_SCRATCH: u64 = 512u64;
 
 machine count_machine_call_sites(
     ops: @[|scalar|::ScalarOperation],
@@ -111,6 +111,83 @@ machine count_call_sites(
     }
 }
 
+machine resolve_sites_small(
+    graph: @|scope|::ScalarGraph,
+    machines: @[|program|::MachineSummary],
+    params: @[|scalar|::ScalarValue],
+    ops: @[|scalar|::ScalarOperation],
+    arguments: @[u64],
+    descriptors: @[|callables|::MachineDescriptorRow],
+    formals: @mutable [Formal],
+    root: u64
+) -> bool8 {
+    mutable site_rows: [|reach|::CallSiteDesc; SMALL_CALL_SITE_SCRATCH];
+    mutable selected: [u64; SMALL_CALL_SITE_SCRATCH];
+    mutable unresolved: [bool8; SMALL_CALL_SITE_SCRATCH];
+    resolve_with_site_scratch(
+        graph,
+        machines,
+        params,
+        ops,
+        arguments,
+        descriptors,
+        formals,
+        root,
+        @mutable site_rows[..],
+        @mutable selected[..],
+        @mutable unresolved[..]
+    )
+}
+
+machine resolve_sites_large(
+    graph: @|scope|::ScalarGraph,
+    machines: @[|program|::MachineSummary],
+    params: @[|scalar|::ScalarValue],
+    ops: @[|scalar|::ScalarOperation],
+    arguments: @[u64],
+    descriptors: @[|callables|::MachineDescriptorRow],
+    formals: @mutable [Formal],
+    root: u64
+) -> bool8 {
+    mutable site_rows: [|reach|::CallSiteDesc; |scalar|::MAX_CALL_SITES];
+    mutable selected: [u64; |scalar|::MAX_CALL_SITES];
+    mutable unresolved: [bool8; |scalar|::MAX_CALL_SITES];
+    resolve_with_site_scratch(
+        graph,
+        machines,
+        params,
+        ops,
+        arguments,
+        descriptors,
+        formals,
+        root,
+        @mutable site_rows[..],
+        @mutable selected[..],
+        @mutable unresolved[..]
+    )
+}
+
+machine resolve_with_site_scratch(
+    graph: @|scope|::ScalarGraph,
+    machines: @[|program|::MachineSummary],
+    params: @[|scalar|::ScalarValue],
+    ops: @[|scalar|::ScalarOperation],
+    arguments: @[u64],
+    descriptors: @[|callables|::MachineDescriptorRow],
+    formals: @mutable [Formal],
+    root: u64,
+    site_rows: @mutable [|reach|::CallSiteDesc],
+    selected: @mutable [u64],
+    unresolved: @mutable [bool8]
+) -> bool8 {
+    mutable site_count: u64 = 0u64;
+    transition {
+        !gather(graph, machines, params, ops, arguments, descriptors, formals, site_rows, @mutable site_count, 0) -> false,
+        site_count > site_rows.length -> false,
+        _ -> solve_with_scratch(graph, @site_rows[..site_count], root, formals, selected, unresolved)
+    }
+}
+
 machine resolve_active(
     graph: @|scope|::ScalarGraph,
     summary: @|program|::ScalarProgram,
@@ -129,40 +206,29 @@ machine resolve_active(
             transition estimated == 0u64 {
                 true -> {
                     mutable empty_sites: [|reach|::CallSiteDesc; 0] = [];
-                    resolve_with_site_scratch(graph, machines, params, ops, arguments, descriptors, formals, root, @mutable empty_sites[..])
+                    mutable empty_selected: [u64; 0] = [];
+                    mutable empty_unresolved: [bool8; 0] = [];
+                    resolve_with_site_scratch(
+                        graph,
+                        machines,
+                        params,
+                        ops,
+                        arguments,
+                        descriptors,
+                        formals,
+                        root,
+                        @mutable empty_sites[..],
+                        @mutable empty_selected[..],
+                        @mutable empty_unresolved[..]
+                    )
                 },
                 false -> {
                     transition estimated <= SMALL_CALL_SITE_SCRATCH {
-                        true -> {
-                            mutable site_rows: [|reach|::CallSiteDesc; SMALL_CALL_SITE_SCRATCH];
-                            resolve_with_site_scratch(graph, machines, params, ops, arguments, descriptors, formals, root, @mutable site_rows[..])
-                        },
-                        false -> {
-                            mutable site_rows: [|reach|::CallSiteDesc; |scalar|::MAX_CALL_SITES];
-                            resolve_with_site_scratch(graph, machines, params, ops, arguments, descriptors, formals, root, @mutable site_rows[..])
-                        }
+                        true -> resolve_sites_small(graph, machines, params, ops, arguments, descriptors, formals, root),
+                        false -> resolve_sites_large(graph, machines, params, ops, arguments, descriptors, formals, root)
                     }
                 }
             }
-        }
-    }
-
-    machine resolve_with_site_scratch(
-        graph: @|scope|::ScalarGraph,
-        machines: @[|program|::MachineSummary],
-        params: @[|scalar|::ScalarValue],
-        ops: @[|scalar|::ScalarOperation],
-        arguments: @[u64],
-        descriptors: @[|callables|::MachineDescriptorRow],
-        formals: @mutable [Formal],
-        root: u64,
-        site_rows: @mutable [|reach|::CallSiteDesc]
-    ) -> bool8 {
-        mutable site_count: u64 = 0u64;
-        transition {
-            !gather(graph, machines, params, ops, arguments, descriptors, formals, site_rows, @mutable site_count, 0) -> false,
-            site_count > site_rows.length -> false,
-            _ -> solve(graph, @site_rows[..site_count], root, formals)
         }
     }
 }
@@ -307,64 +373,30 @@ machine named(
     }
 }
 
-machine solve(
+machine solve_with_scratch(
     graph: @|scope|::ScalarGraph,
     sites: @[|reach|::CallSiteDesc],
     root: u64,
-    formals: @mutable [Formal]
+    formals: @mutable [Formal],
+    selected: @mutable [u64],
+    unresolved: @mutable [bool8]
 ) -> bool8 {
-    transition sites.length <= 512u64 {
-        true -> solve_small(graph, sites, root, formals),
-        false -> solve_large(graph, sites, root, formals)
-    }
-
-    machine solve_small(
-        graph: @|scope|::ScalarGraph,
-        sites: @[|reach|::CallSiteDesc],
-        root: u64,
-        formals: @mutable [Formal]
-    ) -> bool8 {
-        mutable selected: [u64; 512];
-        mutable unresolved: [bool8; 512];
-        solve_with_scratch(graph, sites, root, formals, @mutable selected[..], @mutable unresolved[..])
-    }
-
-    machine solve_large(
-        graph: @|scope|::ScalarGraph,
-        sites: @[|reach|::CallSiteDesc],
-        root: u64,
-        formals: @mutable [Formal]
-    ) -> bool8 {
-        mutable selected: [u64; |scalar|::MAX_CALL_SITES];
-        mutable unresolved: [bool8; |scalar|::MAX_CALL_SITES];
-        solve_with_scratch(graph, sites, root, formals, @mutable selected[..], @mutable unresolved[..])
-    }
-
-    machine solve_with_scratch(
-        graph: @|scope|::ScalarGraph,
-        sites: @[|reach|::CallSiteDesc],
-        root: u64,
-        formals: @mutable [Formal],
-        selected: @mutable [u64],
-        unresolved: @mutable [bool8]
-    ) -> bool8 {
-        mutable descriptors: [u64; |reach|::MAX_MASK_MACHINES];
-        mutable inputs: [u64; |reach|::MAX_MASK_MACHINES];
-        mutable active: [bool8; |reach|::MAX_MASK_MACHINES];
-        mutable ceilings: [bool8; |reach|::MAX_MASK_MACHINES];
-        let solved: |reach|::ReachSolveResult = |reach|::solve_reachable_callables_into(
-            graph.count,
-            sites,
-            |reach|::bit_u64(root),
-            selected,
-            unresolved,
-            @mutable descriptors[..],
-            @mutable inputs[..],
-            @mutable active[..],
-            @mutable ceilings[..]
-        );
-        solved.ok && bind(graph, formals, @descriptors[..], @inputs[..], @ceilings[..], graph.count)
-    }
+    mutable descriptors: [u64; |reach|::MAX_MASK_MACHINES];
+    mutable inputs: [u64; |reach|::MAX_MASK_MACHINES];
+    mutable active: [bool8; |reach|::MAX_MASK_MACHINES];
+    mutable ceilings: [bool8; |reach|::MAX_MASK_MACHINES];
+    let solved: |reach|::ReachSolveResult = |reach|::solve_reachable_callables_into(
+        graph.count,
+        sites,
+        |reach|::bit_u64(root),
+        selected,
+        unresolved,
+        @mutable descriptors[..],
+        @mutable inputs[..],
+        @mutable active[..],
+        @mutable ceilings[..]
+    );
+    solved.ok && bind(graph, formals, @descriptors[..], @inputs[..], @ceilings[..], graph.count)
 }
 
 machine bind(
