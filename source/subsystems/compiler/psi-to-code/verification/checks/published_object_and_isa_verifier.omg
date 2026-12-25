@@ -173,6 +173,37 @@ machine is_power_of_two_u32(
     alignment != 0u32 && (alignment & (alignment - 1u32)) == 0u32
 }
 
+machine domain_ok(
+    status_code: u32
+) -> DomainCheckResult {
+    DomainCheckResult { passed: true, status_code: status_code, detail_code: 0u32 }
+}
+
+machine domain_fail(
+    status_code: u32,
+    detail_code: u32
+) -> DomainCheckResult {
+    DomainCheckResult {
+        passed: false,
+        status_code: status_code,
+        detail_code: detail_code
+    }
+}
+
+machine verify_section_alignment_and_bounds(
+    section_alignment: u32,
+    min_alignment: u32,
+    section_offset: u64,
+    section_size: u64
+) -> DomainCheckResult {
+    transition {
+        !is_power_of_two_u32(section_alignment) || section_alignment < min_alignment -> domain_fail(CONTAINER_ERR_INVALID_ALIGNMENT, section_alignment),
+        (section_offset & ((section_alignment as u64) - 1u64)) != 0u64 -> domain_fail(CONTAINER_ERR_MISALIGNED_SECTION, section_alignment),
+        section_size == 0u64 -> domain_fail(CONTAINER_ERR_EMPTY_SECTION, 0u32),
+        true -> domain_ok(CONTAINER_OK)
+    }
+}
+
 machine verify_elf64_container(
     architecture: u8,
     header_bytes: @[u8],
@@ -181,92 +212,58 @@ machine verify_elf64_container(
     section_size: u64
 ) -> DomainCheckResult {
     transition header_bytes.length < 64u64 {
-        true -> DomainCheckResult {
-                passed: false,
-                status_code: CONTAINER_ERR_HEADER_TRUNCATED,
-                detail_code: header_bytes.length as u32
-            },
+        true -> domain_fail(CONTAINER_ERR_HEADER_TRUNCATED, header_bytes.length as u32),
         false -> {
             let magic_ok: bool8 = header_bytes[0u64] == 127u8 && header_bytes[1u64] == 69u8 && header_bytes[2u64] == 76u8 && header_bytes[3u64] == 70u8;
-            transition !magic_ok {
-                true -> DomainCheckResult {
-                        passed: false,
-                        status_code: CONTAINER_ERR_INVALID_MAGIC,
-                        detail_code: 1u32
-                    },
-                false -> {
-                    // ELFCLASS64 = 2, ELFDATA2LSB = 1, EV_CURRENT = 1.
-                    let class_endian_ok: bool8 = header_bytes[4u64] == 2u8 && header_bytes[5u64] == 1u8 && header_bytes[6u64] == 1u8;
-                    transition !class_endian_ok {
-                        true -> DomainCheckResult {
-                                passed: false,
-                                status_code: CONTAINER_ERR_INVALID_CLASS_OR_ENDIAN,
-                                detail_code: header_bytes[4u64] as u32
-                            },
-                        false -> {
-                            let elf_type: u16 = read_u16_le(header_bytes, 16u64);
-                            let elf_machine: u16 = read_u16_le(header_bytes, 18u64);
-                            let elf_header_size: u16 = read_u16_le(header_bytes, 52u64);
-                            let expected_machine: u16 = match architecture == |isa_conformance|::ARCH_X86_64 {
-                                true -> 62u16, // EM_X86_64
-                                false -> 183u16 // EM_AARCH64
-                            };
-                            transition elf_machine != expected_machine {
-                                true -> DomainCheckResult {
-                                        passed: false,
-                                        status_code: CONTAINER_ERR_MACHINE_ARCH_MISMATCH,
-                                        detail_code: elf_machine as u32
-                                    },
-                                false -> {
-                                    // ET_REL=1, ET_EXEC=2, ET_DYN=3; e_ehsize == 64.
-                                    let fields_ok: bool8 = (elf_type == 1u16 || elf_type == 2u16 || elf_type == 3u16) && elf_header_size == 64u16;
-                                    transition !fields_ok {
-                                        true ->
-                                            DomainCheckResult {
-                                                passed: false,
-                                                status_code: CONTAINER_ERR_INVALID_HEADER_FIELDS,
-                                                detail_code: elf_header_size as u32
-                                            },
-                                        false -> {
-                                            transition !is_power_of_two_u32(section_alignment) {
-                                                true ->
-                                                    DomainCheckResult {
-                                                        passed: false,
-                                                        status_code: CONTAINER_ERR_INVALID_ALIGNMENT,
-                                                        detail_code: section_alignment
-                                                    },
-                                                false -> {
-                                                    let align_mask: u64 = (section_alignment as u64) - 1u64;
-                                                    transition (section_offset & align_mask) != 0u64 {
-                                                        true ->
-                                                            DomainCheckResult {
-                                                                passed: false,
-                                                                status_code: CONTAINER_ERR_MISALIGNED_SECTION,
-                                                                detail_code: section_alignment
-                                                            },
-                                                        false -> {
-                                                            transition section_size == 0u64 {
-                                                                true ->
-                                                                    DomainCheckResult {
-                                                                        passed: false,
-                                                                        status_code: CONTAINER_ERR_EMPTY_SECTION,
-                                                                        detail_code: 0u32
-                                                                    },
-                                                                false -> DomainCheckResult { passed: true, status_code: CONTAINER_OK, detail_code: 0u32 }
-                                                            }
-                                                        }
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
+            // ELFCLASS64 = 2, ELFDATA2LSB = 1, EV_CURRENT = 1.
+            let class_endian_ok: bool8 = header_bytes[4u64] == 2u8 && header_bytes[5u64] == 1u8 && header_bytes[6u64] == 1u8;
+            let elf_type: u16 = read_u16_le(header_bytes, 16u64);
+            let elf_machine: u16 = read_u16_le(header_bytes, 18u64);
+            let elf_header_size: u16 = read_u16_le(header_bytes, 52u64);
+            let expected_machine: u16 = match architecture == |isa_conformance|::ARCH_X86_64 {
+                true -> 62u16, // EM_X86_64
+                false -> 183u16 // EM_AARCH64
+            };
+            // ET_REL=1, ET_EXEC=2, ET_DYN=3; e_ehsize == 64.
+            let fields_ok: bool8 = (elf_type == 1u16 || elf_type == 2u16 || elf_type == 3u16) && elf_header_size == 64u16;
+            transition {
+                !magic_ok -> domain_fail(CONTAINER_ERR_INVALID_MAGIC, 1u32),
+                !class_endian_ok -> domain_fail(CONTAINER_ERR_INVALID_CLASS_OR_ENDIAN, header_bytes[4u64] as u32),
+                elf_machine != expected_machine -> domain_fail(CONTAINER_ERR_MACHINE_ARCH_MISMATCH, elf_machine as u32),
+                !fields_ok -> domain_fail(CONTAINER_ERR_INVALID_HEADER_FIELDS, elf_header_size as u32),
+                true -> verify_section_alignment_and_bounds(section_alignment, 1u32, section_offset, section_size)
             }
         }
+    }
+}
+
+machine verify_pe32_plus_header_fields(
+    architecture: u8,
+    pe_header: @[u8],
+    section_alignment: u32,
+    file_alignment: u32,
+    section_offset: u64,
+    section_size: u64
+) -> DomainCheckResult
+    requires pe_header.length >= 26u64 {
+    // "PE\0\0" signature.
+    let pe_sig_ok: bool8 = pe_header[0u64] == 80u8 && pe_header[1u64] == 69u8 && pe_header[2u64] == 0u8 && pe_header[3u64] == 0u8;
+    let coff_machine: u16 = read_u16_le(pe_header, 4u64);
+    let expected_machine: u16 = match architecture == |isa_conformance|::ARCH_X86_64 {
+        true -> 34404u16, // 0x8664 IMAGE_FILE_MACHINE_AMD64
+        false -> 43620u16 // 0xAA64 IMAGE_FILE_MACHINE_ARM64
+    };
+    let opt_magic: u16 = read_u16_le(pe_header, 24u64);
+    let align_ok: bool8 = is_power_of_two_u32(file_alignment) && file_alignment >= 512u32 && is_power_of_two_u32(section_alignment) && section_alignment >= file_alignment;
+    transition {
+        !pe_sig_ok -> domain_fail(CONTAINER_ERR_INVALID_MAGIC, 20u32),
+        coff_machine != expected_machine -> domain_fail(CONTAINER_ERR_MACHINE_ARCH_MISMATCH, coff_machine as u32),
+        // PE32+ optional header magic is 0x020B (523).
+        opt_magic != 523u16 -> domain_fail(CONTAINER_ERR_INVALID_CLASS_OR_ENDIAN, opt_magic as u32),
+        !align_ok -> domain_fail(CONTAINER_ERR_INVALID_ALIGNMENT, section_alignment),
+        (section_offset & ((file_alignment as u64) - 1u64)) != 0u64 -> domain_fail(CONTAINER_ERR_MISALIGNED_SECTION, file_alignment),
+        section_size == 0u64 -> domain_fail(CONTAINER_ERR_EMPTY_SECTION, 0u32),
+        true -> domain_ok(CONTAINER_OK)
     }
 }
 
@@ -279,104 +276,24 @@ machine verify_pe32_plus_container(
     section_size: u64
 ) -> DomainCheckResult {
     transition header_bytes.length < 64u64 {
-        true -> DomainCheckResult {
-                passed: false,
-                status_code: CONTAINER_ERR_HEADER_TRUNCATED,
-                detail_code: header_bytes.length as u32
-            },
+        true -> domain_fail(CONTAINER_ERR_HEADER_TRUNCATED, header_bytes.length as u32),
         false -> {
             // DOS MZ magic: 0x4D, 0x5A.
             let dos_ok: bool8 = header_bytes[0u64] == 77u8 && header_bytes[1u64] == 90u8;
-            transition !dos_ok {
-                true -> DomainCheckResult {
-                        passed: false,
-                        status_code: CONTAINER_ERR_INVALID_MAGIC,
-                        detail_code: 2u32
-                    },
-                false -> {
-                    let pe_offset: u64 = read_u32_le(header_bytes, 60u64) as u64;
-                    transition header_bytes.length < 90u64 || pe_offset < 64u64 || pe_offset > header_bytes.length - 26u64 {
-                        true -> DomainCheckResult {
-                                passed: false,
-                                status_code: CONTAINER_ERR_HEADER_TRUNCATED,
-                                detail_code: clamp_u64_to_u32(pe_offset)
-                            },
-                        false -> {
-                            let pe_header: @[u8] = @header_bytes[pe_offset..pe_offset + 26u64];
-                            // "PE\0\0" signature.
-                            let pe_sig_ok: bool8 = pe_header[0u64] == 80u8 && pe_header[1u64] == 69u8 && pe_header[2u64] == 0u8 && pe_header[3u64] == 0u8;
-                            transition !pe_sig_ok {
-                                true -> DomainCheckResult {
-                                        passed: false,
-                                        status_code: CONTAINER_ERR_INVALID_MAGIC,
-                                        detail_code: 20u32
-                                    },
-                                false -> {
-                                    let coff_machine: u16 = read_u16_le(pe_header, 4u64);
-                                    let expected_machine: u16 = match architecture == |isa_conformance|::ARCH_X86_64 {
-                                        true -> 34404u16, // 0x8664 IMAGE_FILE_MACHINE_AMD64
-                                        false -> 43620u16 // 0xAA64 IMAGE_FILE_MACHINE_ARM64
-                                    };
-                                    transition coff_machine != expected_machine {
-                                        true ->
-                                            DomainCheckResult {
-                                                passed: false,
-                                                status_code: CONTAINER_ERR_MACHINE_ARCH_MISMATCH,
-                                                detail_code: coff_machine as u32
-                                            },
-                                        false -> {
-                                            let opt_magic: u16 = read_u16_le(pe_header, 24u64);
-                                            // PE32+ optional header magic is 0x020B (523).
-                                            transition opt_magic != 523u16 {
-                                                true ->
-                                                    DomainCheckResult {
-                                                        passed: false,
-                                                        status_code: CONTAINER_ERR_INVALID_CLASS_OR_ENDIAN,
-                                                        detail_code: opt_magic as u32
-                                                    },
-                                                false -> {
-                                                    let align_ok: bool8 = is_power_of_two_u32(file_alignment) && file_alignment >= 512u32 && is_power_of_two_u32(section_alignment)
-                                                        && section_alignment >= file_alignment;
-                                                    transition !align_ok {
-                                                        true ->
-                                                            DomainCheckResult {
-                                                                passed: false,
-                                                                status_code: CONTAINER_ERR_INVALID_ALIGNMENT,
-                                                                detail_code: section_alignment
-                                                            },
-                                                        false -> {
-                                                            let file_mask: u64 = (file_alignment as u64) - 1u64;
-                                                            transition (section_offset & file_mask) != 0u64 {
-                                                                true ->
-                                                                    DomainCheckResult {
-                                                                        passed: false,
-                                                                        status_code: CONTAINER_ERR_MISALIGNED_SECTION,
-                                                                        detail_code: file_alignment
-                                                                    },
-                                                                false -> {
-                                                                    transition section_size == 0u64 {
-                                                                        true ->
-                                                                            DomainCheckResult {
-                                                                                passed: false,
-                                                                                status_code: CONTAINER_ERR_EMPTY_SECTION,
-                                                                                detail_code: 0u32
-                                                                            },
-                                                                        false ->
-                                                                            DomainCheckResult { passed: true, status_code: CONTAINER_OK, detail_code: 0u32 }
-                                                                    }
-                                                                }
-                                                            }
-                                                        }
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
+            let pe_offset: u64 = read_u32_le(header_bytes, 60u64) as u64;
+            transition {
+                !dos_ok -> domain_fail(CONTAINER_ERR_INVALID_MAGIC, 2u32),
+                header_bytes.length < 90u64 || pe_offset < 64u64 || pe_offset > header_bytes.length - 26u64 ->
+                    domain_fail(CONTAINER_ERR_HEADER_TRUNCATED, clamp_u64_to_u32(pe_offset)),
+                true ->
+                    verify_pe32_plus_header_fields(
+                        architecture,
+                        @header_bytes[pe_offset..pe_offset + 26u64],
+                        section_alignment,
+                        file_alignment,
+                        section_offset,
+                        section_size
+                    )
             }
         }
     }
@@ -390,83 +307,29 @@ machine verify_macho64_container(
     section_size: u64
 ) -> DomainCheckResult {
     transition header_bytes.length < 32u64 {
-        true -> DomainCheckResult {
-                passed: false,
-                status_code: CONTAINER_ERR_HEADER_TRUNCATED,
-                detail_code: header_bytes.length as u32
-            },
+        true -> domain_fail(CONTAINER_ERR_HEADER_TRUNCATED, header_bytes.length as u32),
         false -> {
             // MH_MAGIC_64 = 0xFEEDFACF (4277009103).
             let magic_word: u32 = read_u32_le(header_bytes, 0u64);
-            transition magic_word != 4277009103u32 {
-                true -> DomainCheckResult {
-                        passed: false,
-                        status_code: CONTAINER_ERR_INVALID_MAGIC,
-                        detail_code: magic_word
-                    },
-                false -> {
-                    let cpu_type: u32 = read_u32_le(header_bytes, 4u64);
-                    let expected_cpu: u32 = match architecture == |isa_conformance|::ARCH_X86_64 {
-                        true -> 16777223u32, // CPU_TYPE_X86_64 (0x01000007)
-                        false -> 16777228u32 // CPU_TYPE_ARM64 (0x0100000C)
-                    };
-                    transition cpu_type != expected_cpu {
-                        true -> DomainCheckResult {
-                                passed: false,
-                                status_code: CONTAINER_ERR_MACHINE_ARCH_MISMATCH,
-                                detail_code: cpu_type
-                            },
-                        false -> {
-                            let file_type: u32 = read_u32_le(header_bytes, 12u64);
-                            let command_count: u32 = read_u32_le(header_bytes, 16u64);
-                            let sizeof_commands: u32 = read_u32_le(header_bytes, 20u64);
-                            // MH_OBJECT=1, MH_EXECUTE=2, MH_DYLIB=6.
-                            let fields_ok: bool8 = (file_type == 1u32 || file_type == 2u32 || file_type == 6u32) && command_count > 0u32 && sizeof_commands > 0u32;
-                            transition !fields_ok {
-                                true -> DomainCheckResult {
-                                        passed: false,
-                                        status_code: CONTAINER_ERR_INVALID_HEADER_FIELDS,
-                                        detail_code: file_type
-                                    },
-                                false -> {
-                                    let min_page_alignment: u32 = match architecture == |isa_conformance|::ARCH_AARCH64 {
-                                        true -> 16384u32,
-                                        false -> 4096u32
-                                    };
-                                    transition !is_power_of_two_u32(section_alignment) || section_alignment < min_page_alignment {
-                                        true ->
-                                            DomainCheckResult {
-                                                passed: false,
-                                                status_code: CONTAINER_ERR_INVALID_ALIGNMENT,
-                                                detail_code: section_alignment
-                                            },
-                                        false -> {
-                                            let align_mask: u64 = (section_alignment as u64) - 1u64;
-                                            transition (section_offset & align_mask) != 0u64 {
-                                                true ->
-                                                    DomainCheckResult {
-                                                        passed: false,
-                                                        status_code: CONTAINER_ERR_MISALIGNED_SECTION,
-                                                        detail_code: section_alignment
-                                                    },
-                                                false -> {
-                                                    transition section_size == 0u64 {
-                                                        true -> DomainCheckResult {
-                                                                passed: false,
-                                                                status_code: CONTAINER_ERR_EMPTY_SECTION,
-                                                                detail_code: 0u32
-                                                            },
-                                                        false -> DomainCheckResult { passed: true, status_code: CONTAINER_OK, detail_code: 0u32 }
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
+            let cpu_type: u32 = read_u32_le(header_bytes, 4u64);
+            let expected_cpu: u32 = match architecture == |isa_conformance|::ARCH_X86_64 {
+                true -> 16777223u32, // CPU_TYPE_X86_64 (0x01000007)
+                false -> 16777228u32 // CPU_TYPE_ARM64 (0x0100000C)
+            };
+            let file_type: u32 = read_u32_le(header_bytes, 12u64);
+            let command_count: u32 = read_u32_le(header_bytes, 16u64);
+            let sizeof_commands: u32 = read_u32_le(header_bytes, 20u64);
+            // MH_OBJECT=1, MH_EXECUTE=2, MH_DYLIB=6.
+            let fields_ok: bool8 = (file_type == 1u32 || file_type == 2u32 || file_type == 6u32) && command_count > 0u32 && sizeof_commands > 0u32;
+            let min_page_alignment: u32 = match architecture == |isa_conformance|::ARCH_AARCH64 {
+                true -> 16384u32,
+                false -> 4096u32
+            };
+            transition {
+                magic_word != 4277009103u32 -> domain_fail(CONTAINER_ERR_INVALID_MAGIC, magic_word),
+                cpu_type != expected_cpu -> domain_fail(CONTAINER_ERR_MACHINE_ARCH_MISMATCH, cpu_type),
+                !fields_ok -> domain_fail(CONTAINER_ERR_INVALID_HEADER_FIELDS, file_type),
+                true -> verify_section_alignment_and_bounds(section_alignment, min_page_alignment, section_offset, section_size)
             }
         }
     }
@@ -480,74 +343,94 @@ public machine verify_published_artifact_container(
 ) -> DomainCheckResult {
     let architecture: u8 = |isa_conformance|::target_architecture(descriptor.target_profile);
     let operating_system: u8 = |isa_conformance|::target_operating_system(descriptor.target_profile);
-    transition architecture == 0u8 || operating_system == 0u8 {
-        true -> DomainCheckResult {
-                passed: false,
-                status_code: CONTAINER_ERR_UNKNOWN_TARGET,
-                detail_code: descriptor.target_profile as u32
-            },
+    transition {
+        architecture == 0u8 || operating_system == 0u8 -> domain_fail(CONTAINER_ERR_UNKNOWN_TARGET, descriptor.target_profile as u32),
+        descriptor.container_format == CONTAINER_FORMAT_ELF64 && operating_system != |isa_conformance|::TARGET_OS_LINUX ->
+            domain_fail(CONTAINER_ERR_FORMAT_TARGET_MISMATCH, operating_system as u32),
+        descriptor.container_format == CONTAINER_FORMAT_ELF64 ->
+            verify_elf64_container(architecture, header_bytes, descriptor.section_alignment, descriptor.section_offset, descriptor.section_size),
+        descriptor.container_format == CONTAINER_FORMAT_PE32_PLUS && operating_system != |isa_conformance|::TARGET_OS_WINDOWS ->
+            domain_fail(CONTAINER_ERR_FORMAT_TARGET_MISMATCH, operating_system as u32),
+        descriptor.container_format == CONTAINER_FORMAT_PE32_PLUS ->
+            verify_pe32_plus_container(
+                architecture,
+                header_bytes,
+                descriptor.section_alignment,
+                descriptor.file_alignment,
+                descriptor.section_offset,
+                descriptor.section_size
+            ),
+        descriptor.container_format == CONTAINER_FORMAT_MACHO64 && operating_system != |isa_conformance|::TARGET_OS_MACOS ->
+            domain_fail(CONTAINER_ERR_FORMAT_TARGET_MISMATCH, operating_system as u32),
+        descriptor.container_format == CONTAINER_FORMAT_MACHO64 ->
+            verify_macho64_container(architecture, header_bytes, descriptor.section_alignment, descriptor.section_offset, descriptor.section_size),
+        true -> domain_fail(CONTAINER_ERR_UNKNOWN_FORMAT, descriptor.container_format as u32)
+    }
+}
+
+machine verify_published_object_metadata_and_abis(
+    input: PublishedObjectCustodyInput,
+    emitted_abis: @[|published_objects|::EmittedFunctionAbi],
+    lowered_abis: @[|published_objects|::LoweredFunctionAbi]
+) -> DomainCheckResult {
+    let originals_status: u8 = |published_objects|::check_object_originals(
+        input.has_original_encoding,
+        input.original_identity,
+        input.machine_identity,
+        input.encoding_pointer_matches
+    );
+    let phys_origins_status: u8 = |published_objects|::verify_physical_origins_gates(
+        input.has_original_encoding,
+        input.emission_facts_ok,
+        input.cpu_origins_match,
+        input.fault_origins_match
+    );
+    let target_join_status: u8 = |published_objects|::check_retained_target_join(input.target_join);
+    transition {
+        originals_status != |published_objects|::AUDIT_OK -> domain_fail(PUB_OBJ_ERR_ORIGINALS, originals_status as u32),
+        !|published_objects|::retained_inputs_belong_to_layout(input.retained_inputs_match) -> domain_fail(PUB_OBJ_ERR_LAYOUT_MISMATCH, 1u32),
+        phys_origins_status != |published_objects|::AUDIT_OK -> domain_fail(PUB_OBJ_ERR_PHYSICAL_ORIGINS, phys_origins_status as u32),
+        target_join_status != |published_objects|::AUDIT_OK -> domain_fail(PUB_OBJ_ERR_TARGET_JOIN, target_join_status as u32),
+        true -> {
+            let abi_status: u8 = |published_objects|::verify_function_abis(emitted_abis, lowered_abis);
+            let replay_status: u8 = |published_objects|::verify_physical_originals_gates(input.physical_replay);
+            transition {
+                abi_status != |published_objects|::AUDIT_OK -> domain_fail(PUB_OBJ_ERR_FUNCTION_ABI, abi_status as u32),
+                replay_status != |published_objects|::AUDIT_OK -> domain_fail(PUB_OBJ_ERR_PHYSICAL_REPLAY, replay_status as u32),
+                true -> domain_ok(PUB_OBJ_OK)
+            }
+        }
+    }
+}
+
+machine verify_published_object_backing_geometry(
+    input: PublishedObjectCustodyInput,
+    resident_plans: @[|backing_geometry|::ResidentPlanRow],
+    local_slots: @[|backing_geometry|::LocalAllocationSlot],
+    origin_edges: @[|backing_geometry|::IncomingOriginEdge]
+) -> DomainCheckResult {
+    let resident_status: u8 = |backing_geometry|::verify_resident_backing_sorted(
+        resident_plans,
+        input.resident_carrier,
+        input.resident_schema,
+        input.resident_commitment
+    );
+    transition resident_status != |backing_geometry|::BG_OK {
+        true -> domain_fail(PUB_OBJ_ERR_RESIDENT_BACKING, resident_status as u32),
         false -> {
-            transition descriptor.container_format == CONTAINER_FORMAT_ELF64 {
-                true -> {
-                    transition operating_system != |isa_conformance|::TARGET_OS_LINUX {
-                        true -> DomainCheckResult {
-                                passed: false,
-                                status_code: CONTAINER_ERR_FORMAT_TARGET_MISMATCH,
-                                detail_code: operating_system as u32
-                            },
-                        false ->
-                            verify_elf64_container(architecture, header_bytes, descriptor.section_alignment, descriptor.section_offset, descriptor.section_size)
-                    }
-                },
+            let ram_status: u8 = |backing_geometry|::verify_ram_backing_geometry(input.ram_geometry, local_slots);
+            transition ram_status != |backing_geometry|::BG_OK {
+                true -> domain_fail(PUB_OBJ_ERR_RAM_GEOMETRY, ram_status as u32),
                 false -> {
-                    transition descriptor.container_format == CONTAINER_FORMAT_PE32_PLUS {
-                        true -> {
-                            transition operating_system != |isa_conformance|::TARGET_OS_WINDOWS {
-                                true ->
-                                    DomainCheckResult {
-                                        passed: false,
-                                        status_code: CONTAINER_ERR_FORMAT_TARGET_MISMATCH,
-                                        detail_code: operating_system as u32
-                                    },
-                                false ->
-                                    verify_pe32_plus_container(
-                                        architecture,
-                                        header_bytes,
-                                        descriptor.section_alignment,
-                                        descriptor.file_alignment,
-                                        descriptor.section_offset,
-                                        descriptor.section_size
-                                    )
-                            }
-                        },
-                        false -> {
-                            transition descriptor.container_format == CONTAINER_FORMAT_MACHO64 {
-                                true -> {
-                                    transition operating_system != |isa_conformance|::TARGET_OS_MACOS {
-                                        true ->
-                                            DomainCheckResult {
-                                                passed: false,
-                                                status_code: CONTAINER_ERR_FORMAT_TARGET_MISMATCH,
-                                                detail_code: operating_system as u32
-                                            },
-                                        false ->
-                                            verify_macho64_container(
-                                                architecture,
-                                                header_bytes,
-                                                descriptor.section_alignment,
-                                                descriptor.section_offset,
-                                                descriptor.section_size
-                                            )
-                                    }
-                                },
-                                false ->
-                                    DomainCheckResult {
-                                        passed: false,
-                                        status_code: CONTAINER_ERR_UNKNOWN_FORMAT,
-                                        detail_code: descriptor.container_format as u32
-                                    }
-                            }
-                        }
+                    let closure_status: u8 = |backing_geometry|::verify_incoming_origin_closure(
+                        input.entry_machine,
+                        input.origin_start_machine,
+                        input.origin_start_id,
+                        origin_edges
+                    );
+                    transition closure_status != |backing_geometry|::BG_OK {
+                        true -> domain_fail(PUB_OBJ_ERR_ORIGIN_CLOSURE, closure_status as u32),
+                        false -> domain_ok(PUB_OBJ_OK)
                     }
                 }
             }
@@ -574,155 +457,60 @@ public machine verify_published_object_custody(
     requires downstream_count <= downstream_tokens.length
     requires upstream_count <= retained_flags.length
     requires upstream_count <= upstream_invalid.length {
-    let originals_status: u8 = |published_objects|::check_object_originals(
-        input.has_original_encoding,
-        input.original_identity,
-        input.machine_identity,
-        input.encoding_pointer_matches
-    );
-    transition originals_status != |published_objects|::AUDIT_OK {
-        true -> DomainCheckResult {
-                passed: false,
-                status_code: PUB_OBJ_ERR_ORIGINALS,
-                detail_code: originals_status as u32
-            },
+    let metadata_verdict: DomainCheckResult = verify_published_object_metadata_and_abis(input, emitted_abis, lowered_abis);
+    transition !metadata_verdict.passed {
+        true -> metadata_verdict,
         false -> {
-            transition !|published_objects|::retained_inputs_belong_to_layout(input.retained_inputs_match) {
-                true -> DomainCheckResult {
-                        passed: false,
-                        status_code: PUB_OBJ_ERR_LAYOUT_MISMATCH,
-                        detail_code: 1u32
-                    },
+            let geometry_verdict: DomainCheckResult = verify_published_object_backing_geometry(input, resident_plans, local_slots, origin_edges);
+            transition !geometry_verdict.passed {
+                true -> geometry_verdict,
                 false -> {
-                    let phys_origins_status: u8 = |published_objects|::verify_physical_origins_gates(
-                        input.has_original_encoding,
-                        input.emission_facts_ok,
-                        input.cpu_origins_match,
-                        input.fault_origins_match
+                    let report: |fact_transport|::FactTransportAuditReport = |fact_transport|::audit_exact_token_records(
+                        upstream_tokens,
+                        upstream_count,
+                        downstream_tokens,
+                        downstream_count,
+                        retained_flags,
+                        upstream_invalid,
+                        input.strict_fact_transport
                     );
-                    transition phys_origins_status != |published_objects|::AUDIT_OK {
-                        true -> DomainCheckResult {
-                                passed: false,
-                                status_code: PUB_OBJ_ERR_PHYSICAL_ORIGINS,
-                                detail_code: phys_origins_status as u32
-                            },
-                        false -> {
-                            let target_join_status: u8 = |published_objects|::check_retained_target_join(input.target_join);
-                            transition target_join_status != |published_objects|::AUDIT_OK {
-                                true -> DomainCheckResult {
-                                        passed: false,
-                                        status_code: PUB_OBJ_ERR_TARGET_JOIN,
-                                        detail_code: target_join_status as u32
-                                    },
-                                false -> {
-                                    let abi_status: u8 = |published_objects|::verify_function_abis(emitted_abis, lowered_abis);
-                                    transition abi_status != |published_objects|::AUDIT_OK {
-                                        true -> DomainCheckResult {
-                                                passed: false,
-                                                status_code: PUB_OBJ_ERR_FUNCTION_ABI,
-                                                detail_code: abi_status as u32
-                                            },
-                                        false -> {
-                                            let replay_status: u8 = |published_objects|::verify_physical_originals_gates(input.physical_replay);
-                                            transition replay_status != |published_objects|::AUDIT_OK {
-                                                true ->
-                                                    DomainCheckResult {
-                                                        passed: false,
-                                                        status_code: PUB_OBJ_ERR_PHYSICAL_REPLAY,
-                                                        detail_code: replay_status as u32
-                                                    },
-                                                false -> {
-                                                    let resident_status: u8 = |backing_geometry|::verify_resident_backing_sorted(
-                                                        resident_plans,
-                                                        input.resident_carrier,
-                                                        input.resident_schema,
-                                                        input.resident_commitment
-                                                    );
-                                                    transition resident_status != |backing_geometry|::BG_OK {
-                                                        true ->
-                                                            DomainCheckResult {
-                                                                passed: false,
-                                                                status_code: PUB_OBJ_ERR_RESIDENT_BACKING,
-                                                                detail_code: resident_status as u32
-                                                            },
-                                                        false -> {
-                                                            let ram_status: u8 = |backing_geometry|::verify_ram_backing_geometry(
-                                                                input.ram_geometry,
-                                                                local_slots
-                                                            );
-                                                            transition ram_status != |backing_geometry|::BG_OK {
-                                                                true ->
-                                                                    DomainCheckResult {
-                                                                        passed: false,
-                                                                        status_code: PUB_OBJ_ERR_RAM_GEOMETRY,
-                                                                        detail_code: ram_status as u32
-                                                                    },
-                                                                false -> {
-                                                                    let closure_status: u8 = |backing_geometry|::verify_incoming_origin_closure(
-                                                                        input.entry_machine,
-                                                                        input.origin_start_machine,
-                                                                        input.origin_start_id,
-                                                                        origin_edges
-                                                                    );
-                                                                    transition closure_status != |backing_geometry|::BG_OK {
-                                                                        true ->
-                                                                            DomainCheckResult {
-                                                                                passed: false,
-                                                                                status_code: PUB_OBJ_ERR_ORIGIN_CLOSURE,
-                                                                                detail_code: closure_status as u32
-                                                                            },
-                                                                        false -> {
-                                                                            let report: |fact_transport|::FactTransportAuditReport = |fact_transport|::audit_exact_token_records(
-                                                                                upstream_tokens,
-                                                                                upstream_count,
-                                                                                downstream_tokens,
-                                                                                downstream_count,
-                                                                                retained_flags,
-                                                                                upstream_invalid,
-                                                                                input.strict_fact_transport
-                                                                            );
-                                                                            transition !|fact_transport|::report_denominators_conserved(@report) {
-                                                                                true ->
-                                                                                    DomainCheckResult {
-                                                                                        passed: false,
-                                                                                        status_code: PUB_OBJ_ERR_FACT_TRANSPORT_CONSERVATION,
-                                                                                        detail_code: 1u32
-                                                                                    },
-                                                                                false -> {
-                                                                                    transition !|fact_transport|::report_is_clean(
-                                                                                            @report,
-                                                                                            input.strict_fact_transport
-                                                                                        ) {
-                                                                                        true ->
-                                                                                            DomainCheckResult {
-                                                                                                passed: false,
-                                                                                                status_code: PUB_OBJ_ERR_FACT_TRANSPORT_UNCLEAN,
-                                                                                                detail_code: clamp_u64_to_u32(|fact_transport|::report_total_violations(@report))
-                                                                                            },
-                                                                                        false ->
-                                                                                            DomainCheckResult {
-                                                                                                passed: true,
-                                                                                                status_code: PUB_OBJ_OK,
-                                                                                                detail_code: 0u32
-                                                                                            }
-                                                                                    }
-                                                                                }
-                                                                            }
-                                                                        }
-                                                                    }
-                                                                }
-                                                            }
-                                                        }
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
+                    transition {
+                        !|fact_transport|::report_denominators_conserved(@report) -> domain_fail(PUB_OBJ_ERR_FACT_TRANSPORT_CONSERVATION, 1u32),
+                        !|fact_transport|::report_is_clean(@report, input.strict_fact_transport) ->
+                            domain_fail(PUB_OBJ_ERR_FACT_TRANSPORT_UNCLEAN, clamp_u64_to_u32(|fact_transport|::report_total_violations(@report))),
+                        true -> domain_ok(PUB_OBJ_OK)
                     }
                 }
+            }
+        }
+    }
+}
+
+machine verify_isa_effects_and_syscall(
+    input: IsaConformanceInput,
+    architecture: u8,
+    syscall_accesses: @[u8],
+    effect_declarations: @[|system_call|::MachineEffectDeclaration]
+) -> DomainCheckResult {
+    let mutation_ok: bool8 = match input.check_float_mutations {
+        true -> |float_policy|::verify_rejects_corrupted_and_substituted_streams(architecture).passed,
+        false -> true
+    };
+    transition {
+        !mutation_ok -> domain_fail(ISA_ERR_FLOAT_POLICY_MUTATION, architecture as u32),
+        !|system_call|::validate_machine_effect_catalog_slice(effect_declarations) -> domain_fail(ISA_ERR_EFFECT_CATALOG_INVALID, 1u32),
+        !input.check_linux_syscall -> domain_ok(ISA_OK),
+        true -> {
+            let syscall_encoding: |system_call|::SystemCallEncoding = |system_call|::validate_system_call(
+                input.target_profile,
+                input.syscall_views,
+                syscall_accesses,
+                input.syscall_number,
+                input.syscall_stream
+            );
+            transition !syscall_encoding.ok {
+                true -> domain_fail(ISA_ERR_SYSCALL_INVALID, input.target_profile as u32),
+                false -> domain_ok(ISA_OK)
             }
         }
     }
@@ -736,11 +524,7 @@ public machine verify_isa_conformance_descriptors(
 ) -> DomainCheckResult {
     let architecture: u8 = |isa_conformance|::target_architecture(input.target_profile);
     transition architecture == 0u8 {
-        true -> DomainCheckResult {
-                passed: false,
-                status_code: ISA_ERR_UNKNOWN_PROFILE,
-                detail_code: input.target_profile as u32
-            },
+        true -> domain_fail(ISA_ERR_UNKNOWN_PROFILE, input.target_profile as u32),
         false -> {
             let narrow_footprint: |narrow_load|::NarrowLoadFootprint = |narrow_load|::validate_narrow_load(
                 architecture,
@@ -751,11 +535,7 @@ public machine verify_isa_conformance_descriptors(
                 input.narrow_load_stream
             );
             transition !narrow_footprint.ok {
-                true -> DomainCheckResult {
-                        passed: false,
-                        status_code: ISA_ERR_NARROW_LOAD_INVALID,
-                        detail_code: architecture as u32
-                    },
+                true -> domain_fail(ISA_ERR_NARROW_LOAD_INVALID, architecture as u32),
                 false -> {
                     let float_exact: |isa_conformance|::ConformanceVerdict = |float_policy|::verify_exact_stream(
                         architecture,
@@ -764,56 +544,56 @@ public machine verify_isa_conformance_descriptors(
                         input.float_stream
                     );
                     transition !float_exact.passed {
-                        true -> DomainCheckResult {
-                                passed: false,
-                                status_code: ISA_ERR_FLOAT_POLICY_STREAM,
-                                detail_code: float_exact.failure_code
-                            },
-                        false -> {
-                            let mutation_ok: bool8 = match input.check_float_mutations {
-                                true -> |float_policy|::verify_rejects_corrupted_and_substituted_streams(architecture).passed,
-                                false -> true
-                            };
-                            transition !mutation_ok {
-                                true -> DomainCheckResult {
-                                        passed: false,
-                                        status_code: ISA_ERR_FLOAT_POLICY_MUTATION,
-                                        detail_code: architecture as u32
-                                    },
-                                false -> {
-                                    transition !|system_call|::validate_machine_effect_catalog_slice(effect_declarations) {
-                                        true -> DomainCheckResult {
-                                                passed: false,
-                                                status_code: ISA_ERR_EFFECT_CATALOG_INVALID,
-                                                detail_code: 1u32
-                                            },
-                                        false -> {
-                                            transition input.check_linux_syscall {
-                                                false -> DomainCheckResult { passed: true, status_code: ISA_OK, detail_code: 0u32 },
-                                                true -> {
-                                                    let syscall_encoding: |system_call|::SystemCallEncoding = |system_call|::validate_system_call(
-                                                        input.target_profile,
-                                                        input.syscall_views,
-                                                        syscall_accesses,
-                                                        input.syscall_number,
-                                                        input.syscall_stream
-                                                    );
-                                                    transition !syscall_encoding.ok {
-                                                        true ->
-                                                            DomainCheckResult {
-                                                                passed: false,
-                                                                status_code: ISA_ERR_SYSCALL_INVALID,
-                                                                detail_code: input.target_profile as u32
-                                                            },
-                                                        false -> DomainCheckResult { passed: true, status_code: ISA_OK, detail_code: 0u32 }
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
+                        true -> domain_fail(ISA_ERR_FLOAT_POLICY_STREAM, float_exact.failure_code),
+                        false -> verify_isa_effects_and_syscall(input, architecture, syscall_accesses, effect_declarations)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine verify_runtime_publication_provisions(
+    input: RuntimePublicationCustodyInput,
+    sorted_boundary_ids: @[u64],
+    host_provision: @mutable |runtime_provisions|::HostProvisionInput,
+    sorted_host_requirements: @[|runtime_provisions|::HostRequirementRow]
+) -> DomainCheckResult {
+    let native_prov_status: u8 = |runtime_provisions|::require_native_providers(
+        @input.runtime_input,
+        input.provider_artifact_matches,
+        input.provider_scope_hash,
+        input.bindings_digest
+    );
+    let scalar_status: u8 = |runtime_provisions|::capture_scalar_applications(
+        @input.runtime_input,
+        input.root_psi,
+        input.expected_target_hash,
+        input.has_installation
+    );
+    transition {
+        native_prov_status != |runtime_provisions|::PROV_OK -> domain_fail(RUNTIME_PUB_ERR_NATIVE_PROVIDERS, native_prov_status as u32),
+        scalar_status != |runtime_provisions|::PROV_OK -> domain_fail(RUNTIME_PUB_ERR_SCALAR_CAPTURE, scalar_status as u32),
+        true -> {
+            let host_prov_status: u8 = |runtime_provisions|::admit_host_provision_entry_sorted(@input.runtime_input, sorted_boundary_ids, host_provision);
+            transition host_prov_status != |runtime_provisions|::PROV_OK {
+                true -> domain_fail(RUNTIME_PUB_ERR_HOST_PROVISION, host_prov_status as u32),
+                false -> {
+                    let host_req_ok: bool8 = match input.check_host_requirement {
+                        false -> true,
+                        true ->
+                            |runtime_provisions|::matches_host_requirement_sorted(
+                                sorted_host_requirements,
+                                input.host_boundary_id,
+                                input.host_boundary_identity_hash,
+                                input.host_selected_requirement_hash,
+                                input.host_source_contract,
+                                input.host_binding_hash
+                            )
+                    };
+                    transition !host_req_ok {
+                        true -> domain_fail(RUNTIME_PUB_ERR_HOST_REQUIREMENT, clamp_u64_to_u32(input.host_boundary_id)),
+                        false -> domain_ok(RUNTIME_PUB_OK)
                     }
                 }
             }
@@ -844,11 +624,7 @@ public machine verify_runtime_publication_custody(
         input.actual_semantic
     );
     transition !reload_ok {
-        true -> DomainCheckResult {
-                passed: false,
-                status_code: RUNTIME_PUB_ERR_SPILLED_RELOAD,
-                detail_code: 1u32
-            },
+        true -> domain_fail(RUNTIME_PUB_ERR_SPILLED_RELOAD, 1u32),
         false -> {
             let roster_status: u8 = |runtime_pub|::validate_component_roster(
                 input.root_psi,
@@ -861,79 +637,8 @@ public machine verify_runtime_publication_custody(
                 children_scratch
             );
             transition roster_status != |runtime_pub|::ROSTER_OK {
-                true -> DomainCheckResult {
-                        passed: false,
-                        status_code: RUNTIME_PUB_ERR_COMPONENT_ROSTER,
-                        detail_code: roster_status as u32
-                    },
-                false -> {
-                    let native_prov_status: u8 = |runtime_provisions|::require_native_providers(
-                        @input.runtime_input,
-                        input.provider_artifact_matches,
-                        input.provider_scope_hash,
-                        input.bindings_digest
-                    );
-                    transition native_prov_status != |runtime_provisions|::PROV_OK {
-                        true -> DomainCheckResult {
-                                passed: false,
-                                status_code: RUNTIME_PUB_ERR_NATIVE_PROVIDERS,
-                                detail_code: native_prov_status as u32
-                            },
-                        false -> {
-                            let scalar_status: u8 = |runtime_provisions|::capture_scalar_applications(
-                                @input.runtime_input,
-                                input.root_psi,
-                                input.expected_target_hash,
-                                input.has_installation
-                            );
-                            transition scalar_status != |runtime_provisions|::PROV_OK {
-                                true -> DomainCheckResult {
-                                        passed: false,
-                                        status_code: RUNTIME_PUB_ERR_SCALAR_CAPTURE,
-                                        detail_code: scalar_status as u32
-                                    },
-                                false -> {
-                                    let host_prov_status: u8 = |runtime_provisions|::admit_host_provision_entry_sorted(
-                                        @input.runtime_input,
-                                        sorted_boundary_ids,
-                                        host_provision
-                                    );
-                                    transition host_prov_status != |runtime_provisions|::PROV_OK {
-                                        true ->
-                                            DomainCheckResult {
-                                                passed: false,
-                                                status_code: RUNTIME_PUB_ERR_HOST_PROVISION,
-                                                detail_code: host_prov_status as u32
-                                            },
-                                        false -> {
-                                            let host_req_ok: bool8 = match input.check_host_requirement {
-                                                false -> true,
-                                                true ->
-                                                    |runtime_provisions|::matches_host_requirement_sorted(
-                                                        sorted_host_requirements,
-                                                        input.host_boundary_id,
-                                                        input.host_boundary_identity_hash,
-                                                        input.host_selected_requirement_hash,
-                                                        input.host_source_contract,
-                                                        input.host_binding_hash
-                                                    )
-                                            };
-                                            transition !host_req_ok {
-                                                true ->
-                                                    DomainCheckResult {
-                                                        passed: false,
-                                                        status_code: RUNTIME_PUB_ERR_HOST_REQUIREMENT,
-                                                        detail_code: clamp_u64_to_u32(input.host_boundary_id)
-                                                    },
-                                                false -> DomainCheckResult { passed: true, status_code: RUNTIME_PUB_OK, detail_code: 0u32 }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
+                true -> domain_fail(RUNTIME_PUB_ERR_COMPONENT_ROSTER, roster_status as u32),
+                false -> verify_runtime_publication_provisions(input, sorted_boundary_ids, host_provision, sorted_host_requirements)
             }
         }
     }
