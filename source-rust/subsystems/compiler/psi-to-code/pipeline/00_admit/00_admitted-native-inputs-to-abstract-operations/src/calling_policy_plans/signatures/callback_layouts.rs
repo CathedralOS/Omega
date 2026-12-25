@@ -253,10 +253,11 @@ where
             let mut seen_requirements = Vec::with_capacity(demand_count);
             for demand in &authored.realization.report.private_callback_demands {
                 if demand.layout_subject_identity != authored.policy_identity
-                    || demand.slot_application.layout_identity != authored.policy_identity
-                    || demand.slot_application.semantic_identity != authored.semantic_identity
-                    || demand.callback_requirement_identity
-                        != demand.slot_application.requirement_identity
+                    || demand.slot_application.layout_identity.as_ref() != authored.policy_identity
+                    || demand.slot_application.semantic_identity.as_ref()
+                        != authored.semantic_identity
+                    || demand.callback_requirement_identity.as_str()
+                        != demand.slot_application.requirement_identity.as_ref()
                 {
                     return Err("callback slot changed its exact semantic, policy or requirement application".into());
                 }
