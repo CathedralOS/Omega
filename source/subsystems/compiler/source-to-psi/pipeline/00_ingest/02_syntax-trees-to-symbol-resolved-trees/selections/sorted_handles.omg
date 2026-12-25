@@ -3,21 +3,49 @@ Stage 00_ingest/02_syntax-trees-to-symbol-resolved-trees/selections/sorted_handl
 1:1 Omega port of `SortedExpressionHandles` from
 `source-rust/subsystems/compiler/source-to-psi/pipeline/00_ingest/02_syntax-trees-to-symbol-resolved-trees/src/selections/authored_selections/candidates.rs`.
 
-Maintains a sorted, deduplicated table of valid `(arena_index, generation)` handle
-keys with an O(N) strictly-sorted fast path (skipping sort and compaction when
-handles arrive in ascending arena order) and O(log N) binary-search membership.
+Maintains a growable sorted, deduplicated `DynamicBuffer` of valid
+`(arena_index, generation)` handle keys with an O(N) strictly-sorted fast path
+(skipping sort and compaction when handles arrive in ascending arena order) and
+O(log N) binary-search membership.
 */
 
-public const SEH_MAX_KEYS: u64 = 128u64;
+use {system}/virtual_memory/dynamic_buffer.omg as dyn;
+use {system}/virtual_memory/virtual_memory.omg as vm;
+
+const SEH_INITIAL_CAPACITY: u64 = 16u64;
 
 public data ExprHandleKey [copy] {
     arena_index: u32;
     generation: u32;
 }
 
-public data SortedExpressionHandles [copy] {
-    keys: [ExprHandleKey; 128];
+public data SortedExpressionHandles [linear] {
+    keys: |dyn|::DynamicBuffer<ExprHandleKey>;
     len: u64;
+}
+
+public data SehCreateOutcome {
+    case Ok(set: SortedExpressionHandles);
+    case Failed;
+}
+
+public machine seh_create(
+) -> SehCreateOutcome
+    reaches |vm|::OsPageMemory {
+    match |dyn|::allocate_zeroed::<ExprHandleKey>(SEH_INITIAL_CAPACITY) {
+        |dyn|::CreateOutcome::Failed -> SehCreateOutcome::Failed,
+        |dyn|::CreateOutcome::Ok { buffer } -> SehCreateOutcome::Ok {
+                set: SortedExpressionHandles { keys: move buffer, len: 0u64 }
+            }
+    }
+}
+
+public machine seh_release(
+    set: SortedExpressionHandles
+)
+    reaches |vm|::OsPageMemory {
+    let SortedExpressionHandles { keys, len as _ } = move set;
+    |dyn|::release::<ExprHandleKey>(move keys);
 }
 
 public machine ehk_is_valid(
@@ -47,6 +75,7 @@ public machine seh_reset(
     set: @mutable SortedExpressionHandles
 )
     reaches none {
+    |dyn|::clear::<ExprHandleKey>(@mutable set.keys);
     set.len = 0u64;
 }
 
@@ -54,37 +83,54 @@ public machine seh_push_raw(
     set: @mutable SortedExpressionHandles,
     key: ExprHandleKey
 ) -> bool8
-    reaches none {
+    reaches |vm|::OsPageMemory {
     transition ehk_is_valid(key) {
+        false -> true,
         true -> {
-            let length: u64 = set.len;
-            transition length < SEH_MAX_KEYS {
+            let ok: bool8 = |dyn|::push_in_place::<ExprHandleKey>(@mutable set.keys, key);
+            transition ok {
+                false -> false,
                 true -> {
-                    set.keys[length] = key;
-                    set.len = length + 1u64;
+                    set.len = |dyn|::len::<ExprHandleKey>(@set.keys);
                     true
-                },
-                _ -> false
+                }
             }
-        },
-        false -> true
+        }
+    }
+}
+
+public machine seh_key_at(
+    set: @SortedExpressionHandles,
+    index: u64
+) -> ExprHandleKey
+    reaches none {
+    let keys: @[ExprHandleKey] = |dyn|::as_slice::<ExprHandleKey>(@set.keys);
+    transition index < keys.length {
+        true -> keys[index],
+        false -> ExprHandleKey { arena_index: 0u32, generation: 0u32 }
     }
 }
 
 machine seh_is_strictly_sorted(
-    set: @SortedExpressionHandles,
+    keys: @[ExprHandleKey],
     index: u64,
     length: u64
 ) -> bool8
-    requires length <= SEH_MAX_KEYS && index <= length
+    requires length <= keys.length && index <= length
     reaches none
     terminates by length - index {
-    transition index + 1u64 < length {
+    transition index < length && length - index > 1u64 {
         true -> {
-            let ordered: bool8 = ehk_lt(set.keys[index], set.keys[index + 1u64]);
-            transition ordered {
-                true -> seh_is_strictly_sorted(set, index + 1u64, length),
-                _ -> false
+            let next_index: u64 = index + 1u64;
+            transition next_index < length {
+                false -> true,
+                true -> {
+                    let ordered: bool8 = ehk_lt(keys[index], keys[next_index]);
+                    transition ordered {
+                        true -> seh_is_strictly_sorted(keys, next_index, length),
+                        _ -> false
+                    }
+                }
             }
         },
         false -> true
@@ -92,11 +138,11 @@ machine seh_is_strictly_sorted(
 }
 
 machine seh_sift_down(
-    set: @mutable SortedExpressionHandles,
+    keys: @mutable [ExprHandleKey],
     heap_len: u64,
     root_index: u64
 )
-    requires heap_len <= SEH_MAX_KEYS && root_index < heap_len
+    requires heap_len <= keys.length && root_index < heap_len
     reaches none
     terminates by heap_len - root_index {
     let remaining_after_root: u64 = (heap_len - root_index) - 1u64;
@@ -107,19 +153,19 @@ machine seh_sift_down(
             let largest_child: u64 = match tail_count > 1u64 {
                 true -> {
                     let right_child: u64 = heap_len - (tail_count - 1u64);
-                    match ehk_lt(set.keys[left_child], set.keys[right_child]) {
+                    match ehk_lt(keys[left_child], keys[right_child]) {
                         true -> right_child,
                         false -> left_child
                     }
                 },
                 false -> left_child
             };
-            transition heap_len - largest_child < heap_len - root_index && ehk_lt(set.keys[root_index], set.keys[largest_child]) {
+            transition heap_len - largest_child < heap_len - root_index && ehk_lt(keys[root_index], keys[largest_child]) {
                 true -> {
-                    let temporary: ExprHandleKey = set.keys[root_index];
-                    set.keys[root_index] = set.keys[largest_child];
-                    set.keys[largest_child] = temporary;
-                    seh_sift_down(set, heap_len, largest_child)
+                    let temporary: ExprHandleKey = keys[root_index];
+                    keys[root_index] = keys[largest_child];
+                    keys[largest_child] = temporary;
+                    seh_sift_down(keys, heap_len, largest_child)
                 },
                 false -> {}
             }
@@ -129,77 +175,77 @@ machine seh_sift_down(
 }
 
 machine seh_build_heap(
-    set: @mutable SortedExpressionHandles,
+    keys: @mutable [ExprHandleKey],
     length: u64,
     remaining: u64
 )
-    requires length <= SEH_MAX_KEYS && remaining <= length
+    requires length <= keys.length && remaining <= length
     reaches none
     terminates by remaining {
     transition remaining > 0u64 {
         true -> {
             let node_index: u64 = remaining - 1u64;
-            seh_sift_down(set, length, node_index);
-            seh_build_heap(set, length, node_index)
+            seh_sift_down(keys, length, node_index);
+            seh_build_heap(keys, length, node_index)
         },
         false -> {}
     }
 }
 
 machine seh_extract_heap(
-    set: @mutable SortedExpressionHandles,
+    keys: @mutable [ExprHandleKey],
     heap_len: u64
 )
-    requires heap_len <= SEH_MAX_KEYS
+    requires heap_len <= keys.length
     reaches none
     terminates by heap_len {
     transition heap_len > 1u64 {
         true -> {
             let last_index: u64 = heap_len - 1u64;
-            let top_key: ExprHandleKey = set.keys[0u64];
-            set.keys[0u64] = set.keys[last_index];
-            set.keys[last_index] = top_key;
-            seh_sift_down(set, last_index, 0u64);
-            seh_extract_heap(set, last_index)
+            let top_key: ExprHandleKey = keys[0u64];
+            keys[0u64] = keys[last_index];
+            keys[last_index] = top_key;
+            seh_sift_down(keys, last_index, 0u64);
+            seh_extract_heap(keys, last_index)
         },
         false -> {}
     }
 }
 
 machine seh_heapsort(
-    set: @mutable SortedExpressionHandles,
+    keys: @mutable [ExprHandleKey],
     length: u64
 )
-    requires length <= SEH_MAX_KEYS
+    requires length <= keys.length
     reaches none {
     transition length <= 1u64 {
         true -> {},
         _ -> {
-            seh_build_heap(set, length, length / 2u64);
-            seh_extract_heap(set, length)
+            seh_build_heap(keys, length, length / 2u64);
+            seh_extract_heap(keys, length)
         }
     }
 }
 
 machine seh_dedup_sorted(
-    set: @mutable SortedExpressionHandles,
+    keys: @mutable [ExprHandleKey],
     read_idx: u64,
     write_idx: u64,
     length: u64
 ) -> u64
-    requires length <= SEH_MAX_KEYS && write_idx >= 1u64 && write_idx <= read_idx && read_idx <= length
+    requires length <= keys.length && write_idx >= 1u64 && write_idx <= read_idx && read_idx <= length
     ensures result <= length
     reaches none
     terminates by length - read_idx {
     transition read_idx < length {
         true -> {
-            let current: ExprHandleKey = set.keys[read_idx];
-            let prev: ExprHandleKey = set.keys[write_idx - 1u64];
+            let current: ExprHandleKey = keys[read_idx];
+            let prev: ExprHandleKey = keys[write_idx - 1u64];
             transition ehk_eq(prev, current) {
-                true -> seh_dedup_sorted(set, read_idx + 1u64, write_idx, length),
+                true -> seh_dedup_sorted(keys, read_idx + 1u64, write_idx, length),
                 _ -> {
-                    set.keys[write_idx] = current;
-                    seh_dedup_sorted(set, read_idx + 1u64, write_idx + 1u64, length)
+                    keys[write_idx] = current;
+                    seh_dedup_sorted(keys, read_idx + 1u64, write_idx + 1u64, length)
                 }
             }
         },
@@ -213,14 +259,16 @@ public machine seh_finalize(
     set: @mutable SortedExpressionHandles
 )
     reaches none {
+    let keys: @mutable [ExprHandleKey] = |dyn|::as_mut_slice::<ExprHandleKey>(@mutable set.keys);
     let length: u64 = set.len;
-    transition length > 1u64 && length <= SEH_MAX_KEYS {
+    transition length > 1u64 && length <= keys.length {
         true -> {
-            transition seh_is_strictly_sorted(set, 0u64, length) {
+            transition seh_is_strictly_sorted(@keys[..], 0u64, length) {
                 true -> {},
                 _ -> {
-                    seh_heapsort(set, length);
-                    let unique_len: u64 = seh_dedup_sorted(set, 1u64, 1u64, length);
+                    seh_heapsort(keys, length);
+                    let unique_len: u64 = seh_dedup_sorted(keys, 1u64, 1u64, length);
+                    |dyn|::truncate::<ExprHandleKey>(@mutable set.keys, unique_len);
                     set.len = unique_len;
                 }
             }
@@ -230,13 +278,13 @@ public machine seh_finalize(
 }
 
 machine seh_bsearch(
-    set: @SortedExpressionHandles,
+    keys: @[ExprHandleKey],
     limit: u64,
     low_index: u64,
     remaining_span: u64,
     key: ExprHandleKey
 ) -> bool8
-    requires limit <= SEH_MAX_KEYS && low_index <= limit && remaining_span <= limit - low_index
+    requires limit <= keys.length && low_index <= limit && remaining_span <= limit - low_index
     reaches none
     terminates by remaining_span {
     transition remaining_span == 0u64 {
@@ -247,13 +295,13 @@ machine seh_bsearch(
                 false -> false,
                 true -> {
                     let mid_index: u64 = low_index + half_span;
-                    let current: ExprHandleKey = set.keys[mid_index];
+                    let current: ExprHandleKey = keys[mid_index];
                     transition ehk_eq(current, key) {
                         true -> true,
                         _ -> {
                             transition ehk_lt(current, key) {
-                                true -> seh_bsearch(set, limit, mid_index + 1u64, (remaining_span - half_span) - 1u64, key),
-                                _ -> seh_bsearch(set, limit, low_index, half_span, key)
+                                true -> seh_bsearch(keys, limit, mid_index + 1u64, (remaining_span - half_span) - 1u64, key),
+                                _ -> seh_bsearch(keys, limit, low_index, half_span, key)
                             }
                         }
                     }
@@ -268,9 +316,10 @@ public machine seh_contains(
     key: ExprHandleKey
 ) -> bool8
     reaches none {
+    let keys: @[ExprHandleKey] = |dyn|::as_slice::<ExprHandleKey>(@set.keys);
     let length: u64 = set.len;
-    transition length > 0u64 && length <= SEH_MAX_KEYS && ehk_is_valid(key) {
-        true -> seh_bsearch(set, length, 0u64, length, key),
+    transition length > 0u64 && length <= keys.length && ehk_is_valid(key) {
+        true -> seh_bsearch(keys, length, 0u64, length, key),
         _ -> false
     }
 }

@@ -3,13 +3,15 @@ Stage 00_ingest/02_syntax-trees-to-symbol-resolved-trees/selections/member_index
 1:1 Omega port of `Members` from
 `source-rust/subsystems/compiler/source-to-psi/pipeline/00_ingest/02_syntax-trees-to-symbol-resolved-trees/src/selections/static_arguments.rs`.
 
-Replaces per-conformance `HashMap<String, Vec<Member>>` with a single flat
-sorted table keyed by `(owner_index, owner_generation, name_slice)` where
-duplicate `(owner, name)` rows compact in-place to `MEMBER_SLOT_AMBIGUOUS`.
+Replaces per-conformance `HashMap<String, Vec<Member>>` with a single growable
+sorted `DynamicBuffer` keyed by `(owner_index, owner_generation, name_slice)`
+where duplicate `(owner, name)` rows compact in-place to `MEMBER_SLOT_AMBIGUOUS`.
 */
 
-public const MI_MAX_ROWS: u64 = 128u64;
-public const MI_MAX_NAME_BYTES: u64 = 4096u64;
+use {system}/virtual_memory/dynamic_buffer.omg as dyn;
+use {system}/virtual_memory/virtual_memory.omg as vm;
+
+const MI_INITIAL_CAPACITY: u64 = 16u64;
 
 public const MEMBER_SLOT_UNIQUE: u8 = 1u8;
 public const MEMBER_SLOT_AMBIGUOUS: u8 = 2u8;
@@ -40,14 +42,36 @@ public data MemberRow [copy] {
     member: MemberRecord;
 }
 
-public data MemberIndex [copy] {
-    rows: [MemberRow; 128];
+public data MemberIndex [linear] {
+    rows: |dyn|::DynamicBuffer<MemberRow>;
     len: u64;
+}
+
+public data MiCreateOutcome {
+    case Ok(index: MemberIndex);
+    case Failed;
 }
 
 public data MemberLookupResult [copy] {
     status: u8;
     member: MemberRecord;
+}
+
+public machine mi_create(
+) -> MiCreateOutcome
+    reaches |vm|::OsPageMemory {
+    match |dyn|::allocate_zeroed::<MemberRow>(MI_INITIAL_CAPACITY) {
+        |dyn|::CreateOutcome::Failed -> MiCreateOutcome::Failed,
+        |dyn|::CreateOutcome::Ok { buffer } -> MiCreateOutcome::Ok { index: MemberIndex { rows: move buffer, len: 0u64 } }
+    }
+}
+
+public machine mi_release(
+    index: MemberIndex
+)
+    reaches |vm|::OsPageMemory {
+    let MemberIndex { rows, len as _ } = move index;
+    |dyn|::release::<MemberRow>(move rows);
 }
 
 machine mi_empty_member(
@@ -166,6 +190,7 @@ public machine mi_reset(
     index: @mutable MemberIndex
 )
     reaches none {
+    |dyn|::clear::<MemberRow>(@mutable index.rows);
     index.len = 0u64;
 }
 
@@ -174,33 +199,39 @@ public machine mi_push_raw(
     key: MemberKey,
     member: MemberRecord
 ) -> bool8
-    reaches none {
-    let length: u64 = index.len;
-    transition length < MI_MAX_ROWS {
+    reaches |vm|::OsPageMemory {
+    let row: MemberRow = MemberRow { key: key, slot_kind: MEMBER_SLOT_UNIQUE, member: member };
+    let ok: bool8 = |dyn|::push_in_place::<MemberRow>(@mutable index.rows, row);
+    transition ok {
+        false -> false,
         true -> {
-            index.rows[length] = MemberRow { key: key, slot_kind: MEMBER_SLOT_UNIQUE, member: member };
-            index.len = length + 1u64;
+            index.len = |dyn|::len::<MemberRow>(@index.rows);
             true
-        },
-        _ -> false
+        }
     }
 }
 
 machine mi_is_strictly_sorted(
-    index: @MemberIndex,
+    rows: @[MemberRow],
     names: @[u8],
     entry_index: u64,
     length: u64
 ) -> bool8
-    requires length <= MI_MAX_ROWS && entry_index <= length
+    requires length <= rows.length && entry_index <= length
     reaches none
     terminates by length - entry_index {
-    transition entry_index + 1u64 < length {
+    transition entry_index < length && length - entry_index > 1u64 {
         true -> {
-            let cmp: i8 = mi_row_key_cmp(index.rows[entry_index].key, index.rows[entry_index + 1u64].key, names);
-            transition cmp < 0i8 {
-                true -> mi_is_strictly_sorted(index, names, entry_index + 1u64, length),
-                _ -> false
+            let next_index: u64 = entry_index + 1u64;
+            transition next_index < length {
+                false -> true,
+                true -> {
+                    let cmp: i8 = mi_row_key_cmp(rows[entry_index].key, rows[next_index].key, names);
+                    transition cmp < 0i8 {
+                        true -> mi_is_strictly_sorted(rows, names, next_index, length),
+                        _ -> false
+                    }
+                }
             }
         },
         false -> true
@@ -208,12 +239,12 @@ machine mi_is_strictly_sorted(
 }
 
 machine mi_sift_down(
-    index: @mutable MemberIndex,
+    rows: @mutable [MemberRow],
     names: @[u8],
     heap_len: u64,
     root_index: u64
 )
-    requires heap_len <= MI_MAX_ROWS && root_index < heap_len
+    requires heap_len <= rows.length && root_index < heap_len
     reaches none
     terminates by heap_len - root_index {
     let remaining_after_root: u64 = (heap_len - root_index) - 1u64;
@@ -224,19 +255,19 @@ machine mi_sift_down(
             let largest_child: u64 = match tail_count > 1u64 {
                 true -> {
                     let right_child: u64 = heap_len - (tail_count - 1u64);
-                    match mi_row_key_cmp(index.rows[left_child].key, index.rows[right_child].key, names) < 0i8 {
+                    match mi_row_key_cmp(rows[left_child].key, rows[right_child].key, names) < 0i8 {
                         true -> right_child,
                         false -> left_child
                     }
                 },
                 false -> left_child
             };
-            transition heap_len - largest_child < heap_len - root_index && mi_row_key_cmp(index.rows[root_index].key, index.rows[largest_child].key, names) < 0i8 {
+            transition heap_len - largest_child < heap_len - root_index && mi_row_key_cmp(rows[root_index].key, rows[largest_child].key, names) < 0i8 {
                 true -> {
-                    let temporary: MemberRow = index.rows[root_index];
-                    index.rows[root_index] = index.rows[largest_child];
-                    index.rows[largest_child] = temporary;
-                    mi_sift_down(index, names, heap_len, largest_child)
+                    let temporary: MemberRow = rows[root_index];
+                    rows[root_index] = rows[largest_child];
+                    rows[largest_child] = temporary;
+                    mi_sift_down(rows, names, heap_len, largest_child)
                 },
                 false -> {}
             }
@@ -246,57 +277,57 @@ machine mi_sift_down(
 }
 
 machine mi_build_heap(
-    index: @mutable MemberIndex,
+    rows: @mutable [MemberRow],
     names: @[u8],
     length: u64,
     remaining: u64
 )
-    requires length <= MI_MAX_ROWS && remaining <= length
+    requires length <= rows.length && remaining <= length
     reaches none
     terminates by remaining {
     transition remaining > 0u64 {
         true -> {
             let node_index: u64 = remaining - 1u64;
-            mi_sift_down(index, names, length, node_index);
-            mi_build_heap(index, names, length, node_index)
+            mi_sift_down(rows, names, length, node_index);
+            mi_build_heap(rows, names, length, node_index)
         },
         false -> {}
     }
 }
 
 machine mi_extract_heap(
-    index: @mutable MemberIndex,
+    rows: @mutable [MemberRow],
     names: @[u8],
     heap_len: u64
 )
-    requires heap_len <= MI_MAX_ROWS
+    requires heap_len <= rows.length
     reaches none
     terminates by heap_len {
     transition heap_len > 1u64 {
         true -> {
             let last_index: u64 = heap_len - 1u64;
-            let top_row: MemberRow = index.rows[0u64];
-            index.rows[0u64] = index.rows[last_index];
-            index.rows[last_index] = top_row;
-            mi_sift_down(index, names, last_index, 0u64);
-            mi_extract_heap(index, names, last_index)
+            let top_row: MemberRow = rows[0u64];
+            rows[0u64] = rows[last_index];
+            rows[last_index] = top_row;
+            mi_sift_down(rows, names, last_index, 0u64);
+            mi_extract_heap(rows, names, last_index)
         },
         false -> {}
     }
 }
 
 machine mi_heapsort(
-    index: @mutable MemberIndex,
+    rows: @mutable [MemberRow],
     names: @[u8],
     length: u64
 )
-    requires length <= MI_MAX_ROWS
+    requires length <= rows.length
     reaches none {
     transition length <= 1u64 {
         true -> {},
         _ -> {
-            mi_build_heap(index, names, length, length / 2u64);
-            mi_extract_heap(index, names, length)
+            mi_build_heap(rows, names, length, length / 2u64);
+            mi_extract_heap(rows, names, length)
         }
     }
 }
@@ -304,29 +335,29 @@ machine mi_heapsort(
 // Compact duplicate `(owner, name)` keys in-place by marking the retained
 // slot as `MEMBER_SLOT_AMBIGUOUS`.
 machine mi_compact_duplicates(
-    index: @mutable MemberIndex,
+    rows: @mutable [MemberRow],
     names: @[u8],
     read_idx: u64,
     write_idx: u64,
     length: u64
 ) -> u64
-    requires length <= MI_MAX_ROWS && write_idx >= 1u64 && write_idx <= read_idx && read_idx <= length
+    requires length <= rows.length && write_idx >= 1u64 && write_idx <= read_idx && read_idx <= length
     ensures result <= length
     reaches none
     terminates by length - read_idx {
     transition read_idx < length {
         true -> {
-            let current: MemberRow = index.rows[read_idx];
-            let prev: MemberRow = index.rows[write_idx - 1u64];
+            let current: MemberRow = rows[read_idx];
+            let prev: MemberRow = rows[write_idx - 1u64];
             let cmp: i8 = mi_row_key_cmp(prev.key, current.key, names);
             transition cmp == 0i8 {
                 true -> {
-                    index.rows[write_idx - 1u64].slot_kind = MEMBER_SLOT_AMBIGUOUS;
-                    mi_compact_duplicates(index, names, read_idx + 1u64, write_idx, length)
+                    rows[write_idx - 1u64].slot_kind = MEMBER_SLOT_AMBIGUOUS;
+                    mi_compact_duplicates(rows, names, read_idx + 1u64, write_idx, length)
                 },
                 _ -> {
-                    index.rows[write_idx] = current;
-                    mi_compact_duplicates(index, names, read_idx + 1u64, write_idx + 1u64, length)
+                    rows[write_idx] = current;
+                    mi_compact_duplicates(rows, names, read_idx + 1u64, write_idx + 1u64, length)
                 }
             }
         },
@@ -339,14 +370,16 @@ public machine mi_finalize(
     names: @[u8]
 )
     reaches none {
+    let rows: @mutable [MemberRow] = |dyn|::as_mut_slice::<MemberRow>(@mutable index.rows);
     let length: u64 = index.len;
-    transition length > 1u64 && length <= MI_MAX_ROWS {
+    transition length > 1u64 && length <= rows.length {
         true -> {
-            transition mi_is_strictly_sorted(index, names, 0u64, length) {
+            transition mi_is_strictly_sorted(@rows[..], names, 0u64, length) {
                 true -> {},
                 _ -> {
-                    mi_heapsort(index, names, length);
-                    let compacted: u64 = mi_compact_duplicates(index, names, 1u64, 1u64, length);
+                    mi_heapsort(rows, names, length);
+                    let compacted: u64 = mi_compact_duplicates(rows, names, 1u64, 1u64, length);
+                    |dyn|::truncate::<MemberRow>(@mutable index.rows, compacted);
                     index.len = compacted;
                 }
             }
@@ -356,7 +389,7 @@ public machine mi_finalize(
 }
 
 machine mi_bsearch(
-    index: @MemberIndex,
+    rows: @[MemberRow],
     names: @[u8],
     limit: u64,
     low_index: u64,
@@ -365,7 +398,7 @@ machine mi_bsearch(
     owner_generation: u32,
     query: @[u8]
 ) -> MemberLookupResult
-    requires limit <= MI_MAX_ROWS && low_index <= limit && remaining_span <= limit - low_index
+    requires limit <= rows.length && low_index <= limit && remaining_span <= limit - low_index
     reaches none
     terminates by remaining_span {
     transition remaining_span == 0u64 {
@@ -376,7 +409,7 @@ machine mi_bsearch(
                 false -> MemberLookupResult { status: MEMBER_LOOKUP_NOT_FOUND, member: mi_empty_member() },
                 true -> {
                     let mid_index: u64 = low_index + half_span;
-                    let row: MemberRow = index.rows[mid_index];
+                    let row: MemberRow = rows[mid_index];
                     let cmp: i8 = mi_key_cmp_slices(
                         row.key.owner_index,
                         row.key.owner_generation,
@@ -404,8 +437,8 @@ machine mi_bsearch(
                         _ -> {
                             transition cmp < 0i8 {
                                 true ->
-                                    mi_bsearch(index, names, limit, mid_index + 1u64, (remaining_span - half_span) - 1u64, owner_index, owner_generation, query),
-                                _ -> mi_bsearch(index, names, limit, low_index, half_span, owner_index, owner_generation, query)
+                                    mi_bsearch(rows, names, limit, mid_index + 1u64, (remaining_span - half_span) - 1u64, owner_index, owner_generation, query),
+                                _ -> mi_bsearch(rows, names, limit, low_index, half_span, owner_index, owner_generation, query)
                             }
                         }
                     }
@@ -426,9 +459,10 @@ public machine mi_lookup_in_owner(
     query: @[u8]
 ) -> MemberLookupResult
     reaches none {
+    let rows: @[MemberRow] = |dyn|::as_slice::<MemberRow>(@index.rows);
     let length: u64 = index.len;
-    transition length > 0u64 && length <= MI_MAX_ROWS {
-        true -> mi_bsearch(index, names, length, 0u64, length, owner_index, owner_generation, query),
+    transition length > 0u64 && length <= rows.length {
+        true -> mi_bsearch(rows, names, length, 0u64, length, owner_index, owner_generation, query),
         _ -> MemberLookupResult { status: MEMBER_LOOKUP_NOT_FOUND, member: mi_empty_member() }
     }
 }

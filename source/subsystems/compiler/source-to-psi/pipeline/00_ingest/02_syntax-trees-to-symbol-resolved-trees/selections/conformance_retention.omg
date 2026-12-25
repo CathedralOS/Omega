@@ -4,13 +4,16 @@ Stage 00_ingest/02_syntax-trees-to-symbol-resolved-trees/selections/conformance_
 compaction from
 `source-rust/subsystems/compiler/source-to-psi/pipeline/00_ingest/02_syntax-trees-to-symbol-resolved-trees/src/selections/conformance_blocks.rs`.
 
-Uses flat sorted `SortedExpressionHandles` sets (zero `HashSet`s) and short-
-circuits when no synthesized default candidates exist.
+Uses growable `DynamicBuffer` storage and flat sorted `SortedExpressionHandles`
+sets (zero `HashSet`s, zero fixed machine cap) and short-circuits when no
+synthesized default candidates exist.
 */
 
+use {system}/virtual_memory/dynamic_buffer.omg as dyn;
+use {system}/virtual_memory/virtual_memory.omg as vm;
 use sorted_handles.omg as seh;
 
-public const CR_MAX_MACHINES: u64 = 128u64;
+const CR_INITIAL_CAPACITY: u64 = 16u64;
 public const ORDINAL_DISCARDED: u32 = 4294967295u32;
 
 public data MachineOwnerRow [copy] {
@@ -18,25 +21,72 @@ public data MachineOwnerRow [copy] {
     lexical_root: |seh|::ExprHandleKey;
 }
 
-public data RetentionPlan [copy] {
-    ordinals: [u32; 128];
+public data RetentionPlan [linear] {
+    ordinals: |dyn|::DynamicBuffer<u32>;
     machine_count: u64;
     retained_count: u32;
     discarded_count: u32;
 }
 
+public data CrCreateOutcome {
+    case Ok(plan: RetentionPlan);
+    case Failed;
+}
+
+public machine cr_create(
+) -> CrCreateOutcome
+    reaches |vm|::OsPageMemory {
+    match |dyn|::allocate_zeroed::<u32>(CR_INITIAL_CAPACITY) {
+        |dyn|::CreateOutcome::Failed -> CrCreateOutcome::Failed,
+        |dyn|::CreateOutcome::Ok { buffer } ->
+            CrCreateOutcome::Ok {
+                plan: RetentionPlan {
+                    ordinals: move buffer,
+                    machine_count: 0u64,
+                    retained_count: 0u32,
+                    discarded_count: 0u32
+                }
+            }
+    }
+}
+
+public machine cr_release(
+    plan: RetentionPlan
+)
+    reaches |vm|::OsPageMemory {
+    let RetentionPlan {
+        ordinals,
+        machine_count as _,
+        retained_count as _,
+        discarded_count as _
+    } = move plan;
+    |dyn|::release::<u32>(move ordinals);
+}
+
+public machine cr_ordinal_at(
+    plan: @RetentionPlan,
+    index: u64
+) -> u32
+    reaches none {
+    let ordinals: @[u32] = |dyn|::as_slice::<u32>(@plan.ordinals);
+    transition index < ordinals.length {
+        true -> ordinals[index],
+        false -> ORDINAL_DISCARDED
+    }
+}
+
 machine cr_fill_identity(
-    plan: @mutable RetentionPlan,
+    ordinals: @mutable [u32],
     index: u64,
     count: u64
 )
-    requires count <= CR_MAX_MACHINES && index <= count
+    requires count <= ordinals.length && count <= 4294967294u64 && index <= count
     reaches none
     terminates by count - index {
     transition index < count {
         true -> {
-            plan.ordinals[index] = index as u32;
-            cr_fill_identity(plan, index + 1u64, count)
+            ordinals[index] = index as u32;
+            cr_fill_identity(ordinals, index + 1u64, count)
         },
         false -> {}
     }
@@ -47,22 +97,23 @@ machine cr_collect_discarded_roots(
     index: u64,
     selected: @|seh|::SortedExpressionHandles,
     discarded_roots: @mutable |seh|::SortedExpressionHandles
-)
+) -> bool8
     requires index <= candidates.length
-    reaches none
+    reaches |vm|::OsPageMemory
     terminates by candidates.length - index {
     transition index < candidates.length {
+        false -> true,
         true -> {
             let sym: |seh|::ExprHandleKey = candidates[index];
             transition !|seh|::seh_contains(selected, sym) {
-                true -> {
-                    _ = |seh|::seh_push_raw(discarded_roots, sym);
-                    cr_collect_discarded_roots(candidates, index + 1u64, selected, discarded_roots)
-                },
+                true ->
+                    match |seh|::seh_push_raw(discarded_roots, sym) {
+                        true -> cr_collect_discarded_roots(candidates, index + 1u64, selected, discarded_roots),
+                        false -> false
+                    },
                 _ -> cr_collect_discarded_roots(candidates, index + 1u64, selected, discarded_roots)
             }
-        },
-        false -> {}
+        }
     }
 }
 
@@ -71,11 +122,16 @@ machine cr_assign_ordinals(
     index: u64,
     count: u64,
     discarded_roots: @|seh|::SortedExpressionHandles,
-    plan: @mutable RetentionPlan,
+    ordinals: @mutable [u32],
     retained: u32,
     discarded: u32
-)
-    requires count <= CR_MAX_MACHINES && count <= machines.length && index <= count && (retained as u64) <= index && (discarded as u64) <= index
+) -> [u32; 2]
+    requires count <= ordinals.length
+        && count <= 4294967294u64
+        && count <= machines.length
+        && index <= count
+        && (retained as u64) <= index
+        && (discarded as u64) <= index
     reaches none
     terminates by count - index {
     transition index < count {
@@ -83,20 +139,16 @@ machine cr_assign_ordinals(
             let root: |seh|::ExprHandleKey = machines[index].lexical_root;
             transition |seh|::seh_contains(discarded_roots, root) {
                 true -> {
-                    plan.ordinals[index] = ORDINAL_DISCARDED;
-                    cr_assign_ordinals(machines, index + 1u64, count, discarded_roots, plan, retained, discarded + 1u32)
+                    ordinals[index] = ORDINAL_DISCARDED;
+                    cr_assign_ordinals(machines, index + 1u64, count, discarded_roots, ordinals, retained, discarded + 1u32)
                 },
                 _ -> {
-                    plan.ordinals[index] = retained;
-                    cr_assign_ordinals(machines, index + 1u64, count, discarded_roots, plan, retained + 1u32, discarded)
+                    ordinals[index] = retained;
+                    cr_assign_ordinals(machines, index + 1u64, count, discarded_roots, ordinals, retained + 1u32, discarded)
                 }
             }
         },
-        _ -> {
-            plan.machine_count = count;
-            plan.retained_count = retained;
-            plan.discarded_count = discarded;
-        }
+        _ -> [retained, discarded]
     }
 }
 
@@ -108,31 +160,50 @@ public machine cr_plan_retention(
     synthesized_candidates: @[|seh|::ExprHandleKey],
     discarded_roots_scratch: @mutable |seh|::SortedExpressionHandles,
     plan: @mutable RetentionPlan
-)
-    requires machines.length <= CR_MAX_MACHINES
-    reaches none {
+) -> bool8
+    reaches |vm|::OsPageMemory {
     let count: u64 = machines.length;
-    transition synthesized_candidates.length == 0u64 {
+    transition count <= 4294967294u64 && |dyn|::resize_zeroed_in_place::<u32>(@mutable plan.ordinals, count) {
+        false -> false,
         true -> {
-            cr_fill_identity(plan, 0u64, count);
-            plan.machine_count = count;
-            plan.retained_count = count as u32;
-            plan.discarded_count = 0u32;
-        },
-        _ -> {
-            |seh|::seh_reset(discarded_roots_scratch);
-            cr_collect_discarded_roots(synthesized_candidates, 0u64, selected_realizations, discarded_roots_scratch);
-            |seh|::seh_finalize(discarded_roots_scratch);
-            transition discarded_roots_scratch.len == 0u64 {
-                true -> {
-                    cr_fill_identity(plan, 0u64, count);
-                    plan.machine_count = count;
-                    plan.retained_count = count as u32;
-                    plan.discarded_count = 0u32;
-                },
-                _ -> {
-                    cr_assign_ordinals(machines, 0u64, count, discarded_roots_scratch, plan, 0u32, 0u32);
-                }
+            let ordinals: @mutable [u32] = |dyn|::as_mut_slice::<u32>(@mutable plan.ordinals);
+            transition count <= ordinals.length {
+                false -> false,
+                true ->
+                    match synthesized_candidates.length == 0u64 {
+                        true -> {
+                            cr_fill_identity(ordinals, 0u64, count);
+                            plan.machine_count = count;
+                            plan.retained_count = count as u32;
+                            plan.discarded_count = 0u32;
+                            true
+                        },
+                        false -> {
+                            |seh|::seh_reset(discarded_roots_scratch);
+                            transition cr_collect_discarded_roots(synthesized_candidates, 0u64, selected_realizations, discarded_roots_scratch) {
+                                false -> false,
+                                true -> {
+                                    |seh|::seh_finalize(discarded_roots_scratch);
+                                    transition discarded_roots_scratch.len == 0u64 {
+                                        true -> {
+                                            cr_fill_identity(ordinals, 0u64, count);
+                                            plan.machine_count = count;
+                                            plan.retained_count = count as u32;
+                                            plan.discarded_count = 0u32;
+                                            true
+                                        },
+                                        _ -> {
+                                            let counts: [u32; 2] = cr_assign_ordinals(machines, 0u64, count, discarded_roots_scratch, ordinals, 0u32, 0u32);
+                                            plan.machine_count = count;
+                                            plan.retained_count = counts[0u64];
+                                            plan.discarded_count = counts[1u64];
+                                            true
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
             }
         }
     }
