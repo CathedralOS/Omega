@@ -1,6 +1,8 @@
 // Core physical-register vocabulary (`RegisterUnit`, `RegisterView`, `RegisterClass`,
 // `RegisterWriteSemantics`) and digest-encoding helpers.
 
+use std::sync::Arc;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct RegisterUnitId(pub u16);
 
@@ -24,7 +26,7 @@ pub enum RegisterUnitKind {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RegisterUnit {
     pub id: RegisterUnitId,
-    pub name: String,
+    pub name: Arc<str>,
     pub bits: u16, // Must be non-zero.
     pub kind: RegisterUnitKind,
 }
@@ -42,7 +44,7 @@ pub enum RegisterWriteSemantics {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RegisterView {
     pub id: RegisterViewId,
-    pub name: String,
+    pub name: Arc<str>,
     pub class: RegisterClassId,
     pub units: Vec<RegisterUnitId>, // Storage units occupied by a live value in this view.
     pub write_units: Vec<RegisterUnitId>, // Storage units modified by the view's canonical write behavior.
@@ -78,7 +80,7 @@ impl RegisterView {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RegisterClass {
     pub id: RegisterClassId,
-    pub name: String,
+    pub name: Arc<str>,
     pub views: Vec<RegisterViewId>,
 }
 
@@ -130,7 +132,7 @@ mod tests {
 
         let make_view = |id: u16, units: &[u16], write_units: &[u16]| RegisterView {
             id: RegisterViewId(id),
-            name: format!("r{id}"),
+            name: format!("r{id}").into(),
             class: RegisterClassId(0),
             units: units.iter().copied().map(RegisterUnitId).collect(),
             write_units: write_units.iter().copied().map(RegisterUnitId).collect(),

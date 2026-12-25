@@ -242,7 +242,7 @@ fn active_reservation_profile_is_exact_canonical_and_model_bound() {
     .unwrap();
     assert_ne!(windows.identity(), validated.identity());
     let mut changed_model = miniature_model();
-    changed_model.units[0].name.push_str(".changed");
+    changed_model.units[0].name = format!("{}.changed", changed_model.units[0].name).into();
     let changed_model = validate_physical_register_model(changed_model).unwrap();
     let changed_model_profile =
         validate_register_reservation_profile(profile.clone(), target, &changed_model).unwrap();

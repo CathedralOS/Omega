@@ -102,19 +102,19 @@ fn fixed_machine_register_views_are_target_owned() {
 fn preservation_convention_is_selected_by_exact_target_policy() {
     let model = crate::validated_aarch64_physical_register_model();
     assert_eq!(
-        aarch64_preservation_convention_for_target(model, NativeTarget::linux_arm64())
+        &*aarch64_preservation_convention_for_target(model, NativeTarget::linux_arm64())
             .unwrap()
             .name,
         "aapcs64"
     );
     assert_eq!(
-        aarch64_preservation_convention_for_target(model, NativeTarget::macos_arm64())
+        &*aarch64_preservation_convention_for_target(model, NativeTarget::macos_arm64())
             .unwrap()
             .name,
         "darwin-aapcs64"
     );
     assert_eq!(
-        aarch64_preservation_convention_for_target(model, NativeTarget::windows_arm64())
+        &*aarch64_preservation_convention_for_target(model, NativeTarget::windows_arm64())
             .unwrap()
             .name,
         "darwin-aapcs64"
@@ -132,7 +132,7 @@ fn platform_register_overlay_reserves_x18_on_apple_and_windows_only() {
     let overlay = model
         .reservations
         .iter()
-        .find(|overlay| overlay.name == AARCH64_PLATFORM_RESERVATION_OVERLAY)
+        .find(|overlay| &*overlay.name == AARCH64_PLATFORM_RESERVATION_OVERLAY)
         .unwrap();
     let x18 = &model.view_named("x18").unwrap().units;
     assert_eq!(&overlay.units, x18);

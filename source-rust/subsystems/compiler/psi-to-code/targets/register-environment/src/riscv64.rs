@@ -35,13 +35,13 @@ pub fn validated_riscv64_physical_register_model() -> &'static ValidatedPhysical
     static MODEL: LazyLock<ValidatedPhysicalRegisterModel> = LazyLock::new(|| {
         let mut builder = PhysicalModelBuilder::with_classes(&["gpr64", "fpr64"]);
         for number in 0..32u8 {
-            let name = format!("x{number}");
+            let name: std::sync::Arc<str> = format!("x{number}").into();
             let kind = if number == 2 {
                 RegisterUnitKind::StackPointer
             } else {
                 RegisterUnitKind::IntegerLane
             };
-            let unit = builder.unit(name.clone(), 64, kind);
+            let unit = builder.unit(std::sync::Arc::clone(&name), 64, kind);
             builder.view(
                 name,
                 RegisterClassId(0),
@@ -53,8 +53,12 @@ pub fn validated_riscv64_physical_register_model() -> &'static ValidatedPhysical
             );
         }
         for number in 0..32u8 {
-            let name = format!("f{number}");
-            let unit = builder.unit(name.clone(), 64, RegisterUnitKind::VectorLane);
+            let name: std::sync::Arc<str> = format!("f{number}").into();
+            let unit = builder.unit(
+                std::sync::Arc::clone(&name),
+                64,
+                RegisterUnitKind::VectorLane,
+            );
             builder.view(
                 name,
                 RegisterClassId(1),

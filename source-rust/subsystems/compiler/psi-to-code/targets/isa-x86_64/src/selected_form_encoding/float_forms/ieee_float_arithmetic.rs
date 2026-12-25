@@ -1581,7 +1581,7 @@ fn resolve_gpr64_code(
     if view.bits != 64 || !view.allocatable {
         return Err(Error::UnknownOrNonGpr64View(id));
     }
-    match view.name.as_str() {
+    match view.name.as_ref() {
         "rax" => Ok(0),
         "rcx" => Ok(1),
         "rdx" => Ok(2),

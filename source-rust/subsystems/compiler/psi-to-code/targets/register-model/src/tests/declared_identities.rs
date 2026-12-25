@@ -25,12 +25,12 @@ fn physical_identity_is_deterministic_and_binds_every_declaration_family() {
         Box::new(|model| model.architecture = Architecture::Aarch64),
         Box::new(|model| model.units.swap(0, 1)),
         Box::new(|model| model.units[0].id = RegisterUnitId(9)),
-        Box::new(|model| model.units[0].name.push_str(".changed")),
+        Box::new(|model| model.units[0].name = format!("{}.changed", model.units[0].name).into()),
         Box::new(|model| model.units[0].bits = 128),
         Box::new(|model| model.units[0].kind = RegisterUnitKind::Flags),
         Box::new(|model| model.views.swap(0, 1)),
         Box::new(|model| model.views[0].id = RegisterViewId(9)),
-        Box::new(|model| model.views[0].name.push_str(".changed")),
+        Box::new(|model| model.views[0].name = format!("{}.changed", model.views[0].name).into()),
         Box::new(|model| model.views[0].class = RegisterClassId(1)),
         Box::new(|model| model.views[0].units.push(RegisterUnitId(1))),
         Box::new(|model| model.views[0].write_units.push(RegisterUnitId(1))),
@@ -41,9 +41,13 @@ fn physical_identity_is_deterministic_and_binds_every_declaration_family() {
         Box::new(|model| model.views[0].allocatable = false),
         Box::new(|model| model.classes.swap(0, 1)),
         Box::new(|model| model.classes[0].id = RegisterClassId(9)),
-        Box::new(|model| model.classes[0].name.push_str(".changed")),
+        Box::new(|model| {
+            model.classes[0].name = format!("{}.changed", model.classes[0].name).into()
+        }),
         Box::new(|model| model.classes[0].views.push(RegisterViewId(1))),
-        Box::new(|model| model.conventions[0].name.push_str(".changed")),
+        Box::new(|model| {
+            model.conventions[0].name = format!("{}.changed", model.conventions[0].name).into()
+        }),
         Box::new(|model| model.conventions[0].argument_views.push(RegisterViewId(1))),
         Box::new(|model| model.conventions[0].result_views.push(RegisterViewId(1))),
         Box::new(|model| model.conventions[0].caller_saved.clear()),
@@ -52,7 +56,9 @@ fn physical_identity_is_deterministic_and_binds_every_declaration_family() {
         Box::new(|model| model.conventions[0].stack_alignment = 32),
         Box::new(|model| model.conventions[0].red_zone_bytes = 64),
         Box::new(|model| model.reservations.swap(0, 1)),
-        Box::new(|model| model.reservations[0].name.push_str(".changed")),
+        Box::new(|model| {
+            model.reservations[0].name = format!("{}.changed", model.reservations[0].name).into()
+        }),
         Box::new(|model| model.reservations[0].reason = ReservationReason::FramePointer),
         Box::new(|model| model.reservations[0].units.push(RegisterUnitId(1))),
     ];
@@ -78,7 +84,7 @@ fn catalog_identity_binds_physical_identity_and_every_constraint_family() {
     );
 
     let mut changed_physical = miniature_model();
-    changed_physical.units[0].name.push_str(".changed");
+    changed_physical.units[0].name = format!("{}.changed", changed_physical.units[0].name).into();
     let changed_physical = validate_physical_register_model(changed_physical).unwrap();
     assert_ne!(
         baseline,

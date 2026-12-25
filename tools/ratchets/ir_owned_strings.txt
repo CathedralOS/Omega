@@ -78,11 +78,6 @@
 6 source-rust/subsystems/compiler/psi-to-code/targets/calling-conventions/src/host_operations.rs
 2 source-rust/subsystems/compiler/psi-to-code/targets/calling-conventions/src/plans/plans.rs
 1 source-rust/subsystems/compiler/psi-to-code/targets/calling-conventions/src/process_entry.rs
-3 source-rust/subsystems/compiler/psi-to-code/targets/layout/src/boundary_values/recipes.rs
-4 source-rust/subsystems/compiler/psi-to-code/targets/register-model/src/preservation_storage.rs
-1 source-rust/subsystems/compiler/psi-to-code/targets/register-model/src/register_model.rs
-3 source-rust/subsystems/compiler/psi-to-code/targets/register-model/src/register_vocabulary.rs
-4 source-rust/subsystems/compiler/psi-to-code/targets/register-model/src/reservation_profiles.rs
 1 source-rust/subsystems/compiler/psi-to-code/targets/wasm/src/codec/leb128.rs
 5 source-rust/subsystems/compiler/psi-to-code/targets/wasm/src/codec/module.rs
 1 source-rust/subsystems/compiler/psi-to-code/targets/wasm/src/component/mod.rs

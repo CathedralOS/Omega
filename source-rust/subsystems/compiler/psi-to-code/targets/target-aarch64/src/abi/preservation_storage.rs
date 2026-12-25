@@ -75,12 +75,12 @@ pub fn aarch64_preservation_storage_catalog(
     let mut groups = Vec::with_capacity(AARCH64_PRESERVATION_GROUPS.len());
     for (index, &(name, view_id)) in AARCH64_PRESERVATION_GROUPS.iter().enumerate() {
         let view = &views[usize::from(view_id.0)];
-        debug_assert_eq!(view.name, name);
+        debug_assert_eq!(view.name.as_ref(), name);
         groups.push(PreservationStorageGroup {
             id: PreservationStorageGroupId(
                 u16::try_from(index).expect("AArch64 preservation group id fits u16"),
             ),
-            name: name.to_owned(),
+            name: std::sync::Arc::clone(&view.name),
             storage_view: view.id,
             preserved_units: view.units.clone(),
             size_bytes: 8,
@@ -116,10 +116,7 @@ mod tests {
         let groups = &catalog.catalog().groups;
         assert_eq!(groups.len(), 19);
         assert_eq!(
-            groups
-                .iter()
-                .map(|group| group.name.as_str())
-                .collect::<Vec<_>>(),
+            groups.iter().map(|group| &*group.name).collect::<Vec<_>>(),
             [
                 "x19", "x20", "x21", "x22", "x23", "x24", "x25", "x26", "x27", "x28", "x29", "d8",
                 "d9", "d10", "d11", "d12", "d13", "d14", "d15",
@@ -143,8 +140,8 @@ mod tests {
             aarch64_preservation_storage_catalog(model, NativeTarget::macos_arm64()).unwrap();
         assert_exact_groups(&aapcs);
         assert_exact_groups(&darwin);
-        assert_eq!(aapcs.catalog().convention, "aapcs64");
-        assert_eq!(darwin.catalog().convention, "darwin-aapcs64");
+        assert_eq!(&*aapcs.catalog().convention, "aapcs64");
+        assert_eq!(&*darwin.catalog().convention, "darwin-aapcs64");
         assert_ne!(aapcs.identity(), darwin.identity());
         assert_eq!(aapcs.catalog().groups, darwin.catalog().groups);
     }
@@ -164,7 +161,7 @@ mod tests {
             .model()
             .conventions
             .iter()
-            .find(|row| row.name == "aapcs64")
+            .find(|row| &*row.name == "aapcs64")
             .unwrap();
         assert_eq!(
             catalog
@@ -198,7 +195,7 @@ mod tests {
         );
 
         let mut changed = aarch64_physical_register_model();
-        changed.units[0].name.push_str(".changed");
+        changed.units[0].name = format!("{}.changed", changed.units[0].name).into();
         let changed = validate_physical_register_model(changed).unwrap();
         assert_eq!(
             aarch64_preservation_storage_catalog(&changed, NativeTarget::linux_arm64()),

@@ -371,7 +371,7 @@ impl IpraContext {
         let mut frame_scratch_units = UnitBitSet::default();
         if environment.target().architecture == Architecture::Aarch64 {
             for view in &model.views {
-                if matches!(view.name.as_str(), "x16" | "x17") {
+                if matches!(view.name.as_ref(), "x16" | "x17") {
                     frame_scratch_units.extend_slice(&view.units);
                 }
             }
@@ -827,7 +827,7 @@ fn extended_argument_writes(
         }
         if let Some(view) = operand.fixed_view.and_then(|id| physical.model().view(id))
             && matches!(
-                (architecture, view.name.as_str()),
+                (architecture, view.name.as_ref()),
                 (
                     Architecture::Aarch64,
                     "x9" | "x10" | "x11" | "x12" | "x13" | "x14" | "x15"
@@ -2053,7 +2053,7 @@ mod tests {
                 .model()
                 .views
                 .iter()
-                .find(|v| v.name == scratch_name)
+                .find(|v| &*v.name == scratch_name)
                 .unwrap();
             for unit in &view.units {
                 assert!(

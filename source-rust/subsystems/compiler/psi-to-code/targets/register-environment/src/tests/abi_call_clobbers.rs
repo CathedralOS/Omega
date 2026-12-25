@@ -183,7 +183,7 @@ fn convention_for(
         | Architecture::Riscv64 => unreachable!(),
     }
     .expect("the supported target selects one preservation convention");
-    assert_eq!(convention.name, case.convention);
+    assert_eq!(&*convention.name, case.convention);
     convention
 }
 
