@@ -48,6 +48,13 @@ public const VIEW_RIP: u16 = 87u16;
 public const VIEW_MXCSR: u16 = 88u16;
 public const VIEW_YMM0_BASE: u16 = 89u16;
 public const VIEW_ZMM16_BASE: u16 = 105u16;
+public const VIEW_ZMM0_BASE: u16 = 121u16;
+public const VIEW_XMM16_BASE: u16 = 137u16;
+public const VIEW_YMM16_BASE: u16 = 153u16;
+
+public const VECTOR_BANK_XMM: u8 = 0u8;
+public const VECTOR_BANK_YMM: u8 = 1u8;
+public const VECTOR_BANK_ZMM: u8 = 2u8;
 
 // Exact canonical table counts for the x86-64 physical register model.
 public const X86_UNIT_COUNT: u64 = 116u64;
@@ -62,6 +69,16 @@ public const CONV_INDEX_MICROSOFT_X64: u64 = 1u64;
 public data OptViewId [copy] {
     some: bool8;
     view_id: u16;
+}
+
+public data OptRegEncoding [copy] {
+    some: bool8;
+    encoding: u8;
+}
+
+public data OptMachineRegister [copy] {
+    some: bool8;
+    register: |na|::MachineRegister;
 }
 
 public data OptConventionIndex [copy] {
@@ -99,6 +116,220 @@ data AppendRange [copy] {
 data StepOut [copy] {
     ok: bool8;
     pos: u64;
+}
+
+public machine requires_vl(
+    model_identity: @[u8; 32],
+    canonical_identity: @[u8; 32],
+    view_id: u16
+) -> bool8 {
+    view_id >= VIEW_XMM16_BASE && view_id < VIEW_YMM16_BASE + 16u16 && |af|::digest32_eq(model_identity, canonical_identity)
+}
+
+public machine encoding(
+    bank: u8,
+    model_identity: @[u8; 32],
+    canonical_identity: @[u8; 32],
+    views: @[|rv|::RegisterView],
+    view_id: u16
+) -> OptRegEncoding {
+    transition !|af|::digest32_eq(model_identity, canonical_identity) || (view_id as u64) >= views.length {
+        true -> OptRegEncoding { some: false, encoding: 0u8 },
+        false -> {
+            let view: |rv|::RegisterView = views[view_id as u64];
+            transition {
+                !view.allocatable -> OptRegEncoding { some: false, encoding: 0u8 },
+                bank == VECTOR_BANK_XMM -> decode_vector_bank(view.class_id, view_id, CLASS_VECTOR128, VIEW_XMM0_BASE, VIEW_XMM16_BASE),
+                bank == VECTOR_BANK_YMM -> decode_vector_bank(view.class_id, view_id, CLASS_VECTOR256, VIEW_YMM0_BASE, VIEW_YMM16_BASE),
+                bank == VECTOR_BANK_ZMM -> decode_vector_bank(view.class_id, view_id, CLASS_VECTOR512, VIEW_ZMM0_BASE, VIEW_ZMM16_BASE),
+                _ -> OptRegEncoding { some: false, encoding: 0u8 }
+            }
+        }
+    }
+
+    machine decode_vector_bank(
+        actual_class: u16,
+        view_id: u16,
+        expected_class: u16,
+        low: u16,
+        high: u16
+    ) -> OptRegEncoding
+        requires low <= 65519u16 && high <= 65519u16 {
+        transition {
+            actual_class != expected_class -> OptRegEncoding { some: false, encoding: 0u8 },
+            view_id >= low && view_id - low < 16u16 -> OptRegEncoding { some: true, encoding: (view_id - low) as u8 },
+            view_id >= high && view_id - high < 16u16 -> OptRegEncoding { some: true, encoding: ((view_id - high) + 16u16) as u8 },
+            _ -> OptRegEncoding { some: false, encoding: 0u8 }
+        }
+    }
+}
+
+// The inverse of `x86_64_fixed_register_view`, including the stack pointer.
+public machine x86_64_machine_register(
+    model_identity: @[u8; 32],
+    canonical_identity: @[u8; 32],
+    views: @[|rv|::RegisterView],
+    view_id: u16
+) -> OptMachineRegister {
+    transition !|af|::digest32_eq(model_identity, canonical_identity) {
+        true -> OptMachineRegister { some: false, register: |na|::reg_x86_gpr(0u8) },
+        false -> {
+            transition view_id {
+                0u16 -> OptMachineRegister { some: true, register: |na|::reg_x86_gpr(0u8) },
+                10u16 -> OptMachineRegister { some: true, register: |na|::reg_x86_gpr(1u8) },
+                15u16 -> OptMachineRegister { some: true, register: |na|::reg_x86_gpr(2u8) },
+                5u16 -> OptMachineRegister { some: true, register: |na|::reg_x86_gpr(3u8) },
+                32u16 -> OptMachineRegister { some: true, register: |na|::reg_x86_gpr(4u8) },
+                28u16 -> OptMachineRegister { some: true, register: |na|::reg_x86_gpr(5u8) },
+                20u16 -> OptMachineRegister { some: true, register: |na|::reg_x86_gpr(6u8) },
+                24u16 -> OptMachineRegister { some: true, register: |na|::reg_x86_gpr(7u8) },
+                36u16 -> OptMachineRegister { some: true, register: |na|::reg_x86_gpr(8u8) },
+                40u16 -> OptMachineRegister { some: true, register: |na|::reg_x86_gpr(9u8) },
+                44u16 -> OptMachineRegister { some: true, register: |na|::reg_x86_gpr(10u8) },
+                48u16 -> OptMachineRegister { some: true, register: |na|::reg_x86_gpr(11u8) },
+                52u16 -> OptMachineRegister { some: true, register: |na|::reg_x86_gpr(12u8) },
+                56u16 -> OptMachineRegister { some: true, register: |na|::reg_x86_gpr(13u8) },
+                60u16 -> OptMachineRegister { some: true, register: |na|::reg_x86_gpr(14u8) },
+                64u16 -> OptMachineRegister { some: true, register: |na|::reg_x86_gpr(15u8) },
+                _ -> {
+                    let xmm_enc: OptRegEncoding = encoding(VECTOR_BANK_XMM, model_identity, canonical_identity, views, view_id);
+                    transition xmm_enc.some {
+                        true -> OptMachineRegister { some: true, register: |na|::reg_x86_xmm(xmm_enc.encoding) },
+                        false -> OptMachineRegister { some: false, register: |na|::reg_x86_gpr(0u8) }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine canonical_view_id_named(
+    name: @[u8]
+) -> OptViewId {
+    transition {
+        |tp|::bytes_eq(name, "rax") -> OptViewId { some: true, view_id: VIEW_RAX },
+        |tp|::bytes_eq(name, "eax") -> OptViewId { some: true, view_id: 1u16 },
+        |tp|::bytes_eq(name, "ax") -> OptViewId { some: true, view_id: 2u16 },
+        |tp|::bytes_eq(name, "al") -> OptViewId { some: true, view_id: 3u16 },
+        |tp|::bytes_eq(name, "ah") -> OptViewId { some: true, view_id: 4u16 },
+        |tp|::bytes_eq(name, "rbx") -> OptViewId { some: true, view_id: VIEW_RBX },
+        |tp|::bytes_eq(name, "ebx") -> OptViewId { some: true, view_id: 6u16 },
+        |tp|::bytes_eq(name, "bx") -> OptViewId { some: true, view_id: 7u16 },
+        |tp|::bytes_eq(name, "bl") -> OptViewId { some: true, view_id: 8u16 },
+        |tp|::bytes_eq(name, "bh") -> OptViewId { some: true, view_id: 9u16 },
+        |tp|::bytes_eq(name, "rcx") -> OptViewId { some: true, view_id: VIEW_RCX },
+        |tp|::bytes_eq(name, "ecx") -> OptViewId { some: true, view_id: 11u16 },
+        |tp|::bytes_eq(name, "cx") -> OptViewId { some: true, view_id: 12u16 },
+        |tp|::bytes_eq(name, "cl") -> OptViewId { some: true, view_id: 13u16 },
+        |tp|::bytes_eq(name, "ch") -> OptViewId { some: true, view_id: 14u16 },
+        |tp|::bytes_eq(name, "rdx") -> OptViewId { some: true, view_id: VIEW_RDX },
+        |tp|::bytes_eq(name, "edx") -> OptViewId { some: true, view_id: 16u16 },
+        |tp|::bytes_eq(name, "dx") -> OptViewId { some: true, view_id: 17u16 },
+        |tp|::bytes_eq(name, "dl") -> OptViewId { some: true, view_id: 18u16 },
+        |tp|::bytes_eq(name, "dh") -> OptViewId { some: true, view_id: 19u16 },
+        |tp|::bytes_eq(name, "rsi") -> OptViewId { some: true, view_id: VIEW_RSI },
+        |tp|::bytes_eq(name, "esi") -> OptViewId { some: true, view_id: 21u16 },
+        |tp|::bytes_eq(name, "si") -> OptViewId { some: true, view_id: 22u16 },
+        |tp|::bytes_eq(name, "sil") -> OptViewId { some: true, view_id: 23u16 },
+        |tp|::bytes_eq(name, "rdi") -> OptViewId { some: true, view_id: VIEW_RDI },
+        |tp|::bytes_eq(name, "edi") -> OptViewId { some: true, view_id: 25u16 },
+        |tp|::bytes_eq(name, "di") -> OptViewId { some: true, view_id: 26u16 },
+        |tp|::bytes_eq(name, "dil") -> OptViewId { some: true, view_id: 27u16 },
+        |tp|::bytes_eq(name, "rbp") -> OptViewId { some: true, view_id: VIEW_RBP },
+        |tp|::bytes_eq(name, "ebp") -> OptViewId { some: true, view_id: 29u16 },
+        |tp|::bytes_eq(name, "bp") -> OptViewId { some: true, view_id: 30u16 },
+        |tp|::bytes_eq(name, "bpl") -> OptViewId { some: true, view_id: 31u16 },
+        |tp|::bytes_eq(name, "rsp") -> OptViewId { some: true, view_id: VIEW_RSP },
+        |tp|::bytes_eq(name, "esp") -> OptViewId { some: true, view_id: 33u16 },
+        |tp|::bytes_eq(name, "sp") -> OptViewId { some: true, view_id: 34u16 },
+        |tp|::bytes_eq(name, "spl") -> OptViewId { some: true, view_id: 35u16 },
+        |tp|::bytes_eq(name, "rflags") -> OptViewId { some: true, view_id: VIEW_RFLAGS },
+        |tp|::bytes_eq(name, "condition_flags") -> OptViewId { some: true, view_id: VIEW_CONDITION_FLAGS },
+        |tp|::bytes_eq(name, "control_flags") -> OptViewId { some: true, view_id: VIEW_CONTROL_FLAGS },
+        |tp|::bytes_eq(name, "rip") -> OptViewId { some: true, view_id: VIEW_RIP },
+        |tp|::bytes_eq(name, "mxcsr") -> OptViewId { some: true, view_id: VIEW_MXCSR },
+        _ -> parse_indexed_view_name(name)
+    }
+
+    machine parse_indexed_view_name(
+        name: @[u8]
+    ) -> OptViewId {
+        transition {
+            name.length >= 2u64 && name.length <= 4u64 && name[0u64] == 114u8 -> parse_r8_r15_name(name),
+            (name.length == 4u64 || name.length == 5u64) && name[1u64] == 109u8 && name[2u64] == 109u8 -> parse_vector_name(name),
+            _ -> OptViewId { some: false, view_id: 0u16 }
+        }
+    }
+
+    machine parse_r8_r15_name(
+        name: @[u8]
+    ) -> OptViewId
+        requires name.length >= 2u64 && name.length <= 4u64 {
+        let d0: u8 = name[1u64];
+        transition {
+            d0 == 56u8 || d0 == 57u8 -> finish_r8_r15((d0 - 56u8) as u16, name, 2u64),
+            d0 == 49u8 && name.length >= 3u64 && name[2u64] >= 48u8 && name[2u64] <= 53u8 -> finish_r8_r15(2u16 + ((name[2u64] - 48u8) as u16), name, 3u64),
+            _ -> OptViewId { some: false, view_id: 0u16 }
+        }
+    }
+
+    machine finish_r8_r15(
+        slot: u16,
+        name: @[u8],
+        suffix_pos: u64
+    ) -> OptViewId
+        requires slot <= 7u16 && suffix_pos <= name.length {
+        let base_view: u16 = VIEW_R8 + slot * 4u16;
+        transition {
+            suffix_pos == name.length -> OptViewId { some: true, view_id: base_view },
+            suffix_pos + 1u64 != name.length -> OptViewId { some: false, view_id: 0u16 },
+            name[suffix_pos] == 100u8 -> OptViewId { some: true, view_id: base_view + 1u16 },
+            name[suffix_pos] == 119u8 -> OptViewId { some: true, view_id: base_view + 2u16 },
+            name[suffix_pos] == 98u8 -> OptViewId { some: true, view_id: base_view + 3u16 },
+            _ -> OptViewId { some: false, view_id: 0u16 }
+        }
+    }
+
+    machine parse_vector_name(
+        name: @[u8]
+    ) -> OptViewId
+        requires name.length == 4u64 || name.length == 5u64 {
+        let num_opt: OptRegEncoding = parse_vec_index(name);
+        transition !num_opt.some {
+            true -> OptViewId { some: false, view_id: 0u16 },
+            false -> {
+                let idx: u16 = num_opt.encoding as u16;
+                let prefix: u8 = name[0u64];
+                transition {
+                    prefix == 120u8 && idx < 16u16 -> OptViewId { some: true, view_id: VIEW_XMM0_BASE + idx },
+                    prefix == 120u8 -> OptViewId { some: true, view_id: VIEW_XMM16_BASE + (idx - 16u16) },
+                    prefix == 121u8 && idx < 16u16 -> OptViewId { some: true, view_id: VIEW_YMM0_BASE + idx },
+                    prefix == 121u8 -> OptViewId { some: true, view_id: VIEW_YMM16_BASE + (idx - 16u16) },
+                    prefix == 122u8 && idx < 16u16 -> OptViewId { some: true, view_id: VIEW_ZMM0_BASE + idx },
+                    prefix == 122u8 -> OptViewId { some: true, view_id: VIEW_ZMM16_BASE + (idx - 16u16) },
+                    _ -> OptViewId { some: false, view_id: 0u16 }
+                }
+            }
+        }
+    }
+
+    machine parse_vec_index(
+        name: @[u8]
+    ) -> OptRegEncoding
+        requires name.length == 4u64 || name.length == 5u64 {
+        let d0: u8 = name[3u64];
+        transition {
+            name.length == 4u64 && d0 >= 48u8 && d0 <= 57u8 -> OptRegEncoding { some: true, encoding: d0 - 48u8 },
+            name.length == 5u64 && d0 >= 49u8 && d0 <= 51u8 && name[4u64] >= 48u8 && name[4u64] <= 57u8 -> {
+                let value: u8 = (d0 - 48u8) * 10u8 + (name[4u64] - 48u8);
+                transition value <= 31u8 {
+                    true -> OptRegEncoding { some: true, encoding: value },
+                    false -> OptRegEncoding { some: false, encoding: 0u8 }
+                }
+            },
+            _ -> OptRegEncoding { some: false, encoding: 0u8 }
+        }
+    }
 }
 
 public machine x86_64_fixed_register_view(

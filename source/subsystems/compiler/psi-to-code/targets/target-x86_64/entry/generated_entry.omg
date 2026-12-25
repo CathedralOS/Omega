@@ -911,8 +911,8 @@ machine decode_instruction(
                                 transition !operation.ok {
                                     true -> fail_one(X86_GEN_ERR_TRUNCATED),
                                     false -> {
-                                        transition second == 1u8 && !operation.has_reg && grp <= 3u8 {
-                                            true ->
+                                        transition {
+                                            second == 1u8 && !operation.has_reg && grp <= 3u8 ->
                                                 ok_one(
                                                     bytes.length,
                                                     operation.end,
@@ -922,50 +922,37 @@ machine decode_instruction(
                                                     false,
                                                     0u32
                                                 ),
-                                            false -> {
-                                                transition second == 0u8 && operation.has_reg && (grp == 1u8 || grp == 3u8) {
-                                                    true -> {
-                                                        let e1: InstEffects = match grp == 1u8 {
-                                                            true -> eff_add_state(eff_write_op(e0, operation), |voc|::MSTATE_CONTROL_STATE, false),
-                                                            false -> eff_add_state(eff_read_op(e0, operation), |voc|::MSTATE_CONTROL_STATE, true)
-                                                        };
-                                                        ok_one(bytes.length, operation.end, e1, |pl|::GEN_CTRL_FALL_THROUGH, 0i64, false, 0u32)
-                                                    },
-                                                    false -> {
-                                                        transition (second == 16u8 || second == 17u8) && !operation.has_reg && (!has_legacy || legacy == 242u8
-                                                                || legacy == 243u8) {
-                                                            true -> {
-                                                                let e1: InstEffects = eff_add_addr(e0, operation);
-                                                                let e2: InstEffects = match second == 16u8 {
-                                                                    true -> eff_add_write(e1, register, true),
-                                                                    false -> eff_add_read(e1, register, true)
-                                                                };
-                                                                ok_one(bytes.length, operation.end, e2, |pl|::GEN_CTRL_FALL_THROUGH, 0i64, false, 0u32)
-                                                            },
-                                                            false -> {
-                                                                transition second == 182u8 || second == 183u8 {
-                                                                    true -> {
-                                                                        transition second == 182u8 && rex == 0u8 && operation.has_reg && operation.reg >= 4u8 {
-                                                                            true -> fail_one(X86_GEN_ERR_HIGH_BYTE_REG),
-                                                                            false ->
-                                                                                ok_one(
-                                                                                    bytes.length,
-                                                                                    operation.end,
-                                                                                    eff_add_write(eff_read_op(e0, operation), register, false),
-                                                                                    |pl|::GEN_CTRL_FALL_THROUGH,
-                                                                                    0i64,
-                                                                                    false,
-                                                                                    0u32
-                                                                                )
-                                                                        }
-                                                                    },
-                                                                    false -> fail_one(X86_GEN_ERR_UNSUPPORTED_OPCODE)
-                                                                }
-                                                            }
-                                                        }
-                                                    }
-                                                }
-                                            }
+                                            second == 0u8 && operation.has_reg && (grp == 1u8 || grp == 3u8) -> {
+                                                let e1: InstEffects = match grp == 1u8 {
+                                                    true -> eff_add_state(eff_write_op(e0, operation), |voc|::MSTATE_CONTROL_STATE, false),
+                                                    false -> eff_add_state(eff_read_op(e0, operation), |voc|::MSTATE_CONTROL_STATE, true)
+                                                };
+                                                ok_one(bytes.length, operation.end, e1, |pl|::GEN_CTRL_FALL_THROUGH, 0i64, false, 0u32)
+                                            },
+                                            (second == 16u8 || second == 17u8) && !operation.has_reg && (!has_legacy || legacy == 242u8 || legacy == 243u8) -> {
+                                                let e1: InstEffects = eff_add_addr(e0, operation);
+                                                let e2: InstEffects = match second == 16u8 {
+                                                    true -> eff_add_write(e1, register, true),
+                                                    false -> eff_add_read(e1, register, true)
+                                                };
+                                                ok_one(bytes.length, operation.end, e2, |pl|::GEN_CTRL_FALL_THROUGH, 0i64, false, 0u32)
+                                            },
+                                            // `ldmxcsr m32` (`0F AE /2`) and `stmxcsr m32` (`0F AE /3`) read/write MXCSR
+                                            // through a memory operand without touching GPRs other than address registers.
+                                            second == 174u8 && !has_legacy && (rex & 72u8) == 0u8 && !operation.has_reg && (grp == 2u8 || grp == 3u8) ->
+                                                ok_one(bytes.length, operation.end, eff_add_addr(e0, operation), |pl|::GEN_CTRL_FALL_THROUGH, 0i64, false, 0u32),
+                                            second == 182u8 && rex == 0u8 && operation.has_reg && operation.reg >= 4u8 -> fail_one(X86_GEN_ERR_HIGH_BYTE_REG),
+                                            second == 182u8 || second == 183u8 ->
+                                                ok_one(
+                                                    bytes.length,
+                                                    operation.end,
+                                                    eff_add_write(eff_read_op(e0, operation), register, false),
+                                                    |pl|::GEN_CTRL_FALL_THROUGH,
+                                                    0i64,
+                                                    false,
+                                                    0u32
+                                                ),
+                                            _ -> fail_one(X86_GEN_ERR_UNSUPPORTED_OPCODE)
                                         }
                                     }
                                 }

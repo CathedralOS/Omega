@@ -4,7 +4,12 @@
 use {wire}/codec_bytes.omg as cb;
 use {compiler_foundation}/language-core/machine/native_arch.omg as na;
 use {backend_target}/target_profile.omg as tp;
+use {backend_target}/features/aarch64_features.omg as af;
+use {backend_register_model}/constraint_catalog.omg as cc;
+use entry/calling_and_keys.omg as ck;
 use entry/hosted_kernel.omg as hk;
+use model/form_effects.omg as fe;
+use model/catalog_and_effects.omg as ce;
 
 public const IMMEDIATE_PORT_READ_U8_WIDTH: u64 = 16u64;
 
@@ -50,6 +55,239 @@ public data WriteByteMachineDecode [copy] {
     some: bool8;
     register: |na|::MachineRegister;
     displacement: u32;
+}
+
+public data SelectedSystemCallEffects [copy] {
+    some: bool8;
+    row_index: u64;
+    constraint_key: |cc|::RegisterConstraintKey;
+    encoded_control: u8;
+    encoded_trap: u8;
+}
+
+public data SelectedTableCallEffects [copy] {
+    some: bool8;
+    effect: |ce|::X86ScalarCallDecl;
+}
+
+public machine selected_system_call_effects(
+    target: |tp|::NativeTarget,
+    model_identity: @[u8; 32],
+    canonical_identity: @[u8; 32],
+    is_normalized_foreign_call: bool8,
+    alternative_variant: u32,
+    expected_alternative_variant: u32,
+    constraints: @[|cc|::RegisterInstructionConstraint],
+    operand_pool: @[|cc|::RegisterOperandConstraint],
+    operand_views: @[u16],
+    operand_accesses: @[u8],
+    number: i64,
+    bytes: @[u8]
+) -> SelectedSystemCallEffects {
+    let header_ok: bool8 = |tp|::native_target_eq(target, |tp|::target_linux_x64()) && number >= 0i64 && |af|::digest32_eq(model_identity, canonical_identity)
+        && is_normalized_foreign_call && alternative_variant == expected_alternative_variant;
+    transition !header_ok || !syscall_number_bytes_match(number, bytes) {
+        true -> fail_syscall(),
+        false -> {
+            let keys: [|cc|::RegisterConstraintKey; 14] = [
+                |ck|::key_syscall(100u32),
+                |ck|::key_syscall(101u32),
+                |ck|::key_syscall(102u32),
+                |ck|::key_syscall(103u32),
+                |ck|::key_syscall(104u32),
+                |ck|::key_syscall(105u32),
+                |ck|::key_syscall(106u32),
+                |ck|::key_syscall(107u32),
+                |ck|::key_syscall(108u32),
+                |ck|::key_syscall(109u32),
+                |ck|::key_syscall(110u32),
+                |ck|::key_syscall(111u32),
+                |ck|::key_syscall(112u32),
+                |ck|::key_syscall(113u32)
+            ];
+            let row_idx: u64 = |cc|::find_row_matching_sorted(constraints, operand_pool, @keys[..], operand_views, operand_accesses);
+            transition row_idx < constraints.length {
+                true ->
+                    SelectedSystemCallEffects {
+                        some: true,
+                        row_index: row_idx,
+                        constraint_key: constraints[row_idx].key,
+                        encoded_control: |ce|::CTRL_SUPERVISOR_CALL,
+                        encoded_trap: |fe|::TRAP_MAY_ARCHITECTURAL_FAULT
+                    },
+                false -> fail_syscall()
+            }
+        }
+    }
+
+    // Require canonical minimal encoding of the syscall number before `syscall` (`0f 05`):
+    // `xor eax, eax` for 0, `mov eax, imm32` for 1..=u32::MAX, `mov rax, imm64` above u32::MAX.
+    machine syscall_number_bytes_match(
+        number: i64,
+        bytes: @[u8]
+    ) -> bool8
+        requires number >= 0i64 {
+        transition {
+            bytes.length == 4u64 && bytes[0u64] == 49u8 && bytes[1u64] == 192u8 && bytes[2u64] == 15u8 && bytes[3u64] == 5u8 -> number == 0i64,
+            bytes.length == 7u64 && bytes[0u64] == 184u8 && bytes[5u64] == 15u8 && bytes[6u64] == 5u8 && number != 0i64 ->
+                (|cb|::u32_from_le_bytes(bytes[1u64], bytes[2u64], bytes[3u64], bytes[4u64]) as i64) == number,
+            bytes.length == 12u64 && bytes[0u64] == 72u8 && bytes[1u64] == 184u8 && bytes[10u64] == 15u8 && bytes[11u64] == 5u8 && number > 4294967295i64 ->
+                |cb|::u64_from_le_bytes(bytes[2u64], bytes[3u64], bytes[4u64], bytes[5u64], bytes[6u64], bytes[7u64], bytes[8u64], bytes[9u64]) == (number as u64),
+            _ -> false
+        }
+    }
+
+    machine fail_syscall(
+    ) -> SelectedSystemCallEffects {
+        SelectedSystemCallEffects {
+            some: false,
+            row_index: 0u64,
+            constraint_key: |ck|::key_call(0u32),
+            encoded_control: |fe|::CTRL_FALL_THROUGH,
+            encoded_trap: |fe|::TRAP_NEVER
+        }
+    }
+}
+
+public machine selected_table_call_effects(
+    table_addr: |fe|::TableAddressResult,
+    alternative_variant: u32,
+    row: |cc|::RegisterInstructionConstraint,
+    operand_pool: @[|cc|::RegisterOperandConstraint],
+    views: @[u16],
+    accesses: @[u8],
+    bytes: @[u8]
+) -> SelectedTableCallEffects {
+    transition !table_addr.some || bytes.length != 10u64 {
+        true -> fail_table_call(),
+        false -> {
+            // Match exact 10-byte `mov r11, [reg + disp32]; call r11` (`4c/4d 8b 98|reg disp32 41 ff d3`).
+            let bytes_ok: bool8 = bytes[0u64] == (76u8 | (table_addr.register >> 3u8)) && bytes[1u64] == 139u8 && bytes[2u64] == (152u8 | (table_addr.register & 7u8))
+                && |cb|::u32_from_le_bytes(bytes[3u64], bytes[4u64], bytes[5u64], bytes[6u64]) == table_addr.byte_offset && bytes[7u64] == 65u8
+                && bytes[8u64] == 255u8 && bytes[9u64] == 211u8;
+            transition !bytes_ok || !row_operands_match(row, operand_pool, views, accesses) {
+                true -> fail_table_call(),
+                false -> {
+                    let read_count: u16 = count_reads(accesses, 0u64, 0u16);
+                    let write_count: u16 = count_writes(accesses, 0u64, 0u16);
+                    let empty_cbs: [|ce|::ForeignCallbackSpec; 0] = [];
+                    let decl: |ce|::X86ScalarCallDecl = |ce|::x86_64_normalized_foreign_call_decl(false, true, @empty_cbs[..], read_count, write_count);
+                    transition decl.ok && decl.variant == alternative_variant {
+                        true -> SelectedTableCallEffects { some: true, effect: decl },
+                        false -> fail_table_call()
+                    }
+                }
+            }
+        }
+    }
+
+    machine fail_table_call(
+    ) -> SelectedTableCallEffects {
+        SelectedTableCallEffects {
+            some: false,
+            effect: |ce|::X86ScalarCallDecl {
+                ok: false,
+                is_tail: false,
+                is_supervisor: false,
+                is_table_dispatch: false,
+                variant: 0u32,
+                pre_call_stack_alignment: 0u16,
+                byte_count: 0u16,
+                memory: |fe|::MEM_NONE,
+                encoded_memory: |fe|::MEM_NONE,
+                stack_effect: |ce|::STACK_UNCHANGED,
+                trap: |fe|::TRAP_NEVER,
+                barrier: |fe|::BARRIER_NONE,
+                call_effect: |ce|::CALL_EFFECT_NONE,
+                control: |fe|::CTRL_FALL_THROUGH,
+                stack_pointer_view: 0u16,
+                ret_addr_bytes: 0u16,
+                read_count: 0u16,
+                write_count: 0u16
+            }
+        }
+    }
+
+    machine row_operands_match(
+        row: |cc|::RegisterInstructionConstraint,
+        operand_pool: @[|cc|::RegisterOperandConstraint],
+        views: @[u16],
+        accesses: @[u8]
+    ) -> bool8 {
+        transition row.operands.start <= row.operands.end && row.operands.end <= operand_pool.length {
+            true -> {
+                let row_ops: @[|cc|::RegisterOperandConstraint] = operand_pool[row.operands.start..row.operands.end];
+                transition views.length == row_ops.length && accesses.length == row_ops.length {
+                    true -> match_op_loop(row_ops, views, accesses, 0u64),
+                    false -> false
+                }
+            },
+            false -> false
+        }
+    }
+
+    machine match_op_loop(
+        row_ops: @[|cc|::RegisterOperandConstraint],
+        views: @[u16],
+        accesses: @[u8],
+        op_index: u64
+    ) -> bool8
+        requires row_ops.length == views.length && row_ops.length == accesses.length && op_index <= row_ops.length
+        terminates by row_ops.length - op_index {
+        transition op_index < row_ops.length {
+            true -> {
+                let op: |cc|::RegisterOperandConstraint = row_ops[op_index];
+                let ok: bool8 = op.has_fixed_view && op.fixed_view == views[op_index] && op.access == accesses[op_index];
+                transition ok {
+                    true -> match_op_loop(row_ops, views, accesses, op_index + 1u64),
+                    false -> false
+                }
+            },
+            false -> true
+        }
+    }
+
+    machine count_reads(
+        accesses: @[u8],
+        op_index: u64,
+        total: u16
+    ) -> u16
+        requires op_index <= accesses.length
+        terminates by accesses.length - op_index {
+        transition op_index < accesses.length {
+            true -> {
+                let access: u8 = accesses[op_index];
+                let is_read: bool8 = access == |cc|::OP_ACCESS_USE || access == |cc|::OP_ACCESS_USE_DEF;
+                let next_total: u16 = match is_read && total < 65535u16 {
+                    true -> total + 1u16,
+                    false -> total
+                };
+                count_reads(accesses, op_index + 1u64, next_total)
+            },
+            false -> total
+        }
+    }
+
+    machine count_writes(
+        accesses: @[u8],
+        op_index: u64,
+        total: u16
+    ) -> u16
+        requires op_index <= accesses.length
+        terminates by accesses.length - op_index {
+        transition op_index < accesses.length {
+            true -> {
+                let access: u8 = accesses[op_index];
+                let is_write: bool8 = access == |cc|::OP_ACCESS_DEF || access == |cc|::OP_ACCESS_USE_DEF;
+                let next_total: u16 = match is_write && total < 65535u16 {
+                    true -> total + 1u16,
+                    false -> total
+                };
+                count_writes(accesses, op_index + 1u64, next_total)
+            },
+            false -> total
+        }
+    }
 }
 
 machine gpr_from_code(

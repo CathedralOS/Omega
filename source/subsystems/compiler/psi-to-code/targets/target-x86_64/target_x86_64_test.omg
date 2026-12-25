@@ -614,12 +614,12 @@ public machine test_calling_and_keys(
     let win: |tp|::NativeTarget = |tp|::target_windows_x64();
     let a64: |tp|::NativeTarget = |tp|::target_linux_arm64();
 
-    // ABI selection & required key inventory total (1066 keys).
+    // ABI selection & required key inventory total (1070 keys).
     assert_true(|ck|::x86_64_selected_abi(lin) == |ck|::ABI_SYSTEM_V);
     assert_true(|ck|::x86_64_selected_abi(mac) == |ck|::ABI_SYSTEM_V);
     assert_true(|ck|::x86_64_selected_abi(win) == |ck|::ABI_MICROSOFT);
     assert_true(|ck|::x86_64_selected_abi(a64) == |ck|::ABI_NONE);
-    assert_true(|ck|::x86_64_required_constraint_total() == 1069u64);
+    assert_true(|ck|::x86_64_required_constraint_total() == 1070u64);
     assert_true(|ck|::INSN_ATOMIC_FENCE == 801u32 && |ck|::INSN_MEMORY_FENCE == 809u32);
 
     // Per-target selected key counts.
@@ -1304,4 +1304,417 @@ public machine test_wired_all_target_x86_64_entrypoints(
         @mutable bufs.pres_units[..]
     );
     assert_true(pcat.error != 0u8);
+}
+
+public machine test_generated_entry_mxcsr_and_frame_plan(
+    bufs: @mutable TargetX86Bufs
+)
+    satisfies TargetX86Tests::run
+    crashes? Trap {
+    // `stmxcsr dword ptr [rsp + 8]; ret` (`0F AE /3`) and `ldmxcsr dword ptr [rsp + 8]; ret` (`0F AE /2`).
+    let stmxcsr_bytes: [u8; 9] = [15u8, 174u8, 156u8, 36u8, 8u8, 0u8, 0u8, 0u8, 195u8];
+    let ldmxcsr_bytes: [u8; 9] = [15u8, 174u8, 148u8, 36u8, 8u8, 0u8, 0u8, 0u8, 195u8];
+    let dec_st: |ge|::X86GeneratedEntryDecode = |ge|::decode_x86_64_generated_entry(
+        @stmxcsr_bytes[..],
+        false,
+        0u32,
+        @mutable bufs.insts[..],
+        @mutable bufs.reg_pool[..],
+        @mutable bufs.reads[..],
+        @mutable bufs.writes[..]
+    );
+    assert_true(dec_st.error == |ge|::X86_GEN_OK && dec_st.inst_count == 2u64 && bufs.insts[0u64].byte_count == 8u32);
+    assert_true(|voc|::mstate_set_contains_all(dec_st.machine_state, |voc|::MachineStateSet { bits: |voc|::mstate_bit(|voc|::MSTATE_STACK_POINTER) }));
+
+    let dec_ld: |ge|::X86GeneratedEntryDecode = |ge|::decode_x86_64_generated_entry(
+        @ldmxcsr_bytes[..],
+        false,
+        0u32,
+        @mutable bufs.insts[..],
+        @mutable bufs.reg_pool[..],
+        @mutable bufs.reads[..],
+        @mutable bufs.writes[..]
+    );
+    assert_true(dec_ld.error == |ge|::X86_GEN_OK && dec_ld.inst_count == 2u64 && bufs.insts[0u64].byte_count == 8u32);
+    assert_true(|voc|::mstate_set_contains_all(dec_ld.machine_state, |voc|::MachineStateSet { bits: |voc|::mstate_bit(|voc|::MSTATE_STACK_POINTER) }));
+
+    // Legacy prefixes (`66`/`F3`), `REX.W` (`48`), register operand (`0F AE D8`), and `/4` group must reject.
+    let bad_66: [u8; 10] = [102u8, 15u8, 174u8, 156u8, 36u8, 8u8, 0u8, 0u8, 0u8, 195u8];
+    let bad_f3: [u8; 10] = [243u8, 15u8, 174u8, 156u8, 36u8, 8u8, 0u8, 0u8, 0u8, 195u8];
+    let bad_rexw: [u8; 10] = [72u8, 15u8, 174u8, 156u8, 36u8, 8u8, 0u8, 0u8, 0u8, 195u8];
+    let bad_reg: [u8; 4] = [15u8, 174u8, 216u8, 195u8];
+    let bad_grp4: [u8; 9] = [15u8, 174u8, 164u8, 36u8, 8u8, 0u8, 0u8, 0u8, 195u8];
+    assert_true(|ge|::decode_x86_64_generated_entry(
+        @bad_66[..],
+        false,
+        0u32,
+        @mutable bufs.insts[..],
+        @mutable bufs.reg_pool[..],
+        @mutable bufs.reads[..],
+        @mutable bufs.writes[..]
+    ).error != |ge|::X86_GEN_OK);
+    assert_true(|ge|::decode_x86_64_generated_entry(
+        @bad_f3[..],
+        false,
+        0u32,
+        @mutable bufs.insts[..],
+        @mutable bufs.reg_pool[..],
+        @mutable bufs.reads[..],
+        @mutable bufs.writes[..]
+    ).error != |ge|::X86_GEN_OK);
+    assert_true(|ge|::decode_x86_64_generated_entry(
+        @bad_rexw[..],
+        false,
+        0u32,
+        @mutable bufs.insts[..],
+        @mutable bufs.reg_pool[..],
+        @mutable bufs.reads[..],
+        @mutable bufs.writes[..]
+    ).error != |ge|::X86_GEN_OK);
+    assert_true(|ge|::decode_x86_64_generated_entry(
+        @bad_reg[..],
+        false,
+        0u32,
+        @mutable bufs.insts[..],
+        @mutable bufs.reg_pool[..],
+        @mutable bufs.reads[..],
+        @mutable bufs.writes[..]
+    ).error != |ge|::X86_GEN_OK);
+    assert_true(|ge|::decode_x86_64_generated_entry(
+        @bad_grp4[..],
+        false,
+        0u32,
+        @mutable bufs.insts[..],
+        @mutable bufs.reg_pool[..],
+        @mutable bufs.reads[..],
+        @mutable bufs.writes[..]
+    ).error != |ge|::X86_GEN_OK);
+
+    // X86_64FrameProtocolPlan, plan_system_v_amd64_frame_protocol, use_vex_xmm_saves, with_vex_xmm_saves.
+    mutable id_canonical: [u8; 32] = |af|::digest32_zero();
+    id_canonical[0u64] = 7u8;
+    id_canonical[31u64] = 99u8;
+    let id_bad: [u8; 32] = |af|::digest32_zero();
+    let slots: [|fp|::X86_64FrameSlot; 2] = [
+        |fp|::X86_64FrameSlot {
+            view_id: |pm|::VIEW_RBX,
+            offset_bytes: 0u64,
+            size_bytes: 8u64
+        },
+        |fp|::X86_64FrameSlot {
+            view_id: |pm|::VIEW_XMM0_BASE + 6u16,
+            offset_bytes: 16u64,
+            size_bytes: 16u64
+        }
+    ];
+    let probe0: |fp|::X86_64StackProbe = |fp|::X86_64StackProbe { interval_bytes: 4096u64, touches: 0u32 };
+    let planned: |fp|::X86_64FrameProtocolPlanResult = |fp|::plan_system_v_amd64_frame_protocol(@id_canonical, @id_canonical, 64u64, probe0, @slots[..]);
+    assert_true(planned.error == |fp|::FRAME_OK && planned.plan.frame_size_bytes == 64u64 && planned.plan.slot_count == 2u64);
+    assert_true(|af|::digest32_eq(@planned.plan.model_identity, @id_canonical));
+    assert_true(!|fp|::use_vex_xmm_saves(planned.plan));
+    let vex_on: |fp|::X86_64FrameProtocolPlan = |fp|::with_vex_xmm_saves(planned.plan, true);
+    assert_true(|fp|::use_vex_xmm_saves(vex_on) && vex_on.frame_size_bytes == 64u64 && vex_on.slot_count == 2u64);
+    assert_true(|af|::digest32_eq(@vex_on.model_identity, @id_canonical));
+    let vex_off: |fp|::X86_64FrameProtocolPlan = |fp|::with_vex_xmm_saves(vex_on, false);
+    assert_true(!|fp|::use_vex_xmm_saves(vex_off));
+
+    assert_true(|fp|::plan_system_v_amd64_frame_protocol(@id_bad, @id_canonical, 64u64, probe0, @slots[..]).error == |fp|::FRAME_ERR_MODEL_MISMATCH);
+    assert_true(|fp|::plan_system_v_amd64_frame_protocol(@id_canonical, @id_canonical, 2147483648u64, probe0, @slots[..]).error == |fp|::FRAME_ERR_INVALID_FRAME_SIZE);
+    assert_true(|fp|::plan_system_v_amd64_frame_protocol(@id_canonical, @id_canonical, 5000u64, probe0, @slots[..]).error == |fp|::FRAME_ERR_NON_CANONICAL_PROBE);
+}
+
+public machine test_inspection_selected_syscall_and_table_call_effects(
+    bufs: @mutable TargetX86Bufs
+)
+    satisfies TargetX86Tests::run
+    crashes? Trap {
+    // Build the 14 Linux x86-64 syscall rows in `bufs.call_rows[0..14]`.
+    let c0: |ck|::CallRowPoolCursor = |ck|::CallRowPoolCursor { ok: true, row_len: 0u64, op_len: 0u64, unit_len: 0u64 };
+    let c1: |ck|::CallRowPoolCursor = |ck|::append_linux_system_call_rows(
+        @mutable bufs.call_rows[..],
+        @mutable bufs.call_ops[..],
+        @mutable bufs.call_units[..],
+        c0
+    );
+    assert_true(c1.ok && c1.row_len == 14u64);
+
+    mutable id_ok: [u8; 32] = |af|::digest32_zero();
+    id_ok[0u64] = 42u8;
+    let id_bad: [u8; 32] = |af|::digest32_zero();
+    let lin: |tp|::NativeTarget = |tp|::target_linux_x64();
+    let mac: |tp|::NativeTarget = |tp|::target_macos_x64();
+
+    // 1-arg returning syscall (rdi use, rax def) matches row index 8 (`key_syscall(108)`).
+    let sc_views: [u16; 2] = [|pm|::VIEW_RDI, |pm|::VIEW_RAX];
+    let sc_accesses: [u8; 2] = [|cc|::OP_ACCESS_USE, |cc|::OP_ACCESS_DEF];
+    // Syscall 0: `xor eax, eax; syscall` (`31 c0 0f 05`).
+    let sc0_bytes: [u8; 4] = [49u8, 192u8, 15u8, 5u8];
+    let r_sc0: |insp|::SelectedSystemCallEffects = |insp|::selected_system_call_effects(
+        lin,
+        @id_ok,
+        @id_ok,
+        true,
+        0u32,
+        0u32,
+        @bufs.call_rows[0u64..14u64],
+        @bufs.call_ops[..],
+        @sc_views[..],
+        @sc_accesses[..],
+        0i64,
+        @sc0_bytes[..]
+    );
+    assert_true(r_sc0.some && r_sc0.row_index == 8u64 && r_sc0.constraint_key.variant == 108u32);
+    assert_true(r_sc0.encoded_control == |ce|::CTRL_SUPERVISOR_CALL && r_sc0.encoded_trap == |fe|::TRAP_MAY_ARCHITECTURAL_FAULT);
+
+    // Syscall 60 (`exit`): `mov eax, 60; syscall` (`b8 3c 00 00 00 0f 05`).
+    let sc60_bytes: [u8; 7] = [184u8, 60u8, 0u8, 0u8, 0u8, 15u8, 5u8];
+    let r_sc60: |insp|::SelectedSystemCallEffects = |insp|::selected_system_call_effects(
+        lin,
+        @id_ok,
+        @id_ok,
+        true,
+        0u32,
+        0u32,
+        @bufs.call_rows[0u64..14u64],
+        @bufs.call_ops[..],
+        @sc_views[..],
+        @sc_accesses[..],
+        60i64,
+        @sc60_bytes[..]
+    );
+    assert_true(r_sc60.some && r_sc60.row_index == 8u64);
+
+    // Syscall > u32::MAX (0x1_0000_0005 = 4294967301): `mov rax, imm64; syscall` (`48 b8 05 00 00 00 01 00 00 00 0f 05`).
+    let sc64_bytes: [u8; 12] = [72u8, 184u8, 5u8, 0u8, 0u8, 0u8, 1u8, 0u8, 0u8, 0u8, 15u8, 5u8];
+    let r_sc64: |insp|::SelectedSystemCallEffects = |insp|::selected_system_call_effects(
+        lin,
+        @id_ok,
+        @id_ok,
+        true,
+        0u32,
+        0u32,
+        @bufs.call_rows[0u64..14u64],
+        @bufs.call_ops[..],
+        @sc_views[..],
+        @sc_accesses[..],
+        4294967301i64,
+        @sc64_bytes[..]
+    );
+    assert_true(r_sc64.some && r_sc64.row_index == 8u64);
+
+    // Non-canonical `mov eax, 0; syscall` for 0, non-canonical imm64 for 60, wrong target, negative number, bad identity, bad alternative must reject.
+    let bad_mov0: [u8; 7] = [184u8, 0u8, 0u8, 0u8, 0u8, 15u8, 5u8];
+    let bad_mov64_60: [u8; 12] = [
+        72u8, 184u8, 60u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 15u8, 5u8
+    ];
+    assert_true(!|insp|::selected_system_call_effects(
+        lin,
+        @id_ok,
+        @id_ok,
+        true,
+        0u32,
+        0u32,
+        @bufs.call_rows[0u64..14u64],
+        @bufs.call_ops[..],
+        @sc_views[..],
+        @sc_accesses[..],
+        0i64,
+        @bad_mov0[..]
+    ).some);
+    assert_true(!|insp|::selected_system_call_effects(
+        lin,
+        @id_ok,
+        @id_ok,
+        true,
+        0u32,
+        0u32,
+        @bufs.call_rows[0u64..14u64],
+        @bufs.call_ops[..],
+        @sc_views[..],
+        @sc_accesses[..],
+        60i64,
+        @bad_mov64_60[..]
+    ).some);
+    assert_true(!|insp|::selected_system_call_effects(
+        mac,
+        @id_ok,
+        @id_ok,
+        true,
+        0u32,
+        0u32,
+        @bufs.call_rows[0u64..14u64],
+        @bufs.call_ops[..],
+        @sc_views[..],
+        @sc_accesses[..],
+        60i64,
+        @sc60_bytes[..]
+    ).some);
+    assert_true(!|insp|::selected_system_call_effects(
+        lin,
+        @id_bad,
+        @id_ok,
+        true,
+        0u32,
+        0u32,
+        @bufs.call_rows[0u64..14u64],
+        @bufs.call_ops[..],
+        @sc_views[..],
+        @sc_accesses[..],
+        60i64,
+        @sc60_bytes[..]
+    ).some);
+    assert_true(!|insp|::selected_system_call_effects(
+        lin,
+        @id_ok,
+        @id_ok,
+        true,
+        1u32,
+        0u32,
+        @bufs.call_rows[0u64..14u64],
+        @bufs.call_ops[..],
+        @sc_views[..],
+        @sc_accesses[..],
+        60i64,
+        @sc60_bytes[..]
+    ).some);
+    assert_true(!|insp|::selected_system_call_effects(
+        lin,
+        @id_ok,
+        @id_ok,
+        true,
+        0u32,
+        0u32,
+        @bufs.call_rows[0u64..14u64],
+        @bufs.call_ops[..],
+        @sc_views[..],
+        @sc_accesses[..],
+        -1i64,
+        @sc0_bytes[..]
+    ).some);
+
+    // Table call inspection (`mov r11, [rdi + 64]; call r11` => `4c 8b 9f 40 00 00 00 41 ff d3`).
+    let table_addr: |fe|::TableAddressResult = |fe|::x86_64_table_address(true, 64u32, false, false, false, true, |na|::reg_x86_gpr(7u8));
+    assert_true(table_addr.some);
+    let tbl_bytes: [u8; 10] = [76u8, 139u8, 159u8, 64u8, 0u8, 0u8, 0u8, 65u8, 255u8, 211u8];
+    let tbl_row: |cc|::RegisterInstructionConstraint = bufs.call_rows[8u64];
+    let tbl_ok: |insp|::SelectedTableCallEffects = |insp|::selected_table_call_effects(
+        table_addr,
+        0u32,
+        tbl_row,
+        @bufs.call_ops[..],
+        @sc_views[..],
+        @sc_accesses[..],
+        @tbl_bytes[..]
+    );
+    assert_true(tbl_ok.some && tbl_ok.effect.ok && tbl_ok.effect.byte_count == 10u16 && tbl_ok.effect.control == |ce|::CTRL_INDIRECT_EXTERNAL_CALL);
+    assert_true(tbl_ok.effect.encoded_memory == |ce|::MEM_READ_TABLE_FIELD && tbl_ok.effect.read_count == 1u16 && tbl_ok.effect.write_count == 1u16);
+
+    // High GPR (`r9`, encoding 9 -> `4d 8b 99 40 00 00 00 41 ff d3`).
+    let table_r9: |fe|::TableAddressResult = |fe|::x86_64_table_address(true, 64u32, false, false, false, true, |na|::reg_x86_gpr(9u8));
+    let tbl_r9_bytes: [u8; 10] = [77u8, 139u8, 153u8, 64u8, 0u8, 0u8, 0u8, 65u8, 255u8, 211u8];
+    assert_true(|insp|::selected_table_call_effects(table_r9, 0u32, tbl_row, @bufs.call_ops[..], @sc_views[..], @sc_accesses[..], @tbl_r9_bytes[..]).some);
+
+    // Negative table call checks: wrong offset, wrong alternative, wrong operand view, and invalid table address.
+    let tbl_bad_off: [u8; 10] = [76u8, 139u8, 159u8, 65u8, 0u8, 0u8, 0u8, 65u8, 255u8, 211u8];
+    let bad_views: [u16; 2] = [|pm|::VIEW_RSI, |pm|::VIEW_RAX];
+    let bad_addr: |fe|::TableAddressResult = |fe|::TableAddressResult { some: false, register: 0u8, byte_offset: 0u32 };
+    assert_true(!|insp|::selected_table_call_effects(table_addr, 0u32, tbl_row, @bufs.call_ops[..], @sc_views[..], @sc_accesses[..], @tbl_bad_off[..]).some);
+    assert_true(!|insp|::selected_table_call_effects(table_addr, 1u32, tbl_row, @bufs.call_ops[..], @sc_views[..], @sc_accesses[..], @tbl_bytes[..]).some);
+    assert_true(!|insp|::selected_table_call_effects(table_addr, 0u32, tbl_row, @bufs.call_ops[..], @bad_views[..], @sc_accesses[..], @tbl_bytes[..]).some);
+    assert_true(!|insp|::selected_table_call_effects(bad_addr, 0u32, tbl_row, @bufs.call_ops[..], @sc_views[..], @sc_accesses[..], @tbl_bytes[..]).some);
+}
+
+public machine test_physical_model_helpers(
+    bufs: @mutable TargetX86Bufs
+)
+    satisfies TargetX86Tests::run
+    crashes? Trap {
+    let lay: |pm|::X86PhysicalModelLayout = |pm|::build_x86_64_physical_register_model(
+        @mutable bufs.units[..],
+        @mutable bufs.views[..],
+        @mutable bufs.classes[..],
+        @mutable bufs.conventions[..],
+        @mutable bufs.reservations[..],
+        @mutable bufs.name_pool[..],
+        @mutable bufs.unit_pool[..],
+        @mutable bufs.view_pool[..]
+    );
+    assert_true(lay.ok);
+    mutable id_ok: [u8; 32] = |af|::digest32_zero();
+    id_ok[0u64] = 11u8;
+    let id_bad: [u8; 32] = |af|::digest32_zero();
+
+    // `encoding` across XMM, YMM, ZMM16..31 banks and negative rejections.
+    let e_xmm0: |pm|::OptRegEncoding = |pm|::encoding(|pm|::VECTOR_BANK_XMM, @id_ok, @id_ok, @bufs.views[..], |pm|::VIEW_XMM0_BASE);
+    let e_xmm15: |pm|::OptRegEncoding = |pm|::encoding(|pm|::VECTOR_BANK_XMM, @id_ok, @id_ok, @bufs.views[..], |pm|::VIEW_XMM0_BASE + 15u16);
+    let e_ymm7: |pm|::OptRegEncoding = |pm|::encoding(|pm|::VECTOR_BANK_YMM, @id_ok, @id_ok, @bufs.views[..], |pm|::VIEW_YMM0_BASE + 7u16);
+    let e_zmm16: |pm|::OptRegEncoding = |pm|::encoding(|pm|::VECTOR_BANK_ZMM, @id_ok, @id_ok, @bufs.views[..], |pm|::VIEW_ZMM16_BASE);
+    let e_zmm31: |pm|::OptRegEncoding = |pm|::encoding(|pm|::VECTOR_BANK_ZMM, @id_ok, @id_ok, @bufs.views[..], |pm|::VIEW_ZMM16_BASE + 15u16);
+    assert_true(e_xmm0.some && e_xmm0.encoding == 0u8);
+    assert_true(e_xmm15.some && e_xmm15.encoding == 15u8);
+    assert_true(e_ymm7.some && e_ymm7.encoding == 7u8);
+    assert_true(e_zmm16.some && e_zmm16.encoding == 16u8);
+    assert_true(e_zmm31.some && e_zmm31.encoding == 31u8);
+    assert_true(!|pm|::encoding(|pm|::VECTOR_BANK_XMM, @id_bad, @id_ok, @bufs.views[..], |pm|::VIEW_XMM0_BASE).some);
+    assert_true(!|pm|::encoding(|pm|::VECTOR_BANK_XMM, @id_ok, @id_ok, @bufs.views[..], |pm|::VIEW_YMM0_BASE).some);
+    assert_true(!|pm|::encoding(|pm|::VECTOR_BANK_YMM, @id_ok, @id_ok, @bufs.views[..], |pm|::VIEW_RAX).some);
+    assert_true(!|pm|::encoding(99u8, @id_ok, @id_ok, @bufs.views[..], |pm|::VIEW_XMM0_BASE).some);
+
+    // `x86_64_machine_register` is the inverse of `x86_64_fixed_register_view` for GPRs (including rsp) and XMMs.
+    let m_rax: |pm|::OptMachineRegister = |pm|::x86_64_machine_register(@id_ok, @id_ok, @bufs.views[..], |pm|::VIEW_RAX);
+    let m_rsp: |pm|::OptMachineRegister = |pm|::x86_64_machine_register(@id_ok, @id_ok, @bufs.views[..], |pm|::VIEW_RSP);
+    let m_r15: |pm|::OptMachineRegister = |pm|::x86_64_machine_register(@id_ok, @id_ok, @bufs.views[..], |pm|::VIEW_R15);
+    let m_xmm6: |pm|::OptMachineRegister = |pm|::x86_64_machine_register(@id_ok, @id_ok, @bufs.views[..], |pm|::VIEW_XMM0_BASE + 6u16);
+    assert_true(m_rax.some && m_rax.register.wire_class == |na|::REG_CLASS_X86_GPR && m_rax.register.index == 0u8);
+    assert_true(m_rsp.some && m_rsp.register.wire_class == |na|::REG_CLASS_X86_GPR && m_rsp.register.index == 4u8);
+    assert_true(m_r15.some && m_r15.register.wire_class == |na|::REG_CLASS_X86_GPR && m_r15.register.index == 15u8);
+    assert_true(m_xmm6.some && m_xmm6.register.wire_class == |na|::REG_CLASS_X86_XMM && m_xmm6.register.index == 6u8);
+    assert_true(!|pm|::x86_64_machine_register(@id_bad, @id_ok, @bufs.views[..], |pm|::VIEW_RAX).some);
+    assert_true(!|pm|::x86_64_machine_register(@id_ok, @id_ok, @bufs.views[..], |pm|::VIEW_YMM0_BASE).some);
+    assert_true(!|pm|::x86_64_machine_register(@id_ok, @id_ok, @bufs.views[..], |pm|::VIEW_RFLAGS).some);
+
+    // `requires_vl`: true for xmm16..31 and ymm16..31 with canonical identity, false otherwise.
+    assert_true(|pm|::requires_vl(@id_ok, @id_ok, |pm|::VIEW_XMM16_BASE));
+    assert_true(|pm|::requires_vl(@id_ok, @id_ok, |pm|::VIEW_XMM16_BASE + 15u16));
+    assert_true(|pm|::requires_vl(@id_ok, @id_ok, |pm|::VIEW_YMM16_BASE));
+    assert_true(|pm|::requires_vl(@id_ok, @id_ok, |pm|::VIEW_YMM16_BASE + 15u16));
+    assert_true(!|pm|::requires_vl(@id_bad, @id_ok, |pm|::VIEW_XMM16_BASE));
+    assert_true(!|pm|::requires_vl(@id_ok, @id_ok, |pm|::VIEW_XMM0_BASE));
+    assert_true(!|pm|::requires_vl(@id_ok, @id_ok, |pm|::VIEW_YMM0_BASE));
+    assert_true(!|pm|::requires_vl(@id_ok, @id_ok, |pm|::VIEW_ZMM16_BASE));
+    assert_true(!|pm|::requires_vl(@id_ok, @id_ok, |pm|::VIEW_ZMM0_BASE));
+    assert_true(!|pm|::requires_vl(@id_ok, @id_ok, |pm|::VIEW_YMM16_BASE + 16u16));
+
+    // `canonical_view_id_named` across GPRs, sub-views, r8..r15, special regs, and vector banks.
+    let n_rax: |pm|::OptViewId = |pm|::canonical_view_id_named("rax");
+    let n_ah: |pm|::OptViewId = |pm|::canonical_view_id_named("ah");
+    let n_spl: |pm|::OptViewId = |pm|::canonical_view_id_named("spl");
+    let n_r8: |pm|::OptViewId = |pm|::canonical_view_id_named("r8");
+    let n_r8b: |pm|::OptViewId = |pm|::canonical_view_id_named("r8b");
+    let n_r15d: |pm|::OptViewId = |pm|::canonical_view_id_named("r15d");
+    let n_mxcsr: |pm|::OptViewId = |pm|::canonical_view_id_named("mxcsr");
+    let n_xmm0: |pm|::OptViewId = |pm|::canonical_view_id_named("xmm0");
+    let n_xmm16: |pm|::OptViewId = |pm|::canonical_view_id_named("xmm16");
+    let n_ymm15: |pm|::OptViewId = |pm|::canonical_view_id_named("ymm15");
+    let n_ymm31: |pm|::OptViewId = |pm|::canonical_view_id_named("ymm31");
+    let n_zmm0: |pm|::OptViewId = |pm|::canonical_view_id_named("zmm0");
+    let n_zmm16: |pm|::OptViewId = |pm|::canonical_view_id_named("zmm16");
+    assert_true(n_rax.some && n_rax.view_id == |pm|::VIEW_RAX);
+    assert_true(n_ah.some && n_ah.view_id == 4u16);
+    assert_true(n_spl.some && n_spl.view_id == 35u16);
+    assert_true(n_r8.some && n_r8.view_id == |pm|::VIEW_R8);
+    assert_true(n_r8b.some && n_r8b.view_id == 39u16);
+    assert_true(n_r15d.some && n_r15d.view_id == 65u16);
+    assert_true(n_mxcsr.some && n_mxcsr.view_id == |pm|::VIEW_MXCSR);
+    assert_true(n_xmm0.some && n_xmm0.view_id == |pm|::VIEW_XMM0_BASE);
+    assert_true(n_xmm16.some && n_xmm16.view_id == |pm|::VIEW_XMM16_BASE);
+    assert_true(n_ymm15.some && n_ymm15.view_id == |pm|::VIEW_YMM0_BASE + 15u16);
+    assert_true(n_ymm31.some && n_ymm31.view_id == |pm|::VIEW_YMM16_BASE + 15u16);
+    assert_true(n_zmm0.some && n_zmm0.view_id == |pm|::VIEW_ZMM0_BASE);
+    assert_true(n_zmm16.some && n_zmm16.view_id == |pm|::VIEW_ZMM16_BASE);
+    assert_true(!|pm|::canonical_view_id_named("xmm32").some);
+    assert_true(!|pm|::canonical_view_id_named("xmm01").some);
+    assert_true(!|pm|::canonical_view_id_named("r7").some);
+    assert_true(!|pm|::canonical_view_id_named("r16").some);
+    assert_true(!|pm|::canonical_view_id_named("unknown").some);
 }

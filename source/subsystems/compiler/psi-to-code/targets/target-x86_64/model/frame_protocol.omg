@@ -1,6 +1,8 @@
 // Fixed-frame validation and stack-probe planning for x86-64 System V AMD64.
 // Mirrors `source-rust/subsystems/compiler/psi-to-code/targets/target-x86_64/src/abi/frame_protocol.rs` 1:1.
 
+use {backend_target}/features/aarch64_features.omg as af;
+
 public const X86_64_STACK_PROBE_INTERVAL_BYTES: u64 = 4096u64;
 
 public const FRAME_OK: u8 = 0u8;
@@ -19,6 +21,19 @@ public data X86_64FrameSlot [copy] {
 public data X86_64StackProbe [copy] {
     interval_bytes: u64;
     touches: u32;
+}
+
+public data X86_64FrameProtocolPlan [copy] {
+    model_identity: [u8; 32];
+    frame_size_bytes: u64;
+    probe: X86_64StackProbe;
+    slot_count: u64;
+    use_vex_xmm_saves: bool8;
+}
+
+public data X86_64FrameProtocolPlanResult [copy] {
+    error: u8;
+    plan: X86_64FrameProtocolPlan;
 }
 
 public machine expected_stack_probe_touches(
@@ -86,5 +101,83 @@ public machine validate_x86_64_frame_protocol(
             },
             false -> FRAME_OK
         }
+    }
+}
+
+public machine plan_system_v_amd64_frame_protocol(
+    model_identity: @[u8; 32],
+    canonical_identity: @[u8; 32],
+    frame_size_bytes: u64,
+    probe: X86_64StackProbe,
+    slots: @[X86_64FrameSlot]
+) -> X86_64FrameProtocolPlanResult {
+    let model_matches: bool8 = |af|::digest32_eq(model_identity, canonical_identity);
+    let err: u8 = validate_x86_64_frame_protocol(model_matches, frame_size_bytes, probe, slots);
+    transition err != FRAME_OK {
+        true ->
+            X86_64FrameProtocolPlanResult {
+                error: err,
+                plan: X86_64FrameProtocolPlan {
+                    model_identity: |af|::digest32_zero(),
+                    frame_size_bytes: 0u64,
+                    probe: X86_64StackProbe { interval_bytes: 0u64, touches: 0u32 },
+                    slot_count: 0u64,
+                    use_vex_xmm_saves: false
+                }
+            },
+        false ->
+            X86_64FrameProtocolPlanResult {
+                error: FRAME_OK,
+                plan: X86_64FrameProtocolPlan {
+                    model_identity: copy_digest32(model_identity),
+                    frame_size_bytes: frame_size_bytes,
+                    probe: probe,
+                    slot_count: slots.length,
+                    use_vex_xmm_saves: false
+                }
+            }
+    }
+
+    machine copy_digest32(
+        source: @[u8; 32]
+    ) -> [u8; 32] {
+        mutable output: [u8; 32] = |af|::digest32_zero();
+        copy_loop(@mutable output[..], source, 0u64);
+        output
+    }
+
+    machine copy_loop(
+        destination: @mutable [u8],
+        source: @[u8; 32],
+        byte_index: u64
+    )
+        requires destination.length == 32u64 && byte_index <= 32u64
+        terminates by 32u64 - byte_index {
+        transition byte_index < 32u64 {
+            true -> {
+                destination[byte_index] = source[byte_index];
+                copy_loop(destination, source, byte_index + 1u64)
+            },
+            false -> {}
+        }
+    }
+}
+
+public machine use_vex_xmm_saves(
+    plan: X86_64FrameProtocolPlan
+) -> bool8 {
+    plan.use_vex_xmm_saves
+}
+
+public machine with_vex_xmm_saves(
+    plan: X86_64FrameProtocolPlan,
+    enabled: bool8
+) -> X86_64FrameProtocolPlan {
+    X86_64FrameProtocolPlan {
+        model_identity: plan.model_identity,
+        frame_size_bytes: plan.frame_size_bytes,
+        probe: plan.probe,
+        slot_count: plan.slot_count,
+        use_vex_xmm_saves: enabled
     }
 }
