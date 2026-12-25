@@ -44,16 +44,16 @@ public machine retain(
                 _ -> {
                     match first <= 4294967295u64 && start <= 4294967295u64 && end <= 4294967295u64 {
                         true -> {
-                    |types|::bnd_methods_set(
-                        pool,
-                        slot,
-                        |types|::DeclaredBoundary::Method {
-                            first: first as u32,
-                            count: declaration.parameters.count,
-                            terminates_guarantee: declaration.terminates_guarantee,
-                            result: |rel|::SyntaxSpan { start: start as u32, end: end as u32 }
-                        }
-                    );
+                            |types|::bnd_methods_set(
+                                pool,
+                                slot,
+                                |types|::DeclaredBoundary::Method {
+                                    first: first as u32,
+                                    count: declaration.parameters.count,
+                                    terminates_guarantee: declaration.terminates_guarantee,
+                                    result: |rel|::SyntaxSpan { start: start as u32, end: end as u32 }
+                                }
+                            );
                         },
                         false -> {
                             |types|::bnd_methods_set(pool, slot, |types|::DeclaredBoundary::Unsupported);
@@ -185,15 +185,52 @@ data Frame [copy] {
     next: u64;
 }
 
+const SMALL_RENDER_STACK: u64 = 64u64;
+
+data RenderAttempt [copy] {
+    case Ok;
+    case Failed;
+    case Overflow;
+}
+
 machine render(
     source: @[u8],
     roots: @|parser|::ParsedRootItems,
     node: |rel|::PageHandle,
     pool: @mutable |types|::BoundaryTypes
 ) -> bool8 {
-    mutable stack: [Frame; |refs|::TYPE_NODE_CAPACITY];
-    stack[0] = Frame { node: node, .. };
-    visit(source, roots, pool, @mutable stack[..], 1, 2 * |refs|::TYPE_NODE_CAPACITY)
+    let saved_used: u64 = pool.used;
+    match render_small(source, roots, node, pool) {
+        RenderAttempt::Ok -> true,
+        RenderAttempt::Failed -> false,
+        RenderAttempt::Overflow -> {
+            pool.used = saved_used;
+            render_wide(source, roots, node, pool)
+        }
+    }
+
+    // Fast path (1 KiB vs 112 KiB): covers ordinary type spellings with zero syscalls.
+    machine render_small(
+        source: @[u8],
+        roots: @|parser|::ParsedRootItems,
+        node: |rel|::PageHandle,
+        pool: @mutable |types|::BoundaryTypes
+    ) -> RenderAttempt {
+        mutable stack: [Frame; SMALL_RENDER_STACK];
+        stack[0] = Frame { node: node, .. };
+        visit(source, roots, pool, @mutable stack[..], 1, 2 * |refs|::TYPE_NODE_CAPACITY)
+    }
+
+    machine render_wide(
+        source: @[u8],
+        roots: @|parser|::ParsedRootItems,
+        node: |rel|::PageHandle,
+        pool: @mutable |types|::BoundaryTypes
+    ) -> bool8 {
+        mutable stack: [Frame; |refs|::TYPE_NODE_CAPACITY];
+        stack[0] = Frame { node: node, .. };
+        visit(source, roots, pool, @mutable stack[..], 1, 2 * |refs|::TYPE_NODE_CAPACITY) in RenderAttempt::Ok
+    }
 
     machine visit(
         source: @[u8],
@@ -202,17 +239,17 @@ machine render(
         stack: @mutable [Frame],
         depth: u64,
         remaining: u64
-    ) -> bool8
+    ) -> RenderAttempt
         terminates by remaining {
         transition {
-            depth == 0 -> true,
-            depth > stack.length || remaining == 0 -> false,
+            depth == 0 -> RenderAttempt::Ok,
+            depth > stack.length || remaining == 0 -> RenderAttempt::Failed,
             _ -> {
                 let frame: Frame = stack[depth - 1];
                 let at: u64 = frame.node.arena_index as u64;
                 transition {
                     at == 0 || at > roots.tables.type_references.count || at > roots.tables.type_references.nodes.length || frame.node.generation != roots.tables.text.sources[0].generation ->
-                        false,
+                        RenderAttempt::Failed,
                     _ -> {
                         let item: |refs|::TypeReferenceNode = |refs|::tref_nodes_get(@roots.tables.type_references, at - 1);
                         mutable child: |rel|::PageHandle;
@@ -252,9 +289,9 @@ machine render(
                             _ -> false
                         };
                         transition {
-                            !ok -> false,
+                            !ok -> RenderAttempt::Failed,
                             child.arena_index == 0 -> visit(source, roots, pool, stack, depth - 1, remaining - 1),
-                            depth >= stack.length -> false,
+                            depth >= stack.length -> RenderAttempt::Overflow,
                             _ -> {
                                 stack[depth - 1].next = frame.next +| 1;
                                 stack[depth] = Frame { node: child, .. };
