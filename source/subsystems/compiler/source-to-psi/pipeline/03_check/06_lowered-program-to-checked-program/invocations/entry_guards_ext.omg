@@ -1682,3 +1682,89 @@ public machine eg_eq_disj_proves_not_equal(
     };
     target_val != 0u32 && scan_dom_eq_disj(program, facts, workspace, verdict, positive, negative, target_val, false, 0i128, 0i128, excluded_val, 0u64, blim)
 }
+
+// P15-5: Discharge mixed-width unsigned `ScalarGuard::Ordered` (from P15-1
+// `(exact_count as u64) <= cursor` / `a <= (b as u64)`) via unsigned intervals
+// or dominating branch comparison peeling lossless unsigned widening casts.
+public machine eg_widened_ordered_holds(
+    program: @|ir|::LoweredProgram,
+    facts: @|types|::LoweredTypes,
+    workspace: @|flow|::MachineCheckWorkspace,
+    verdict: @|checks|::CheckedProgramVerdict,
+    positive: @|bounds|::BlockSet,
+    negative: @|bounds|::BlockSet,
+    left_arg: u32,
+    right_arg: u32
+) -> bool8 {
+    transition left_arg == 0u32 || right_arg == 0u32 {
+        true -> false,
+        false -> {
+            let l_ty: u32 = |bounds|::unwrap_integer_carrier(facts, inst_at(program, left_arg).type_id as u32);
+            let r_ty: u32 = |bounds|::unwrap_integer_carrier(facts, inst_at(program, right_arg).type_id as u32);
+            let both_uint: bool8 = |types|::type_kind(@facts.pool, l_ty) == |types|::TY_KIND_INT && |types|::type_kind(@facts.pool, r_ty) == |types|::TY_KIND_INT
+                && |types|::type_data_a(@facts.pool, l_ty) == 0u32 && |types|::type_data_a(@facts.pool, r_ty) == 0u32 && |types|::type_data_b(@facts.pool, l_ty) <= 64u32
+                && |types|::type_data_b(@facts.pool, r_ty) <= 64u32;
+            transition !both_uint {
+                true -> false,
+                false -> {
+                    let l_iv: |checks|::Interval = match (left_arg as u64) <= |checks|::MAX_CHECKED_VALUES && |checks|::range_known_at(
+                            verdict,
+                            (left_arg as u64) - 1u64
+                        ) {
+                        true -> |checks|::value_range_at(verdict, (left_arg as u64) - 1u64),
+                        false -> |checks|::Interval { .. }
+                    };
+                    let r_iv: |checks|::Interval = match (right_arg as u64) <= |checks|::MAX_CHECKED_VALUES && |checks|::range_known_at(
+                            verdict,
+                            (right_arg as u64) - 1u64
+                        ) {
+                        true -> |checks|::value_range_at(verdict, (right_arg as u64) - 1u64),
+                        false -> |checks|::Interval { .. }
+                    };
+                    let by_iv: bool8 = l_iv.known && r_iv.known && l_iv.maximum <= r_iv.minimum;
+                    let raw_lim: u64 = match positive.limit > negative.limit {
+                        true -> positive.limit,
+                        false -> negative.limit
+                    };
+                    let blim: u64 = match raw_lim <= workspace.branches.length {
+                        true -> raw_lim,
+                        false -> workspace.branches.length
+                    };
+                    by_iv || scan_widen_ord_branches(program, facts, workspace, positive, negative, left_arg, right_arg, 0u64, blim)
+                }
+            }
+        }
+    }
+
+    machine scan_widen_ord_branches(
+        program: @|ir|::LoweredProgram,
+        facts: @|types|::LoweredTypes,
+        workspace: @|flow|::MachineCheckWorkspace,
+        positive: @|bounds|::BlockSet,
+        negative: @|bounds|::BlockSet,
+        left_arg: u32,
+        right_arg: u32,
+        slot: u64,
+        blim: u64
+    ) -> bool8
+        requires slot <= blim && blim <= workspace.branches.length
+        terminates by blim - slot {
+        transition slot >= blim {
+            true -> false,
+            false -> {
+                let yes: bool8 = |bounds|::has_block(positive, slot);
+                let no: bool8 = |bounds|::has_block(negative, slot);
+                let br: |bounds|::Branch = |flow|::branches_at(workspace, slot);
+                let fwd: bool8 = same_scalar_target(program, facts, br.left_value, left_arg) && same_scalar_target(program, facts, br.right_value, right_arg);
+                let rev: bool8 = same_scalar_target(program, facts, br.left_value, right_arg) && same_scalar_target(program, facts, br.right_value, left_arg);
+                let hit_pos: bool8 = yes && !no && ((fwd && (br.op == |ir|::OP_LE || br.op == |ir|::OP_LT || br.op == |ir|::OP_EQ)) || (rev && (br.op == |ir|::OP_GE
+                    || br.op == |ir|::OP_GT || br.op == |ir|::OP_EQ)));
+                let hit_neg: bool8 = no && !yes && ((fwd && br.op == |ir|::OP_GT) || (rev && br.op == |ir|::OP_LT));
+                transition hit_pos || hit_neg {
+                    true -> true,
+                    false -> scan_widen_ord_branches(program, facts, workspace, positive, negative, left_arg, right_arg, slot + 1u64, blim)
+                }
+            }
+        }
+    }
+}

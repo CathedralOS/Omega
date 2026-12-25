@@ -1243,7 +1243,16 @@ public machine admits(
                     positive,
                     negative
                 )) || (upper_prefix == 0 && ordered_arguments(program, history, verdict, block, call, guard.carrier, lower, upper)) || (upper_prefix == 0
-                    && lower.field == 0 && upper.field == 0 && !lower.is_length && !upper.is_length && (eg_branch_proves_ordered(
+                    && lower.field == 0 && upper.field == 0 && !lower.is_length && !upper.is_length && |eg_ext|::eg_widened_ordered_holds(
+                    program,
+                    facts,
+                    workspace,
+                    verdict,
+                    positive,
+                    negative,
+                    actual(program, call, lower),
+                    actual(program, call, upper)
+                )) || (upper_prefix == 0 && lower.field == 0 && upper.field == 0 && !lower.is_length && !upper.is_length && (eg_branch_proves_ordered(
                     program,
                     facts,
                     history,
