@@ -1806,15 +1806,63 @@ machine emit_direct_register(
                     };
                     DIRECT_EMITTED
                 },
-                code == |machine_forms|::OP_ALPHA_BOOL_NOT && left_in_reg && dst_reg != left_reg -> {
-                    |tape|::immediate(t, out, dst_reg, 1u64);
-                    |tape|::pair(t, out, |tape|::SUB, dst_reg, left_reg);
+                code == |machine_forms|::OP_ALPHA_BOOL_NOT && left_in_reg -> {
+                    match dst_reg != left_reg {
+                        true -> {
+                            |tape|::immediate(t, out, dst_reg, 1u64);
+                            |tape|::pair(t, out, |tape|::SUB, dst_reg, left_reg);
+                        },
+                        false -> {
+                            |tape|::immediate(t, out, 3u8, 1u64);
+                            |tape|::pair(t, out, |tape|::SUB, 3u8, left_reg);
+                            |tape|::pair(t, out, |tape|::MOV, dst_reg, 3u8);
+                        }
+                    };
                     DIRECT_EMITTED
                 },
-                code == |machine_forms|::OP_NEG && left_in_reg && dst_reg != left_reg -> {
-                    |tape|::immediate(t, out, dst_reg, 0u64);
-                    |tape|::pair(t, out, |tape|::SUB, dst_reg, left_reg);
+                code == |machine_forms|::OP_NEG && left_in_reg -> {
+                    match dst_reg != left_reg {
+                        true -> {
+                            |tape|::immediate(t, out, dst_reg, 0u64);
+                            |tape|::pair(t, out, |tape|::SUB, dst_reg, left_reg);
+                        },
+                        false -> {
+                            |tape|::immediate(t, out, 3u8, 0u64);
+                            |tape|::pair(t, out, |tape|::SUB, 3u8, left_reg);
+                            |tape|::pair(t, out, |tape|::MOV, dst_reg, 3u8);
+                        }
+                    };
                     DIRECT_EMITTED
+                },
+                code == |machine_forms|::OP_MNEG && left_in_reg && right_in_reg -> {
+                    |tape|::pair(t, out, |tape|::MOV, 3u8, left_reg);
+                    |tape|::pair(t, out, |tape|::MUL, 3u8, right_reg);
+                    |tape|::immediate(t, out, dst_reg, 0u64);
+                    |tape|::pair(t, out, |tape|::SUB, dst_reg, 3u8);
+                    DIRECT_EMITTED
+                },
+                (code == |machine_forms|::OP_DIV_RR || code == |machine_forms|::OP_REM_RR) && op.auxiliary_kind == |machine_forms|::DIV_SIGNED && left_in_reg && right_in_reg -> {
+                    let div_opcode: u8 = match code == |machine_forms|::OP_REM_RR {
+                        true -> |tape|::MOD,
+                        false -> |tape|::DIV
+                    };
+                    transition {
+                        dst_reg == left_reg -> {
+                            |tape|::pair(t, out, div_opcode, dst_reg, right_reg);
+                            DIRECT_EMITTED
+                        },
+                        dst_reg != right_reg -> {
+                            |tape|::pair(t, out, |tape|::MOV, dst_reg, left_reg);
+                            |tape|::pair(t, out, div_opcode, dst_reg, right_reg);
+                            DIRECT_EMITTED
+                        },
+                        _ -> {
+                            |tape|::pair(t, out, |tape|::MOV, 7u8, left_reg);
+                            |tape|::pair(t, out, div_opcode, 7u8, right_reg);
+                            |tape|::pair(t, out, |tape|::MOV, dst_reg, 7u8);
+                            DIRECT_EMITTED
+                        }
+                    }
                 },
                 code == |machine_forms|::OP_LOAD_MEM && left_in_reg -> {
                     let width: u8 = match op.memory_width_bytes == 0u8 {
@@ -1983,6 +2031,19 @@ machine emit_direct_register(
                                 false -> {}
                             };
                             shl_64_imm(t, out, dst_reg, op.shift_amount);
+                            DIRECT_EMITTED
+                        }
+                    }
+                },
+                (code == |machine_forms|::OP_SHR_U_RI || code == |machine_forms|::OP_SHR_S_RI) && left_in_reg -> {
+                    transition op.shift_amount >= 64u8 || dst_reg == 3u8 || dst_reg == 4u8 {
+                        true -> DIRECT_REJECTED,
+                        false -> {
+                            match dst_reg != left_reg {
+                                true -> |tape|::pair(t, out, |tape|::MOV, dst_reg, left_reg),
+                                false -> {}
+                            };
+                            shr_64_imm(t, out, dst_reg, op.shift_amount, code == |machine_forms|::OP_SHR_S_RI);
                             DIRECT_EMITTED
                         }
                     }

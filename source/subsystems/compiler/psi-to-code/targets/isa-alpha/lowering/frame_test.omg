@@ -11145,6 +11145,66 @@ public machine test_o1_constant_shifts_and_bitwise_imm_fast_paths()
     require_true(emit_no_trap(@mutable t, @mutable code[..], @func, @or_ones));
     emit_assert_reg_eq(@mutable t, @mutable code[..], 18u8, 18446744073709551615u64);
 
+    // 4b. Direct-register in-place OP_ALPHA_BOOL_NOT, OP_NEG, OP_NOT, OP_MNEG, and signed OP_DIV_RR/OP_REM_RR.
+    |tape|::immediate(@mutable t, @mutable code[..], 19u8, 1u64);
+    let bool_not_inplace: |bound|::BoundInstructionEntry = |bound|::BoundInstructionEntry {
+        opcode: |machine_forms|::OP_ALPHA_BOOL_NOT,
+        destination_preg: 19u8,
+        source_left_preg: 19u8,
+        ..
+    };
+    require_true(emit_no_trap(@mutable t, @mutable code[..], @func, @bool_not_inplace));
+    emit_assert_reg_eq(@mutable t, @mutable code[..], 19u8, 0u64);
+
+    |tape|::immediate(@mutable t, @mutable code[..], 19u8, 7u64);
+    let neg_inplace: |bound|::BoundInstructionEntry = |bound|::BoundInstructionEntry {
+        opcode: |machine_forms|::OP_NEG,
+        destination_preg: 19u8,
+        source_left_preg: 19u8,
+        ..
+    };
+    require_true(emit_no_trap(@mutable t, @mutable code[..], @func, @neg_inplace));
+    emit_assert_reg_eq(@mutable t, @mutable code[..], 19u8, 18446744073709551609u64);
+
+    |tape|::immediate(@mutable t, @mutable code[..], 19u8, 6u64);
+    |tape|::immediate(@mutable t, @mutable code[..], 20u8, 5u64);
+    let mneg_alias: |bound|::BoundInstructionEntry = |bound|::BoundInstructionEntry {
+        opcode: |machine_forms|::OP_MNEG,
+        destination_preg: 19u8,
+        source_left_preg: 19u8,
+        source_right_preg: 20u8,
+        ..
+    };
+    require_true(emit_no_trap(@mutable t, @mutable code[..], @func, @mneg_alias));
+    emit_assert_reg_eq(@mutable t, @mutable code[..], 19u8, 18446744073709551586u64); // -(6 * 5) = -30
+
+    |tape|::immediate(@mutable t, @mutable code[..], 19u8, 43u64);
+    |tape|::immediate(@mutable t, @mutable code[..], 20u8, 7u64);
+    let div_start: u64 = t.length;
+    let div_inplace: |bound|::BoundInstructionEntry = |bound|::BoundInstructionEntry {
+        opcode: |machine_forms|::OP_DIV_RR,
+        auxiliary_kind: |machine_forms|::DIV_SIGNED,
+        destination_preg: 19u8,
+        source_left_preg: 19u8,
+        source_right_preg: 20u8,
+        ..
+    };
+    require_true(emit_no_trap(@mutable t, @mutable code[..], @func, @div_inplace));
+    require_true(t.length >= div_start && t.length - div_start == 3u64); // Single Alpha DIV instruction!
+    emit_assert_reg_eq(@mutable t, @mutable code[..], 19u8, 6u64);
+
+    |tape|::immediate(@mutable t, @mutable code[..], 19u8, 43u64);
+    let rem_alias_right: |bound|::BoundInstructionEntry = |bound|::BoundInstructionEntry {
+        opcode: |machine_forms|::OP_REM_RR,
+        auxiliary_kind: |machine_forms|::DIV_SIGNED,
+        destination_preg: 20u8,
+        source_left_preg: 19u8,
+        source_right_preg: 20u8,
+        ..
+    };
+    require_true(emit_no_trap(@mutable t, @mutable code[..], @func, @rem_alias_right));
+    emit_assert_reg_eq(@mutable t, @mutable code[..], 20u8, 1u64);
+
     |tape|::immediate(@mutable t, @mutable code[..], 0u8, 0u64);
     |tape|::byte(@mutable t, @mutable code[..], |tape|::HALT);
     |tape|::byte(@mutable t, @mutable code[..], 0u8);
