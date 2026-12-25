@@ -101,20 +101,94 @@ pub(super) fn inline_call_site(
         None
     };
 
+    let call_site_op = caller.blocks[block_idx].operations[op_idx].psi_operation();
+    let materialized_params = if call_site_op.is_some() {
+        compatibility::collect_materializable_shared_borrow_params(
+            callee,
+            &structural_args,
+            caller_roots,
+            structural_types,
+        )
+    } else {
+        DenseIdMap::new()
+    };
+
     let mut value_map: DenseIdMap<ValueId, ValueId> = DenseIdMap::new();
     for (param, &arg) in callee.parameters.iter().zip(&scalar_args) {
         value_map.insert(param.value, arg);
     }
 
     let mut place_map: DenseIdMap<PlaceId, PlaceSubst> = DenseIdMap::new();
+    let mut new_window_roots: DenseIdMap<PlaceId, StructuralWindowRoot> = DenseIdMap::new();
+    let mut pending_materialized_copies: Vec<(
+        OperationId,
+        StructuralOperationResult,
+        &StructuralArgument,
+    )> = Vec::new();
+    let call_origin = call_site_op.map(|call_op| {
+        caller
+            .inlined_origins
+            .operations
+            .iter()
+            .find(|row| row.operation == call_op)
+            .map_or((caller.machine, call_op), |row| {
+                (row.origin_machine, row.origin_operation)
+            })
+    });
     for (param, arg) in callee.structural_parameters.iter().zip(&structural_args) {
-        place_map.insert(
-            param.place,
-            PlaceSubst::CallerArg {
-                arg: arg.clone(),
-                root: caller_roots.get(&arg.place).cloned(),
-            },
-        );
+        if materialized_params.contains_key(&param.place) {
+            if let Some((_, existing_result, _)) =
+                pending_materialized_copies
+                    .iter()
+                    .find(|(_, existing_result, existing_arg)| {
+                        existing_result.structural_type == param.structural_type
+                            && existing_arg.place == arg.place
+                            && existing_arg.path == arg.path
+                    })
+            {
+                place_map.insert(param.place, PlaceSubst::Fresh(existing_result.place));
+                continue;
+            }
+            let copy_operation = alloc.alloc_op();
+            let copy_place = alloc.alloc_place();
+            if let Some((origin_machine, origin_operation)) = call_origin {
+                caller
+                    .inlined_origins
+                    .operations
+                    .push(InlinedOperationOrigin {
+                        operation: copy_operation,
+                        origin_machine,
+                        origin_operation,
+                    });
+            }
+            let copy_result = StructuralOperationResult {
+                place: copy_place,
+                structural_type: param.structural_type,
+                multiplicity: terminal_psi::StructuralMultiplicity::Unrestricted,
+                qualifications: Vec::new(),
+                projected_qualifications: Vec::new(),
+                additional_input_qualifications: Vec::new(),
+                qualification_establishments: Vec::new(),
+                claims: Vec::new(),
+            };
+            place_map.insert(param.place, PlaceSubst::Fresh(copy_place));
+            new_window_roots.insert(
+                copy_place,
+                StructuralWindowRoot::OwnedResult {
+                    producer: copy_operation,
+                    result: copy_result.clone(),
+                },
+            );
+            pending_materialized_copies.push((copy_operation, copy_result, arg));
+        } else {
+            place_map.insert(
+                param.place,
+                PlaceSubst::CallerArg {
+                    arg: arg.clone(),
+                    root: caller_roots.get(&arg.place).cloned(),
+                },
+            );
+        }
     }
     if let (
         CallOutcome::Structural {
@@ -129,7 +203,6 @@ pub(super) fn inline_call_site(
     let mut op_map: DenseIdMap<OperationId, OperationId> = DenseIdMap::new();
     let mut edge_map: DenseIdMap<EdgeId, EdgeId> = DenseIdMap::new();
     let mut block_map: DenseIdMap<BlockId, BlockId> = DenseIdMap::new();
-    let mut new_window_roots: DenseIdMap<PlaceId, StructuralWindowRoot> = DenseIdMap::new();
 
     let caller_block_id = caller.blocks[block_idx].block;
     if single_block_splice {
@@ -317,7 +390,6 @@ pub(super) fn inline_call_site(
         }
     }
 
-    let call_site_op = caller.blocks[block_idx].operations[op_idx].psi_operation();
     let mut caller_obligation_origins = Vec::new();
     if let Some(call_op) = call_site_op {
         for arg in &structural_args {
@@ -367,10 +439,28 @@ pub(super) fn inline_call_site(
         emitted_obligation_origins: RefCell::new(Vec::new()),
     };
 
+    let mut materialized_copy_ops: Vec<AbstractOperation> =
+        Vec::with_capacity(pending_materialized_copies.len());
+    for (copy_operation, copy_result, source_arg) in pending_materialized_copies {
+        remapper.current_op.set(Some(copy_operation));
+        let mut copy_path = Vec::with_capacity(source_arg.path.len());
+        remapper.push_caller_arg_path(&mut copy_path, &source_arg.path);
+        materialized_copy_ops.push(AbstractOperation::StructuralLeafCopy {
+            psi_operation: copy_operation,
+            result: copy_result,
+            source: source_arg.place,
+            path: StructuralCopyPath::Ordinary(copy_path),
+            package_storage_type: None,
+        });
+    }
+    remapper.current_op.set(None);
+
     if single_block_splice {
         let callee_block = &callee.blocks[0];
         let body_len = callee_block.operations.len() - 1;
-        let mut spliced_ops: Vec<AbstractOperation> = Vec::with_capacity(body_len + 2);
+        let mut spliced_ops: Vec<AbstractOperation> =
+            Vec::with_capacity(materialized_copy_ops.len() + body_len + 2);
+        spliced_ops.extend(materialized_copy_ops);
         for operation in &callee_block.operations[..body_len] {
             spliced_ops.push(remapper.map_operation(operation));
         }
@@ -500,8 +590,23 @@ pub(super) fn inline_call_site(
         }
     }
 
+    let materialized_copy_count = materialized_copy_ops.len();
     let mut tail_ops = caller.blocks[block_idx].operations.split_off(op_idx + 1);
     caller.blocks[block_idx].operations.pop();
+    for operation in &materialized_copy_ops {
+        if let Some((copy_op_id, copy_result)) = operation_structural_result(operation) {
+            caller_roots.insert(
+                copy_result.place,
+                StructuralWindowRoot::OwnedResult {
+                    producer: copy_op_id,
+                    result: copy_result.clone(),
+                },
+            );
+        }
+    }
+    caller.blocks[block_idx]
+        .operations
+        .extend(materialized_copy_ops);
     caller.blocks[block_idx]
         .operations
         .push(AbstractOperation::Jump {
@@ -653,7 +758,7 @@ pub(super) fn inline_call_site(
     let prev_blocks = caller.blocks.len();
     let new_ops: usize = new_blocks.iter().map(|block| block.operations.len()).sum();
     let prev_tail_len = new_blocks.last().map_or(0, |block| block.operations.len());
-    let op_delta = new_ops as isize - prev_tail_len as isize;
+    let op_delta = new_ops as isize - prev_tail_len as isize + materialized_copy_count as isize;
     caller.blocks.extend(new_blocks);
 
     for block in &caller.blocks[prev_blocks..] {

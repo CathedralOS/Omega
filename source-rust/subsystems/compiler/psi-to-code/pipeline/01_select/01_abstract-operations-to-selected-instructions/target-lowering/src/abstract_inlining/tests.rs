@@ -16,7 +16,7 @@ fn element_view_decl(
         identity: names.intern("view"),
         owns_linear_claim: false,
         multiplicity: terminal_psi::StructuralMultiplicity::Unrestricted,
-        no_code_affine_cleanup: true,
+        no_code_affine_cleanup: false,
         descriptor_cleanup: false,
         has_erased_lifetimes: false,
         nominal_cleanup: None,
@@ -38,7 +38,7 @@ fn primitive_decl(
         identity: names.intern("elem"),
         owns_linear_claim: false,
         multiplicity: terminal_psi::StructuralMultiplicity::Unrestricted,
-        no_code_affine_cleanup: true,
+        no_code_affine_cleanup: false,
         descriptor_cleanup: false,
         has_erased_lifetimes: false,
         nominal_cleanup: None,
@@ -488,6 +488,449 @@ fn call_site_rejects_linear_local_substituted_into_mutable_block_parameter_bindi
         std::slice::from_ref(&arg),
         None,
         &make_roots(terminal_psi::StructuralMultiplicity::Unrestricted),
+        &types,
+    ));
+}
+
+#[test]
+fn indexed_shared_borrow_packed_leaf_materializes_copy_and_fails_closed() {
+    let mut names = terminal_psi::TerminalIdentityTableBuilder::default();
+    let f32_ty = test_support::ty(1);
+    let f32x4_arr_ty = test_support::ty(2);
+    let lanes_ty = test_support::ty(3);
+    let table_ty = test_support::ty(4);
+    let large_arr_ty = test_support::ty(5);
+    let large_table_ty = test_support::ty(6);
+    let atomic_ty = test_support::ty(7);
+    let atomic_table_ty = test_support::ty(8);
+
+    let values_identity = names.intern("values");
+    let make_plain_decl =
+        |id: StructuralTypeId,
+         identity: terminal_psi::TerminalIdentityIndex,
+         shape: StructuralTypeShape| StructuralTypeDeclaration {
+            declaration_identity: Default::default(),
+            quotient_carrier: None,
+            id,
+            identity,
+            owns_linear_claim: false,
+            multiplicity: terminal_psi::StructuralMultiplicity::Unrestricted,
+            no_code_affine_cleanup: false,
+            descriptor_cleanup: false,
+            has_erased_lifetimes: false,
+            nominal_cleanup: None,
+            scalar_restriction: None,
+            requires: Vec::new(),
+            shape,
+        };
+
+    let types = vec![
+        primitive_decl(
+            &mut names,
+            f32_ty,
+            semantic_vocabulary::ScalarType::IeeeFloat(
+                semantic_vocabulary::IeeeFloatFormat::Binary32,
+            ),
+        ),
+        make_plain_decl(
+            f32x4_arr_ty,
+            names.intern("f32x4_arr"),
+            StructuralTypeShape::FixedArray {
+                element: f32_ty,
+                length: terminal_psi::ArrayExtent::Literal(4),
+            },
+        ),
+        make_plain_decl(
+            lanes_ty,
+            names.intern("LanesF32x4"),
+            StructuralTypeShape::Record {
+                fields: vec![terminal_psi::StructuralFieldDeclaration {
+                    declaration_identity: Default::default(),
+                    inline_carrier: None,
+                    id: semantic_vocabulary::StructuralFieldId::new(1).unwrap(),
+                    identity: values_identity,
+                    relevance: terminal_psi::BindingRelevance::Relevant,
+                    field_type: StructuralFieldType::Structural(f32x4_arr_ty),
+                    storage: None,
+                }],
+                storage: terminal_psi::StructuralRecordStorage::Packed,
+            },
+        ),
+        make_plain_decl(
+            table_ty,
+            names.intern("LanesTable"),
+            StructuralTypeShape::FixedArray {
+                element: lanes_ty,
+                length: terminal_psi::ArrayExtent::Literal(16),
+            },
+        ),
+        make_plain_decl(
+            large_arr_ty,
+            names.intern("LargeF32x20"),
+            StructuralTypeShape::FixedArray {
+                element: f32_ty,
+                length: terminal_psi::ArrayExtent::Literal(20),
+            },
+        ),
+        make_plain_decl(
+            large_table_ty,
+            names.intern("LargeTable"),
+            StructuralTypeShape::FixedArray {
+                element: large_arr_ty,
+                length: terminal_psi::ArrayExtent::Literal(4),
+            },
+        ),
+        make_plain_decl(
+            atomic_ty,
+            names.intern("AtomicU32"),
+            StructuralTypeShape::AtomicCell(
+                semantic_vocabulary::AtomicCellType::from_scalar(
+                    semantic_vocabulary::ScalarType::Integer(test_support::u32_type()),
+                )
+                .unwrap(),
+            ),
+        ),
+        make_plain_decl(
+            atomic_table_ty,
+            names.intern("AtomicTable"),
+            StructuralTypeShape::FixedArray {
+                element: atomic_ty,
+                length: terminal_psi::ArrayExtent::Literal(4),
+            },
+        ),
+    ];
+
+    let mut left_param = test_support::parameter_at(1, lanes_ty);
+    left_param.access = StructuralAccess::SharedBorrow;
+    let mut right_param = test_support::parameter_at(2, lanes_ty);
+    right_param.access = StructuralAccess::SharedBorrow;
+    let callee = test_support::function_with_body(
+        vec![left_param, right_param],
+        vec![test_support::entry(
+            1,
+            vec![
+                AbstractOperation::PackedFloatBinary {
+                    psi_operation: test_support::op(1),
+                    result: test_support::structural_result(test_support::place(3), f32x4_arr_ty),
+                    operation: semantic_vocabulary::PackedFloatBinaryOperation::AddF32x4,
+                    left: StructuralArgument {
+                        place: test_support::place(1),
+                        path: vec![StructuralPathSegment::Field(values_identity)],
+                        access: StructuralAccess::SharedBorrow,
+                    },
+                    right: StructuralArgument {
+                        place: test_support::place(2),
+                        path: vec![StructuralPathSegment::Field(values_identity)],
+                        access: StructuralAccess::SharedBorrow,
+                    },
+                },
+                AbstractOperation::ReturnStructural {
+                    psi_edge: test_support::edge(1),
+                    source: test_support::place(3),
+                    returned_claims: Vec::new(),
+                    trivial_affine_locals: Vec::new(),
+                    cleanup_actions: Vec::new(),
+                },
+            ],
+        )],
+    );
+
+    let mut caller_table = test_support::parameter_at(10, table_ty);
+    caller_table.access = StructuralAccess::SharedBorrow;
+    let mut roots = DenseIdMap::new();
+    roots.insert(
+        test_support::place(10),
+        StructuralWindowRoot::Parameter(caller_table.clone()),
+    );
+
+    let obligation_alpha = semantic_vocabulary::ObligationId::new(11).unwrap();
+    let obligation_beta = semantic_vocabulary::ObligationId::new(12).unwrap();
+    let indexed_arg_alpha = StructuralArgument {
+        place: test_support::place(10),
+        path: vec![StructuralPathSegment::RuntimeIndex {
+            index: test_support::val(10),
+            obligation: obligation_alpha,
+        }],
+        access: StructuralAccess::SharedBorrow,
+    };
+    let indexed_arg_beta = StructuralArgument {
+        place: test_support::place(10),
+        path: vec![StructuralPathSegment::RuntimeIndex {
+            index: test_support::val(11),
+            obligation: obligation_beta,
+        }],
+        access: StructuralAccess::SharedBorrow,
+    };
+
+    // Positive 1: indexed shared borrows of plain 16-byte SIMD aggregates are compatible.
+    assert!(call_site_arguments_compatible(
+        &callee,
+        &[indexed_arg_alpha.clone(), indexed_arg_beta.clone()],
+        Some(terminal_psi::StructuralMultiplicity::Unrestricted),
+        &roots,
+        &types,
+    ));
+
+    // Positive 2: `inline_call_site` materializes one `StructuralLeafCopy` per distinct
+    // indexed argument, records fresh `InlinedObligationOrigin` entries, and leaves
+    // `PackedFloatBinary` with runtime-index-free operands.
+    let mut caller = test_support::function_with_body(
+        vec![caller_table.clone()],
+        vec![test_support::entry(
+            1,
+            vec![
+                AbstractOperation::CallStructural {
+                    psi_operation: test_support::op(50),
+                    callee: AbstractCallTarget::Machine(callee.machine),
+                    arguments: Vec::new(),
+                    structural_arguments: vec![indexed_arg_alpha.clone(), indexed_arg_beta.clone()],
+                    claim_transfers: Vec::new(),
+                    opening: None,
+                    suspension_crossing: None,
+                    requirement_obligations: Vec::new(),
+                    crash_continuations: Vec::new(),
+                    result: AbstractStructuralCallResult::Structural {
+                        result: test_support::structural_result(
+                            test_support::place(20),
+                            f32x4_arr_ty,
+                        ),
+                        selected_evidence: Vec::new(),
+                    },
+                },
+                AbstractOperation::ReturnUnit {
+                    psi_edge: test_support::edge(50),
+                    cleanup_actions: Vec::new(),
+                },
+            ],
+        )],
+    );
+    let mut alloc = IdAllocator::from_function(&caller);
+    let mut inline_roots = roots.clone();
+    let delta = inline_call_site(
+        &mut caller,
+        0,
+        0,
+        &callee,
+        &mut inline_roots,
+        &types,
+        &mut alloc,
+    );
+    assert!(delta.is_some());
+    let leaf_copies: Vec<&AbstractOperation> = caller.blocks[0]
+        .operations
+        .iter()
+        .filter(|op| matches!(op, AbstractOperation::StructuralLeafCopy { .. }))
+        .collect();
+    assert_eq!(leaf_copies.len(), 2);
+    assert_eq!(caller.inlined_origins.obligations.len(), 2);
+    let packed_ops: Vec<&AbstractOperation> = caller.blocks[0]
+        .operations
+        .iter()
+        .filter(|op| matches!(op, AbstractOperation::PackedFloatBinary { .. }))
+        .collect();
+    assert_eq!(packed_ops.len(), 1);
+    if let AbstractOperation::PackedFloatBinary { left, right, .. } = packed_ops[0] {
+        assert!(
+            !left
+                .path
+                .iter()
+                .any(|seg| matches!(seg, StructuralPathSegment::RuntimeIndex { .. }))
+        );
+        assert!(
+            !right
+                .path
+                .iter()
+                .any(|seg| matches!(seg, StructuralPathSegment::RuntimeIndex { .. }))
+        );
+    }
+
+    // Positive 3: passing the same indexed argument twice deduplicates to one `StructuralLeafCopy`.
+    let mut caller_dup = test_support::function_with_body(
+        vec![caller_table],
+        vec![test_support::entry(
+            1,
+            vec![
+                AbstractOperation::CallStructural {
+                    psi_operation: test_support::op(51),
+                    callee: AbstractCallTarget::Machine(callee.machine),
+                    arguments: Vec::new(),
+                    structural_arguments: vec![
+                        indexed_arg_alpha.clone(),
+                        indexed_arg_alpha.clone(),
+                    ],
+                    claim_transfers: Vec::new(),
+                    opening: None,
+                    suspension_crossing: None,
+                    requirement_obligations: Vec::new(),
+                    crash_continuations: Vec::new(),
+                    result: AbstractStructuralCallResult::Structural {
+                        result: test_support::structural_result(
+                            test_support::place(20),
+                            f32x4_arr_ty,
+                        ),
+                        selected_evidence: Vec::new(),
+                    },
+                },
+                AbstractOperation::ReturnUnit {
+                    psi_edge: test_support::edge(51),
+                    cleanup_actions: Vec::new(),
+                },
+            ],
+        )],
+    );
+    let mut alloc_dup = IdAllocator::from_function(&caller_dup);
+    let mut inline_roots_dup = roots.clone();
+    assert!(
+        inline_call_site(
+            &mut caller_dup,
+            0,
+            0,
+            &callee,
+            &mut inline_roots_dup,
+            &types,
+            &mut alloc_dup,
+        )
+        .is_some()
+    );
+    let dup_leaf_copies = caller_dup.blocks[0]
+        .operations
+        .iter()
+        .filter(|op| matches!(op, AbstractOperation::StructuralLeafCopy { .. }))
+        .count();
+    assert_eq!(dup_leaf_copies, 1);
+
+    // Negative 1 (fail-closed): callee observing storage identity must not materialize a copy.
+    let mut addr_callee = callee.clone();
+    addr_callee.blocks[0].operations.insert(
+        0,
+        AbstractOperation::ObserveStorageLocation {
+            query: terminal_psi::StorageLocationQuery::Address,
+            psi_operation: test_support::op(9),
+            result: AbstractResult {
+                value: test_support::val(9),
+                scalar_type: semantic_vocabulary::ScalarType::Integer(test_support::u64_type()),
+            },
+            source: test_support::place(1),
+            path: Vec::new(),
+        },
+    );
+    assert!(!call_site_arguments_compatible(
+        &addr_callee,
+        &[indexed_arg_alpha.clone(), indexed_arg_beta.clone()],
+        Some(terminal_psi::StructuralMultiplicity::Unrestricted),
+        &roots,
+        &types,
+    ));
+
+    // Negative 2 (fail-closed): aggregates larger than 64 bytes are not materialized.
+    let mut large_param = test_support::parameter_at(1, large_arr_ty);
+    large_param.access = StructuralAccess::SharedBorrow;
+    let large_callee = test_support::function_with_body(
+        vec![large_param],
+        vec![test_support::entry(
+            1,
+            vec![
+                AbstractOperation::MoveStructuralValue {
+                    psi_operation: test_support::op(1),
+                    result: test_support::structural_result(test_support::place(2), large_arr_ty),
+                    source: StructuralArgument {
+                        place: test_support::place(1),
+                        path: Vec::new(),
+                        access: StructuralAccess::SharedBorrow,
+                    },
+                    package_storage_type: None,
+                },
+                AbstractOperation::ReturnUnit {
+                    psi_edge: test_support::edge(1),
+                    cleanup_actions: Vec::new(),
+                },
+            ],
+        )],
+    );
+    let mut large_caller = test_support::parameter_at(30, large_table_ty);
+    large_caller.access = StructuralAccess::SharedBorrow;
+    let mut large_roots = DenseIdMap::new();
+    large_roots.insert(
+        test_support::place(30),
+        StructuralWindowRoot::Parameter(large_caller),
+    );
+    let large_arg = StructuralArgument {
+        place: test_support::place(30),
+        path: vec![StructuralPathSegment::RuntimeIndex {
+            index: test_support::val(10),
+            obligation: obligation_alpha,
+        }],
+        access: StructuralAccess::SharedBorrow,
+    };
+    assert!(!call_site_arguments_compatible(
+        &large_callee,
+        &[large_arg],
+        None,
+        &large_roots,
+        &types,
+    ));
+
+    // Negative 3 (fail-closed): write-only caller root must not materialize a read copy.
+    let mut write_only_table = test_support::parameter_at(10, table_ty);
+    write_only_table.access = StructuralAccess::WriteOnlyBorrow;
+    let mut write_only_roots = DenseIdMap::new();
+    write_only_roots.insert(
+        test_support::place(10),
+        StructuralWindowRoot::Parameter(write_only_table),
+    );
+    assert!(!call_site_arguments_compatible(
+        &callee,
+        &[indexed_arg_alpha, indexed_arg_beta],
+        Some(terminal_psi::StructuralMultiplicity::Unrestricted),
+        &write_only_roots,
+        &types,
+    ));
+
+    // Negative 4 (fail-closed): non-plain atomic cell types must never be copied.
+    let mut atomic_param = test_support::parameter_at(1, atomic_ty);
+    atomic_param.access = StructuralAccess::SharedBorrow;
+    let atomic_callee = test_support::function_with_body(
+        vec![atomic_param],
+        vec![test_support::entry(
+            1,
+            vec![
+                AbstractOperation::MoveStructuralValue {
+                    psi_operation: test_support::op(1),
+                    result: test_support::structural_result(test_support::place(2), atomic_ty),
+                    source: StructuralArgument {
+                        place: test_support::place(1),
+                        path: Vec::new(),
+                        access: StructuralAccess::SharedBorrow,
+                    },
+                    package_storage_type: None,
+                },
+                AbstractOperation::ReturnUnit {
+                    psi_edge: test_support::edge(1),
+                    cleanup_actions: Vec::new(),
+                },
+            ],
+        )],
+    );
+    let mut atomic_caller = test_support::parameter_at(40, atomic_table_ty);
+    atomic_caller.access = StructuralAccess::SharedBorrow;
+    let mut atomic_roots = DenseIdMap::new();
+    atomic_roots.insert(
+        test_support::place(40),
+        StructuralWindowRoot::Parameter(atomic_caller),
+    );
+    let atomic_arg = StructuralArgument {
+        place: test_support::place(40),
+        path: vec![StructuralPathSegment::RuntimeIndex {
+            index: test_support::val(10),
+            obligation: obligation_alpha,
+        }],
+        access: StructuralAccess::SharedBorrow,
+    };
+    assert!(!call_site_arguments_compatible(
+        &atomic_callee,
+        &[atomic_arg],
+        None,
+        &atomic_roots,
         &types,
     ));
 }

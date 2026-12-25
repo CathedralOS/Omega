@@ -24,6 +24,7 @@ pub(super) fn is_defining_mention(
         | CandidateKind::WrapperRecord { def_op, .. }
         | CandidateKind::MultiFieldVectorRecord { def_op, .. }
         | CandidateKind::LeafCopy { def_op, .. }
+        | CandidateKind::MemoryLeafLoad { def_op, .. }
         | CandidateKind::HomogeneousSplat { def_op, .. }
         | CandidateKind::Gpr64Pair { def_op, .. }
         | CandidateKind::ZeroedVector { def_op, .. }

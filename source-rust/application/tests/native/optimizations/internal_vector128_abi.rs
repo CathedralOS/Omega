@@ -1152,3 +1152,217 @@ machine build(builder: @mutable BuildPlan) {
         );
     }
 }
+
+#[test]
+fn indexed_array_borrow_simd_leaf_calls_inline_without_bl_or_stack_copies() {
+    let source = r#"use {omega}/language/core/process/process_exit.omg;
+use {omega}/language/core/hardware/x86_64.omg as x86;
+use {hardware}/simd/simd.omg;
+use {hardware}/simd/f32x4.omg;
+
+data ButterflyWork {
+    real_lanes: [|simd|::Lanes<f32, 4>; 16];
+    imag_lanes: [|simd|::Lanes<f32, 4>; 16];
+}
+
+data TwiddlePair {
+    cos_lanes: |simd|::Lanes<f32, 4>;
+    sin_lanes: |simd|::Lanes<f32, 4>;
+}
+
+machine complex_mul_real(
+    input_real: @|simd|::Lanes<f32, 4>,
+    input_imag: @|simd|::Lanes<f32, 4>,
+    twiddle_cos: @|simd|::Lanes<f32, 4>,
+    twiddle_sin: @|simd|::Lanes<f32, 4>
+) -> |simd|::Lanes<f32, 4>
+requires !|x86|::cpu_supports(|x86|::Feature::Sse2) || |x86|::cpu_supports(|x86|::Feature::Fma) {
+    let product_real: |simd|::Lanes<f32, 4> = |f32x4|::mul(input_real, twiddle_cos);
+    |f32x4|::fma(input_imag, twiddle_sin, @product_real)
+}
+
+machine run_butterfly(
+    work: @mutable ButterflyWork,
+    twiddles: @[TwiddlePair; 16],
+    limit: u64,
+    index: u64
+) requires limit <= 8u64 && index <= limit && (!|x86|::cpu_supports(|x86|::Feature::Sse2) || |x86|::cpu_supports(|x86|::Feature::Fma)) terminates? {
+    transition index < limit {
+        true -> step(work, twiddles, limit, index),
+        false -> {}
+    }
+
+    machine step(
+        work: @mutable ButterflyWork,
+        twiddles: @[TwiddlePair; 16],
+        limit: u64,
+        index: u64
+    ) requires limit <= 8u64 && index < limit && (!|x86|::cpu_supports(|x86|::Feature::Sse2) || |x86|::cpu_supports(|x86|::Feature::Fma)) terminates? {
+        let partner: u64 = index + 8u64;
+        let twiddle: @TwiddlePair = @twiddles[index];
+        let sum_real: |simd|::Lanes<f32, 4> = |f32x4|::add(@work.real_lanes[index], @work.real_lanes[partner]);
+        let mixed: |simd|::Lanes<f32, 4> = complex_mul_real(
+            @work.real_lanes[index],
+            @work.imag_lanes[index],
+            @twiddle.cos_lanes,
+            @twiddle.sin_lanes
+        );
+        let updated_imag: |simd|::Lanes<f32, 4> = |f32x4|::fma(@sum_real, @twiddle.cos_lanes, @work.imag_lanes[partner]);
+        work.real_lanes[index] = mixed;
+        work.imag_lanes[index] = updated_imag;
+        run_butterfly(work, twiddles, limit, index + 1u64)
+    }
+}
+
+machine fill_work(
+    work: @mutable ButterflyWork,
+    twiddles: @mutable [TwiddlePair; 16],
+    index: u64
+) requires index <= 16u64 terminates? {
+    transition index < 16u64 {
+        true -> {
+            work.real_lanes[index] = |f32x4|::splat(2.0f32);
+            work.imag_lanes[index] = |f32x4|::splat(3.0f32);
+            twiddles[index] = TwiddlePair {
+                cos_lanes: |f32x4|::splat(0.5f32),
+                sin_lanes: |f32x4|::splat(1.0f32),
+            };
+            fill_work(work, twiddles, index + 1u64)
+        },
+        false -> {}
+    }
+}
+
+public machine main()
+terminates? reaches |process_exit|::ProcessExit {
+    mutable work: ButterflyWork;
+    mutable twiddles: [TwiddlePair; 16];
+    fill_work(@mutable work, @mutable twiddles, 0u64);
+    transition !|x86|::cpu_supports(|x86|::Feature::Sse2) || |x86|::cpu_supports(|x86|::Feature::Fma) {
+        true -> {
+            run_butterfly(@mutable work, @twiddles, 8u64, 0u64);
+            // mixed = 2.0 * 0.5 + 3.0 * 1.0 = 4.0
+            // sum_real = 2.0 + 2.0 = 4.0; updated_imag = 4.0 * 0.5 + 3.0 = 5.0
+            let ok: bool8 = work.real_lanes[0].values[0] == 4.0f32
+                && work.real_lanes[7].values[3] == 4.0f32
+                && work.imag_lanes[0].values[0] == 5.0f32
+                && work.imag_lanes[7].values[3] == 5.0f32;
+            transition ok {
+                true -> |process_exit|::ProcessExit::exit_process(0),
+                false -> |process_exit|::ProcessExit::exit_process(1)
+            }
+        },
+        false -> |process_exit|::ProcessExit::exit_process(0)
+    }
+}
+"#;
+    let build = r#"use {omega}/build/dependency.omg;
+use {omega}/language/core/process/process_exit.omg;
+use {omega}/language/core/authority/process_authority.omg;
+use main.omg as app;
+
+machine build(builder: @mutable BuildPlan) {
+    builder.product = BuildProduct::Application { name: "indexed_borrow_simd_inline" };
+    _ = |dependency|::add(builder, |dependency|::from_source(Source::Bundled { name: "hardware" }));
+    let sys: DependencyDescription = |dependency|::from_source(Source::Bundled { name: "system" });
+    let services: [BoundaryServiceReference; 3] = [
+        Build::service::<|process_authority|::StandardInput>(builder),
+        Build::service::<|process_authority|::StandardOutput>(builder),
+        Build::service::<|process_exit|::ProcessExit>(builder)
+    ];
+    _ = |dependency|::add(builder, sys, @services[..]);
+    Optimizations::enable(@mutable builder.optimizations, Optimization::ControlFlowCleanup);
+    Optimizations::enable(@mutable builder.optimizations, Optimization::SparseConditionalConstantPropagation);
+    Optimizations::enable(@mutable builder.optimizations, Optimization::CopyPropagation);
+    Optimizations::enable(@mutable builder.optimizations, Optimization::GlobalValueNumbering);
+    Optimizations::enable(@mutable builder.optimizations, Optimization::DeadPureScalarElimination);
+    Optimizations::enable(@mutable builder.optimizations, Optimization::ProofCheckElision);
+    Optimizations::enable(@mutable builder.optimizations, Optimization::SelectedAcyclicCallInlining);
+    Optimizations::enable(@mutable builder.optimizations, Optimization::SelectedPackedVectorPromotion);
+    Optimizations::enable(@mutable builder.optimizations, Optimization::TargetScalarCleanup);
+    Build::bind(builder, linux_x86_64::ProgramEntry, |app|::main);
+    Build::bind(builder, linux_arm64::ProgramEntry, |app|::main);
+    Build::bind(builder, macos_arm64::ProgramEntry, |app|::main);
+    Build::bind(builder, macos_x86_64::ProgramEntry, |app|::main);
+    Build::bind(builder, windows_x86_64::ProgramEntry, |app|::main);
+    Build::bind(builder, windows_arm64::ProgramEntry, |app|::main);
+}
+"#;
+    let scratch = project::stage(
+        "indexed-borrow-simd-inline",
+        &[("build.omg", build), ("main.omg", source)],
+    );
+
+    let psi = project::omega(scratch.path(), &["run", "build.omg"]);
+    let (psi_ok, psi_report) = project::status(&psi);
+    assert!(psi_ok, "Psi run failed:\n{psi_report}");
+
+    for (target, out_dir) in [
+        ("macos_arm64", "out-macos-arm64"),
+        ("linux_x86_64", "out-linux-x86_64"),
+        ("windows_x86_64", "out-windows-x86_64"),
+    ] {
+        let output = project::omega(
+            scratch.path(),
+            &[
+                "build",
+                "--every-validator",
+                "--target",
+                target,
+                "--build-dir",
+                out_dir,
+                "build.omg",
+            ],
+        );
+        let (ok, report) = project::status(&output);
+        assert!(ok, "build for {target} failed:\n{report}");
+    }
+
+    if cfg!(all(target_os = "macos", target_arch = "aarch64")) {
+        let bin = scratch.path().join("out-macos-arm64/omega-program");
+        let run = std::process::Command::new(&bin).output().unwrap();
+        assert_eq!(
+            run.status.code(),
+            Some(0),
+            "macos_arm64 run failed: {run:?}"
+        );
+
+        let disasm = std::process::Command::new("otool")
+            .args(["-tV"])
+            .arg(&bin)
+            .output()
+            .unwrap();
+        assert!(disasm.status.success());
+        let text = String::from_utf8_lossy(&disasm.stdout);
+        let mut found_inlined_butterfly = false;
+        for section in text.split("\n_omega_terminal_machine_").skip(1) {
+            if section.contains("fadd.4s")
+                && section.contains("fmul.4s")
+                && section.matches("fmla.4s").count() >= 2
+            {
+                found_inlined_butterfly = true;
+                assert!(
+                    !section.contains("\tbl\t"),
+                    "expected indexed-borrow SIMD leaf calls to inline with 0 bl instructions:\n{section}"
+                );
+                assert!(
+                    !section.contains("sub\tsp, sp"),
+                    "expected indexed-borrow SIMD leaf loads to stay in NEON registers with 0 stack frame:\n{section}"
+                );
+                break;
+            }
+        }
+        assert!(
+            found_inlined_butterfly,
+            "expected run_butterfly to emit inline fadd.4s + fmul.4s + 2x fmla.4s with 0 bl and 0 stack frame:\n{text}"
+        );
+    } else if cfg!(all(target_os = "linux", target_arch = "x86_64")) {
+        let bin = scratch.path().join("out-linux-x86_64/omega-program");
+        let run = std::process::Command::new(&bin).output().unwrap();
+        assert_eq!(
+            run.status.code(),
+            Some(0),
+            "linux_x86_64 run failed: {run:?}"
+        );
+    }
+}
