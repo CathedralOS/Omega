@@ -11140,3 +11140,131 @@ fn packed_integer_final_13_ops_execute_bit_exact_on_alpha_vm() {
         assert_eq!(read_w(6, 3), 0);
     }
 }
+
+#[test]
+fn packed_integer_ternary_all_10_ops_execute_bit_exact_on_alpha_vm() {
+    use semantic_vocabulary::PackedIntegerTernaryOperation as TernOp;
+    use terminal_psi::{StructuralAccess, StructuralArgument};
+
+    let p = |n: u64| PlaceId::new(n).unwrap();
+    let v = |n: u64| ValueId::new(n).unwrap();
+    let arg = |place: PlaceId| StructuralArgument {
+        place,
+        access: StructuralAccess::SharedBorrow,
+        path: vec![],
+    };
+    let run_tern_16 = |op: TernOp, a: [u8; 16], b: [u8; 16], c: [u8; 16]| -> [u8; 16] {
+        let mut sel = selector();
+        sel.locals = vec![(p(1), 0), (p(2), 2), (p(3), 4), (p(4), 6)];
+        for (place, bytes) in [(p(1), a), (p(2), b), (p(3), c)] {
+            let lo = u64::from_le_bytes(bytes[0..8].try_into().unwrap());
+            let hi = u64::from_le_bytes(bytes[8..16].try_into().unwrap());
+            sel.local_address(place).unwrap();
+            sel.code.extend([
+                Instruction::Imm(TEMP1, lo),
+                Instruction::Imm(TEMP2, hi),
+                Instruction::Store(SCRATCH, TEMP1),
+                Instruction::Add(SCRATCH, STRIDE),
+                Instruction::Store(SCRATCH, TEMP2),
+            ]);
+        }
+        sel.packed_integer_ternary(p(4), op, &arg(p(1)), &arg(p(2)), &arg(p(3)))
+            .unwrap();
+        let mut lo_code = sel.code.clone();
+        lo_code.extend([
+            Instruction::LocalAddress(6),
+            Instruction::Load(Value(v(90)), SCRATCH),
+        ]);
+        let mut hi_code = sel.code;
+        hi_code.extend([
+            Instruction::LocalAddress(6),
+            Instruction::Add(SCRATCH, STRIDE),
+            Instruction::Load(Value(v(90)), SCRATCH),
+        ]);
+        let rlo = eval_selected_with_locals(&lo_code, &[], v(90), 8).unwrap();
+        let rhi = eval_selected_with_locals(&hi_code, &[], v(90), 8).unwrap();
+        let mut out = [0u8; 16];
+        out[0..8].copy_from_slice(&rlo.to_le_bytes());
+        out[8..16].copy_from_slice(&rhi.to_le_bytes());
+        out
+    };
+
+    // 1. TableLookup2U8x16.
+    let t0: [u8; 16] = std::array::from_fn(|i| 10 + i as u8);
+    let t1: [u8; 16] = std::array::from_fn(|i| 100 + i as u8);
+    let idx: [u8; 16] = [0, 15, 16, 31, 32, 255, 5, 20, 1, 17, 14, 30, 33, 0, 16, 200];
+    let tbl = run_tern_16(TernOp::TableLookup2U8x16, t0, t1, idx);
+    for i in 0..16 {
+        let exp = if idx[i] < 16 {
+            t0[usize::from(idx[i])]
+        } else if idx[i] < 32 {
+            t1[usize::from(idx[i] - 16)]
+        } else {
+            0
+        };
+        assert_eq!(tbl[i], exp);
+    }
+
+    // 2. MulAddI16x8 & MulSubI16x8.
+    let a16: [i16; 8] = [10, -20, 300, -400, 1, -1, 0, 123];
+    let b16: [i16; 8] = [3, 4, 200, 100, -5, -7, 999, 2];
+    let c16: [i16; 8] = [100, 50, 1000, -1000, 0, 10, 42, -200];
+    let mut a16_b = [0u8; 16];
+    let mut b16_b = [0u8; 16];
+    let mut c16_b = [0u8; 16];
+    for i in 0..8 {
+        a16_b[2 * i..2 * i + 2].copy_from_slice(&a16[i].to_le_bytes());
+        b16_b[2 * i..2 * i + 2].copy_from_slice(&b16[i].to_le_bytes());
+        c16_b[2 * i..2 * i + 2].copy_from_slice(&c16[i].to_le_bytes());
+    }
+    let madd16 = run_tern_16(TernOp::MulAddI16x8, a16_b, b16_b, c16_b);
+    let msub16 = run_tern_16(TernOp::MulSubI16x8, a16_b, b16_b, c16_b);
+    for i in 0..8 {
+        assert_eq!(
+            i16::from_le_bytes([madd16[2 * i], madd16[2 * i + 1]]),
+            c16[i].wrapping_add(a16[i].wrapping_mul(b16[i]))
+        );
+        assert_eq!(
+            i16::from_le_bytes([msub16[2 * i], msub16[2 * i + 1]]),
+            c16[i].wrapping_sub(a16[i].wrapping_mul(b16[i]))
+        );
+    }
+
+    // 3. WidenMulAddU8x8ToU16x8, UdotAddU8x16ToU32x4, SdotAddI8x16ToI32x4, UsdotAddU8I8x16ToI32x4.
+    let wma = run_tern_16(TernOp::WidenMulAddU8x8ToU16x8, t0, t1, c16_b);
+    for i in 0..8 {
+        let acc = u16::from_le_bytes([c16_b[2 * i], c16_b[2 * i + 1]]);
+        assert_eq!(
+            u16::from_le_bytes([wma[2 * i], wma[2 * i + 1]]),
+            acc.wrapping_add(u16::from(t0[i]) * u16::from(t1[i]))
+        );
+    }
+    let udot = run_tern_16(TernOp::UdotAddU8x16ToU32x4, t0, t1, c16_b);
+    let sdot = run_tern_16(TernOp::SdotAddI8x16ToI32x4, t0, idx, c16_b);
+    let usdot = run_tern_16(TernOp::UsdotAddU8I8x16ToI32x4, t0, idx, c16_b);
+    for g in 0..4 {
+        let acc_u = u32::from_le_bytes(c16_b[4 * g..4 * g + 4].try_into().unwrap());
+        let acc_i = acc_u as i32;
+        let exp_u = (0..4).fold(acc_u, |s, k| {
+            s.wrapping_add(u32::from(t0[4 * g + k]) * u32::from(t1[4 * g + k]))
+        });
+        let exp_s = (0..4).fold(acc_i, |s, k| {
+            s.wrapping_add(i32::from(t0[4 * g + k] as i8) * i32::from(idx[4 * g + k] as i8))
+        });
+        let exp_us = (0..4).fold(acc_i, |s, k| {
+            s.wrapping_add(i32::from(t0[4 * g + k]) * i32::from(idx[4 * g + k] as i8))
+        });
+        assert_eq!(
+            u32::from_le_bytes(udot[4 * g..4 * g + 4].try_into().unwrap()),
+            exp_u
+        );
+        assert_eq!(
+            i32::from_le_bytes(sdot[4 * g..4 * g + 4].try_into().unwrap()),
+            exp_s
+        );
+        assert_eq!(
+            i32::from_le_bytes(usdot[4 * g..4 * g + 4].try_into().unwrap()),
+            exp_us
+        );
+    }
+}
