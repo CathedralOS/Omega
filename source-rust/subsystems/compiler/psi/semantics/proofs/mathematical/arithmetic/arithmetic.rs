@@ -1255,14 +1255,11 @@ impl CheckedIntegerPrefix {
         let mut pooled = crate::typing::VerifyScratch::acquire(arena);
         let scratch = pooled.get_mut();
         if proof_evidence.signature.len() == prefix_len {
-            crate::proof_evidence::verify_proof_evidence_judgment_with_scratch(
+            crate::proof_evidence::verify_proof_evidence_judgment(
                 arena,
-                &self.signature,
-                scratch,
-                proof_evidence.level_arity,
-                &proof_evidence.context,
-                proof_evidence.term,
-                proof_evidence.expected,
+                self.signature.clone(),
+                crate::proof_evidence::ProofEvidenceScratch::Pooled(scratch),
+                crate::proof_evidence::ProofEvidenceJudgment::from_evidence(proof_evidence),
                 budget,
             )?;
         } else {
@@ -1279,17 +1276,13 @@ impl CheckedIntegerPrefix {
                 scratch,
             )
             .map_err(|failure| failure.error)?;
-            let returned_signature =
-                crate::proof_evidence::verify_proof_evidence_judgment_with_scratch_owned(
-                    arena,
-                    signature,
-                    scratch,
-                    proof_evidence.level_arity,
-                    &proof_evidence.context,
-                    proof_evidence.term,
-                    proof_evidence.expected,
-                    budget,
-                )?;
+            let returned_signature = crate::proof_evidence::verify_proof_evidence_judgment(
+                arena,
+                signature,
+                crate::proof_evidence::ProofEvidenceScratch::Pooled(scratch),
+                crate::proof_evidence::ProofEvidenceJudgment::from_evidence(proof_evidence),
+                budget,
+            )?;
             scratch.delta_declarations = returned_signature.reclaim_delta_declarations();
         }
         Ok(self.assumption_closure_count_checked(arena, proof_evidence))
@@ -1353,17 +1346,18 @@ impl CheckedIntegerPrefix {
             )
             .map_err(|failure| failure.error)?
         };
-        let returned_signature =
-            crate::proof_evidence::verify_proof_evidence_judgment_with_scratch_owned(
-                arena,
-                signature,
-                scratch,
+        let returned_signature = crate::proof_evidence::verify_proof_evidence_judgment(
+            arena,
+            signature,
+            crate::proof_evidence::ProofEvidenceScratch::Pooled(scratch),
+            crate::proof_evidence::ProofEvidenceJudgment {
                 level_arity,
-                context,
+                context_bindings: context,
                 term,
                 expected,
-                budget,
-            )?;
+            },
+            budget,
+        )?;
         scratch.delta_declarations = returned_signature.reclaim_delta_declarations();
         if !self.assumption_free_closed {
             let mut signature = Vec::with_capacity(self.signature.len() + extra_declarations.len());

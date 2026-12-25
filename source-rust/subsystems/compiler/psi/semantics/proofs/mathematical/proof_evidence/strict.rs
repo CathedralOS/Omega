@@ -5,8 +5,8 @@
 //! relevant value from a Strict premise.
 
 use crate::proof_evidence::{
-    verify_mathematical_proof_evidence_returning_signature,
-    verify_proof_evidence_judgment_with_signature,
+    ProofEvidenceJudgment, ProofEvidenceScratch,
+    verify_mathematical_proof_evidence_returning_signature, verify_proof_evidence_judgment,
 };
 use crate::typing::InferredTypes;
 use crate::{
@@ -212,14 +212,11 @@ fn strict_proof_evidence_context_checked(
     if let Some((signature, inferred)) = checked.as_mut()
         && arena.is_all_valid_and_interned()
     {
-        verify_proof_evidence_judgment_with_signature(
+        verify_proof_evidence_judgment(
             arena,
-            signature,
-            inferred,
-            strict.level_arity,
-            &strict.context,
-            strict.term,
-            strict.expected,
+            signature.clone(),
+            ProofEvidenceScratch::Inferred(inferred),
+            ProofEvidenceJudgment::from_evidence(&strict),
             budget,
         )?;
     } else {
