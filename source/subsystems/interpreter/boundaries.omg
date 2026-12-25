@@ -94,7 +94,10 @@ public machine find_boundary_row(
     boundaries: @[|access_calling|::BoundaryMachineRow],
     boundary_id: u64
 ) -> BoundaryLookup {
-    find_boundary_loop(boundaries, boundary_id, 0u64)
+    transition boundary_id > 0u64 && boundary_id <= boundaries.length && boundaries[boundary_id - 1u64].boundary_id == boundary_id {
+        true -> BoundaryLookup { found: true, index: boundary_id - 1u64 },
+        false -> find_boundary_loop(boundaries, boundary_id, 0u64)
+    }
 }
 
 // ============================================================================

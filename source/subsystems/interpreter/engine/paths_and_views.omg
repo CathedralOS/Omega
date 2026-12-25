@@ -33,25 +33,48 @@ machine eval_scalar_ids_loop(
     index: u64,
     total: u64
 ) -> bool8
-    requires index <= total
-    terminates by total - index {
+    requires index <= total {
     transition index >= total {
         true -> true,
         false -> {
-            let vid: |wire|::ReadU64Result = |wire|::read_id(reader, semantic);
-            transition vid.status == |codec|::CODEC_OK && |dyn|::ensure_len_zeroed_in_place::<|vals|::ScalarVal>(@mutable vm.tmp_scalars, index + 1u64) {
+            let ensured: bool8 = match total <= |dyn|::len::<|vals|::ScalarVal>(@vm.tmp_scalars) {
+                true -> true,
+                false -> |dyn|::ensure_len_zeroed_in_place::<|vals|::ScalarVal>(@mutable vm.tmp_scalars, total)
+            };
+            transition ensured {
                 false -> false,
-                true -> {
-                    let got: |st|::ScalarLookupResult = |st|::frame_get_scalar(vm, vid.value);
-                    match got.found {
-                        false -> false,
-                        true -> {
-                            let tmp_sc: @mutable [|vals|::ScalarVal] = |dyn|::as_mut_slice::<|vals|::ScalarVal>(@mutable vm.tmp_scalars);
-                            transition index < tmp_sc.length {
-                                false -> false,
-                                true -> {
-                                    tmp_sc[index] = got.val;
-                                    eval_scalar_ids_loop(reader, semantic, vm, index + 1u64, total)
+                true -> eval_scalar_ids_step(reader, semantic, vm, index, total)
+            }
+        }
+    }
+
+    machine eval_scalar_ids_step(
+        reader: @mutable |wire|::WireReader,
+        semantic: @[u8],
+        vm: @mutable |st|::InterpreterState,
+        index: u64,
+        total: u64
+    ) -> bool8
+        requires index <= total
+        terminates by total - index {
+        transition index >= total {
+            true -> true,
+            false -> {
+                let vid: |wire|::ReadU64Result = |wire|::read_id(reader, semantic);
+                transition vid.status == |codec|::CODEC_OK {
+                    false -> false,
+                    true -> {
+                        let got: |st|::ScalarLookupResult = |st|::frame_get_scalar(vm, vid.value);
+                        match got.found {
+                            false -> false,
+                            true -> {
+                                let tmp_sc: @mutable [|vals|::ScalarVal] = |dyn|::as_mut_slice::<|vals|::ScalarVal>(@mutable vm.tmp_scalars);
+                                transition index < tmp_sc.length {
+                                    false -> false,
+                                    true -> {
+                                        tmp_sc[index] = got.val;
+                                        eval_scalar_ids_step(reader, semantic, vm, index + 1u64, total)
+                                    }
                                 }
                             }
                         }
@@ -160,8 +183,8 @@ machine eval_operand_path(
     whole: bool8
 ) -> PathRead {
     let count: |wire|::ReadU32Result = |wire|::read_u32(reader, semantic);
-    match count.status != |codec|::CODEC_OK || count.value as u64 > |st|::MAX_PATH_DEPTH || (whole && count.value != 0) {
-        true ->
+    transition {
+        count.status != |codec|::CODEC_OK || count.value as u64 > |st|::MAX_PATH_DEPTH || (whole && count.value != 0) ->
             PathRead {
                 status: match count.status == |codec|::CODEC_OK {
                     true -> |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
@@ -170,7 +193,12 @@ machine eval_operand_path(
                 path: |st|::empty_path(),
                 type_id: start_type
             },
-        false -> eval_path_segments_loop(reader, semantic, stypes, vm, |st|::empty_path(), start_type, count.value as u64)
+        count.value == 0u32 -> PathRead {
+                status: |codec|::CODEC_OK,
+                path: |st|::empty_path(),
+                type_id: start_type
+            },
+        _ -> eval_path_segments_loop(reader, semantic, stypes, vm, |st|::empty_path(), start_type, count.value as u64)
     }
 }
 
@@ -189,7 +217,7 @@ machine eval_canonical_path(
     semantic: @[u8],
     stypes: @[|structural|::StructuralRow],
     vm: @|st|::InterpreterState,
-    place: |st|::PlaceBinding,
+    place: @|st|::PlaceBinding,
     expected: |vals|::ScalarVal
 ) -> PathRead {
     mutable segments: [|fields|::CanonicalStructuralSegment; 8];
@@ -199,14 +227,40 @@ machine eval_canonical_path(
         false -> |wire|::ReadU64Result { status: count.status, value: 0 }
     };
     transition leaf.status == |codec|::CODEC_OK && count.value <= segments.length {
-        true -> project(stypes, vm, place, @segments[..count.value], 0, |st|::empty_path(), place.type_id, 0, false, leaf.value, expected),
+        true -> {
+            let zeros_ro: @[|vals|::ScalarVal] = |dyn|::as_slice::<|vals|::ScalarVal>(@vm.field_zeros);
+            let idents_ro: @[u32] = |dyn|::as_slice::<u32>(@vm.field_identities);
+            let targets_ro: @[u64] = |dyn|::as_slice::<u64>(@vm.field_target_types);
+            let shared_ro: @[u64] = |dyn|::as_slice::<u64>(@vm.field_shared_byte_types);
+            project(
+                stypes,
+                vm,
+                zeros_ro,
+                idents_ro,
+                targets_ro,
+                shared_ro,
+                place,
+                @segments[..count.value],
+                0,
+                |st|::empty_path(),
+                place.type_id,
+                0,
+                false,
+                leaf.value,
+                expected
+            )
+        },
         false -> PathRead { status: |codec|::CODEC_ERR_MALFORMED_STRUCTURAL, .. }
     }
 
     machine project(
         stypes: @[|structural|::StructuralRow],
         vm: @|st|::InterpreterState,
-        place: |st|::PlaceBinding,
+        zeros_ro: @[|vals|::ScalarVal],
+        idents_ro: @[u32],
+        targets_ro: @[u64],
+        shared_ro: @[u64],
+        place: @|st|::PlaceBinding,
         segments: @[|fields|::CanonicalStructuralSegment],
         index: u64,
         path: |st|::PathKey,
@@ -230,8 +284,6 @@ machine eval_canonical_path(
             depth >= |st|::MAX_PATH_DEPTH -> invalid,
             index >= segments.length -> {
                 let field: u64 = declared_field_slot(vm, owner, selected, leaf);
-                let zeros_ro: @[|vals|::ScalarVal] = |dyn|::as_slice::<|vals|::ScalarVal>(@vm.field_zeros);
-                let idents_ro: @[u32] = |dyn|::as_slice::<u32>(@vm.field_identities);
                 match field < vm.field_map_count && field < zeros_ro.length && field < idents_ro.length && same_scalar_type(zeros_ro[field], expected) {
                     true -> PathRead {
                             status: |codec|::CODEC_OK,
@@ -246,9 +298,6 @@ machine eval_canonical_path(
                 transition {
                     segment.tag == |fields|::SEG_FIELD -> {
                         let field: u64 = declared_field_slot(vm, owner, selected, segment.value);
-                        let targets_ro: @[u64] = |dyn|::as_slice::<u64>(@vm.field_target_types);
-                        let shared_ro: @[u64] = |dyn|::as_slice::<u64>(@vm.field_shared_byte_types);
-                        let idents_ro: @[u32] = |dyn|::as_slice::<u32>(@vm.field_identities);
                         transition field < vm.field_map_count && field < targets_ro.length && field < shared_ro.length && field < idents_ro.length {
                             false -> invalid,
                             true -> {
@@ -258,7 +307,24 @@ machine eval_canonical_path(
                                 };
                                 let next: |st|::PathKey = |st|::path_append(path, |st|::SEG_KIND_FIELD, idents_ro[field] as u64);
                                 match child != 0 {
-                                    true -> project(stypes, vm, place, segments, index + 1, next, child, 0, saw_case, leaf, expected),
+                                    true ->
+                                        project(
+                                            stypes,
+                                            vm,
+                                            zeros_ro,
+                                            idents_ro,
+                                            targets_ro,
+                                            shared_ro,
+                                            place,
+                                            segments,
+                                            index + 1,
+                                            next,
+                                            child,
+                                            0,
+                                            saw_case,
+                                            leaf,
+                                            expected
+                                        ),
                                     false -> invalid
                                 }
                             }
@@ -269,7 +335,24 @@ machine eval_canonical_path(
                         let shape: |st|::ArrayShape = |st|::lookup_array_shape(vm, owner);
                         let next: |st|::PathKey = |st|::path_append(path, |st|::SEG_KIND_INDEX, segment.value);
                         match segment.value < shape.extent {
-                            true -> project(stypes, vm, place, segments, index + 1, next, shape.element, 0, saw_case, leaf, expected),
+                            true ->
+                                project(
+                                    stypes,
+                                    vm,
+                                    zeros_ro,
+                                    idents_ro,
+                                    targets_ro,
+                                    shared_ro,
+                                    place,
+                                    segments,
+                                    index + 1,
+                                    next,
+                                    shape.element,
+                                    0,
+                                    saw_case,
+                                    leaf,
+                                    expected
+                                ),
                             false -> invalid
                         }
                     },
@@ -281,14 +364,48 @@ machine eval_canonical_path(
                             false -> path
                         };
                         match active.found && active.case_id == segment.value {
-                            true -> project(stypes, vm, place, segments, index + 1, next, owner, segment.value, true, leaf, expected),
+                            true ->
+                                project(
+                                    stypes,
+                                    vm,
+                                    zeros_ro,
+                                    idents_ro,
+                                    targets_ro,
+                                    shared_ro,
+                                    place,
+                                    segments,
+                                    index + 1,
+                                    next,
+                                    owner,
+                                    segment.value,
+                                    true,
+                                    leaf,
+                                    expected
+                                ),
                             false -> invalid
                         }
                     },
                     segment.tag == |fields|::SEG_REFERENT -> {
                         let target: u64 = |idx|::unwrap_ref_type_loop(stypes, current, 1);
                         match target != current {
-                            true -> project(stypes, vm, place, segments, index + 1, path, target, 0, saw_case, leaf, expected),
+                            true ->
+                                project(
+                                    stypes,
+                                    vm,
+                                    zeros_ro,
+                                    idents_ro,
+                                    targets_ro,
+                                    shared_ro,
+                                    place,
+                                    segments,
+                                    index + 1,
+                                    path,
+                                    target,
+                                    0,
+                                    saw_case,
+                                    leaf,
+                                    expected
+                                ),
                             false -> invalid
                         }
                     },
@@ -471,48 +588,76 @@ machine eval_structural_arguments_loop(
     index: u64,
     total: u64
 ) -> bool8
-    requires index <= total
-    terminates by total - index {
+    requires index <= total {
     transition index >= total {
         true -> true,
         false -> {
-            mutable peek: |wire|::WireReader = |wire|::WireReader { offset: reader.offset };
-            let src_pid: |wire|::ReadU64Result = |wire|::read_id(@mutable peek, semantic);
-            let got: StructArgRead = eval_structural_argument(reader, semantic, stypes, vm);
-            transition got.status == |codec|::CODEC_OK && |dyn|::ensure_len_zeroed_in_place::<|st|::PlaceBinding>(@mutable vm.tmp_places, index + 1u64)
-                    && |dyn|::ensure_len_zeroed_in_place::<u64>(@mutable vm.tmp_ids, index + 1u64) && |dyn|::ensure_len_zeroed_in_place::<u64>(
-                    @mutable vm.tmp_place_qual_start,
-                    index + 1u64
-                ) && |dyn|::ensure_len_zeroed_in_place::<u64>(@mutable vm.tmp_place_qual_end, index + 1u64) && |dyn|::ensure_len_zeroed_in_place::<u64>(
-                    @mutable vm.tmp_place_proj_qual_start,
-                    index + 1u64
-                ) && |dyn|::ensure_len_zeroed_in_place::<u64>(@mutable vm.tmp_place_proj_qual_end, index + 1u64) {
+            let ensured: bool8 = match total <= |dyn|::len::<|st|::PlaceBinding>(@vm.tmp_places) && total <= |dyn|::len::<u64>(@vm.tmp_ids) && total <= |dyn|::len::<u64>(@vm.tmp_place_qual_start)
+                    && total <= |dyn|::len::<u64>(@vm.tmp_place_qual_end) && total <= |dyn|::len::<u64>(@vm.tmp_place_proj_qual_start) && total <= |dyn|::len::<u64>(@vm.tmp_place_proj_qual_end) {
+                true -> true,
+                false ->
+                    |dyn|::ensure_len_zeroed_in_place::<|st|::PlaceBinding>(@mutable vm.tmp_places, total) && |dyn|::ensure_len_zeroed_in_place::<u64>(
+                        @mutable vm.tmp_ids,
+                        total
+                    ) && |dyn|::ensure_len_zeroed_in_place::<u64>(@mutable vm.tmp_place_qual_start, total) && |dyn|::ensure_len_zeroed_in_place::<u64>(
+                        @mutable vm.tmp_place_qual_end,
+                        total
+                    ) && |dyn|::ensure_len_zeroed_in_place::<u64>(@mutable vm.tmp_place_proj_qual_start, total) && |dyn|::ensure_len_zeroed_in_place::<u64>(
+                        @mutable vm.tmp_place_proj_qual_end,
+                        total
+                    )
+            };
+            transition ensured {
                 false -> false,
-                true -> {
-                    let carried: |st|::PlaceQualificationSpans = match src_pid.status == |codec|::CODEC_OK && got.binding.path.len == 0u8 {
-                        true -> |st|::frame_get_place_quals(vm, src_pid.value),
-                        false -> |st|::PlaceQualificationSpans { .. }
-                    };
-                    let tmp_pl: @mutable [|st|::PlaceBinding] = |dyn|::as_mut_slice::<|st|::PlaceBinding>(@mutable vm.tmp_places);
-                    let tmp_id: @mutable [u64] = |dyn|::as_mut_slice::<u64>(@mutable vm.tmp_ids);
-                    let tmp_qs: @mutable [u64] = |dyn|::as_mut_slice::<u64>(@mutable vm.tmp_place_qual_start);
-                    let tmp_qe: @mutable [u64] = |dyn|::as_mut_slice::<u64>(@mutable vm.tmp_place_qual_end);
-                    let tmp_pqs: @mutable [u64] = |dyn|::as_mut_slice::<u64>(@mutable vm.tmp_place_proj_qual_start);
-                    let tmp_pqe: @mutable [u64] = |dyn|::as_mut_slice::<u64>(@mutable vm.tmp_place_proj_qual_end);
-                    transition index < tmp_pl.length && index < tmp_id.length && index < tmp_qs.length && index < tmp_qe.length && index < tmp_pqs.length
-                            && index < tmp_pqe.length {
-                        false -> false,
-                        true -> {
-                            tmp_pl[index] = got.binding;
-                            tmp_id[index] = match src_pid.status == |codec|::CODEC_OK {
-                                true -> src_pid.value,
-                                false -> 0u64
-                            };
-                            tmp_qs[index] = carried.qual_start;
-                            tmp_qe[index] = carried.qual_end;
-                            tmp_pqs[index] = carried.proj_qual_start;
-                            tmp_pqe[index] = carried.proj_qual_end;
-                            eval_structural_arguments_loop(reader, semantic, stypes, vm, index + 1u64, total)
+                true -> eval_structural_arguments_step(reader, semantic, stypes, vm, index, total)
+            }
+        }
+    }
+
+    machine eval_structural_arguments_step(
+        reader: @mutable |wire|::WireReader,
+        semantic: @[u8],
+        stypes: @[|structural|::StructuralRow],
+        vm: @mutable |st|::InterpreterState,
+        index: u64,
+        total: u64
+    ) -> bool8
+        requires index <= total
+        terminates by total - index {
+        transition index >= total {
+            true -> true,
+            false -> {
+                mutable peek: |wire|::WireReader = |wire|::WireReader { offset: reader.offset };
+                let src_pid: |wire|::ReadU64Result = |wire|::read_id(@mutable peek, semantic);
+                let got: StructArgRead = eval_structural_argument(reader, semantic, stypes, vm);
+                transition got.status == |codec|::CODEC_OK {
+                    false -> false,
+                    true -> {
+                        let carried: |st|::PlaceQualificationSpans = match vm.has_place_quals && src_pid.status == |codec|::CODEC_OK && got.binding.path.len == 0u8 {
+                            true -> |st|::frame_get_place_quals(vm, src_pid.value),
+                            false -> |st|::PlaceQualificationSpans { .. }
+                        };
+                        let tmp_pl: @mutable [|st|::PlaceBinding] = |dyn|::as_mut_slice::<|st|::PlaceBinding>(@mutable vm.tmp_places);
+                        let tmp_id: @mutable [u64] = |dyn|::as_mut_slice::<u64>(@mutable vm.tmp_ids);
+                        let tmp_qs: @mutable [u64] = |dyn|::as_mut_slice::<u64>(@mutable vm.tmp_place_qual_start);
+                        let tmp_qe: @mutable [u64] = |dyn|::as_mut_slice::<u64>(@mutable vm.tmp_place_qual_end);
+                        let tmp_pqs: @mutable [u64] = |dyn|::as_mut_slice::<u64>(@mutable vm.tmp_place_proj_qual_start);
+                        let tmp_pqe: @mutable [u64] = |dyn|::as_mut_slice::<u64>(@mutable vm.tmp_place_proj_qual_end);
+                        transition index < tmp_pl.length && index < tmp_id.length && index < tmp_qs.length && index < tmp_qe.length && index < tmp_pqs.length
+                                && index < tmp_pqe.length {
+                            false -> false,
+                            true -> {
+                                tmp_pl[index] = got.binding;
+                                tmp_id[index] = match src_pid.status == |codec|::CODEC_OK {
+                                    true -> src_pid.value,
+                                    false -> 0u64
+                                };
+                                tmp_qs[index] = carried.qual_start;
+                                tmp_qe[index] = carried.qual_end;
+                                tmp_pqs[index] = carried.proj_qual_start;
+                                tmp_pqe[index] = carried.proj_qual_end;
+                                eval_structural_arguments_step(reader, semantic, stypes, vm, index + 1u64, total)
+                            }
                         }
                     }
                 }
@@ -594,28 +739,46 @@ machine declared_field_slot(
     field_id: u64
 ) -> u64 {
     let range: |st|::FieldRange = |st|::field_scan_range(vm, owner_type);
-    transition range.start <= range.end {
+    let owners: @[u64] = |dyn|::as_slice::<u64>(@vm.field_owner_types);
+    let case_ids: @[u64] = |dyn|::as_slice::<u64>(@vm.field_case_ids);
+    let field_ids: @[u64] = |dyn|::as_slice::<u64>(@vm.field_ids);
+    let limit_a: u64 = match range.end <= vm.field_map_count {
+        true -> range.end,
+        false -> vm.field_map_count
+    };
+    let limit_b: u64 = match limit_a <= owners.length {
+        true -> limit_a,
+        false -> owners.length
+    };
+    let limit_c: u64 = match limit_b <= case_ids.length {
+        true -> limit_b,
+        false -> case_ids.length
+    };
+    let limit: u64 = match limit_c <= field_ids.length {
+        true -> limit_c,
+        false -> field_ids.length
+    };
+    transition range.start <= limit {
         false -> |st|::MAX_U64,
-        true -> lookup(vm, owner_type, case_id, field_id, range.start, range.end)
+        true -> lookup(owners, case_ids, field_ids, owner_type, case_id, field_id, range.start, limit)
     }
 
     machine lookup(
-        vm: @|st|::InterpreterState,
+        owners: @[u64],
+        case_ids: @[u64],
+        field_ids: @[u64],
         owner_type: u64,
         case_id: u64,
         field_id: u64,
         index: u64,
         end: u64
     ) -> u64
-        requires index <= end
+        requires index <= end && end <= owners.length && end <= case_ids.length && end <= field_ids.length
         terminates by end - index {
-        let owners: @[u64] = |dyn|::as_slice::<u64>(@vm.field_owner_types);
-        let case_ids: @[u64] = |dyn|::as_slice::<u64>(@vm.field_case_ids);
-        let field_ids: @[u64] = |dyn|::as_slice::<u64>(@vm.field_ids);
         transition {
-            index >= end || index >= vm.field_map_count || index >= owners.length || index >= case_ids.length || index >= field_ids.length -> |st|::MAX_U64,
+            index >= end -> |st|::MAX_U64,
             owners[index] == owner_type && case_ids[index] == case_id && field_ids[index] == field_id -> index,
-            _ -> lookup(vm, owner_type, case_id, field_id, index + 1, end)
+            _ -> lookup(owners, case_ids, field_ids, owner_type, case_id, field_id, index + 1u64, end)
         }
     }
 }

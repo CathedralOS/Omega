@@ -197,6 +197,75 @@ machine binding(
     }
 }
 
+machine site_key_less(
+    left: Site,
+    right: Site
+) -> bool8 {
+    left.machine_id < right.machine_id || (left.machine_id == right.machine_id && left.operation_id < right.operation_id)
+}
+
+// O(C) check that every site has nonzero IDs and strictly increasing
+// `(machine_id, operation_id)` keys — guaranteeing uniqueness and enabling
+// O(log C) binary search in `selected_fast`.
+public machine sites_strictly_ordered(
+    calls: @[Site]
+) -> bool8 {
+    scan_ordered(calls, 0u64)
+
+    machine scan_ordered(
+        calls: @[Site],
+        index: u64
+    ) -> bool8
+        requires index <= calls.length
+        terminates by calls.length - index {
+        transition index >= calls.length {
+            true -> true,
+            false -> {
+                let row: Site = calls[index];
+                let valid_ids: bool8 = row.machine_id != 0u64 && row.operation_id != 0u64 && row.boundary_id != 0u64;
+                let ordered: bool8 = index == 0u64 || site_key_less(calls[index - 1u64], row);
+                transition valid_ids && ordered {
+                    false -> false,
+                    true -> scan_ordered(calls, index + 1u64)
+                }
+            }
+        }
+    }
+}
+
+public machine selected_fast(
+    calls: @[Site],
+    site: Site,
+    ordered: bool8
+) -> bool8 {
+    transition !ordered {
+        true -> selected(calls, site),
+        false -> site.machine_id != 0u64 && site.operation_id != 0u64 && site.boundary_id != 0u64 && bsearch(calls, site, 0u64, calls.length)
+    }
+
+    machine bsearch(
+        calls: @[Site],
+        site: Site,
+        lo: u64,
+        hi: u64
+    ) -> bool8
+        requires lo <= hi && hi <= calls.length
+        terminates by hi - lo {
+        transition lo >= hi {
+            true -> false,
+            false -> {
+                let mid: u64 = lo + (hi - lo) / 2u64;
+                let row: Site = calls[mid];
+                transition {
+                    row.machine_id == site.machine_id && row.operation_id == site.operation_id -> row.boundary_id == site.boundary_id,
+                    site_key_less(row, site) -> bsearch(calls, site, mid + 1u64, hi),
+                    _ -> bsearch(calls, site, lo, mid)
+                }
+            }
+        }
+    }
+}
+
 // An operation can belong to only one declaration, even if a second row
 // repeats that declaration or claims a different boundary for the same site.
 machine selected(

@@ -63,7 +63,7 @@ machine exec_op_payload(
     stypes: @[|structural|::StructuralRow],
     vm: @mutable |st|::InterpreterState,
     fidx: u64,
-    site: |operations|::Operation
+    site: @|operations|::Operation
 ) -> |eng|::OpOutcome
     requires fidx < |dyn|::len::<|st|::CallFrame>(@vm.frames) {
     let tag: u8 = site.tag;
