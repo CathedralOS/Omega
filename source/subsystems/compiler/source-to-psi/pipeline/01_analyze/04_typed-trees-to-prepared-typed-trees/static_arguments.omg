@@ -13,41 +13,51 @@ use {system}/virtual_memory/dynamic_buffer.omg as dyn;
 // The caller knows the full arity before extraction. Allocate each column
 // once and keep the common small application entirely on the stack.
 public data ArgumentColumn<T [copy]> [linear] {
-    case Local(items: [T; 16]);
-    case Wide(buffer: |dyn|::DynamicBuffer<T>);
-    case Failed(empty: [T; 0]);
+    local: [T; 16];
+    allocation: |dyn|::CreateOutcome<T>;
+    small: bool8;
 }
 
 public machine column<T [copy]>(
     count: u64
 ) -> ArgumentColumn<T> {
     transition count <= 16u64 {
-        true -> ArgumentColumn::<T>::Local { items: zero_value::<[T; 16]>() },
-        false ->
-            match |dyn|::allocate_zeroed::<T>(count) {
-                |dyn|::CreateOutcome::Failed -> ArgumentColumn::<T>::Failed { empty: [] },
-                |dyn|::CreateOutcome::Ok { buffer } -> ArgumentColumn::<T>::Wide { buffer: move buffer }
+        true -> ArgumentColumn::<T> {
+                local: zero_value::<[T; 16]>(),
+                allocation: |dyn|::CreateOutcome::Failed,
+                small: true
+            },
+        false -> {
+            let allocation: |dyn|::CreateOutcome<T> = |dyn|::allocate_zeroed::<T>(count);
+            ArgumentColumn::<T> {
+                local: zero_value::<[T; 16]>(),
+                allocation: move allocation,
+                small: false
             }
+        }
     }
 }
 
 public machine column_values<'view, T [copy]>(
     column: @'view mutable ArgumentColumn<T>
 ) -> @'view mutable [T] {
-    match column {
-        ArgumentColumn::Local { items } -> @mutable items[..],
-        ArgumentColumn::Wide { buffer } -> |dyn|::as_mut_slice::<T>(buffer),
-        ArgumentColumn::Failed { empty } -> @mutable empty[..]
+    transition column.small {
+        true -> @mutable column.local[..],
+        false ->
+            match column.allocation in |dyn|::CreateOutcome::Ok {
+                true -> |dyn|::as_mut_slice::<T>(@mutable column.allocation.buffer),
+                false -> @mutable column.local[..0u64]
+            }
     }
 }
 
 public machine release_column<T [copy]>(
     column: ArgumentColumn<T>
 ) {
-    match move column {
-        ArgumentColumn::Local { .. } -> {},
-        ArgumentColumn::Wide { buffer } -> |dyn|::release::<T>(move buffer),
-        ArgumentColumn::Failed { .. } -> {}
+    let { local as _, allocation, small as _ } = move column;
+    match move allocation {
+        |dyn|::CreateOutcome::Ok { buffer } -> |dyn|::release::<T>(move buffer),
+        |dyn|::CreateOutcome::Failed -> {}
     }
 }
 

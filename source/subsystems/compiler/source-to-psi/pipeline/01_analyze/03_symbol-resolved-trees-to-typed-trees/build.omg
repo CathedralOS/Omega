@@ -1,4 +1,5 @@
 // The type tests reach the private worklist and expression helpers through type_syntax.omg.
+use expressions/walk/lifetime_growth_test.omg as lifetime_tests;
 use {omega}/build/dependency.omg;
 use {system}/virtual_memory/virtual_memory.omg as vm;
 use type_syntax_test.omg as type_tests;
@@ -51,6 +52,7 @@ machine build(
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "types/type_reference_lowering" }));
     _ = |dependency|::add(builder, |dependency|::from_source(Source::Path { location: "types/typing_queries" }), @vm_reach[..]);
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "types/undeclared_type_names" }));
+    _ = builder.tests.group::<|lifetime_tests|::LifetimeGrowthTests::run>();
     _ = builder.tests.group::<|type_tests|::TypeSyntaxTests::run>();
     _ = builder.tests.group::<|type_tests|::TypeSyntaxTests::build_prelude>();
     _ = builder.tests.group::<|type_tests|::TypeSyntaxTests::primitive_contracts>();

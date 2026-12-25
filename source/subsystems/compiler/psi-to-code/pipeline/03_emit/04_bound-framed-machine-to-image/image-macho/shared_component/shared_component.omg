@@ -239,7 +239,7 @@ machine copy_slice_at(
     position: u64
 ) -> u64
     requires source.length <= destination.length && position <= destination.length - source.length
-    ensures result >= position && result - position == source.length
+    ensures embed(result) == embed(position) + embed(source.length)
     reaches none {
     loop (source, destination, position, 0u64);
     position + source.length

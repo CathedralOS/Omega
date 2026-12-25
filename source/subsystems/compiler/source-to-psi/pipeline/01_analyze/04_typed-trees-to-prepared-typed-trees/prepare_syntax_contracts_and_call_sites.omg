@@ -1078,61 +1078,57 @@ machine prepare_generic_call_site(
                                     ),
                                 false -> 0
                             };
-                            let own: u64 = match captured <= column_count {
-                                false -> 0u64,
-                                true ->
-                                    match inferred == 0 {
-                                        true -> {
-                                            let explicit_own: u64 = match supplied_static_count > 0u32 {
-                                                true ->
-                                                    |ps_cc|::extract_call_static_type_args(
-                                                        tables,
-                                                        resolved,
-                                                        typed,
-                                                        caller,
-                                                        target_sym,
-                                                        member_arguments,
-                                                        @mutable static_type_args[captured..],
-                                                        @mutable structures[captured..],
-                                                        @mutable has_consts[captured..],
-                                                        @mutable const_vals[captured..],
-                                                        @mutable pending[captured..],
-                                                        prepared
-                                                    ),
-                                                false -> 0u64
-                                            };
-                                            match can_infer_trailing && |pside|::is_ok(prepared) && explicit_own == (supplied_static_count as u64)
-                                                    && captured <= column_count {
-                                                true ->
-                                                    |static_args|::infer_trailing_static_arguments(
-                                                        tables,
-                                                        resolved,
-                                                        typed,
-                                                        prepared,
-                                                        caller,
-                                                        target_sym,
-                                                        call_value.arguments,
-                                                        explicit_own,
-                                                        expected_generic_count as u64,
-                                                        @mutable static_type_args[captured..],
-                                                        @mutable structures[captured..],
-                                                        @mutable has_consts[captured..],
-                                                        @mutable const_vals[captured..]
-                                                    ),
-                                                false -> explicit_own
-                                            }
-                                        },
-                                        false ->
-                                            |static_args|::extract_inferred_arguments(
+                            let own: u64 = match {
+                                captured > column_count -> 0u64,
+                                inferred == 0 -> {
+                                    let explicit_own: u64 = match supplied_static_count > 0u32 {
+                                        true ->
+                                            |ps_cc|::extract_call_static_type_args(
+                                                tables,
                                                 resolved,
                                                 typed,
                                                 caller,
-                                                inferred,
+                                                target_sym,
+                                                member_arguments,
                                                 @mutable static_type_args[captured..],
                                                 @mutable structures[captured..],
+                                                @mutable has_consts[captured..],
+                                                @mutable const_vals[captured..],
+                                                @mutable pending[captured..],
                                                 prepared
-                                            )
+                                            ),
+                                        false -> 0u64
+                                    };
+                                    match can_infer_trailing && |pside|::is_ok(prepared) && explicit_own == (supplied_static_count as u64) {
+                                        true ->
+                                            |static_args|::infer_trailing_static_arguments(
+                                                tables,
+                                                resolved,
+                                                typed,
+                                                prepared,
+                                                caller,
+                                                target_sym,
+                                                call_value.arguments,
+                                                explicit_own,
+                                                expected_generic_count as u64,
+                                                @mutable static_type_args[captured..],
+                                                @mutable structures[captured..],
+                                                @mutable has_consts[captured..],
+                                                @mutable const_vals[captured..]
+                                            ),
+                                        false -> explicit_own
                                     }
+                                },
+                                _ ->
+                                    |static_args|::extract_inferred_arguments(
+                                        resolved,
+                                        typed,
+                                        caller,
+                                        inferred,
+                                        @mutable static_type_args[captured..],
+                                        @mutable structures[captured..],
+                                        prepared
+                                    )
                             };
                             let extracted_count: u64 = captured +| own;
                             match {

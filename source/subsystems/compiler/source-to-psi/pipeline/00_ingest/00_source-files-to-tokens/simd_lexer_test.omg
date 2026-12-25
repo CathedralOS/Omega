@@ -7,6 +7,7 @@ strings, nested block comments, 64-byte chunk boundary alignments, and lexical
 refusal positions.
 */
 
+use {system}/virtual_memory/dynamic_buffer.omg as dyn;
 use {omega}/language/core/collections/byte_observation.omg as bytes;
 use {source_lexer_literals}/numbers.omg;
 use {omega}/language/core/hardware/aarch64.omg as arm;
@@ -1091,6 +1092,49 @@ machine simd_lexer_avx2_u8x32_torture_twins(
                 require_true(|scan_db|::find_nl_simd(@buffer[..], 0u64, 160u64) == 160u64);
                 require_true(|scan_db|::find_str_stop_simd(@buffer[..], 0u64, 160u64) == 160u64);
                 require_true(|scan_db|::find_blk_cmt_stop_simd(@buffer[..], 0u64, 160u64) == 160u64);
+            }
+        }
+    }
+}
+
+// One comma per byte exceeds the worker token area before the byte area.
+machine simd_lexer_wide_packed(
+    _ts: @mutable |bounded|::TokenStream,
+    _kinds: @mutable [u8; 512],
+    _starts: @mutable [u32; 512],
+    _lens: @mutable [u32; 512]
+)
+    satisfies SimdLexerTests::run
+    crashes? Trap {
+    match |dyn|::allocate::<u8>(131073u64) {
+        |dyn|::CreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |dyn|::CreateOutcome::Ok { buffer } -> {
+            mutable source: |dyn|::DynamicBuffer<u8> = move buffer;
+            let filled: bool8 = |dyn|::resize_fill_in_place::<u8>(@mutable source, 131073u64, 44u8);
+            let ok: bool8 = filled && check_wide(|dyn|::as_slice::<u8>(@source));
+            |dyn|::release::<u8>(move source);
+            require_true(ok);
+        }
+    }
+
+    machine check_wide(
+        source: @[u8]
+    ) -> bool8 {
+        match |dyn|::allocate_zeroed::<u8>(1048584u64) {
+            |dyn|::CreateOutcome::Failed -> false,
+            |dyn|::CreateOutcome::Ok { buffer } -> {
+                mutable spans: |dyn|::DynamicBuffer<u8> = move buffer;
+                mutable kinds: [u8; 131073];
+                let packed: @mutable [u8] = |dyn|::as_mut_slice::<u8>(@mutable spans);
+                let result: |cur00|::CompactLexResult = |par00|::lex_wide_packed(source, @mutable kinds[..], packed);
+                let ok: bool8 = result.ok && result.count == 131073u64 && kinds[0] == kinds[131072] && packed.length >= 1048584u64 && |bytes|::load_u64_le(
+                    @packed[..],
+                    1048576u64
+                ) == 4295098368u64;
+                |dyn|::release::<u8>(move spans);
+                ok
             }
         }
     }
