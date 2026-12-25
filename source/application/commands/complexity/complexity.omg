@@ -612,61 +612,118 @@ machine build_and_analyze_inner(
         false -> fail_analysis(),
         true -> {
             |bundled|::reset(@mutable ws.children);
-            let build_res: |project_plan|::BuildInputResult = blocks? |project|::evaluate_build(
-                plan,
-                logical_path,
-                inventory,
-                @mutable ws.build_inputs,
-                @mutable slabs.root,
-                frontend_workspace,
-                @mutable ws.publication_workspace,
-                artifact_bytes,
-                @mutable ws.runtime,
-                command,
-                display_path,
-                root,
-                @mutable ws.children,
-                @mutable ws.child,
-                @mutable slabs.child,
-                @mutable slabs.query
-            );
-            let ready: bool8 = blocks? |project|::prepare_application(
-                command,
-                display_path,
-                logical_path,
-                plan_request,
-                build_res,
-                @ws.build_inputs,
-                @slabs.root,
-                @frontend_workspace.parsed,
-                @mutable ws.runtime,
-                @ws.publication_workspace,
-                inventory,
-                prefix,
-                target,
-                @mutable ws.children,
-                root,
-                @mutable ws.child,
-                @mutable slabs.child,
-                @mutable slabs.query,
-                @mutable ws.bound
-            );
-            transition ready {
-                false -> fail_analysis(),
-                true ->
-                    analyze_checked_workspace(
-                        true,
-                        |publication_api|::bound_request(@ws.bound.checked, target),
+            transition allocate_bytes_buffer(|bundled|::LIBRARY_BYTES_CAPACITY) {
+                |db|::CreateOutcome::Failed -> fail_analysis(),
+                |db|::CreateOutcome::Ok { buffer } -> {
+                    mutable library_bytes: |db|::DynamicBuffer<u8> = move buffer;
+                    let res: SingleAnalysisOutcome = blocks? analyze_build_with_library_bytes(
+                        command,
+                        display_path,
+                        logical_path,
+                        prefix,
+                        root,
+                        plan,
+                        plan_request,
+                        inventory,
+                        target,
                         request,
                         effective_limit,
                         ws,
                         bufs,
                         artifact_bytes,
                         report_text,
-                        frontend_workspace
-                    )
+                        frontend_workspace,
+                        slabs,
+                        |db|::as_mut_slice::<u8>(@mutable library_bytes)
+                    );
+                    |db|::release::<u8>(move library_bytes);
+                    res
+                }
             }
         }
+    }
+}
+
+machine analyze_build_with_library_bytes(
+    command: |project|::SourceCommand,
+    display_path: @[u8],
+    logical_path: @[u8],
+    prefix: @[u8],
+    root: @[u8],
+    plan: @|planner|::SelectedStage,
+    plan_request: |planner|::BuildPlanRequest,
+    inventory: @|capture|::Inventory,
+    target: u8,
+    request: |args|::ComplexityRequest,
+    effective_limit: u64,
+    ws: @mutable ComplexityWorkspace,
+    bufs: @mutable ComplexityBuffers,
+    artifact_bytes: @mutable [u8],
+    report_text: @mutable [u8],
+    frontend_workspace: @mutable |frontend|::Stage06Workspace,
+    slabs: @mutable |slab_views|::ProjectSlabs,
+    library_bytes: @mutable [u8]
+) -> SingleAnalysisOutcome
+    reaches |vmem|::OsPageMemory + |process|::ProcessArguments + |process|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |fsauth|::DirectoryEnumeration
+    blocks?
+    terminates?
+    crashes? Trap
+    crashes? Abort {
+    let build_res: |project_plan|::BuildInputResult = blocks? |project|::evaluate_build(
+        plan,
+        logical_path,
+        inventory,
+        @mutable ws.build_inputs,
+        @mutable slabs.root,
+        frontend_workspace,
+        @mutable ws.publication_workspace,
+        artifact_bytes,
+        @mutable ws.runtime,
+        command,
+        display_path,
+        root,
+        @mutable ws.children,
+        library_bytes,
+        @mutable ws.child,
+        @mutable slabs.child,
+        @mutable slabs.query
+    );
+    let ready: bool8 = blocks? |project|::prepare_application(
+        command,
+        display_path,
+        logical_path,
+        plan_request,
+        build_res,
+        @ws.build_inputs,
+        @slabs.root,
+        @frontend_workspace.parsed,
+        @mutable ws.runtime,
+        @ws.publication_workspace,
+        inventory,
+        prefix,
+        target,
+        @mutable ws.children,
+        library_bytes,
+        root,
+        @mutable ws.child,
+        @mutable slabs.child,
+        @mutable slabs.query,
+        @mutable ws.bound
+    );
+    transition ready {
+        false -> fail_analysis(),
+        true ->
+            analyze_checked_workspace(
+                true,
+                |publication_api|::bound_request(@ws.bound.checked, target),
+                request,
+                effective_limit,
+                ws,
+                bufs,
+                artifact_bytes,
+                report_text,
+                frontend_workspace
+            )
     }
 }
 

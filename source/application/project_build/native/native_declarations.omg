@@ -35,11 +35,12 @@ public machine resolve(
     scratch: @mutable |query|::Workspace,
     scratch_slabs: @|page_slabs|::PageSlabs,
     product: @mutable |frontend|::Stage03Workspace,
-    work: @mutable |contracts|::Storage
+    work: @mutable |contracts|::Storage,
+    contract_bytes: @mutable [u8]
 ) -> Anchor
     crashes? Trap {
     let typed_pages: @[|typing|::TypedPage] = @scratch_slabs.typed_pages[..];
-    resolve_with_typed_pages(package, row, names, scratch, typed_pages, product, work)
+    resolve_with_typed_pages(package, row, names, scratch, typed_pages, product, work, contract_bytes)
 }
 
 machine resolve_with_typed_pages(
@@ -49,7 +50,8 @@ machine resolve_with_typed_pages(
     scratch: @mutable |query|::Workspace,
     typed_pages: @[|typing|::TypedPage],
     product: @mutable |frontend|::Stage03Workspace,
-    work: @mutable |contracts|::Storage
+    work: @mutable |contracts|::Storage,
+    contract_bytes: @mutable [u8]
 ) -> Anchor
     crashes? Trap {
     let missing: Anchor = Anchor { .. };
@@ -101,7 +103,8 @@ machine resolve_with_typed_pages(
                                 @product.resolved,
                                 @product.typed,
                                 @mutable scratch.encoded[..],
-                                work
+                                work,
+                                contract_bytes
                             )
                         }
                     }
@@ -188,7 +191,8 @@ machine locate(
     resolved: @|symbols|::ResolvedSyntaxSideTable,
     typed: @|types|::TypedSyntaxSideTable,
     output: @mutable [u8],
-    work: @mutable |contracts|::Storage
+    work: @mutable |contracts|::Storage,
+    contract_bytes: @mutable [u8]
 ) -> Anchor {
     let missing: Anchor = Anchor { .. };
     let trait_name: u32 = |symbols|::lookup_name_id(@resolved.names, service);
@@ -216,7 +220,7 @@ machine locate(
                     let item: |parser|::Root = roots.items[root];
                     match item {
                         |parser|::Root::Trait { declaration } ->
-                            signature(file, source, binding.generation, roots, resolved, typed, root, declaration, owner, state, output, work),
+                            signature(file, source, binding.generation, roots, resolved, typed, root, declaration, owner, state, output, work, contract_bytes),
                         _ -> missing
                     }
                 }
@@ -237,7 +241,8 @@ machine signature(
     owner: u32,
     state: u32,
     output: @mutable [u8],
-    work: @mutable |contracts|::Storage
+    work: @mutable |contracts|::Storage,
+    contract_bytes: @mutable [u8]
 ) -> Anchor {
     let missing: Anchor = Anchor { .. };
     let first: |syntax|::PageHandle = definition.machines.start;
@@ -274,7 +279,8 @@ machine signature(
                                 owner,
                                 state,
                                 output,
-                                work
+                                work,
+                                contract_bytes
                             );
                             Anchor {
                                 valid: !(evidence in |contracts|::Evidence::Invalid),

@@ -15,13 +15,14 @@ public machine select(
     generation: u32,
     ordinal: u64,
     workspace: @|bundled|::Workspace,
+    library_bytes: @[u8],
     children: @|children|::Workspace,
     slot: u64
 ) -> |libraries|::Selection {
     transition workspace.library {
         |toolchain|::Snapshot::Verified { count, used, identity as digest } -> {
             transition {
-                !workspace.opened || count > workspace.audit.records.length || used > workspace.bytes.length -> |libraries|::Selection::Refused,
+                !workspace.opened || count > workspace.audit.records.length || used > library_bytes.length -> |libraries|::Selection::Refused,
                 _ ->
                     |libraries|::resolve(
                         plan,
@@ -33,7 +34,7 @@ public machine select(
                         slot,
                         children,
                         |libraries|::Catalog::Installed { digest: digest },
-                        @workspace.bytes[..used],
+                        @library_bytes[..used],
                         @workspace.audit.records[..count]
                     )
             }

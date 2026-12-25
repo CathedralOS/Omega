@@ -314,6 +314,7 @@ public machine load(
     verbose: bool8,
     checking: bool8,
     project: @mutable Project,
+    subject_bytes: @mutable [u8],
     workspace: @mutable |frontend|::Stage06Workspace,
     slabs: @mutable |slab_views|::PageSlabs
 ) -> bool8
@@ -324,7 +325,22 @@ public machine load(
     crashes? Abort {
     let empty_dir: @[u8] = "";
     let empty_target: @[u8] = "";
-    blocks? load_with_prior(inventory, prefix, manifest_path, display_path, verbose, checking, false, false, empty_dir, empty_target, project, workspace, slabs)
+    blocks? load_with_prior(
+        inventory,
+        prefix,
+        manifest_path,
+        display_path,
+        verbose,
+        checking,
+        false,
+        false,
+        empty_dir,
+        empty_target,
+        project,
+        subject_bytes,
+        workspace,
+        slabs
+    )
 }
 
 public machine load_with_prior(
@@ -339,6 +355,7 @@ public machine load_with_prior(
     prior_build_dir: @[u8],
     prior_target_label: @[u8],
     project: @mutable Project,
+    subject_bytes: @mutable [u8],
     workspace: @mutable |frontend|::Stage06Workspace,
     slabs: @mutable |slab_views|::PageSlabs
 ) -> bool8
@@ -403,7 +420,7 @@ public machine load_with_prior(
                         true -> {
                             project.product.absent = blocks? |subject|::absent_main(inventory, prefix, @mutable project.product.path[..]);
                             match !project.product.absent && checking && workspace.parsed.roots.import_count == 0 {
-                                true -> blocks? |subject|::retain(inventory, prefix, @mutable project.product),
+                                true -> blocks? |subject|::retain(inventory, prefix, @mutable project.product, subject_bytes),
                                 false -> {}
                             };
                         },
@@ -1572,6 +1589,7 @@ public machine evaluate_build(
     display: @[u8],
     root: @[u8],
     library: @mutable |bundled|::Workspace,
+    library_bytes: @mutable [u8],
     child: @mutable ChildWorkspace,
     child_slabs: @mutable |slab_views|::PageSlabs,
     query_slabs: @mutable |slab_views|::PageSlabs
@@ -1600,6 +1618,7 @@ public machine evaluate_build(
                 display,
                 root,
                 library,
+                library_bytes,
                 child,
                 child_slabs,
                 query_slabs,
@@ -1627,6 +1646,7 @@ public machine evaluate_build_with_grants(
     display: @[u8],
     root: @[u8],
     library: @mutable |bundled|::Workspace,
+    library_bytes: @mutable [u8],
     child: @mutable ChildWorkspace,
     child_slabs: @mutable |slab_views|::PageSlabs,
     query_slabs: @mutable |slab_views|::PageSlabs,
@@ -1677,6 +1697,7 @@ public machine evaluate_build_with_grants(
                 display,
                 root,
                 library,
+                library_bytes,
                 child,
                 child_slabs,
                 query_slabs,
@@ -1705,6 +1726,7 @@ machine follow(
     display: @[u8],
     root: @[u8],
     library: @mutable |bundled|::Workspace,
+    library_bytes: @mutable [u8],
     child: @mutable ChildWorkspace,
     child_slabs: @mutable |slab_views|::PageSlabs,
     query_slabs: @mutable |slab_views|::PageSlabs,
@@ -1731,6 +1753,7 @@ machine follow(
                         @frontend_workspace.parsed,
                         runtime,
                         library,
+                        library_bytes,
                         target,
                         root,
                         child,
@@ -1772,7 +1795,7 @@ machine follow(
                                     let imported: bool8 = pending != 0 && inputs.requests.package_count != 0;
                                     let retain_library: bool8 = pending != 0 && !imported && retained in |batch|::BatchResult::Complete;
                                     let result: |plan_core|::BuildInputResult = match {
-                                        retain_library && (count != 1 || nested || !|applied|::uses_default_proof_limit(@child.plan) || !supply_library(@runtime.dependencies.host, library, child)) ->
+                                        retain_library && (count != 1 || nested || !|applied|::uses_default_proof_limit(@child.plan) || !supply_library(@runtime.dependencies.host, library, @library_bytes[..], child)) ->
                                             |plan_core|::BuildInputResult::LibraryFailure { reason: |plan_core|::Libraries::NeedsLibrary },
                                         _ -> {
                                             evaluate_successor_in_scratch(
@@ -1781,6 +1804,7 @@ machine follow(
                                                 target,
                                                 imported,
                                                 library,
+                                                @library_bytes[..],
                                                 child,
                                                 arguments,
                                                 inputs,
@@ -1815,6 +1839,7 @@ machine follow(
                                         display,
                                         root,
                                         library,
+                                        library_bytes,
                                         child,
                                         child_slabs,
                                         query_slabs,
@@ -1838,6 +1863,7 @@ machine evaluate_successor_in_scratch(
     target: u8,
     imported: bool8,
     library: @|bundled|::Workspace,
+    library_bytes: @[u8],
     child: @ChildWorkspace,
     arguments: @|capture|::BuildArguments,
     inputs: @mutable |build_sources|::Workspace,
@@ -1857,9 +1883,10 @@ machine evaluate_successor_in_scratch(
         path,
         target,
         match imported {
-            true -> |plan_core|::Supply::Bundles {
+            true ->
+                |plan_core|::Supply::Bundles {
                     opened: library.opened,
-                    view: |bundled|::view(library),
+                    view: |bundled|::view(library, library_bytes),
                     plan: @child.plan,
                     candidates: @child.candidates
                 },
@@ -2546,6 +2573,7 @@ machine refuse_non_package(
 machine supply_library(
     host: @|requests|::Host,
     library: @|bundled|::Workspace,
+    library_bytes: @[u8],
     child: @mutable ChildWorkspace
 ) -> bool8 {
     transition {
@@ -2558,7 +2586,7 @@ machine supply_library(
             transition library.library {
                 |toolchain|::Snapshot::Verified { count, used, identity as digest } -> {
                     transition {
-                        count > library.audit.records.length || used > library.bytes.length -> false,
+                        count > library.audit.records.length || used > library_bytes.length -> false,
                         _ -> {
                             transition child.leaves[0] {
                                 |leaf|::Result::Retained { record } -> {
@@ -2572,7 +2600,7 @@ machine supply_library(
                                         child.entries[0],
                                         child.seeds[0],
                                         digest,
-                                        @library.bytes[..used],
+                                        @library_bytes[..used],
                                         @library.audit.records[..count]
                                     );
                                     transition selected {
@@ -2632,6 +2660,7 @@ machine evaluate_selected(
     slot: u64,
     target: u8,
     library: @|bundled|::Workspace,
+    library_bytes: @[u8],
     child: @mutable ChildWorkspace,
     child_workspace: @mutable |frontend|::Stage06Workspace,
     child_slabs: @mutable |slab_views|::PageSlabs,
@@ -2693,7 +2722,7 @@ machine evaluate_selected(
             transition {
                 slot >= child.entries.length || slot >= child.seeds.length || slot >= child.leaves.length || ordinal != slot || !library.opened || library.batch.count != 1 || row.slot != slot ->
                     |plan_core|::BuildInputResult::InvalidSelection,
-                row.first != 0 || row.count != count || count == 0 || count > library.batch.members.length || used == 0 || used > library.bytes.length ->
+                row.first != 0 || row.count != count || count == 0 || count > library.batch.members.length || used == 0 || used > library_bytes.length ->
                     |plan_core|::BuildInputResult::InvalidSelection,
                 _ -> {
                     transition |storage|::create_interpreter_state() {
@@ -2702,7 +2731,7 @@ machine evaluate_selected(
                             mutable child_vm: |storage|::InterpreterState = move live_vm;
                             let outcome: |plan_core|::BuildInputResult = evaluate_child_in_scratch(
                                 row.entry,
-                                @library.bytes[..used],
+                                @library_bytes[..used],
                                 @library.batch.members[..count],
                                 target,
                                 @child.inventory.arguments,
@@ -2721,6 +2750,7 @@ machine evaluate_selected(
                                 count,
                                 used,
                                 library,
+                                library_bytes,
                                 child,
                                 child_workspace,
                                 child_slabs,
@@ -2747,6 +2777,7 @@ machine finish_bundled_selection(
     count: u64,
     used: u64,
     library: @|bundled|::Workspace,
+    library_bytes: @[u8],
     child: @mutable ChildWorkspace,
     child_workspace: @|frontend|::Stage06Workspace,
     child_slabs: @|slab_views|::PageSlabs,
@@ -2758,7 +2789,7 @@ machine finish_bundled_selection(
     crashes? Trap
     crashes? Abort {
     transition {
-        slot >= child.entries.length || slot >= child.seeds.length || slot >= child.leaves.length || count > library.batch.members.length || used > library.bytes.length ->
+        slot >= child.entries.length || slot >= child.seeds.length || slot >= child.leaves.length || count > library.batch.members.length || used > library_bytes.length ->
             |plan_core|::BuildInputResult::InvalidSelection,
         _ -> {
             transition outcome {
@@ -2768,7 +2799,7 @@ machine finish_bundled_selection(
                         false -> |entered|::Evidence::Refused,
                         true ->
                             |entered|::retain(
-                                @library.bytes[..used],
+                                @library_bytes[..used],
                                 row.entry,
                                 child.inputs.selected,
                                 child.inputs.entered_machine,
@@ -2792,7 +2823,7 @@ machine finish_bundled_selection(
                                 false -> |consumed|::Start::Invalid,
                                 true ->
                                     |consumed|::begin(
-                                        @library.bytes[..used],
+                                        @library_bytes[..used],
                                         @library.batch.members[..count],
                                         row.package_key,
                                         evidence,
@@ -2813,8 +2844,9 @@ machine finish_bundled_selection(
                                 slot,
                                 machine_id as u64,
                                 library,
+                                library_bytes,
                                 row,
-                                @library.bytes[..used],
+                                @library_bytes[..used],
                                 @library.batch.members[..count],
                                 evidence,
                                 result,
@@ -2855,6 +2887,7 @@ machine finish_bundled_selection(
                                 @child.inputs,
                                 child_slabs,
                                 library,
+                                library_bytes,
                                 0,
                                 slot,
                                 @mutable child.execution,
@@ -2874,8 +2907,9 @@ machine finish_bundled_selection(
                                         slot,
                                         machine_id as u64,
                                         library,
+                                        library_bytes,
                                         row,
-                                        @library.bytes[..used],
+                                        @library_bytes[..used],
                                         @library.batch.members[..count],
                                         evidence,
                                         resumed,
@@ -2919,6 +2953,7 @@ machine retain_leaf(
     slot: u64,
     entry: u64,
     library: @|bundled|::Workspace,
+    library_bytes: @[u8],
     row: |bundled|::Source,
     snapshot: @[u8],
     members: @[|member|::Entry],
@@ -2950,6 +2985,7 @@ machine retain_leaf(
                     slot,
                     entry,
                     library,
+                    library_bytes,
                     @child.publication,
                     @child.execution,
                     child_vm,
@@ -3175,6 +3211,7 @@ machine visit_children_with_workspace(
     base_dir: @[u8],
     host: @|requests|::Host,
     library: @mutable |bundled|::Workspace,
+    library_bytes: @mutable [u8],
     child: @mutable ChildWorkspace,
     slots: @mutable [|frontend|::Stage06Workspace],
     child_slabs: @mutable |slab_views|::PageSlabs,
@@ -3187,7 +3224,22 @@ machine visit_children_with_workspace(
     crashes? Abort {
     transition slots.length > 0 {
         false -> fail_child(command, path, "virtual memory allocation failed"),
-        true -> blocks? visit_children(command, path, target, requester, root, base_dir, host, library, child, @mutable slots[0], child_slabs, query_slabs)
+        true ->
+            blocks? visit_children(
+                command,
+                path,
+                target,
+                requester,
+                root,
+                base_dir,
+                host,
+                library,
+                library_bytes,
+                child,
+                @mutable slots[0],
+                child_slabs,
+                query_slabs
+            )
     }
 }
 
@@ -3200,6 +3252,7 @@ machine visit_children(
     base_dir: @[u8],
     host: @|requests|::Host,
     library: @mutable |bundled|::Workspace,
+    library_bytes: @mutable [u8],
     child: @mutable ChildWorkspace,
     child_workspace: @mutable |frontend|::Stage06Workspace,
     child_slabs: @mutable |slab_views|::PageSlabs,
@@ -3247,6 +3300,7 @@ machine visit_children(
                                 base_dir,
                                 host,
                                 library,
+                                library_bytes,
                                 child,
                                 child_workspace,
                                 child_slabs,
@@ -3265,6 +3319,7 @@ machine visit_children(
                 base_dir,
                 host,
                 library,
+                library_bytes,
                 child,
                 child_workspace,
                 child_slabs,
@@ -3282,14 +3337,41 @@ machine visit_children(
                     match selected in |acquisition|::Result::Path || selected in |acquisition|::Result::Bundled {
                         false -> false,
                         true ->
-                            evaluate_and_accept_child(command, path, target, host, selected, slot, library, child, child_workspace, child_slabs, query_slabs)
+                            evaluate_and_accept_child(
+                                command,
+                                path,
+                                target,
+                                host,
+                                selected,
+                                slot,
+                                library,
+                                @library_bytes[..],
+                                child,
+                                child_workspace,
+                                child_slabs,
+                                query_slabs
+                            )
                     }
                 }
             };
             transition accepted {
                 false -> false,
                 true ->
-                    blocks? visit_children(command, path, target, requester, root, base_dir, host, library, child, child_workspace, child_slabs, query_slabs)
+                    blocks? visit_children(
+                        command,
+                        path,
+                        target,
+                        requester,
+                        root,
+                        base_dir,
+                        host,
+                        library,
+                        library_bytes,
+                        child,
+                        child_workspace,
+                        child_slabs,
+                        query_slabs
+                    )
             }
         }
     }
@@ -3303,6 +3385,7 @@ machine select_child(
     base_dir: @[u8],
     host: @|requests|::Host,
     library: @mutable |bundled|::Workspace,
+    library_bytes: @mutable [u8],
     child: @mutable ChildWorkspace,
     child_workspace: @mutable |frontend|::Stage06Workspace,
     child_slabs: @mutable |slab_views|::PageSlabs,
@@ -3339,6 +3422,7 @@ machine select_child(
                 @child.inventory,
                 @mutable child.cursors[depth],
                 library,
+                library_bytes,
                 @mutable child_workspace.parsed,
                 @mutable child.inputs,
                 child_slabs,
@@ -3368,6 +3452,7 @@ machine evaluate_and_accept_child(
     selected: |acquisition|::Result,
     slot: u64,
     library: @|bundled|::Workspace,
+    library_bytes: @[u8],
     child: @mutable ChildWorkspace,
     child_workspace: @mutable |frontend|::Stage06Workspace,
     child_slabs: @mutable |slab_views|::PageSlabs,
@@ -3377,7 +3462,17 @@ machine evaluate_and_accept_child(
     terminates?
     crashes? Trap
     crashes? Abort {
-    let outcome: |plan_core|::BuildInputResult = evaluate_selected(selected, slot, target, library, child, child_workspace, child_slabs, query_slabs);
+    let outcome: |plan_core|::BuildInputResult = evaluate_selected(
+        selected,
+        slot,
+        target,
+        library,
+        library_bytes,
+        child,
+        child_workspace,
+        child_slabs,
+        query_slabs
+    );
     transition outcome in |plan_core|::BuildInputResult::Capacity && selected in |acquisition|::Result::Bundled {
         false -> accept_child(command, path, target, host, outcome, child, child_workspace, child_slabs, query_slabs),
         true ->
@@ -3390,6 +3485,7 @@ machine evaluate_and_accept_child(
                 selected,
                 slot,
                 library,
+                library_bytes,
                 child,
                 child_workspace,
                 child_slabs,
@@ -3407,6 +3503,7 @@ machine retry_bundled_child_with_capacity(
     selected: |acquisition|::Result,
     slot: u64,
     library: @|bundled|::Workspace,
+    library_bytes: @[u8],
     child: @mutable ChildWorkspace,
     child_workspace: @mutable |frontend|::Stage06Workspace,
     fallback_slabs: @|slab_views|::PageSlabs,
@@ -3447,6 +3544,7 @@ machine retry_bundled_child_with_capacity(
                         slot,
                         target,
                         library,
+                        library_bytes,
                         child,
                         child_workspace,
                         @mutable scaled,
@@ -3464,6 +3562,7 @@ machine retry_bundled_child_with_capacity(
                                 selected,
                                 slot,
                                 library,
+                                library_bytes,
                                 child,
                                 child_workspace,
                                 fallback_slabs,
@@ -3667,6 +3766,7 @@ machine acquire_children(
     inputs: @|build_sources|::Workspace,
     runtime: @mutable |activation|::InterpreterWorkspace,
     children: @mutable |bundled|::Workspace,
+    library_bytes: @mutable [u8],
     target: u8,
     root: @[u8],
     child: @mutable ChildWorkspace,
@@ -3722,6 +3822,7 @@ machine acquire_children(
                         base_dir,
                         host,
                         children,
+                        library_bytes,
                         child,
                         |vm_pages|::as_mut_slice::<|frontend|::Stage06Workspace>(@mutable storage),
                         child_slabs,
@@ -3762,6 +3863,7 @@ machine continue_build(
     parsed: @|syntax|::ParsedText,
     runtime: @mutable |activation|::InterpreterWorkspace,
     children: @mutable |bundled|::Workspace,
+    library_bytes: @mutable [u8],
     target: u8,
     root: @[u8],
     child: @mutable ChildWorkspace,
@@ -3773,7 +3875,20 @@ machine continue_build(
     terminates?
     crashes? Trap
     crashes? Abort {
-    let complete: bool8 = blocks? acquire_children(command, path, outcome, inputs, runtime, children, target, root, child, child_slabs, query_slabs);
+    let complete: bool8 = blocks? acquire_children(
+        command,
+        path,
+        outcome,
+        inputs,
+        runtime,
+        children,
+        library_bytes,
+        target,
+        root,
+        child,
+        child_slabs,
+        query_slabs
+    );
     transition complete {
         false -> Continuation::Reported,
         true -> {
@@ -3816,6 +3931,7 @@ machine continue_build(
 
 machine check_named_product_pending(
     project: @mutable Project,
+    subject_bytes: @[u8],
     child_slabs: @mutable |slab_views|::PageSlabs,
     slots: @mutable [|frontend|::Stage06Workspace],
     command: SourceCommand,
@@ -3837,14 +3953,13 @@ machine check_named_product_pending(
     crashes? Abort {
     transition {
         slots.length == 0 -> failure("omega: virtual memory allocation failed"),
-        prefix >= end || end > project.product.path.length || project.product.source.used > project.product.bytes.length ->
-            failure("omega: invalid Product path"),
+        prefix >= end || end > project.product.path.length || project.product.source.used > subject_bytes.length -> failure("omega: invalid Product path"),
         span.start > project.product.source.used || span.len > project.product.source.used - span.start -> failure("omega: invalid Product source"),
         name.offset > project.product.manifest.text_pool.length || name.length > project.product.manifest.text_pool.length - name.offset ->
             failure("omega: invalid Product name"),
         _ -> {
             let path: @[u8] = @project.product.path[..end];
-            let source: @[u8] = @project.product.bytes[span.start..span.start + span.len];
+            let source: @[u8] = @subject_bytes[span.start..span.start + span.len];
             let owner: @[u8] = @project.product.manifest.text_pool[name.offset..name.offset + name.length];
             mutable roots: |planner|::EntryDeclarations;
             transition !parse_source(command, path, source, @mutable slots[0].parsed, @mutable roots) {
@@ -3905,6 +4020,7 @@ machine check_named_product_pending(
 // need no program entry. A named Application gets no implicit main binding.
 machine check_named_product(
     project: @mutable Project,
+    subject_bytes: @[u8],
     child_slabs: @mutable |slab_views|::PageSlabs,
     check_only: bool8,
     verbose: bool8,
@@ -3925,8 +4041,7 @@ machine check_named_product(
     let end: u64 = project.product.path_len;
     let prefix: u64 = project.product.prefix_len;
     transition {
-        prefix >= end || end > project.product.path.length || project.product.source.used > project.product.bytes.length ->
-            failure("omega: invalid Product path"),
+        prefix >= end || end > project.product.path.length || project.product.source.used > subject_bytes.length -> failure("omega: invalid Product path"),
         span.start > project.product.source.used || span.len > project.product.source.used - span.start -> failure("omega: invalid Product source"),
         name.offset > project.product.manifest.text_pool.length || name.length > project.product.manifest.text_pool.length - name.offset ->
             failure("omega: invalid Product name"),
@@ -3937,6 +4052,7 @@ machine check_named_product(
                     mutable storage: |vm_pages|::PageBuffer<|frontend|::Stage06Workspace> = move owned;
                     let ok: bool8 = blocks? check_named_product_pending(
                         project,
+                        subject_bytes,
                         child_slabs,
                         |vm_pages|::as_mut_slice::<|frontend|::Stage06Workspace>(@mutable storage),
                         command,
@@ -4171,6 +4287,7 @@ machine supplied_application(
     execution: @|activation|::InterpreterWorkspace,
     inputs: @|build_sources|::Workspace,
     library: @|bundled|::Workspace,
+    library_bytes: @[u8],
     child: @ChildWorkspace,
     plan: @|planner|::ValidatedBuildPlan
 ) -> bool8 {
@@ -4194,9 +4311,9 @@ machine supplied_application(
             transition library.library {
                 |toolchain|::Snapshot::Verified { count, used, identity as digest } -> {
                     transition {
-                        count > library.audit.records.length || used > library.bytes.length -> false,
+                        count > library.audit.records.length || used > library_bytes.length -> false,
                         !|targets|::bytes_eq(@plan.normalized_pool[name.offset..name.offset + name.length], returned_name) -> false,
-                        !registered && !|incoming|::current(child.libraries[0], child.issuer, @child.candidates, @child.plan, profile, child.entries[0], child.seeds[0], digest, @library.bytes[..used], @library.audit.records[..count]) ->
+                        !registered && !|incoming|::current(child.libraries[0], child.issuer, @child.candidates, @child.plan, profile, child.entries[0], child.seeds[0], digest, @library_bytes[..used], @library.audit.records[..count]) ->
                             false,
                         _ -> |graph|::validate(root, returned_name, target, profile, @child.plan, @child.libraries[0])
                     }
@@ -4222,6 +4339,7 @@ public machine prepare_application(
     prefix: @[u8],
     target: u8,
     children: @mutable |bundled|::Workspace,
+    library_bytes: @mutable [u8],
     root: @[u8],
     child: @mutable ChildWorkspace,
     child_slabs: @mutable |slab_views|::PageSlabs,
@@ -4249,6 +4367,7 @@ public machine prepare_application(
         prefix,
         target,
         children,
+        library_bytes,
         root,
         child,
         child_slabs,
@@ -4303,6 +4422,7 @@ machine prepare_after_admission(
     prefix: @[u8],
     target: u8,
     children: @mutable |bundled|::Workspace,
+    library_bytes: @mutable [u8],
     root: @[u8],
     child: @mutable ChildWorkspace,
     child_slabs: @mutable |slab_views|::PageSlabs,
@@ -4338,6 +4458,7 @@ machine prepare_after_admission(
                 parsed,
                 execution,
                 children,
+                library_bytes,
                 target,
                 root,
                 child,
@@ -4350,7 +4471,7 @@ machine prepare_after_admission(
             source_error(command, "", root_display, "", ": ", "entry binding has no captured Build source");
             false
         },
-        |installed|::pending(@execution.dependencies) != 0 && !blocks? acquire_children(command, root_display, outcome, inputs, execution, children, target, root, child, child_slabs, query_slabs) ->
+        |installed|::pending(@execution.dependencies) != 0 && !blocks? acquire_children(command, root_display, outcome, inputs, execution, children, library_bytes, target, root, child, child_slabs, query_slabs) ->
             false,
         _ -> {
             mutable stage: |planner|::BuildPlanRequest = request;
@@ -4408,7 +4529,7 @@ machine prepare_after_admission(
                     fail_child(command, root_display, "Build inputs still require package and provider admission (pending root Build query)"),
                 planned in |local|::PlanResult::NeedsPackages && child.query.inputs.packages.requires_admission ->
                     fail_child(command, root_display, |packages|::admission_reason_message(child.query.inputs.packages.admission_reason)),
-                child.library_count != 0 && (planned in |local|::PlanResult::Planned || planned in |local|::PlanResult::NeedsProviders) && (!stage.is_successor || !supplied_application(|capture|::profile_name(inventory), root, root_path, logical_path, target, registered, outcome, execution, inputs, children, child, @product.planning.validated)) ->
+                child.library_count != 0 && (planned in |local|::PlanResult::Planned || planned in |local|::PlanResult::NeedsProviders) && (!stage.is_successor || !supplied_application(|capture|::profile_name(inventory), root, root_path, logical_path, target, registered, outcome, execution, inputs, children, @library_bytes[..], child, @product.planning.validated)) ->
                     fail_child(command, root_display, "successor Build library does not match checked Application inputs"),
                 _ -> {
                     // Select the identity separately. Both views always borrow
@@ -4433,7 +4554,7 @@ machine prepare_after_admission(
                                     true -> children.library,
                                     false -> |toolchain|::Snapshot::Unavailable
                                 },
-                                bytes: @children.bytes[..],
+                                bytes: @library_bytes[..],
                                 records: @children.audit.records[..]
                             }
                         }
@@ -5148,6 +5269,7 @@ machine prepare_test_sources<'a>(
     file: |custody|::SourceFile,
     execution: @mutable |activation|::InterpreterWorkspace,
     children: @mutable |bundled|::Workspace,
+    library_bytes: @mutable [u8],
     child: @mutable ChildWorkspace,
     slabs: @mutable |slab_views|::ProjectSlabs,
     product: @mutable |bound|::Workspace
@@ -5171,7 +5293,7 @@ machine prepare_test_sources<'a>(
             fail_child(build.command, build.display_path, "registered test group requires a local Product import"),
         registered && execution.dependencies.query_serial != 0 ->
             fail_child(build.command, build.display_path, "cannot reopen package dependencies after a Build query"),
-        registered && !blocks? acquire_children(build.command, build.display_path, build.outcome, inputs, execution, children, build.target, build.root, child, @mutable slabs.child, @mutable slabs.query) ->
+        registered && !blocks? acquire_children(build.command, build.display_path, build.outcome, inputs, execution, children, library_bytes, build.target, build.root, child, @mutable slabs.child, @mutable slabs.query) ->
             false,
         registered && !close_test_package(build, inputs, build_workspace, file, execution, child, @mutable product.planning) -> false,
         _ -> {
@@ -5184,7 +5306,7 @@ machine prepare_test_sources<'a>(
                         true -> children.library,
                         false -> |toolchain|::Snapshot::Unavailable
                     },
-                    bytes: @children.bytes[..],
+                    bytes: @library_bytes[..],
                     records: @children.audit.records[..]
                 }
             };
@@ -5441,6 +5563,7 @@ machine prepare_test_run<'a>(
     inventory: @|capture|::Inventory,
     execution: @mutable |activation|::InterpreterWorkspace,
     children: @mutable |bundled|::Workspace,
+    library_bytes: @mutable [u8],
     child: @mutable ChildWorkspace,
     slabs: @mutable |slab_views|::ProjectSlabs,
     product: @mutable |bound|::Workspace,
@@ -5511,7 +5634,7 @@ machine prepare_test_run<'a>(
                 },
                 |local_pages|::Issuer::Local { file } ->
                     match {
-                        !blocks? prepare_test_sources(build, inputs, build_workspace, inventory, file, execution, children, child, slabs, product) ->
+                        !blocks? prepare_test_sources(build, inputs, build_workspace, inventory, file, execution, children, library_bytes, child, slabs, product) ->
                             TestStart::Complete { result: TestGroupOutcome::Failed },
                         _ -> {
                             let discovery: |test_entries|::DiscoveryOutcome = |registered_plan|::candidates(
@@ -5615,6 +5738,7 @@ public machine run_registered_test_groups<'a>(
     publication: @mutable |frontend|::ApplicationPublicationWorkspace,
     artifact: @mutable [u8],
     children: @mutable |bundled|::Workspace,
+    library_bytes: @mutable [u8],
     child: @mutable ChildWorkspace,
     slabs: @mutable |slab_views|::ProjectSlabs,
     product: @mutable |bound|::Workspace
@@ -5639,6 +5763,7 @@ public machine run_registered_test_groups<'a>(
                     inventory,
                     execution,
                     children,
+                    library_bytes,
                     child,
                     slabs,
                     product,
@@ -5696,6 +5821,7 @@ machine build_registered_test_groups<'a>(
     emission: @mutable |executable|::Workspace,
     directory: @|output|::Directory,
     children: @mutable |bundled|::Workspace,
+    library_bytes: @mutable [u8],
     child: @mutable ChildWorkspace,
     slabs: @mutable |slab_views|::ProjectSlabs,
     product: @mutable |bound|::Workspace
@@ -5720,6 +5846,7 @@ machine build_registered_test_groups<'a>(
                     inventory,
                     execution,
                     children,
+                    library_bytes,
                     child,
                     slabs,
                     product,
@@ -5762,6 +5889,8 @@ machine run_build_root_stage(
     plan: @|planner|::SelectedStage,
     check_only: bool8,
     project: @mutable Project,
+    subject_bytes: @mutable [u8],
+    library_bytes: @mutable [u8],
     workspace: @mutable |frontend|::Stage06Workspace,
     emission: @mutable |executable|::Workspace,
     artifact_buf: @mutable [u8],
@@ -5797,6 +5926,7 @@ machine run_build_root_stage(
                 display_path,
                 root,
                 @mutable project.children,
+                library_bytes,
                 @mutable project.child,
                 @mutable slabs.child,
                 @mutable slabs.query,
@@ -5807,6 +5937,7 @@ machine run_build_root_stage(
                 started,
                 check_only,
                 project,
+                subject_bytes,
                 workspace,
                 emission,
                 artifact_buf,
@@ -5827,6 +5958,7 @@ machine drive_root_build_query(
     started: |plan_core|::BuildInputResult,
     check_only: bool8,
     project: @mutable Project,
+    subject_bytes: @mutable [u8],
     workspace: @|frontend|::Stage06Workspace,
     emission: @|executable|::Workspace,
     artifact_buf: @[u8],
@@ -5860,6 +5992,7 @@ machine drive_root_build_query(
                         @project.build_inputs,
                         @slabs.root,
                         @mutable project.product,
+                        subject_bytes,
                         @mutable project.child.inputs,
                         @mutable slabs.child,
                         @mutable project.query,
@@ -5876,6 +6009,8 @@ machine drive_root_build_query(
 
 public machine plan_target(
     project: @mutable Project,
+    subject_bytes: @mutable [u8],
+    library_bytes: @mutable [u8],
     workspace: @mutable |frontend|::Stage06Workspace,
     emission: @mutable |executable|::Workspace,
     artifact_buf: @mutable [u8],
@@ -5923,6 +6058,8 @@ public machine plan_target(
                 @plan,
                 plan_request.check_only,
                 project,
+                subject_bytes,
+                library_bytes,
                 workspace,
                 emission,
                 artifact_buf,
@@ -5953,6 +6090,7 @@ public machine plan_target(
                 selected ->
                     (plan_request.check_only && project.product.absent) || blocks? check_named_product(
                         project,
+                        @subject_bytes[..],
                         @mutable slabs.child,
                         plan_request.check_only,
                         request.verbose,
@@ -5976,6 +6114,8 @@ public machine plan_target(
                 _ ->
                     blocks? build_returned_product(
                         project,
+                        subject_bytes,
+                        library_bytes,
                         workspace,
                         emission,
                         artifact_buf,
@@ -6044,6 +6184,8 @@ public machine plan_target(
 // publish the bound application only after successful tests.
 machine build_returned_product(
     project: @mutable Project,
+    subject_bytes: @mutable [u8],
+    library_bytes: @mutable [u8],
     workspace: @mutable |frontend|::Stage06Workspace,
     emission: @mutable |executable|::Workspace,
     artifact_buf: @mutable [u8],
@@ -6085,6 +6227,8 @@ machine build_returned_product(
         plan_request.check_only && !app_request.is_successor && !testing && is_named_package && project.execution.dependencies.host.roots.committed == 0 ->
             blocks? check_package_with_dependencies(
                 project,
+                subject_bytes,
+                library_bytes,
                 workspace,
                 emission,
                 slabs,
@@ -6132,6 +6276,7 @@ machine build_returned_product(
                         emission,
                         directory,
                         @mutable project.children,
+                        library_bytes,
                         @mutable project.child,
                         slabs,
                         @mutable project.bound
@@ -6166,6 +6311,7 @@ machine build_returned_product(
                         prefix,
                         directory.target,
                         @mutable project.children,
+                        library_bytes,
                         root,
                         @mutable project.child,
                         @mutable slabs.child,
@@ -6220,6 +6366,8 @@ machine build_returned_product(
 // services, providers, or natives) without requiring an executable entry.
 machine check_package_with_dependencies(
     project: @mutable Project,
+    subject_bytes: @mutable [u8],
+    library_bytes: @mutable [u8],
     workspace: @mutable |frontend|::Stage06Workspace,
     emission: @mutable |executable|::Workspace,
     slabs: @mutable |slab_views|::ProjectSlabs,
@@ -6242,7 +6390,7 @@ machine check_package_with_dependencies(
     let length: u64 = project.build_inputs.source_length;
     let pending: u64 = |installed|::pending(@project.execution.dependencies);
     transition {
-        pending != 0 && !blocks? acquire_children(command, display_path, outcome, @project.build_inputs, @mutable project.execution, @mutable project.children, directory.target, root, @mutable project.child, @mutable slabs.child, @mutable slabs.query) ->
+        pending != 0 && !blocks? acquire_children(command, display_path, outcome, @project.build_inputs, @mutable project.execution, @mutable project.children, library_bytes, directory.target, root, @mutable project.child, @mutable slabs.child, @mutable slabs.query) ->
             false,
         length == 0 || length > project.build_inputs.pool.length -> fail_child(command, display_path, "missing local Build source for Package check"),
         project.execution.dependencies.query_serial != 0 ->
@@ -6297,7 +6445,7 @@ machine check_package_with_dependencies(
                             fail_child(command, display_path, "invalid dependency service import"),
                         _ -> {
                             match !project.product.absent && project.product.path_len == 0 {
-                                true -> blocks? |subject|::retain(inventory, prefix, @mutable project.product),
+                                true -> blocks? |subject|::retain(inventory, prefix, @mutable project.product, subject_bytes),
                                 false -> {}
                             };
                             transition {
@@ -6311,7 +6459,7 @@ machine check_package_with_dependencies(
                                     let len: u64 = span.len;
                                     let total: u64 = start +| len;
                                     transition {
-                                        prefix_len >= end || end > project.product.path.length || used > project.product.bytes.length ->
+                                        prefix_len >= end || end > project.product.path.length || used > subject_bytes.length ->
                                             fail_child(command, display_path, "invalid Product path"),
                                         start > used || len > used - start || start > total || total > used ->
                                             fail_child(command, display_path, "invalid Product source"),
@@ -6333,16 +6481,16 @@ machine check_package_with_dependencies(
                                                             true -> project.children.library,
                                                             false -> |toolchain|::Snapshot::Unavailable
                                                         },
-                                                        bytes: @project.children.bytes[..],
+                                                        bytes: @library_bytes[..],
                                                         records: @project.children.audit.records[..]
                                                     }
                                                 }
                                             };
-                                            transition prefix_len < end && end <= project.product.path.length && start <= total && total <= project.product.bytes.length {
+                                            transition prefix_len < end && end <= project.product.path.length && start <= total && total <= subject_bytes.length {
                                                 false -> fail_child(command, display_path, "invalid Product source"),
                                                 true -> {
                                                     let path: @[u8] = @project.product.path[..end];
-                                                    let source: @[u8] = @project.product.bytes[start..total];
+                                                    let source: @[u8] = @subject_bytes[start..total];
                                                     mutable roots: |planner|::EntryDeclarations;
                                                     transition !parse_source(command, path, source, @mutable project.bound.checked.parsed, @mutable roots) {
                                                         true -> false,

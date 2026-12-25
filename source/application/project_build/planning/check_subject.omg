@@ -13,12 +13,13 @@ use {backend_target}/target_profile.omg as targets;
 use {omega}/language/core/authority/filesystem_authority.omg as auth;
 use {system}/virtual_memory/virtual_memory.omg as vm;
 
+public const SUBJECT_BYTES_CAPACITY: u64 = 1048576u64;
+
 public data Subject {
     path: [u8; 12288];
     path_len: u64;
     absent: bool8;
     prefix_len: u64;
-    bytes: [u8; 1048576];
     source: |local|::Captured;
     manifest: |planner|::ParsedBuildManifest;
     plan: |planner|::ValidatedBuildPlan;
@@ -52,7 +53,8 @@ public machine absent_main(
 public machine retain(
     inventory: @|capture|::Inventory,
     prefix: @[u8],
-    subject: @mutable Subject
+    subject: @mutable Subject,
+    subject_bytes: @mutable [u8]
 )
     reaches |auth|::FilesystemMetadataQuery + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |vm|::OsPageMemory
     blocks?
@@ -68,7 +70,7 @@ public machine retain(
     transition start == prefix.length && end >= start && end - start == name.length {
         false -> {},
         true -> {
-            match blocks? |local|::read_file(inventory, prefix, name, @mutable subject.bytes[..], @mutable subject.source, 0) {
+            match blocks? |local|::read_file(inventory, prefix, name, subject_bytes, @mutable subject.source, 0) {
                 |local|::Stored::Present -> {
                     subject.path_len = end;
                 },
