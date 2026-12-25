@@ -501,14 +501,25 @@ public machine test_native_batch_reaches_the_last_ticket()
             check(!|tickets|::install_native(@mutable host, @mutable buffers, site(1, 1), site(5002, 2), count, |vocabulary|::EXT_BIND_FOREIGN));
             check(host.count == count && host.native_sites == count);
             run_batch(@mutable host, @mutable buffers, owner, receiver, count);
-            check(|tickets|::dispatch(@mutable host, @mutable buffers, owner, site(1, 1), receiver) in |tickets|::Result::Refused);
+            check(|tickets|::dispatch(@mutable host, @mutable buffers, owner, site(1, 2), receiver) in |tickets|::Result::Refused);
             check(host.issued == count && host.consumed == count && host.native_count == count);
+            // Issue and retire one more ticket past the legacy 2048-pair cap to prove dynamic growth.
+            match |tickets|::dispatch(@mutable host, @mutable buffers, owner, site(1, 1), receiver) {
+                |tickets|::Result::Ticket { value } -> check(value == count),
+                _ -> {
+                    crash Trap;
+                }
+            };
+            let extra_args: |tickets|::Arguments = native_arguments(count, 0, |vocabulary|::EXT_BIND_FOREIGN, count +| 1);
+            check(|tickets|::dispatch(@mutable host, @mutable buffers, owner, site(2, 2), extra_args) in |tickets|::Result::Unit);
+            check(host.issued == count +| 1 && host.consumed == count +| 1 && host.native_count == count +| 1);
             let native_view: @[|tickets|::Native] = |tickets|::native_slice(@buffers);
-            check(native_view.length == count);
-            match native_view.length == count {
+            check(native_view.length == count +| 1);
+            match native_view.length == count +| 1 {
                 true -> {
                     check(native_view[0].index == count - 1 && native_view[count - 1].index == 0);
                     check(native_view[count - 1].locator_id == count);
+                    check(native_view[count].index == 0 && native_view[count].locator_id == count +| 1);
                 },
                 false -> {
                     crash Trap;

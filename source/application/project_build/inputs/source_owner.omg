@@ -21,7 +21,6 @@ use {system}/virtual_memory/virtual_memory.omg as vm;
 
 public data Workspace {
     snapshot: |selected|::Selection;
-    revisions: |owner|::SemanticInputs;
     encoder: |dde|::DomainDigestEncoder;
 }
 
@@ -71,7 +70,8 @@ machine core_entries(
 machine default_build(
     bytes: @[u8],
     rows: @[|tree|::TreeEntryRef],
-    workspace: @mutable |owner|::SemanticInputs,
+    revision_rows: @mutable [[u8; 32]],
+    revision_count: @mutable u64,
     encoder: @mutable |dde|::DomainDigestEncoder,
     buffer: @mutable [u8]
 ) -> bool8 {
@@ -105,7 +105,7 @@ machine default_build(
                         @mutable starts[..],
                         @mutable lengths[..]
                     );
-                    revision.status == |custody|::CUSTODY_OK && |owner|::retain_revision(workspace, revision.digest)
+                    revision.status == |custody|::CUSTODY_OK && |owner|::retain_revision_in_slice(revision_rows, revision_count, revision.digest)
                 }
             }
         }
@@ -116,20 +116,22 @@ machine run_default_build_with_scratch(
     bytes: @[u8],
     rows: @[|tree|::TreeEntryRef],
     core: |owner|::OwnerDigestResult,
-    revisions: @mutable |owner|::SemanticInputs,
+    revision_rows: @mutable [[u8; 32]],
+    revision_count: @mutable u64,
     encoder: @mutable |dde|::DomainDigestEncoder
 ) -> bool8
     reaches |vm|::OsPageMemory {
-    transition core.status == |owner|::ANON_OWNER_OK && |owner|::retain_revision(revisions, core.digest) {
+    transition core.status == |owner|::ANON_OWNER_OK && |owner|::retain_revision_in_slice(revision_rows, revision_count, core.digest) {
         false -> false,
-        true -> run_default_build_allocated(bytes, rows, revisions, encoder)
+        true -> run_default_build_allocated(bytes, rows, revision_rows, revision_count, encoder)
     }
 }
 
 machine run_default_build_allocated(
     bytes: @[u8],
     rows: @[|tree|::TreeEntryRef],
-    revisions: @mutable |owner|::SemanticInputs,
+    revision_rows: @mutable [[u8; 32]],
+    revision_count: @mutable u64,
     encoder: @mutable |dde|::DomainDigestEncoder
 ) -> bool8
     reaches |vm|::OsPageMemory {
@@ -143,7 +145,7 @@ machine run_default_build_allocated(
                 },
                 |db|::GrowOutcome::Ok { buffer as sized } -> {
                     mutable scratch_bytes: |db|::DynamicBuffer<u8> = move sized;
-                    let saved: bool8 = default_build(bytes, rows, revisions, encoder, |db|::as_mut_slice::<u8>(@mutable scratch_bytes));
+                    let saved: bool8 = default_build(bytes, rows, revision_rows, revision_count, encoder, |db|::as_mut_slice::<u8>(@mutable scratch_bytes));
                     |db|::release::<u8>(move scratch_bytes);
                     saved
                 }
@@ -154,13 +156,15 @@ machine run_default_build_allocated(
 machine begin(
     library: @mutable |bundled|::Workspace,
     library_bytes: @mutable [u8],
-    workspace: @mutable Workspace
+    workspace: @mutable Workspace,
+    revision_rows: @mutable [[u8; 32]],
+    revision_count: @mutable u64
 ) -> bool8
     reaches |vm|::OsPageMemory + |process|::ProcessArguments + |process|::StandardError + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::DirectoryEnumeration
     blocks?
     terminates? {
     workspace.snapshot.count = 0;
-    workspace.revisions.count = 0;
+    $revision_count = 0;
     let opened: |toolchain_snapshot|::Snapshot = blocks? |toolchain|::capture_host(|hosted|::HostTarget::profile(), "", library_bytes, @mutable library.audit);
     transition opened {
         |toolchain_snapshot|::Snapshot::Verified { count, used,.. } -> {
@@ -175,7 +179,8 @@ machine begin(
                         @library_bytes[..used],
                         rows,
                         core,
-                        @mutable workspace.revisions,
+                        revision_rows,
+                        revision_count,
                         @mutable workspace.encoder
                     );
                     workspace.snapshot.count = 0;
@@ -229,20 +234,21 @@ public data Capture [copy] {
 
 machine seal(
     bytes: @[u8],
-    workspace: @mutable Workspace
+    workspace: @mutable Workspace,
+    revision_rows: @[[u8; 32]],
+    revision_count: u64
 ) -> Capture {
     let n: u64 = workspace.snapshot.count;
-    let revisions: u64 = workspace.revisions.count;
     mutable edges: [|owner|::ResolvedDependencyEdgeRow; 0];
     transition {
-        n == 0 || n > workspace.snapshot.rows.length || revisions == 0 || revisions > workspace.revisions.rows.length -> Capture::Refused,
+        n == 0 || n > workspace.snapshot.rows.length || revision_count == 0 || revision_count > revision_rows.length -> Capture::Refused,
         _ -> {
             let sealed: |owner|::OwnerDigestResult = |owner|::derive_anonymous_content_owner(
                 @mutable workspace.encoder,
                 bytes,
                 @workspace.snapshot.rows[..n],
                 @edges[..],
-                @workspace.revisions.rows[..revisions]
+                @revision_rows[..revision_count]
             );
             transition sealed.status == |owner|::ANON_OWNER_OK {
                 true -> Capture::Captured { key: sealed.digest },
@@ -326,8 +332,28 @@ machine direct_with_slice(
     terminates? {
     match {
         used > inputs_pool.length -> Capture::Refused,
-        !blocks? begin(library, library_bytes, workspace) -> Capture::Refused,
+        _ -> blocks? direct_with_revisions(executable, inputs, inputs_pool, library, library_bytes, workspace, used)
+    }
+}
+
+machine direct_with_revisions(
+    executable: bool8,
+    inputs: @|sources|::Workspace,
+    inputs_pool: @[u8],
+    library: @mutable |bundled|::Workspace,
+    library_bytes: @mutable [u8],
+    workspace: @mutable Workspace,
+    used: u64
+) -> Capture
+    reaches |vm|::OsPageMemory + |process|::ProcessArguments + |process|::StandardError + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::DirectoryEnumeration
+    blocks?
+    terminates? {
+    mutable revision_rows: [[u8; 32]; 8];
+    mutable revision_count: u64 = 0;
+    match {
+        used > inputs_pool.length -> Capture::Refused,
+        !blocks? begin(library, library_bytes, workspace, @mutable revision_rows[..], @mutable revision_count) -> Capture::Refused,
         !add_members(inputs, @mutable workspace.snapshot, @inputs_pool[..used], 0, executable) -> Capture::Refused,
-        _ -> seal(@inputs_pool[..used], workspace)
+        _ -> seal(@inputs_pool[..used], workspace, @revision_rows[..], revision_count)
     }
 }

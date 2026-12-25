@@ -45,50 +45,89 @@ public machine allocate_dynamic(
     };
     transition |dynamic_buffer|::allocate::<u64>(initial_services) {
         |dynamic_buffer|::CreateOutcome::Failed -> DynamicCatalogOutcome::Failed,
-        |dynamic_buffer|::CreateOutcome::Ok { buffer as ids_buf } ->
-            match |dynamic_buffer|::allocate::<u64>(initial_slots) {
-                |dynamic_buffer|::CreateOutcome::Failed -> {
-                    |dynamic_buffer|::release::<u64>(move ids_buf);
-                    DynamicCatalogOutcome::Failed
-                },
-                |dynamic_buffer|::CreateOutcome::Ok { buffer as slots_buf } ->
-                    match |dynamic_buffer|::allocate::<|options|::ServiceNode>(initial_services) {
-                        |dynamic_buffer|::CreateOutcome::Failed -> {
-                            |dynamic_buffer|::release::<u64>(move slots_buf);
-                            |dynamic_buffer|::release::<u64>(move ids_buf);
-                            DynamicCatalogOutcome::Failed
-                        },
-                        |dynamic_buffer|::CreateOutcome::Ok { buffer as services_buf } ->
-                            match |dynamic_buffer|::allocate::<|paths|::PathSpan>(initial_services) {
-                                |dynamic_buffer|::CreateOutcome::Failed -> {
-                                    |dynamic_buffer|::release::<|options|::ServiceNode>(move services_buf);
-                                    |dynamic_buffer|::release::<u64>(move slots_buf);
-                                    |dynamic_buffer|::release::<u64>(move ids_buf);
-                                    DynamicCatalogOutcome::Failed
-                                },
-                                |dynamic_buffer|::CreateOutcome::Ok { buffer as names_buf } ->
-                                    match |dynamic_buffer|::allocate::<u64>(initial_parents) {
-                                        |dynamic_buffer|::CreateOutcome::Failed -> {
-                                            |dynamic_buffer|::release::<|paths|::PathSpan>(move names_buf);
-                                            |dynamic_buffer|::release::<|options|::ServiceNode>(move services_buf);
-                                            |dynamic_buffer|::release::<u64>(move slots_buf);
-                                            |dynamic_buffer|::release::<u64>(move ids_buf);
-                                            DynamicCatalogOutcome::Failed
-                                        },
-                                        |dynamic_buffer|::CreateOutcome::Ok { buffer as parents_buf } ->
-                                            DynamicCatalogOutcome::Ok {
-                                                catalog: DynamicCatalog {
-                                                    ids: move ids_buf,
-                                                    index_slots: move slots_buf,
-                                                    services: move services_buf,
-                                                    names: move names_buf,
-                                                    parents: move parents_buf
-                                                }
-                                            }
-                                    }
-                            }
+        |dynamic_buffer|::CreateOutcome::Ok { buffer as ids_buf } -> allocate_slots(ids_buf, initial_services, initial_slots, initial_parents)
+    }
+
+    machine allocate_slots(
+        ids_buf: |dynamic_buffer|::DynamicBuffer<u64>,
+        initial_services: u64,
+        initial_slots: u64,
+        initial_parents: u64
+    ) -> DynamicCatalogOutcome
+        reaches |vm|::OsPageMemory {
+        match |dynamic_buffer|::allocate::<u64>(initial_slots) {
+            |dynamic_buffer|::CreateOutcome::Failed -> {
+                |dynamic_buffer|::release::<u64>(move ids_buf);
+                DynamicCatalogOutcome::Failed
+            },
+            |dynamic_buffer|::CreateOutcome::Ok { buffer as slots_buf } -> allocate_services(ids_buf, slots_buf, initial_services, initial_parents)
+        }
+    }
+
+    machine allocate_services(
+        ids_buf: |dynamic_buffer|::DynamicBuffer<u64>,
+        slots_buf: |dynamic_buffer|::DynamicBuffer<u64>,
+        initial_services: u64,
+        initial_parents: u64
+    ) -> DynamicCatalogOutcome
+        reaches |vm|::OsPageMemory {
+        match |dynamic_buffer|::allocate::<|options|::ServiceNode>(initial_services) {
+            |dynamic_buffer|::CreateOutcome::Failed -> {
+                |dynamic_buffer|::release::<u64>(move slots_buf);
+                |dynamic_buffer|::release::<u64>(move ids_buf);
+                DynamicCatalogOutcome::Failed
+            },
+            |dynamic_buffer|::CreateOutcome::Ok { buffer as services_buf } ->
+                allocate_names(ids_buf, slots_buf, services_buf, initial_services, initial_parents)
+        }
+    }
+
+    machine allocate_names(
+        ids_buf: |dynamic_buffer|::DynamicBuffer<u64>,
+        slots_buf: |dynamic_buffer|::DynamicBuffer<u64>,
+        services_buf: |dynamic_buffer|::DynamicBuffer<|options|::ServiceNode>,
+        initial_services: u64,
+        initial_parents: u64
+    ) -> DynamicCatalogOutcome
+        reaches |vm|::OsPageMemory {
+        match |dynamic_buffer|::allocate::<|paths|::PathSpan>(initial_services) {
+            |dynamic_buffer|::CreateOutcome::Failed -> {
+                |dynamic_buffer|::release::<|options|::ServiceNode>(move services_buf);
+                |dynamic_buffer|::release::<u64>(move slots_buf);
+                |dynamic_buffer|::release::<u64>(move ids_buf);
+                DynamicCatalogOutcome::Failed
+            },
+            |dynamic_buffer|::CreateOutcome::Ok { buffer as names_buf } -> allocate_parents(ids_buf, slots_buf, services_buf, names_buf, initial_parents)
+        }
+    }
+
+    machine allocate_parents(
+        ids_buf: |dynamic_buffer|::DynamicBuffer<u64>,
+        slots_buf: |dynamic_buffer|::DynamicBuffer<u64>,
+        services_buf: |dynamic_buffer|::DynamicBuffer<|options|::ServiceNode>,
+        names_buf: |dynamic_buffer|::DynamicBuffer<|paths|::PathSpan>,
+        initial_parents: u64
+    ) -> DynamicCatalogOutcome
+        reaches |vm|::OsPageMemory {
+        match |dynamic_buffer|::allocate::<u64>(initial_parents) {
+            |dynamic_buffer|::CreateOutcome::Failed -> {
+                |dynamic_buffer|::release::<|paths|::PathSpan>(move names_buf);
+                |dynamic_buffer|::release::<|options|::ServiceNode>(move services_buf);
+                |dynamic_buffer|::release::<u64>(move slots_buf);
+                |dynamic_buffer|::release::<u64>(move ids_buf);
+                DynamicCatalogOutcome::Failed
+            },
+            |dynamic_buffer|::CreateOutcome::Ok { buffer as parents_buf } ->
+                DynamicCatalogOutcome::Ok {
+                    catalog: DynamicCatalog {
+                        ids: move ids_buf,
+                        index_slots: move slots_buf,
+                        services: move services_buf,
+                        names: move names_buf,
+                        parents: move parents_buf
                     }
-            }
+                }
+        }
     }
 }
 

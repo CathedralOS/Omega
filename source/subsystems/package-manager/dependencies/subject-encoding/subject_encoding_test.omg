@@ -62,7 +62,7 @@ public machine test_bounded_encoder_framing_and_budget_limits()
             git_hex_len: 0u64,
             commit_fill: 0u8,
             tree_fill: 0u8,
-            content_byte: 1u8
+            content: fill_digest(1u8)
         }
     ) == |fs|::ENC_ERR_RECORD_OR_BUDGET);
 }
@@ -78,7 +78,7 @@ public machine test_source_lineage_key_and_resolution_wire_tags()
         has_port: true,
         port: 2222u16,
         utf8_valid: true,
-        digest_byte: 0u8,
+        digest: fill_digest(0u8),
         seg0_len: 3u64,
         seg0_fill: 117u8,
         seg1_len: 4u64,
@@ -92,7 +92,7 @@ public machine test_source_lineage_key_and_resolution_wire_tags()
         git_hex_len: 40u64,
         commit_fill: 97u8,
         tree_fill: 98u8,
-        content_byte: 0xCCu8
+        content: fill_digest(0xCCu8)
     };
     let src: |fs|::EncSourceIdentity = |fs|::EncSourceIdentity { key: key, resolution: res };
 
@@ -113,7 +113,7 @@ public machine test_source_lineage_key_and_resolution_wire_tags()
         has_port: false,
         port: 0u16,
         utf8_valid: false,
-        digest_byte: 1u8,
+        digest: fill_digest(1u8),
         seg0_len: 5u64,
         seg0_fill: 47u8,
         seg1_len: 0u64,
@@ -131,7 +131,7 @@ public machine test_source_lineage_key_and_resolution_wire_tags()
         has_port: false,
         port: 0u16,
         utf8_valid: true,
-        digest_byte: 1u8,
+        digest: fill_digest(1u8),
         seg0_len: 4u64,
         seg0_fill: 97u8,
         seg1_len: 0u64,
@@ -148,7 +148,7 @@ public machine test_source_lineage_key_and_resolution_wire_tags()
         has_port: false,
         port: 0u16,
         utf8_valid: true,
-        digest_byte: 0u8,
+        digest: fill_digest(0u8),
         seg0_len: 0u64,
         seg0_fill: 0u8,
         seg1_len: 4u64,
@@ -163,7 +163,7 @@ public machine test_source_lineage_key_and_resolution_wire_tags()
         git_hex_len: 0u64,
         commit_fill: 0u8,
         tree_fill: 0u8,
-        content_byte: 0u8
+        content: fill_digest(0u8)
     };
     assert_true(|fs|::encode_resolution(@mutable enc, bad_res_tag) == |fs|::ENC_ERR_INVALID_TAG);
 
@@ -172,7 +172,7 @@ public machine test_source_lineage_key_and_resolution_wire_tags()
         git_hex_len: 7u64,
         commit_fill: 97u8,
         tree_fill: 98u8,
-        content_byte: 0u8
+        content: fill_digest(0u8)
     };
     assert_true(|fs|::encode_resolution(@mutable enc, bad_git_oid) == |fs|::ENC_ERR_IDENTITY_BOUNDS);
 }
@@ -193,7 +193,7 @@ public machine test_subject_selection_and_envelope_encoding()
         has_port: false,
         port: 0u16,
         utf8_valid: true,
-        digest_byte: 0x55u8,
+        digest: fill_digest(0x55u8),
         seg0_len: 4u64,
         seg0_fill: 100u8,
         seg1_len: 0u64,
@@ -208,7 +208,7 @@ public machine test_subject_selection_and_envelope_encoding()
         primary_fill: 99u8,
         secondary_len: 0u64,
         secondary_fill: 0u8,
-        digest_byte: 0u8,
+        digest: fill_digest(0u8),
         ws_root_lineage: bundled_lin,
         selection: |sse|::EncPackageSelection { is_named: false, name_len: 0u64, name_fill: 0u8 },
         selected: |fs|::EncSourceIdentity {
@@ -218,7 +218,7 @@ public machine test_subject_selection_and_envelope_encoding()
                 git_hex_len: 0u64,
                 commit_fill: 0u8,
                 tree_fill: 0u8,
-                content_byte: 0x77u8
+                content: fill_digest(0x77u8)
             }
         }
     };
@@ -282,7 +282,7 @@ public machine test_subject_selection_and_envelope_encoding()
         primary_fill: 99u8,
         secondary_len: 0u64,
         secondary_fill: 0u8,
-        digest_byte: 0u8,
+        digest: fill_digest(0u8),
         ws_root_lineage: bundled_lin,
         selection: root.selection,
         selected: root.selected
@@ -296,7 +296,7 @@ public machine test_subject_selection_and_envelope_encoding()
         primary_fill: 99u8,
         secondary_len: 0u64,
         secondary_fill: 0u8,
-        digest_byte: 0u8,
+        digest: fill_digest(0u8),
         ws_root_lineage: bundled_lin,
         selection: root.selection,
         selected: root.selected
@@ -391,6 +391,45 @@ machine enc_buf_is_sentinel(
     }
 }
 
+machine fill_digest(
+    value: u8
+) -> [u8; 32] {
+    [
+        value,
+        value,
+        value,
+        value,
+        value,
+        value,
+        value,
+        value,
+        value,
+        value,
+        value,
+        value,
+        value,
+        value,
+        value,
+        value,
+        value,
+        value,
+        value,
+        value,
+        value,
+        value,
+        value,
+        value,
+        value,
+        value,
+        value,
+        value,
+        value,
+        value,
+        value,
+        value
+    ]
+}
+
 public machine test_subject_encoding_transactional_atomicity_and_scratch_latch()
     satisfies SubjectEncodingTests::run
     crashes? Trap {
@@ -427,7 +466,7 @@ public machine test_subject_encoding_transactional_atomicity_and_scratch_latch()
         has_port: false,
         port: 0u16,
         utf8_valid: true,
-        digest_byte: 0x55u8,
+        digest: fill_digest(0x55u8),
         seg0_len: 4u64,
         seg0_fill: 100u8,
         seg1_len: 0u64,
@@ -442,7 +481,7 @@ public machine test_subject_encoding_transactional_atomicity_and_scratch_latch()
             git_hex_len: 0u64,
             commit_fill: 0u8,
             tree_fill: 0u8,
-            content_byte: 0u8
+            content: fill_digest(0u8)
         }
     };
     mutable id_enc: |fs|::BoundedEncoder = |fs|::encoder_new(4u64, 4u64);
@@ -472,7 +511,7 @@ public machine test_subject_encoding_transactional_atomicity_and_scratch_latch()
         primary_fill: 99u8,
         secondary_len: 0u64,
         secondary_fill: 0u8,
-        digest_byte: 0u8,
+        digest: fill_digest(0u8),
         ws_root_lineage: bundled_lin,
         selection: |sse|::EncPackageSelection { is_named: false, name_len: 0u64, name_fill: 0u8 },
         selected: |fs|::EncSourceIdentity {
@@ -482,7 +521,7 @@ public machine test_subject_encoding_transactional_atomicity_and_scratch_latch()
                 git_hex_len: 0u64,
                 commit_fill: 0u8,
                 tree_fill: 0u8,
-                content_byte: 0x77u8
+                content: fill_digest(0x77u8)
             }
         }
     };
@@ -527,7 +566,7 @@ public machine test_counting_git_resolution_scp_port_and_identity_parity()
         has_port: false,
         port: 0u16,
         utf8_valid: true,
-        digest_byte: 0u8,
+        digest: fill_digest(0u8),
         seg0_len: 0u64,
         seg0_fill: 0u8,
         seg1_len: 4u64,
@@ -540,7 +579,7 @@ public machine test_counting_git_resolution_scp_port_and_identity_parity()
         git_hex_len: 40u64,
         commit_fill: 97u8,
         tree_fill: 98u8,
-        content_byte: 0xCCu8
+        content: fill_digest(0xCCu8)
     };
     let git_src: |fs|::EncSourceIdentity = |fs|::EncSourceIdentity {
         key: |fs|::EncPackageKey { name_len: 4u64, name_fill: 112u8, lineage: git_lin },
@@ -573,7 +612,7 @@ public machine test_counting_git_resolution_scp_port_and_identity_parity()
         has_port: true,
         port: 22u16,
         utf8_valid: true,
-        digest_byte: 0u8,
+        digest: fill_digest(0u8),
         seg0_len: 3u64,
         seg0_fill: 103u8,
         seg1_len: 4u64,
@@ -588,7 +627,7 @@ public machine test_counting_git_resolution_scp_port_and_identity_parity()
         has_port: false,
         port: 0u16,
         utf8_valid: true,
-        digest_byte: 0u8,
+        digest: fill_digest(0u8),
         seg0_len: 3u64,
         seg0_fill: 103u8,
         seg1_len: 4u64,
@@ -610,7 +649,7 @@ public machine test_counting_git_resolution_scp_port_and_identity_parity()
             git_hex_len: 0u64,
             commit_fill: 0u8,
             tree_fill: 0u8,
-            content_byte: 1u8
+            content: fill_digest(1u8)
         }
     };
     mutable parity_enc: |fs|::BoundedEncoder = |fs|::encoder_new(256u64, 512u64);
@@ -625,9 +664,45 @@ public machine test_counting_git_resolution_scp_port_and_identity_parity()
         git_hex_len: 0u64,
         commit_fill: 0u8,
         tree_fill: 0u8,
-        content_byte: 0xABu8
+        content: fill_digest(0xABu8)
     };
     mutable digest_enc: |fs|::BoundedEncoder = |fs|::encoder_new(256u64, 512u64);
     assert_true(|fs|::encode_resolution(@mutable digest_enc, bundled_res) == |fs|::ENC_OK);
     assert_true(digest_enc.len == 33u64 && digest_enc.buf[0] == |fs|::TAG_RES_BUNDLED && digest_enc.buf[1] == 0xABu8 && digest_enc.buf[32] == 0xABu8);
+
+    // 5. Non-uniform 32-byte digests preserve every byte verbatim for both lineage and resolution.
+    let non_uniform_digest: [u8; 32] = [
+        0x00u8, 0x11u8, 0x22u8, 0x33u8, 0x44u8, 0x55u8, 0x66u8, 0x77u8, 0x88u8, 0x99u8, 0xAAu8, 0xBBu8, 0xCCu8, 0xDDu8, 0xEEu8, 0xFFu8, 0x10u8, 0x21u8, 0x32u8,
+        0x43u8, 0x54u8, 0x65u8, 0x76u8, 0x87u8, 0x98u8, 0xA9u8, 0xBAu8, 0xCBu8, 0xDCu8, 0xEDu8, 0xFEu8, 0x0Fu8
+    ];
+    let exact_res: |fs|::EncResolution = |fs|::EncResolution {
+        tag: |fs|::TAG_RES_BUNDLED,
+        git_hex_len: 0u64,
+        commit_fill: 0u8,
+        tree_fill: 0u8,
+        content: non_uniform_digest
+    };
+    mutable exact_res_enc: |fs|::BoundedEncoder = |fs|::encoder_new(256u64, 512u64);
+    assert_true(|fs|::encode_resolution(@mutable exact_res_enc, exact_res) == |fs|::ENC_OK);
+    assert_true(exact_res_enc.len == 33u64 && exact_res_enc.buf[0] == |fs|::TAG_RES_BUNDLED);
+    assert_true(exact_res_enc.buf[1] == 0x00u8 && exact_res_enc.buf[16] == 0xFFu8 && exact_res_enc.buf[32] == 0x0Fu8);
+
+    let exact_lin: |fs|::EncSourceLineage = |fs|::EncSourceLineage {
+        tag: |fs|::TAG_LIN_BUNDLED,
+        transport: 0u8,
+        has_user: false,
+        has_port: false,
+        port: 0u16,
+        utf8_valid: true,
+        digest: non_uniform_digest,
+        seg0_len: 4u64,
+        seg0_fill: 100u8,
+        seg1_len: 0u64,
+        seg1_fill: 0u8,
+        seg2_len: 0u64,
+        seg2_fill: 0u8
+    };
+    mutable exact_lin_enc: |fs|::BoundedEncoder = |fs|::encoder_new(256u64, 512u64);
+    assert_true(|fs|::encode_source_lineage(@mutable exact_lin_enc, exact_lin, 64u64) == |fs|::ENC_OK);
+    assert_true(exact_lin_enc.buf[0] == |fs|::TAG_LIN_BUNDLED && exact_lin_enc.buf[1] == 0x00u8 && exact_lin_enc.buf[16] == 0xFFu8 && exact_lin_enc.buf[32] == 0x0Fu8);
 }

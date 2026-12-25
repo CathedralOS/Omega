@@ -132,7 +132,7 @@ public data EncSourceLineage [copy] {
     has_port: bool8;
     port: u16;
     utf8_valid: bool8;
-    digest_byte: u8;
+    digest: [u8; 32];
     seg0_len: u64;
     seg0_fill: u8;
     seg1_len: u64;
@@ -152,7 +152,7 @@ public data EncResolution [copy] {
     git_hex_len: u64;
     commit_fill: u8;
     tree_fill: u8;
-    content_byte: u8;
+    content: [u8; 32];
 }
 
 public data EncSourceIdentity [copy] {
@@ -209,7 +209,8 @@ public machine encoder_counting(
 machine min_u64(
     a: u64,
     b: u64
-) -> u64 {
+) -> u64
+    ensures result <= a, result <= b {
     transition (a <= b) {
         true -> {
             a
@@ -398,6 +399,76 @@ machine write_fill_loop(
         },
         false -> {
             0u64
+        }
+    }
+}
+
+machine write_bytes_loop(
+    enc: @mutable BoundedEncoder,
+    start: u64,
+    idx: u64,
+    bytes: @[u8]
+) -> u64
+    requires idx <= bytes.length
+    requires bytes.length <= 256u64
+    terminates by bytes.length - idx {
+    transition (idx < bytes.length && start <= 256u64 && idx < 256u64) {
+        true -> {
+            let slot: u64 = start + idx;
+            transition (slot < 256u64) {
+                true -> {
+                    enc.buf[slot] = bytes[idx];
+                    write_bytes_loop(enc, start, idx + 1u64, bytes)
+                },
+                false -> 0u64
+            }
+        },
+        false -> 0u64
+    }
+}
+
+public machine encoder_fixed_bytes(
+    enc: @mutable BoundedEncoder,
+    bytes: @[u8]
+) -> u64 {
+    transition (enc.failed || bytes.length == 0u64) {
+        true -> encoder_check(enc),
+        false -> {
+            let cur_len: u64 = enc.len;
+            transition (cur_len <= 256u64 && bytes.length <= 256u64 - cur_len) {
+                false -> {
+                    enc.failed = true;
+                    ENC_ERR_RECORD_OR_BUDGET
+                },
+                true -> {
+                    let req: u64 = cur_len + bytes.length;
+                    transition (enc.counting) {
+                        true -> {
+                            transition (req <= enc.maximum) {
+                                true -> {
+                                    enc.len = req;
+                                    ENC_OK
+                                },
+                                false -> {
+                                    enc.failed = true;
+                                    ENC_ERR_RECORD_OR_BUDGET
+                                }
+                            }
+                        },
+                        false -> {
+                            let ok: bool8 = ensure_capacity(enc, req);
+                            transition (ok) {
+                                true -> {
+                                    _ = write_bytes_loop(enc, cur_len, 0u64, bytes);
+                                    enc.len = req;
+                                    ENC_OK
+                                },
+                                false -> ENC_ERR_RECORD_OR_BUDGET
+                            }
+                        }
+                    }
+                }
+            }
         }
     }
 }
@@ -763,7 +834,7 @@ machine encode_source_lineage_validated(
                         false -> {
                             // Bundled (5), Workspace (3), ExternalLocal (4): tag + 32-byte digest + bounded seg0
                             _ = encoder_byte(enc, t);
-                            _ = encoder_fixed_fill(enc, 32u64, lineage.digest_byte);
+                            _ = encoder_fixed_bytes(enc, @lineage.digest[..]);
                             encoder_bytes_bounded(enc, lineage.seg0_len, lineage.seg0_fill, max_id)
                         }
                     }
@@ -925,7 +996,7 @@ machine encode_resolution_inner(
                                                     let b1: u64 = encoder_bytes_bounded_inner(enc, res.git_hex_len, res.tree_fill, 64u64);
                                                     transition (b1 != ENC_OK) {
                                                         true -> b1,
-                                                        false -> encoder_fixed_fill(enc, 32u64, res.content_byte)
+                                                        false -> encoder_fixed_bytes(enc, @res.content[..])
                                                     }
                                                 }
                                             }
@@ -940,7 +1011,7 @@ machine encode_resolution_inner(
                     let r_tag: u64 = encoder_byte(enc, t);
                     transition (r_tag != ENC_OK) {
                         true -> r_tag,
-                        false -> encoder_fixed_fill(enc, 32u64, res.content_byte)
+                        false -> encoder_fixed_bytes(enc, @res.content[..])
                     }
                 }
             }

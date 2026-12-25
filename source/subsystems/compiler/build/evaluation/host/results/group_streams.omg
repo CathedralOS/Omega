@@ -270,25 +270,43 @@ public machine set(
                                     };
                                     transition grown {
                                         false -> false,
-                                        true -> {
-                                            let dst: @mutable [u8] = |dynamic_buffer|::as_mut_slice::<u8>(@mutable output.bytes);
-                                            transition start <= dst.length && replace(@mutable dst[start..], old_len, tail_len, bytes) {
-                                                false -> {
-                                                    |dynamic_buffer|::truncate::<u8>(@mutable output.bytes, old_used);
-                                                    false
-                                                },
-                                                true -> {
-                                                    |dynamic_buffer|::truncate::<u8>(@mutable output.bytes, new_used);
-                                                    let slots_mut: @mutable [Slot] = |dynamic_buffer|::as_mut_slice::<Slot>(@mutable output.slots);
-                                                    slots_mut[index] = Slot { present: true, length: bytes.length };
-                                                    true
-                                                }
-                                            }
-                                        }
+                                        true -> replace_existing(output, index, start, old_len, old_used, tail_len, new_used, bytes)
                                     }
                                 }
                             }
                         }
+                    }
+                }
+            }
+        }
+    }
+
+    machine replace_existing(
+        output: @mutable Expectations,
+        index: u64,
+        start: u64,
+        old_len: u64,
+        old_used: u64,
+        tail_len: u64,
+        new_used: u64,
+        bytes: @[u8]
+    ) -> bool8
+        requires start <= old_used, old_len <= old_used - start
+        reaches none {
+        let dst: @mutable [u8] = |dynamic_buffer|::as_mut_slice::<u8>(@mutable output.bytes);
+        transition start <= dst.length && replace(@mutable dst[start..], old_len, tail_len, bytes) {
+            false -> {
+                |dynamic_buffer|::truncate::<u8>(@mutable output.bytes, old_used);
+                false
+            },
+            true -> {
+                |dynamic_buffer|::truncate::<u8>(@mutable output.bytes, new_used);
+                let slots_mut: @mutable [Slot] = |dynamic_buffer|::as_mut_slice::<Slot>(@mutable output.slots);
+                match index < slots_mut.length {
+                    false -> false,
+                    true -> {
+                        slots_mut[index] = Slot { present: true, length: bytes.length };
+                        true
                     }
                 }
             }
