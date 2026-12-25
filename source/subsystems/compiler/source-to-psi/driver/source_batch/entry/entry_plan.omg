@@ -320,56 +320,20 @@ public machine check(
     row: |realized|::Realization,
     workspace: @mutable |candidates|::Workspace,
     types: @mutable |typed|::TypedSyntaxSideTable
-) -> Plan {
-    let missing: Plan = Plan { .. };
-    let left: u64 = file.source.offset;
-    let size: u64 = file.source.length;
-    let right: u64 = imported.source.offset;
-    let width: u64 = imported.source.length;
-    let route: u64 = imported.relative_source.offset;
-    let length: u64 = imported.relative_source.length;
-    transition {
-        route > input.length || length > input.length - route -> missing,
-        row.machine == 0 || row.generation == 0 || !file.is_selected || !imported.is_selected || file.source_id == imported.source_id -> missing,
-        left > input.length || size > input.length - left || right > input.length || width > input.length - right || file.package_root_id != imported.package_root_id ->
-            missing,
-        _ ->
-            match binding {
-                |vocabulary|::Binding::Bound { source_id, generation, provider, policy_index,.. } ->
-                    match source_id == imported.source_id && generation == row.generation {
-                        false -> missing,
-                        true ->
-                            match provider {
-                                |calling|::Policy::Named { import_index, conformance_index,.. } ->
-                                    match |import_path|::imports_file(
-                                            @input[left..left + size],
-                                            @workspace.page.roots,
-                                            import_index,
-                                            @input[route..route + length]
-                                        ) {
-                                        false -> missing,
-                                        true ->
-                                            bind(
-                                                records_page,
-                                                @input[left..left + size],
-                                                file.source_id,
-                                                @input[right..right + width],
-                                                vocabulary,
-                                                imported.source_id,
-                                                policy_index,
-                                                import_index,
-                                                conformance_index,
-                                                row,
-                                                @workspace.page.roots,
-                                                @mutable workspace.symbols,
-                                                types
-                                            )
-                                    },
-                                _ -> missing
-                            }
-                    },
-                _ -> missing
-            }
+) -> Plan
+    reaches |vm|::OsPageMemory {
+    transition |vm_pages|::allocate_zeroed::<EntryPlanScratch>(1u64) {
+        |vm_pages|::ZeroedAllocation::Failed -> Plan { .. },
+        |vm_pages|::ZeroedAllocation::Ready { storage as owned } -> {
+            mutable scratch_buf: |vm_pages|::PageBuffer<EntryPlanScratch> = move owned;
+            let slots: @mutable [EntryPlanScratch] = |vm_pages|::as_mut_slice::<EntryPlanScratch>(@mutable scratch_buf);
+            let result: Plan = match slots.length > 0u64 {
+                true -> check_in(records_page, input, file, imported, vocabulary, binding, row, workspace, types, @mutable slots[0u64]),
+                false -> Plan { .. }
+            };
+            |vm_pages|::release_plain::<EntryPlanScratch>(move scratch_buf);
+            result
+        }
     }
 }
 
@@ -415,79 +379,6 @@ machine bind_in(
                     table.has_file_selection = true;
                     |types|::extend_typed_side_table(table, typed, first);
                     let ready: bool8 = type_fields_in(records_page, vocabulary_id, row.generation, imported, page, roots, scope, table, typed, scratch);
-                    let next: u64 = table.symbol_count as u64;
-                    let item: |parser|::Root = roots.items[conformance_index];
-                    match item {
-                        |parser|::Root::Conformance { declaration } ->
-                            |resolve|::resolve_conformance_header(source, @roots.tables, @roots.signatures, @roots.parameters, declaration, row.provider, table),
-                        |parser|::Root::Data { .. } -> {},
-                        |parser|::Root::Measure { .. } -> {},
-                        |parser|::Root::Mathematical { .. } -> {},
-                        |parser|::Root::Domain { .. } -> {},
-                        |parser|::Root::Constant { .. } -> {},
-                        |parser|::Root::Trait { .. } -> {},
-                        |parser|::Root::Capability { .. } -> {},
-                        |parser|::Root::Package { .. } -> {},
-                        |parser|::Root::Machine { .. } -> {},
-                        |parser|::Root::Use { .. } -> {}
-                    };
-                    mutable root_syms: [u32; |parser|::ROOT_ITEM_CAPACITY] = zero_value::<[u32; |parser|::ROOT_ITEM_CAPACITY]>();
-                    transition {
-                        !ready || !|symbols|::is_ok(table) -> missing,
-                        row.root_index >= root_syms.length -> missing,
-                        !index_helpers(source, roots, row.root_index, @mutable root_syms[..], table, 0) -> missing,
-                        _ -> {
-                            root_syms[row.root_index] = row.
-
-                            machine;
-
-                            forwarding_body(source, roots, row, root_syms, next, scope, vocabulary_id, table, typed)
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
-machine bind(
-    records_page: @mutable RecordPage,
-    source: @[u8],
-    source_id: u64,
-    imported: @[u8],
-    page: @|parser|::ParsedRootItems,
-    vocabulary_id: u64,
-    policy_index: u64,
-    import_index: u64,
-    conformance_index: u64,
-    row: |realized|::Realization,
-    roots: @|parser|::ParsedRootItems,
-    table: @mutable |symbols|::ResolvedSyntaxSideTable,
-    typed: @mutable |typed|::TypedSyntaxSideTable
-) -> Plan {
-    let missing: Plan = Plan { .. };
-    let first: u64 = table.symbol_count as u64;
-    transition {
-        table.file_alias_count != 0 || !|symbols|::is_ok(table) || !|typed|::is_ok(typed) -> missing,
-        import_index >= roots.import_count || import_index >= roots.imports.length || conformance_index >= roots.count || conformance_index >= roots.items.length ->
-            missing,
-        _ -> {
-            let alias: @[u8] = |calling|::text(source, roots.imports[import_index].alias);
-            let name: u32 = |symbols|::intern_name(@mutable table.names, alias);
-            let scope: u32 = |symbols|::insert_symbol_raw(table, |symbols|::KIND_MODULE, |symbols|::SYMBOL_NONE, 0, false, 0, 0, 0);
-            let owner: u32 = table.active_module;
-            table.active_module = scope;
-            |spelled_integers|::install(imported, @page.tables, table);
-            let indexed: bool8 = index_imports(imported, page, policy_index, table, 0);
-            table.active_module = owner;
-            transition {
-                name == 0 || scope <= |symbols|::ROOT_SYMBOL || !indexed -> missing,
-                _ -> {
-                    |symbols|::file_aliases_set(table, 0, |symbols|::FileAlias { importer: source_id, name: name, scope: scope, same_instance: true,.. });
-                    table.file_alias_count = 1;
-                    table.has_file_selection = true;
-                    |types|::extend_typed_side_table(table, typed, first);
-                    let ready: bool8 = type_fields(records_page, vocabulary_id, row.generation, imported, page, scope, table, typed);
                     let next: u64 = table.symbol_count as u64;
                     let item: |parser|::Root = roots.items[conformance_index];
                     match item {
@@ -705,117 +596,6 @@ machine type_field_decls(
                 |parser|::Root::Use { .. } -> {}
             };
             type_field_decls(source, roots, scope, table, typed, index + 1)
-        }
-    }
-}
-
-machine type_fields(
-    records_page: @mutable RecordPage,
-    source_id: u64,
-    generation: u32,
-    source: @[u8],
-    roots: @|parser|::ParsedRootItems,
-    scope: u32,
-    table: @mutable |symbols|::ResolvedSyntaxSideTable,
-    typed: @mutable |typed|::TypedSyntaxSideTable
-) -> bool8 {
-    let provider: |pages|::ActiveBinding = |pages|::current_binding(table);
-    let imported: |bindings|::ResolvedPage = |bindings|::ResolvedPage { module_scope: scope, .. };
-    mutable saved: |pages|::TypedPage;
-    |pages|::save_page(typed, @mutable saved);
-    |pages|::load_binding(@imported, table);
-    |pages|::clear_typed_page(typed);
-    mutable record_symbols: [u32; |parser|::ROOT_ITEM_CAPACITY] = zero_value::<[u32; |parser|::ROOT_ITEM_CAPACITY]>();
-    let ready: bool8 = fields(source, roots, scope, table, typed, 0) && predicates(source, roots, table, typed, @mutable record_symbols[..], source_id, 0);
-    records_page.binding = |bindings|::ResolvedPage { module_scope: table.active_module, .. };
-    |bindings|::save_binding(table, @mutable records_page.binding, roots.tables.expressions.count);
-    records_page.binding.root_syms = record_symbols;
-    records_page.binding.source_id = source_id;
-    records_page.binding.generation = generation;
-    records_page.types.source_id = source_id;
-    records_page.types.generation = generation;
-    records_page.types.module_scope = scope;
-    |pages|::save_page(typed, @mutable records_page.types);
-    |pages|::load_page(@saved, typed);
-    |pages|::restore_binding(@provider, table);
-    ready
-
-    machine fields(
-        source: @[u8],
-        roots: @|parser|::ParsedRootItems,
-        scope: u32,
-        table: @mutable |symbols|::ResolvedSyntaxSideTable,
-        typed: @mutable |typed|::TypedSyntaxSideTable,
-        index: u64
-    ) -> bool8
-        requires index <= roots.count
-        terminates by roots.count - index {
-        transition {
-            !|symbols|::is_ok(table) || !|typed|::is_ok(typed) -> false,
-            index == roots.count -> true,
-            index >= roots.items.length -> false,
-            _ -> {
-                let root: |parser|::Root = roots.items[index];
-                match root {
-                    // Resolve the imported carrier on its own syntax page. The
-                    // normal declaration typer binds the domain and its subject
-                    // together with the sealed observation used by the checker.
-                    |parser|::Root::Domain { declaration } -> {
-                        let mask: u8 = |byte_domains|::predicate(source, roots, declaration);
-                        match mask != 0 {
-                            true -> {
-                                let domain: u32 = |symbols|::find_child_by_decl_and_kind(table, scope, index as u32, |symbols|::KIND_DOMAIN);
-                                _ = |resolve|::resolve_type_reference(
-                                    source,
-                                    @roots.tables,
-                                    @roots.signatures,
-                                    @roots.parameters,
-                                    declaration.target_type,
-                                    domain,
-                                    table
-                                );
-                                |types|::type_domain_declaration(@roots.tables, table, declaration, domain, mask, typed);
-                            },
-                            false -> {}
-                        };
-                    },
-                    |parser|::Root::Data { item } ->
-                        match item {
-                            |records|::DataItem::Definition { definition } -> {
-                                let key: u32 = |symbols|::lookup_name_id(@table.names, |calling|::text(source, definition.name));
-                                let id: u32 = |symbols|::lookup_lexical(table, scope, key, |symbols|::NS_TYPE);
-                                match id == |symbols|::SYMBOL_NONE {
-                                    true -> |symbols|::record_refusal(table, |symbols|::REFUSAL_INVALID_HANDLE, 0, 0, 0, 0),
-                                    false -> {
-                                        |resolve|::resolve_data_types(
-                                            source,
-                                            @roots.tables,
-                                            @roots.signatures,
-                                            @roots.parameters,
-                                            @roots.clauses,
-                                            definition,
-                                            id,
-                                            table
-                                        );
-                                        |types|::type_data_definition(@roots.tables, table, definition, id, typed);
-                                        |types|::register_empty_data(@roots.tables, @roots.clauses, definition.requires_facts, id, typed);
-                                    }
-                                };
-                            },
-                            |records|::DataItem::Alias { .. } -> {}
-                        },
-                    |parser|::Root::Measure { .. } -> {},
-                    |parser|::Root::Mathematical { .. } -> {},
-                    |parser|::Root::Constant { .. } -> {},
-                    |parser|::Root::Conformance { .. } -> {},
-                    |parser|::Root::Trait { .. } -> {},
-                    |parser|::Root::Capability { .. } -> {},
-                    |parser|::Root::Package { .. } -> {},
-                    |parser|::Root::Machine { .. } -> {},
-                    |parser|::Root::Use { .. } -> {}
-                };
-                fields(source, roots, scope, table, typed, index + 1)
-            }
         }
     }
 }
@@ -1369,83 +1149,20 @@ public machine bind_shapes(
     workspace: @mutable |candidates|::Workspace,
     page: @mutable Shapes
 ) -> bool8
+    reaches |vm|::OsPageMemory
     crashes? Trap {
-    let shape_path: u64 = shapes.relative_source.offset;
-    let shape_len: u64 = shapes.relative_source.length;
-    let calling_path: u64 = calling_file.relative_source.offset;
-    let calling_len: u64 = calling_file.relative_source.length;
-    let start: u64 = shapes.source.offset;
-    let byte_length: u64 = shapes.source.length;
-    let position: u64 = entry.source.offset;
-    let size: u64 = entry.source.length;
-    let scope: u32 = plan.scope;
-    let first: u64 = workspace.symbols.symbol_count as u64;
-    transition {
-        !calling_file.is_selected || calling_file.source_id != plan.vocabulary_id || calling_file.package_root_id != entry.package_root_id -> false,
-        shape_path > input.length || shape_len > input.length - shape_path || calling_path > input.length || calling_len > input.length - calling_path -> false,
-        !entry.is_selected || !shapes.is_selected || entry.package_root_id != shapes.package_root_id || entry.source_id == shapes.source_id || shapes.source_id > 4294967295 ->
-            false,
-        start > input.length || byte_length > input.length - start || position > input.length || size > input.length - position -> false,
-        generation == 0 || generation == 4294967295 || plan.call.generation != generation || scope <= |symbols|::ROOT_SYMBOL || workspace.symbols.file_alias_count != 1 ->
-            false,
-        |symbols|::file_aliases_get(@workspace.symbols, 0).scope != scope || |symbols|::file_aliases_get(@workspace.symbols, 0).importer != entry.source_id ->
-            false,
-        _ -> {
-            let source: @[u8] = @input[start..start + byte_length];
-            let id: u32 = shapes.source_id as u32;
-            // prepare_with_entry visits additional sources in increasing
-            // generation order. The provider owns the first page.
-            let next: u32 = generation + 1;
-            transition |syntax|::parse_scalar_page(source, id, next, @mutable page.parsed) in |syntax|::ParseResult::Complete {
-                false -> false,
-                true -> {
-                    let entry_source: @[u8] = @input[position..position + size];
-                    let shape_name: @[u8] = |calling|::text(
-                        entry_source,
-                        module_alias(entry_source, @workspace.page.roots, @input[shape_path..shape_path + shape_len], 0, |ids|::Identifier { .. })
-                    );
-                    let calling_name: @[u8] = |calling|::text(
-                        source,
-                        module_alias(source, @page.parsed.roots, @input[calling_path..calling_path + calling_len], 0, |ids|::Identifier { .. })
-                    );
-                    transition shape_name.length > 0 && calling_name.length > 0 {
-                        false -> false,
-                        true -> {
-                            let indexed: bool8 = bind_imports(
-                                entry.source_id,
-                                source,
-                                shape_name,
-                                calling_name,
-                                id,
-                                next,
-                                scope,
-                                @mutable workspace.symbols,
-                                page
-                            );
-                            transition indexed {
-                                false -> false,
-                                true -> {
-                                    |types|::extend_typed_side_table(@workspace.symbols, typed, first);
-                                    let ready: bool8 = type_shapes(source, page, @mutable workspace.symbols, typed);
-                                    ready && resolve_provider_helper(entry_source, @workspace.page.roots, plan, @mutable workspace.symbols, typed)
-                                        && prepare_policy(
-                                        records_page,
-                                        entry_source,
-                                        source,
-                                        vocabulary,
-                                        entry.source_id,
-                                        generation,
-                                        plan,
-                                        typed,
-                                        workspace,
-                                        page
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
-            }
+    transition |vm_pages|::allocate_zeroed::<EntryPlanScratch>(1u64) {
+        |vm_pages|::ZeroedAllocation::Failed -> false,
+        |vm_pages|::ZeroedAllocation::Ready { storage as owned } -> {
+            mutable scratch_buf: |vm_pages|::PageBuffer<EntryPlanScratch> = move owned;
+            let slots: @mutable [EntryPlanScratch] = |vm_pages|::as_mut_slice::<EntryPlanScratch>(@mutable scratch_buf);
+            let ready: bool8 = match slots.length > 0u64 {
+                true ->
+                    bind_shapes_in(records_page, input, entry, shapes, calling_file, vocabulary, generation, plan, typed, workspace, page, @mutable slots[0u64]),
+                false -> false
+            };
+            |vm_pages|::release_plain::<EntryPlanScratch>(move scratch_buf);
+            ready
         }
     }
 }
@@ -1518,49 +1235,6 @@ machine type_shapes_in(
             };
             |pages|::load_page(@scratch.saved_typed, typed);
             restore_binding_prefix(@scratch.saved_binding, table, prov_exprs, prov_rows);
-            ready
-        }
-    }
-}
-
-machine type_shapes(
-    source: @[u8],
-    page: @mutable Shapes,
-    table: @mutable |symbols|::ResolvedSyntaxSideTable,
-    typed: @mutable |typed|::TypedSyntaxSideTable
-) -> bool8 {
-    let binding_slice: @mutable [|bindings|::ResolvedPage] = |vm_pages|::as_mut_slice::<|bindings|::ResolvedPage>(@mutable page.binding);
-    let types_slice: @mutable [|pages|::TypedPage] = |vm_pages|::as_mut_slice::<|pages|::TypedPage>(@mutable page.types);
-    transition binding_slice.length == 0u64 || types_slice.length == 0u64 {
-        true -> false,
-        false -> {
-            let provider: |pages|::ActiveBinding = |pages|::current_binding(table);
-            mutable saved: |pages|::TypedPage;
-            |pages|::save_page(typed, @mutable saved);
-            |pages|::load_binding(@binding_slice[0u64], table);
-            |pages|::load_page(@types_slice[0u64], typed);
-            let count: u64 = page.parsed.roots.count;
-            let ready: bool8 = visit_helpers(source, @page.parsed.roots, count, HelperPass::Headers, table, typed, 0) && visit_helpers(
-                source,
-                @page.parsed.roots,
-                count,
-                HelperPass::Bodies,
-                table,
-                typed,
-                0
-            );
-            match ready {
-                true -> {
-                    |bindings|::save_binding(table, @mutable binding_slice[0u64], page.parsed.roots.tables.expressions.count);
-                    types_slice[0u64].source_id = binding_slice[0u64].source_id;
-                    types_slice[0u64].generation = binding_slice[0u64].generation;
-                    types_slice[0u64].module_scope = binding_slice[0u64].module_scope;
-                    |pages|::save_page(typed, @mutable types_slice[0u64]);
-                },
-                false -> {}
-            };
-            |pages|::load_page(@saved, typed);
-            |pages|::restore_binding(@provider, table);
             ready
         }
     }
@@ -1810,96 +1484,6 @@ machine prepare_policy_in(
                     @workspace.page,
                     @scratch.entry_binding,
                     @scratch.provider_typed,
-                    helper_source,
-                    @helpers.parsed,
-                    @binding_slice[0u64],
-                    @types_slice[0u64],
-                    @prepared_slice[..3u64],
-                    @mutable workspace.symbols,
-                    typed,
-                    @mutable helpers.policy.lowered
-                ) && |lowering|::returns_call_to(@helpers.policy.lowered, plan.root_syms[root], plan.helper) {
-                false -> {
-                    clear_policy(@mutable helpers.policy);
-                    false
-                },
-                true -> {
-                    helpers.policy.source_id = source_id;
-                    helpers.policy.generation = generation;
-                    true
-                }
-            }
-        }
-    }
-}
-
-public machine prepare_policy(
-    records_page: @RecordPage,
-    source: @[u8],
-    helper_source: @[u8],
-    vocabulary: @|parser|::ParsedRootItems,
-    source_id: u64,
-    generation: u32,
-    plan: Plan,
-    typed: @mutable |typed|::TypedSyntaxSideTable,
-    workspace: @mutable |candidates|::Workspace,
-    helpers: @mutable Shapes
-) -> bool8 {
-    clear_policy(@mutable helpers.policy);
-    let root: u64 = plan.realization_index;
-    let declaration: |machines|::Machine = machine_at(@workspace.page.roots, root);
-    let site: |rel|::PageHandle = single_call(@workspace.page.roots, declaration);
-    let binding_slice: @[|bindings|::ResolvedPage] = |vm_pages|::as_slice::<|bindings|::ResolvedPage>(@helpers.binding);
-    let types_slice: @[|pages|::TypedPage] = |vm_pages|::as_slice::<|pages|::TypedPage>(@helpers.types);
-    let prepared_slice: @mutable [|preparation|::PreparedPage] = |vm_pages|::as_mut_slice::<|preparation|::PreparedPage>(@mutable helpers.prepared);
-    transition {
-        binding_slice.length == 0u64 || types_slice.length == 0u64 || prepared_slice.length < 3u64 -> false,
-        site.generation != generation || site.arena_index != plan.call.arena_index -> false,
-        plan.call.generation != generation || generation == 0 -> false,
-        workspace.symbols.file_alias_count != 3 || |symbols|::file_aliases_get(@workspace.symbols, 0).importer != source_id || |symbols|::file_aliases_get(@workspace.symbols, 1).importer != source_id || |symbols|::file_aliases_get(@workspace.symbols, 2).importer != binding_slice[0u64].source_id ->
-            false,
-        |symbols|::file_aliases_get(@workspace.symbols, 1).scope != binding_slice[0u64].module_scope || |symbols|::file_aliases_get(@workspace.symbols, 2).scope != plan.scope ->
-            false,
-        root >= plan.root_syms.length || root >= workspace.page.roots.count || workspace.page.roots.count - root != 1 || plan.helper == 0 -> false,
-        _ -> {
-            mutable entry: |bindings|::ResolvedPage = |bindings|::ResolvedPage { module_scope: workspace.symbols.active_module, .. };
-            |bindings|::save_binding(@mutable workspace.symbols, @mutable entry, workspace.page.roots.tables.expressions.count);
-            entry.source_id = source_id;
-            entry.generation = generation;
-            entry.root_syms = plan.root_syms;
-            mutable provider: |pages|::TypedPage;
-            provider.source_id = source_id;
-            provider.generation = generation;
-            provider.module_scope = entry.module_scope;
-            |pages|::save_page(typed, @mutable provider);
-            let ready: bool8 = |preparation|::prepare_forwarding_call(
-                @workspace.page.roots,
-                @entry,
-                @provider,
-                vocabulary,
-                @records_page.binding,
-                @records_page.types,
-                plan.scope,
-                plan.vocabulary_id,
-                @helpers.parsed.roots,
-                @binding_slice[0u64],
-                @types_slice[0u64],
-                @mutable workspace.symbols,
-                typed,
-                plan.root_syms[root],
-                plan.helper,
-                site,
-                @mutable prepared_slice[..3u64],
-                @mutable helpers.policy.lowered.facts
-            );
-            transition ready && |lowering|::lower_policy(
-                    vocabulary,
-                    @records_page.binding,
-                    @records_page.types,
-                    source,
-                    @workspace.page,
-                    @entry,
-                    @provider,
                     helper_source,
                     @helpers.parsed,
                     @binding_slice[0u64],
