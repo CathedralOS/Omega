@@ -332,6 +332,44 @@ public machine validate_reference_argument(
     ) && spec.dest_matches_stored
 }
 
+machine opt_abi_none(
+) -> OptAbiShape
+    reaches none {
+    OptAbiShape { found: false, shape: |nf|::AbiValueShape { .. } }
+}
+
+machine resolve_address_join_shape(
+    spec: BorrowedArgSpec,
+    has_window: bool8,
+    window_offset: u64,
+    destination_shape: |nf|::AbiValueShape
+) -> OptAbiShape
+    reaches none {
+    match {
+        !access_admits_referent(spec.semantic_access, spec.join_access) -> opt_abi_none(),
+        has_window && spec.target_root_type == spec.join_type && spec.target_source_byte_offset == window_offset && spec.indices_empty ->
+            OptAbiShape { found: true, shape: destination_shape },
+        has_window -> opt_abi_none(),
+        spec.join_proj_ok && spec.target_root_type == spec.join_type && spec.join_proj_referent_matches && spec.target_source_byte_offset == spec.join_proj_offset && spec.join_proj_indices_match ->
+            OptAbiShape { found: true, shape: spec.join_proj_shape },
+        _ -> opt_abi_none()
+    }
+}
+
+machine resolve_byte_owner_shape(
+    spec: BorrowedArgSpec
+) -> OptAbiShape
+    reaches none {
+    let cap: u64 = spec.byte_owner_capacity;
+    match spec.byte_owner_offset == spec.target_source_byte_offset && cap <= U32_MAX_U64 - 8u64 {
+        true -> OptAbiShape {
+                found: true,
+                shape: |nf|::abi_shape_borrowed_ref((cap + 8u64) as u32, 8u16)
+            },
+        false -> opt_abi_none()
+    }
+}
+
 // Mirrors `borrowed_argument.rs` shape resolution chain (lines 256-368).
 public machine resolve_borrowed_argument_shape(
     spec: BorrowedArgSpec,
@@ -343,109 +381,32 @@ public machine resolve_borrowed_argument_shape(
         true -> projected_loan.shape,
         false -> spec.internal_target_borrow_shape
     };
-    match !has_dest_shape {
-        true -> OptAbiShape { found: false, shape: |nf|::AbiValueShape { .. } },
-        false -> {
-            let has_window: bool8 = spec.has_byte_view || spec.has_element_view;
-            let window_offset: u64 = match spec.has_byte_view {
-                true -> spec.byte_view_offset,
-                false -> spec.element_view_offset
-            };
-            let exclusive: bool8 = is_exclusive_borrow(spec.semantic_access);
-            let block_forward: bool8 = spec.block_forward_eligible && spec.path_empty && spec.target_source_byte_offset == 0u64 && spec.indices_empty
-                && spec.source_kind == BSRC_BLOCK_PARAMETER;
-
-            match spec.has_byte_field {
-                true -> OptAbiShape { found: true, shape: destination_shape },
-                false ->
-                    match spec.has_address_join {
-                        true ->
-                            match !access_admits_referent(spec.semantic_access, spec.join_access) {
-                                true -> OptAbiShape { found: false, shape: |nf|::AbiValueShape { .. } },
-                                false ->
-                                    match has_window {
-                                        true ->
-                                            match spec.target_root_type == spec.join_type && spec.target_source_byte_offset == window_offset && spec.indices_empty {
-                                                true -> OptAbiShape { found: true, shape: destination_shape },
-                                                false -> OptAbiShape { found: false, shape: |nf|::AbiValueShape { .. } }
-                                            },
-                                        false ->
-                                            match spec.join_proj_ok && spec.target_root_type == spec.join_type && spec.join_proj_referent_matches
-                                                    && spec.target_source_byte_offset == spec.join_proj_offset && spec.join_proj_indices_match {
-                                                true -> OptAbiShape { found: true, shape: spec.join_proj_shape },
-                                                false -> OptAbiShape { found: false, shape: |nf|::AbiValueShape { .. } }
-                                            }
-                                    }
-                            },
-                        false ->
-                            match spec.has_storage_loan {
-                                true -> OptAbiShape { found: true, shape: spec.storage_loan_shape },
-                                false ->
-                                    match block_forward && (!spec.has_aggregate_block_home || spec.agg_block_descriptor_access_ok) {
-                                        true -> OptAbiShape { found: true, shape: destination_shape },
-                                        false ->
-                                            match spec.has_byte_view {
-                                                true ->
-                                                    match spec.byte_view_offset == spec.target_source_byte_offset {
-                                                        true -> OptAbiShape { found: true, shape: destination_shape },
-                                                        false -> OptAbiShape { found: false, shape: |nf|::AbiValueShape { .. } }
-                                                    },
-                                                false ->
-                                                    match spec.has_byte_owner {
-                                                        true -> {
-                                                            let cap: u64 = spec.byte_owner_capacity;
-                                                            match spec.byte_owner_offset == spec.target_source_byte_offset && cap <= U32_MAX_U64 - 8u64 {
-                                                                true -> {
-                                                                    let total_bytes: u64 = cap + 8u64;
-                                                                    OptAbiShape {
-                                                                        found: true,
-                                                                        shape: |nf|::abi_shape_borrowed_ref(total_bytes as u32, 8u16)
-                                                                    }
-                                                                },
-                                                                false -> OptAbiShape { found: false, shape: |nf|::AbiValueShape { .. } }
-                                                            }
-                                                        },
-                                                        false ->
-                                                            match spec.has_element_view {
-                                                                true ->
-                                                                    match spec.element_view_offset == spec.target_source_byte_offset {
-                                                                        true -> OptAbiShape { found: true, shape: destination_shape },
-                                                                        false -> OptAbiShape { found: false, shape: |nf|::AbiValueShape { .. } }
-                                                                    },
-                                                                false ->
-                                                                    match spec.has_established_view_loan {
-                                                                        true -> OptAbiShape { found: true, shape: spec.established_view_loan_shape },
-                                                                        false ->
-                                                                            match spec.has_primitive_local {
-                                                                                true ->
-                                                                                    match spec.target_type == spec.local_type && spec.target_root_type == spec.local_type
-                                                                                            && spec.path_empty && spec.target_source_byte_offset == 0u64 {
-                                                                                        true -> OptAbiShape { found: true, shape: spec.local_borrow_shape },
-                                                                                        false -> OptAbiShape { found: false, shape: |nf|::AbiValueShape { .. } }
-                                                                                    },
-                                                                                false ->
-                                                                                    match projected_loan.found {
-                                                                                        true -> projected_loan,
-                                                                                        false ->
-                                                                                            match exclusive || spec.target_is_primitive_scalar {
-                                                                                                true ->
-                                                                                                    OptAbiShape {
-                                                                                                        found: false,
-                                                                                                        shape: |nf|::AbiValueShape { .. }
-                                                                                                    },
-                                                                                                false -> OptAbiShape { found: true, shape: destination_shape }
-                                                                                            }
-                                                                                    }
-                                                                            }
-                                                                    }
-                                                            }
-                                                    }
-                                            }
-                                    }
-                            }
-                    }
-            }
-        }
+    let has_window: bool8 = spec.has_byte_view || spec.has_element_view;
+    let window_offset: u64 = match spec.has_byte_view {
+        true -> spec.byte_view_offset,
+        false -> spec.element_view_offset
+    };
+    let exclusive: bool8 = is_exclusive_borrow(spec.semantic_access);
+    let block_forward: bool8 = spec.block_forward_eligible && spec.path_empty && spec.target_source_byte_offset == 0u64 && spec.indices_empty
+        && spec.source_kind == BSRC_BLOCK_PARAMETER;
+    match {
+        !has_dest_shape -> opt_abi_none(),
+        spec.has_byte_field -> OptAbiShape { found: true, shape: destination_shape },
+        spec.has_address_join -> resolve_address_join_shape(spec, has_window, window_offset, destination_shape),
+        spec.has_storage_loan -> OptAbiShape { found: true, shape: spec.storage_loan_shape },
+        block_forward && (!spec.has_aggregate_block_home || spec.agg_block_descriptor_access_ok) -> OptAbiShape { found: true, shape: destination_shape },
+        spec.has_byte_view && spec.byte_view_offset == spec.target_source_byte_offset -> OptAbiShape { found: true, shape: destination_shape },
+        spec.has_byte_view -> opt_abi_none(),
+        spec.has_byte_owner -> resolve_byte_owner_shape(spec),
+        spec.has_element_view && spec.element_view_offset == spec.target_source_byte_offset -> OptAbiShape { found: true, shape: destination_shape },
+        spec.has_element_view -> opt_abi_none(),
+        spec.has_established_view_loan -> OptAbiShape { found: true, shape: spec.established_view_loan_shape },
+        spec.has_primitive_local && spec.target_type == spec.local_type && spec.target_root_type == spec.local_type && spec.path_empty && spec.target_source_byte_offset == 0u64 ->
+            OptAbiShape { found: true, shape: spec.local_borrow_shape },
+        spec.has_primitive_local -> opt_abi_none(),
+        projected_loan.found -> projected_loan,
+        exclusive || spec.target_is_primitive_scalar -> opt_abi_none(),
+        _ -> OptAbiShape { found: true, shape: destination_shape }
     }
 }
 
@@ -469,26 +430,54 @@ public machine validate_borrowed_argument_source(
                 1u8 -> spec.has_primitive_local && spec.source_op == spec.local_producer && spec.producer_before_cut,
                 2u8 -> spec.has_sig_param && spec.target_root_type == spec.sig_param_type && spec.placement_matches_sig_param,
                 3u8 ->
-                    match spec.has_address_join {
-                        true -> spec.source_block == spec.join_owner_block && spec.source_place == spec.join_place,
-                        false ->
-                            match spec.has_aggregate_block_home && (spec.has_storage_loan || spec.has_byte_view || spec.has_element_view) {
-                                true -> spec.source_block == spec.agg_block_owner && spec.source_place == spec.agg_block_place,
-                                false -> spec.accepts_at_ok
-                            }
+                    match {
+                        spec.has_address_join -> spec.source_block == spec.join_owner_block && spec.source_place == spec.join_place,
+                        spec.has_aggregate_block_home && (spec.has_storage_loan || spec.has_byte_view || spec.has_element_view) ->
+                            spec.source_block == spec.agg_block_owner && spec.source_place == spec.agg_block_place,
+                        _ -> spec.accepts_at_ok
                     },
                 4u8 -> spec.accepts_at_ok,
                 5u8 ->
-                    match spec.has_established_view_loan {
-                        true ->
-                            match spec.path_empty {
-                                true -> spec.accepts_at_ok,
-                                false -> spec.accepts_view_loan_ok
-                            },
+                    match spec.has_established_view_loan && !spec.path_empty {
+                        true -> spec.accepts_view_loan_ok,
                         false -> spec.accepts_at_ok
                     },
                 _ -> false
             }
+    }
+}
+
+machine validate_borrowed_header_and_source(
+    spec: BorrowedArgSpec,
+    proj_loan_found: bool8,
+    resolved_shape: |nf|::AbiValueShape
+) -> u8
+    reaches none {
+    let exclusive: bool8 = is_exclusive_borrow(spec.semantic_access);
+    let block_forward: bool8 = spec.block_forward_eligible && spec.path_empty && spec.target_source_byte_offset == 0u64 && spec.indices_empty
+        && spec.source_kind == BSRC_BLOCK_PARAMETER;
+    let no_indirect_home: bool8 = !exclusive && !block_forward && !spec.has_address_join && !spec.has_storage_loan && !spec.has_byte_view && !spec.has_byte_field
+        && !spec.has_byte_owner && !spec.has_element_view && !spec.has_established_view_loan && !proj_loan_found;
+    let exp_has_len: bool8 = spec.has_byte_view || spec.has_element_view;
+    let exp_len: u64 = match spec.has_byte_view {
+        true -> spec.byte_view_length,
+        false -> spec.element_view_length
+    };
+    let exp_has_stride: bool8 = spec.has_byte_view || spec.has_element_view;
+    let exp_stride: u64 = match spec.has_byte_view {
+        true -> 1u64,
+        false -> spec.element_view_stride
+    };
+    let len_ok: bool8 = spec.target_has_fixed_array_length == exp_has_len && (!exp_has_len || spec.target_fixed_array_length == exp_len);
+    let stride_ok: bool8 = spec.target_has_element_stride == exp_has_stride && (!exp_has_stride || spec.target_element_stride == exp_stride);
+    let header_ok: bool8 = spec.attachment_valid && spec.unit_graph_accepted && (!no_indirect_home || (spec.semantic_access == |nf|::ACCESS_SHARED_BORROW
+        && spec.path_empty)) && spec.target_place == spec.semantic_place && spec.target_access == spec.semantic_access && spec.target_path_matches
+        && (!no_indirect_home || spec.target_root_type == spec.target_type) && |nf|::abi_shape_eq(spec.target_shape, resolved_shape) && (!no_indirect_home
+        || spec.target_source_byte_offset == 0u64) && len_ok && stride_ok && spec.dest_matches_stored;
+    match {
+        !header_ok -> BA_ERR_HEADER_OR_WINDOW,
+        validate_borrowed_argument_source(spec) -> BA_OK,
+        _ -> BA_ERR_SOURCE
     }
 }
 
@@ -502,86 +491,28 @@ public machine validate_borrowed_argument(
     argument_index: u64
 ) -> u8
     reaches none {
-    match !spec.use_cut_found || !spec.has_structural_signature || argument_index >= args.length {
-        true -> BA_ERR_PRECONDITION,
-        false ->
-            match args[argument_index].kind != ARG_KIND_STRUCTURAL {
-                true -> BA_ERR_PRECONDITION,
-                false -> {
-                    let struct_arg_idx: u64 = count_prior_structural_args(args, argument_index);
-                    match has_claim_transfer_for_structural_arg(claim_transfer_arg_indices, struct_arg_idx) {
-                        true -> BA_ERR_CLAIM_TRANSFER,
-                        false ->
-                            match spec.path_has_referent || spec.reference_input_present {
-                                true ->
-                                    match validate_reference_argument(spec, args, call_plan_param_shapes, argument_index) {
-                                        true -> BA_OK,
-                                        false -> BA_ERR_REFERENCE_ARG
-                                    },
-                                false ->
-                                    match !spec.call_param_counts_and_shapes_ok {
-                                        true -> BA_ERR_CALL_PARAMS,
-                                        false -> {
-                                            let proj_loan: OptAbiShape = compute_projected_loan_shape(projected_spec);
-                                            let resolved: OptAbiShape = resolve_borrowed_argument_shape(spec, proj_loan);
-                                            match !resolved.found {
-                                                true -> BA_ERR_SHAPE_RESOLUTION,
-                                                false ->
-                                                    match !stored_argument_placement_matches(
-                                                            spec.stored_plan_placements_valid,
-                                                            spec.uses_direct_only_inputs,
-                                                            spec.target_is_machine,
-                                                            args,
-                                                            call_plan_param_shapes,
-                                                            argument_index,
-                                                            resolved.shape
-                                                        ) {
-                                                        true -> BA_ERR_STORED_PLACEMENT,
-                                                        false -> {
-                                                            let exclusive: bool8 = is_exclusive_borrow(spec.semantic_access);
-                                                            let block_forward: bool8 = spec.block_forward_eligible && spec.path_empty && spec.target_source_byte_offset == 0u64
-                                                                && spec.indices_empty && spec.source_kind == BSRC_BLOCK_PARAMETER;
-                                                            let no_indirect_home: bool8 = !exclusive && !block_forward && !spec.has_address_join
-                                                                && !spec.has_storage_loan && !spec.has_byte_view && !spec.has_byte_field && !spec.has_byte_owner
-                                                                && !spec.has_element_view && !spec.has_established_view_loan && !proj_loan.found;
-                                                            let exp_has_len: bool8 = spec.has_byte_view || spec.has_element_view;
-                                                            let exp_len: u64 = match spec.has_byte_view {
-                                                                true -> spec.byte_view_length,
-                                                                false -> spec.element_view_length
-                                                            };
-                                                            let exp_has_stride: bool8 = spec.has_byte_view || spec.has_element_view;
-                                                            let exp_stride: u64 = match spec.has_byte_view {
-                                                                true -> 1u64,
-                                                                false -> spec.element_view_stride
-                                                            };
-                                                            let len_ok: bool8 = spec.target_has_fixed_array_length == exp_has_len && (!exp_has_len
-                                                                || spec.target_fixed_array_length == exp_len);
-                                                            let stride_ok: bool8 = spec.target_has_element_stride == exp_has_stride && (!exp_has_stride
-                                                                || spec.target_element_stride == exp_stride);
-                                                            let header_ok: bool8 = spec.attachment_valid && spec.unit_graph_accepted && (!no_indirect_home
-                                                                || (spec.semantic_access == |nf|::ACCESS_SHARED_BORROW && spec.path_empty)) && spec.target_place == spec.semantic_place
-                                                                && spec.target_access == spec.semantic_access && spec.target_path_matches && (!no_indirect_home
-                                                                || spec.target_root_type == spec.target_type) && |nf|::abi_shape_eq(
-                                                                spec.target_shape,
-                                                                resolved.shape
-                                                            ) && (!no_indirect_home || spec.target_source_byte_offset == 0u64) && len_ok && stride_ok
-                                                                && spec.dest_matches_stored;
-                                                            match !header_ok {
-                                                                true -> BA_ERR_HEADER_OR_WINDOW,
-                                                                false ->
-                                                                    match validate_borrowed_argument_source(spec) {
-                                                                        true -> BA_OK,
-                                                                        false -> BA_ERR_SOURCE
-                                                                    }
-                                                            }
-                                                        }
-                                                    }
-                                            }
-                                        }
-                                    }
-                            }
+    match {
+        !spec.use_cut_found || !spec.has_structural_signature || argument_index >= args.length -> BA_ERR_PRECONDITION,
+        args[argument_index].kind != ARG_KIND_STRUCTURAL -> BA_ERR_PRECONDITION,
+        _ -> {
+            let struct_arg_idx: u64 = count_prior_structural_args(args, argument_index);
+            match {
+                has_claim_transfer_for_structural_arg(claim_transfer_arg_indices, struct_arg_idx) -> BA_ERR_CLAIM_TRANSFER,
+                (spec.path_has_referent || spec.reference_input_present) && validate_reference_argument(spec, args, call_plan_param_shapes, argument_index) ->
+                    BA_OK,
+                spec.path_has_referent || spec.reference_input_present -> BA_ERR_REFERENCE_ARG,
+                !spec.call_param_counts_and_shapes_ok -> BA_ERR_CALL_PARAMS,
+                _ -> {
+                    let proj_loan: OptAbiShape = compute_projected_loan_shape(projected_spec);
+                    let resolved: OptAbiShape = resolve_borrowed_argument_shape(spec, proj_loan);
+                    match {
+                        !resolved.found -> BA_ERR_SHAPE_RESOLUTION,
+                        !stored_argument_placement_matches(spec.stored_plan_placements_valid, spec.uses_direct_only_inputs, spec.target_is_machine, args, call_plan_param_shapes, argument_index, resolved.shape) ->
+                            BA_ERR_STORED_PLACEMENT,
+                        _ -> validate_borrowed_header_and_source(spec, proj_loan.found, resolved.shape)
                     }
                 }
             }
+        }
     }
 }

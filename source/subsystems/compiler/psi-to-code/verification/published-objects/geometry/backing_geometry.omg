@@ -459,6 +459,83 @@ public machine verify_ram_backing_geometry(
     }
 }
 
+machine bg_small_on_stack(
+    stack_m: @[u32],
+    stack_o: @[u32],
+    top: u64,
+    m: u32,
+    o: u32,
+    frame_index: u64
+) -> bool8
+    requires top <= stack_m.length && top <= stack_o.length && frame_index <= top
+    terminates by top - frame_index {
+    transition frame_index < top {
+        true ->
+            match stack_m[frame_index] == m && stack_o[frame_index] == o {
+                true -> true,
+                false -> bg_small_on_stack(stack_m, stack_o, top, m, o, frame_index + 1u64)
+            },
+        false -> false
+    }
+}
+
+machine bg_small_dfs(
+    entry_machine: u32,
+    edges: @[IncomingOriginEdge],
+    stack_m: @mutable [u32],
+    stack_o: @mutable [u32],
+    stack_edge: @mutable [u64],
+    stack_had_in: @mutable [bool8],
+    top: u64,
+    steps: u64
+) -> u8
+    requires stack_m.length >= MAX_BG_WORK
+        && stack_o.length >= MAX_BG_WORK
+        && stack_edge.length >= MAX_BG_WORK
+        && stack_had_in.length >= MAX_BG_WORK
+        && top <= MAX_BG_WORK
+        && steps <= 256u64
+    terminates by 256u64 - steps {
+    match {
+        top == 0u64 -> BG_OK,
+        steps >= 256u64 -> BG_ERR_CYCLIC_ORIGIN,
+        _ -> {
+            let f: u64 = top - 1u64;
+            let cur_m: u32 = stack_m[f];
+            let cur_o: u32 = stack_o[f];
+            let e_idx: u64 = stack_edge[f];
+            match {
+                cur_m == entry_machine -> BG_ERR_ENTRY_UNCLOSED,
+                e_idx >= edges.length && !stack_had_in[f] -> BG_ERR_NO_INCOMING_CALLERS,
+                e_idx >= edges.length -> bg_small_dfs(entry_machine, edges, stack_m, stack_o, stack_edge, stack_had_in, f, steps + 1u64),
+                _ -> {
+                    stack_edge[f] = e_idx + 1u64;
+                    let edge: IncomingOriginEdge = edges[e_idx];
+                    match edge.callee == cur_m && edge.callee_origin_id == cur_o {
+                        false -> bg_small_dfs(entry_machine, edges, stack_m, stack_o, stack_edge, stack_had_in, top, steps + 1u64),
+                        true -> {
+                            stack_had_in[f] = true;
+                            match {
+                                edge.caller_is_backing_local ->
+                                    bg_small_dfs(entry_machine, edges, stack_m, stack_o, stack_edge, stack_had_in, top, steps + 1u64),
+                                bg_small_on_stack(@stack_m[..], @stack_o[..], top, edge.caller, edge.caller_origin_id, 0u64) -> BG_ERR_CYCLIC_ORIGIN,
+                                top >= MAX_BG_WORK -> BG_ERR_CYCLIC_ORIGIN,
+                                _ -> {
+                                    stack_m[top] = edge.caller;
+                                    stack_o[top] = edge.caller_origin_id;
+                                    stack_edge[top] = 0u64;
+                                    stack_had_in[top] = false;
+                                    bg_small_dfs(entry_machine, edges, stack_m, stack_o, stack_edge, stack_had_in, top + 1u64, steps + 1u64)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 // Mirrors `BackingGeometry::check_origin` caller-substitution closure over incoming calls:
 // rejects cycles, unclosed entry inputs, and borrowed formals with no incoming callers.
 public machine verify_incoming_origin_closure(
@@ -469,123 +546,16 @@ public machine verify_incoming_origin_closure(
 ) -> u8 {
     match start_machine == entry_machine {
         true -> BG_ERR_ENTRY_UNCLOSED,
-        false -> run_dfs(entry_machine, start_machine, start_origin_id, edges)
-    }
-
-    machine run_dfs(
-        entry_machine: u32,
-        start_machine: u32,
-        start_origin_id: u32,
-        edges: @[IncomingOriginEdge]
-    ) -> u8 {
-        mutable stack_m: [u32; 32];
-        mutable stack_o: [u32; 32];
-        mutable stack_edge: [u64; 32];
-        mutable stack_had_in: [bool8; 32];
-        stack_m[0u64] = start_machine;
-        stack_o[0u64] = start_origin_id;
-        stack_edge[0u64] = 0u64;
-        stack_had_in[0u64] = false;
-        dfs(entry_machine, edges, @mutable stack_m[..], @mutable stack_o[..], @mutable stack_edge[..], @mutable stack_had_in[..], 1u64, 0u64)
-    }
-
-    machine on_stack(
-        stack_m: @[u32],
-        stack_o: @[u32],
-        top: u64,
-        m: u32,
-        o: u32,
-        frame_index: u64
-    ) -> bool8
-        requires top <= stack_m.length && top <= stack_o.length && frame_index <= top
-        terminates by top - frame_index {
-        transition frame_index < top {
-            true ->
-                match stack_m[frame_index] == m && stack_o[frame_index] == o {
-                    true -> true,
-                    false -> on_stack(stack_m, stack_o, top, m, o, frame_index + 1u64)
-                },
-            false -> false
-        }
-    }
-
-    machine dfs(
-        entry_machine: u32,
-        edges: @[IncomingOriginEdge],
-        stack_m: @mutable [u32],
-        stack_o: @mutable [u32],
-        stack_edge: @mutable [u64],
-        stack_had_in: @mutable [bool8],
-        top: u64,
-        steps: u64
-    ) -> u8
-        requires stack_m.length >= MAX_BG_WORK
-            && stack_o.length >= MAX_BG_WORK
-            && stack_edge.length >= MAX_BG_WORK
-            && stack_had_in.length >= MAX_BG_WORK
-            && top <= MAX_BG_WORK
-            && steps <= 256u64
-        terminates by 256u64 - steps {
-        transition top > 0u64 {
-            true ->
-                match steps >= 256u64 {
-                    true -> BG_ERR_CYCLIC_ORIGIN,
-                    false -> {
-                        let f: u64 = top - 1u64;
-                        let cur_m: u32 = stack_m[f];
-                        let cur_o: u32 = stack_o[f];
-                        let e_idx: u64 = stack_edge[f];
-                        match cur_m == entry_machine {
-                            true -> BG_ERR_ENTRY_UNCLOSED,
-                            false ->
-                                match e_idx >= edges.length {
-                                    true ->
-                                        match !stack_had_in[f] {
-                                            true -> BG_ERR_NO_INCOMING_CALLERS,
-                                            false -> dfs(entry_machine, edges, stack_m, stack_o, stack_edge, stack_had_in, f, steps + 1u64)
-                                        },
-                                    false -> {
-                                        stack_edge[f] = e_idx + 1u64;
-                                        let edge: IncomingOriginEdge = edges[e_idx];
-                                        match edge.callee == cur_m && edge.callee_origin_id == cur_o {
-                                            false -> dfs(entry_machine, edges, stack_m, stack_o, stack_edge, stack_had_in, top, steps + 1u64),
-                                            true -> {
-                                                stack_had_in[f] = true;
-                                                match edge.caller_is_backing_local {
-                                                    true -> dfs(entry_machine, edges, stack_m, stack_o, stack_edge, stack_had_in, top, steps + 1u64),
-                                                    false ->
-                                                        match on_stack(@stack_m[..], @stack_o[..], top, edge.caller, edge.caller_origin_id, 0u64) {
-                                                            true -> BG_ERR_CYCLIC_ORIGIN,
-                                                            false ->
-                                                                match top >= MAX_BG_WORK {
-                                                                    true -> BG_ERR_CYCLIC_ORIGIN,
-                                                                    false -> {
-                                                                        stack_m[top] = edge.caller;
-                                                                        stack_o[top] = edge.caller_origin_id;
-                                                                        stack_edge[top] = 0u64;
-                                                                        stack_had_in[top] = false;
-                                                                        dfs(
-                                                                            entry_machine,
-                                                                            edges,
-                                                                            stack_m,
-                                                                            stack_o,
-                                                                            stack_edge,
-                                                                            stack_had_in,
-                                                                            top + 1u64,
-                                                                            steps + 1u64
-                                                                        )
-                                                                    }
-                                                                }
-                                                        }
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                        }
-                    }
-                },
-            false -> BG_OK
+        false -> {
+            mutable stack_m: [u32; 32];
+            mutable stack_o: [u32; 32];
+            mutable stack_edge: [u64; 32];
+            mutable stack_had_in: [bool8; 32];
+            stack_m[0u64] = start_machine;
+            stack_o[0u64] = start_origin_id;
+            stack_edge[0u64] = 0u64;
+            stack_had_in[0u64] = false;
+            bg_small_dfs(entry_machine, edges, @mutable stack_m[..], @mutable stack_o[..], @mutable stack_edge[..], @mutable stack_had_in[..], 1u64, 0u64)
         }
     }
 }
@@ -741,6 +711,78 @@ machine bg_scatter_edges_step(
     }
 }
 
+data BgCsrStepOut {
+    done: bool8;
+    status: u8;
+    next_top: u64;
+}
+
+machine bg_csr_stop(
+    status: u8
+) -> BgCsrStepOut
+    reaches none {
+    BgCsrStepOut { done: true, status: status, next_top: 0u64 }
+}
+
+machine bg_csr_continue(
+    next_top: u64
+) -> BgCsrStepOut
+    reaches none {
+    BgCsrStepOut { done: false, status: BG_OK, next_top: next_top }
+}
+
+machine bg_origin_csr_step_edge(
+    entry_machine: u32,
+    node_count: u64,
+    nodes: @[OriginNodeKey],
+    edges: @[IncomingOriginEdgeU32],
+    offsets: @[u32],
+    edge_order: @[u32],
+    state: @mutable [u8],
+    stack: @mutable [OriginDfsFrame],
+    f: u64,
+    frame: OriginDfsFrame,
+    top: u64
+) -> BgCsrStepOut
+    requires node_count > 0u64 && node_count < BG_U32_CSR_MAX && node_count <= nodes.length
+    requires node_count + 1u64 <= offsets.length && node_count <= state.length && node_count <= stack.length
+    requires f < top && top <= node_count
+    reaches none {
+    let slot: u64 = frame.edge_cursor as u64;
+    match frame.edge_cursor < 4294967294u32 && slot < edge_order.length {
+        false -> bg_csr_stop(BG_ERR_NO_INCOMING_CALLERS),
+        true -> {
+            stack[f].edge_cursor = frame.edge_cursor + 1u32;
+            stack[f].had_incoming = 1u32;
+            let edge_idx: u64 = edge_order[slot] as u64;
+            match edge_idx < edges.length {
+                false -> bg_csr_stop(BG_ERR_NO_INCOMING_CALLERS),
+                true -> {
+                    let e: IncomingOriginEdgeU32 = edges[edge_idx];
+                    let caller_u: u64 = e.caller_node as u64;
+                    match {
+                        e.caller_is_backing_local != 0u32 -> bg_csr_continue(top),
+                        !(caller_u < node_count) -> bg_csr_stop(BG_ERR_NO_INCOMING_CALLERS),
+                        nodes[caller_u].machine_id == entry_machine -> bg_csr_stop(BG_ERR_ENTRY_UNCLOSED),
+                        state [caller_u] == 1u8 -> bg_csr_stop(BG_ERR_CYCLIC_ORIGIN),
+                        state [caller_u] == 2u8 -> bg_csr_continue(top),
+                        !(top < node_count) -> bg_csr_stop(BG_ERR_CYCLIC_ORIGIN),
+                        _ -> {
+                            state [caller_u] = 1u8;
+                            stack[top] = OriginDfsFrame {
+                                node_idx: e.caller_node,
+                                edge_cursor: offsets[caller_u],
+                                had_incoming: 0u32
+                            };
+                            bg_csr_continue(top + 1u64)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 machine bg_origin_dfs_csr_step(
     entry_machine: u32,
     node_count: u64,
@@ -758,132 +800,34 @@ machine bg_origin_dfs_csr_step(
     requires top <= node_count
     reaches none
     terminates by steps_left {
-    transition top == 0u64 {
-        true -> BG_OK,
-        false ->
-            match steps_left == 0u64 {
-                true -> BG_ERR_CYCLIC_ORIGIN,
-                false -> {
-                    let f: u64 = top - 1u64;
-                    let frame: OriginDfsFrame = stack[f];
-                    let u: u64 = frame.node_idx as u64;
-                    match u < node_count && u + 1u64 < offsets.length {
-                        false -> BG_ERR_NO_INCOMING_CALLERS,
-                        true -> {
-                            let end_edge: u32 = offsets[u + 1u64];
-                            match frame.edge_cursor >= end_edge {
-                                true ->
-                                    match frame.had_incoming == 0u32 {
-                                        true -> BG_ERR_NO_INCOMING_CALLERS,
-                                        false -> {
-                                            state [u] = 2u8;
-                                            bg_origin_dfs_csr_step(
-                                                entry_machine,
-                                                node_count,
-                                                nodes,
-                                                edges,
-                                                offsets,
-                                                edge_order,
-                                                state,
-                                                stack,
-                                                f,
-                                                steps_left - 1u64
-                                            )
-                                        }
-                                    },
-                                false -> {
-                                    let slot: u64 = frame.edge_cursor as u64;
-                                    match frame.edge_cursor < 4294967294u32 && slot < edge_order.length {
-                                        false -> BG_ERR_NO_INCOMING_CALLERS,
-                                        true -> {
-                                            stack[f].edge_cursor = frame.edge_cursor + 1u32;
-                                            stack[f].had_incoming = 1u32;
-                                            let edge_idx: u64 = edge_order[slot] as u64;
-                                            match edge_idx < edges.length {
-                                                false -> BG_ERR_NO_INCOMING_CALLERS,
-                                                true -> {
-                                                    let e: IncomingOriginEdgeU32 = edges[edge_idx];
-                                                    match e.caller_is_backing_local != 0u32 {
-                                                        true ->
-                                                            bg_origin_dfs_csr_step(
-                                                                entry_machine,
-                                                                node_count,
-                                                                nodes,
-                                                                edges,
-                                                                offsets,
-                                                                edge_order,
-                                                                state,
-                                                                stack,
-                                                                top,
-                                                                steps_left - 1u64
-                                                            ),
-                                                        false -> {
-                                                            let caller_u: u64 = e.caller_node as u64;
-                                                            match caller_u < node_count {
-                                                                false -> BG_ERR_NO_INCOMING_CALLERS,
-                                                                true ->
-                                                                    match nodes[caller_u].machine_id == entry_machine {
-                                                                        true -> BG_ERR_ENTRY_UNCLOSED,
-                                                                        false -> {
-                                                                            let st: u8 = state [caller_u];
-                                                                            match st == 1u8 {
-                                                                                true -> BG_ERR_CYCLIC_ORIGIN,
-                                                                                false ->
-                                                                                    match st == 2u8 {
-                                                                                        true ->
-                                                                                            bg_origin_dfs_csr_step(
-                                                                                                entry_machine,
-                                                                                                node_count,
-                                                                                                nodes,
-                                                                                                edges,
-                                                                                                offsets,
-                                                                                                edge_order,
-                                                                                                state,
-                                                                                                stack,
-                                                                                                top,
-                                                                                                steps_left - 1u64
-                                                                                            ),
-                                                                                        false ->
-                                                                                            match top < node_count {
-                                                                                                false -> BG_ERR_CYCLIC_ORIGIN,
-                                                                                                true -> {
-                                                                                                    state [caller_u] = 1u8;
-                                                                                                    stack[top] = OriginDfsFrame {
-                                                                                                        node_idx: e.caller_node,
-                                                                                                        edge_cursor: offsets[caller_u],
-                                                                                                        had_incoming: 0u32
-                                                                                                    };
-                                                                                                    bg_origin_dfs_csr_step(
-                                                                                                        entry_machine,
-                                                                                                        node_count,
-                                                                                                        nodes,
-                                                                                                        edges,
-                                                                                                        offsets,
-                                                                                                        edge_order,
-                                                                                                        state,
-                                                                                                        stack,
-                                                                                                        top + 1u64,
-                                                                                                        steps_left - 1u64
-                                                                                                    )
-                                                                                                }
-                                                                                            }
-                                                                                    }
-                                                                            }
-                                                                        }
-                                                                    }
-                                                            }
-                                                        }
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
+    match {
+        top == 0u64 -> BG_OK,
+        steps_left == 0u64 -> BG_ERR_CYCLIC_ORIGIN,
+        _ -> {
+            let f: u64 = top - 1u64;
+            let frame: OriginDfsFrame = stack[f];
+            let u: u64 = frame.node_idx as u64;
+            match u < node_count && u + 1u64 < offsets.length {
+                false -> BG_ERR_NO_INCOMING_CALLERS,
+                true -> {
+                    let end_edge: u32 = offsets[u + 1u64];
+                    let step: BgCsrStepOut = match {
+                        frame.edge_cursor >= end_edge && frame.had_incoming == 0u32 -> bg_csr_stop(BG_ERR_NO_INCOMING_CALLERS),
+                        frame.edge_cursor >= end_edge -> {
+                            state [u] = 2u8;
+                            bg_csr_continue(f)
+                        },
+                        _ -> bg_origin_csr_step_edge(entry_machine, node_count, nodes, edges, offsets, edge_order, state, stack, f, frame, top)
+                    };
+                    match {
+                        step.done -> step.status,
+                        !(step.next_top <= node_count) -> BG_ERR_CYCLIC_ORIGIN,
+                        _ ->
+                            bg_origin_dfs_csr_step(entry_machine, node_count, nodes, edges, offsets, edge_order, state, stack, step.next_top, steps_left - 1u64)
                     }
                 }
             }
+        }
     }
 }
 
@@ -904,52 +848,43 @@ public machine verify_incoming_origin_closure_csr_u32(
 ) -> u8
     reaches none {
     let start_u: u64 = start_node_idx as u64;
-    match node_count == 0u64 || node_count >= BG_U32_CSR_MAX || edges.length >= BG_U32_CSR_MAX || start_u >= node_count || node_count > nodes.length {
-        true -> BG_ERR_NO_INCOMING_CALLERS,
-        false ->
-            match node_count + 1u64 > offsets_scratch.length || node_count > cursors_scratch.length || edges.length > edge_order_scratch.length
-                    || node_count > state_scratch.length || node_count > stack_scratch.length {
-                true -> BG_ERR_CAPACITY,
-                false ->
-                    match nodes[start_u].machine_id == entry_machine {
-                        true -> BG_ERR_ENTRY_UNCLOSED,
-                        false -> {
-                            bg_zero_u32_step(cursors_scratch, node_count, 0u64);
-                            match bg_count_in_degrees_step(edges, node_count, cursors_scratch, 0u64) {
-                                false -> BG_ERR_NO_INCOMING_CALLERS,
-                                true ->
-                                    match bg_prefix_sum_step(offsets_scratch, cursors_scratch, node_count, 0u64, 0u64) {
-                                        false -> BG_ERR_CAPACITY,
-                                        true ->
-                                            match bg_scatter_edges_step(edges, node_count, cursors_scratch, edge_order_scratch, 0u64) {
-                                                false -> BG_ERR_CAPACITY,
-                                                true -> {
-                                                    bg_zero_u8_step(state_scratch, node_count, 0u64);
-                                                    state_scratch[start_u] = 1u8;
-                                                    stack_scratch[0u64] = OriginDfsFrame {
-                                                        node_idx: start_node_idx,
-                                                        edge_cursor: offsets_scratch[start_u],
-                                                        had_incoming: 0u32
-                                                    };
-                                                    let max_steps: u64 = edges.length + node_count + 1u64;
-                                                    bg_origin_dfs_csr_step(
-                                                        entry_machine,
-                                                        node_count,
-                                                        nodes,
-                                                        edges,
-                                                        @offsets_scratch[0u64..node_count + 1u64],
-                                                        @edge_order_scratch[0u64..edges.length],
-                                                        state_scratch,
-                                                        stack_scratch,
-                                                        1u64,
-                                                        max_steps
-                                                    )
-                                                }
-                                            }
-                                    }
-                            }
-                        }
-                    }
+    let bad_dims: bool8 = node_count == 0u64 || node_count >= BG_U32_CSR_MAX || edges.length >= BG_U32_CSR_MAX || start_u >= node_count || node_count > nodes.length;
+    match {
+        bad_dims -> BG_ERR_NO_INCOMING_CALLERS,
+        node_count + 1u64 > offsets_scratch.length || node_count > cursors_scratch.length || edges.length > edge_order_scratch.length || node_count > state_scratch.length || node_count > stack_scratch.length ->
+            BG_ERR_CAPACITY,
+        nodes[start_u].machine_id == entry_machine -> BG_ERR_ENTRY_UNCLOSED,
+        _ -> {
+            bg_zero_u32_step(cursors_scratch, node_count, 0u64);
+            let deg_ok: bool8 = bg_count_in_degrees_step(edges, node_count, cursors_scratch, 0u64);
+            let prefix_ok: bool8 = deg_ok && bg_prefix_sum_step(offsets_scratch, cursors_scratch, node_count, 0u64, 0u64);
+            let scatter_ok: bool8 = prefix_ok && bg_scatter_edges_step(edges, node_count, cursors_scratch, edge_order_scratch, 0u64);
+            match {
+                !deg_ok -> BG_ERR_NO_INCOMING_CALLERS,
+                !scatter_ok -> BG_ERR_CAPACITY,
+                _ -> {
+                    bg_zero_u8_step(state_scratch, node_count, 0u64);
+                    state_scratch[start_u] = 1u8;
+                    stack_scratch[0u64] = OriginDfsFrame {
+                        node_idx: start_node_idx,
+                        edge_cursor: offsets_scratch[start_u],
+                        had_incoming: 0u32
+                    };
+                    let max_steps: u64 = edges.length + node_count + 1u64;
+                    bg_origin_dfs_csr_step(
+                        entry_machine,
+                        node_count,
+                        nodes,
+                        edges,
+                        @offsets_scratch[0u64..node_count + 1u64],
+                        @edge_order_scratch[0u64..edges.length],
+                        state_scratch,
+                        stack_scratch,
+                        1u64,
+                        max_steps
+                    )
+                }
             }
+        }
     }
 }
