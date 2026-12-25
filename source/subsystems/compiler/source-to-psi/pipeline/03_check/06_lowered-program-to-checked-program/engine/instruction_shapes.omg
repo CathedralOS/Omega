@@ -1490,7 +1490,7 @@ machine valid_stored_contract(
     operand: u64
 ) -> bool8 {
     transition {
-        id == 0 || id > program.machines.length || id > program.reach.rows.length || operand == 0 || operand > program.insts.length -> false,
+        id == 0 || id > program.machines.length || operand == 0 || operand > program.insts.length -> false,
         _ -> {
             let row: |lpir|::LoweredMachine = |lpir|::machines_at(program, id - 1);
             let effects: |check_workspace|::CrashContract = |check_workspace|::contracts_at(workspace, id - 1);

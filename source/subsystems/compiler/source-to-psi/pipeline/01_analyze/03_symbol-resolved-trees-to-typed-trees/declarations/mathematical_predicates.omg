@@ -242,7 +242,7 @@ public machine check_predicate(
             transition needed == 0u64 {
                 true -> false,
                 false -> {
-                    transition |dyn|::allocate::<u32>(needed) {
+                    transition |dyn|::allocate_zeroed::<u32>(needed) {
                         |dyn|::CreateOutcome::Failed -> false,
                         |dyn|::CreateOutcome::Ok { buffer as work_init } -> {
                             mutable work: |dyn|::DynamicBuffer<u32> = move work_init;

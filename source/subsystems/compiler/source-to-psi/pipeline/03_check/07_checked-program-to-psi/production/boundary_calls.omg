@@ -930,12 +930,11 @@ machine publish_requirement(
 ) -> bool8 {
     transition {
         requirement == 0 -> true,
-        requirement > rows.rows.length -> false,
         _ -> {
             let count: u64 = |ir|::service_row_count(rows, requirement - 1);
             transition {
                 count == 0 -> true,
-                count > |ir|::MAX_SERVICE_REACH -> false,
+                requirement > rows.rows.length || count > |ir|::MAX_SERVICE_REACH -> false,
                 _ -> {
                     mutable row_buf: [u64; |ir|::MAX_SERVICE_REACH];
                     let first: u64 = input.boundary_service_id_count;

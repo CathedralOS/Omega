@@ -1678,7 +1678,8 @@ public machine ensure_open_arguments_len(
     prepared: @mutable PreparedSyntaxSideTable,
     min_len: u64
 ) -> bool8
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+    ensures !result || prepared.open_arguments.length >= min_len {
     |dyn|::ensure_len_zeroed_in_place::<OpenArgument>(@mutable prepared.open_arguments, min_len)
 }
 
@@ -1686,7 +1687,8 @@ public machine ensure_aggregate_operands_len(
     prepared: @mutable PreparedSyntaxSideTable,
     min_len: u64
 ) -> bool8
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+    ensures !result || prepared.aggregate_operands.length >= min_len {
     |dyn|::ensure_len_zeroed_in_place::<AggregateOperand>(@mutable prepared.aggregate_operands, min_len)
 }
 

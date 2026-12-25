@@ -68,11 +68,14 @@ public machine next_work(
                 false -> {}
             };
             let handle: |rel|::PageHandle = match {
-                cursor_kind == |ps_root|::SPAN_EXPRESSIONS && slot < tables.expressions.expression_handles.length -> |exprs|::expr_expression_handles_get(@tables.expressions, slot),
-                cursor_kind == |ps_root|::SPAN_SUBJECTS && slot < tables.statements.dispatches.subjects.length -> |flow|::disp_subjects_get(@tables.statements.dispatches, slot),
+                cursor_kind == |ps_root|::SPAN_EXPRESSIONS && slot < tables.expressions.expression_handles.length ->
+                    |exprs|::expr_expression_handles_get(@tables.expressions, slot),
+                cursor_kind == |ps_root|::SPAN_SUBJECTS && slot < tables.statements.dispatches.subjects.length ->
+                    |flow|::disp_subjects_get(@tables.statements.dispatches, slot),
                 cursor_kind == |ps_root|::SPAN_FIELDS && slot < tables.expressions.fields.length -> |exprs|::expr_fields_get(@tables.expressions, slot).value,
                 cursor_kind == |ps_root|::SPAN_STATEMENTS && slot < tables.statements.handles.length -> |flow|::stmt_handles_get(@tables.statements, slot),
-                cursor_kind == |ps_root|::SPAN_BLOCK && slot < tables.statements.block_statements.length -> |flow|::stmt_block_statements_get(@tables.statements, slot),
+                cursor_kind == |ps_root|::SPAN_BLOCK && slot < tables.statements.block_statements.length ->
+                    |flow|::stmt_block_statements_get(@tables.statements, slot),
                 cursor_kind == |ps_root|::WORK_DISPATCH_ARM -> |rel|::PageHandle { arena_index: cursor_arena, generation: cursor_gen },
                 _ -> |rel|::PageHandle { .. }
             };
@@ -217,8 +220,10 @@ public machine valid_indexed_entry(
                                         operand.kind == |pside|::CONST_NONE -> {
                                             let subject: u64 = expression.value.arena_index as u64;
                                             subject > 0 && subject <= typed.expr_types.length && expression.value.generation == handle.generation
-                                                && domain <= typed.sym_types.length && |tside|::expr_types_get(typed, subject - 1) == |tside|::sym_types_get(typed, domain - 1)
-                                                && |tside|::type_kind(@typed.pool, |tside|::expr_types_get(typed, subject - 1)) == |tside|::TY_KIND_INT
+                                                && domain <= typed.sym_types.length && |tside|::expr_types_get(typed, subject - 1) == |tside|::sym_types_get(
+                                                typed,
+                                                domain - 1
+                                            ) && |tside|::type_kind(@typed.pool, |tside|::expr_types_get(typed, subject - 1)) == |tside|::TY_KIND_INT
                                         },
                                         operand.kind != |pside|::CONST_UINT -> false,
                                         strict -> operand.u64_val < bound.u64_val,
@@ -897,16 +902,25 @@ machine applied_operand(
                                 @values[..count]
                             )
                         },
-                        base > prepared.open_arguments.length || count > prepared.open_arguments.length - base || base > 4294967295u64 - count -> {
+                        base > 4294967295u64 - count || !|pside|::ensure_open_arguments_len(prepared, base + count) -> {
                             |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_CAPACITY, 0, 0, template);
                             0
                         },
                         _ -> {
-                            store_names(@arguments[..count], @structures[..count], @mutable |pside|::open_arguments_mut_slice(prepared)[base..base + count], 0);
-                            prepared.open_argument_count = (base + count) as u32;
-                            pending.first = base as u32;
-                            pending.count = count as u32;
-                            template
+                            let dst: @mutable [|pside|::OpenArgument] = |pside|::open_arguments_mut_slice(prepared);
+                            transition base <= dst.length && count <= dst.length - base {
+                                false -> {
+                                    |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_CAPACITY, 0, 0, template);
+                                    0
+                                },
+                                true -> {
+                                    store_names(@arguments[..count], @structures[..count], @mutable dst[base..base + count], 0);
+                                    prepared.open_argument_count = (base + count) as u32;
+                                    pending.first = base as u32;
+                                    pending.count = count as u32;
+                                    template
+                                }
+                            }
                         }
                     }
                 }
@@ -1302,7 +1316,8 @@ public machine extract_call_static_type_args(
                                 match {
                                     (folded_const_expr.kind == |pside|::CONST_UINT && folded_const_expr.u64_val <= |ps_root|::MAX_U32_U64) || folded_const_expr.kind == |pside|::CONST_BOOL ->
                                         |rside|::SYMBOL_NONE,
-                                    type_slot < |rside|::MAX_TYPE_SYMS -> |static_args|::canonical_type_symbol(resolved, typed, |rside|::type_syms_get(resolved, type_slot)),
+                                    type_slot < |rside|::MAX_TYPE_SYMS ->
+                                        |static_args|::canonical_type_symbol(resolved, typed, |rside|::type_syms_get(resolved, type_slot)),
                                     _ -> |rside|::SYMBOL_NONE
                                 }
                             },

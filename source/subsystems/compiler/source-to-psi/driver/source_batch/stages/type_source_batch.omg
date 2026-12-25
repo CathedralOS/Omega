@@ -2321,6 +2321,7 @@ public machine load_page(
                     };
                     |tside|::begin_page(typed, count, page.syntax_extent);
                     load_fixed_rows(page, typed);
+                    _ = |tside|::ensure_expr_len(typed, count);
                     copy_expression_prefix_to_typed(page, typed, count);
                     true
                 }
