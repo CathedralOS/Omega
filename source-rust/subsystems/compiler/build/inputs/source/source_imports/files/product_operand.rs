@@ -27,7 +27,7 @@ pub(crate) fn product_file_sources<'graph>(
             roots
                 .build_imports
                 .iter()
-                .find(|import| import.target.alias == alias)
+                .find(|import| import.target.alias.as_ref() == alias)
         });
     let Some(import) = import else {
         return Ok(Vec::new());

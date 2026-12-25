@@ -226,7 +226,7 @@ impl CoreFiles {
                 continue;
             }
             let (relative, authored_path) = match import.target.root.as_deref() {
-                None => (import.target.path.as_str(), import.target.path.clone()),
+                None => (import.target.path.as_ref(), import.target.path.to_string()),
                 Some("omega") => {
                     if super::is_build_file(Some("omega"), &import.target.path) {
                         return None;
@@ -242,7 +242,7 @@ impl CoreFiles {
                 ordinal: import.ordinal,
                 span: import.span,
                 authored_path,
-                alias: import.target.alias.clone(),
+                alias: import.target.alias.to_string(),
                 used_in_build,
                 used_in_product,
                 used_in_product_query: import
@@ -273,7 +273,7 @@ impl CoreFiles {
                 ordinal: import.ordinal,
                 span: import.span,
                 authored_path: format!("{{omega}}/{}", import.target.path),
-                alias: import.target.alias.clone(),
+                alias: import.target.alias.to_string(),
                 used_in_build: true,
                 used_in_product: false,
                 used_in_product_query: false,

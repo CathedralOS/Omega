@@ -177,7 +177,7 @@ impl FileImportAdvisories {
                             source: Arc::clone(&file.source),
                         },
                         ImportUsage {
-                            alias: Arc::from(import.target.alias.as_str()),
+                            alias: Arc::from(import.target.alias.as_ref()),
                             used: seen,
                         },
                     ));

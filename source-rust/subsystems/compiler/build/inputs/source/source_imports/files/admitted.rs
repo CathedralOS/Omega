@@ -308,7 +308,7 @@ pub(crate) fn build_product_file_imports(
             let SourceImportTarget { root, path, alias } = &import.target;
             // A Build import has no corresponding Product alias.
             let used = import.used_in(DependencyScope::Product)
-                || queried.contains(&(source.source_id, alias.as_str()));
+                || queried.contains(&(source.source_id, alias.as_ref()));
             if !used
                 || (import.used_in(DependencyScope::Build)
                     && super::is_build_file(root.as_deref(), path))
@@ -370,7 +370,7 @@ pub(crate) fn build_product_file_imports(
                     else {
                         continue;
                     };
-                    (FileOwner::Package(package), path.as_str())
+                    (FileOwner::Package(package), path.as_ref())
                 }
                 None => (
                     storage
@@ -380,7 +380,7 @@ pub(crate) fn build_product_file_imports(
                             || FileOwner::Root(source.package_root.clone()),
                             FileOwner::Package,
                         ),
-                    path.as_str(),
+                    path.as_ref(),
                 ),
             };
             aliases.push(AdmittedFileAlias {

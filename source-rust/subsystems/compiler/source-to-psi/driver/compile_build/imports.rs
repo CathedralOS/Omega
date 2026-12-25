@@ -118,7 +118,7 @@ impl DeferredBuildImports {
                     if let Some(index) = self.required_by(owner).find(|&index| {
                         let pending = &self.imports[index];
                         pending.span == import.span.span
-                            && pending.target.alias == import.alias.as_str(syntax)
+                            && pending.target.alias.as_ref() == import.alias.as_str(syntax)
                     }) {
                         missing_sites.push(((source.0, usage.offset), index));
                     }
@@ -241,8 +241,8 @@ mod tests {
             span,
             target: crate::SourceImportTarget {
                 root: None,
-                alias: String::new(),
-                path: "missing.omg".to_owned(),
+                alias: Box::from(""),
+                path: Box::from("missing.omg"),
             },
             declarations,
         }

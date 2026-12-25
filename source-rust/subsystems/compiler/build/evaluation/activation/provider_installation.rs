@@ -64,7 +64,7 @@ pub(super) fn check_backings_for_summary(
         };
         let Some(declaration) = resolved_backings
             .iter()
-            .find(|decl| decl.operand_path == operand.path)
+            .find(|decl| decl.operand_path.as_ref() == operand.path.as_str())
         else {
             return Err(refuse(
                 "side-table Build invocation requires a resolved provider declaration for authored readiness backing",
@@ -72,8 +72,8 @@ pub(super) fn check_backings_for_summary(
             .into());
         };
         let provider = provide(declaration.package, &declaration.declaration_path)?;
-        if declaration.requirement != provider.requirement()
-            || declaration.application != provider.application()
+        if declaration.requirement.as_ref() != provider.requirement()
+            || declaration.application.as_ref() != provider.application()
         {
             return Err(
                 refuse("supplied Build provider differs from the checked declaration").into(),

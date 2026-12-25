@@ -48,7 +48,6 @@
 13 source-rust/subsystems/compiler/build/publication/output_directory.rs
 1 source-rust/subsystems/compiler/psi-to-code/targets/wasm/src/component/model.rs
 1 source-rust/subsystems/compiler/psi-to-code/targets/wasm/src/component/wit.rs
-8 source-rust/subsystems/compiler/source-to-psi/driver/compile_build/compile_build.rs
 2 source-rust/subsystems/compiler/source-to-psi/driver/compile_product/bindings/native_binding_declarations.rs
 3 source-rust/subsystems/compiler/source-to-psi/driver/compile_product/bindings/native_export_data.rs
 3 source-rust/subsystems/compiler/source-to-psi/driver/compile_product/compile_product.rs
@@ -68,7 +67,6 @@
 1 source-rust/subsystems/compiler/source-to-psi/driver/compile_product/providers/provider_declarations/provider_declarations.rs
 2 source-rust/subsystems/compiler/source-to-psi/driver/compile_product/providers/provider_declarations/record.rs
 9 source-rust/subsystems/compiler/source-to-psi/driver/compile_product/selection/product_members.rs
-8 source-rust/subsystems/compiler/source-to-psi/driver/parse_source_batch/parsed_files.rs
 2 source-rust/subsystems/compiler/source-to-psi/representations/checked-program/checked_program.rs
 1 source-rust/subsystems/compiler/source-to-psi/representations/evaluation-receipts/accounting.rs
 6 source-rust/subsystems/compiler/source-to-psi/representations/lowered-program/compilation.rs

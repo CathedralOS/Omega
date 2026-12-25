@@ -279,7 +279,7 @@ impl SideTableImportRoots {
         importer_pkg_root: &Path,
         target: &crate::SourceImportTarget,
     ) -> Option<(PathBuf, source_admission::SourceOrigin, PathBuf)> {
-        let relative = Path::new(&target.path);
+        let relative = Path::new(&*target.path);
         let rel = relative.components().as_path();
         match target.root.as_deref() {
             None => {
