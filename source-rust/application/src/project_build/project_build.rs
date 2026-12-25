@@ -67,7 +67,7 @@ pub enum ProjectBuildMode {
     #[default]
     Build,
     /// Check sources without writing build outputs.
-    Check { floor_only: bool },
+    Check { floor_only: bool, verify: bool },
     /// Publish a portable `.psi` artifact at `path`.
     EmitPsi {
         path: PathBuf,
@@ -156,7 +156,10 @@ impl ProjectBuildRequest {
 
     /// Check sources without publishing build outputs.
     pub fn check_only(mut self, floor_only: bool) -> Self {
-        self.mode = ProjectBuildMode::Check { floor_only };
+        self.mode = ProjectBuildMode::Check {
+            floor_only,
+            verify: false,
+        };
         self
     }
 
@@ -1011,11 +1014,12 @@ fn compile_target(
                 .stages_not_produced(&[profile.target_name()], |_| reason)?;
             let checked = shared.checked.get_or_init(|| {
                 let result = observer.record_timeline("product_check", || {
-                    if matches!(request.mode, ProjectBuildMode::Check { .. }) {
+                    if let ProjectBuildMode::Check { verify, .. } = request.mode {
                         shared.stage.check_targets_source_only(
                             &shared.deployments,
                             Some(declaration_usage),
                             &mut timings,
+                            verify,
                         )
                     } else {
                         shared.stage.check_targets(

@@ -32,7 +32,7 @@ pub fn plan_native_body(
     let abstract_ops = observation
         .timings
         .is_enabled()
-        .then(|| input.optimization_input().plan().operation_count());
+        .then(|| input.optimization_input().abstract_operation_count());
     observation.timings.measure_counted(
         StageMeta::new("Native 03", "AbstractOperations", "TargetOperations"),
         || {

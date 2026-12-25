@@ -119,6 +119,7 @@ fn project_request(arguments: &CompileArguments) -> ProjectBuildRequest {
     } else if arguments.check_only {
         ProjectBuildMode::Check {
             floor_only: arguments.floor_only,
+            verify: arguments.verify,
         }
     } else {
         ProjectBuildMode::Build

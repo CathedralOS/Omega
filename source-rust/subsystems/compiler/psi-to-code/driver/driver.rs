@@ -464,7 +464,7 @@ fn produce_inner(
     admission.providers.engine = engine;
     let abstract_ops = clock
         .is_enabled()
-        .then(|| input.optimization_input().plan().operation_count());
+        .then(|| input.optimization_input().abstract_operation_count());
     let realization = clock.measure_counted(
         StageMeta::new(
             "Native 02 admission",
@@ -482,8 +482,7 @@ fn produce_inner(
                         .admitted
                         .input
                         .optimization_input()
-                        .plan()
-                        .operation_count(),
+                        .abstract_operation_count(),
                     "abstract_ops",
                 ),
                 Err(_) => BoundaryCounts::input(input, "abstract_ops"),

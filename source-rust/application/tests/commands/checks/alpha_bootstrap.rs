@@ -93,9 +93,9 @@ fn unsupported_alpha_arithmetic_does_not_install_a_partial_tape() {
         &[(
             "main.omg",
             r#"
-machine sat_mul_wide(a: u128, b: u128) -> u128 { a *| b }
+machine sat_mul_wide(a: u<96>, b: u<96>) -> u<96> { a *| b }
 machine main() crashes? Trap {
-    transition sat_mul_wide(10u128, 2u128) == 20u128 {
+    transition sat_mul_wide(10 as u<96>, 2 as u<96>) == (20 as u<96>) {
         true -> {},
         false -> { crash Trap; }
     }
@@ -116,6 +116,9 @@ machine main() crashes? Trap {
     );
     assert!(!result.status.success());
     let stderr = String::from_utf8_lossy(&result.stderr);
-    assert!(stderr.contains("saturating"), "{stderr}");
+    assert!(
+        stderr.contains("Alpha requires a fixed 1..64 or 128 bit integer"),
+        "{stderr}"
+    );
     assert!(!root.path().join("out/omega-program.tape").exists());
 }
