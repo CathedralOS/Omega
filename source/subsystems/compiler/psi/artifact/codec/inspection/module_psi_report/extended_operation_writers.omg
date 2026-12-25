@@ -14,7 +14,7 @@ use inspection/module_psi_report/term_and_prop_writers.omg as term_w;
 use {psi_declaration_encoding}/wire.omg;
 use {psi_declaration_encoding}/error.omg as codec;
 use {psi_declaration_encoding}/tags.omg;
-use {psi_artifact_wire}/codecs/storage/atomic_operations/atomic_operations.omg as atomic_wire;
+use {psi_wire_atomic_operations}/atomic_operations.omg as atomic_wire;
 
 // ---- Packed SIMD operation name tables (matching wire_fields.rs 1:1) -------
 
