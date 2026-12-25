@@ -60,19 +60,13 @@ mod unserved;
 pub use elaboration::prelude_storage::FinishedPreludeStorageLedger;
 pub use side_table_lowering::{
     BuildPreludeDeclarations, BuildPreludeLoweringReuse, SideTableCallSite,
-    SideTableEntryContractInput, SideTableLoweredConformanceMember, SideTableLoweringInput,
+    SideTableEntryContractInput, SideTableEntryScope, SideTableLoweredConformanceMember,
+    SideTableLoweredOutput, SideTableLoweringInput, SideTableLoweringRequest,
     SideTableOpaqueRepresentationInput, SideTableProviderMethodInput,
     SideTableProviderSelectionInput, SideTableScratchStats, SideTableTarget,
     attach_side_table_program_entry_contracts, attach_side_table_provider_selections,
-    build_side_table_entry_arrival_witnesses, lower_from_side_tables,
-    lower_from_side_tables_entry_only_with_providers,
-    lower_from_side_tables_initializer_with_providers, lower_from_side_tables_with_calls,
-    lower_from_side_tables_with_extra_roots_and_conformances,
-    lower_from_side_tables_with_extra_roots_conformances_and_calls,
-    lower_from_side_tables_with_metrics,
-    lower_from_side_tables_with_providers_publication_calls_and_prelude,
-    lower_from_side_tables_with_publication, lower_side_table_declaration_forms,
-    lower_side_table_declaration_forms_for_sources,
+    build_side_table_entry_arrival_witnesses, lower_from_side_tables, lower_side_table_compilation,
+    lower_side_table_declaration_forms, lower_side_table_declaration_forms_for_sources,
 };
 
 pub(crate) use publication::SourceOrigin;

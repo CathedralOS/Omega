@@ -636,8 +636,8 @@ struct MachineTablesSnapshot {
 mod tests {
     use super::*;
     use crate::side_table_lowering::{
-        BuildPreludeLoweringReuse, SideTableLoweringInput,
-        lower_from_side_tables_with_providers_publication_calls_and_prelude,
+        BuildPreludeLoweringReuse, SideTableLoweringInput, SideTableLoweringRequest,
+        lower_side_table_compilation,
     };
     use arena::HandleSpan;
     use numeric_literals::IntegerLiteral;
@@ -828,7 +828,7 @@ mod tests {
             dense.expressions.len() as u32,
         );
 
-        let (elab, _) = lower_from_side_tables_with_providers_publication_calls_and_prelude(
+        let elab = lower_side_table_compilation(
             SideTableLoweringInput {
                 syntax: &syntax,
                 dense_index: &dense,
@@ -837,17 +837,18 @@ mod tests {
                 prepared: &prepared,
                 entry_specialization: Some(SpecId::from_zero_based(0)),
             },
-            &files,
-            &[],
-            &[],
-            &[],
-            terminal_codec::TerminalPublication::Invocation,
-            BuildPreludeLoweringReuse {
-                declarations: None,
-                finished_storage: ledger,
+            SideTableLoweringRequest {
+                sources: Some(&files),
+                publication: terminal_codec::TerminalPublication::Invocation,
+                prelude_reuse: BuildPreludeLoweringReuse {
+                    declarations: None,
+                    finished_storage: ledger,
+                },
+                ..Default::default()
             },
         )
-        .expect("two-machine lowering must succeed");
+        .expect("two-machine lowering must succeed")
+        .elaboration;
         assert_eq!(elab.module.machines.len(), 2);
         (elab, files)
     }

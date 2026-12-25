@@ -6924,7 +6924,8 @@ public machine main() -> bool8 {
 #[test]
 fn synthetic_conformance_body_resolves_nested_generic_boundary_calls() {
     use prepared_typed_trees_to_lowered_program::{
-        SideTableLoweringInput, lower_from_side_tables_with_extra_roots_and_conformances,
+        SideTableEntryScope, SideTableLoweringInput, SideTableLoweringRequest,
+        lower_side_table_compilation,
     };
     use syntax_trees::item::Item;
 
@@ -6970,7 +6971,7 @@ fn synthetic_conformance_body_resolves_nested_generic_boundary_calls() {
             !provider_conformances.is_empty(),
             "fixture must declare provider conformances"
         );
-        lower_from_side_tables_with_extra_roots_and_conformances(
+        lower_side_table_compilation(
             SideTableLoweringInput {
                 syntax: &typed.ast,
                 dense_index: &typed.dense_index,
@@ -6987,12 +6988,13 @@ fn synthetic_conformance_body_resolves_nested_generic_boundary_calls() {
                     .expect("exercise the provider through main"),
                 ),
             },
-            &sources,
-            &[],
-            &provider_conformances,
-            &[],
-            &[],
-            prepared_typed_trees_to_lowered_program::SideTableTarget::default(),
+            SideTableLoweringRequest {
+                sources: Some(&sources),
+                entry_scope: SideTableEntryScope::ProductOrPrimaryFile,
+                provider_conformance_symbols: &provider_conformances,
+                collect_mathematics: true,
+                ..Default::default()
+            },
         )
     };
 
@@ -9980,18 +9982,20 @@ fn recursive_runtime_parameter_still_requires_finite_storage() {
         &[],
     );
     use terminal_check_tables::{Construct, RefusalReason, RefusalSite};
-    let Err(refusal) =
-        prepared_typed_trees_to_lowered_program::side_table_lowering::lower_with_mathematics(
-            prepared_typed_trees_to_lowered_program::SideTableLoweringInput {
-                syntax: &typed.ast,
-                dense_index: &typed.dense_index,
-                resolved: &typed.resolved,
-                typed: &typed.typed,
-                prepared: &prepared,
-                entry_specialization: None,
-            },
-        )
-    else {
+    let Err(refusal) = prepared_typed_trees_to_lowered_program::lower_side_table_compilation(
+        prepared_typed_trees_to_lowered_program::SideTableLoweringInput {
+            syntax: &typed.ast,
+            dense_index: &typed.dense_index,
+            resolved: &typed.resolved,
+            typed: &typed.typed,
+            prepared: &prepared,
+            entry_specialization: None,
+        },
+        prepared_typed_trees_to_lowered_program::SideTableLoweringRequest {
+            collect_mathematics: true,
+            ..Default::default()
+        },
+    ) else {
         panic!("a recursive runtime parameter cannot have a finite layout")
     };
     assert_eq!(refusal.reason, RefusalReason::Unsupported);
