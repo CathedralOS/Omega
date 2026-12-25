@@ -750,3 +750,22 @@ public machine lower_arm_shared_defs(
         }
     }
 }
+
+// Mirrors `arm_lowering_and_branch_extract.rs::ordered_difference_compared_pair`.
+public machine ordered_difference_compared_pair(
+    cond: u8,
+    cmp_is_compare_i64: bool8,
+    cmp_operand_count: u8,
+    cmp_lhs: u32,
+    cmp_rhs: u32
+) -> |ic|::OrderedDifferencePair {
+    |ic|::ordered_difference_compared_pair(cond, cmp_is_compare_i64, cmp_operand_count, cmp_lhs, cmp_rhs)
+}
+
+// Mirrors `arm_lowering_and_branch_extract.rs::is_ordered_difference_exact_subtract`.
+public machine is_ordered_difference_exact_subtract(
+    candidate: |ic|::ExactSubtractCandidate,
+    compared_pair: |ic|::OrderedDifferencePair
+) -> bool8 {
+    |ic|::is_ordered_difference_exact_subtract(candidate, compared_pair)
+}

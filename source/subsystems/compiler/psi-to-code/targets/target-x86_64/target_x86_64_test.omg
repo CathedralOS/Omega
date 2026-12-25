@@ -2384,16 +2384,38 @@ public machine test_machine_effect_catalog_parity_validator_and_facade(
     assert_true(vptern512.ok && vptern512.size_kind == |fe|::SIZE_EXACT && vptern512.min_bytes == 7u16 && vptern512.read_mask == 7u16 && vptern512.write_mask == 8u16);
 
     // 5. `x86_64_machine_effect_catalog` + `validate_x86_64_machine_effect_catalog` positive & fail-closed checks.
+    let mls32: |ce|::X86MachineEffectDecl = |ce|::x86_64_machine_effect_decl(|ce|::MSEM_PACKED_MUL_SUB_I32X4_REG, 0u32);
+    let lane_gpr: |ce|::X86MachineEffectDecl = |ce|::x86_64_machine_effect_decl(|ce|::MSEM_PACKED_LANE_TO_GPR, 0u32);
+    assert_true(mls32.ok && mls32.size_kind == |fe|::SIZE_ENCODER_RESOLVED && mls32.min_bytes == 5u16 && mls32.max_bytes == 10u16 && mls32.read_mask == 7u16
+        && mls32.write_mask == 8u16);
+    assert_true(lane_gpr.ok && lane_gpr.size_kind == |fe|::SIZE_EXACT && lane_gpr.min_bytes == 6u16 && lane_gpr.read_mask == 1u16 && lane_gpr.write_mask == 2u16);
+    assert_true(!|ce|::x86_64_machine_effect_decl(|ce|::MSEM_PACKED_MUL_SUB_I32X4_REG, 1u32).ok);
+    assert_true(!|ce|::x86_64_machine_effect_decl(|ce|::MSEM_PACKED_LANE_TO_GPR, 1u32).ok);
+    assert_true(!|ce|::x86_64_machine_effect_decl(|ce|::MSEM_CATALOG_MAX + 1u16, 0u32).ok);
+
     let lin: |tp|::NativeTarget = |tp|::target_linux_x64();
     let mac: |tp|::NativeTarget = |tp|::target_macos_x64();
     let win: |tp|::NativeTarget = |tp|::target_windows_x64();
+    let catalog_len: u64 = |ce|::MSEM_CATALOG_MAX as u64;
     let built: |ce|::X86MachineEffectCatalogResult = |x86_ep|::x86_64_machine_effect_catalog(lin, |tp|::ARCH_X86_64, @mutable bufs.effect_decls[..]);
-    assert_true(built.ok && built.error_code == |ce|::EFF_ERR_NONE && built.count == (|ce|::MSEM_CATALOG_MAX as u64));
+    assert_true(built.ok && built.error_code == |ce|::EFF_ERR_NONE && built.count == catalog_len);
 
-    let v_lin: |ce|::X86MachineEffectCatalogResult = |x86_ep|::x86_64_validate_machine_effect_catalog(lin, |tp|::ARCH_X86_64, @bufs.effect_decls[0u64..234u64]);
-    let v_mac: |ce|::X86MachineEffectCatalogResult = |x86_ep|::x86_64_validate_machine_effect_catalog(mac, |tp|::ARCH_X86_64, @bufs.effect_decls[0u64..234u64]);
-    let v_win: |ce|::X86MachineEffectCatalogResult = |x86_ep|::x86_64_validate_machine_effect_catalog(win, |tp|::ARCH_X86_64, @bufs.effect_decls[0u64..234u64]);
-    assert_true(v_lin.ok && v_lin.count == 234u64 && v_mac.ok && v_win.ok);
+    let v_lin: |ce|::X86MachineEffectCatalogResult = |x86_ep|::x86_64_validate_machine_effect_catalog(
+        lin,
+        |tp|::ARCH_X86_64,
+        @bufs.effect_decls[0u64..catalog_len]
+    );
+    let v_mac: |ce|::X86MachineEffectCatalogResult = |x86_ep|::x86_64_validate_machine_effect_catalog(
+        mac,
+        |tp|::ARCH_X86_64,
+        @bufs.effect_decls[0u64..catalog_len]
+    );
+    let v_win: |ce|::X86MachineEffectCatalogResult = |x86_ep|::x86_64_validate_machine_effect_catalog(
+        win,
+        |tp|::ARCH_X86_64,
+        @bufs.effect_decls[0u64..catalog_len]
+    );
+    assert_true(v_lin.ok && v_lin.count == catalog_len && v_mac.ok && v_win.ok);
 
     // 5a. Architecture mismatch & capacity exceeded fail closed.
     let bad_arch: |ce|::X86MachineEffectCatalogResult = |x86_ep|::x86_64_machine_effect_catalog(
@@ -2424,7 +2446,7 @@ public machine test_machine_effect_catalog_parity_validator_and_facade(
     let dup_val: |ce|::X86MachineEffectCatalogResult = |x86_ep|::x86_64_validate_machine_effect_catalog(
         lin,
         |tp|::ARCH_X86_64,
-        @bufs.effect_decls[0u64..234u64]
+        @bufs.effect_decls[0u64..catalog_len]
     );
     assert_true(!dup_val.ok && dup_val.error_code == |ce|::EFF_ERR_UNSORTED_OR_DUPLICATE && dup_val.bad_index == 1u64);
     bufs.effect_decls[1u64] = saved_row1;
@@ -2436,7 +2458,7 @@ public machine test_machine_effect_catalog_parity_validator_and_facade(
     let unsort_val: |ce|::X86MachineEffectCatalogResult = |x86_ep|::x86_64_validate_machine_effect_catalog(
         lin,
         |tp|::ARCH_X86_64,
-        @bufs.effect_decls[0u64..234u64]
+        @bufs.effect_decls[0u64..catalog_len]
     );
     assert_true(!unsort_val.ok && unsort_val.error_code == |ce|::EFF_ERR_UNSORTED_OR_DUPLICATE && unsort_val.bad_index == 1u64);
     bufs.effect_decls[0u64] = saved_row0;
@@ -2448,7 +2470,7 @@ public machine test_machine_effect_catalog_parity_validator_and_facade(
     let bad_bounds: |ce|::X86MachineEffectCatalogResult = |x86_ep|::x86_64_validate_machine_effect_catalog(
         lin,
         |tp|::ARCH_X86_64,
-        @bufs.effect_decls[0u64..234u64]
+        @bufs.effect_decls[0u64..catalog_len]
     );
     assert_true(!bad_bounds.ok && bad_bounds.error_code == |ce|::EFF_ERR_INVALID_SIZE_BOUNDS && bad_bounds.bad_index == 0u64);
     bufs.effect_decls[0u64] = saved_row0;
@@ -2459,7 +2481,7 @@ public machine test_machine_effect_catalog_parity_validator_and_facade(
     let bad_eff: |ce|::X86MachineEffectCatalogResult = |x86_ep|::x86_64_validate_machine_effect_catalog(
         lin,
         |tp|::ARCH_X86_64,
-        @bufs.effect_decls[0u64..234u64]
+        @bufs.effect_decls[0u64..catalog_len]
     );
     assert_true(!bad_eff.ok && bad_eff.error_code == |ce|::EFF_ERR_INVALID_EFFECT_CONSISTENCY && bad_eff.bad_index == 33u64);
     bufs.effect_decls[33u64] = saved_load64;
@@ -2470,7 +2492,7 @@ public machine test_machine_effect_catalog_parity_validator_and_facade(
     let bad_drift: |ce|::X86MachineEffectCatalogResult = |x86_ep|::x86_64_validate_machine_effect_catalog(
         lin,
         |tp|::ARCH_X86_64,
-        @bufs.effect_decls[0u64..234u64]
+        @bufs.effect_decls[0u64..catalog_len]
     );
     assert_true(!bad_drift.ok && bad_drift.error_code == |ce|::EFF_ERR_TARGET_SEMANTIC_MISMATCH && bad_drift.bad_index == 1u64);
     bufs.effect_decls[1u64] = saved_row1;
@@ -2480,7 +2502,7 @@ public machine test_machine_effect_catalog_parity_validator_and_facade(
     let bad_struct: |ce|::X86MachineEffectCatalogResult = |x86_ep|::x86_64_validate_machine_effect_catalog(
         lin,
         |tp|::ARCH_X86_64,
-        @bufs.effect_decls[0u64..234u64]
+        @bufs.effect_decls[0u64..catalog_len]
     );
     assert_true(!bad_struct.ok && bad_struct.error_code == |ce|::EFF_ERR_STRUCTURAL && bad_struct.bad_index == 0u64);
     bufs.effect_decls[0u64] = saved_row0;

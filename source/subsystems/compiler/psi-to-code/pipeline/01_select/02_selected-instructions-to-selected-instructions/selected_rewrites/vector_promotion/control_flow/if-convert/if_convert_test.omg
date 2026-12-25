@@ -63,6 +63,67 @@ public machine test_arm_safety_chains_and_mdefs()
     require_true(!|ic|::arm_instructions_are_safe(@clobber_arm[..], 1u64, false, |ic|::MAX_PER_ARM_INSTS, |ic|::MAX_PER_ARM_NON_COPY));
     require_true(|ic|::arm_instructions_are_safe(@clobber_arm[..], 1u64, true, |ic|::MAX_PER_ARM_INSTS, |ic|::MAX_PER_ARM_NON_COPY));
 
+    // Ordered-difference ExactSubtractI64 admission (positive & negative twins).
+    let pair_ge: |ic|::OrderedDifferencePair = |ic|::ordered_difference_compared_pair(|ic|::COND_GE, true, 2u8, 1u32, 2u32);
+    require_true(pair_ge.valid && pair_ge.lhs == 1u32 && pair_ge.rhs == 2u32);
+    require_true(!|ic|::ordered_difference_compared_pair(|ic|::COND_EQ, true, 2u8, 1u32, 2u32).valid);
+    require_true(!|ic|::ordered_difference_compared_pair(|ic|::COND_NE, true, 2u8, 1u32, 2u32).valid);
+    require_true(!|ic|::ordered_difference_compared_pair(|ic|::COND_GE, true, 2u8, 1u32, 1u32).valid);
+    require_true(!|ic|::ordered_difference_compared_pair(|ic|::COND_GE, false, 2u8, 1u32, 2u32).valid);
+
+    let ob_arm: [|ic|::ArmInst; 1] = [|ic|::ArmInst { is_pure_gpr64: true, is_copy: false, has_mem_access: false, has_obligation: true, uses_flags: false, clobbers_flags: false, defines_flags: false }];
+    let exact_local: [|ic|::ExactSubtractCandidate; 1] = [|ic|::ExactSubtractCandidate { is_exact_subtract_i64: true, obligation: 10u64, operand_count: 3u8, left_vreg: 2u32, right_vreg: 1u32, local_obligation_count: 1u64, first_local_obligation: 10u64, inlined_obligation_count: 0u64, inlined_obligation_machine: 0u64, inlined_obligation_source: 0u64, has_inlined_machine: false, inlined_machine: 0u64 }];
+    let exact_inlined: [|ic|::ExactSubtractCandidate; 1] = [|ic|::ExactSubtractCandidate { is_exact_subtract_i64: true, obligation: 11u64, operand_count: 3u8, left_vreg: 1u32, right_vreg: 2u32, local_obligation_count: 0u64, first_local_obligation: 0u64, inlined_obligation_count: 1u64, inlined_obligation_machine: 5u64, inlined_obligation_source: 11u64, has_inlined_machine: true, inlined_machine: 5u64 }];
+    let exact_bad_pair: [|ic|::ExactSubtractCandidate; 1] = [|ic|::ExactSubtractCandidate { is_exact_subtract_i64: true, obligation: 10u64, operand_count: 3u8, left_vreg: 1u32, right_vreg: 3u32, local_obligation_count: 1u64, first_local_obligation: 10u64, inlined_obligation_count: 0u64, inlined_obligation_machine: 0u64, inlined_obligation_source: 0u64, has_inlined_machine: false, inlined_machine: 0u64 }];
+    let exact_extra_ob: [|ic|::ExactSubtractCandidate; 1] = [|ic|::ExactSubtractCandidate { is_exact_subtract_i64: true, obligation: 10u64, operand_count: 3u8, left_vreg: 1u32, right_vreg: 2u32, local_obligation_count: 2u64, first_local_obligation: 10u64, inlined_obligation_count: 0u64, inlined_obligation_machine: 0u64, inlined_obligation_source: 0u64, has_inlined_machine: false, inlined_machine: 0u64 }];
+    let exact_bad_machine: [|ic|::ExactSubtractCandidate; 1] = [|ic|::ExactSubtractCandidate { is_exact_subtract_i64: true, obligation: 11u64, operand_count: 3u8, left_vreg: 1u32, right_vreg: 2u32, local_obligation_count: 0u64, first_local_obligation: 0u64, inlined_obligation_count: 1u64, inlined_obligation_machine: 5u64, inlined_obligation_source: 11u64, has_inlined_machine: true, inlined_machine: 6u64 }];
+    require_true(!|ic|::arm_instructions_are_safe(@ob_arm[..], 1u64, false, |ic|::MAX_PER_ARM_INSTS, |ic|::MAX_PER_ARM_NON_COPY));
+    require_true(|ic|::arm_instructions_are_safe_with_ordered_diff(
+        @ob_arm[..],
+        @exact_local[..],
+        1u64,
+        false,
+        |ic|::MAX_PER_ARM_INSTS,
+        |ic|::MAX_PER_ARM_NON_COPY,
+        pair_ge
+    ));
+    require_true(|ic|::arm_instructions_are_safe_with_ordered_diff(
+        @ob_arm[..],
+        @exact_inlined[..],
+        1u64,
+        false,
+        |ic|::MAX_PER_ARM_INSTS,
+        |ic|::MAX_PER_ARM_NON_COPY,
+        pair_ge
+    ));
+    require_true(!|ic|::arm_instructions_are_safe_with_ordered_diff(
+        @ob_arm[..],
+        @exact_bad_pair[..],
+        1u64,
+        false,
+        |ic|::MAX_PER_ARM_INSTS,
+        |ic|::MAX_PER_ARM_NON_COPY,
+        pair_ge
+    ));
+    require_true(!|ic|::arm_instructions_are_safe_with_ordered_diff(
+        @ob_arm[..],
+        @exact_extra_ob[..],
+        1u64,
+        false,
+        |ic|::MAX_PER_ARM_INSTS,
+        |ic|::MAX_PER_ARM_NON_COPY,
+        pair_ge
+    ));
+    require_true(!|ic|::arm_instructions_are_safe_with_ordered_diff(
+        @ob_arm[..],
+        @exact_bad_machine[..],
+        1u64,
+        false,
+        |ic|::MAX_PER_ARM_INSTS,
+        |ic|::MAX_PER_ARM_NON_COPY,
+        pair_ge
+    ));
+
     // Arm chain following: B1 -> B2 -> B3 (join, pred_count=2) yields chain [1, 2], end=3.
     let cfg: [|ic|::ChainBlock; 4] = [
         |ic|::ChainBlock {

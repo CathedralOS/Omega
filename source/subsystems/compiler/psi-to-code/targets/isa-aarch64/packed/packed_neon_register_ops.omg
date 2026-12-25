@@ -1533,6 +1533,10 @@ public const NEON_BIN_CMP_GT_U16X8: u8 = 79u8;
 public const NEON_BIN_SUB_HALVING_U16X8: u8 = 80u8;
 public const NEON_BIN_SHIFT_LANES_I16X8: u8 = 81u8;
 public const NEON_BIN_SHIFT_LANES_U16X8: u8 = 82u8;
+public const NEON_BIN_WIDEN_MUL_I32X2_TO_I64X2: u8 = 83u8;
+public const NEON_BIN_WIDEN_MUL_HIGH_I32X4_TO_I64X2: u8 = 84u8;
+public const NEON_BIN_WIDEN_MUL_U32X2_TO_U64X2: u8 = 85u8;
+public const NEON_BIN_WIDEN_MUL_HIGH_U32X4_TO_U64X2: u8 = 86u8;
 
 machine neon_binary_reg_base_op(
     operation: u8
@@ -1621,6 +1625,10 @@ machine neon_binary_reg_base_op(
         operation == NEON_BIN_SUB_HALVING_U16X8 -> 0x6e602400u32,
         operation == NEON_BIN_SHIFT_LANES_I16X8 -> 0x4e604400u32,
         operation == NEON_BIN_SHIFT_LANES_U16X8 -> 0x6e604400u32,
+        operation == NEON_BIN_WIDEN_MUL_I32X2_TO_I64X2 -> 0x0ea0c000u32,
+        operation == NEON_BIN_WIDEN_MUL_HIGH_I32X4_TO_I64X2 -> 0x4ea0c000u32,
+        operation == NEON_BIN_WIDEN_MUL_U32X2_TO_U64X2 -> 0x2ea0c000u32,
+        operation == NEON_BIN_WIDEN_MUL_HIGH_U32X4_TO_U64X2 -> 0x6ea0c000u32,
         _ -> 0u32
     }
 }

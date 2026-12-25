@@ -8,6 +8,7 @@ public const INST_LOAD32: u8 = 5u8;
 public const INST_LOAD64: u8 = 6u8;
 public const INST_STORE: u8 = 7u8;
 public const INST_CALL_LIKE: u8 = 8u8;
+public const INST_IMAGE_ADDR: u8 = 9u8;
 
 public const ACCESS_NONE: u8 = 0u8;
 public const ACCESS_USE: u8 = 1u8;

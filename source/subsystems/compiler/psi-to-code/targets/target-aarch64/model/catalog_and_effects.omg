@@ -309,7 +309,17 @@ public const MSEM_PACKED_FROM_GPR64_PAIR: u16 = 163u16;
 public const MSEM_PACKED_WIDEN_DUP_U8X4_REG: u16 = 164u16;
 public const MSEM_TRAILING_ZEROS_U64: u16 = 165u16;
 public const MSEM_TRAILING_ZEROS_U32: u16 = 166u16;
-public const MSEM_MAX_SUPPORTED: u16 = 166u16;
+public const MSEM_PACKED_WIDEN_MUL_I32X2_TO_I64X2_REG: u16 = 167u16;
+public const MSEM_PACKED_WIDEN_MUL_HIGH_I32X4_TO_I64X2_REG: u16 = 168u16;
+public const MSEM_PACKED_WIDEN_MUL_U32X2_TO_U64X2_REG: u16 = 169u16;
+public const MSEM_PACKED_WIDEN_MUL_HIGH_U32X4_TO_U64X2_REG: u16 = 170u16;
+public const MSEM_PACKED_WIDEN_MUL_ADD_I32X2_TO_I64X2_REG: u16 = 171u16;
+public const MSEM_PACKED_WIDEN_MUL_ADD_HIGH_I32X4_TO_I64X2_REG: u16 = 172u16;
+public const MSEM_PACKED_WIDEN_MUL_ADD_U32X2_TO_U64X2_REG: u16 = 173u16;
+public const MSEM_PACKED_WIDEN_MUL_ADD_HIGH_U32X4_TO_U64X2_REG: u16 = 174u16;
+public const MSEM_PACKED_MUL_SUB_I32X4_REG: u16 = 175u16;
+public const MSEM_PACKED_LANE_TO_GPR: u16 = 176u16;
+public const MSEM_MAX_SUPPORTED: u16 = 176u16;
 public const MSEM_X86_ONLY_UNSUPPORTED: u16 = 999u16;
 
 // --- Data types ---
@@ -1657,6 +1667,16 @@ machine aarch64_extended_size(
         164u16 -> size_exact(8u16),
         165u16 -> size_exact(8u16),
         166u16 -> size_exact(8u16),
+        167u16 -> size_exact(4u16),
+        168u16 -> size_exact(4u16),
+        169u16 -> size_exact(4u16),
+        170u16 -> size_exact(4u16),
+        171u16 -> size_range(4u16, 12u16),
+        172u16 -> size_range(4u16, 12u16),
+        173u16 -> size_range(4u16, 12u16),
+        174u16 -> size_range(4u16, 12u16),
+        175u16 -> size_range(4u16, 12u16),
+        176u16 -> size_exact(4u16),
         _ -> size_exact(4u16)
     }
 }
@@ -3481,6 +3501,16 @@ machine aarch64_extended_encoded_effects(
         164u16 -> eff_reg_plain(1u8, 1u8, ul0(), ul0()),
         165u16 -> eff_reg_plain(1u8, 1u8, ul0(), ul0()),
         166u16 -> eff_reg_plain(1u8, 1u8, ul0(), ul0()),
+        167u16 -> eff_reg_plain(2u8, 1u8, ul0(), ul0()),
+        168u16 -> eff_reg_plain(2u8, 1u8, ul0(), ul0()),
+        169u16 -> eff_reg_plain(2u8, 1u8, ul0(), ul0()),
+        170u16 -> eff_reg_plain(2u8, 1u8, ul0(), ul0()),
+        171u16 -> eff_reg_plain(3u8, 1u8, ul0(), q28_31),
+        172u16 -> eff_reg_plain(3u8, 1u8, ul0(), q28_31),
+        173u16 -> eff_reg_plain(3u8, 1u8, ul0(), q28_31),
+        174u16 -> eff_reg_plain(3u8, 1u8, ul0(), q28_31),
+        175u16 -> eff_reg_plain(3u8, 1u8, ul0(), q28_31),
+        176u16 -> eff_reg_plain(1u8, 1u8, ul0(), ul0()),
         _ -> eff_reg_plain(0u8, 0u8, ul0(), ul0())
     }
 }
@@ -4265,9 +4295,9 @@ public machine aarch64_machine_effect_catalog(
         sem: u16,
         write_index: u64
     ) -> Aarch64EffectCatalogBuildResult
-        requires sem >= 1u16 && sem <= 167u16 && write_index <= decls_out.length
+        requires sem >= 1u16 && sem <= 177u16 && write_index <= decls_out.length
         ensures result.decl_len <= decls_out.length
-        terminates by 167u16 - sem {
+        terminates by 177u16 - sem {
         transition sem <= MSEM_MAX_SUPPORTED {
             true -> {
                 transition catalog_includes_semantic(sem, hosted_io) {

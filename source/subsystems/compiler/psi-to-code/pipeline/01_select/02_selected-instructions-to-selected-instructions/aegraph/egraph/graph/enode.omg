@@ -66,6 +66,7 @@ public const ENODE_VEC_SAT_ADD_I16X8: u8 = 54u8;
 public const ENODE_VEC_SAT_SUB_I16X8: u8 = 55u8;
 public const ENODE_MUL_IMM: u8 = 56u8;
 public const ENODE_EXTRACT_BITS: u8 = 57u8;
+public const ENODE_VEC_MUL_SUB_I32X4: u8 = 58u8;
 
 public const FNV_OFFSET_BASIS: u64 = 14695981039346656037u64;
 public const FNV_PRIME: u64 = 1099511628211u64;
@@ -321,6 +322,7 @@ public machine enode_arity(
         35u8 -> 3u8,
         39u8 -> 3u8,
         43u8 -> 3u8,
+        58u8 -> 3u8,
         _ -> 2u8
     }
 }
@@ -355,6 +357,7 @@ public machine enode_ab_commutative(
         47u8 -> true,
         48u8 -> true,
         54u8 -> true,
+        58u8 -> true,
         _ -> false
     }
 }

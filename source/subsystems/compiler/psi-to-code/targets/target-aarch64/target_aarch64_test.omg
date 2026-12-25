@@ -2208,10 +2208,45 @@ public machine test_pr3_machine_effect_catalog_validator_and_facade_exports(
     assert_true(|a64_ep|::aarch64_machine_effect_declaration(|ce|::MSEM_HOSTED_EXIT_PROCESS_I32, win, 0u32, false, 0u16).err == |ce|::EFF_ERR_TARGET_SEMANTIC_MISMATCH);
     assert_true(|a64_ep|::aarch64_machine_effect_declaration(|ce|::MSEM_HOSTED_WRITE_BYTE_I32, win, 0u32, false, 0u16).err == |ce|::EFF_ERR_TARGET_SEMANTIC_MISMATCH);
 
+    // 3b. AArch64 32-to-64 widening mul/MAC (167..=174), mls.4s (175), and lane-to-gpr (176).
+    let d_wmul32: |ce|::MachineEffectDecl = |a64_ep|::aarch64_machine_effect_declaration(|ce|::MSEM_PACKED_WIDEN_MUL_I32X2_TO_I64X2_REG, mac, 0u32, false, 0u16);
+    let d_wmul32_hi_u: |ce|::MachineEffectDecl = |a64_ep|::aarch64_machine_effect_declaration(
+        |ce|::MSEM_PACKED_WIDEN_MUL_HIGH_U32X4_TO_U64X2_REG,
+        mac,
+        0u32,
+        false,
+        0u16
+    );
+    let d_wmac32: |ce|::MachineEffectDecl = |a64_ep|::aarch64_machine_effect_declaration(
+        |ce|::MSEM_PACKED_WIDEN_MUL_ADD_I32X2_TO_I64X2_REG,
+        mac,
+        0u32,
+        false,
+        0u16
+    );
+    let d_wmac32_hi_u: |ce|::MachineEffectDecl = |a64_ep|::aarch64_machine_effect_declaration(
+        |ce|::MSEM_PACKED_WIDEN_MUL_ADD_HIGH_U32X4_TO_U64X2_REG,
+        mac,
+        0u32,
+        false,
+        0u16
+    );
+    let d_mls32: |ce|::MachineEffectDecl = |a64_ep|::aarch64_machine_effect_declaration(|ce|::MSEM_PACKED_MUL_SUB_I32X4_REG, mac, 0u32, false, 0u16);
+    let d_lane_gpr: |ce|::MachineEffectDecl = |a64_ep|::aarch64_machine_effect_declaration(|ce|::MSEM_PACKED_LANE_TO_GPR, mac, 0u32, false, 0u16);
+    assert_true(d_wmul32.err == |ce|::EFF_ERR_NONE && d_wmul32.size.kind == |fe|::SIZE_EXACT && d_wmul32.size.minimum_bytes == 4u16 && d_wmul32.effects.clobbers.len == 0u8);
+    assert_true(d_wmul32_hi_u.err == |ce|::EFF_ERR_NONE && d_wmul32_hi_u.size.minimum_bytes == 4u16 && d_wmul32_hi_u.effects.read_count == 2u8);
+    assert_true(d_wmac32.err == |ce|::EFF_ERR_NONE && d_wmac32.size.kind == |fe|::SIZE_ENCODER_RESOLVED && d_wmac32.size.minimum_bytes == 4u16
+        && d_wmac32.size.maximum_bytes == 12u16 && d_wmac32.effects.clobbers.len == 8u8);
+    assert_true(d_wmac32_hi_u.err == |ce|::EFF_ERR_NONE && d_wmac32_hi_u.size.maximum_bytes == 12u16 && d_wmac32_hi_u.effects.read_count == 3u8);
+    assert_true(d_mls32.err == |ce|::EFF_ERR_NONE && d_mls32.size.minimum_bytes == 4u16 && d_mls32.size.maximum_bytes == 12u16 && d_mls32.effects.clobbers.len == 8u8);
+    assert_true(d_lane_gpr.err == |ce|::EFF_ERR_NONE && d_lane_gpr.size.kind == |fe|::SIZE_EXACT && d_lane_gpr.size.minimum_bytes == 4u16 && d_lane_gpr.effects.read_count == 1u8
+        && d_lane_gpr.effects.clobbers.len == 0u8);
+    assert_true(|a64_ep|::aarch64_machine_effect_declaration(|ce|::MSEM_MAX_SUPPORTED + 1u16, mac, 0u32, false, 0u16).err == |ce|::EFF_ERR_TARGET_SEMANTIC_MISMATCH);
+
     // 4. Full catalog build & validate_aarch64_machine_effect_catalog (positive + fail-closed twins).
-    mutable decls: [|ce|::MachineEffectDecl; 170];
+    mutable decls: [|ce|::MachineEffectDecl; 180];
     let cat_mac: |ce|::Aarch64EffectCatalogBuildResult = |a64_ep|::aarch64_machine_effect_catalog(mac, |tp|::ARCH_AARCH64, @mutable decls[..]);
-    assert_true(cat_mac.err == |ce|::EFF_ERR_NONE && cat_mac.abi == |ck|::ABI_DARWIN && cat_mac.decl_len == 163u64);
+    assert_true(cat_mac.err == |ce|::EFF_ERR_NONE && cat_mac.abi == |ck|::ABI_DARWIN && cat_mac.decl_len == 173u64);
     let val_mac: |ce|::Aarch64EffectCatalogValidationResult = |a64_ep|::aarch64_validate_machine_effect_catalog(
         mac,
         |tp|::ARCH_AARCH64,
@@ -2228,11 +2263,11 @@ public machine test_pr3_machine_effect_catalog_validator_and_facade_exports(
     assert_true(val_cross.err == |ce|::EFF_ERR_TARGET_SEMANTIC_MISMATCH);
 
     let cat_lin: |ce|::Aarch64EffectCatalogBuildResult = |a64_ep|::aarch64_machine_effect_catalog(lin, |tp|::ARCH_AARCH64, @mutable decls[..]);
-    assert_true(cat_lin.err == |ce|::EFF_ERR_NONE && cat_lin.abi == |ck|::ABI_AAPCS64 && cat_lin.decl_len == 163u64);
+    assert_true(cat_lin.err == |ce|::EFF_ERR_NONE && cat_lin.abi == |ck|::ABI_AAPCS64 && cat_lin.decl_len == 173u64);
     assert_true(|a64_ep|::aarch64_validate_machine_effect_catalog(lin, |tp|::ARCH_AARCH64, @decls[0u64..cat_lin.decl_len]).err == |ce|::EFF_ERR_NONE);
 
     let cat_win: |ce|::Aarch64EffectCatalogBuildResult = |a64_ep|::aarch64_machine_effect_catalog(win, |tp|::ARCH_AARCH64, @mutable decls[..]);
-    assert_true(cat_win.err == |ce|::EFF_ERR_NONE && cat_win.abi == |ck|::ABI_DARWIN && cat_win.decl_len == 161u64);
+    assert_true(cat_win.err == |ce|::EFF_ERR_NONE && cat_win.abi == |ck|::ABI_DARWIN && cat_win.decl_len == 171u64);
     assert_true(|a64_ep|::aarch64_validate_machine_effect_catalog(win, |tp|::ARCH_AARCH64, @decls[0u64..cat_win.decl_len]).err == |ce|::EFF_ERR_NONE);
 
     // Builder fail-closed twins: x86_64 target and too-small buffer.

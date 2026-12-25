@@ -757,4 +757,238 @@ public machine test_same_block_cse_preserves_fixed_view_and_clobber_constraints(
         @mutable bufs.prov_moves[..]
     );
     require_true(non_clobber_res.changed && non_clobber_res.kept_len == 2u64 && bufs.insts[1u64].op1 == 1u64);
+
+    // 4. Content-keyed ImageAddress byte-literal CSE (positive, alignment/content mismatch, and fallback).
+    let lit_pool: [u8; 8] = [1u8, 2u8, 3u8, 4u8, 1u8, 2u8, 3u8, 9u8];
+    mutable lit_interner: [|cse|::LiteralContentInternerEntry; 4];
+    mutable preserved: [|cse|::PreservedImageOwner; 4];
+    mutable img_insts: [|regs|::InstRec; 4];
+    img_insts[0u64] = |regs|::inst_empty();
+    img_insts[0u64].kind = |regs|::INST_IMAGE_ADDR;
+    img_insts[0u64].op_count = 1u8;
+    img_insts[0u64].op0 = 1u64;
+    img_insts[0u64].op0_access = |regs|::ACCESS_DEF;
+    img_insts[1u64] = |regs|::inst_empty();
+    img_insts[1u64].kind = |regs|::INST_IMAGE_ADDR;
+    img_insts[1u64].op_count = 1u8;
+    img_insts[1u64].op0 = 2u64;
+    img_insts[1u64].op0_access = |regs|::ACCESS_DEF;
+    img_insts[2u64] = |regs|::inst_empty();
+    img_insts[2u64].kind = |regs|::INST_OTHER;
+    img_insts[2u64].op_count = 2u8;
+    img_insts[2u64].op0 = 1u64;
+    img_insts[2u64].op0_access = |regs|::ACCESS_USE;
+    img_insts[2u64].op1 = 2u64;
+    img_insts[2u64].op1_access = |regs|::ACCESS_USE;
+    mutable img_facts: [|regs|::RegisterFacts; 4];
+    require_true(|regs|::collect(@img_insts[0u64..3u64], @none[..], @mutable img_facts[..]));
+    mutable img_meta: [|cse|::VregMeta; 4];
+    img_meta[1u64] = |cse|::VregMeta { valid: true, reg_class: 1u8, scalar_type: 1u8 };
+    img_meta[2u64] = |cse|::VregMeta { valid: true, reg_class: 1u8, scalar_type: 1u8 };
+    let lit_facts_match: [|cse|::ImageAddrLiteralFact; 3] = [
+        |cse|::ImageAddrLiteralFact {
+            has_published: true,
+            owner_id: 1u32,
+            operation_id: 10u32,
+            place_id: 1u32,
+            bytes_start: 0u64,
+            bytes_len: 4u64,
+            alignment: 16u8,
+            surviving_owner_op: 77u32
+        },
+        |cse|::ImageAddrLiteralFact {
+            has_published: true,
+            owner_id: 2u32,
+            operation_id: 20u32,
+            place_id: 2u32,
+            bytes_start: 0u64,
+            bytes_len: 4u64,
+            alignment: 16u8,
+            surviving_owner_op: 88u32
+        },
+        |cse|::ImageAddrLiteralFact {
+            has_published: false,
+            owner_id: 0u32,
+            operation_id: 0u32,
+            place_id: 0u32,
+            bytes_start: 0u64,
+            bytes_len: 0u64,
+            alignment: 0u8,
+            surviving_owner_op: 0u32
+        }
+    ];
+    let img_hit: |cse|::CseWithLiteralsResult = |cse|::cse_same_block_with_literals(
+        0u64,
+        @mutable img_insts[..],
+        3u64,
+        @img_facts[..],
+        @img_meta[..],
+        @lit_facts_match[..],
+        @lit_pool[..],
+        @mutable lit_interner[..],
+        false,
+        @mutable bufs.seen[..],
+        @mutable bufs.repl_map[..],
+        @mutable bufs.delete_flags[..],
+        @mutable bufs.prov_moves[..],
+        @mutable preserved[..]
+    );
+    require_true(img_hit.changed && img_hit.kept_len == 2u64 && img_insts[1u64].op1 == 1u64 && img_hit.preserved_owner_count == 1u64 && preserved[0u64].prev_idx == 0u64
+        && preserved[0u64].owner_operation == 77u32);
+
+    // Negative twin: different bytes do not merge.
+    img_insts[1u64].kind = |regs|::INST_IMAGE_ADDR;
+    img_insts[1u64].op_count = 1u8;
+    img_insts[1u64].op0 = 2u64;
+    img_insts[1u64].op0_access = |regs|::ACCESS_DEF;
+    img_insts[2u64].op1 = 2u64;
+    let lit_facts_diff: [|cse|::ImageAddrLiteralFact; 3] = [
+        |cse|::ImageAddrLiteralFact {
+            has_published: true,
+            owner_id: 1u32,
+            operation_id: 10u32,
+            place_id: 1u32,
+            bytes_start: 0u64,
+            bytes_len: 4u64,
+            alignment: 16u8,
+            surviving_owner_op: 77u32
+        },
+        |cse|::ImageAddrLiteralFact {
+            has_published: true,
+            owner_id: 2u32,
+            operation_id: 20u32,
+            place_id: 2u32,
+            bytes_start: 4u64,
+            bytes_len: 4u64,
+            alignment: 16u8,
+            surviving_owner_op: 88u32
+        },
+        |cse|::ImageAddrLiteralFact {
+            has_published: false,
+            owner_id: 0u32,
+            operation_id: 0u32,
+            place_id: 0u32,
+            bytes_start: 0u64,
+            bytes_len: 0u64,
+            alignment: 0u8,
+            surviving_owner_op: 0u32
+        }
+    ];
+    let img_diff: |cse|::CseWithLiteralsResult = |cse|::cse_same_block_with_literals(
+        0u64,
+        @mutable img_insts[..],
+        3u64,
+        @img_facts[..],
+        @img_meta[..],
+        @lit_facts_diff[..],
+        @lit_pool[..],
+        @mutable lit_interner[..],
+        false,
+        @mutable bufs.seen[..],
+        @mutable bufs.repl_map[..],
+        @mutable bufs.delete_flags[..],
+        @mutable bufs.prov_moves[..],
+        @mutable preserved[..]
+    );
+    require_true(!img_diff.changed && img_diff.kept_len == 3u64);
+
+    // Negative twin: different alignment does not merge; missing publication falls back to exact key.
+    let lit_facts_align: [|cse|::ImageAddrLiteralFact; 3] = [
+        |cse|::ImageAddrLiteralFact {
+            has_published: true,
+            owner_id: 1u32,
+            operation_id: 10u32,
+            place_id: 1u32,
+            bytes_start: 0u64,
+            bytes_len: 4u64,
+            alignment: 8u8,
+            surviving_owner_op: 77u32
+        },
+        |cse|::ImageAddrLiteralFact {
+            has_published: true,
+            owner_id: 2u32,
+            operation_id: 20u32,
+            place_id: 2u32,
+            bytes_start: 0u64,
+            bytes_len: 4u64,
+            alignment: 16u8,
+            surviving_owner_op: 88u32
+        },
+        |cse|::ImageAddrLiteralFact {
+            has_published: false,
+            owner_id: 0u32,
+            operation_id: 0u32,
+            place_id: 0u32,
+            bytes_start: 0u64,
+            bytes_len: 0u64,
+            alignment: 0u8,
+            surviving_owner_op: 0u32
+        }
+    ];
+    let img_align: |cse|::CseWithLiteralsResult = |cse|::cse_same_block_with_literals(
+        0u64,
+        @mutable img_insts[..],
+        3u64,
+        @img_facts[..],
+        @img_meta[..],
+        @lit_facts_align[..],
+        @lit_pool[..],
+        @mutable lit_interner[..],
+        false,
+        @mutable bufs.seen[..],
+        @mutable bufs.repl_map[..],
+        @mutable bufs.delete_flags[..],
+        @mutable bufs.prov_moves[..],
+        @mutable preserved[..]
+    );
+    require_true(!img_align.changed && img_align.kept_len == 3u64);
+    let lit_facts_unpub: [|cse|::ImageAddrLiteralFact; 3] = [
+        |cse|::ImageAddrLiteralFact {
+            has_published: false,
+            owner_id: 1u32,
+            operation_id: 10u32,
+            place_id: 1u32,
+            bytes_start: 0u64,
+            bytes_len: 4u64,
+            alignment: 16u8,
+            surviving_owner_op: 77u32
+        },
+        |cse|::ImageAddrLiteralFact {
+            has_published: false,
+            owner_id: 2u32,
+            operation_id: 20u32,
+            place_id: 2u32,
+            bytes_start: 0u64,
+            bytes_len: 4u64,
+            alignment: 16u8,
+            surviving_owner_op: 88u32
+        },
+        |cse|::ImageAddrLiteralFact {
+            has_published: false,
+            owner_id: 0u32,
+            operation_id: 0u32,
+            place_id: 0u32,
+            bytes_start: 0u64,
+            bytes_len: 0u64,
+            alignment: 0u8,
+            surviving_owner_op: 0u32
+        }
+    ];
+    let img_unpub: |cse|::CseWithLiteralsResult = |cse|::cse_same_block_with_literals(
+        0u64,
+        @mutable img_insts[..],
+        3u64,
+        @img_facts[..],
+        @img_meta[..],
+        @lit_facts_unpub[..],
+        @lit_pool[..],
+        @mutable lit_interner[..],
+        false,
+        @mutable bufs.seen[..],
+        @mutable bufs.repl_map[..],
+        @mutable bufs.delete_flags[..],
+        @mutable bufs.prov_moves[..],
+        @mutable preserved[..]
+    );
+    require_true(!img_unpub.changed && img_unpub.kept_len == 3u64);
 }

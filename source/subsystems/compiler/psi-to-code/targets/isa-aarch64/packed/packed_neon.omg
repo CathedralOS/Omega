@@ -47,6 +47,11 @@ public const ACC_SDOT_I8X16: u8 = 7u8;
 public const ACC_UMLAL2_U8X16: u8 = 8u8;
 public const ACC_SMLAL_I16X4: u8 = 9u8;
 public const ACC_SMLAL2_I16X8: u8 = 10u8;
+public const ACC_MLS_I32X4: u8 = 11u8;
+public const ACC_SMLAL_I32X2: u8 = 12u8;
+public const ACC_SMLAL2_I32X4: u8 = 13u8;
+public const ACC_UMLAL_U32X2: u8 = 14u8;
+public const ACC_UMLAL2_U32X4: u8 = 15u8;
 
 // Narrowing pair kinds.
 public const NARROW_PAIR_SQXTN_I32_I16: u8 = 0u8;
@@ -653,7 +658,13 @@ machine acc_op_word(
         kind == ACC_SDOT_I8X16 -> 0x4e809400u32,
         kind == ACC_UMLAL2_U8X16 -> 0x6e208000u32,
         kind == ACC_SMLAL_I16X4 -> 0x0e608000u32,
-        _ -> 0x4e608000u32
+        kind == ACC_SMLAL2_I16X8 -> 0x4e608000u32,
+        kind == ACC_MLS_I32X4 -> 0x6ea09400u32,
+        kind == ACC_SMLAL_I32X2 -> 0x0ea08000u32,
+        kind == ACC_SMLAL2_I32X4 -> 0x4ea08000u32,
+        kind == ACC_UMLAL_U32X2 -> 0x2ea08000u32,
+        kind == ACC_UMLAL2_U32X4 -> 0x6ea08000u32,
+        _ -> 0u32
     }
 }
 
@@ -714,7 +725,7 @@ public machine encode_packed_acc_reg(
     out: @mutable [u8]
 ) -> |io|::AppendBytesResult
     ensures result.next_len <= out.length {
-    transition kind <= ACC_SMLAL2_I16X8 && first_byte < 32u8 && byte < 32u8 && char_byte < 32u8 && depth < 32u8 {
+    transition kind <= ACC_UMLAL2_U32X4 && first_byte < 32u8 && byte < 32u8 && char_byte < 32u8 && depth < 32u8 {
         true -> {
             transition baseline_fallback && (kind == ACC_UDOT_U8X16 || kind == ACC_SDOT_I8X16) {
                 true -> {
@@ -755,19 +766,29 @@ public machine encode_packed_acc_reg(
                 },
                 false -> {
                     let operation: u32 = acc_op_word(kind);
-                    transition {
-                        depth == char_byte -> push_w(out, 0u64, word_neon_rrr(operation, depth, first_byte, byte)),
-                        depth != first_byte && depth != byte ->
-                            push_w2(out, 0u64, word_neon_rrr(1319115776u32, depth, char_byte, char_byte), word_neon_rrr(operation, depth, first_byte, byte)),
-                        _ -> {
-                            let scratch: u8 = pick_acc_scratch_31_down_28(first_byte, byte, char_byte);
-                            push_w3(
-                                out,
-                                0u64,
-                                word_neon_rrr(1319115776u32, scratch, char_byte, char_byte),
-                                word_neon_rrr(operation, scratch, first_byte, byte),
-                                word_neon_rrr(1319115776u32, depth, scratch, scratch)
-                            )
+                    transition operation == 0u32 {
+                        true -> fail_at(0u64),
+                        false -> {
+                            transition {
+                                depth == char_byte -> push_w(out, 0u64, word_neon_rrr(operation, depth, first_byte, byte)),
+                                depth != first_byte && depth != byte ->
+                                    push_w2(
+                                        out,
+                                        0u64,
+                                        word_neon_rrr(1319115776u32, depth, char_byte, char_byte),
+                                        word_neon_rrr(operation, depth, first_byte, byte)
+                                    ),
+                                _ -> {
+                                    let scratch: u8 = pick_acc_scratch_31_down_28(first_byte, byte, char_byte);
+                                    push_w3(
+                                        out,
+                                        0u64,
+                                        word_neon_rrr(1319115776u32, scratch, char_byte, char_byte),
+                                        word_neon_rrr(operation, scratch, first_byte, byte),
+                                        word_neon_rrr(1319115776u32, depth, scratch, scratch)
+                                    )
+                                }
+                            }
                         }
                     }
                 }
@@ -979,5 +1000,61 @@ public machine encode_packed_mem_binary_16(
                 1031798784u32 | ((dst_ptr as u32) << 5u32) // str q0, [dst]
             ),
         false -> fail_at(0u64)
+    }
+}
+
+// Returns the `umov` / `smov` opcode word (without register fields) that copies
+// lane `lane_index` of a `lane_bytes`-wide 128-bit vector arrangement into a GPR.
+// Fails closed with 0u32 for invalid widths, out-of-bounds lanes, or 64-bit sign extension.
+public machine lane_to_gpr_word(
+    lane_bytes: u8,
+    lane_index: u8,
+    sign_extend: bool8
+) -> u32 {
+    let size_marker: u32 = match lane_bytes {
+        1u8 -> 1u32,
+        2u8 -> 2u32,
+        4u8 -> 4u32,
+        8u8 -> 8u32,
+        _ -> 0u32
+    };
+    let index_shift: u32 = match lane_bytes {
+        1u8 -> 1u32,
+        2u8 -> 2u32,
+        4u8 -> 3u32,
+        8u8 -> 4u32,
+        _ -> 0u32
+    };
+    let in_bounds: bool8 = size_marker != 0u32 && (lane_index as u32) * (lane_bytes as u32) < 16u32 && !(sign_extend && lane_bytes == 8u8);
+    transition in_bounds {
+        false -> 0u32,
+        true -> {
+            let imm5: u32 = size_marker | ((lane_index as u32) << index_shift);
+            let base_word: u32 = match sign_extend {
+                true -> 0x4e002c00u32, // smov xD, vN.{b,h,s}[k]
+                false ->
+                    match lane_bytes == 8u8 {
+                        true -> 0x4e003c00u32, // umov xD, vN.d[k]
+                        false -> 0x0e003c00u32 // umov wD, vN.{b,h,s}[k]
+                    }
+            };
+            base_word | (imm5 << 16u32)
+        }
+    }
+}
+
+public machine encode_packed_lane_to_gpr(
+    lane_bytes: u8,
+    lane_index: u8,
+    sign_extend: bool8,
+    source_vec: u8,
+    destination_gpr: u8,
+    out: @mutable [u8]
+) -> |io|::AppendBytesResult
+    ensures result.next_len <= out.length {
+    let opcode_word: u32 = lane_to_gpr_word(lane_bytes, lane_index, sign_extend);
+    transition opcode_word != 0u32 && source_vec < 32u8 && destination_gpr <= 30u8 {
+        false -> fail_at(0u64),
+        true -> push_w(out, 0u64, opcode_word | ((source_vec as u32) << 5u32) | (destination_gpr as u32))
     }
 }

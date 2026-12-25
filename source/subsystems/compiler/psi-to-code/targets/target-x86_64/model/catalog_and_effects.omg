@@ -411,8 +411,10 @@ public const MSEM_PACKED_LOAD_128_INDEXED: u16 = 231u16;
 public const MSEM_PACKED_STORE_128_INDEXED: u16 = 232u16;
 public const MSEM_PACKED_LOAD_256_INDEXED: u16 = 233u16;
 public const MSEM_PACKED_STORE_256_INDEXED: u16 = 234u16;
+public const MSEM_PACKED_MUL_SUB_I32X4_REG: u16 = 235u16;
+public const MSEM_PACKED_LANE_TO_GPR: u16 = 236u16;
 
-public const MSEM_CATALOG_MAX: u16 = 234u16;
+public const MSEM_CATALOG_MAX: u16 = 236u16;
 
 // Core x86-64 RegisterConstraintKey instruction indices (`operation_keys.rs`).
 public const KEY_SYSTEM_V_RETURN_IDX: u32 = 0u32;
@@ -3184,6 +3186,9 @@ machine packed_effect_decl(
         232u16 -> mem_single_decl(semantic, variant, MEM_PACKED_VEC_STORE, er, 5u16, 10u16, 7u16, 0u16, 0u8, 0u8, false),
         233u16 -> mem_single_decl(semantic, variant, MEM_PACKED_VEC_LOAD, er, 5u16, 10u16, 3u16, 4u16, 0u8, 0u8, false),
         234u16 -> mem_single_decl(semantic, variant, MEM_PACKED_VEC_STORE, er, 5u16, 10u16, 7u16, 0u16, 0u8, 0u8, false),
+        235u16 -> plain_range_decl(semantic, variant, 5u16, 10u16, 7u16, 8u16, 0u8),
+        // x86-64 never selects `PackedLaneToGpr` and its encoder refuses it; mirror `vpextr*` sizing so catalog stays total.
+        236u16 -> plain_exact_decl(semantic, variant, 6u16, 1u16, 2u16),
         _ -> fail_decl(semantic, variant, EFF_ERR_TARGET_SEMANTIC_MISMATCH)
     }
 }

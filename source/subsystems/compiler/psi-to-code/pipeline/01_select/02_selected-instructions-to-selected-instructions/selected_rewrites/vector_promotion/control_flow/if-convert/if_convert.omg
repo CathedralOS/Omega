@@ -133,6 +133,62 @@ public machine invert_select_condition(
     }
 }
 
+public data OrderedDifferencePair [copy] {
+    valid: bool8;
+    lhs: u32;
+    rhs: u32;
+}
+
+public data ExactSubtractCandidate [copy] {
+    is_exact_subtract_i64: bool8;
+    obligation: u64;
+    operand_count: u8;
+    left_vreg: u32;
+    right_vreg: u32;
+    local_obligation_count: u64;
+    first_local_obligation: u64;
+    inlined_obligation_count: u64;
+    inlined_obligation_machine: u64;
+    inlined_obligation_source: u64;
+    has_inlined_machine: bool8;
+    inlined_machine: u64;
+}
+
+// Mirrors `arm_lowering_and_branch_extract.rs::ordered_difference_compared_pair`:
+// returns the distinct register pair compared by an ordering `CompareI64` at the
+// diamond header's trailing flag group, or `valid: false` otherwise.
+public machine ordered_difference_compared_pair(
+    cond: u8,
+    cmp_is_compare_i64: bool8,
+    cmp_operand_count: u8,
+    cmp_lhs: u32,
+    cmp_rhs: u32
+) -> OrderedDifferencePair {
+    let is_ordering: bool8 = cond == COND_LT || cond == COND_GE || cond == COND_LE || cond == COND_GT || cond == COND_LO || cond == COND_HS || cond == COND_LS
+        || cond == COND_HI;
+    let valid: bool8 = is_ordering && cmp_is_compare_i64 && cmp_operand_count == 2u8 && cmp_lhs != cmp_rhs;
+    match valid {
+        true -> OrderedDifferencePair { valid: true, lhs: cmp_lhs, rhs: cmp_rhs },
+        false -> OrderedDifferencePair { valid: false, lhs: 0u32, rhs: 0u32 }
+    }
+}
+
+// Mirrors `arm_lowering_and_branch_extract.rs::is_ordered_difference_exact_subtract`:
+// admits an `ExactSubtractI64` instruction only when its operands are the exact
+// compared register pair (in either order) and it carries only its own obligation
+// (either one local obligation or one matching inlined obligation).
+public machine is_ordered_difference_exact_subtract(
+    candidate: ExactSubtractCandidate,
+    compared_pair: OrderedDifferencePair
+) -> bool8 {
+    let matches_pair: bool8 = (candidate.left_vreg == compared_pair.lhs && candidate.right_vreg == compared_pair.rhs) || (candidate.left_vreg == compared_pair.rhs
+        && candidate.right_vreg == compared_pair.lhs);
+    let own_local_obligation: bool8 = candidate.local_obligation_count == 1u64 && candidate.inlined_obligation_count == 0u64 && candidate.first_local_obligation == candidate.obligation;
+    let own_inlined_obligation: bool8 = candidate.local_obligation_count == 0u64 && candidate.inlined_obligation_count == 1u64 && candidate.inlined_obligation_source == candidate.obligation
+        && candidate.has_inlined_machine && candidate.inlined_machine == candidate.inlined_obligation_machine;
+    compared_pair.valid && candidate.is_exact_subtract_i64 && candidate.operand_count == 3u8 && matches_pair && (own_local_obligation || own_inlined_obligation)
+}
+
 // Checks whether a slice of arm instructions is side-effect-free, within the
 // per-arm instruction/non-copy limits, and preserves live condition flags
 // unless `allow_flag_clobber` is true. Mirrors `arm_instructions_are_safe_with_limits`.
@@ -144,17 +200,43 @@ public machine arm_instructions_are_safe(
     max_non_copy: u64
 ) -> bool8
     requires count <= insts.length {
+    let empty_candidates: [ExactSubtractCandidate; 0] = [];
+    arm_instructions_are_safe_with_ordered_diff(
+        insts,
+        @empty_candidates[..],
+        count,
+        allow_flag_clobber,
+        max_insts,
+        max_non_copy,
+        OrderedDifferencePair { valid: false, lhs: 0u32, rhs: 0u32 }
+    )
+}
+
+// Extended arm safety check admitting `ExactSubtractI64` obligations matching the
+// diamond header's ordered-difference comparison pair without relaxing any other refusal.
+public machine arm_instructions_are_safe_with_ordered_diff(
+    insts: @[ArmInst],
+    exact_candidates: @[ExactSubtractCandidate],
+    count: u64,
+    allow_flag_clobber: bool8,
+    max_insts: u64,
+    max_non_copy: u64,
+    compared_pair: OrderedDifferencePair
+) -> bool8
+    requires count <= insts.length {
     match count > max_insts {
         true -> false,
-        _ -> scan(insts, 0u64, count, allow_flag_clobber, max_non_copy, 0u64, false)
+        _ -> scan(insts, exact_candidates, 0u64, count, allow_flag_clobber, max_non_copy, compared_pair, 0u64, false)
     }
 
     machine scan(
         insts: @[ArmInst],
+        exact_candidates: @[ExactSubtractCandidate],
         index: u64,
         count: u64,
         allow_flag_clobber: bool8,
         max_non_copy: u64,
+        compared_pair: OrderedDifferencePair,
         non_copy: u64,
         local_flags_defined: bool8
     ) -> bool8
@@ -163,7 +245,11 @@ public machine arm_instructions_are_safe(
         transition index < count {
             true -> {
                 let row: ArmInst = insts[index];
-                let bad_op: bool8 = !row.is_pure_gpr64 || row.has_mem_access || row.has_obligation;
+                let admitted_ordered_diff: bool8 = row.has_obligation && index < exact_candidates.length && is_ordered_difference_exact_subtract(
+                    exact_candidates[index],
+                    compared_pair
+                );
+                let bad_op: bool8 = !row.is_pure_gpr64 || row.has_mem_access || (row.has_obligation && !admitted_ordered_diff);
                 let bad_flags: bool8 = (row.uses_flags && !local_flags_defined) || ((row.clobbers_flags || row.defines_flags) && !allow_flag_clobber);
                 match bad_op || bad_flags {
                     true -> false,
@@ -183,7 +269,7 @@ public machine arm_instructions_are_safe(
                                             _ -> local_flags_defined
                                         }
                                 };
-                                scan(insts, index + 1u64, count, allow_flag_clobber, max_non_copy, next_nc, next_flags)
+                                scan(insts, exact_candidates, index + 1u64, count, allow_flag_clobber, max_non_copy, compared_pair, next_nc, next_flags)
                             }
                         }
                     }
