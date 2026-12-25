@@ -25,6 +25,7 @@ use packed/packed_simd.omg as ps;
 use packed/packed_width_changes.omg as pwc;
 use packed/packed_planar_u8.omg as ppu;
 use packed/packed_avx2_vector256.omg as pa256;
+use packed/packed_avx512.omg as pa512;
 use packed/packed_register_ops.omg as pro;
 use packed/packed_memory_ops.omg as pmo;
 use memory/memory_validation_and_effects.omg as mve;
@@ -2920,6 +2921,7 @@ public machine test_isa_x86_cases(
     with_isa_x86_bufs::<test_packed_128_reg_catalog_and_composites>();
     with_isa_x86_bufs::<test_avx2_256_indexed_frame_and_planar_u8>();
     with_isa_x86_bufs::<test_legacy_sse_width_mem_and_float_minmax_mem>();
+    with_isa_x86_bufs::<test_evex_avx512_and_frame_512>();
 }
 
 machine verify_all_71_binary_128_ops_loop(
@@ -3763,4 +3765,269 @@ public machine test_legacy_sse_width_mem_and_float_minmax_mem(
     assert_true(!|pmo|::encode_packed_float_minmax_mem(true, true, 7u8, 16u8, 2u8, @mutable bufs.sel_buf[..]).ok);
     assert_true(!|pmo|::encode_packed_float_minmax_mem(true, false, 7u8, 6u8, 16u8, @mutable bufs.sel_buf[..]).ok);
     assert_true(!|pmo|::encode_packed_float_minmax_mem(false, false, 7u8, 6u8, 2u8, @mutable bufs.sel_buf[0u64..45u64]).ok);
+}
+
+public machine test_evex_avx512_and_frame_512(
+    bufs: @mutable IsaX86Bufs
+)
+    crashes? Trap {
+    // 1. 512-bit EVEX loads/stores (disp0, disp8*64 with SIB, disp32, rbp disp0, negative disp8*64 with r12 SIB)
+    let ld512_d0_exp: [u8; 6] = [0x62u8, 0xe1u8, 0xfeu8, 0x48u8, 0x6fu8, 0x07u8];
+    let ld512_d0: |sfe|::AppendResult = |x86_entry|::x86_encode_avx512_load_store_512(true, 7u8, 16u8, 0i32, @mutable bufs.sel_buf[..]);
+    assert_true(ld512_d0.ok && ld512_d0.next_len == 6u64 && bytes_eq(@bufs.sel_buf[0u64..6u64], @ld512_d0_exp[..]));
+
+    let ld512_d128_exp: [u8; 8] = [0x62u8, 0xe1u8, 0xfeu8, 0x48u8, 0x6fu8, 0x64u8, 0x24u8, 0x02u8];
+    let ld512_d128: |sfe|::AppendResult = |pa512|::encode_avx512_load_store_512(true, 4u8, 20u8, 128i32, @mutable bufs.sel_buf[..]);
+    assert_true(ld512_d128.ok && ld512_d128.next_len == 8u64 && bytes_eq(@bufs.sel_buf[0u64..8u64], @ld512_d128_exp[..]));
+
+    let ld512_d24_exp: [u8; 10] = [
+        0x62u8, 0xf1u8, 0xfeu8, 0x48u8, 0x6fu8, 0x8du8, 0x18u8, 0x00u8, 0x00u8, 0x00u8
+    ];
+    let ld512_d24: |sfe|::AppendResult = |pa512|::encode_avx512_load_store_512(true, 5u8, 1u8, 24i32, @mutable bufs.sel_buf[..]);
+    assert_true(ld512_d24.ok && ld512_d24.next_len == 10u64 && bytes_eq(@bufs.sel_buf[0u64..10u64], @ld512_d24_exp[..]));
+
+    let ld512_rbp0_exp: [u8; 7] = [0x62u8, 0xf1u8, 0xfeu8, 0x48u8, 0x6fu8, 0x45u8, 0x00u8];
+    let ld512_rbp0: |sfe|::AppendResult = |pa512|::encode_avx512_load_store_512(true, 5u8, 0u8, 0i32, @mutable bufs.sel_buf[..]);
+    assert_true(ld512_rbp0.ok && ld512_rbp0.next_len == 7u64 && bytes_eq(@bufs.sel_buf[0u64..7u64], @ld512_rbp0_exp[..]));
+
+    let st512_neg64_exp: [u8; 8] = [0x62u8, 0x41u8, 0xfeu8, 0x48u8, 0x7fu8, 0x7cu8, 0x24u8, 0xffu8];
+    let st512_neg64: |sfe|::AppendResult = |pa512|::encode_avx512_load_store_512(false, 12u8, 31u8, -64i32, @mutable bufs.sel_buf[..]);
+    assert_true(st512_neg64.ok && st512_neg64.next_len == 8u64 && bytes_eq(@bufs.sel_buf[0u64..8u64], @st512_neg64_exp[..]));
+
+    // 2. Integer 512-bit loads/stores (byte/word/dword)
+    let ld_u8_exp: [u8; 6] = [0x62u8, 0xe1u8, 0x7fu8, 0x48u8, 0x6fu8, 0x0eu8];
+    let ld_u8: |sfe|::AppendResult = |pa512|::encode_avx512_load_store_integer_512(true, 1u8, 6u8, 17u8, @mutable bufs.sel_buf[..]);
+    assert_true(ld_u8.ok && ld_u8.next_len == 6u64 && bytes_eq(@bufs.sel_buf[0u64..6u64], @ld_u8_exp[..]));
+
+    let ld_u16_exp: [u8; 6] = [0x62u8, 0xe1u8, 0xffu8, 0x48u8, 0x6fu8, 0x16u8];
+    let ld_u16: |sfe|::AppendResult = |pa512|::encode_avx512_load_store_integer_512(true, 2u8, 6u8, 18u8, @mutable bufs.sel_buf[..]);
+    assert_true(ld_u16.ok && ld_u16.next_len == 6u64 && bytes_eq(@bufs.sel_buf[0u64..6u64], @ld_u16_exp[..]));
+
+    let st_u32_exp: [u8; 6] = [0x62u8, 0xe1u8, 0x7eu8, 0x48u8, 0x7fu8, 0x1eu8];
+    let st_u32: |sfe|::AppendResult = |pa512|::encode_avx512_load_store_integer_512(false, 4u8, 6u8, 19u8, @mutable bufs.sel_buf[..]);
+    assert_true(st_u32.ok && st_u32.next_len == 6u64 && bytes_eq(@bufs.sel_buf[0u64..6u64], @st_u32_exp[..]));
+
+    // 3. Zero, copy, broadcast, insert, extract, widen
+    let zero_exp: [u8; 6] = [0x62u8, 0x01u8, 0x3du8, 0x40u8, 0xefu8, 0xc0u8];
+    let zero_res: |sfe|::AppendResult = |pa512|::encode_avx512_materialize_zero_512(24u8, @mutable bufs.sel_buf[..]);
+    assert_true(zero_res.ok && zero_res.next_len == 6u64 && bytes_eq(@bufs.sel_buf[0u64..6u64], @zero_exp[..]));
+
+    let self_copy: |sfe|::AppendResult = |pa512|::encode_avx512_copy_512_reg(25u8, 25u8, @mutable bufs.sel_buf[..]);
+    assert_true(self_copy.ok && self_copy.next_len == 0u64);
+    let copy_exp: [u8; 6] = [0x62u8, 0x21u8, 0x7cu8, 0x48u8, 0x10u8, 0xc8u8];
+    let copy_res: |sfe|::AppendResult = |pa512|::encode_avx512_copy_512_reg(16u8, 25u8, @mutable bufs.sel_buf[..]);
+    assert_true(copy_res.ok && copy_res.next_len == 6u64 && bytes_eq(@bufs.sel_buf[0u64..6u64], @copy_exp[..]));
+
+    let bc_u8_exp: [u8; 6] = [0x62u8, 0xc2u8, 0x7du8, 0x48u8, 0x7au8, 0xc9u8];
+    let bc_u8: |sfe|::AppendResult = |pa512|::encode_avx512_broadcast_gpr_512(1u8, 9u8, 17u8, @mutable bufs.sel_buf[..]);
+    assert_true(bc_u8.ok && bc_u8.next_len == 6u64 && bytes_eq(@bufs.sel_buf[0u64..6u64], @bc_u8_exp[..]));
+    let bc_u16_exp: [u8; 6] = [0x62u8, 0xf2u8, 0x7du8, 0x48u8, 0x7bu8, 0xd0u8];
+    let bc_u16: |sfe|::AppendResult = |pa512|::encode_avx512_broadcast_gpr_512(2u8, 0u8, 2u8, @mutable bufs.sel_buf[..]);
+    assert_true(bc_u16.ok && bc_u16.next_len == 6u64 && bytes_eq(@bufs.sel_buf[0u64..6u64], @bc_u16_exp[..]));
+    let bc_u32_exp: [u8; 6] = [0x62u8, 0x42u8, 0x7du8, 0x48u8, 0x7cu8, 0xf7u8];
+    let bc_u32: |sfe|::AppendResult = |pa512|::encode_avx512_broadcast_gpr_512(4u8, 15u8, 30u8, @mutable bufs.sel_buf[..]);
+    assert_true(bc_u32.ok && bc_u32.next_len == 6u64 && bytes_eq(@bufs.sel_buf[0u64..6u64], @bc_u32_exp[..]));
+
+    let ins_exp: [u8; 7] = [0x62u8, 0xa3u8, 0xfdu8, 0x40u8, 0x3au8, 0xe1u8, 0x01u8];
+    let ins_res: |sfe|::AppendResult = |pa512|::encode_avx512_insert_high_256_of_512_reg(16u8, 17u8, 20u8, @mutable bufs.sel_buf[..]);
+    assert_true(ins_res.ok && ins_res.next_len == 7u64 && bytes_eq(@bufs.sel_buf[0u64..7u64], @ins_exp[..]));
+
+    let ext_hi_exp: [u8; 7] = [0x62u8, 0xe3u8, 0xfdu8, 0x48u8, 0x3bu8, 0xe3u8, 0x01u8];
+    let ext_hi: |sfe|::AppendResult = |pa512|::encode_avx512_extract_256_of_512_reg(20u8, 3u8, true, false, @mutable bufs.sel_buf[..]);
+    assert_true(ext_hi.ok && ext_hi.next_len == 7u64 && bytes_eq(@bufs.sel_buf[0u64..7u64], @ext_hi_exp[..]));
+    let ext_noop: |sfe|::AppendResult = |pa512|::encode_avx512_extract_256_of_512_reg(3u8, 3u8, false, false, @mutable bufs.sel_buf[..]);
+    assert_true(ext_noop.ok && ext_noop.next_len == 0u64);
+    let ext_lin_exp: [u8; 13] = [
+        0x62u8, 0xe3u8, 0xfdu8, 0x48u8, 0x3bu8, 0xe3u8, 0x00u8, 0xc4u8, 0xe3u8, 0xfdu8, 0x00u8, 0xdbu8, 0xd8u8
+    ];
+    let ext_lin: |sfe|::AppendResult = |pa512|::encode_avx512_extract_256_of_512_reg(20u8, 3u8, false, true, @mutable bufs.sel_buf[..]);
+    assert_true(ext_lin.ok && ext_lin.next_len == 13u64 && bytes_eq(@bufs.sel_buf[0u64..13u64], @ext_lin_exp[..]));
+
+    let widen_exp: [u8; 6] = [0x62u8, 0xe2u8, 0x7du8, 0x48u8, 0x30u8, 0xf5u8];
+    let widen_res: |sfe|::AppendResult = |pa512|::encode_avx512_widen_u8x32_to_i16x32_reg(5u8, 22u8, @mutable bufs.sel_buf[..]);
+    assert_true(widen_res.ok && widen_res.next_len == 6u64 && bytes_eq(@bufs.sel_buf[0u64..6u64], @widen_exp[..]));
+
+    // 4. Integer unary & binary 512-bit (including compare-to-mask + mask-to-zmm)
+    let absb_exp: [u8; 6] = [0x62u8, 0xa2u8, 0x7du8, 0x48u8, 0x1cu8, 0xd3u8];
+    let absb: |sfe|::AppendResult = |pa512|::encode_avx512_integer_unary_512(|pa512|::ZmmUnaryOp::AbsByte, 19u8, 18u8, 0u8, @mutable bufs.sel_buf[..]);
+    assert_true(absb.ok && absb.next_len == 6u64 && bytes_eq(@bufs.sel_buf[0u64..6u64], @absb_exp[..]));
+    let sraw_exp: [u8; 7] = [0x62u8, 0xb1u8, 0x55u8, 0x40u8, 0x71u8, 0xe6u8, 0x05u8];
+    let sraw: |sfe|::AppendResult = |pa512|::encode_avx512_integer_unary_512(
+        |pa512|::ZmmUnaryOp::RightArithmeticWord,
+        22u8,
+        21u8,
+        5u8,
+        @mutable bufs.sel_buf[..]
+    );
+    assert_true(sraw.ok && sraw.next_len == 7u64 && bytes_eq(@bufs.sel_buf[0u64..7u64], @sraw_exp[..]));
+    let shld_exp: [u8; 7] = [0x62u8, 0xb1u8, 0x7du8, 0x40u8, 0x72u8, 0xf1u8, 0x0bu8];
+    let shld: |sfe|::AppendResult = |pa512|::encode_avx512_integer_unary_512(|pa512|::ZmmUnaryOp::LeftDword, 17u8, 16u8, 11u8, @mutable bufs.sel_buf[..]);
+    assert_true(shld.ok && shld.next_len == 7u64 && bytes_eq(@bufs.sel_buf[0u64..7u64], @shld_exp[..]));
+
+    let addq_exp: [u8; 6] = [0x62u8, 0x21u8, 0xfdu8, 0x40u8, 0xd4u8, 0xc9u8];
+    let addq: |sfe|::AppendResult = |pa512|::encode_avx512_integer_binary_512(|pa512|::ZmmBinaryOp::AddQword, 16u8, 17u8, 25u8, @mutable bufs.sel_buf[..]);
+    assert_true(addq.ok && addq.next_len == 6u64 && bytes_eq(@bufs.sel_buf[0u64..6u64], @addq_exp[..]));
+    let andn_exp: [u8; 6] = [0x62u8, 0x21u8, 0xedu8, 0x40u8, 0xdfu8, 0xd3u8];
+    let andn: |sfe|::AppendResult = |pa512|::encode_avx512_integer_binary_512(|pa512|::ZmmBinaryOp::AndNot, 18u8, 19u8, 26u8, @mutable bufs.sel_buf[..]);
+    assert_true(andn.ok && andn.next_len == 6u64 && bytes_eq(@bufs.sel_buf[0u64..6u64], @andn_exp[..]));
+    let muld_exp: [u8; 6] = [0x62u8, 0xa2u8, 0x55u8, 0x40u8, 0x40u8, 0xe6u8];
+    let muld: |sfe|::AppendResult = |pa512|::encode_avx512_integer_binary_512(|pa512|::ZmmBinaryOp::MulLowDword, 21u8, 22u8, 20u8, @mutable bufs.sel_buf[..]);
+    assert_true(muld.ok && muld.next_len == 6u64 && bytes_eq(@bufs.sel_buf[0u64..6u64], @muld_exp[..]));
+    let cmpeqb_exp: [u8; 12] = [
+        0x62u8, 0xb1u8, 0x7du8, 0x40u8, 0x74u8, 0xc9u8, 0x62u8, 0xe2u8, 0x7eu8, 0x48u8, 0x28u8, 0xd1u8
+    ];
+    let cmpeqb: |sfe|::AppendResult = |pa512|::encode_avx512_integer_binary_512(|pa512|::ZmmBinaryOp::CmpEqByte, 16u8, 17u8, 18u8, @mutable bufs.sel_buf[..]);
+    assert_true(cmpeqb.ok && cmpeqb.next_len == 12u64 && bytes_eq(@bufs.sel_buf[0u64..12u64], @cmpeqb_exp[..]));
+    let cmpgtq_exp: [u8; 12] = [
+        0x62u8, 0xb2u8, 0xfdu8, 0x40u8, 0x37u8, 0xc9u8, 0x62u8, 0xe2u8, 0xfeu8, 0x48u8, 0x38u8, 0xd1u8
+    ];
+    let cmpgtq: |sfe|::AppendResult = |pa512|::encode_avx512_integer_binary_512(
+        |pa512|::ZmmBinaryOp::CmpGtSignedQword,
+        16u8,
+        17u8,
+        18u8,
+        @mutable bufs.sel_buf[..]
+    );
+    assert_true(cmpgtq.ok && cmpgtq.next_len == 12u64 && bytes_eq(@bufs.sel_buf[0u64..12u64], @cmpgtq_exp[..]));
+
+    // 5. f32x16 add/mul/fma and usdot512
+    let addps_exp: [u8; 6] = [0x62u8, 0xa1u8, 0x7cu8, 0x40u8, 0x58u8, 0xe1u8];
+    let addps: |sfe|::AppendResult = |pa512|::encode_avx512_f32x16_binary(false, 16u8, 17u8, 20u8, @mutable bufs.sel_buf[..]);
+    assert_true(addps.ok && addps.next_len == 6u64 && bytes_eq(@bufs.sel_buf[0u64..6u64], @addps_exp[..]));
+    let mulps_exp: [u8; 6] = [0x62u8, 0xa1u8, 0x6cu8, 0x40u8, 0x59u8, 0xebu8];
+    let mulps: |sfe|::AppendResult = |pa512|::encode_avx512_f32x16_binary(true, 18u8, 19u8, 21u8, @mutable bufs.sel_buf[..]);
+    assert_true(mulps.ok && mulps.next_len == 6u64 && bytes_eq(@bufs.sel_buf[0u64..6u64], @mulps_exp[..]));
+    let fma_exp: [u8; 6] = [0x62u8, 0xa2u8, 0x7du8, 0x40u8, 0xb8u8, 0xf1u8];
+    let fma: |sfe|::AppendResult = |pa512|::encode_avx512_fma_or_usdot_512(false, 16u8, 17u8, 22u8, 22u8, @mutable bufs.sel_buf[..]);
+    assert_true(fma.ok && fma.next_len == 6u64 && bytes_eq(@bufs.sel_buf[0u64..6u64], @fma_exp[..]));
+    let usdot_exp: [u8; 6] = [0x62u8, 0xa2u8, 0x6du8, 0x40u8, 0x50u8, 0xfbu8];
+    let usdot: |sfe|::AppendResult = |pa512|::encode_avx512_fma_or_usdot_512(true, 18u8, 19u8, 23u8, 23u8, @mutable bufs.sel_buf[..]);
+    assert_true(usdot.ok && usdot.next_len == 6u64 && bytes_eq(@bufs.sel_buf[0u64..6u64], @usdot_exp[..]));
+
+    // 6. Vpternlogd 128/256/512 (direct, swap1, swap2, copy low SSE, copy high EVEX)
+    let tern512_exp: [u8; 7] = [0x62u8, 0xa3u8, 0x7du8, 0x40u8, 0x25u8, 0xe1u8, 0xcau8];
+    let tern512: |sfe|::AppendResult = |pa512|::encode_vpternlogd(2u8, 16u8, 17u8, 20u8, 20u8, 0xcau8, @mutable bufs.sel_buf[..]);
+    assert_true(tern512.ok && tern512.next_len == 7u64 && bytes_eq(@bufs.sel_buf[0u64..7u64], @tern512_exp[..]));
+    let tern256_exp: [u8; 7] = [0x62u8, 0xe3u8, 0x75u8, 0x28u8, 0x25u8, 0xd2u8, 0x96u8];
+    let tern256: |sfe|::AppendResult = |pa512|::encode_vpternlogd(1u8, 1u8, 2u8, 18u8, 18u8, 0x96u8, @mutable bufs.sel_buf[..]);
+    assert_true(tern256.ok && tern256.next_len == 7u64 && bytes_eq(@bufs.sel_buf[0u64..7u64], @tern256_exp[..]));
+    let tern128_s1_exp: [u8; 7] = [0x62u8, 0xf3u8, 0x65u8, 0x08u8, 0x25u8, 0xcau8, 0xe2u8];
+    let tern128_s1: |sfe|::AppendResult = |pa512|::encode_vpternlogd(0u8, 1u8, 2u8, 3u8, 1u8, 0xcau8, @mutable bufs.sel_buf[..]);
+    assert_true(tern128_s1.ok && tern128_s1.next_len == 7u64 && bytes_eq(@bufs.sel_buf[0u64..7u64], @tern128_s1_exp[..]));
+    let tern128_s2_exp: [u8; 7] = [0x62u8, 0xf3u8, 0x75u8, 0x08u8, 0x25u8, 0xd3u8, 0xd8u8];
+    let tern128_s2: |sfe|::AppendResult = |pa512|::encode_vpternlogd(0u8, 1u8, 2u8, 3u8, 2u8, 0xcau8, @mutable bufs.sel_buf[..]);
+    assert_true(tern128_s2.ok && tern128_s2.next_len == 7u64 && bytes_eq(@bufs.sel_buf[0u64..7u64], @tern128_s2_exp[..]));
+    let tern128_lo_exp: [u8; 11] = [
+        0x66u8, 0x0fu8, 0x6fu8, 0xc3u8, 0x62u8, 0xf3u8, 0x75u8, 0x08u8, 0x25u8, 0xc2u8, 0xcau8
+    ];
+    let tern128_lo: |sfe|::AppendResult = |pa512|::encode_vpternlogd(0u8, 1u8, 2u8, 3u8, 0u8, 0xcau8, @mutable bufs.sel_buf[..]);
+    assert_true(tern128_lo.ok && tern128_lo.next_len == 11u64 && bytes_eq(@bufs.sel_buf[0u64..11u64], @tern128_lo_exp[..]));
+    let tern128_hi_exp: [u8; 13] = [
+        0x62u8, 0xe1u8, 0x7eu8, 0x08u8, 0x6fu8, 0xe3u8, 0x62u8, 0xe3u8, 0x75u8, 0x08u8, 0x25u8, 0xe2u8, 0xcau8
+    ];
+    let tern128_hi: |sfe|::AppendResult = |pa512|::encode_vpternlogd(0u8, 1u8, 2u8, 3u8, 20u8, 0xcau8, @mutable bufs.sel_buf[..]);
+    assert_true(tern128_hi.ok && tern128_hi.next_len == 13u64 && bytes_eq(@bufs.sel_buf[0u64..13u64], @tern128_hi_exp[..]));
+
+    // 7. EVEX VNNI paths (single `EvexVpdpbusdYmm` + 8-insn signed byte dot)
+    let vnni_hi_exp: [u8; 6] = [0x62u8, 0xa2u8, 0x7du8, 0x20u8, 0x50u8, 0xe1u8];
+    let vnni_hi: |sfe|::AppendResult = |pa512|::encode_avx_vnni_dot_add_u8_i8x32_evex(16u8, 17u8, 20u8, 20u8, @mutable bufs.sel_buf[..]);
+    assert_true(vnni_hi.ok && vnni_hi.next_len == 6u64 && bytes_eq(@bufs.sel_buf[0u64..6u64], @vnni_hi_exp[..]));
+    let vnni_lo_exp: [u8; 6] = [0x62u8, 0xf2u8, 0x75u8, 0x28u8, 0x50u8, 0xdau8];
+    let vnni_lo: |sfe|::AppendResult = |pa512|::encode_avx_vnni_dot_add_u8_i8x32_evex(1u8, 2u8, 3u8, 3u8, @mutable bufs.sel_buf[..]);
+    assert_true(vnni_lo.ok && vnni_lo.next_len == 6u64 && bytes_eq(@bufs.sel_buf[0u64..6u64], @vnni_lo_exp[..]));
+
+    let sdot_evex: |sfe|::AppendResult = |pa512|::encode_avx_vnni_signed_byte_dot_evex(0u8, 1u8, 2u8, 3u8, 4u8, 5u8, @mutable bufs.sel_buf[..]);
+    let sdot_vex: |sfe|::AppendResult = |pa256|::encode_avx_vnni_signed_byte_dot_vex(0u8, 1u8, 2u8, 3u8, 4u8, 5u8, @mutable bufs.scan_buf[..]);
+    // EVEX replaces two 5-byte VEX vpdpbusd with two 6-byte EVEX vpdpbusd (+2 bytes total).
+    assert_true(sdot_evex.ok && sdot_vex.ok && sdot_evex.next_len == sdot_vex.next_len + 2u64);
+    assert_true(sdot_evex.next_len >= 6u64 && bufs.sel_buf[sdot_evex.next_len - 6u64] == 0x62u8 && bufs.sel_buf[sdot_evex.next_len - 2u64] == 0x50u8);
+
+    // 8. 512-bit stack frame loads/stores (`frame_protocol.omg` + `memory_validation_and_effects.omg`)
+    let id_ok: [u8; 32] = |af|::digest32_zero();
+    let frame_ld512: |fp|::SmallEncoded = |fp|::encode_x86_64_frame_memory(@id_ok, @id_ok, |pm|::VIEW_ZMM16_BASE + 4u16, 128u32, 64u8, true);
+    assert_true(frame_ld512.error == |fp|::ISA_FRAME_OK && frame_ld512.len == 8u8 && bytes_eq(@frame_ld512.bytes[0u64..8u64], @ld512_d128_exp[..]));
+    let frame_ld512_rbp: |fp|::SmallEncoded = |fp|::encode_memory_signed(@id_ok, @id_ok, |pm|::VIEW_ZMM16_BASE + 17u16, 5u8, 24i32, 64u8, true, false);
+    assert_true(frame_ld512_rbp.error == |fp|::ISA_FRAME_OK && frame_ld512_rbp.len == 10u8 && bytes_eq(@frame_ld512_rbp.bytes[0u64..10u64], @ld512_d24_exp[..]));
+    let frame_st512_r12: |fp|::SmallEncoded = |fp|::encode_memory_signed(@id_ok, @id_ok, |pm|::VIEW_ZMM16_BASE + 15u16, 12u8, -64i32, 64u8, false, false);
+    assert_true(frame_st512_r12.error == |fp|::ISA_FRAME_OK && frame_st512_r12.len == 8u8 && bytes_eq(@frame_st512_r12.bytes[0u64..8u64], @st512_neg64_exp[..]));
+    let frame_bad_view: |fp|::SmallEncoded = |fp|::encode_x86_64_frame_memory(@id_ok, @id_ok, |pm|::VIEW_RAX, 0u32, 64u8, true);
+    assert_true(frame_bad_view.error == |fp|::ISA_FRAME_ERR_UNKNOWN_VIEW);
+
+    let fp_ld512: |mve|::SelectedMemoryFootprint = |mve|::classify_x86_64_frame_memory_request(
+        |mve|::FrameAccessKind::PackedLoad512Access,
+        |mve|::FrameSlotClass::LocalSlot,
+        0u8,
+        0u32,
+        128i64,
+        1u16,
+        1u8,
+        20u8,
+        0u8
+    );
+    assert_true(fp_ld512.status == |mve|::MemoryValidationStatus::ValidatedOk && fp_ld512.access_bytes == 64u16 && fp_ld512.write_operand_mask == 1u8
+        && fp_ld512.read_operand_mask == 0u8 && fp_ld512.may_trap && !fp_ld512.writes_rflags);
+    let fp_st512: |mve|::SelectedMemoryFootprint = |mve|::classify_x86_64_frame_memory_request(
+        |mve|::FrameAccessKind::PackedStore512Access,
+        |mve|::FrameSlotClass::LocalSlot,
+        0u8,
+        0u32,
+        64i64,
+        1u16,
+        1u8,
+        31u8,
+        0u8
+    );
+    assert_true(fp_st512.status == |mve|::MemoryValidationStatus::ValidatedOk && fp_st512.access_bytes == 64u16 && fp_st512.read_operand_mask == 1u8
+        && fp_st512.write_operand_mask == 0u8);
+
+    // 9. Fail-closed checks
+    assert_true(!|pa512|::encode_avx512_load_store_512(true, 16u8, 0u8, 0i32, @mutable bufs.sel_buf[..]).ok);
+    assert_true(!|pa512|::encode_avx512_load_store_512(true, 0u8, 32u8, 0i32, @mutable bufs.sel_buf[..]).ok);
+    assert_true(!|pa512|::encode_avx512_load_store_integer_512(true, 8u8, 6u8, 0u8, @mutable bufs.sel_buf[..]).ok);
+    assert_true(!|pa512|::encode_avx512_broadcast_gpr_512(8u8, 0u8, 0u8, @mutable bufs.sel_buf[..]).ok);
+    assert_true(!|pa512|::encode_avx512_broadcast_gpr_512(4u8, 16u8, 0u8, @mutable bufs.sel_buf[..]).ok);
+    assert_true(!|pa512|::encode_avx512_fma_or_usdot_512(false, 0u8, 1u8, 2u8, 3u8, @mutable bufs.sel_buf[..]).ok);
+    assert_true(!|pa512|::encode_avx512_fma_or_usdot_512(true, 0u8, 1u8, 2u8, 3u8, @mutable bufs.sel_buf[..]).ok);
+    assert_true(!|pa512|::encode_vpternlogd(2u8, 0u8, 1u8, 2u8, 3u8, 0xcau8, @mutable bufs.sel_buf[..]).ok);
+    assert_true(!|pa512|::encode_vpternlogd(1u8, 0u8, 1u8, 2u8, 3u8, 0xcau8, @mutable bufs.sel_buf[..]).ok);
+    assert_true(!|pa512|::encode_vpternlogd(3u8, 0u8, 1u8, 2u8, 2u8, 0xcau8, @mutable bufs.sel_buf[..]).ok);
+    assert_true(!|pa512|::encode_avx_vnni_dot_add_u8_i8x32_evex(0u8, 1u8, 2u8, 3u8, @mutable bufs.sel_buf[..]).ok);
+    assert_true(!|pa512|::encode_avx_vnni_signed_byte_dot_evex(16u8, 1u8, 2u8, 3u8, 4u8, 5u8, @mutable bufs.sel_buf[..]).ok);
+    assert_true(!|pa512|::encode_avx512_load_store_512(true, 7u8, 16u8, 0i32, @mutable bufs.sel_buf[0u64..5u64]).ok);
+    let fp_bad_align: |mve|::SelectedMemoryFootprint = |mve|::classify_x86_64_frame_memory_request(
+        |mve|::FrameAccessKind::PackedLoad512Access,
+        |mve|::FrameSlotClass::LocalSlot,
+        0u8,
+        0u32,
+        0i64,
+        64u16,
+        1u8,
+        0u8,
+        0u8
+    );
+    assert_true(fp_bad_align.status == |mve|::MemoryValidationStatus::EncodedFormMismatch);
+    let fp_bad_store_in: |mve|::SelectedMemoryFootprint = |mve|::classify_x86_64_frame_memory_request(
+        |mve|::FrameAccessKind::PackedStore512Access,
+        |mve|::FrameSlotClass::IncomingSlot,
+        0u8,
+        0u32,
+        0i64,
+        1u16,
+        1u8,
+        0u8,
+        0u8
+    );
+    assert_true(fp_bad_store_in.status == |mve|::MemoryValidationStatus::EncodedFormMismatch);
+    let fp_bad_reg: |mve|::SelectedMemoryFootprint = |mve|::classify_x86_64_frame_memory_request(
+        |mve|::FrameAccessKind::PackedLoad512Access,
+        |mve|::FrameSlotClass::LocalSlot,
+        0u8,
+        0u32,
+        0i64,
+        1u16,
+        1u8,
+        32u8,
+        0u8
+    );
+    assert_true(fp_bad_reg.status == |mve|::MemoryValidationStatus::OperandCountMismatch);
 }

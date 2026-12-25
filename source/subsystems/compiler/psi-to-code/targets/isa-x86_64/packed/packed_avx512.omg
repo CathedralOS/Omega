@@ -1,0 +1,1238 @@
+/*
+packed_avx512.omg:
+1:1 Omega port of x86-64 EVEX encoder and AVX-512 512-bit ZMM / EVEX-VL / EVEX-VNNI
+instruction encoders from:
+- `source-rust/subsystems/compiler/psi-to-code/targets/x86_64-encoding/src/packed_integer/evex.rs`
+- `source-rust/subsystems/compiler/psi-to-code/targets/isa-x86_64/src/selected_form_encoding/packed_integer/avx2_vector256.rs`
+
+Zero `terminates?`.
+*/
+
+use {wire}/codec_bytes.omg as cb;
+use encoding/selected_form_encoding.omg as sfe;
+use packed/packed_simd.omg as ps;
+
+// EVEX opcode map selectors (`mm`).
+public const EVEX_MAP_0F: u8 = 1u8;
+public const EVEX_MAP_0F38: u8 = 2u8;
+public const EVEX_MAP_0F3A: u8 = 3u8;
+
+// EVEX P2 prefix byte base (`W << 7 | pp`).
+public const EVEX_PREFIX_NONE_W0: u8 = 0u8;
+public const EVEX_PREFIX_66_W0: u8 = 1u8;
+public const EVEX_PREFIX_F3_W0: u8 = 2u8;
+public const EVEX_PREFIX_F2_W0: u8 = 3u8;
+public const EVEX_PREFIX_66_W1: u8 = 129u8;
+public const EVEX_PREFIX_F3_W1: u8 = 130u8;
+public const EVEX_PREFIX_F2_W1: u8 = 131u8;
+
+// EVEX P3 control byte base (`L'L << 5 | 0x08` with unmasked `z=0, b=0, V'=1, aaa=0`).
+public const EVEX_CTRL_128: u8 = 8u8;
+public const EVEX_CTRL_256: u8 = 40u8;
+public const EVEX_CTRL_512: u8 = 72u8;
+
+// Mirrors `x86_64_encoding::packed_integer::ZmmLane`.
+public data ZmmLane [copy] {
+    case Byte;
+    case Word;
+    case Dword;
+    case Qword;
+}
+
+// Mirrors `selected_instructions::instructions::IntegerBinary512`.
+public data ZmmBinaryOp [copy] {
+    case AddByte;
+    case SubByte;
+    case AddWord;
+    case SubWord;
+    case AddDword;
+    case SubDword;
+    case AddUnsignedWordSaturating;
+    case SubUnsignedWordSaturating;
+    case MinUnsignedWord;
+    case MaxUnsignedWord;
+    case AddQword;
+    case SubQword;
+    case AddSignedByteSaturating;
+    case SubSignedByteSaturating;
+    case MinSignedByte;
+    case MaxSignedByte;
+    case AddUnsignedByteSaturating;
+    case SubUnsignedByteSaturating;
+    case AddSignedWordSaturating;
+    case SubSignedWordSaturating;
+    case MinUnsignedByte;
+    case MaxUnsignedByte;
+    case AverageUnsignedByte;
+    case MinSignedWord;
+    case MaxSignedWord;
+    case MinSignedDword;
+    case MaxSignedDword;
+    case MulLowWord;
+    case MulLowDword;
+    case MulHighRoundScaleWord;
+    case MulAddWords;
+    case MulAddBytesSaturating;
+    case PackUnsignedBytes;
+    case PackSignedWords;
+    case And;
+    case AndNot;
+    case Or;
+    case Xor;
+    case CmpEqByte;
+    case CmpGtSignedByte;
+    case CmpEqWord;
+    case CmpGtSignedWord;
+    case CmpEqDword;
+    case CmpGtSignedDword;
+    case CmpEqQword;
+    case CmpGtSignedQword;
+}
+
+// Mirrors `selected_instructions::instructions::IntegerUnary512`.
+public data ZmmUnaryOp [copy] {
+    case AbsByte;
+    case AbsWord;
+    case AbsDword;
+    case LeftWord;
+    case RightWord;
+    case RightArithmeticWord;
+    case LeftDword;
+    case RightDword;
+    case RightArithmeticDword;
+}
+
+data EvexBinaryEncoding [copy] {
+    is_compare: bool8;
+    map: u8;
+    prefix: u8;
+    opcode: u8;
+    compare_lane: ZmmLane;
+}
+
+machine i32_le_bytes(
+    value: i32
+) -> [u8; 4] {
+    let raw: u32 = match value >= 0i32 {
+        true -> value as u32,
+        false -> (4294967296i64 + (value as i64)) as u32
+    };
+    |cb|::u32_to_le_bytes(raw)
+}
+
+machine i64_to_disp8(
+    quotient: i64
+) -> u8
+    requires quotient >= -128i64 && quotient <= 127i64 {
+    match quotient >= 0i64 {
+        true -> quotient as u8,
+        false -> (256i64 + quotient) as u8
+    }
+}
+
+machine copy_evex_bytes_loop(
+    output: @mutable [u8],
+    position: u64,
+    source: @[u8],
+    byte_index: u64,
+    byte_count: u64
+) -> |sfe|::AppendResult
+    requires position <= output.length && byte_index <= byte_count && byte_count <= source.length && byte_count <= 15u64
+    ensures result.next_len <= output.length
+    terminates by byte_count - byte_index {
+    transition byte_index == byte_count {
+        true -> |sfe|::AppendResult { ok: true, next_len: position },
+        false -> {
+            transition position < output.length {
+                true -> {
+                    output[position] = source[byte_index];
+                    copy_evex_bytes_loop(output, position + 1u64, source, byte_index + 1u64, byte_count)
+                },
+                false -> |sfe|::AppendResult { ok: false, next_len: position }
+            }
+        }
+    }
+}
+
+machine invalid_evex_encoded(
+) -> |ps|::VexEncoded {
+    mutable zero: [u8; 15];
+    |ps|::VexEncoded { ok: false, len: 0u8, bytes: zero }
+}
+
+machine evex_control_valid(
+    control: u8
+) -> bool8 {
+    control == EVEX_CTRL_128 || control == EVEX_CTRL_256 || control == EVEX_CTRL_512
+}
+
+machine evex_p1_byte(
+    map: u8,
+    register: u8,
+    operand: u8
+) -> u8
+    requires map >= 1u8 && map <= 3u8 && register < 32u8 && operand < 32u8 {
+    (240u8 | map) ^ ((register & 8u8) << 4u8) ^ ((operand & 8u8) << 2u8) ^ (register & 16u8) ^ ((operand & 16u8) << 2u8)
+}
+
+machine evex_p2_byte(
+    prefix: u8,
+    first_source: u8
+) -> u8
+    requires first_source < 32u8 {
+    (124u8 | prefix) ^ ((first_source & 15u8) << 3u8)
+}
+
+machine evex_p3_byte(
+    control: u8,
+    first_source: u8
+) -> u8
+    requires first_source < 32u8 {
+    control ^ ((first_source & 16u8) >> 1u8)
+}
+
+// Mirrors `evex.rs::Instruction::encode_evex` for register-to-register EVEX forms.
+public machine encode_evex_reg(
+    control: u8,
+    map: u8,
+    prefix: u8,
+    opcode: u8,
+    register: u8,
+    first_source: u8,
+    operand: u8,
+    has_imm8: bool8,
+    imm8: u8
+) -> |ps|::VexEncoded {
+    let valid: bool8 = evex_control_valid(control) && map >= 1u8 && map <= 3u8 && (prefix & 124u8) == 0u8 && register < 32u8 && first_source < 32u8
+        && operand < 32u8;
+    transition valid {
+        false -> invalid_evex_encoded(),
+        true -> {
+            mutable buffer: [u8; 15];
+            buffer[0u64] = 98u8;
+            buffer[1u64] = evex_p1_byte(map, register, operand);
+            buffer[2u64] = evex_p2_byte(prefix, first_source);
+            buffer[3u64] = evex_p3_byte(control, first_source);
+            buffer[4u64] = opcode;
+            buffer[5u64] = 192u8 | ((register & 7u8) << 3u8) | (operand & 7u8);
+            match has_imm8 {
+                true -> {
+                    buffer[6u64] = imm8;
+                    |ps|::VexEncoded { ok: true, len: 7u8, bytes: buffer }
+                },
+                false -> |ps|::VexEncoded { ok: true, len: 6u8, bytes: buffer }
+            }
+        }
+    }
+}
+
+// Mirrors `evex.rs::Instruction::encode_evex` for memory EVEX forms with full-vector disp8*N compression.
+public machine encode_evex_mem(
+    control: u8,
+    map: u8,
+    prefix: u8,
+    opcode: u8,
+    register: u8,
+    base_gpr: u8,
+    displacement: i32
+) -> |ps|::VexEncoded {
+    let valid: bool8 = evex_control_valid(control) && map >= 1u8 && map <= 3u8 && (prefix & 124u8) == 0u8 && register < 32u8 && base_gpr < 16u8;
+    transition valid {
+        false -> invalid_evex_encoded(),
+        true -> {
+            mutable buffer: [u8; 15];
+            buffer[0u64] = 98u8;
+            buffer[1u64] = evex_p1_byte(map, register, base_gpr);
+            buffer[2u64] = evex_p2_byte(prefix, 0u8);
+            buffer[3u64] = evex_p3_byte(control, 0u8);
+            buffer[4u64] = opcode;
+            let low_base: u8 = base_gpr & 7u8;
+            let base_modrm: u8 = ((register & 7u8) << 3u8) | low_base;
+            let after_sib: u64 = match low_base == 4u8 {
+                true -> {
+                    buffer[6u64] = 36u8;
+                    7u64
+                },
+                false -> 6u64
+            };
+            let scale: i64 = match control {
+                8u8 -> 16i64,
+                40u8 -> 32i64,
+                _ -> 64i64
+            };
+            let disp_i64: i64 = displacement as i64;
+            let quotient: i64 = disp_i64 / scale;
+            let is_compressed: bool8 = displacement != 0i32 && (quotient * scale) == disp_i64 && quotient >= -128i64 && quotient <= 127i64;
+            transition {
+                is_compressed -> {
+                    buffer[5u64] = 64u8 | base_modrm;
+                    buffer[after_sib] = i64_to_disp8(quotient);
+                    |ps|::VexEncoded { ok: true, len: (after_sib + 1u64) as u8, bytes: buffer }
+                },
+                displacement != 0i32 -> {
+                    buffer[5u64] = 128u8 | base_modrm;
+                    let disp_bytes: [u8; 4] = i32_le_bytes(displacement);
+                    buffer[after_sib] = disp_bytes[0u64];
+                    buffer[after_sib + 1u64] = disp_bytes[1u64];
+                    buffer[after_sib + 2u64] = disp_bytes[2u64];
+                    buffer[after_sib + 3u64] = disp_bytes[3u64];
+                    |ps|::VexEncoded { ok: true, len: (after_sib + 4u64) as u8, bytes: buffer }
+                },
+                low_base == 5u8 -> {
+                    buffer[5u64] = 64u8 | base_modrm;
+                    buffer[6u64] = 0u8;
+                    |ps|::VexEncoded { ok: true, len: 7u8, bytes: buffer }
+                },
+                _ -> {
+                    buffer[5u64] = base_modrm;
+                    |ps|::VexEncoded { ok: true, len: after_sib as u8, bytes: buffer }
+                }
+            }
+        }
+    }
+}
+
+public machine append_evex_encoded(
+    output: @mutable [u8],
+    position: u64,
+    encoded: |ps|::VexEncoded
+) -> |sfe|::AppendResult
+    requires position <= output.length
+    ensures result.next_len <= output.length {
+    let count: u64 = encoded.len as u64;
+    transition encoded.ok && count <= 15u64 {
+        true -> copy_evex_bytes_loop(output, position, @encoded.bytes[..], 0u64, count),
+        false -> |sfe|::AppendResult { ok: false, next_len: position }
+    }
+}
+
+public machine append_evex_reg(
+    output: @mutable [u8],
+    position: u64,
+    control: u8,
+    map: u8,
+    prefix: u8,
+    opcode: u8,
+    register: u8,
+    first_source: u8,
+    operand: u8,
+    has_imm8: bool8,
+    imm8: u8
+) -> |sfe|::AppendResult
+    requires position <= output.length
+    ensures result.next_len <= output.length {
+    append_evex_encoded(output, position, encode_evex_reg(control, map, prefix, opcode, register, first_source, operand, has_imm8, imm8))
+}
+
+public machine append_evex_mem(
+    output: @mutable [u8],
+    position: u64,
+    control: u8,
+    map: u8,
+    prefix: u8,
+    opcode: u8,
+    register: u8,
+    base_gpr: u8,
+    displacement: i32
+) -> |sfe|::AppendResult
+    requires position <= output.length
+    ensures result.next_len <= output.length {
+    append_evex_encoded(output, position, encode_evex_mem(control, map, prefix, opcode, register, base_gpr, displacement))
+}
+
+machine zmm_lane_prefix(
+    lane: ZmmLane
+) -> u8 {
+    match lane {
+        ZmmLane::Byte -> EVEX_PREFIX_F2_W0,
+        ZmmLane::Word -> EVEX_PREFIX_F2_W1,
+        ZmmLane::Dword -> EVEX_PREFIX_F3_W0,
+        ZmmLane::Qword -> EVEX_PREFIX_F3_W1
+    }
+}
+
+// Mirrors `PackedLoad512` (`is_load = true`) and `PackedStore512` (`is_load = false`) using `ZmmLane::Qword`.
+public machine encode_avx512_load_store_512(
+    is_load: bool8,
+    base_gpr: u8,
+    vector_zmm: u8,
+    displacement: i32,
+    output: @mutable [u8]
+) -> |sfe|::AppendResult
+    ensures result.next_len <= output.length {
+    let opcode: u8 = match is_load {
+        true -> 111u8,
+        false -> 127u8
+    };
+    append_evex_mem(output, 0u64, EVEX_CTRL_512, EVEX_MAP_0F, EVEX_PREFIX_F3_W1, opcode, vector_zmm, base_gpr, displacement)
+}
+
+// Mirrors `PackedLoadInteger512` (`is_load = true`) and `PackedStoreInteger512` (`is_load = false`).
+public machine encode_avx512_load_store_integer_512(
+    is_load: bool8,
+    lane_bytes: u8,
+    base_gpr: u8,
+    vector_zmm: u8,
+    output: @mutable [u8]
+) -> |sfe|::AppendResult
+    ensures result.next_len <= output.length {
+    let valid_lane: bool8 = lane_bytes == 1u8 || lane_bytes == 2u8 || lane_bytes == 4u8;
+    transition valid_lane {
+        false -> |sfe|::AppendResult { ok: false, next_len: 0u64 },
+        true -> {
+            let lane: ZmmLane = match lane_bytes {
+                1u8 -> ZmmLane::Byte,
+                2u8 -> ZmmLane::Word,
+                _ -> ZmmLane::Dword
+            };
+            let opcode: u8 = match is_load {
+                true -> 111u8,
+                false -> 127u8
+            };
+            append_evex_mem(output, 0u64, EVEX_CTRL_512, EVEX_MAP_0F, zmm_lane_prefix(lane), opcode, vector_zmm, base_gpr, 0i32)
+        }
+    }
+}
+
+// Mirrors `PackedMaterializeZero512` (`vpxord zmm, zmm, zmm`).
+public machine encode_avx512_materialize_zero_512(
+    destination_zmm: u8,
+    output: @mutable [u8]
+) -> |sfe|::AppendResult
+    ensures result.next_len <= output.length {
+    append_evex_reg(output, 0u64, EVEX_CTRL_512, EVEX_MAP_0F, EVEX_PREFIX_66_W0, 239u8, destination_zmm, destination_zmm, destination_zmm, false, 0u8)
+}
+
+// Mirrors `PackedCopy512Reg` (0 bytes if self-copy, else `vmovups zmm, zmm`).
+public machine encode_avx512_copy_512_reg(
+    source_zmm: u8,
+    destination_zmm: u8,
+    output: @mutable [u8]
+) -> |sfe|::AppendResult
+    ensures result.next_len <= output.length {
+    transition source_zmm < 32u8 && destination_zmm < 32u8 {
+        false -> |sfe|::AppendResult { ok: false, next_len: 0u64 },
+        true ->
+            match source_zmm == destination_zmm {
+                true -> |sfe|::AppendResult { ok: true, next_len: 0u64 },
+                false -> append_evex_reg(output, 0u64, EVEX_CTRL_512, EVEX_MAP_0F, EVEX_PREFIX_NONE_W0, 16u8, destination_zmm, 0u8, source_zmm, false, 0u8)
+            }
+    }
+}
+
+// Mirrors `PackedBroadcastGpr512 { lane_bytes }` (`vpbroadcast{b,w,d} zmm, gpr`).
+public machine encode_avx512_broadcast_gpr_512(
+    lane_bytes: u8,
+    source_gpr: u8,
+    destination_zmm: u8,
+    output: @mutable [u8]
+) -> |sfe|::AppendResult
+    ensures result.next_len <= output.length {
+    let valid: bool8 = source_gpr < 16u8 && destination_zmm < 32u8 && (lane_bytes == 1u8 || lane_bytes == 2u8 || lane_bytes == 4u8);
+    transition valid {
+        false -> |sfe|::AppendResult { ok: false, next_len: 0u64 },
+        true -> {
+            let opcode: u8 = match lane_bytes {
+                1u8 -> 122u8,
+                2u8 -> 123u8,
+                _ -> 124u8
+            };
+            append_evex_reg(output, 0u64, EVEX_CTRL_512, EVEX_MAP_0F38, EVEX_PREFIX_66_W0, opcode, destination_zmm, 0u8, source_gpr, false, 0u8)
+        }
+    }
+}
+
+// Mirrors `PackedInsertHigh256Of512Reg` (`vinserti64x4 zmm, zmm, ymm, 1`).
+public machine encode_avx512_insert_high_256_of_512_reg(
+    low_ymm: u8,
+    high_ymm: u8,
+    destination_zmm: u8,
+    output: @mutable [u8]
+) -> |sfe|::AppendResult
+    ensures result.next_len <= output.length {
+    append_evex_reg(output, 0u64, EVEX_CTRL_512, EVEX_MAP_0F3A, EVEX_PREFIX_66_W1, 58u8, destination_zmm, low_ymm, high_ymm, true, 1u8)
+}
+
+// Mirrors `PackedExtract256Of512Reg { high, linear_pack }` (`vextracti64x4` + optional `vpermq ymm, ymm, 0xd8`).
+public machine encode_avx512_extract_256_of_512_reg(
+    source_zmm: u8,
+    destination_ymm: u8,
+    high: bool8,
+    linear_pack: bool8,
+    output: @mutable [u8]
+) -> |sfe|::AppendResult
+    ensures result.next_len <= output.length {
+    transition source_zmm < 32u8 && destination_ymm < 32u8 {
+        false -> |sfe|::AppendResult { ok: false, next_len: 0u64 },
+        true -> {
+            let imm_half: u8 = match high {
+                true -> 1u8,
+                false -> 0u8
+            };
+            let after_extract: |sfe|::AppendResult = match high || destination_ymm != source_zmm {
+                true -> append_evex_reg(output, 0u64, EVEX_CTRL_512, EVEX_MAP_0F3A, EVEX_PREFIX_66_W1, 59u8, source_zmm, 0u8, destination_ymm, true, imm_half),
+                false -> |sfe|::AppendResult { ok: true, next_len: 0u64 }
+            };
+            transition after_extract.ok && linear_pack {
+                false -> after_extract,
+                true ->
+                    |ps|::append_vex_spec(
+                        output,
+                        after_extract.next_len,
+                        |ps|::vex_reg_bin_imm(true, |ps|::VEX_MAP_0F3A, |ps|::VEX_PP_66, true, 0u8, destination_ymm, 0u8, destination_ymm, 216u8)
+                    )
+            }
+        }
+    }
+}
+
+// Mirrors `PackedWidenU8x32ToI16x32Reg` (`vpmovzxbw zmm, ymm`).
+public machine encode_avx512_widen_u8x32_to_i16x32_reg(
+    source_ymm: u8,
+    destination_zmm: u8,
+    output: @mutable [u8]
+) -> |sfe|::AppendResult
+    ensures result.next_len <= output.length {
+    append_evex_reg(output, 0u64, EVEX_CTRL_512, EVEX_MAP_0F38, EVEX_PREFIX_66_W0, 48u8, destination_zmm, 0u8, source_ymm, false, 0u8)
+}
+
+// Mirrors `PackedIntegerUnary512 { operation }` (`vpabs{b,w,d}` and immediate word/dword shifts).
+public machine encode_avx512_integer_unary_512(
+    operation: ZmmUnaryOp,
+    source_zmm: u8,
+    destination_zmm: u8,
+    shift_count: u8,
+    output: @mutable [u8]
+) -> |sfe|::AppendResult
+    ensures result.next_len <= output.length {
+    match operation {
+        ZmmUnaryOp::AbsByte ->
+            append_evex_reg(output, 0u64, EVEX_CTRL_512, EVEX_MAP_0F38, EVEX_PREFIX_66_W0, 28u8, destination_zmm, 0u8, source_zmm, false, 0u8),
+        ZmmUnaryOp::AbsWord ->
+            append_evex_reg(output, 0u64, EVEX_CTRL_512, EVEX_MAP_0F38, EVEX_PREFIX_66_W0, 29u8, destination_zmm, 0u8, source_zmm, false, 0u8),
+        ZmmUnaryOp::AbsDword ->
+            append_evex_reg(output, 0u64, EVEX_CTRL_512, EVEX_MAP_0F38, EVEX_PREFIX_66_W0, 30u8, destination_zmm, 0u8, source_zmm, false, 0u8),
+        ZmmUnaryOp::LeftWord ->
+            append_evex_reg(output, 0u64, EVEX_CTRL_512, EVEX_MAP_0F, EVEX_PREFIX_66_W0, 113u8, 6u8, destination_zmm, source_zmm, true, shift_count),
+        ZmmUnaryOp::RightWord ->
+            append_evex_reg(output, 0u64, EVEX_CTRL_512, EVEX_MAP_0F, EVEX_PREFIX_66_W0, 113u8, 2u8, destination_zmm, source_zmm, true, shift_count),
+        ZmmUnaryOp::RightArithmeticWord ->
+            append_evex_reg(output, 0u64, EVEX_CTRL_512, EVEX_MAP_0F, EVEX_PREFIX_66_W0, 113u8, 4u8, destination_zmm, source_zmm, true, shift_count),
+        ZmmUnaryOp::LeftDword ->
+            append_evex_reg(output, 0u64, EVEX_CTRL_512, EVEX_MAP_0F, EVEX_PREFIX_66_W0, 114u8, 6u8, destination_zmm, source_zmm, true, shift_count),
+        ZmmUnaryOp::RightDword ->
+            append_evex_reg(output, 0u64, EVEX_CTRL_512, EVEX_MAP_0F, EVEX_PREFIX_66_W0, 114u8, 2u8, destination_zmm, source_zmm, true, shift_count),
+        ZmmUnaryOp::RightArithmeticDword ->
+            append_evex_reg(output, 0u64, EVEX_CTRL_512, EVEX_MAP_0F, EVEX_PREFIX_66_W0, 114u8, 4u8, destination_zmm, source_zmm, true, shift_count)
+    }
+}
+
+machine classify_zmm_binary(
+    operation: ZmmBinaryOp
+) -> EvexBinaryEncoding {
+    match operation {
+        ZmmBinaryOp::AddByte ->
+            EvexBinaryEncoding {
+                is_compare: false,
+                map: EVEX_MAP_0F,
+                prefix: EVEX_PREFIX_66_W0,
+                opcode: 252u8,
+                compare_lane: ZmmLane::Byte
+            },
+        ZmmBinaryOp::SubByte ->
+            EvexBinaryEncoding {
+                is_compare: false,
+                map: EVEX_MAP_0F,
+                prefix: EVEX_PREFIX_66_W0,
+                opcode: 248u8,
+                compare_lane: ZmmLane::Byte
+            },
+        ZmmBinaryOp::AddWord ->
+            EvexBinaryEncoding {
+                is_compare: false,
+                map: EVEX_MAP_0F,
+                prefix: EVEX_PREFIX_66_W0,
+                opcode: 253u8,
+                compare_lane: ZmmLane::Byte
+            },
+        ZmmBinaryOp::SubWord ->
+            EvexBinaryEncoding {
+                is_compare: false,
+                map: EVEX_MAP_0F,
+                prefix: EVEX_PREFIX_66_W0,
+                opcode: 249u8,
+                compare_lane: ZmmLane::Byte
+            },
+        ZmmBinaryOp::AddDword ->
+            EvexBinaryEncoding {
+                is_compare: false,
+                map: EVEX_MAP_0F,
+                prefix: EVEX_PREFIX_66_W0,
+                opcode: 254u8,
+                compare_lane: ZmmLane::Byte
+            },
+        ZmmBinaryOp::SubDword ->
+            EvexBinaryEncoding {
+                is_compare: false,
+                map: EVEX_MAP_0F,
+                prefix: EVEX_PREFIX_66_W0,
+                opcode: 250u8,
+                compare_lane: ZmmLane::Byte
+            },
+        ZmmBinaryOp::AddUnsignedWordSaturating ->
+            EvexBinaryEncoding {
+                is_compare: false,
+                map: EVEX_MAP_0F,
+                prefix: EVEX_PREFIX_66_W0,
+                opcode: 221u8,
+                compare_lane: ZmmLane::Byte
+            },
+        ZmmBinaryOp::SubUnsignedWordSaturating ->
+            EvexBinaryEncoding {
+                is_compare: false,
+                map: EVEX_MAP_0F,
+                prefix: EVEX_PREFIX_66_W0,
+                opcode: 217u8,
+                compare_lane: ZmmLane::Byte
+            },
+        ZmmBinaryOp::MinUnsignedWord ->
+            EvexBinaryEncoding {
+                is_compare: false,
+                map: EVEX_MAP_0F38,
+                prefix: EVEX_PREFIX_66_W0,
+                opcode: 58u8,
+                compare_lane: ZmmLane::Byte
+            },
+        ZmmBinaryOp::MaxUnsignedWord ->
+            EvexBinaryEncoding {
+                is_compare: false,
+                map: EVEX_MAP_0F38,
+                prefix: EVEX_PREFIX_66_W0,
+                opcode: 62u8,
+                compare_lane: ZmmLane::Byte
+            },
+        ZmmBinaryOp::AddQword ->
+            EvexBinaryEncoding {
+                is_compare: false,
+                map: EVEX_MAP_0F,
+                prefix: EVEX_PREFIX_66_W1,
+                opcode: 212u8,
+                compare_lane: ZmmLane::Byte
+            },
+        ZmmBinaryOp::SubQword ->
+            EvexBinaryEncoding {
+                is_compare: false,
+                map: EVEX_MAP_0F,
+                prefix: EVEX_PREFIX_66_W1,
+                opcode: 251u8,
+                compare_lane: ZmmLane::Byte
+            },
+        ZmmBinaryOp::AddSignedByteSaturating ->
+            EvexBinaryEncoding {
+                is_compare: false,
+                map: EVEX_MAP_0F,
+                prefix: EVEX_PREFIX_66_W0,
+                opcode: 236u8,
+                compare_lane: ZmmLane::Byte
+            },
+        ZmmBinaryOp::SubSignedByteSaturating ->
+            EvexBinaryEncoding {
+                is_compare: false,
+                map: EVEX_MAP_0F,
+                prefix: EVEX_PREFIX_66_W0,
+                opcode: 232u8,
+                compare_lane: ZmmLane::Byte
+            },
+        ZmmBinaryOp::MinSignedByte ->
+            EvexBinaryEncoding {
+                is_compare: false,
+                map: EVEX_MAP_0F38,
+                prefix: EVEX_PREFIX_66_W0,
+                opcode: 56u8,
+                compare_lane: ZmmLane::Byte
+            },
+        ZmmBinaryOp::MaxSignedByte ->
+            EvexBinaryEncoding {
+                is_compare: false,
+                map: EVEX_MAP_0F38,
+                prefix: EVEX_PREFIX_66_W0,
+                opcode: 60u8,
+                compare_lane: ZmmLane::Byte
+            },
+        ZmmBinaryOp::AddUnsignedByteSaturating ->
+            EvexBinaryEncoding {
+                is_compare: false,
+                map: EVEX_MAP_0F,
+                prefix: EVEX_PREFIX_66_W0,
+                opcode: 220u8,
+                compare_lane: ZmmLane::Byte
+            },
+        ZmmBinaryOp::SubUnsignedByteSaturating ->
+            EvexBinaryEncoding {
+                is_compare: false,
+                map: EVEX_MAP_0F,
+                prefix: EVEX_PREFIX_66_W0,
+                opcode: 216u8,
+                compare_lane: ZmmLane::Byte
+            },
+        ZmmBinaryOp::AddSignedWordSaturating ->
+            EvexBinaryEncoding {
+                is_compare: false,
+                map: EVEX_MAP_0F,
+                prefix: EVEX_PREFIX_66_W0,
+                opcode: 237u8,
+                compare_lane: ZmmLane::Byte
+            },
+        ZmmBinaryOp::SubSignedWordSaturating ->
+            EvexBinaryEncoding {
+                is_compare: false,
+                map: EVEX_MAP_0F,
+                prefix: EVEX_PREFIX_66_W0,
+                opcode: 233u8,
+                compare_lane: ZmmLane::Byte
+            },
+        ZmmBinaryOp::MinUnsignedByte ->
+            EvexBinaryEncoding {
+                is_compare: false,
+                map: EVEX_MAP_0F,
+                prefix: EVEX_PREFIX_66_W0,
+                opcode: 218u8,
+                compare_lane: ZmmLane::Byte
+            },
+        ZmmBinaryOp::MaxUnsignedByte ->
+            EvexBinaryEncoding {
+                is_compare: false,
+                map: EVEX_MAP_0F,
+                prefix: EVEX_PREFIX_66_W0,
+                opcode: 222u8,
+                compare_lane: ZmmLane::Byte
+            },
+        ZmmBinaryOp::AverageUnsignedByte ->
+            EvexBinaryEncoding {
+                is_compare: false,
+                map: EVEX_MAP_0F,
+                prefix: EVEX_PREFIX_66_W0,
+                opcode: 224u8,
+                compare_lane: ZmmLane::Byte
+            },
+        ZmmBinaryOp::MinSignedWord ->
+            EvexBinaryEncoding {
+                is_compare: false,
+                map: EVEX_MAP_0F,
+                prefix: EVEX_PREFIX_66_W0,
+                opcode: 234u8,
+                compare_lane: ZmmLane::Byte
+            },
+        ZmmBinaryOp::MaxSignedWord ->
+            EvexBinaryEncoding {
+                is_compare: false,
+                map: EVEX_MAP_0F,
+                prefix: EVEX_PREFIX_66_W0,
+                opcode: 238u8,
+                compare_lane: ZmmLane::Byte
+            },
+        ZmmBinaryOp::MinSignedDword ->
+            EvexBinaryEncoding {
+                is_compare: false,
+                map: EVEX_MAP_0F38,
+                prefix: EVEX_PREFIX_66_W0,
+                opcode: 57u8,
+                compare_lane: ZmmLane::Byte
+            },
+        ZmmBinaryOp::MaxSignedDword ->
+            EvexBinaryEncoding {
+                is_compare: false,
+                map: EVEX_MAP_0F38,
+                prefix: EVEX_PREFIX_66_W0,
+                opcode: 61u8,
+                compare_lane: ZmmLane::Byte
+            },
+        ZmmBinaryOp::MulLowWord ->
+            EvexBinaryEncoding {
+                is_compare: false,
+                map: EVEX_MAP_0F,
+                prefix: EVEX_PREFIX_66_W0,
+                opcode: 213u8,
+                compare_lane: ZmmLane::Byte
+            },
+        ZmmBinaryOp::MulLowDword ->
+            EvexBinaryEncoding {
+                is_compare: false,
+                map: EVEX_MAP_0F38,
+                prefix: EVEX_PREFIX_66_W0,
+                opcode: 64u8,
+                compare_lane: ZmmLane::Byte
+            },
+        ZmmBinaryOp::MulHighRoundScaleWord ->
+            EvexBinaryEncoding {
+                is_compare: false,
+                map: EVEX_MAP_0F38,
+                prefix: EVEX_PREFIX_66_W0,
+                opcode: 11u8,
+                compare_lane: ZmmLane::Byte
+            },
+        ZmmBinaryOp::MulAddWords ->
+            EvexBinaryEncoding {
+                is_compare: false,
+                map: EVEX_MAP_0F,
+                prefix: EVEX_PREFIX_66_W0,
+                opcode: 245u8,
+                compare_lane: ZmmLane::Byte
+            },
+        ZmmBinaryOp::MulAddBytesSaturating ->
+            EvexBinaryEncoding {
+                is_compare: false,
+                map: EVEX_MAP_0F38,
+                prefix: EVEX_PREFIX_66_W0,
+                opcode: 4u8,
+                compare_lane: ZmmLane::Byte
+            },
+        ZmmBinaryOp::PackUnsignedBytes ->
+            EvexBinaryEncoding {
+                is_compare: false,
+                map: EVEX_MAP_0F,
+                prefix: EVEX_PREFIX_66_W0,
+                opcode: 103u8,
+                compare_lane: ZmmLane::Byte
+            },
+        ZmmBinaryOp::PackSignedWords ->
+            EvexBinaryEncoding {
+                is_compare: false,
+                map: EVEX_MAP_0F,
+                prefix: EVEX_PREFIX_66_W0,
+                opcode: 107u8,
+                compare_lane: ZmmLane::Byte
+            },
+        ZmmBinaryOp::And -> EvexBinaryEncoding {
+                is_compare: false,
+                map: EVEX_MAP_0F,
+                prefix: EVEX_PREFIX_66_W0,
+                opcode: 219u8,
+                compare_lane: ZmmLane::Byte
+            },
+        ZmmBinaryOp::AndNot -> EvexBinaryEncoding {
+                is_compare: false,
+                map: EVEX_MAP_0F,
+                prefix: EVEX_PREFIX_66_W1,
+                opcode: 223u8,
+                compare_lane: ZmmLane::Byte
+            },
+        ZmmBinaryOp::Or -> EvexBinaryEncoding {
+                is_compare: false,
+                map: EVEX_MAP_0F,
+                prefix: EVEX_PREFIX_66_W0,
+                opcode: 235u8,
+                compare_lane: ZmmLane::Byte
+            },
+        ZmmBinaryOp::Xor -> EvexBinaryEncoding {
+                is_compare: false,
+                map: EVEX_MAP_0F,
+                prefix: EVEX_PREFIX_66_W0,
+                opcode: 239u8,
+                compare_lane: ZmmLane::Byte
+            },
+        ZmmBinaryOp::CmpEqByte ->
+            EvexBinaryEncoding {
+                is_compare: true,
+                map: EVEX_MAP_0F,
+                prefix: EVEX_PREFIX_66_W0,
+                opcode: 116u8,
+                compare_lane: ZmmLane::Byte
+            },
+        ZmmBinaryOp::CmpGtSignedByte ->
+            EvexBinaryEncoding {
+                is_compare: true,
+                map: EVEX_MAP_0F,
+                prefix: EVEX_PREFIX_66_W0,
+                opcode: 100u8,
+                compare_lane: ZmmLane::Byte
+            },
+        ZmmBinaryOp::CmpEqWord ->
+            EvexBinaryEncoding {
+                is_compare: true,
+                map: EVEX_MAP_0F,
+                prefix: EVEX_PREFIX_66_W0,
+                opcode: 117u8,
+                compare_lane: ZmmLane::Word
+            },
+        ZmmBinaryOp::CmpGtSignedWord ->
+            EvexBinaryEncoding {
+                is_compare: true,
+                map: EVEX_MAP_0F,
+                prefix: EVEX_PREFIX_66_W0,
+                opcode: 101u8,
+                compare_lane: ZmmLane::Word
+            },
+        ZmmBinaryOp::CmpEqDword ->
+            EvexBinaryEncoding {
+                is_compare: true,
+                map: EVEX_MAP_0F,
+                prefix: EVEX_PREFIX_66_W0,
+                opcode: 118u8,
+                compare_lane: ZmmLane::Dword
+            },
+        ZmmBinaryOp::CmpGtSignedDword ->
+            EvexBinaryEncoding {
+                is_compare: true,
+                map: EVEX_MAP_0F,
+                prefix: EVEX_PREFIX_66_W0,
+                opcode: 102u8,
+                compare_lane: ZmmLane::Dword
+            },
+        ZmmBinaryOp::CmpEqQword ->
+            EvexBinaryEncoding {
+                is_compare: true,
+                map: EVEX_MAP_0F38,
+                prefix: EVEX_PREFIX_66_W1,
+                opcode: 41u8,
+                compare_lane: ZmmLane::Qword
+            },
+        ZmmBinaryOp::CmpGtSignedQword ->
+            EvexBinaryEncoding {
+                is_compare: true,
+                map: EVEX_MAP_0F38,
+                prefix: EVEX_PREFIX_66_W1,
+                opcode: 55u8,
+                compare_lane: ZmmLane::Qword
+            }
+    }
+}
+
+// Mirrors `PackedIntegerBinary512 { operation }` (single `BinaryZmm` or 2-insn `CompareZmmToMask` + `MaskToZmm`).
+public machine encode_avx512_integer_binary_512(
+    operation: ZmmBinaryOp,
+    left_zmm: u8,
+    right_zmm: u8,
+    destination_zmm: u8,
+    output: @mutable [u8]
+) -> |sfe|::AppendResult
+    ensures result.next_len <= output.length {
+    let info: EvexBinaryEncoding = classify_zmm_binary(operation);
+    match !info.is_compare {
+        true -> append_evex_reg(output, 0u64, EVEX_CTRL_512, info.map, info.prefix, info.opcode, destination_zmm, left_zmm, right_zmm, false, 0u8),
+        false -> {
+            let cmp_step: |sfe|::AppendResult = append_evex_reg(
+                output,
+                0u64,
+                EVEX_CTRL_512,
+                info.map,
+                info.prefix,
+                info.opcode,
+                1u8,
+                left_zmm,
+                right_zmm,
+                false,
+                0u8
+            );
+            transition cmp_step.ok {
+                false -> cmp_step,
+                true -> {
+                    let mask_prefix: u8 = match info.compare_lane {
+                        ZmmLane::Byte -> EVEX_PREFIX_F3_W0,
+                        ZmmLane::Word -> EVEX_PREFIX_F3_W1,
+                        ZmmLane::Dword -> EVEX_PREFIX_F3_W0,
+                        ZmmLane::Qword -> EVEX_PREFIX_F3_W1
+                    };
+                    let mask_opcode: u8 = match info.compare_lane {
+                        ZmmLane::Byte -> 40u8,
+                        ZmmLane::Word -> 40u8,
+                        ZmmLane::Dword -> 56u8,
+                        ZmmLane::Qword -> 56u8
+                    };
+                    append_evex_reg(output, cmp_step.next_len, EVEX_CTRL_512, EVEX_MAP_0F38, mask_prefix, mask_opcode, destination_zmm, 0u8, 1u8, false, 0u8)
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `PackedAddF32x16` (`is_mul = false`) and `PackedMulF32x16` (`is_mul = true`).
+public machine encode_avx512_f32x16_binary(
+    is_mul: bool8,
+    left_zmm: u8,
+    right_zmm: u8,
+    destination_zmm: u8,
+    output: @mutable [u8]
+) -> |sfe|::AppendResult
+    ensures result.next_len <= output.length {
+    let opcode: u8 = match is_mul {
+        true -> 89u8,
+        false -> 88u8
+    };
+    append_evex_reg(output, 0u64, EVEX_CTRL_512, EVEX_MAP_0F, EVEX_PREFIX_NONE_W0, opcode, destination_zmm, left_zmm, right_zmm, false, 0u8)
+}
+
+// Mirrors `PackedFmaF32x16` (`is_usdot = false`) and `PackedUsdotAddU8I8x64ToI32x16` (`is_usdot = true`).
+public machine encode_avx512_fma_or_usdot_512(
+    is_usdot: bool8,
+    left_zmm: u8,
+    right_zmm: u8,
+    accumulator_zmm: u8,
+    destination_zmm: u8,
+    output: @mutable [u8]
+) -> |sfe|::AppendResult
+    ensures result.next_len <= output.length {
+    transition accumulator_zmm == destination_zmm {
+        false -> |sfe|::AppendResult { ok: false, next_len: 0u64 },
+        true -> {
+            let opcode: u8 = match is_usdot {
+                true -> 80u8,
+                false -> 184u8
+            };
+            append_evex_reg(output, 0u64, EVEX_CTRL_512, EVEX_MAP_0F38, EVEX_PREFIX_66_W0, opcode, accumulator_zmm, left_zmm, right_zmm, false, 0u8)
+        }
+    }
+}
+
+machine swap_vpternlogd_imm8(
+    imm8: u8,
+    swap_index: u8
+) -> u8 {
+    // Swaps truth-table input 0 (bit 2) with input `swap_index` (1 -> bit 1, 2 -> bit 0).
+    match swap_index {
+        1u8 -> {
+            let keep: u8 = imm8 & 195u8;
+            let bit2_to_4: u8 = ((imm8 >> 2u8) & 1u8) << 4u8;
+            let bit3_to_5: u8 = ((imm8 >> 3u8) & 1u8) << 5u8;
+            let bit4_to_2: u8 = ((imm8 >> 4u8) & 1u8) << 2u8;
+            let bit5_to_3: u8 = ((imm8 >> 5u8) & 1u8) << 3u8;
+            keep | bit2_to_4 | bit3_to_5 | bit4_to_2 | bit5_to_3
+        },
+        2u8 -> {
+            let keep: u8 = imm8 & 165u8;
+            let bit1_to_4: u8 = ((imm8 >> 1u8) & 1u8) << 4u8;
+            let bit3_to_6: u8 = ((imm8 >> 3u8) & 1u8) << 6u8;
+            let bit4_to_1: u8 = ((imm8 >> 4u8) & 1u8) << 1u8;
+            let bit6_to_3: u8 = ((imm8 >> 6u8) & 1u8) << 3u8;
+            keep | bit1_to_4 | bit3_to_6 | bit4_to_1 | bit6_to_3
+        },
+        _ -> imm8
+    }
+}
+
+// Mirrors `Vpternlogd128` (`length_code = 0`), `Vpternlogd256` (`1`), and `Vpternlogd512` (`2`).
+public machine encode_vpternlogd(
+    length_code: u8,
+    left_register: u8,
+    right_register: u8,
+    accumulator_register: u8,
+    destination_register: u8,
+    imm8: u8,
+    output: @mutable [u8]
+) -> |sfe|::AppendResult
+    ensures result.next_len <= output.length {
+    let regs_ok: bool8 = length_code <= 2u8 && left_register < 32u8 && right_register < 32u8 && accumulator_register < 32u8 && destination_register < 32u8;
+    let alias_ok: bool8 = length_code == 0u8 || destination_register == accumulator_register;
+    transition regs_ok && alias_ok {
+        false -> |sfe|::AppendResult { ok: false, next_len: 0u64 },
+        true -> {
+            let control: u8 = 8u8 | (length_code << 5u8);
+            transition {
+                destination_register == accumulator_register ->
+                    append_evex_reg(
+                        output,
+                        0u64,
+                        control,
+                        EVEX_MAP_0F3A,
+                        EVEX_PREFIX_66_W0,
+                        37u8,
+                        destination_register,
+                        left_register,
+                        right_register,
+                        true,
+                        imm8
+                    ),
+                destination_register == left_register -> {
+                    let swapped_imm: u8 = swap_vpternlogd_imm8(imm8, 1u8);
+                    append_evex_reg(
+                        output,
+                        0u64,
+                        control,
+                        EVEX_MAP_0F3A,
+                        EVEX_PREFIX_66_W0,
+                        37u8,
+                        destination_register,
+                        accumulator_register,
+                        right_register,
+                        true,
+                        swapped_imm
+                    )
+                },
+                destination_register == right_register -> {
+                    let swapped_imm: u8 = swap_vpternlogd_imm8(imm8, 2u8);
+                    append_evex_reg(
+                        output,
+                        0u64,
+                        control,
+                        EVEX_MAP_0F3A,
+                        EVEX_PREFIX_66_W0,
+                        37u8,
+                        destination_register,
+                        left_register,
+                        accumulator_register,
+                        true,
+                        swapped_imm
+                    )
+                },
+                _ -> {
+                    let copy_step: |sfe|::AppendResult = match destination_register >= 16u8 || accumulator_register >= 16u8 {
+                        true ->
+                            append_evex_reg(
+                                output,
+                                0u64,
+                                EVEX_CTRL_128,
+                                EVEX_MAP_0F,
+                                EVEX_PREFIX_F3_W0,
+                                111u8,
+                                destination_register,
+                                0u8,
+                                accumulator_register,
+                                false,
+                                0u8
+                            ),
+                        false -> |ps|::append_legacy_sse_reg(output, 0u64, 102u8, false, 111u8, destination_register, accumulator_register, false, 0u8)
+                    };
+                    transition copy_step.ok {
+                        false -> copy_step,
+                        true ->
+                            append_evex_reg(
+                                output,
+                                copy_step.next_len,
+                                control,
+                                EVEX_MAP_0F3A,
+                                EVEX_PREFIX_66_W0,
+                                37u8,
+                                destination_register,
+                                left_register,
+                                right_register,
+                                true,
+                                imm8
+                            )
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors EVEX `PackedAvxVnniDotAddU8I8x32Reg` (`EvexVpdpbusdYmm`: EVEX.256.66.0F38.W0 50 /r).
+public machine encode_avx_vnni_dot_add_u8_i8x32_evex(
+    unsigned_bytes_ymm: u8,
+    signed_bytes_ymm: u8,
+    accumulator_ymm: u8,
+    destination_ymm: u8,
+    output: @mutable [u8]
+) -> |sfe|::AppendResult
+    ensures result.next_len <= output.length {
+    transition accumulator_ymm == destination_ymm {
+        false -> |sfe|::AppendResult { ok: false, next_len: 0u64 },
+        true ->
+            append_evex_reg(
+                output,
+                0u64,
+                EVEX_CTRL_256,
+                EVEX_MAP_0F38,
+                EVEX_PREFIX_66_W0,
+                80u8,
+                accumulator_ymm,
+                unsigned_bytes_ymm,
+                signed_bytes_ymm,
+                false,
+                0u8
+            )
+    }
+}
+
+machine append_vex_batch(
+    output: @mutable [u8],
+    position: u64,
+    specs: @[|ps|::VexSpec],
+    spec_index: u64,
+    spec_count: u64
+) -> |sfe|::AppendResult
+    requires position <= output.length && spec_index <= spec_count && spec_count <= specs.length
+    ensures result.next_len <= output.length
+    terminates by spec_count - spec_index {
+    transition spec_index == spec_count {
+        true -> |sfe|::AppendResult { ok: true, next_len: position },
+        false -> {
+            let step: |sfe|::AppendResult = |ps|::append_vex_spec(output, position, specs[spec_index]);
+            transition step.ok {
+                false -> step,
+                true -> append_vex_batch(output, step.next_len, specs, spec_index + 1u64, spec_count)
+            }
+        }
+    }
+}
+
+// Mirrors EVEX AVX-512 VNNI `PackedSdotAddI8x32ToI32x8Reg` (`signed_avx_vnni_dot(VnniEncoding::Evex, ...)`).
+public machine encode_avx_vnni_signed_byte_dot_evex(
+    left_ymm: u8,
+    right_ymm: u8,
+    accumulator_ymm: u8,
+    destination_ymm: u8,
+    magnitude_ymm: u8,
+    negative_ymm: u8,
+    output: @mutable [u8]
+) -> |sfe|::AppendResult
+    ensures result.next_len <= output.length {
+    let registers_valid: bool8 = left_ymm < 16u8 && right_ymm < 16u8 && accumulator_ymm < 16u8 && destination_ymm < 16u8 && magnitude_ymm < 16u8
+        && negative_ymm < 16u8;
+    transition registers_valid {
+        false -> |sfe|::AppendResult { ok: false, next_len: 0u64 },
+        true -> {
+            let prefix_specs: [|ps|::VexSpec; 4] = [
+                |ps|::vex_reg_bin(true, |ps|::VEX_MAP_0F38, |ps|::VEX_PP_66, false, 8u8, magnitude_ymm, left_ymm, left_ymm),
+                |ps|::vex_reg_bin(true, |ps|::VEX_MAP_0F, |ps|::VEX_PP_66, false, 239u8, destination_ymm, destination_ymm, destination_ymm),
+                |ps|::vex_reg_bin(true, |ps|::VEX_MAP_0F, |ps|::VEX_PP_66, false, 100u8, negative_ymm, destination_ymm, left_ymm),
+                |ps|::vex_reg_bin(true, |ps|::VEX_MAP_0F, |ps|::VEX_PP_66, false, 219u8, negative_ymm, negative_ymm, magnitude_ymm)
+            ];
+            let step1: |sfe|::AppendResult = append_vex_batch(output, 0u64, @prefix_specs[..], 0u64, 4u64);
+            transition step1.ok {
+                false -> step1,
+                true -> {
+                    let step2: |sfe|::AppendResult = append_evex_reg(
+                        output,
+                        step1.next_len,
+                        EVEX_CTRL_256,
+                        EVEX_MAP_0F38,
+                        EVEX_PREFIX_66_W0,
+                        80u8,
+                        destination_ymm,
+                        negative_ymm,
+                        right_ymm,
+                        false,
+                        0u8
+                    );
+                    transition step2.ok {
+                        false -> step2,
+                        true -> {
+                            let middle_specs: [|ps|::VexSpec; 2] = [
+                                |ps|::vex_reg_bin(true, |ps|::VEX_MAP_0F, |ps|::VEX_PP_66, false, 254u8, destination_ymm, destination_ymm, destination_ymm),
+                                |ps|::vex_reg_bin(true, |ps|::VEX_MAP_0F, |ps|::VEX_PP_66, false, 250u8, destination_ymm, accumulator_ymm, destination_ymm)
+                            ];
+                            let step3: |sfe|::AppendResult = append_vex_batch(output, step2.next_len, @middle_specs[..], 0u64, 2u64);
+                            transition step3.ok {
+                                false -> step3,
+                                true ->
+                                    append_evex_reg(
+                                        output,
+                                        step3.next_len,
+                                        EVEX_CTRL_256,
+                                        EVEX_MAP_0F38,
+                                        EVEX_PREFIX_66_W0,
+                                        80u8,
+                                        destination_ymm,
+                                        magnitude_ymm,
+                                        right_ymm,
+                                        false,
+                                        0u8
+                                    )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
