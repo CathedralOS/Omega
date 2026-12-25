@@ -703,15 +703,7 @@ machine verify_framed_multi_tapes(
                         let wrote_tape: bool8 = blocks? |source_lib|::write_host_file(@tape_path_bytes[0..tape_path_buffer.length], tape_slice);
                         match wrote_tape {
                             true -> {
-                                let outcome: |request_lib|::AlphaVmOutcome = blocks? |request_lib|::run_alpha_tape_bytes(
-                                    repo_root,
-                                    target_kind,
-                                    tape_slice,
-                                    "",
-                                    timeout_seconds
-                                );
-                                ok = expected_tape_outcome_matches(target_kind, expected_status, @outcome);
-                                |request_lib|::alpha_vm_outcome_close(move outcome);
+                                ok = blocks? |case_lib|::check_alpha_status(repo_root, target_kind, tape_slice, expected_status, timeout_seconds);
                             },
                             false -> {}
                         };
@@ -721,30 +713,6 @@ machine verify_framed_multi_tapes(
                 |buffer_lib|::buffer_close(move tape_path_buffer);
                 ok
             }
-        }
-    }
-
-    machine expected_tape_outcome_matches(
-        target_kind: u8,
-        expected_status: i32,
-        outcome: @|request_lib|::AlphaVmOutcome
-    ) -> bool8
-        reaches none {
-        transition expected_status == -4i32 {
-            false ->
-                match expected_status >= 0i32 {
-                    false -> false,
-                    true -> outcome.ok && !outcome.signaled && outcome.stdout_buffer.length == 0u64 && outcome.exit_code == (expected_status as u32)
-                },
-            true ->
-                match target_kind == |request_lib|::TARGET_WINDOWS_X64 {
-                    true -> outcome.ok && outcome.stdout_buffer.length == 0u64 && outcome.exit_code == 3221225501u32,
-                    false ->
-                        match |request_lib|::alpha_seed_executable(target_kind) {
-                            false -> outcome.ok && outcome.stdout_buffer.length == 0u64 && outcome.exit_code == 132u32,
-                            true -> outcome.ok && outcome.stdout_buffer.length == 0u64 && outcome.signaled && outcome.signal_number == 4u32
-                        }
-                }
         }
     }
 }

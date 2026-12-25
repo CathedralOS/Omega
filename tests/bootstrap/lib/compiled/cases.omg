@@ -3208,7 +3208,7 @@ public machine run_omega_customer(
                                             @request_storage[0..request_buffer.length],
                                             timeout_seconds
                                         );
-                                        ok = blocks? verify_omega_observation(repo_root, work_directory, target_kind, controls_only, timeout_seconds, @obs_run);
+                                        ok = blocks? verify_omega_observation(repo_root, target_kind, controls_only, timeout_seconds, @obs_run);
                                         |process_lib|::process_run_result_close(move obs_run);
                                     },
                                     false -> {}
@@ -3225,7 +3225,6 @@ public machine run_omega_customer(
 
     machine verify_omega_observation(
         repo_root: @[u8],
-        work_directory: @[u8],
         target_kind: u8,
         controls_only: bool8,
         timeout_seconds: u64,
@@ -3250,17 +3249,10 @@ public machine run_omega_customer(
                     true -> {
                         transition obs_slice.length == 25u64 && obs_slice[5] == 67u8 && |buffer_lib|::bytes_equal(@obs_slice[6u64..25u64], @expected_tape[..]) {
                             false -> false,
-                            true ->
-                                blocks? execute_extracted_omega_tape(
-                                    repo_root,
-                                    work_directory,
-                                    target_kind,
-                                    timeout_seconds,
-                                    @obs_slice[6u64..obs_slice.length]
-                                )
+                            true -> blocks? execute_extracted_omega_tape(repo_root, target_kind, timeout_seconds, @obs_slice[6u64..obs_slice.length])
                         }
                     },
-                    false -> blocks? execute_extracted_omega_tape(repo_root, work_directory, target_kind, timeout_seconds, @obs_slice[5u64..obs_slice.length])
+                    false -> blocks? execute_extracted_omega_tape(repo_root, target_kind, timeout_seconds, @obs_slice[5u64..obs_slice.length])
                 }
             }
         }
@@ -3268,7 +3260,6 @@ public machine run_omega_customer(
 
     machine execute_extracted_omega_tape(
         repo_root: @[u8],
-        work_directory: @[u8],
         target_kind: u8,
         timeout_seconds: u64,
         tape_slice: @[u8]
@@ -3278,36 +3269,7 @@ public machine run_omega_customer(
         reaches |virtual_memory|::OsPageMemory + |process_auth|::ProcessArguments + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation
         crashes? Trap
         crashes? Abort {
-        mutable ok: bool8 = false;
-        match |buffer_lib|::buffer_open(4096u64) {
-            |buffer_lib|::BufferOpenOutcome::Failed -> {},
-            |buffer_lib|::BufferOpenOutcome::Ok { buffer as prog_init } -> {
-                match build_work_file_path(work_directory, "omega-program", "", move prog_init) {
-                    |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> {
-                        |buffer_lib|::buffer_close(move kept);
-                    },
-                    |buffer_lib|::BufferGrowOutcome::Ok { buffer as program_buffer } -> {
-                        let path_storage: @[u8] = |pages|::as_slice::<u8>(@program_buffer.run);
-                        match program_buffer.length <= path_storage.length {
-                            true -> {
-                                let vm_outcome: |request_lib|::AlphaVmOutcome = blocks? |request_lib|::run_alpha_tape_bytes(
-                                    repo_root,
-                                    target_kind,
-                                    tape_slice,
-                                    "",
-                                    timeout_seconds
-                                );
-                                ok = vm_outcome.ok && vm_outcome.exit_code == 42u32 && vm_outcome.stdout_buffer.length == 0u64;
-                                |request_lib|::alpha_vm_outcome_close(move vm_outcome);
-                            },
-                            false -> {}
-                        };
-                        |buffer_lib|::buffer_close(move program_buffer);
-                    }
-                };
-            }
-        };
-        ok
+        blocks? check_alpha_status(repo_root, target_kind, tape_slice, 42i32, timeout_seconds)
     }
 }
 
@@ -3793,7 +3755,7 @@ machine execute_and_check_multi(
                                         @request_storage[0..request_buffer.length],
                                         timeout_seconds
                                     );
-                                    ok = blocks? verify_multi_observation(repo_root, work_directory, target_kind, timeout_seconds, @obs_run, expected);
+                                    ok = blocks? verify_multi_observation(repo_root, target_kind, timeout_seconds, @obs_run, expected);
                                     |process_lib|::process_run_result_close(move obs_run);
                                 },
                                 false -> {}
@@ -3810,7 +3772,6 @@ machine execute_and_check_multi(
 
 machine verify_multi_observation(
     repo_root: @[u8],
-    work_directory: @[u8],
     target_kind: u8,
     timeout_seconds: u64,
     obs_run: @|process_lib|::ProcessRunResult,
@@ -3826,23 +3787,12 @@ machine verify_multi_observation(
     transition obs_run.ok && obs_run.exited && obs_run.exit_code == 0u32 && obs_run.stderr_buffer.length == 0u64 && obs_run.stdout_buffer.length >= 5u64
             && obs_run.stdout_buffer.length <= obs_storage.length && |buffer_lib|::bytes_equal(@obs_storage[0..5u64], @zero_prefix[..]) {
         false -> false,
-        true ->
-            blocks? check_framed_tapes(
-                repo_root,
-                work_directory,
-                target_kind,
-                timeout_seconds,
-                @obs_storage[0..obs_run.stdout_buffer.length],
-                5u64,
-                expected,
-                0u64
-            )
+        true -> blocks? check_framed_tapes(repo_root, target_kind, timeout_seconds, @obs_storage[0..obs_run.stdout_buffer.length], 5u64, expected, 0u64)
     }
 }
 
 machine check_framed_tapes(
     repo_root: @[u8],
-    work_directory: @[u8],
     target_kind: u8,
     timeout_seconds: u64,
     observation: @[u8],
@@ -3876,48 +3826,10 @@ machine check_framed_tapes(
                         true -> {
                             let tape_end: u64 = next_start +| length;
                             let tape_slice: @[u8] = @observation[next_start..tape_end];
-                            mutable tape_ok: bool8 = false;
-                            match |buffer_lib|::buffer_open(4096u64) {
-                                |buffer_lib|::BufferOpenOutcome::Failed -> {},
-                                |buffer_lib|::BufferOpenOutcome::Ok { buffer as exec_init } -> {
-                                    match build_work_file_path(work_directory, "omega-multi", "", move exec_init) {
-                                        |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> {
-                                            |buffer_lib|::buffer_close(move kept);
-                                        },
-                                        |buffer_lib|::BufferGrowOutcome::Ok { buffer as executable_buffer } -> {
-                                            let executable_storage: @[u8] = |pages|::as_slice::<u8>(@executable_buffer.run);
-                                            match executable_buffer.length <= executable_storage.length {
-                                                true -> {
-                                                    let vm_outcome: |request_lib|::AlphaVmOutcome = blocks? |request_lib|::run_alpha_tape_bytes(
-                                                        repo_root,
-                                                        target_kind,
-                                                        tape_slice,
-                                                        "",
-                                                        timeout_seconds
-                                                    );
-                                                    tape_ok = matches_expected_tape_outcome(target_kind, expected_status, @vm_outcome);
-                                                    |request_lib|::alpha_vm_outcome_close(move vm_outcome);
-                                                },
-                                                false -> {}
-                                            };
-                                            |buffer_lib|::buffer_close(move executable_buffer);
-                                        }
-                                    };
-                                }
-                            };
+                            let tape_ok: bool8 = blocks? check_alpha_status(repo_root, target_kind, tape_slice, expected_status, timeout_seconds);
                             transition tape_ok {
                                 false -> false,
-                                true ->
-                                    blocks? check_framed_tapes(
-                                        repo_root,
-                                        work_directory,
-                                        target_kind,
-                                        timeout_seconds,
-                                        observation,
-                                        tape_end,
-                                        expected,
-                                        case_index +% 1u64
-                                    )
+                                true -> blocks? check_framed_tapes(repo_root, target_kind, timeout_seconds, observation, tape_end, expected, case_index +% 1u64)
                             }
                         }
                     }
@@ -3925,6 +3837,24 @@ machine check_framed_tapes(
             }
         }
     }
+}
+
+public machine check_alpha_status(
+    repo_root: @[u8],
+    target_kind: u8,
+    tape: @[u8],
+    expected_status: i32,
+    timeout_seconds: u64
+) -> bool8
+    blocks?
+    terminates?
+    reaches |virtual_memory|::OsPageMemory + |process_auth|::ProcessArguments + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation
+    crashes? Trap
+    crashes? Abort {
+    let outcome: |request_lib|::AlphaVmOutcome = blocks? |request_lib|::run_alpha_tape_bytes(repo_root, target_kind, tape, "", timeout_seconds);
+    let matched: bool8 = matches_expected_tape_outcome(target_kind, expected_status, @outcome);
+    |request_lib|::alpha_vm_outcome_close(move outcome);
+    matched
 }
 
 machine matches_expected_tape_outcome(

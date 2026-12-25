@@ -203,7 +203,7 @@
 ; Native pair (14): fast-path nursery bump allocation using pinned rbp, out-of-line GC at label 48.
 ; Both pending operands remain on the value stack below r12 if GC triggers.
 (def n_pair_slots ((s Int)) Int
-  (let ((p0 Int (i_field (s_mark s 55) 7 13651536387080520)) ; 48 81 fd 00 00 80 30  cmp rbp, n_young_end
+  (let ((p0 Int (i_field (i_field (s_mark s 55) 3 16613704) 4 (n_young_end))) ; 48 81 fd imm32  cmp rbp, n_young_end
         (p1 Int (i_address (i_field p0 2 33807) 48))) ; 0f 84 rel32  je label_48
     (i_ret (i_field (i_field (i_field (i_field (i_field (i_field (i_field (i_field (i_field p1 7 21545252752753481) 7 69849038291988519) 7 35056052008684363) 7 20599404189255719) 7 32802044061373577) 7 6807611366772783) 7 56097015191079243) 7 33040196) 4 549815112))))
 
