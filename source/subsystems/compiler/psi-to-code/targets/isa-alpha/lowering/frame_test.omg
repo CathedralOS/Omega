@@ -11804,6 +11804,111 @@ public machine test_packed_128_bit_ops_on_alpha_vm()
     require_true(!|packed|::emit_packed_unary(@mutable bad_t, @mutable bad_code[..], 9u8, 0u8, 16u8, 18u8));
     require_true(!|packed|::emit_packed_binary(@mutable bad_t, @mutable bad_code[..], 9u8, 16u8, 17u8, 18u8));
     require_true(!|packed|::emit_packed_binary(@mutable bad_t, @mutable bad_code[..], |packed|::ALPHA_PACKED_BIN_ADD_U8X16, 3u8, 17u8, 18u8));
+
+    // 9. Generalized lane-wise binary (sat add/sub, min/max, cmp_lt/gt, wrap mul across 8/16/32/64-bit)
+    // and ternary (bit-select, 32-byte table lookup, udot/sdot/usdot) on the Alpha VM.
+    mutable t2: |tape|::Tape;
+    mutable c2: [u8; 16384];
+    t2.writing = true;
+    let p_a: u64 = |tape|::FRAME_STACK_ORIGIN +% 64u64;
+    let p_b: u64 = |tape|::FRAME_STACK_ORIGIN +% 96u64;
+    let p_c: u64 = |tape|::FRAME_STACK_ORIGIN +% 128u64;
+    let p_d: u64 = |tape|::FRAME_STACK_ORIGIN +% 160u64;
+    |tape|::immediate(@mutable t2, @mutable c2[..], 16u8, p_a);
+    |tape|::immediate(@mutable t2, @mutable c2[..], 17u8, p_b);
+    |tape|::immediate(@mutable t2, @mutable c2[..], 18u8, p_c);
+    |tape|::immediate(@mutable t2, @mutable c2[..], 19u8, p_d);
+
+    // Seed A = [200, 10, 0xFE (-2), 0x80 (-128), ...] (lo = 0x0000_0000_80FE_0AC8), B = [100, 20, 0xFE (-2), 0x80 (-128), ...] (lo = 0x0000_0000_80FE_1464)
+    |tape|::immediate(@mutable t2, @mutable c2[..], 3u8, 2164132552u64); // 0x80FE_0AC8
+    |tape|::pair(@mutable t2, @mutable c2[..], |tape|::STORE, 16u8, 3u8);
+    |tape|::immediate(@mutable t2, @mutable c2[..], 3u8, 2164135012u64); // 0x80FE_1464
+    |tape|::pair(@mutable t2, @mutable c2[..], |tape|::STORE, 17u8, 3u8);
+    |tape|::immediate(@mutable t2, @mutable c2[..], 3u8, 16843009u64); // C = [1, 1, 1, 1, ...]
+    |tape|::pair(@mutable t2, @mutable c2[..], |tape|::STORE, 18u8, 3u8);
+
+    // SaturatingAddU8x16: lane0 = sat_add(200, 100) = 255, lane1 = 30.
+    require_true(|packed|::emit_packed_lane_binary(@mutable t2, @mutable c2[..], |packed|::ALPHA_PACKED_LANE_SAT_ADD, 1u8, 16u64, false, 16u8, 17u8, 19u8));
+    |tape|::pair(@mutable t2, @mutable c2[..], |tape|::LOADB, 20u8, 19u8);
+    emit_assert_reg_eq(@mutable t2, @mutable c2[..], 20u8, 255u64);
+
+    // SaturatingSubU8x16: lane0 = 200 - 100 = 100, lane1 = sat_sub(10, 20) = 0.
+    require_true(|packed|::emit_packed_lane_binary(@mutable t2, @mutable c2[..], |packed|::ALPHA_PACKED_LANE_SAT_SUB, 1u8, 16u64, false, 16u8, 17u8, 19u8));
+    |tape|::pair(@mutable t2, @mutable c2[..], |tape|::LOADB, 20u8, 19u8);
+    emit_assert_reg_eq(@mutable t2, @mutable c2[..], 20u8, 100u64);
+    |tape|::immediate(@mutable t2, @mutable c2[..], 4u8, 1u64);
+    |tape|::pair(@mutable t2, @mutable c2[..], |tape|::MOV, 5u8, 19u8);
+    |tape|::pair(@mutable t2, @mutable c2[..], |tape|::ADD, 5u8, 4u8);
+    |tape|::pair(@mutable t2, @mutable c2[..], |tape|::LOADB, 20u8, 5u8);
+    emit_assert_reg_eq(@mutable t2, @mutable c2[..], 20u8, 0u64);
+
+    // SaturatingAddI8x16: lane3 = sat_add(-128, -128) = -128 (0x80 = 128).
+    require_true(|packed|::emit_packed_lane_binary(@mutable t2, @mutable c2[..], |packed|::ALPHA_PACKED_LANE_SAT_ADD, 1u8, 16u64, true, 16u8, 17u8, 19u8));
+    |tape|::immediate(@mutable t2, @mutable c2[..], 4u8, 3u64);
+    |tape|::pair(@mutable t2, @mutable c2[..], |tape|::MOV, 5u8, 19u8);
+    |tape|::pair(@mutable t2, @mutable c2[..], |tape|::ADD, 5u8, 4u8);
+    |tape|::pair(@mutable t2, @mutable c2[..], |tape|::LOADB, 20u8, 5u8);
+    emit_assert_reg_eq(@mutable t2, @mutable c2[..], 20u8, 128u64);
+
+    // MinI8x16: lane0 = min(-56, 100) = -56 (200); MaxU8x16: lane0 = max(200, 100) = 200.
+    require_true(|packed|::emit_packed_lane_binary(@mutable t2, @mutable c2[..], |packed|::ALPHA_PACKED_LANE_MIN, 1u8, 16u64, true, 16u8, 17u8, 19u8));
+    |tape|::pair(@mutable t2, @mutable c2[..], |tape|::LOADB, 20u8, 19u8);
+    emit_assert_reg_eq(@mutable t2, @mutable c2[..], 20u8, 200u64);
+
+    // CmpGtU16x8: lane0 of A is 0x0AC8 (2760), lane0 of B is 0x1464 (5220) -> 0.
+    require_true(|packed|::emit_packed_lane_binary(@mutable t2, @mutable c2[..], |packed|::ALPHA_PACKED_LANE_CMP_GT, 2u8, 8u64, false, 16u8, 17u8, 19u8));
+    |tape|::pair(@mutable t2, @mutable c2[..], |tape|::LOADB, 20u8, 19u8);
+    emit_assert_reg_eq(@mutable t2, @mutable c2[..], 20u8, 0u64);
+
+    // UdotAddU8x16ToU32x4(A, B, C): group0 = C_u32(0x01010101) + 200*100 + 10*20 + 254*254 + 128*128 = 16843009 + 20000 + 200 + 64516 + 16384 = 16944109 (lo byte = 0xED = 237).
+    require_true(|packed|::emit_packed_ternary(@mutable t2, @mutable c2[..], |packed|::ALPHA_PACKED_TERN_UDOT_ADD_U8X16_TO_U32X4, 16u8, 17u8, 18u8, 19u8));
+    |tape|::pair(@mutable t2, @mutable c2[..], |tape|::LOADB, 20u8, 19u8);
+    emit_assert_reg_eq(@mutable t2, @mutable c2[..], 20u8, 237u64);
+
+    // TableLookup2U8x16(A, B, C): C[0]=1 -> A[1]=10.
+    require_true(|packed|::emit_packed_ternary(@mutable t2, @mutable c2[..], |packed|::ALPHA_PACKED_TERN_TABLE_LOOKUP_2_U8X16, 16u8, 17u8, 18u8, 19u8));
+    |tape|::pair(@mutable t2, @mutable c2[..], |tape|::LOADB, 20u8, 19u8);
+    emit_assert_reg_eq(@mutable t2, @mutable c2[..], 20u8, 10u64);
+
+    // BitSelect16(mask=C, b=A, c=B): lane0 = (200 & 1) | (100 & !1) = 0 | 100 = 100.
+    require_true(|packed|::emit_packed_ternary(@mutable t2, @mutable c2[..], |packed|::ALPHA_PACKED_TERN_BIT_SELECT_16, 18u8, 16u8, 17u8, 19u8));
+    |tape|::pair(@mutable t2, @mutable c2[..], |tape|::LOADB, 20u8, 19u8);
+    emit_assert_reg_eq(@mutable t2, @mutable c2[..], 20u8, 100u64);
+
+    |tape|::immediate(@mutable t2, @mutable c2[..], 0u8, 0u64);
+    |tape|::byte(@mutable t2, @mutable c2[..], |tape|::HALT);
+    |tape|::byte(@mutable t2, @mutable c2[..], 0u8);
+    match t2.length <= c2.length {
+        true -> {
+            let ran2: AlphaFullRunOutcome = eval_alpha_full_tape(@c2[..], t2.length, @stdin[..0]);
+            require_true(ran2.halted && ran2.exit_code == 0u64);
+        },
+        false -> require_true(false)
+    };
+    // Fail-closed checks for lane_binary & ternary.
+    require_true(!|packed|::emit_packed_lane_binary(
+        @mutable bad_t,
+        @mutable bad_code[..],
+        |packed|::ALPHA_PACKED_LANE_SAT_ADD,
+        8u8,
+        2u64,
+        false,
+        16u8,
+        17u8,
+        19u8
+    ));
+    require_true(!|packed|::emit_packed_lane_binary(
+        @mutable bad_t,
+        @mutable bad_code[..],
+        |packed|::ALPHA_PACKED_LANE_WRAP_ADD,
+        3u8,
+        4u64,
+        false,
+        16u8,
+        17u8,
+        19u8
+    ));
+    require_true(!|packed|::emit_packed_ternary(@mutable bad_t, @mutable bad_code[..], 9u8, 16u8, 17u8, 18u8, 19u8));
 }
 
 public machine test_element_view_ops_on_alpha_vm()
