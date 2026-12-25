@@ -1,0 +1,228 @@
+// `SelectedLoopVersioning` break-even cost planner and ISA dispatch hierarchy.
+// Mirrors `source-rust/subsystems/compiler/psi-to-code/representations/selected-instructions/analyses/src/loop_optimization/versioning.rs`
+// reusing `feature_availability.omg` policy and block-availability checks.
+
+use feature_availability.omg as fa;
+
+public data VersioningCostBreakdown [copy] {
+    probe_quarter_cycles: u32;
+    dispatch_branch_quarter_cycles: u32;
+    setup_quarter_cycles: u32;
+    boundary_quarter_cycles: u32;
+}
+
+public data VersioningRefusalReason [copy] {
+    case FeatureDisabled;
+    case ForeignFeature;
+    case NonPositiveSavings;
+    case TripCountBelowBreakEven(known_groups: u64, minimum_groups: u64);
+    case WideCandidateInfeasible;
+}
+
+public data VersioningDispatchPlan [copy] {
+    case StaticGuaranteed;
+    case ReusedDominatingGuard;
+    case RuntimeVersioned(feature: |fa|::CpuFeatureRef, minimum_groups: u64, overhead_quarter_cycles: u32, savings_per_group_quarter_cycles: u32);
+    case Refused(reason: VersioningRefusalReason);
+}
+
+machine sat_add_u32(
+    left: u32,
+    right: u32
+) -> u32
+    reaches none {
+    match left <= 4294967295u32 - right {
+        true -> left + right,
+        false -> 4294967295u32
+    }
+}
+
+machine sat_sub_u32(
+    left: u32,
+    right: u32
+) -> u32
+    reaches none {
+    match left >= right {
+        true -> left - right,
+        false -> 0u32
+    }
+}
+
+machine div_ceil_u32(
+    numerator: u32,
+    divisor: u32
+) -> u32
+    requires divisor > 0u32
+    reaches none {
+    let rem: u32 = numerator % divisor;
+    let quot: u32 = numerator / divisor;
+    match rem == 0u32 || quot == 4294967295u32 {
+        true -> quot,
+        false -> quot + 1u32
+    }
+}
+
+public machine x86_avx2_default_overhead(
+) -> VersioningCostBreakdown
+    reaches none {
+    VersioningCostBreakdown {
+        probe_quarter_cycles: 8u32,
+        dispatch_branch_quarter_cycles: 4u32,
+        setup_quarter_cycles: 8u32,
+        boundary_quarter_cycles: 12u32
+    }
+}
+
+public machine total_overhead_quarter_cycles(
+    breakdown: VersioningCostBreakdown
+) -> u32
+    reaches none {
+    sat_add_u32(
+        sat_add_u32(breakdown.probe_quarter_cycles, breakdown.dispatch_branch_quarter_cycles),
+        sat_add_u32(breakdown.setup_quarter_cycles, breakdown.boundary_quarter_cycles)
+    )
+}
+
+public machine dispatch_overhead_quarter_cycles(
+    plan: VersioningDispatchPlan
+) -> u32
+    reaches none {
+    match plan {
+        VersioningDispatchPlan::StaticGuaranteed -> 0u32,
+        VersioningDispatchPlan::ReusedDominatingGuard -> 0u32,
+        VersioningDispatchPlan::Refused { reason as _ } -> 0u32,
+        VersioningDispatchPlan::RuntimeVersioned { feature as _, minimum_groups as _, overhead_quarter_cycles, savings_per_group_quarter_cycles as _ } ->
+            overhead_quarter_cycles
+    }
+}
+
+public machine plan_allows_widening(
+    plan: VersioningDispatchPlan
+) -> bool8
+    reaches none {
+    match plan {
+        VersioningDispatchPlan::StaticGuaranteed -> true,
+        VersioningDispatchPlan::ReusedDominatingGuard -> true,
+        VersioningDispatchPlan::RuntimeVersioned { feature as _, minimum_groups as _, overhead_quarter_cycles as _, savings_per_group_quarter_cycles as _ } ->
+            true,
+        VersioningDispatchPlan::Refused { reason as _ } -> false
+    }
+}
+
+public machine plan_loop_versioning(
+    policies: |fa|::TargetCpuFeaturePolicies,
+    availability_entries: @[|fa|::BlockAvailabilityEntry],
+    entry_count: u64,
+    loop_header_block: u32,
+    required_feature: |fa|::CpuFeatureRef,
+    narrow_quarter_cycles_per_group: u32,
+    wide_quarter_cycles_per_group: u32,
+    wide_candidate_feasible: bool8,
+    has_known_trip_groups: bool8,
+    known_trip_groups: u64,
+    overhead: VersioningCostBreakdown
+) -> VersioningDispatchPlan
+    requires entry_count <= availability_entries.length
+    reaches none {
+    let policy: |fa|::FeaturePolicy = |fa|::policy_of(policies, required_feature);
+    match policy {
+        |fa|::FeaturePolicy::Disabled -> VersioningDispatchPlan::Refused { reason: VersioningRefusalReason::FeatureDisabled },
+        |fa|::FeaturePolicy::Unknown -> VersioningDispatchPlan::Refused { reason: VersioningRefusalReason::ForeignFeature },
+        |fa|::FeaturePolicy::Guaranteed ->
+            evaluate_with_policy(
+                true,
+                policies,
+                availability_entries,
+                entry_count,
+                loop_header_block,
+                required_feature,
+                narrow_quarter_cycles_per_group,
+                wide_quarter_cycles_per_group,
+                wide_candidate_feasible,
+                has_known_trip_groups,
+                known_trip_groups,
+                overhead
+            ),
+        |fa|::FeaturePolicy::Runtime ->
+            evaluate_with_policy(
+                false,
+                policies,
+                availability_entries,
+                entry_count,
+                loop_header_block,
+                required_feature,
+                narrow_quarter_cycles_per_group,
+                wide_quarter_cycles_per_group,
+                wide_candidate_feasible,
+                has_known_trip_groups,
+                known_trip_groups,
+                overhead
+            )
+    }
+
+    machine evaluate_with_policy(
+        is_guaranteed: bool8,
+        policies: |fa|::TargetCpuFeaturePolicies,
+        availability_entries: @[|fa|::BlockAvailabilityEntry],
+        entry_count: u64,
+        loop_header_block: u32,
+        required_feature: |fa|::CpuFeatureRef,
+        narrow_q4: u32,
+        wide_q4: u32,
+        wide_feasible: bool8,
+        has_known_groups: bool8,
+        known_groups: u64,
+        overhead: VersioningCostBreakdown
+    ) -> VersioningDispatchPlan
+        requires entry_count <= availability_entries.length
+        reaches none {
+        match !wide_feasible {
+            true -> VersioningDispatchPlan::Refused { reason: VersioningRefusalReason::WideCandidateInfeasible },
+            false -> {
+                let savings_q4: u32 = sat_sub_u32(narrow_q4, wide_q4);
+                match savings_q4 == 0u32 {
+                    true -> VersioningDispatchPlan::Refused { reason: VersioningRefusalReason::NonPositiveSavings },
+                    false ->
+                        match is_guaranteed {
+                            true -> VersioningDispatchPlan::StaticGuaranteed,
+                            false ->
+                                match |fa|::is_feature_available_at_block(availability_entries, entry_count, policies, loop_header_block, required_feature) {
+                                    true -> VersioningDispatchPlan::ReusedDominatingGuard,
+                                    false -> runtime_version_plan(required_feature, savings_q4, has_known_groups, known_groups, overhead)
+                                }
+                        }
+                }
+            }
+        }
+    }
+
+    machine runtime_version_plan(
+        required_feature: |fa|::CpuFeatureRef,
+        savings_q4: u32,
+        has_known_groups: bool8,
+        known_groups: u64,
+        overhead: VersioningCostBreakdown
+    ) -> VersioningDispatchPlan
+        requires savings_q4 > 0u32
+        reaches none {
+        let overhead_q4: u32 = total_overhead_quarter_cycles(overhead);
+        let raw_min: u64 = div_ceil_u32(overhead_q4, savings_q4) as u64;
+        let min_groups: u64 = match raw_min == 0u64 {
+            true -> 1u64,
+            false -> raw_min
+        };
+        match has_known_groups && known_groups < min_groups {
+            true ->
+                VersioningDispatchPlan::Refused {
+                    reason: VersioningRefusalReason::TripCountBelowBreakEven { known_groups: known_groups, minimum_groups: min_groups }
+                },
+            false ->
+                VersioningDispatchPlan::RuntimeVersioned {
+                    feature: required_feature,
+                    minimum_groups: min_groups,
+                    overhead_quarter_cycles: overhead_q4,
+                    savings_per_group_quarter_cycles: savings_q4
+                }
+        }
+    }
+}

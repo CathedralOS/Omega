@@ -1,0 +1,1083 @@
+// Detection of runtime CPU feature probes that survive optimization inside loops.
+// Mirrors `source-rust/subsystems/compiler/psi-to-code/representations/selected-instructions/analyses/src/loop_optimization/probe_diagnostics.rs`
+// using iterative RPO, Cooper-Harvey-Kennedy immediate dominators, and caller-owned
+// flat dynamic slices with zero fixed-capacity arrays.
+
+use feature_availability.omg as fa;
+
+public data ProbeBlockRow [copy] {
+    block_id: u32;
+    succ_start: u64;
+    succ_count: u64;
+    inst_start: u64;
+    inst_count: u64;
+}
+
+public data ProbeInstRow [copy] {
+    instruction_id: u32;
+    is_feature_probe: bool8;
+    feature: |fa|::CpuFeatureRef;
+}
+
+public data LoopFeatureProbeDiagnostic [copy] {
+    function_id: u64;
+    loop_header_block: u32;
+    block_id: u32;
+    feature: |fa|::CpuFeatureRef;
+    instruction_id: u32;
+}
+
+public data ProbeLoopScratch [copy] {
+    has_error: bool8;
+    diagnostic_count: u64;
+}
+
+// Compute natural loops and report every surviving runtime feature probe inside
+// a reachable natural loop, assigned to its innermost (smallest) loop header.
+// Caller supplies scratch buffers sized to `block_count` (`idom`, `rpo`, `order_of`,
+// `visited`, `body_scratch`, `innermost_header`, `innermost_size`, `dfs_block`,
+// `dfs_edge`, `worklist`, plus `block_count * block_count`? No: we store only
+// `innermost_header` and `innermost_size` per block — each natural loop overwrites
+// a block iff the new loop's size is strictly smaller, or ties with a larger header
+// index, avoiding any O(B^2) matrix!).
+public machine diagnose_function_loop_feature_probes(
+    function_id: u64,
+    entry_block_id: u32,
+    blocks: @[ProbeBlockRow],
+    block_count: u64,
+    succ_targets: @[u32],
+    succ_target_count: u64,
+    insts: @[ProbeInstRow],
+    inst_count: u64,
+    idom: @mutable [u64],
+    rpo: @mutable [u64],
+    order_of: @mutable [u64],
+    visited: @mutable [bool8],
+    body_mark: @mutable [bool8],
+    innermost_header: @mutable [u64],
+    innermost_size: @mutable [u64],
+    dfs_block: @mutable [u64],
+    dfs_next: @mutable [u64],
+    worklist: @mutable [u64],
+    out_diagnostics: @mutable [LoopFeatureProbeDiagnostic]
+) -> ProbeLoopScratch
+    requires block_count <=
+    blocks.length
+        && succ_target_count <= succ_targets.length
+        && inst_count <= insts.length
+        && block_count <= idom.length
+        && block_count <= rpo.length
+        && block_count <= order_of.length
+        && block_count <= visited.length
+        && block_count <= body_mark.length
+        && block_count <= innermost_header.length
+        && block_count <= innermost_size.length
+        && block_count <= dfs_block.length
+        && block_count <= dfs_next.length
+        && block_count <= worklist.length
+    reaches none {
+    let entry_idx: u64 = find_block_index(blocks, block_count, entry_block_id, 0u64);
+    match entry_idx < block_count {
+        false -> ProbeLoopScratch { has_error: false, diagnostic_count: 0u64 },
+        true -> {
+            init_arrays(block_count, idom, order_of, visited, innermost_header, innermost_size, 0u64);
+            let rpo_len: u64 = compute_rpo(blocks, block_count, succ_targets, succ_target_count, entry_idx, visited, dfs_block, dfs_next, rpo);
+            fill_order_of(@rpo[..], rpo_len, order_of, block_count, 0u64);
+            idom[entry_idx] = entry_idx;
+            let dom_iters: u64 = match block_count == 0u64 {
+                true -> 0u64,
+                false -> block_count +| 1u64
+            };
+            compute_idom_fixpoint(blocks, block_count, succ_targets, succ_target_count, @rpo[..], rpo_len, @order_of[..], idom, dom_iters);
+            process_back_edges(
+                blocks,
+                block_count,
+                succ_targets,
+                succ_target_count,
+                @rpo[..],
+                rpo_len,
+                @order_of[..],
+                @idom[..],
+                entry_idx,
+                body_mark,
+                worklist,
+                innermost_header,
+                innermost_size,
+                0u64
+            );
+            let written: u64 = collect_diagnostics(function_id, blocks, block_count, insts, inst_count, @innermost_header[..], out_diagnostics, 0u64, 0u64);
+            ProbeLoopScratch { has_error: false, diagnostic_count: written }
+        }
+    }
+
+    machine find_block_index(
+        blocks: @[ProbeBlockRow],
+        count: u64,
+        block_id: u32,
+        index: u64
+    ) -> u64
+        requires count <=
+        blocks.length && index <= count
+        ensures result <= count
+        reaches none
+        terminates by count - index {
+        transition index < count {
+            false -> count,
+            true ->
+                match blocks[index].block_id == block_id {
+                    true -> index,
+                    false -> find_block_index(blocks, count, block_id, index + 1u64)
+                }
+        }
+    }
+
+    machine init_arrays(
+        count: u64,
+        idom: @mutable [u64],
+        order_of: @mutable [u64],
+        visited: @mutable [bool8],
+        innermost_header: @mutable [u64],
+        innermost_size: @mutable [u64],
+        index: u64
+    )
+        requires count <= idom.length
+            && count <= order_of.length
+            && count <= visited.length
+            && count <= innermost_header.length
+            && count <= innermost_size.length
+            && index <= count
+        reaches none
+        terminates by count - index {
+        transition index < count {
+            false -> {},
+            true -> {
+                idom[index] = count;
+                order_of[index] = count;
+                visited[index] = false;
+                innermost_header[index] = count;
+                innermost_size[index] = count +| 1u64;
+                init_arrays(count, idom, order_of, visited, innermost_header, innermost_size, index + 1u64)
+            }
+        }
+    }
+
+    machine compute_rpo(
+        blocks: @[ProbeBlockRow],
+        block_count: u64,
+        succ_targets: @[u32],
+        succ_target_count: u64,
+        entry_idx: u64,
+        visited: @mutable [bool8],
+        dfs_block: @mutable [u64],
+        dfs_next: @mutable [u64],
+        rpo: @mutable [u64]
+    ) -> u64
+        requires block_count <=
+        blocks.length
+            && succ_target_count <= succ_targets.length
+            && block_count <= visited.length
+            && block_count <= dfs_block.length
+            && block_count <= dfs_next.length
+            && block_count <= rpo.length
+            && entry_idx < block_count
+        ensures result <= block_count
+        reaches none {
+        visited[entry_idx] = true;
+        dfs_block[0u64] = entry_idx;
+        dfs_next[0u64] = 0u64;
+        let post_count: u64 = walk(
+            blocks,
+            block_count,
+            succ_targets,
+            succ_target_count,
+            visited,
+            dfs_block,
+            dfs_next,
+            rpo,
+            1u64,
+            0u64,
+            block_count *| 2u64 +| succ_target_count +| 4u64
+        );
+        reverse_slice(rpo, post_count, 0u64);
+        post_count
+
+        machine walk(
+            blocks: @[ProbeBlockRow],
+            block_count: u64,
+            succ_targets: @[u32],
+            succ_target_count: u64,
+            visited: @mutable [bool8],
+            dfs_block: @mutable [u64],
+            dfs_next: @mutable [u64],
+            postorder: @mutable [u64],
+            stack_len: u64,
+            post_len: u64,
+            budget: u64
+        ) -> u64
+            requires block_count <=
+            blocks.length
+                && succ_target_count <= succ_targets.length
+                && block_count <= visited.length
+                && block_count <= dfs_block.length
+                && block_count <= dfs_next.length
+                && block_count <= postorder.length
+                && stack_len <= block_count
+                && post_len <= block_count
+            ensures result <= block_count
+            reaches none
+            terminates by budget {
+            transition stack_len > 0u64 && budget > 0u64 {
+                false -> post_len,
+                true -> {
+                    let top: u64 = stack_len - 1u64;
+                    let cur: u64 = dfs_block[top];
+                    match cur < block_count {
+                        false ->
+                            walk(blocks, block_count, succ_targets, succ_target_count, visited, dfs_block, dfs_next, postorder, top, post_len, budget - 1u64),
+                        true ->
+                            walk_cur(
+                                blocks,
+                                block_count,
+                                succ_targets,
+                                succ_target_count,
+                                visited,
+                                dfs_block,
+                                dfs_next,
+                                postorder,
+                                top,
+                                cur,
+                                stack_len,
+                                post_len,
+                                budget
+                            )
+                    }
+                }
+            }
+        }
+
+        machine walk_cur(
+            blocks: @[ProbeBlockRow],
+            block_count: u64,
+            succ_targets: @[u32],
+            succ_target_count: u64,
+            visited: @mutable [bool8],
+            dfs_block: @mutable [u64],
+            dfs_next: @mutable [u64],
+            postorder: @mutable [u64],
+            top: u64,
+            cur: u64,
+            stack_len: u64,
+            post_len: u64,
+            budget: u64
+        ) -> u64
+            requires block_count <=
+            blocks.length
+                && succ_target_count <= succ_targets.length
+                && block_count <= visited.length
+                && block_count <= dfs_block.length
+                && block_count <= dfs_next.length
+                && block_count <= postorder.length
+                && top < block_count
+                && cur < block_count
+                && stack_len <= block_count
+                && post_len <= block_count
+                && budget > 0u64
+            ensures result <= block_count
+            reaches none
+            terminates by budget {
+            let row: ProbeBlockRow = blocks[cur];
+            let edge_off: u64 = dfs_next[top];
+            let has_edge: bool8 = edge_off < row.succ_count && row.succ_start <= succ_target_count && edge_off < succ_target_count - row.succ_start;
+            match has_edge {
+                false -> {
+                    let next_post: u64 = match post_len < block_count {
+                        true -> {
+                            postorder[post_len] = cur;
+                            post_len + 1u64
+                        },
+                        false -> post_len
+                    };
+                    walk(blocks, block_count, succ_targets, succ_target_count, visited, dfs_block, dfs_next, postorder, top, next_post, budget - 1u64)
+                },
+                true -> {
+                    let slot: u64 = row.succ_start +| edge_off;
+                    match slot < succ_target_count {
+                        false ->
+                            walk(blocks, block_count, succ_targets, succ_target_count, visited, dfs_block, dfs_next, postorder, top, post_len, budget - 1u64),
+                        true -> {
+                            let target_id: u32 = succ_targets[slot];
+                            dfs_next[top] = edge_off +| 1u64;
+                            let target_idx: u64 = find_block_index(blocks, block_count, target_id, 0u64);
+                            let push_ok: bool8 = target_idx < block_count && !visited[target_idx] && stack_len < block_count;
+                            let next_stack: u64 = match push_ok {
+                                false -> stack_len,
+                                true -> {
+                                    visited[target_idx] = true;
+                                    dfs_block[stack_len] = target_idx;
+                                    dfs_next[stack_len] = 0u64;
+                                    stack_len + 1u64
+                                }
+                            };
+                            walk(
+                                blocks,
+                                block_count,
+                                succ_targets,
+                                succ_target_count,
+                                visited,
+                                dfs_block,
+                                dfs_next,
+                                postorder,
+                                next_stack,
+                                post_len,
+                                budget - 1u64
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        machine reverse_slice(
+            values: @mutable [u64],
+            count: u64,
+            left: u64
+        )
+            requires count <= values.length && left <= count
+            reaches none
+            terminates by count - left {
+            transition left < count {
+                false -> {},
+                true -> {
+                    let right: u64 = (count - 1u64) - left;
+                    match left < right {
+                        false -> {},
+                        true -> {
+                            let tmp: u64 = values[left];
+                            values[left] = values[right];
+                            values[right] = tmp;
+                            reverse_slice(values, count, left + 1u64)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine fill_order_of(
+        rpo: @[u64],
+        rpo_len: u64,
+        order_of: @mutable [u64],
+        block_count: u64,
+        index: u64
+    )
+        requires rpo_len <= rpo.length && block_count <= order_of.length && index <= rpo_len
+        reaches none
+        terminates by rpo_len - index {
+        transition index < rpo_len {
+            false -> {},
+            true -> {
+                let blk: u64 = rpo[index];
+                match blk < block_count {
+                    true -> {
+                        order_of[blk] = index;
+                    },
+                    false -> {}
+                };
+                fill_order_of(rpo, rpo_len, order_of, block_count, index + 1u64)
+            }
+        }
+    }
+
+    machine intersect_dom(
+        idom: @[u64],
+        order_of: @[u64],
+        block_count: u64,
+        left: u64,
+        right: u64,
+        budget: u64
+    ) -> u64
+        requires block_count <= idom.length && block_count <= order_of.length && left < block_count && right < block_count
+        ensures result < block_count
+        reaches none
+        terminates by budget {
+        transition left != right && budget > 0u64 {
+            false -> left,
+            true -> {
+                let left_ord: u64 = order_of[left];
+                let right_ord: u64 = order_of[right];
+                match left_ord > right_ord {
+                    true -> {
+                        let next_left: u64 = idom[left];
+                        match next_left < block_count {
+                            true -> intersect_dom(idom, order_of, block_count, next_left, right, budget - 1u64),
+                            false -> left
+                        }
+                    },
+                    false -> {
+                        let next_right: u64 = idom[right];
+                        match next_right < block_count {
+                            true -> intersect_dom(idom, order_of, block_count, left, next_right, budget - 1u64),
+                            false -> right
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine compute_idom_fixpoint(
+        blocks: @[ProbeBlockRow],
+        block_count: u64,
+        succ_targets: @[u32],
+        succ_target_count: u64,
+        rpo: @[u64],
+        rpo_len: u64,
+        order_of: @[u64],
+        idom: @mutable [u64],
+        iters_left: u64
+    )
+        requires block_count <=
+        blocks.length && succ_target_count <= succ_targets.length && rpo_len <= rpo.length && block_count <= order_of.length && block_count <= idom.length
+        reaches none
+        terminates by iters_left {
+        transition iters_left > 0u64 {
+            false -> {},
+            true -> {
+                let changed: bool8 = sweep_rpo(blocks, block_count, succ_targets, succ_target_count, rpo, rpo_len, order_of, idom, 1u64, false);
+                match changed {
+                    false -> {},
+                    true -> compute_idom_fixpoint(blocks, block_count, succ_targets, succ_target_count, rpo, rpo_len, order_of, idom, iters_left - 1u64)
+                }
+            }
+        }
+
+        machine sweep_rpo(
+            blocks: @[ProbeBlockRow],
+            block_count: u64,
+            succ_targets: @[u32],
+            succ_target_count: u64,
+            rpo: @[u64],
+            rpo_len: u64,
+            order_of: @[u64],
+            idom: @mutable [u64],
+            rpo_index: u64,
+            changed: bool8
+        ) -> bool8
+            requires block_count <=
+            blocks.length && succ_target_count <= succ_targets.length && rpo_len <= rpo.length && block_count <= order_of.length && block_count <= idom.length
+            reaches none
+            terminates by rpo_len -| rpo_index {
+            transition rpo_index < rpo_len {
+                false -> changed,
+                true -> {
+                    let target_blk: u64 = rpo[rpo_index];
+                    let next_changed: bool8 = match target_blk < block_count {
+                        false -> changed,
+                        true -> {
+                            let cand: u64 = meet_predecessors(
+                                blocks,
+                                block_count,
+                                succ_targets,
+                                succ_target_count,
+                                order_of,
+                                @idom[..],
+                                target_blk,
+                                0u64,
+                                block_count
+                            );
+                            match cand < block_count && cand != idom[target_blk] {
+                                false -> changed,
+                                true -> {
+                                    idom[target_blk] = cand;
+                                    true
+                                }
+                            }
+                        }
+                    };
+                    sweep_rpo(blocks, block_count, succ_targets, succ_target_count, rpo, rpo_len, order_of, idom, rpo_index + 1u64, next_changed)
+                }
+            }
+        }
+
+        machine meet_predecessors(
+            blocks: @[ProbeBlockRow],
+            block_count: u64,
+            succ_targets: @[u32],
+            succ_target_count: u64,
+            order_of: @[u64],
+            idom: @[u64],
+            target_blk: u64,
+            pred_idx: u64,
+            candidate: u64
+        ) -> u64
+            requires block_count <=
+            blocks.length
+                && succ_target_count <= succ_targets.length
+                && block_count <= order_of.length
+                && block_count <= idom.length
+                && target_blk < block_count
+                && pred_idx <= block_count
+                && candidate <= block_count
+            ensures result <= block_count
+            reaches none
+            terminates by block_count - pred_idx {
+            transition pred_idx < block_count {
+                false -> candidate,
+                true -> {
+                    let has_edge: bool8 = block_has_successor(blocks, block_count, succ_targets, succ_target_count, pred_idx, blocks[target_blk].block_id);
+                    let pred_dom: u64 = idom[pred_idx];
+                    let next_cand: u64 = match has_edge && pred_dom < block_count {
+                        false -> candidate,
+                        true ->
+                            match candidate < block_count {
+                                false -> pred_idx,
+                                true -> intersect_dom(idom, order_of, block_count, pred_idx, candidate, block_count *| 2u64 +| 2u64)
+                            }
+                    };
+                    meet_predecessors(blocks, block_count, succ_targets, succ_target_count, order_of, idom, target_blk, pred_idx + 1u64, next_cand)
+                }
+            }
+        }
+    }
+
+    machine block_has_successor(
+        blocks: @[ProbeBlockRow],
+        block_count: u64,
+        succ_targets: @[u32],
+        succ_target_count: u64,
+        source_idx: u64,
+        target_id: u32
+    ) -> bool8
+        requires block_count <=
+        blocks.length && succ_target_count <= succ_targets.length && source_idx < block_count
+        reaches none {
+        let row: ProbeBlockRow = blocks[source_idx];
+        match row.succ_start <= succ_target_count && row.succ_count <= succ_target_count - row.succ_start {
+            false -> false,
+            true -> scan(succ_targets, succ_target_count, row.succ_start, row.succ_count, target_id, 0u64)
+        }
+
+        machine scan(
+            targets: @[u32],
+            target_count: u64,
+            start: u64,
+            count: u64,
+            needle: u32,
+            offset: u64
+        ) -> bool8
+            requires target_count <= targets.length && start <= target_count && count <= target_count - start && offset <= count
+            reaches none
+            terminates by count - offset {
+            transition offset < count {
+                false -> false,
+                true ->
+                    match targets[start + offset] == needle {
+                        true -> true,
+                        false -> scan(targets, target_count, start, count, needle, offset + 1u64)
+                    }
+            }
+        }
+    }
+
+    machine dominates(
+        idom: @[u64],
+        order_of: @[u64],
+        block_count: u64,
+        dominator: u64,
+        node: u64,
+        entry_idx: u64,
+        steps: u64
+    ) -> bool8
+        requires block_count <= idom.length && block_count <= order_of.length && node < block_count
+        reaches none
+        terminates by steps {
+        match order_of[node] >= block_count {
+            true -> false,
+            false ->
+                match node == dominator {
+                    true -> true,
+                    false ->
+                        match node == entry_idx || steps == 0u64 {
+                            true -> false,
+                            false -> {
+                                let parent: u64 = idom[node];
+                                match parent < block_count {
+                                    true -> dominates(idom, order_of, block_count, dominator, parent, entry_idx, steps - 1u64),
+                                    false -> false
+                                }
+                            }
+                        }
+                }
+        }
+    }
+
+    machine clear_bools(
+        buf: @mutable [bool8],
+        count: u64,
+        index: u64
+    )
+        requires count <= buf.length && index <= count
+        reaches none
+        terminates by count - index {
+        transition index < count {
+            false -> {},
+            true -> {
+                buf[index] = false;
+                clear_bools(buf, count, index + 1u64)
+            }
+        }
+    }
+
+    machine process_back_edges(
+        blocks: @[ProbeBlockRow],
+        block_count: u64,
+        succ_targets: @[u32],
+        succ_target_count: u64,
+        rpo: @[u64],
+        rpo_len: u64,
+        order_of: @[u64],
+        idom: @[u64],
+        entry_idx: u64,
+        body_mark: @mutable [bool8],
+        worklist: @mutable [u64],
+        innermost_header: @mutable [u64],
+        innermost_size: @mutable [u64],
+        rpo_idx: u64
+    )
+        requires block_count <=
+        blocks.length
+            && succ_target_count <= succ_targets.length
+            && rpo_len <= rpo.length
+            && block_count <= order_of.length
+            && block_count <= idom.length
+            && block_count <= body_mark.length
+            && block_count <= worklist.length
+            && block_count <= innermost_header.length
+            && block_count <= innermost_size.length
+            && rpo_idx <= rpo_len
+        reaches none
+        terminates by rpo_len - rpo_idx {
+        transition rpo_idx < rpo_len {
+            false -> {},
+            true -> {
+                let header: u64 = rpo[rpo_idx];
+                match header < block_count {
+                    true ->
+                        process_header(
+                            blocks,
+                            block_count,
+                            succ_targets,
+                            succ_target_count,
+                            rpo,
+                            rpo_len,
+                            order_of,
+                            idom,
+                            entry_idx,
+                            header,
+                            body_mark,
+                            worklist,
+                            innermost_header,
+                            innermost_size
+                        ),
+                    false -> {}
+                };
+                process_back_edges(
+                    blocks,
+                    block_count,
+                    succ_targets,
+                    succ_target_count,
+                    rpo,
+                    rpo_len,
+                    order_of,
+                    idom,
+                    entry_idx,
+                    body_mark,
+                    worklist,
+                    innermost_header,
+                    innermost_size,
+                    rpo_idx + 1u64
+                )
+            }
+        }
+
+        machine process_header(
+            blocks: @[ProbeBlockRow],
+            block_count: u64,
+            succ_targets: @[u32],
+            succ_target_count: u64,
+            rpo: @[u64],
+            rpo_len: u64,
+            order_of: @[u64],
+            idom: @[u64],
+            entry_idx: u64,
+            header: u64,
+            body_mark: @mutable [bool8],
+            worklist: @mutable [u64],
+            innermost_header: @mutable [u64],
+            innermost_size: @mutable [u64]
+        )
+            requires block_count <=
+            blocks.length
+                && succ_target_count <= succ_targets.length
+                && rpo_len <= rpo.length
+                && block_count <= order_of.length
+                && block_count <= idom.length
+                && block_count <= body_mark.length
+                && block_count <= worklist.length
+                && block_count <= innermost_header.length
+                && block_count <= innermost_size.length
+                && header < block_count
+            reaches none {
+            clear_bools(body_mark, block_count, 0u64);
+            let loop_size: u64 = collect_all_tails(
+                blocks,
+                block_count,
+                succ_targets,
+                succ_target_count,
+                rpo,
+                rpo_len,
+                order_of,
+                idom,
+                entry_idx,
+                header,
+                body_mark,
+                worklist,
+                0u64,
+                0u64
+            );
+            match loop_size > 0u64 {
+                true -> apply_innermost(@body_mark[..], block_count, header, loop_size, innermost_header, innermost_size, 0u64),
+                false -> {}
+            }
+        }
+
+        machine collect_all_tails(
+            blocks: @[ProbeBlockRow],
+            block_count: u64,
+            succ_targets: @[u32],
+            succ_target_count: u64,
+            rpo: @[u64],
+            rpo_len: u64,
+            order_of: @[u64],
+            idom: @[u64],
+            entry_idx: u64,
+            header: u64,
+            body_mark: @mutable [bool8],
+            worklist: @mutable [u64],
+            tail_rpo_idx: u64,
+            size_so_far: u64
+        ) -> u64
+            requires block_count <=
+            blocks.length
+                && succ_target_count <= succ_targets.length
+                && rpo_len <= rpo.length
+                && block_count <= order_of.length
+                && block_count <= idom.length
+                && block_count <= body_mark.length
+                && block_count <= worklist.length
+                && header < block_count
+                && tail_rpo_idx <= rpo_len
+            reaches none
+            terminates by rpo_len - tail_rpo_idx {
+            transition tail_rpo_idx < rpo_len {
+                false -> size_so_far,
+                true -> {
+                    let tail: u64 = rpo[tail_rpo_idx];
+                    let is_back_edge: bool8 = tail < block_count && block_has_successor(
+                        blocks,
+                        block_count,
+                        succ_targets,
+                        succ_target_count,
+                        tail,
+                        blocks[header].block_id
+                    ) && dominates(idom, order_of, block_count, header, tail, entry_idx, block_count +| 1u64);
+                    let next_size: u64 = match is_back_edge {
+                        false -> size_so_far,
+                        true -> {
+                            let seeded_size: u64 = match size_so_far == 0u64 {
+                                true -> {
+                                    body_mark[header] = true;
+                                    1u64
+                                },
+                                false -> size_so_far
+                            };
+                            match body_mark[tail] {
+                                true -> seeded_size,
+                                false -> {
+                                    body_mark[tail] = true;
+                                    worklist[0u64] = tail;
+                                    expand_body(
+                                        blocks,
+                                        block_count,
+                                        succ_targets,
+                                        succ_target_count,
+                                        order_of,
+                                        body_mark,
+                                        worklist,
+                                        1u64,
+                                        seeded_size +| 1u64,
+                                        block_count *| block_count +| 2u64
+                                    )
+                                }
+                            }
+                        }
+                    };
+                    collect_all_tails(
+                        blocks,
+                        block_count,
+                        succ_targets,
+                        succ_target_count,
+                        rpo,
+                        rpo_len,
+                        order_of,
+                        idom,
+                        entry_idx,
+                        header,
+                        body_mark,
+                        worklist,
+                        tail_rpo_idx + 1u64,
+                        next_size
+                    )
+                }
+            }
+        }
+
+        machine expand_body(
+            blocks: @[ProbeBlockRow],
+            block_count: u64,
+            succ_targets: @[u32],
+            succ_target_count: u64,
+            order_of: @[u64],
+            body_mark: @mutable [bool8],
+            worklist: @mutable [u64],
+            work_len: u64,
+            loop_size: u64,
+            budget: u64
+        ) -> u64
+            requires block_count <=
+            blocks.length
+                && succ_target_count <= succ_targets.length
+                && block_count <= order_of.length
+                && block_count <= body_mark.length
+                && block_count <= worklist.length
+                && work_len <= block_count
+            reaches none
+            terminates by budget {
+            transition work_len > 0u64 && budget > 0u64 {
+                false -> loop_size,
+                true -> {
+                    let top: u64 = work_len - 1u64;
+                    let cur: u64 = worklist[top];
+                    match cur < block_count {
+                        false -> expand_body(blocks, block_count, succ_targets, succ_target_count, order_of, body_mark, worklist, top, loop_size, budget - 1u64),
+                        true -> {
+                            let step: ExpandResult = push_preds(
+                                blocks,
+                                block_count,
+                                succ_targets,
+                                succ_target_count,
+                                order_of,
+                                blocks[cur].block_id,
+                                body_mark,
+                                worklist,
+                                top,
+                                loop_size,
+                                0u64
+                            );
+                            expand_body(
+                                blocks,
+                                block_count,
+                                succ_targets,
+                                succ_target_count,
+                                order_of,
+                                body_mark,
+                                worklist,
+                                step.work_len,
+                                step.loop_size,
+                                budget - 1u64
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        machine push_preds(
+            blocks: @[ProbeBlockRow],
+            block_count: u64,
+            succ_targets: @[u32],
+            succ_target_count: u64,
+            order_of: @[u64],
+            target_id: u32,
+            body_mark: @mutable [bool8],
+            worklist: @mutable [u64],
+            work_len: u64,
+            loop_size: u64,
+            pred_idx: u64
+        ) -> ExpandResult
+            requires block_count <=
+            blocks.length
+                && succ_target_count <= succ_targets.length
+                && block_count <= order_of.length
+                && block_count <= body_mark.length
+                && block_count <= worklist.length
+                && work_len <= block_count
+                && pred_idx <= block_count
+            ensures result.work_len <= block_count
+            reaches none
+            terminates by block_count - pred_idx {
+            transition pred_idx < block_count {
+                false -> ExpandResult { work_len: work_len, loop_size: loop_size },
+                true -> {
+                    let can_add: bool8 = order_of[pred_idx] < block_count && !body_mark[pred_idx] && work_len < block_count && block_has_successor(
+                        blocks,
+                        block_count,
+                        succ_targets,
+                        succ_target_count,
+                        pred_idx,
+                        target_id
+                    );
+                    let next_len: u64 = match can_add {
+                        false -> work_len,
+                        true -> {
+                            body_mark[pred_idx] = true;
+                            worklist[work_len] = pred_idx;
+                            work_len + 1u64
+                        }
+                    };
+                    let next_size: u64 = match can_add {
+                        false -> loop_size,
+                        true -> loop_size +| 1u64
+                    };
+                    push_preds(
+                        blocks,
+                        block_count,
+                        succ_targets,
+                        succ_target_count,
+                        order_of,
+                        target_id,
+                        body_mark,
+                        worklist,
+                        next_len,
+                        next_size,
+                        pred_idx + 1u64
+                    )
+                }
+            }
+        }
+
+        machine apply_innermost(
+            body_mark: @[bool8],
+            block_count: u64,
+            header: u64,
+            loop_size: u64,
+            innermost_header: @mutable [u64],
+            innermost_size: @mutable [u64],
+            index: u64
+        )
+            requires block_count <= body_mark.length && block_count <= innermost_header.length && block_count <= innermost_size.length && index <= block_count
+            reaches none
+            terminates by block_count - index {
+            transition index < block_count {
+                false -> {},
+                true -> {
+                    let cur_size: u64 = innermost_size[index];
+                    let cur_hdr: u64 = innermost_header[index];
+                    let replace: bool8 = body_mark[index] && (cur_hdr >= block_count || loop_size < cur_size || (loop_size == cur_size && header < cur_hdr));
+                    match replace {
+                        true -> {
+                            innermost_header[index] = header;
+                            innermost_size[index] = loop_size;
+                        },
+                        false -> {}
+                    };
+                    apply_innermost(body_mark, block_count, header, loop_size, innermost_header, innermost_size, index + 1u64)
+                }
+            }
+        }
+    }
+
+    machine collect_diagnostics(
+        function_id: u64,
+        blocks: @[ProbeBlockRow],
+        block_count: u64,
+        insts: @[ProbeInstRow],
+        inst_count: u64,
+        innermost_header: @[u64],
+        out_diagnostics: @mutable [LoopFeatureProbeDiagnostic],
+        blk_idx: u64,
+        written: u64
+    ) -> u64
+        requires block_count <=
+        blocks.length && inst_count <= insts.length && block_count <= innermost_header.length && blk_idx <= block_count
+        reaches none
+        terminates by block_count - blk_idx {
+        transition blk_idx < block_count {
+            false -> written,
+            true -> {
+                let hdr_idx: u64 = innermost_header[blk_idx];
+                let blk: ProbeBlockRow = blocks[blk_idx];
+                let inst_range_ok: bool8 = blk.inst_start <= inst_count && blk.inst_count <= inst_count - blk.inst_start;
+                let next_written: u64 = match hdr_idx < block_count && inst_range_ok {
+                    false -> written,
+                    true ->
+                        scan_block_insts(
+                            function_id,
+                            blocks[hdr_idx].block_id,
+                            blk.block_id,
+                            insts,
+                            inst_count,
+                            blk.inst_start,
+                            blk.inst_count,
+                            out_diagnostics,
+                            0u64,
+                            written
+                        )
+                };
+                collect_diagnostics(function_id, blocks, block_count, insts, inst_count, innermost_header, out_diagnostics, blk_idx + 1u64, next_written)
+            }
+        }
+
+        machine scan_block_insts(
+            function_id: u64,
+            header_id: u32,
+            block_id: u32,
+            insts: @[ProbeInstRow],
+            inst_count: u64,
+            inst_start: u64,
+            count: u64,
+            out_diagnostics: @mutable [LoopFeatureProbeDiagnostic],
+            offset: u64,
+            written: u64
+        ) -> u64
+            requires inst_count <= insts.length && inst_start <= inst_count && count <= inst_count - inst_start && offset <= count
+            reaches none
+            terminates by count - offset {
+            transition offset < count {
+                false -> written,
+                true -> {
+                    let row: ProbeInstRow = insts[inst_start + offset];
+                    let next_written: u64 = match row.is_feature_probe && written < out_diagnostics.length {
+                        false -> written,
+                        true -> {
+                            out_diagnostics[written] = LoopFeatureProbeDiagnostic {
+                                function_id: function_id,
+                                loop_header_block: header_id,
+                                block_id: block_id,
+                                feature: row.feature,
+                                instruction_id: row.instruction_id
+                            };
+                            written + 1u64
+                        }
+                    };
+                    scan_block_insts(function_id, header_id, block_id, insts, inst_count, inst_start, count, out_diagnostics, offset + 1u64, next_written)
+                }
+            }
+        }
+    }
+}
+
+data ExpandResult [copy] {
+    work_len: u64;
+    loop_size: u64;
+}

@@ -1,0 +1,229 @@
+// Deterministic dry-run decision diagnostic summary for target-adaptive loop
+// optimization.
+// Mirrors `source-rust/subsystems/compiler/psi-to-code/representations/selected-instructions/analyses/src/loop_optimization/diagnostic.rs`
+// using flat caller-owned slices and byte buffers without dynamic heap Strings.
+
+use loop_optimization/cost.omg as lc;
+use loop_optimization/dependence.omg as ld;
+use loop_optimization/probe_diagnostics.omg as lpd;
+
+public data LoopIterationKind [copy] {
+    case Runtime;
+    case Fixed(count: u64);
+}
+
+public data FeatureRequirementStatus [copy] {
+    case NoneRequired;
+    case Guaranteed(feature_tag: u8);
+    case EstablishedByBlock(feature_tag: u8, block_id: u32);
+    case Unavailable(feature_tag: u8);
+}
+
+public data LoopIndependenceSummary [copy] {
+    case ExclusiveDestinationDistinctSources;
+    case ReadOnlyReduction;
+    case Refused(reason: |ld|::DependenceRefusalReason);
+}
+
+public data LoopMemoryTopology [copy] {
+    case Contiguous128;
+    case Contiguous256;
+    case Contiguous512;
+    case Independent128Rows;
+    case SharedBroadcast;
+}
+
+public data CandidateDiagnosticRow [copy] {
+    vector_bits: u32;
+    interleave: u32;
+    gpr_pressure: u16;
+    vector_pressure: u16;
+    spill_count: u32;
+    cycles_per_iteration_hundredths: u32;
+}
+
+public data SelectedCandidateSummary [copy] {
+    case Selected(vector_bits: u32, interleave: u32);
+    case None(reason_code: u8);
+}
+
+// Stable reason codes for `SelectedCandidateSummary::None`.
+public const REFUSAL_NONE: u8 = 0u8;
+public const REFUSAL_STAGE03_DISJOINTNESS: u8 = 1u8;
+public const REFUSAL_ACCESS_FOOTPRINT_OVERLAP: u8 = 2u8;
+public const REFUSAL_AVX2_UNAVAILABLE: u8 = 3u8;
+public const REFUSAL_FEWER_THAN_TWO_ITERS: u8 = 4u8;
+public const REFUSAL_UNSUPPORTED_BODY_OP: u8 = 5u8;
+public const REFUSAL_NO_PROFITABLE_WIDENING: u8 = 6u8;
+
+public data LoopOptimizationDecision [copy] {
+    loop_header_block: u32;
+    iterations: LoopIterationKind;
+    feature: FeatureRequirementStatus;
+    independence: LoopIndependenceSummary;
+    topology: LoopMemoryTopology;
+    candidate_count: u64;
+    selected: SelectedCandidateSummary;
+}
+
+public machine candidate_diagnostic_row_from_evaluation(
+    evaluation: |lc|::LoopCandidateEvaluation
+) -> CandidateDiagnosticRow
+    reaches none {
+    CandidateDiagnosticRow {
+        vector_bits: |lc|::loop_shape_vector_bits(evaluation.shape),
+        interleave: evaluation.shape.interleave,
+        gpr_pressure: evaluation.gpr_pressure,
+        vector_pressure: evaluation.vector_pressure,
+        spill_count: evaluation.spill_count,
+        cycles_per_iteration_hundredths: |lc|::cycles_per_iteration_hundredths(evaluation)
+    }
+}
+
+public machine build_loop_optimization_decision(
+    loop_header_block: u32,
+    iterations: LoopIterationKind,
+    feature: FeatureRequirementStatus,
+    independence: LoopIndependenceSummary,
+    topology: LoopMemoryTopology,
+    evaluations: @[|lc|::LoopCandidateEvaluation],
+    evaluation_count: u64,
+    out_rows: @mutable [CandidateDiagnosticRow],
+    has_selected: bool8,
+    selected_eval: |lc|::LoopCandidateEvaluation,
+    refusal_code: u8
+) -> LoopOptimizationDecision
+    requires evaluation_count <= evaluations.length && evaluation_count <= out_rows.length
+    ensures result.candidate_count == evaluation_count
+    reaches none {
+    fill_rows(evaluations, evaluation_count, out_rows, 0u64);
+    let selected: SelectedCandidateSummary = match has_selected {
+        true ->
+            SelectedCandidateSummary::Selected {
+                vector_bits: |lc|::loop_shape_vector_bits(selected_eval.shape),
+                interleave: selected_eval.shape.interleave
+            },
+        false -> SelectedCandidateSummary::None { reason_code: refusal_code }
+    };
+    LoopOptimizationDecision {
+        loop_header_block: loop_header_block,
+        iterations: iterations,
+        feature: feature,
+        independence: independence,
+        topology: topology,
+        candidate_count: evaluation_count,
+        selected: selected
+    }
+
+    machine fill_rows(
+        evaluations: @[|lc|::LoopCandidateEvaluation],
+        evaluation_count: u64,
+        out_rows: @mutable [CandidateDiagnosticRow],
+        index: u64
+    )
+        requires evaluation_count <= evaluations.length && evaluation_count <= out_rows.length && index <= evaluation_count
+        reaches none
+        terminates by evaluation_count - index {
+        transition index < evaluation_count {
+            false -> {},
+            true -> {
+                out_rows[index] = candidate_diagnostic_row_from_evaluation(evaluations[index]);
+                fill_rows(evaluations, evaluation_count, out_rows, index + 1u64)
+            }
+        }
+    }
+}
+
+public machine probe_diagnostic_matches_header(
+    diagnostic: |lpd|::LoopFeatureProbeDiagnostic,
+    loop_header_block: u32
+) -> bool8
+    reaches none {
+    diagnostic.loop_header_block == loop_header_block
+}
+
+public machine decision_selected_is_some(
+    decision: @LoopOptimizationDecision
+) -> bool8
+    reaches none {
+    match decision.selected {
+        SelectedCandidateSummary::Selected { vector_bits as _, interleave as _ } -> true,
+        SelectedCandidateSummary::None { reason_code as _ } -> false
+    }
+}
+
+public machine topology_width_bits(
+    topology: LoopMemoryTopology
+) -> u32
+    reaches none {
+    match topology {
+        LoopMemoryTopology::Contiguous128 -> 128u32,
+        LoopMemoryTopology::Contiguous256 -> 256u32,
+        LoopMemoryTopology::Contiguous512 -> 512u32,
+        LoopMemoryTopology::Independent128Rows -> 128u32,
+        LoopMemoryTopology::SharedBroadcast -> 128u32
+    }
+}
+
+// Write a compact deterministic ASCII summary line into `out_bytes`, returning bytes written.
+public machine decision_write_summary_tag(
+    decision: @LoopOptimizationDecision,
+    out_bytes: @mutable [u8],
+    capacity: u64
+) -> u64
+    requires capacity <= out_bytes.length
+    ensures result <= capacity
+    reaches none {
+    let cursor0: u64 = write_byte(out_bytes, capacity, 0u64, 76u8); // 'L'
+    let cursor1: u64 = write_byte(out_bytes, capacity, cursor0, 35u8); // '#'
+    let cursor2: u64 = write_u64_decimal(out_bytes, capacity, cursor1, decision.loop_header_block as u64);
+    let cursor3: u64 = write_byte(out_bytes, capacity, cursor2, 58u8); // ':'
+    match decision.selected {
+        SelectedCandidateSummary::Selected { vector_bits, interleave } -> {
+            let cursor4: u64 = write_u64_decimal(out_bytes, capacity, cursor3, vector_bits as u64);
+            let cursor5: u64 = write_byte(out_bytes, capacity, cursor4, 120u8); // 'x'
+            write_u64_decimal(out_bytes, capacity, cursor5, interleave as u64)
+        },
+        SelectedCandidateSummary::None { reason_code } -> {
+            let cursor4: u64 = write_byte(out_bytes, capacity, cursor3, 78u8); // 'N'
+            write_u64_decimal(out_bytes, capacity, cursor4, reason_code as u64)
+        }
+    }
+
+    machine write_byte(
+        buf: @mutable [u8],
+        cap: u64,
+        pos: u64,
+        byte_value: u8
+    ) -> u64
+        requires cap <= buf.length && pos <= cap
+        ensures result <= cap
+        reaches none {
+        match pos < cap {
+            false -> pos,
+            true -> {
+                buf[pos] = byte_value;
+                pos + 1u64
+            }
+        }
+    }
+
+    machine write_u64_decimal(
+        buf: @mutable [u8],
+        cap: u64,
+        pos: u64,
+        value: u64
+    ) -> u64
+        requires cap <= buf.length && pos <= cap
+        ensures result <= cap
+        reaches none
+        terminates by value {
+        match value < 10u64 {
+            true -> write_byte(buf, cap, pos, (value as u8) + 48u8),
+            false -> {
+                let next_pos: u64 = write_u64_decimal(buf, cap, pos, value / 10u64);
+                write_byte(buf, cap, next_pos, ((value % 10u64) as u8) + 48u8)
+            }
+        }
+    }
+}

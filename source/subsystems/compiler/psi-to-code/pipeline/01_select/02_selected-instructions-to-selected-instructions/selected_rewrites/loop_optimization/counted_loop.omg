@@ -1,0 +1,2044 @@
+// Canonical counted 128- or 256-bit vector loop discovery over flat selected CFG rows.
+// Mirrors `source-rust/subsystems/compiler/psi-to-code/pipeline/01_select/02_selected-instructions-to-selected-instructions/src/selected_rewrites/loop_optimization/counted_loop.rs`
+// using caller-owned dynamic slices and fail-closed rejection on unsupported shapes.
+
+public data LoopBound [copy] {
+    case Runtime(limit_vreg: u32);
+    case Constant(limit: u64);
+}
+
+public data LoopAccessTopology [copy] {
+    case Contiguous32;
+    case Contiguous64;
+    case Independent16;
+}
+
+public data CountedTermKind [copy] {
+    case Jump(target_block: u32, has_bindings: bool8);
+    case BranchU64LessThan(when_less_block: u32, when_less_has_bindings: bool8, when_not_less_block: u32, when_not_less_has_bindings: bool8);
+    case BranchU64GreaterThan(when_greater_block: u32, when_greater_has_bindings: bool8, when_le_block: u32, when_le_has_bindings: bool8);
+    case Other;
+}
+
+public data CountedInstKind [copy] {
+    case CompareI64(left_vreg: u32, right_vreg: u32);
+    case CompareI64Immediate(index_vreg: u32, valid_unsigned: bool8, immediate: u64);
+    case WrappingAddI64Immediate(source_vreg: u32, dest_vreg: u32, valid_u64: bool8, offset: u64);
+    case PackedLoad128Indexed(scale: u8, byte_offset: i32, base_vreg: u32, index_vreg: u32, dest_vreg: u32);
+    case PackedStore128Indexed(scale: u8, byte_offset: i32, base_vreg: u32, index_vreg: u32, value_vreg: u32);
+    case PackedLoad256Indexed(scale: u8, byte_offset: i32, base_vreg: u32, index_vreg: u32, dest_vreg: u32);
+    case PackedStore256Indexed(scale: u8, byte_offset: i32, base_vreg: u32, index_vreg: u32, value_vreg: u32);
+    case Other;
+}
+
+public data CountedInstRow [copy] {
+    instruction_id: u32;
+    kind: CountedInstKind;
+    def_start: u64;
+    def_count: u64;
+    use_start: u64;
+    use_count: u64;
+    has_work_provenance: bool8;
+}
+
+public data CountedEdgeBindingRow [copy] {
+    is_register: bool8;
+    argument_vreg: u32;
+    parameter_vreg: u32;
+}
+
+public data CountedBlockRow [copy] {
+    block_id: u32;
+    inst_start: u64;
+    inst_count: u64;
+    term_kind: CountedTermKind;
+    edge_binding_start: u64;
+    edge_binding_count: u64;
+}
+
+public data CountedMemAccessRow [copy] {
+    instruction_id: u32;
+    place: u64;
+}
+
+public data CountedVregRow [copy] {
+    vreg: u32;
+    has_structural_place: bool8;
+    place: u64;
+}
+
+public data CountedVectorLoop [copy] {
+    preheader_block: u32;
+    header_block: u32;
+    body_block: u32;
+    induction_variable: u32;
+    step: u64;
+    step_instruction_offset: u64;
+    bound: LoopBound;
+    topology: LoopAccessTopology;
+    has_destination_place: bool8;
+    destination_place: u64;
+    source_start: u64;
+    source_count: u64;
+}
+
+data HeaderMatch [copy] {
+    matched: bool8;
+    induction_variable: u32;
+    bound: LoopBound;
+    body_block: u32;
+    exit_block: u32;
+}
+
+data StepMatch [copy] {
+    matched: bool8;
+    step_offset: u64;
+    next_iv: u32;
+    step: u64;
+}
+
+data BodyVerifyResult [copy] {
+    ok: bool8;
+    topology: LoopAccessTopology;
+    has_destination_place: bool8;
+    destination_place: u64;
+    source_count: u64;
+}
+
+public data DiscoverLoopsResult [copy] {
+    loop_count: u64;
+    source_place_count: u64;
+}
+
+machine find_block_index(
+    blocks: @[CountedBlockRow],
+    count: u64,
+    block_id: u32,
+    index: u64
+) -> u64
+    requires count <=
+    blocks.length && index <= count
+    ensures result <= count
+    reaches none
+    terminates by count - index {
+    transition index < count {
+        false -> count,
+        true ->
+            match blocks[index].block_id == block_id {
+                true -> index,
+                false -> find_block_index(blocks, count, block_id, index + 1u64)
+            }
+    }
+}
+
+machine u64_slice_contains(
+    values: @[u64],
+    start: u64,
+    count: u64,
+    needle: u64,
+    offset: u64
+) -> bool8
+    requires start <= values.length && count <= values.length - start && offset <= count
+    reaches none
+    terminates by count - offset {
+    transition offset < count {
+        false -> false,
+        true ->
+            match values[start + offset] == needle {
+                true -> true,
+                false -> u64_slice_contains(values, start, count, needle, offset + 1u64)
+            }
+    }
+}
+
+machine u32_slice_contains(
+    values: @[u32],
+    count: u64,
+    needle: u32,
+    index: u64
+) -> bool8
+    requires count <= values.length && index <= count
+    reaches none
+    terminates by count - index {
+    transition index < count {
+        false -> false,
+        true ->
+            match values[index] == needle {
+                true -> true,
+                false -> u32_slice_contains(values, count, needle, index + 1u64)
+            }
+    }
+}
+
+machine range_contains_u32(
+    values: @[u32],
+    total: u64,
+    start: u64,
+    count: u64,
+    needle: u32,
+    offset: u64
+) -> bool8
+    requires total <= values.length && offset <= count
+    reaches none
+    terminates by count - offset {
+    transition offset < count {
+        false -> false,
+        true ->
+            match start <= total && offset < total - start {
+                false -> false,
+                true ->
+                    match values[start + offset] == needle {
+                        true -> true,
+                        false -> range_contains_u32(values, total, start, count, needle, offset + 1u64)
+                    }
+            }
+    }
+}
+
+machine resolve_base_place(
+    mem_accesses: @[CountedMemAccessRow],
+    mem_count: u64,
+    vregs: @[CountedVregRow],
+    vreg_count: u64,
+    instruction_id: u32,
+    base_vreg: u32
+) -> CountedVregRow
+    requires mem_count <= mem_accesses.length && vreg_count <= vregs.length
+    reaches none {
+    let mem_idx: u64 = find_mem(mem_accesses, mem_count, instruction_id, 0u64);
+    match mem_idx < mem_count {
+        true -> CountedVregRow {
+                vreg: base_vreg,
+                has_structural_place: true,
+                place: mem_accesses[mem_idx].place
+            },
+        false -> find_vreg(vregs, vreg_count, base_vreg, 0u64)
+    }
+
+    machine find_mem(
+        rows: @[CountedMemAccessRow],
+        count: u64,
+        inst_id: u32,
+        index: u64
+    ) -> u64
+        requires count <= rows.length && index <= count
+        ensures result <= count
+        reaches none
+        terminates by count - index {
+        transition index < count {
+            false -> count,
+            true ->
+                match rows[index].instruction_id == inst_id {
+                    true -> index,
+                    false -> find_mem(rows, count, inst_id, index + 1u64)
+                }
+        }
+    }
+
+    machine find_vreg(
+        rows: @[CountedVregRow],
+        count: u64,
+        vreg: u32,
+        index: u64
+    ) -> CountedVregRow
+        requires count <= rows.length && index <= count
+        reaches none
+        terminates by count - index {
+        transition index < count {
+            false -> CountedVregRow { vreg: vreg, has_structural_place: false, place: 0u64 },
+            true ->
+                match rows[index].vreg == vreg {
+                    true -> rows[index],
+                    false -> find_vreg(rows, count, vreg, index + 1u64)
+                }
+        }
+    }
+}
+
+machine no_header_match(
+) -> HeaderMatch
+    reaches none {
+    HeaderMatch {
+        matched: false,
+        induction_variable: 0u32,
+        bound: LoopBound::Constant { limit: 0u64 },
+        body_block: 0u32,
+        exit_block: 0u32
+    }
+}
+
+machine match_header_branch(
+    header: CountedBlockRow,
+    insts: @[CountedInstRow],
+    inst_count: u64
+) -> HeaderMatch
+    requires inst_count <= insts.length
+    reaches none {
+    match header.inst_count == 1u64 && header.inst_start < inst_count {
+        false -> no_header_match(),
+        true -> {
+            let cmp_inst: CountedInstRow = insts[header.inst_start];
+            match header.term_kind {
+                CountedTermKind::BranchU64LessThan { when_less_block, when_less_has_bindings, when_not_less_block, when_not_less_has_bindings } ->
+                    match when_less_has_bindings || when_not_less_has_bindings {
+                        true -> no_header_match(),
+                        false -> match_compare(cmp_inst.kind, false, when_less_block, when_not_less_block)
+                    },
+                CountedTermKind::BranchU64GreaterThan { when_greater_block, when_greater_has_bindings, when_le_block, when_le_has_bindings } ->
+                    match when_greater_has_bindings || when_le_has_bindings {
+                        true -> no_header_match(),
+                        false -> match_compare(cmp_inst.kind, true, when_greater_block, when_le_block)
+                    },
+                CountedTermKind::Jump { target_block as _, has_bindings as _ } -> no_header_match(),
+                CountedTermKind::Other -> no_header_match()
+            }
+        }
+    }
+
+    machine match_compare(
+        kind: CountedInstKind,
+        reversed: bool8,
+        body_blk: u32,
+        exit_blk: u32
+    ) -> HeaderMatch
+        reaches none {
+        match kind {
+            CountedInstKind::CompareI64 { left_vreg, right_vreg } -> {
+                let iv: u32 = match reversed {
+                    true -> right_vreg,
+                    false -> left_vreg
+                };
+                let limit: u32 = match reversed {
+                    true -> left_vreg,
+                    false -> right_vreg
+                };
+                match iv == limit {
+                    true -> no_header_match(),
+                    false ->
+                        HeaderMatch {
+                            matched: true,
+                            induction_variable: iv,
+                            bound: LoopBound::Runtime { limit_vreg: limit },
+                            body_block: body_blk,
+                            exit_block: exit_blk
+                        }
+                }
+            },
+            CountedInstKind::CompareI64Immediate { index_vreg, valid_unsigned, immediate } ->
+                match !reversed && valid_unsigned {
+                    true ->
+                        HeaderMatch {
+                            matched: true,
+                            induction_variable: index_vreg,
+                            bound: LoopBound::Constant { limit: immediate },
+                            body_block: body_blk,
+                            exit_block: exit_blk
+                        },
+                    false -> no_header_match()
+                },
+            CountedInstKind::WrappingAddI64Immediate { source_vreg as _, dest_vreg as _, valid_u64 as _, offset as _ } -> no_header_match(),
+            CountedInstKind::PackedLoad128Indexed { scale as _, byte_offset as _, base_vreg as _, index_vreg as _, dest_vreg as _ } -> no_header_match(),
+            CountedInstKind::PackedStore128Indexed { scale as _, byte_offset as _, base_vreg as _, index_vreg as _, value_vreg as _ } -> no_header_match(),
+            CountedInstKind::PackedLoad256Indexed { scale as _, byte_offset as _, base_vreg as _, index_vreg as _, dest_vreg as _ } -> no_header_match(),
+            CountedInstKind::PackedStore256Indexed { scale as _, byte_offset as _, base_vreg as _, index_vreg as _, value_vreg as _ } -> no_header_match(),
+            CountedInstKind::Other -> no_header_match()
+        }
+    }
+}
+
+machine find_induction_step(
+    body: CountedBlockRow,
+    insts: @[CountedInstRow],
+    inst_count: u64,
+    defs: @[u32],
+    def_total: u64,
+    iv: u32
+) -> StepMatch
+    requires inst_count <= insts.length && def_total <= defs.length
+    reaches none {
+    scan(body.inst_start, body.inst_count, insts, inst_count, defs, def_total, iv, 0u64, false, 0u64, 0u32, 0u64)
+
+    machine scan(
+        start: u64,
+        count: u64,
+        insts: @[CountedInstRow],
+        inst_count: u64,
+        defs: @[u32],
+        def_total: u64,
+        iv: u32,
+        offset: u64,
+        found: bool8,
+        found_offset: u64,
+        found_dest: u32,
+        found_step: u64
+    ) -> StepMatch
+        requires inst_count <= insts.length && def_total <= defs.length && offset <= count
+        reaches none
+        terminates by count - offset {
+        transition offset < count {
+            false -> StepMatch {
+                    matched: found,
+                    step_offset: found_offset,
+                    next_iv: found_dest,
+                    step: found_step
+                },
+            true ->
+                match start <= inst_count && offset < inst_count - start {
+                    false -> StepMatch { matched: false, step_offset: 0u64, next_iv: 0u32, step: 0u64 },
+                    true ->
+                        scan_row(
+                            start,
+                            count,
+                            insts,
+                            inst_count,
+                            defs,
+                            def_total,
+                            iv,
+                            offset,
+                            found,
+                            found_offset,
+                            found_dest,
+                            found_step,
+                            insts[start + offset]
+                        )
+                }
+        }
+    }
+
+    machine scan_row(
+        start: u64,
+        count: u64,
+        insts: @[CountedInstRow],
+        inst_count: u64,
+        defs: @[u32],
+        def_total: u64,
+        iv: u32,
+        offset: u64,
+        found: bool8,
+        found_offset: u64,
+        found_dest: u32,
+        found_step: u64,
+        row: CountedInstRow
+    ) -> StepMatch
+        requires inst_count <= insts.length && def_total <= defs.length && offset < count
+        reaches none {
+        match range_contains_u32(defs, def_total, row.def_start, row.def_count, iv, 0u64) {
+            false -> scan(start, count, insts, inst_count, defs, def_total, iv, offset + 1u64, found, found_offset, found_dest, found_step),
+            true ->
+                match found {
+                    true -> StepMatch { matched: false, step_offset: 0u64, next_iv: 0u32, step: 0u64 },
+                    false ->
+                        match row.kind {
+                            CountedInstKind::WrappingAddI64Immediate { source_vreg, dest_vreg, valid_u64, offset as step_imm } ->
+                                match valid_u64 && source_vreg == iv && step_imm > 0u64 && step_imm <= 9223372036854775807u64 {
+                                    true -> scan(start, count, insts, inst_count, defs, def_total, iv, offset + 1u64, true, offset, dest_vreg, step_imm),
+                                    false -> StepMatch { matched: false, step_offset: 0u64, next_iv: 0u32, step: 0u64 }
+                                },
+                            CountedInstKind::CompareI64 { left_vreg as _, right_vreg as _ } ->
+                                StepMatch { matched: false, step_offset: 0u64, next_iv: 0u32, step: 0u64 },
+                            CountedInstKind::CompareI64Immediate { index_vreg as _, valid_unsigned as _, immediate as _ } ->
+                                StepMatch { matched: false, step_offset: 0u64, next_iv: 0u32, step: 0u64 },
+                            CountedInstKind::PackedLoad128Indexed { scale as _, byte_offset as _, base_vreg as _, index_vreg as _, dest_vreg as _ } ->
+                                StepMatch { matched: false, step_offset: 0u64, next_iv: 0u32, step: 0u64 },
+                            CountedInstKind::PackedStore128Indexed { scale as _, byte_offset as _, base_vreg as _, index_vreg as _, value_vreg as _ } ->
+                                StepMatch { matched: false, step_offset: 0u64, next_iv: 0u32, step: 0u64 },
+                            CountedInstKind::PackedLoad256Indexed { scale as _, byte_offset as _, base_vreg as _, index_vreg as _, dest_vreg as _ } ->
+                                StepMatch { matched: false, step_offset: 0u64, next_iv: 0u32, step: 0u64 },
+                            CountedInstKind::PackedStore256Indexed { scale as _, byte_offset as _, base_vreg as _, index_vreg as _, value_vreg as _ } ->
+                                StepMatch { matched: false, step_offset: 0u64, next_iv: 0u32, step: 0u64 },
+                            CountedInstKind::Other -> StepMatch { matched: false, step_offset: 0u64, next_iv: 0u32, step: 0u64 }
+                        }
+                }
+        }
+    }
+}
+
+public machine discover_counted_vector_loops(
+    blocks: @[CountedBlockRow],
+    block_count: u64,
+    insts: @[CountedInstRow],
+    inst_count: u64,
+    defs: @[u32],
+    def_total: u64,
+    uses: @[u32],
+    use_total: u64,
+    bindings: @[CountedEdgeBindingRow],
+    binding_total: u64,
+    mem_accesses: @[CountedMemAccessRow],
+    mem_count: u64,
+    vregs: @[CountedVregRow],
+    vreg_count: u64,
+    scratch_pred_counts: @mutable [u64],
+    scratch_body_defs: @mutable [u32],
+    out_loops: @mutable [CountedVectorLoop],
+    out_sources: @mutable [u64]
+) -> DiscoverLoopsResult
+    requires block_count <=
+    blocks.length
+        && inst_count <= insts.length
+        && def_total <= defs.length
+        && use_total <= uses.length
+        && binding_total <= bindings.length
+        && mem_count <= mem_accesses.length
+        && vreg_count <= vregs.length
+        && block_count <= scratch_pred_counts.length
+    reaches none {
+    zero_preds(scratch_pred_counts, block_count, 0u64);
+    count_preds(blocks, block_count, scratch_pred_counts, 0u64);
+    scan_headers(
+        blocks,
+        block_count,
+        insts,
+        inst_count,
+        defs,
+        def_total,
+        uses,
+        use_total,
+        bindings,
+        binding_total,
+        mem_accesses,
+        mem_count,
+        vregs,
+        vreg_count,
+        @scratch_pred_counts[..],
+        scratch_body_defs,
+        out_loops,
+        out_sources,
+        0u64,
+        0u64,
+        0u64
+    )
+
+    machine zero_preds(
+        buf: @mutable [u64],
+        count: u64,
+        index: u64
+    )
+        requires count <= buf.length && index <= count
+        reaches none
+        terminates by count - index {
+        transition index < count {
+            false -> {},
+            true -> {
+                buf[index] = 0u64;
+                zero_preds(buf, count, index + 1u64)
+            }
+        }
+    }
+
+    machine bump_pred(
+        blocks: @[CountedBlockRow],
+        block_count: u64,
+        pred_counts: @mutable [u64],
+        target_id: u32
+    )
+        requires block_count <=
+        blocks.length && block_count <= pred_counts.length
+        reaches none {
+        let idx: u64 = find_block_index(blocks, block_count, target_id, 0u64);
+        match idx < block_count {
+            true -> {
+                pred_counts[idx] = pred_counts[idx] +| 1u64;
+            },
+            false -> {}
+        }
+    }
+
+    machine count_preds(
+        blocks: @[CountedBlockRow],
+        block_count: u64,
+        pred_counts: @mutable [u64],
+        index: u64
+    )
+        requires block_count <=
+        blocks.length && block_count <= pred_counts.length && index <= block_count
+        reaches none
+        terminates by block_count - index {
+        transition index < block_count {
+            false -> {},
+            true -> {
+                match blocks[index].term_kind {
+                    CountedTermKind::Jump { target_block, has_bindings as _ } -> bump_pred(blocks, block_count, pred_counts, target_block),
+                    CountedTermKind::BranchU64LessThan { when_less_block, when_less_has_bindings as _, when_not_less_block, when_not_less_has_bindings as _ } -> {
+                        bump_pred(blocks, block_count, pred_counts, when_less_block);
+                        bump_pred(blocks, block_count, pred_counts, when_not_less_block);
+                    },
+                    CountedTermKind::BranchU64GreaterThan { when_greater_block, when_greater_has_bindings as _, when_le_block, when_le_has_bindings as _ } -> {
+                        bump_pred(blocks, block_count, pred_counts, when_greater_block);
+                        bump_pred(blocks, block_count, pred_counts, when_le_block);
+                    },
+                    CountedTermKind::Other -> {}
+                };
+                count_preds(blocks, block_count, pred_counts, index + 1u64)
+            }
+        }
+    }
+
+    machine find_preheader_block(
+        blocks: @[CountedBlockRow],
+        block_count: u64,
+        header_id: u32,
+        body_id: u32,
+        index: u64
+    ) -> u64
+        requires block_count <=
+        blocks.length && index <= block_count
+        ensures result <= block_count
+        reaches none
+        terminates by block_count - index {
+        transition index < block_count {
+            false -> block_count,
+            true -> {
+                let row: CountedBlockRow = blocks[index];
+                let matches_pred: bool8 = row.block_id != body_id && match row.term_kind {
+                    CountedTermKind::Jump { target_block, has_bindings } -> target_block == header_id && !has_bindings,
+                    CountedTermKind::BranchU64LessThan { when_less_block as _, when_less_has_bindings as _, when_not_less_block as _, when_not_less_has_bindings as _ } ->
+                        false,
+                    CountedTermKind::BranchU64GreaterThan { when_greater_block as _, when_greater_has_bindings as _, when_le_block as _, when_le_has_bindings as _ } ->
+                        false,
+                    CountedTermKind::Other -> false
+                };
+                match matches_pred {
+                    true -> index,
+                    false -> find_preheader_block(blocks, block_count, header_id, body_id, index + 1u64)
+                }
+            }
+        }
+    }
+
+    machine verify_no_escape(
+        blocks: @[CountedBlockRow],
+        block_count: u64,
+        insts: @[CountedInstRow],
+        inst_count: u64,
+        defs: @[u32],
+        def_total: u64,
+        uses: @[u32],
+        use_total: u64,
+        bindings: @[CountedEdgeBindingRow],
+        binding_total: u64,
+        header_id: u32,
+        body_id: u32,
+        body_defs: @[u32],
+        body_def_count: u64,
+        blk_idx: u64
+    ) -> bool8
+        requires block_count <=
+        blocks.length
+            && inst_count <= insts.length
+            && def_total <= defs.length
+            && use_total <= uses.length
+            && binding_total <= bindings.length
+            && body_def_count <= body_defs.length
+            && blk_idx <= block_count
+        reaches none
+        terminates by block_count - blk_idx {
+        transition blk_idx < block_count {
+            false -> true,
+            true -> {
+                let row: CountedBlockRow = blocks[blk_idx];
+                match row.block_id == body_id {
+                    true ->
+                        verify_no_escape(
+                            blocks,
+                            block_count,
+                            insts,
+                            inst_count,
+                            defs,
+                            def_total,
+                            uses,
+                            use_total,
+                            bindings,
+                            binding_total,
+                            header_id,
+                            body_id,
+                            body_defs,
+                            body_def_count,
+                            blk_idx + 1u64
+                        ),
+                    false -> {
+                        let uses_ok: bool8 = check_block_insts(
+                            insts,
+                            inst_count,
+                            defs,
+                            def_total,
+                            uses,
+                            use_total,
+                            body_defs,
+                            body_def_count,
+                            row.block_id == header_id,
+                            row.inst_start,
+                            row.inst_count,
+                            0u64
+                        );
+                        let bind_ok: bool8 = check_bindings(
+                            bindings,
+                            binding_total,
+                            body_defs,
+                            body_def_count,
+                            row.edge_binding_start,
+                            row.edge_binding_count,
+                            0u64
+                        );
+                        match uses_ok && bind_ok {
+                            false -> false,
+                            true ->
+                                verify_no_escape(
+                                    blocks,
+                                    block_count,
+                                    insts,
+                                    inst_count,
+                                    defs,
+                                    def_total,
+                                    uses,
+                                    use_total,
+                                    bindings,
+                                    binding_total,
+                                    header_id,
+                                    body_id,
+                                    body_defs,
+                                    body_def_count,
+                                    blk_idx + 1u64
+                                )
+                        }
+                    }
+                }
+            }
+        }
+
+        machine check_block_insts(
+            insts: @[CountedInstRow],
+            inst_count: u64,
+            defs: @[u32],
+            def_total: u64,
+            uses: @[u32],
+            use_total: u64,
+            body_defs: @[u32],
+            body_def_count: u64,
+            is_header: bool8,
+            start: u64,
+            count: u64,
+            offset: u64
+        ) -> bool8
+            requires inst_count <= insts.length && def_total <= defs.length && use_total <= uses.length && body_def_count <= body_defs.length && offset <= count
+            reaches none
+            terminates by count - offset {
+            transition offset < count {
+                false -> true,
+                true ->
+                    match start <= inst_count && offset < inst_count - start {
+                        false -> false,
+                        true -> {
+                            let row: CountedInstRow = insts[start + offset];
+                            let use_hit: bool8 = any_overlap(uses, use_total, row.use_start, row.use_count, body_defs, body_def_count, 0u64);
+                            let def_hit: bool8 = is_header && any_overlap(defs, def_total, row.def_start, row.def_count, body_defs, body_def_count, 0u64);
+                            match use_hit || def_hit {
+                                true -> false,
+                                false ->
+                                    check_block_insts(
+                                        insts,
+                                        inst_count,
+                                        defs,
+                                        def_total,
+                                        uses,
+                                        use_total,
+                                        body_defs,
+                                        body_def_count,
+                                        is_header,
+                                        start,
+                                        count,
+                                        offset + 1u64
+                                    )
+                            }
+                        }
+                    }
+            }
+        }
+
+        machine any_overlap(
+            range_buf: @[u32],
+            range_total: u64,
+            start: u64,
+            count: u64,
+            body_defs: @[u32],
+            body_def_count: u64,
+            offset: u64
+        ) -> bool8
+            requires range_total <= range_buf.length && body_def_count <= body_defs.length && offset <= count
+            reaches none
+            terminates by count - offset {
+            transition offset < count {
+                false -> false,
+                true ->
+                    match start <= range_total && offset < range_total - start {
+                        false -> false,
+                        true ->
+                            match u32_slice_contains(body_defs, body_def_count, range_buf[start + offset], 0u64) {
+                                true -> true,
+                                false -> any_overlap(range_buf, range_total, start, count, body_defs, body_def_count, offset + 1u64)
+                            }
+                    }
+            }
+        }
+
+        machine check_bindings(
+            bindings: @[CountedEdgeBindingRow],
+            binding_total: u64,
+            body_defs: @[u32],
+            body_def_count: u64,
+            start: u64,
+            count: u64,
+            offset: u64
+        ) -> bool8
+            requires binding_total <= bindings.length && body_def_count <= body_defs.length && offset <= count
+            reaches none
+            terminates by count - offset {
+            transition offset < count {
+                false -> true,
+                true ->
+                    match start <= binding_total && offset < binding_total - start {
+                        false -> false,
+                        true -> {
+                            let item: CountedEdgeBindingRow = bindings[start + offset];
+                            let hit: bool8 = item.is_register && (u32_slice_contains(body_defs, body_def_count, item.argument_vreg, 0u64) || u32_slice_contains(
+                                body_defs,
+                                body_def_count,
+                                item.parameter_vreg,
+                                0u64
+                            ));
+                            match hit {
+                                true -> false,
+                                false -> check_bindings(bindings, binding_total, body_defs, body_def_count, start, count, offset + 1u64)
+                            }
+                        }
+                    }
+            }
+        }
+    }
+
+    machine verify_body(
+        blocks: @[CountedBlockRow],
+        block_count: u64,
+        body: CountedBlockRow,
+        insts: @[CountedInstRow],
+        inst_count: u64,
+        defs: @[u32],
+        def_total: u64,
+        uses: @[u32],
+        use_total: u64,
+        bindings: @[CountedEdgeBindingRow],
+        binding_total: u64,
+        mem_accesses: @[CountedMemAccessRow],
+        mem_count: u64,
+        vregs: @[CountedVregRow],
+        vreg_count: u64,
+        header_id: u32,
+        iv: u32,
+        step: u64,
+        step_offset: u64,
+        body_defs: @mutable [u32],
+        out_sources: @mutable [u64],
+        source_base: u64
+    ) -> BodyVerifyResult
+        requires block_count <=
+        blocks.length
+            && inst_count <= insts.length
+            && def_total <= defs.length
+            && use_total <= uses.length
+            && binding_total <= bindings.length
+            && mem_count <= mem_accesses.length
+            && vreg_count <= vregs.length
+            && source_base <= out_sources.length
+        reaches none {
+        walk_body(
+            blocks,
+            block_count,
+            header_id,
+            body.block_id,
+            body.inst_start,
+            body.inst_count,
+            insts,
+            inst_count,
+            defs,
+            def_total,
+            uses,
+            use_total,
+            bindings,
+            binding_total,
+            mem_accesses,
+            mem_count,
+            vregs,
+            vreg_count,
+            iv,
+            step,
+            step_offset,
+            body_defs,
+            out_sources,
+            source_base,
+            0u64,
+            0u64,
+            0u64,
+            0u64,
+            0u32,
+            false,
+            false,
+            0u64,
+            0u64
+        )
+
+        machine fail_body(
+        ) -> BodyVerifyResult
+            reaches none {
+            BodyVerifyResult {
+                ok: false,
+                topology: LoopAccessTopology::Contiguous32,
+                has_destination_place: false,
+                destination_place: 0u64,
+                source_count: 0u64
+            }
+        }
+
+        machine append_defs(
+            defs: @[u32],
+            def_total: u64,
+            start: u64,
+            count: u64,
+            iv: u32,
+            body_defs: @mutable [u32],
+            body_def_count: u64,
+            offset: u64
+        ) -> u64
+            requires def_total <= defs.length && offset <= count
+            reaches none
+            terminates by count - offset {
+            transition offset < count {
+                false -> body_def_count,
+                true ->
+                    match start <= def_total && offset < def_total - start {
+                        false -> body_def_count,
+                        true -> {
+                            let reg: u32 = defs[start + offset];
+                            match reg == iv || body_def_count >= body_defs.length {
+                                true -> body_def_count +| 1000000000u64,
+                                false -> {
+                                    body_defs[body_def_count] = reg;
+                                    append_defs(defs, def_total, start, count, iv, body_defs, body_def_count + 1u64, offset + 1u64)
+                                }
+                            }
+                        }
+                    }
+            }
+        }
+
+        machine walk_body(
+            blocks: @[CountedBlockRow],
+            block_count: u64,
+            header_id: u32,
+            body_block_id: u32,
+            start: u64,
+            count: u64,
+            insts: @[CountedInstRow],
+            inst_count: u64,
+            defs: @[u32],
+            def_total: u64,
+            uses: @[u32],
+            use_total: u64,
+            bindings: @[CountedEdgeBindingRow],
+            binding_total: u64,
+            mem_accesses: @[CountedMemAccessRow],
+            mem_count: u64,
+            vregs: @[CountedVregRow],
+            vreg_count: u64,
+            iv: u32,
+            step: u64,
+            step_offset: u64,
+            body_defs: @mutable [u32],
+            out_sources: @mutable [u64],
+            source_base: u64,
+            offset: u64,
+            load_count: u64,
+            store_count: u64,
+            body_def_count: u64,
+            transfer_bytes: u32,
+            has_strided: bool8,
+            has_dst: bool8,
+            dst_place: u64,
+            src_count: u64
+        ) -> BodyVerifyResult
+            requires block_count <=
+            blocks.length
+                && inst_count <= insts.length
+                && def_total <= defs.length
+                && use_total <= uses.length
+                && binding_total <= bindings.length
+                && mem_count <= mem_accesses.length
+                && vreg_count <= vregs.length
+                && source_base <= out_sources.length
+                && src_count <= out_sources.length - source_base
+                && offset <= count
+            reaches none
+            terminates by count - offset {
+            transition offset < count && start <= inst_count && offset < inst_count - start {
+                false -> {
+                    let counts_ok: bool8 = load_count > 0u64 && store_count == 1u64 && body_def_count <= body_defs.length;
+                    match counts_ok {
+                        false -> fail_body(),
+                        true ->
+                            match verify_no_escape(
+                                    blocks,
+                                    block_count,
+                                    insts,
+                                    inst_count,
+                                    defs,
+                                    def_total,
+                                    uses,
+                                    use_total,
+                                    bindings,
+                                    binding_total,
+                                    header_id,
+                                    body_block_id,
+                                    @body_defs[..],
+                                    body_def_count,
+                                    0u64
+                                ) {
+                                false -> fail_body(),
+                                true -> {
+                                    let topology: LoopAccessTopology = match transfer_bytes == 32u32 {
+                                        true -> LoopAccessTopology::Contiguous64,
+                                        false ->
+                                            match has_strided {
+                                                true -> LoopAccessTopology::Independent16,
+                                                false -> LoopAccessTopology::Contiguous32
+                                            }
+                                    };
+                                    BodyVerifyResult {
+                                        ok: true,
+                                        topology: topology,
+                                        has_destination_place: has_dst,
+                                        destination_place: dst_place,
+                                        source_count: src_count
+                                    }
+                                }
+                            }
+                    }
+                },
+                true -> {
+                    let row: CountedInstRow = insts[start + offset];
+                    match row.has_work_provenance {
+                        true -> fail_body(),
+                        false ->
+                            match offset == step_offset {
+                                true ->
+                                    walk_body(
+                                        blocks,
+                                        block_count,
+                                        header_id,
+                                        body_block_id,
+                                        start,
+                                        count,
+                                        insts,
+                                        inst_count,
+                                        defs,
+                                        def_total,
+                                        uses,
+                                        use_total,
+                                        bindings,
+                                        binding_total,
+                                        mem_accesses,
+                                        mem_count,
+                                        vregs,
+                                        vreg_count,
+                                        iv,
+                                        step,
+                                        step_offset,
+                                        body_defs,
+                                        out_sources,
+                                        source_base,
+                                        offset + 1u64,
+                                        load_count,
+                                        store_count,
+                                        body_def_count,
+                                        transfer_bytes,
+                                        has_strided,
+                                        has_dst,
+                                        dst_place,
+                                        src_count
+                                    ),
+                                false -> {
+                                    let next_def_count: u64 = append_defs(defs, def_total, row.def_start, row.def_count, iv, body_defs, body_def_count, 0u64);
+                                    match next_def_count > body_defs.length {
+                                        true -> fail_body(),
+                                        false ->
+                                            step_transfer(
+                                                blocks,
+                                                block_count,
+                                                header_id,
+                                                body_block_id,
+                                                row,
+                                                start,
+                                                count,
+                                                insts,
+                                                inst_count,
+                                                defs,
+                                                def_total,
+                                                uses,
+                                                use_total,
+                                                bindings,
+                                                binding_total,
+                                                mem_accesses,
+                                                mem_count,
+                                                vregs,
+                                                vreg_count,
+                                                iv,
+                                                step,
+                                                step_offset,
+                                                body_defs,
+                                                out_sources,
+                                                source_base,
+                                                offset,
+                                                load_count,
+                                                store_count,
+                                                next_def_count,
+                                                transfer_bytes,
+                                                has_strided,
+                                                has_dst,
+                                                dst_place,
+                                                src_count
+                                            )
+                                    }
+                                }
+                            }
+                    }
+                }
+            }
+        }
+
+        machine step_transfer(
+            blocks: @[CountedBlockRow],
+            block_count: u64,
+            header_id: u32,
+            body_block_id: u32,
+            row: CountedInstRow,
+            start: u64,
+            count: u64,
+            insts: @[CountedInstRow],
+            inst_count: u64,
+            defs: @[u32],
+            def_total: u64,
+            uses: @[u32],
+            use_total: u64,
+            bindings: @[CountedEdgeBindingRow],
+            binding_total: u64,
+            mem_accesses: @[CountedMemAccessRow],
+            mem_count: u64,
+            vregs: @[CountedVregRow],
+            vreg_count: u64,
+            iv: u32,
+            step: u64,
+            step_offset: u64,
+            body_defs: @mutable [u32],
+            out_sources: @mutable [u64],
+            source_base: u64,
+            offset: u64,
+            load_count: u64,
+            store_count: u64,
+            body_def_count: u64,
+            transfer_bytes: u32,
+            has_strided: bool8,
+            has_dst: bool8,
+            dst_place: u64,
+            src_count: u64
+        ) -> BodyVerifyResult
+            requires block_count <=
+            blocks.length
+                && inst_count <= insts.length
+                && def_total <= defs.length
+                && use_total <= uses.length
+                && binding_total <= bindings.length
+                && mem_count <= mem_accesses.length
+                && vreg_count <= vregs.length
+                && source_base <= out_sources.length
+                && src_count <= out_sources.length - source_base
+                && offset < count
+            reaches none {
+            match row.kind {
+                CountedInstKind::PackedLoad128Indexed { scale, byte_offset as _, base_vreg, index_vreg, dest_vreg as _ } ->
+                    handle_mem(
+                        blocks,
+                        block_count,
+                        header_id,
+                        body_block_id,
+                        start,
+                        count,
+                        insts,
+                        inst_count,
+                        defs,
+                        def_total,
+                        uses,
+                        use_total,
+                        bindings,
+                        binding_total,
+                        mem_accesses,
+                        mem_count,
+                        vregs,
+                        vreg_count,
+                        iv,
+                        step,
+                        step_offset,
+                        body_defs,
+                        out_sources,
+                        source_base,
+                        offset,
+                        load_count,
+                        store_count,
+                        body_def_count,
+                        transfer_bytes,
+                        has_strided,
+                        has_dst,
+                        dst_place,
+                        src_count,
+                        true,
+                        scale,
+                        16u32,
+                        base_vreg,
+                        index_vreg,
+                        row.instruction_id
+                    ),
+                CountedInstKind::PackedStore128Indexed { scale, byte_offset as _, base_vreg, index_vreg, value_vreg as _ } ->
+                    handle_mem(
+                        blocks,
+                        block_count,
+                        header_id,
+                        body_block_id,
+                        start,
+                        count,
+                        insts,
+                        inst_count,
+                        defs,
+                        def_total,
+                        uses,
+                        use_total,
+                        bindings,
+                        binding_total,
+                        mem_accesses,
+                        mem_count,
+                        vregs,
+                        vreg_count,
+                        iv,
+                        step,
+                        step_offset,
+                        body_defs,
+                        out_sources,
+                        source_base,
+                        offset,
+                        load_count,
+                        store_count,
+                        body_def_count,
+                        transfer_bytes,
+                        has_strided,
+                        has_dst,
+                        dst_place,
+                        src_count,
+                        false,
+                        scale,
+                        16u32,
+                        base_vreg,
+                        index_vreg,
+                        row.instruction_id
+                    ),
+                CountedInstKind::PackedLoad256Indexed { scale, byte_offset as _, base_vreg, index_vreg, dest_vreg as _ } ->
+                    handle_mem(
+                        blocks,
+                        block_count,
+                        header_id,
+                        body_block_id,
+                        start,
+                        count,
+                        insts,
+                        inst_count,
+                        defs,
+                        def_total,
+                        uses,
+                        use_total,
+                        bindings,
+                        binding_total,
+                        mem_accesses,
+                        mem_count,
+                        vregs,
+                        vreg_count,
+                        iv,
+                        step,
+                        step_offset,
+                        body_defs,
+                        out_sources,
+                        source_base,
+                        offset,
+                        load_count,
+                        store_count,
+                        body_def_count,
+                        transfer_bytes,
+                        has_strided,
+                        has_dst,
+                        dst_place,
+                        src_count,
+                        true,
+                        scale,
+                        32u32,
+                        base_vreg,
+                        index_vreg,
+                        row.instruction_id
+                    ),
+                CountedInstKind::PackedStore256Indexed { scale, byte_offset as _, base_vreg, index_vreg, value_vreg as _ } ->
+                    handle_mem(
+                        blocks,
+                        block_count,
+                        header_id,
+                        body_block_id,
+                        start,
+                        count,
+                        insts,
+                        inst_count,
+                        defs,
+                        def_total,
+                        uses,
+                        use_total,
+                        bindings,
+                        binding_total,
+                        mem_accesses,
+                        mem_count,
+                        vregs,
+                        vreg_count,
+                        iv,
+                        step,
+                        step_offset,
+                        body_defs,
+                        out_sources,
+                        source_base,
+                        offset,
+                        load_count,
+                        store_count,
+                        body_def_count,
+                        transfer_bytes,
+                        has_strided,
+                        has_dst,
+                        dst_place,
+                        src_count,
+                        false,
+                        scale,
+                        32u32,
+                        base_vreg,
+                        index_vreg,
+                        row.instruction_id
+                    ),
+                CountedInstKind::CompareI64 { left_vreg as _, right_vreg as _ } ->
+                    walk_body(
+                        blocks,
+                        block_count,
+                        header_id,
+                        body_block_id,
+                        start,
+                        count,
+                        insts,
+                        inst_count,
+                        defs,
+                        def_total,
+                        uses,
+                        use_total,
+                        bindings,
+                        binding_total,
+                        mem_accesses,
+                        mem_count,
+                        vregs,
+                        vreg_count,
+                        iv,
+                        step,
+                        step_offset,
+                        body_defs,
+                        out_sources,
+                        source_base,
+                        offset + 1u64,
+                        load_count,
+                        store_count,
+                        body_def_count,
+                        transfer_bytes,
+                        has_strided,
+                        has_dst,
+                        dst_place,
+                        src_count
+                    ),
+                CountedInstKind::CompareI64Immediate { index_vreg as _, valid_unsigned as _, immediate as _ } ->
+                    walk_body(
+                        blocks,
+                        block_count,
+                        header_id,
+                        body_block_id,
+                        start,
+                        count,
+                        insts,
+                        inst_count,
+                        defs,
+                        def_total,
+                        uses,
+                        use_total,
+                        bindings,
+                        binding_total,
+                        mem_accesses,
+                        mem_count,
+                        vregs,
+                        vreg_count,
+                        iv,
+                        step,
+                        step_offset,
+                        body_defs,
+                        out_sources,
+                        source_base,
+                        offset + 1u64,
+                        load_count,
+                        store_count,
+                        body_def_count,
+                        transfer_bytes,
+                        has_strided,
+                        has_dst,
+                        dst_place,
+                        src_count
+                    ),
+                CountedInstKind::WrappingAddI64Immediate { source_vreg as _, dest_vreg as _, valid_u64 as _, offset as _ } ->
+                    walk_body(
+                        blocks,
+                        block_count,
+                        header_id,
+                        body_block_id,
+                        start,
+                        count,
+                        insts,
+                        inst_count,
+                        defs,
+                        def_total,
+                        uses,
+                        use_total,
+                        bindings,
+                        binding_total,
+                        mem_accesses,
+                        mem_count,
+                        vregs,
+                        vreg_count,
+                        iv,
+                        step,
+                        step_offset,
+                        body_defs,
+                        out_sources,
+                        source_base,
+                        offset + 1u64,
+                        load_count,
+                        store_count,
+                        body_def_count,
+                        transfer_bytes,
+                        has_strided,
+                        has_dst,
+                        dst_place,
+                        src_count
+                    ),
+                CountedInstKind::Other ->
+                    walk_body(
+                        blocks,
+                        block_count,
+                        header_id,
+                        body_block_id,
+                        start,
+                        count,
+                        insts,
+                        inst_count,
+                        defs,
+                        def_total,
+                        uses,
+                        use_total,
+                        bindings,
+                        binding_total,
+                        mem_accesses,
+                        mem_count,
+                        vregs,
+                        vreg_count,
+                        iv,
+                        step,
+                        step_offset,
+                        body_defs,
+                        out_sources,
+                        source_base,
+                        offset + 1u64,
+                        load_count,
+                        store_count,
+                        body_def_count,
+                        transfer_bytes,
+                        has_strided,
+                        has_dst,
+                        dst_place,
+                        src_count
+                    )
+            }
+        }
+
+        machine handle_mem(
+            blocks: @[CountedBlockRow],
+            block_count: u64,
+            header_id: u32,
+            body_block_id: u32,
+            start: u64,
+            count: u64,
+            insts: @[CountedInstRow],
+            inst_count: u64,
+            defs: @[u32],
+            def_total: u64,
+            uses: @[u32],
+            use_total: u64,
+            bindings: @[CountedEdgeBindingRow],
+            binding_total: u64,
+            mem_accesses: @[CountedMemAccessRow],
+            mem_count: u64,
+            vregs: @[CountedVregRow],
+            vreg_count: u64,
+            iv: u32,
+            step: u64,
+            step_offset: u64,
+            body_defs: @mutable [u32],
+            out_sources: @mutable [u64],
+            source_base: u64,
+            offset: u64,
+            load_count: u64,
+            store_count: u64,
+            body_def_count: u64,
+            transfer_bytes: u32,
+            has_strided: bool8,
+            has_dst: bool8,
+            dst_place: u64,
+            src_count: u64,
+            is_load: bool8,
+            scale: u8,
+            bytes: u32,
+            base_vreg: u32,
+            index_vreg: u32,
+            inst_id: u32
+        ) -> BodyVerifyResult
+            requires block_count <=
+            blocks.length
+                && inst_count <= insts.length
+                && def_total <= defs.length
+                && use_total <= uses.length
+                && binding_total <= bindings.length
+                && mem_count <= mem_accesses.length
+                && vreg_count <= vregs.length
+                && source_base <= out_sources.length
+                && src_count <= out_sources.length - source_base
+                && offset < count
+            reaches none {
+            let scale_u64: u64 = scale as u64;
+            let stride: u64 = scale_u64 *| step;
+            let stride_ok: bool8 = scale_u64 == 0u64 || step <= 18446744073709551615u64 / scale_u64;
+            let bytes_u64: u64 = bytes as u64;
+            let width_ok: bool8 = transfer_bytes == 0u32 || transfer_bytes == bytes;
+            let mem_ok: bool8 = stride_ok && offset <= step_offset && width_ok && stride >= bytes_u64 && (bytes != 32u32 || stride == bytes_u64)
+                && index_vreg == iv;
+            match mem_ok {
+                false -> fail_body(),
+                true -> {
+                    let resolved: CountedVregRow = resolve_base_place(mem_accesses, mem_count, vregs, vreg_count, inst_id, base_vreg);
+                    match resolved.has_structural_place {
+                        false -> fail_body(),
+                        true -> {
+                            let next_strided: bool8 = has_strided || stride > bytes_u64;
+                            match is_load {
+                                true ->
+                                    handle_mem_load(
+                                        blocks,
+                                        block_count,
+                                        header_id,
+                                        body_block_id,
+                                        start,
+                                        count,
+                                        insts,
+                                        inst_count,
+                                        defs,
+                                        def_total,
+                                        uses,
+                                        use_total,
+                                        bindings,
+                                        binding_total,
+                                        mem_accesses,
+                                        mem_count,
+                                        vregs,
+                                        vreg_count,
+                                        iv,
+                                        step,
+                                        step_offset,
+                                        body_defs,
+                                        out_sources,
+                                        source_base,
+                                        offset,
+                                        load_count,
+                                        store_count,
+                                        body_def_count,
+                                        bytes,
+                                        next_strided,
+                                        has_dst,
+                                        dst_place,
+                                        src_count,
+                                        resolved.place
+                                    ),
+                                false ->
+                                    match has_dst && dst_place != resolved.place {
+                                        true -> fail_body(),
+                                        false ->
+                                            walk_body(
+                                                blocks,
+                                                block_count,
+                                                header_id,
+                                                body_block_id,
+                                                start,
+                                                count,
+                                                insts,
+                                                inst_count,
+                                                defs,
+                                                def_total,
+                                                uses,
+                                                use_total,
+                                                bindings,
+                                                binding_total,
+                                                mem_accesses,
+                                                mem_count,
+                                                vregs,
+                                                vreg_count,
+                                                iv,
+                                                step,
+                                                step_offset,
+                                                body_defs,
+                                                out_sources,
+                                                source_base,
+                                                offset + 1u64,
+                                                load_count,
+                                                store_count +| 1u64,
+                                                body_def_count,
+                                                bytes,
+                                                next_strided,
+                                                true,
+                                                resolved.place,
+                                                src_count
+                                            )
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        machine handle_mem_load(
+            blocks: @[CountedBlockRow],
+            block_count: u64,
+            header_id: u32,
+            body_block_id: u32,
+            start: u64,
+            count: u64,
+            insts: @[CountedInstRow],
+            inst_count: u64,
+            defs: @[u32],
+            def_total: u64,
+            uses: @[u32],
+            use_total: u64,
+            bindings: @[CountedEdgeBindingRow],
+            binding_total: u64,
+            mem_accesses: @[CountedMemAccessRow],
+            mem_count: u64,
+            vregs: @[CountedVregRow],
+            vreg_count: u64,
+            iv: u32,
+            step: u64,
+            step_offset: u64,
+            body_defs: @mutable [u32],
+            out_sources: @mutable [u64],
+            source_base: u64,
+            offset: u64,
+            load_count: u64,
+            store_count: u64,
+            body_def_count: u64,
+            bytes: u32,
+            next_strided: bool8,
+            has_dst: bool8,
+            dst_place: u64,
+            src_count: u64,
+            place: u64
+        ) -> BodyVerifyResult
+            requires block_count <=
+            blocks.length
+                && inst_count <= insts.length
+                && def_total <= defs.length
+                && use_total <= uses.length
+                && binding_total <= bindings.length
+                && mem_count <= mem_accesses.length
+                && vreg_count <= vregs.length
+                && source_base <= out_sources.length
+                && src_count <= out_sources.length - source_base
+                && offset < count
+            reaches none {
+            match u64_slice_contains(@out_sources[..], source_base, src_count, place, 0u64) {
+                true ->
+                    walk_body(
+                        blocks,
+                        block_count,
+                        header_id,
+                        body_block_id,
+                        start,
+                        count,
+                        insts,
+                        inst_count,
+                        defs,
+                        def_total,
+                        uses,
+                        use_total,
+                        bindings,
+                        binding_total,
+                        mem_accesses,
+                        mem_count,
+                        vregs,
+                        vreg_count,
+                        iv,
+                        step,
+                        step_offset,
+                        body_defs,
+                        out_sources,
+                        source_base,
+                        offset + 1u64,
+                        load_count +| 1u64,
+                        store_count,
+                        body_def_count,
+                        bytes,
+                        next_strided,
+                        has_dst,
+                        dst_place,
+                        src_count
+                    ),
+                false ->
+                    match source_base <= out_sources.length && src_count < out_sources.length - source_base {
+                        false -> fail_body(),
+                        true -> {
+                            out_sources[source_base + src_count] = place;
+                            let next_src: u64 = src_count + 1u64;
+                            match next_src <= out_sources.length - source_base {
+                                false -> fail_body(),
+                                true ->
+                                    walk_body(
+                                        blocks,
+                                        block_count,
+                                        header_id,
+                                        body_block_id,
+                                        start,
+                                        count,
+                                        insts,
+                                        inst_count,
+                                        defs,
+                                        def_total,
+                                        uses,
+                                        use_total,
+                                        bindings,
+                                        binding_total,
+                                        mem_accesses,
+                                        mem_count,
+                                        vregs,
+                                        vreg_count,
+                                        iv,
+                                        step,
+                                        step_offset,
+                                        body_defs,
+                                        out_sources,
+                                        source_base,
+                                        offset + 1u64,
+                                        load_count +| 1u64,
+                                        store_count,
+                                        body_def_count,
+                                        bytes,
+                                        next_strided,
+                                        has_dst,
+                                        dst_place,
+                                        next_src
+                                    )
+                            }
+                        }
+                    }
+            }
+        }
+    }
+
+    machine scan_headers(
+        blocks: @[CountedBlockRow],
+        block_count: u64,
+        insts: @[CountedInstRow],
+        inst_count: u64,
+        defs: @[u32],
+        def_total: u64,
+        uses: @[u32],
+        use_total: u64,
+        bindings: @[CountedEdgeBindingRow],
+        binding_total: u64,
+        mem_accesses: @[CountedMemAccessRow],
+        mem_count: u64,
+        vregs: @[CountedVregRow],
+        vreg_count: u64,
+        pred_counts: @[u64],
+        scratch_body_defs: @mutable [u32],
+        out_loops: @mutable [CountedVectorLoop],
+        out_sources: @mutable [u64],
+        hdr_idx: u64,
+        loop_count: u64,
+        source_used: u64
+    ) -> DiscoverLoopsResult
+        requires block_count <=
+        blocks.length
+            && inst_count <= insts.length
+            && def_total <= defs.length
+            && use_total <= uses.length
+            && binding_total <= bindings.length
+            && mem_count <= mem_accesses.length
+            && vreg_count <= vregs.length
+            && block_count <= pred_counts.length
+            && hdr_idx <= block_count
+            && source_used <= out_sources.length
+        reaches none
+        terminates by block_count - hdr_idx {
+        transition hdr_idx < block_count {
+            false -> DiscoverLoopsResult { loop_count: loop_count, source_place_count: source_used },
+            true -> {
+                let header: CountedBlockRow = blocks[hdr_idx];
+                let hmatch: HeaderMatch = match_header_branch(header, insts, inst_count);
+                let body_idx: u64 = find_block_index(blocks, block_count, hmatch.body_block, 0u64);
+                let pre_idx: u64 = find_preheader_block(blocks, block_count, header.block_id, hmatch.body_block, 0u64);
+                let shape_ok: bool8 = pred_counts[hdr_idx] == 2u64 && hmatch.matched && hmatch.body_block != header.block_id && hmatch.exit_block != header.block_id
+                    && hmatch.body_block != hmatch.exit_block && body_idx < block_count && pred_counts[body_idx] == 1u64 && pre_idx < block_count;
+                match shape_ok {
+                    false ->
+                        scan_headers(
+                            blocks,
+                            block_count,
+                            insts,
+                            inst_count,
+                            defs,
+                            def_total,
+                            uses,
+                            use_total,
+                            bindings,
+                            binding_total,
+                            mem_accesses,
+                            mem_count,
+                            vregs,
+                            vreg_count,
+                            pred_counts,
+                            scratch_body_defs,
+                            out_loops,
+                            out_sources,
+                            hdr_idx + 1u64,
+                            loop_count,
+                            source_used
+                        ),
+                    true ->
+                        try_header(
+                            header,
+                            blocks[body_idx],
+                            blocks[pre_idx].block_id,
+                            hmatch,
+                            blocks,
+                            block_count,
+                            insts,
+                            inst_count,
+                            defs,
+                            def_total,
+                            uses,
+                            use_total,
+                            bindings,
+                            binding_total,
+                            mem_accesses,
+                            mem_count,
+                            vregs,
+                            vreg_count,
+                            pred_counts,
+                            scratch_body_defs,
+                            out_loops,
+                            out_sources,
+                            hdr_idx,
+                            loop_count,
+                            source_used
+                        )
+                }
+            }
+        }
+    }
+
+    machine try_header(
+        header: CountedBlockRow,
+        body: CountedBlockRow,
+        preheader_id: u32,
+        hmatch: HeaderMatch,
+        blocks: @[CountedBlockRow],
+        block_count: u64,
+        insts: @[CountedInstRow],
+        inst_count: u64,
+        defs: @[u32],
+        def_total: u64,
+        uses: @[u32],
+        use_total: u64,
+        bindings: @[CountedEdgeBindingRow],
+        binding_total: u64,
+        mem_accesses: @[CountedMemAccessRow],
+        mem_count: u64,
+        vregs: @[CountedVregRow],
+        vreg_count: u64,
+        pred_counts: @[u64],
+        scratch_body_defs: @mutable [u32],
+        out_loops: @mutable [CountedVectorLoop],
+        out_sources: @mutable [u64],
+        hdr_idx: u64,
+        loop_count: u64,
+        source_used: u64
+    ) -> DiscoverLoopsResult
+        requires block_count <=
+        blocks.length
+            && inst_count <= insts.length
+            && def_total <= defs.length
+            && use_total <= uses.length
+            && binding_total <= bindings.length
+            && mem_count <= mem_accesses.length
+            && vreg_count <= vregs.length
+            && block_count <= pred_counts.length
+            && hdr_idx < block_count
+            && source_used <= out_sources.length
+        reaches none {
+        let latch_ok: bool8 = match body.term_kind {
+            CountedTermKind::Jump { target_block, has_bindings } -> target_block == header.block_id && !has_bindings,
+            CountedTermKind::BranchU64LessThan { when_less_block as _, when_less_has_bindings as _, when_not_less_block as _, when_not_less_has_bindings as _ } ->
+                false,
+            CountedTermKind::BranchU64GreaterThan { when_greater_block as _, when_greater_has_bindings as _, when_le_block as _, when_le_has_bindings as _ } ->
+                false,
+            CountedTermKind::Other -> false
+        };
+        let smatch: StepMatch = find_induction_step(body, insts, inst_count, defs, def_total, hmatch.induction_variable);
+        let step_ok: bool8 = latch_ok && smatch.matched && smatch.next_iv == hmatch.induction_variable && smatch.step > 0u64 && smatch.step <= 9223372036854775807u64;
+        match step_ok {
+            false ->
+                scan_headers(
+                    blocks,
+                    block_count,
+                    insts,
+                    inst_count,
+                    defs,
+                    def_total,
+                    uses,
+                    use_total,
+                    bindings,
+                    binding_total,
+                    mem_accesses,
+                    mem_count,
+                    vregs,
+                    vreg_count,
+                    pred_counts,
+                    scratch_body_defs,
+                    out_loops,
+                    out_sources,
+                    hdr_idx + 1u64,
+                    loop_count,
+                    source_used
+                ),
+            true -> {
+                let bres: BodyVerifyResult = verify_body(
+                    blocks,
+                    block_count,
+                    body,
+                    insts,
+                    inst_count,
+                    defs,
+                    def_total,
+                    uses,
+                    use_total,
+                    bindings,
+                    binding_total,
+                    mem_accesses,
+                    mem_count,
+                    vregs,
+                    vreg_count,
+                    header.block_id,
+                    hmatch.induction_variable,
+                    smatch.step,
+                    smatch.step_offset,
+                    scratch_body_defs,
+                    out_sources,
+                    source_used
+                );
+                let emit_ok: bool8 = bres.ok && loop_count < out_loops.length;
+                match emit_ok {
+                    false ->
+                        scan_headers(
+                            blocks,
+                            block_count,
+                            insts,
+                            inst_count,
+                            defs,
+                            def_total,
+                            uses,
+                            use_total,
+                            bindings,
+                            binding_total,
+                            mem_accesses,
+                            mem_count,
+                            vregs,
+                            vreg_count,
+                            pred_counts,
+                            scratch_body_defs,
+                            out_loops,
+                            out_sources,
+                            hdr_idx + 1u64,
+                            loop_count,
+                            source_used
+                        ),
+                    true -> {
+                        out_loops[loop_count] = CountedVectorLoop {
+                            preheader_block: preheader_id,
+                            header_block: header.block_id,
+                            body_block: body.block_id,
+                            induction_variable: hmatch.induction_variable,
+                            step: smatch.step,
+                            step_instruction_offset: smatch.step_offset,
+                            bound: hmatch.bound,
+                            topology: bres.topology,
+                            has_destination_place: bres.has_destination_place,
+                            destination_place: bres.destination_place,
+                            source_start: source_used,
+                            source_count: bres.source_count
+                        };
+                        let next_src: u64 = match bres.source_count <= out_sources.length - source_used {
+                            true -> source_used + bres.source_count,
+                            false -> out_sources.length
+                        };
+                        scan_headers(
+                            blocks,
+                            block_count,
+                            insts,
+                            inst_count,
+                            defs,
+                            def_total,
+                            uses,
+                            use_total,
+                            bindings,
+                            binding_total,
+                            mem_accesses,
+                            mem_count,
+                            vregs,
+                            vreg_count,
+                            pred_counts,
+                            scratch_body_defs,
+                            out_loops,
+                            out_sources,
+                            hdr_idx + 1u64,
+                            loop_count + 1u64,
+                            next_src
+                        )
+                    }
+                }
+            }
+        }
+    }
+}

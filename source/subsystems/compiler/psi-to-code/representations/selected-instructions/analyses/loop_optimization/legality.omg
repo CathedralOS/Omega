@@ -1,0 +1,813 @@
+// Tier-2 constraint-aware register-allocation feasibility validator for
+// target-adaptive loop optimization (`LoopShape` candidates).
+// Mirrors `source-rust/subsystems/compiler/psi-to-code/representations/selected-instructions/analyses/src/loop_optimization/legality.rs`
+// using flat caller-owned slices and fail-closed checks on unknown tags.
+
+use simd_cost.omg as sc;
+use feature_availability.omg as fa;
+use function_machine_context.omg as fmc;
+use loop_optimization/cost.omg as lc;
+
+public const WIN64_NONVOLATILE_VECTOR_SAVE_COST_QUARTER_CYCLES: u32 = 16u32;
+public const AARCH64_NONVOLATILE_VECTOR_SAVE_COST_QUARTER_CYCLES: u32 = 12u32;
+
+public data LoopVectorBank [copy] {
+    case Baseline;
+    case ShortEvex;
+    case Zmm;
+}
+
+public data RegClassRow [copy] {
+    class_id: u32;
+    is_vector_bank: bool8;
+    is_gpr_bank: bool8;
+}
+
+public data RegViewRow [copy] {
+    view_id: u32;
+    class_id: u32;
+    bits: u16;
+    allocatable: bool8;
+    primary_unit: u32;
+    unit_count: u8;
+    requires_vl: bool8;
+    is_zmm_encoding: bool8;
+    uses_reserved_unit: bool8;
+}
+
+public data LoopBankCapacities [copy] {
+    gpr_units: u16;
+    vector_units: u16;
+}
+
+public data LoopInstOperandRow [copy] {
+    vreg: u32;
+    class_id: u32;
+    has_fixed_view: bool8;
+    supports_evex_vl: bool8;
+}
+
+public data LoopVolatility [copy] {
+    volatile_vector_units: u16;
+    callee_save_vector_cost_quarter_cycles: u32;
+}
+
+public data LoopLegalityTarget [copy] {
+    has_zmm_units: bool8;
+    zmm_units: u16;
+    zmm_execution: |lc|::ZmmExecution;
+    architecture: u8;
+    is_win64_abi: bool8;
+    uses_destructive_two_address_sse: bool8;
+    allocatable_gpr_units: u16;
+    allocatable_vector_units: u16;
+    volatile_vector_units: u16;
+    callee_save_vector_cost_quarter_cycles: u32;
+}
+
+public data LoopRegisterConstraints [copy] {
+    live_through_gprs: u16;
+    live_through_vectors: u16;
+    body_peak_gprs: u16;
+    body_peak_vectors: u16;
+    early_clobber_gprs: u16;
+    early_clobber_vectors: u16;
+    constrained_gpr_vregs: u16;
+    min_gpr_candidate_pool: u16;
+    constrained_vector_vregs: u16;
+    min_vector_candidate_pool: u16;
+    backedge_transport_copies: u16;
+    two_address_tied_vector_ops: u16;
+    has_reduction: bool8;
+    has_empty_candidate_span: bool8;
+}
+
+public data Tier2LegalityStatus [copy] {
+    case UnsupportedWidth;
+    case Feasible;
+    case SpillsRequired;
+    case InfeasibleConstrainedPool;
+}
+
+public data Tier2LegalityVerdict [copy] {
+    shape: |lc|::LoopShape;
+    status: Tier2LegalityStatus;
+    required_gprs: u16;
+    available_gprs: u16;
+    required_vectors: u16;
+    available_vectors: u16;
+    estimated_gpr_spills: u16;
+    estimated_vector_spills: u16;
+    extra_callee_save_vectors: u16;
+    callee_save_cost_quarter_cycles: u32;
+    two_address_copy_overhead: u16;
+    total_penalty_quarter_cycles: u32;
+}
+
+public data VregLegalityRow [copy] {
+    class_id: u32;
+    span_start: u64;
+    span_count: u64;
+    early_clobber_start: u64;
+    early_clobber_count: u64;
+}
+
+public data VregSpanRow [copy] {
+    block_id: u32;
+    candidate_start: u64;
+    candidate_count: u64;
+}
+
+machine sat_add_u16(
+    left: u16,
+    right: u16
+) -> u16
+    reaches none {
+    match left <= 65535u16 - right {
+        true -> left + right,
+        false -> 65535u16
+    }
+}
+
+machine sat_sub_u16(
+    left: u16,
+    right: u16
+) -> u16
+    reaches none {
+    match left >= right {
+        true -> left - right,
+        false -> 0u16
+    }
+}
+
+machine sat_mul_u16(
+    left: u16,
+    right: u16
+) -> u16
+    reaches none {
+    let product: u64 = (left as u64) * (right as u64);
+    match product <= 65535u64 {
+        true -> product as u16,
+        false -> 65535u16
+    }
+}
+
+machine sat_add_u32(
+    left: u32,
+    right: u32
+) -> u32
+    reaches none {
+    match left <= 4294967295u32 - right {
+        true -> left + right,
+        false -> 4294967295u32
+    }
+}
+
+machine sat_mul_u32(
+    left: u32,
+    right: u32
+) -> u32
+    reaches none {
+    let product: u64 = (left as u64) * (right as u64);
+    match product <= 4294967295u64 {
+        true -> product as u32,
+        false -> 4294967295u32
+    }
+}
+
+machine max_u16(
+    left: u16,
+    right: u16
+) -> u16
+    reaches none {
+    match left >= right {
+        true -> left,
+        false -> right
+    }
+}
+
+machine min_u16(
+    left: u16,
+    right: u16
+) -> u16
+    reaches none {
+    match left <= right {
+        true -> left,
+        false -> right
+    }
+}
+
+machine u32_to_u16_sat(
+    value: u32
+) -> u16
+    reaches none {
+    match value <= 65535u32 {
+        true -> value as u16,
+        false -> 65535u16
+    }
+}
+
+machine bool_u16(
+    flag: bool8
+) -> u16
+    reaches none {
+    match flag {
+        true -> 1u16,
+        false -> 0u16
+    }
+}
+
+machine bank_tag(
+    bank: LoopVectorBank
+) -> u8
+    reaches none {
+    match bank {
+        LoopVectorBank::Baseline -> |fmc|::VECTOR_BANK_BASELINE,
+        LoopVectorBank::ShortEvex -> |fmc|::VECTOR_BANK_SHORT_EVEX,
+        LoopVectorBank::Zmm -> |fmc|::VECTOR_BANK_ZMM
+    }
+}
+
+public machine default_register_constraints(
+) -> LoopRegisterConstraints
+    reaches none {
+    LoopRegisterConstraints {
+        live_through_gprs: 0u16,
+        live_through_vectors: 0u16,
+        body_peak_gprs: 0u16,
+        body_peak_vectors: 0u16,
+        early_clobber_gprs: 0u16,
+        early_clobber_vectors: 0u16,
+        constrained_gpr_vregs: 0u16,
+        min_gpr_candidate_pool: 0u16,
+        constrained_vector_vregs: 0u16,
+        min_vector_candidate_pool: 0u16,
+        backedge_transport_copies: 0u16,
+        two_address_tied_vector_ops: 0u16,
+        has_reduction: false,
+        has_empty_candidate_span: false
+    }
+}
+
+public machine verdict_is_feasible(
+    verdict: Tier2LegalityVerdict
+) -> bool8
+    reaches none {
+    match verdict.status {
+        Tier2LegalityStatus::Feasible -> true,
+        Tier2LegalityStatus::UnsupportedWidth -> false,
+        Tier2LegalityStatus::SpillsRequired -> false,
+        Tier2LegalityStatus::InfeasibleConstrainedPool -> false
+    }
+}
+
+public machine verdict_total_spills(
+    verdict: Tier2LegalityVerdict
+) -> u16
+    reaches none {
+    sat_add_u16(verdict.estimated_gpr_spills, verdict.estimated_vector_spills)
+}
+
+public machine target_supports_zmm_widening(
+    target: @LoopLegalityTarget
+) -> bool8
+    reaches none {
+    target.has_zmm_units && target.architecture == |sc|::ARCH_X86_64
+}
+
+public machine abi_vector_volatility(
+    architecture: u8,
+    is_win64_abi: bool8,
+    allocatable_vectors: u16
+) -> LoopVolatility
+    reaches none {
+    match architecture == |sc|::ARCH_X86_64 {
+        true ->
+            match is_win64_abi {
+                true -> {
+                    let low_volatile: u16 = min_u16(allocatable_vectors, 6u16);
+                    let high_volatile: u16 = sat_sub_u16(allocatable_vectors, 16u16);
+                    LoopVolatility {
+                        volatile_vector_units: sat_add_u16(low_volatile, high_volatile),
+                        callee_save_vector_cost_quarter_cycles: WIN64_NONVOLATILE_VECTOR_SAVE_COST_QUARTER_CYCLES
+                    }
+                },
+                false -> LoopVolatility {
+                        volatile_vector_units: allocatable_vectors,
+                        callee_save_vector_cost_quarter_cycles: 0u32
+                    }
+            },
+        false ->
+            match architecture == |sc|::ARCH_AARCH64 {
+                true ->
+                    LoopVolatility {
+                        volatile_vector_units: min_u16(allocatable_vectors, 24u16),
+                        callee_save_vector_cost_quarter_cycles: AARCH64_NONVOLATILE_VECTOR_SAVE_COST_QUARTER_CYCLES
+                    },
+                false -> LoopVolatility {
+                        volatile_vector_units: allocatable_vectors,
+                        callee_save_vector_cost_quarter_cycles: 0u32
+                    }
+            }
+    }
+}
+
+public machine loop_legality_target_from_capacity(
+    architecture: u8,
+    is_win64_abi: bool8,
+    has_vex_three_operand: bool8,
+    allocatable_gpr_units: u16,
+    allocatable_vector_units: u16
+) -> LoopLegalityTarget
+    reaches none {
+    let volatility: LoopVolatility = abi_vector_volatility(architecture, is_win64_abi, allocatable_vector_units);
+    LoopLegalityTarget {
+        has_zmm_units: false,
+        zmm_units: 0u16,
+        zmm_execution: |lc|::ZmmExecution::Split256,
+        architecture: architecture,
+        is_win64_abi: is_win64_abi,
+        uses_destructive_two_address_sse: architecture == |sc|::ARCH_X86_64 && !has_vex_three_operand,
+        allocatable_gpr_units: allocatable_gpr_units,
+        allocatable_vector_units: allocatable_vector_units,
+        volatile_vector_units: volatility.volatile_vector_units,
+        callee_save_vector_cost_quarter_cycles: volatility.callee_save_vector_cost_quarter_cycles
+    }
+}
+
+public machine loop_legality_target_for_block(
+    machine_context: @|fmc|::FunctionMachineContext,
+    availability: @[|fa|::BlockAvailabilityEntry],
+    block_count: u64,
+    block_id: u32,
+    bank: LoopVectorBank,
+    has_vex_three_operand: bool8
+) -> LoopLegalityTarget
+    requires block_count <= availability.length
+    reaches none {
+    let x86_bits: u32 = |fa|::x86_features_at_block(availability, block_count, block_id);
+    let has_avx512f: bool8 = (x86_bits & |fa|::x86_feature_bit(|fa|::X86_FEAT_AVX512F)) != 0u32;
+    let has_avx512bw: bool8 = (x86_bits & |fa|::x86_feature_bit(|fa|::X86_FEAT_AVX512BW)) != 0u32;
+    let is_win64: bool8 = |fmc|::context_is_external_win64(machine_context);
+    let vec_capacity: u16 = |fmc|::context_vector_bank_capacity(machine_context, availability, block_count, block_id, bank_tag(bank));
+    let base: LoopLegalityTarget = loop_legality_target_from_capacity(
+        machine_context.target_arch,
+        is_win64,
+        has_vex_three_operand,
+        machine_context.gpr_capacity,
+        vec_capacity
+    );
+    match has_avx512f && has_avx512bw {
+        false -> base,
+        true -> {
+            let zmm_cap: u16 = |fmc|::context_vector_capacity_at_block(machine_context, availability, block_count, block_id, false, true);
+            LoopLegalityTarget {
+                has_zmm_units: zmm_cap > 0u16,
+                zmm_units: zmm_cap,
+                zmm_execution: base.zmm_execution,
+                architecture: base.architecture,
+                is_win64_abi: base.is_win64_abi,
+                uses_destructive_two_address_sse: base.uses_destructive_two_address_sse,
+                allocatable_gpr_units: base.allocatable_gpr_units,
+                allocatable_vector_units: base.allocatable_vector_units,
+                volatile_vector_units: base.volatile_vector_units,
+                callee_save_vector_cost_quarter_cycles: base.callee_save_vector_cost_quarter_cycles
+            }
+        }
+    }
+}
+
+public machine loop_vector_bank_for_zmm(
+    x86_features: u32
+) -> LoopVectorBank
+    reaches none {
+    match (x86_features & |fa|::x86_feature_bit(|fa|::X86_FEAT_AVX512F)) != 0u32 {
+        true -> LoopVectorBank::Zmm,
+        false -> LoopVectorBank::Baseline
+    }
+}
+
+public machine loop_vector_bank_for_short_forms(
+    x86_features: u32,
+    form_evex_ok: @[bool8],
+    form_count: u64
+) -> LoopVectorBank
+    requires form_count <= form_evex_ok.length
+    reaches none {
+    match form_count == 0u64 || (x86_features & |fa|::x86_feature_bit(|fa|::X86_FEAT_AVX512F)) == 0u32 {
+        true -> LoopVectorBank::Baseline,
+        false -> check_all(form_evex_ok, form_count, 0u64)
+    }
+
+    machine check_all(
+        form_evex_ok: @[bool8],
+        form_count: u64,
+        index: u64
+    ) -> LoopVectorBank
+        requires form_count <= form_evex_ok.length && index <= form_count
+        reaches none
+        terminates by form_count - index {
+        transition index < form_count {
+            false -> LoopVectorBank::ShortEvex,
+            true ->
+                match form_evex_ok[index] {
+                    true -> check_all(form_evex_ok, form_count, index + 1u64),
+                    false -> LoopVectorBank::Baseline
+                }
+        }
+    }
+}
+
+public machine loop_vector_bank_for_loop(
+    x86_features: u32,
+    operands: @[LoopInstOperandRow],
+    operand_count: u64,
+    short_classes: @[u32],
+    short_class_count: u64,
+    has_zmm_class: bool8,
+    zmm_class: u32,
+    eligible_short: @[bool8],
+    eligible_short_count: u64
+) -> LoopVectorBank
+    requires operand_count <= operands.length && short_class_count <= short_classes.length && eligible_short_count <= eligible_short.length
+    reaches none {
+    match (x86_features & |fa|::x86_feature_bit(|fa|::X86_FEAT_AVX512F)) == 0u32 {
+        true -> LoopVectorBank::Baseline,
+        false ->
+            scan(
+                x86_features,
+                operands,
+                operand_count,
+                short_classes,
+                short_class_count,
+                has_zmm_class,
+                zmm_class,
+                eligible_short,
+                eligible_short_count,
+                0u64,
+                LoopVectorBank::Baseline
+            )
+    }
+
+    machine contains_u32(
+        slice: @[u32],
+        count: u64,
+        needle: u32,
+        index: u64
+    ) -> bool8
+        requires count <= slice.length && index <= count
+        reaches none
+        terminates by count - index {
+        transition index < count {
+            false -> false,
+            true ->
+                match slice[index] == needle {
+                    true -> true,
+                    false -> contains_u32(slice, count, needle, index + 1u64)
+                }
+        }
+    }
+
+    machine scan(
+        x86_features: u32,
+        operands: @[LoopInstOperandRow],
+        operand_count: u64,
+        short_classes: @[u32],
+        short_class_count: u64,
+        has_zmm_class: bool8,
+        zmm_class: u32,
+        eligible_short: @[bool8],
+        eligible_short_count: u64,
+        index: u64,
+        bank: LoopVectorBank
+    ) -> LoopVectorBank
+        requires operand_count <= operands.length
+            && short_class_count <= short_classes.length
+            && eligible_short_count <= eligible_short.length
+            && index <= operand_count
+        reaches none
+        terminates by operand_count - index {
+        transition index < operand_count {
+            false -> bank,
+            true -> {
+                let operand: LoopInstOperandRow = operands[index];
+                let is_short: bool8 = contains_u32(short_classes, short_class_count, operand.class_id, 0u64);
+                match is_short {
+                    true -> {
+                        let vreg_idx: u64 = operand.vreg as u64;
+                        let short_ok: bool8 = vreg_idx < eligible_short_count && eligible_short[vreg_idx] && operand.supports_evex_vl;
+                        match short_ok {
+                            false -> LoopVectorBank::Baseline,
+                            true ->
+                                scan(
+                                    x86_features,
+                                    operands,
+                                    operand_count,
+                                    short_classes,
+                                    short_class_count,
+                                    has_zmm_class,
+                                    zmm_class,
+                                    eligible_short,
+                                    eligible_short_count,
+                                    index + 1u64,
+                                    LoopVectorBank::ShortEvex
+                                )
+                        }
+                    },
+                    false ->
+                        match has_zmm_class && operand.class_id == zmm_class {
+                            false ->
+                                scan(
+                                    x86_features,
+                                    operands,
+                                    operand_count,
+                                    short_classes,
+                                    short_class_count,
+                                    has_zmm_class,
+                                    zmm_class,
+                                    eligible_short,
+                                    eligible_short_count,
+                                    index + 1u64,
+                                    bank
+                                ),
+                            true ->
+                                match operand.has_fixed_view {
+                                    true -> LoopVectorBank::Baseline,
+                                    false -> {
+                                        let next_bank: LoopVectorBank = match bank {
+                                            LoopVectorBank::Baseline -> loop_vector_bank_for_zmm(x86_features),
+                                            LoopVectorBank::ShortEvex -> bank,
+                                            LoopVectorBank::Zmm -> bank
+                                        };
+                                        scan(
+                                            x86_features,
+                                            operands,
+                                            operand_count,
+                                            short_classes,
+                                            short_class_count,
+                                            has_zmm_class,
+                                            zmm_class,
+                                            eligible_short,
+                                            eligible_short_count,
+                                            index + 1u64,
+                                            next_bank
+                                        )
+                                    }
+                                }
+                        }
+                }
+            }
+        }
+    }
+}
+
+machine class_is_vector(
+    classes: @[RegClassRow],
+    class_count: u64,
+    class_id: u32,
+    index: u64
+) -> bool8
+    requires class_count <= classes.length && index <= class_count
+    reaches none
+    terminates by class_count - index {
+    transition index < class_count {
+        false -> false,
+        true ->
+            match classes[index].class_id == class_id {
+                true -> classes[index].is_vector_bank,
+                false -> class_is_vector(classes, class_count, class_id, index + 1u64)
+            }
+    }
+}
+
+machine class_is_gpr(
+    classes: @[RegClassRow],
+    class_count: u64,
+    class_id: u32,
+    index: u64
+) -> bool8
+    requires class_count <= classes.length && index <= class_count
+    reaches none
+    terminates by class_count - index {
+    transition index < class_count {
+        false -> false,
+        true ->
+            match classes[index].class_id == class_id {
+                true -> classes[index].is_gpr_bank,
+                false -> class_is_gpr(classes, class_count, class_id, index + 1u64)
+            }
+    }
+}
+
+machine slice_contains_u32(
+    values: @[u32],
+    count: u64,
+    needle: u32,
+    index: u64
+) -> bool8
+    requires count <= values.length && index <= count
+    reaches none
+    terminates by count - index {
+    transition index < count {
+        false -> false,
+        true ->
+            match values[index] == needle {
+                true -> true,
+                false -> slice_contains_u32(values, count, needle, index + 1u64)
+            }
+    }
+}
+
+public machine compute_vector_bank_capacities(
+    bank: LoopVectorBank,
+    classes: @[RegClassRow],
+    class_count: u64,
+    views: @[RegViewRow],
+    view_count: u64,
+    scratch_gpr_units: @mutable [u32],
+    scratch_vector_units: @mutable [u32]
+) -> LoopBankCapacities
+    requires class_count <= classes.length && view_count <= views.length && view_count <= scratch_gpr_units.length && view_count <= scratch_vector_units.length
+    reaches none {
+    scan(bank, classes, class_count, views, view_count, scratch_gpr_units, scratch_vector_units, 0u64, 0u64, 0u64)
+
+    machine scan(
+        bank: LoopVectorBank,
+        classes: @[RegClassRow],
+        class_count: u64,
+        views: @[RegViewRow],
+        view_count: u64,
+        gpr_units: @mutable [u32],
+        vector_units: @mutable [u32],
+        index: u64,
+        gpr_count: u64,
+        vector_count: u64
+    ) -> LoopBankCapacities
+        requires class_count <= classes.length
+            && view_count <= views.length
+            && view_count <= gpr_units.length
+            && view_count <= vector_units.length
+            && index <= view_count
+            && gpr_count <= index
+            && vector_count <= index
+        reaches none
+        terminates by view_count - index {
+        transition index < view_count {
+            false ->
+                LoopBankCapacities {
+                    gpr_units: match gpr_count <= 65535u64 {
+                        true -> gpr_count as u16,
+                        false -> 65535u16
+                    },
+                    vector_units: match vector_count <= 65535u64 {
+                        true -> vector_count as u16,
+                        false -> 65535u16
+                    }
+                },
+            true -> {
+                let view: RegViewRow = views[index];
+                let skip_vl: bool8 = bank_tag(bank) != |fmc|::VECTOR_BANK_SHORT_EVEX && view.requires_vl;
+                let skip: bool8 = !view.allocatable || view.unit_count == 0u8 || view.uses_reserved_unit || skip_vl;
+                match skip {
+                    true -> scan(bank, classes, class_count, views, view_count, gpr_units, vector_units, index + 1u64, gpr_count, vector_count),
+                    false -> {
+                        let is_vec_base: bool8 = view.bits >= 128u16 && view.bits <= 256u16 && class_is_vector(classes, class_count, view.class_id, 0u64);
+                        let is_vec_zmm: bool8 = bank_tag(bank) == |fmc|::VECTOR_BANK_ZMM && view.is_zmm_encoding;
+                        match is_vec_base || is_vec_zmm {
+                            true -> {
+                                let dup: bool8 = slice_contains_u32(@vector_units[..], vector_count, view.primary_unit, 0u64);
+                                let next_vec: u64 = match dup {
+                                    true -> vector_count,
+                                    false -> {
+                                        vector_units[vector_count] = view.primary_unit;
+                                        vector_count + 1u64
+                                    }
+                                };
+                                scan(bank, classes, class_count, views, view_count, gpr_units, vector_units, index + 1u64, gpr_count, next_vec)
+                            },
+                            false -> {
+                                let is_gpr: bool8 = view.bits > 0u16 && view.bits <= 64u16 && class_is_gpr(classes, class_count, view.class_id, 0u64);
+                                let dup_g: bool8 = !is_gpr || slice_contains_u32(@gpr_units[..], gpr_count, view.primary_unit, 0u64);
+                                let next_gpr: u64 = match dup_g {
+                                    true -> gpr_count,
+                                    false -> {
+                                        gpr_units[gpr_count] = view.primary_unit;
+                                        gpr_count + 1u64
+                                    }
+                                };
+                                scan(bank, classes, class_count, views, view_count, gpr_units, vector_units, index + 1u64, next_gpr, vector_count)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine validate_loop_shape_tier2(
+    target: @LoopLegalityTarget,
+    profile: @|lc|::LoopSimdProfile,
+    constraints: @LoopRegisterConstraints,
+    shape: |lc|::LoopShape
+) -> Tier2LegalityVerdict
+    reaches none {
+    let interleave: u16 = u32_to_u16_sat(
+        match shape.interleave == 0u32 {
+            true -> 1u32,
+            false -> shape.interleave
+        }
+    );
+    let effective_wide: bool8 = shape.iterations_per_vector > 1u32;
+    let is_x86: bool8 = target.architecture == |sc|::ARCH_X86_64;
+    let required_gprs: u16 = sat_add_u16(
+        sat_add_u16(sat_add_u16(constraints.live_through_gprs, constraints.body_peak_gprs), constraints.early_clobber_gprs),
+        sat_add_u16(bool_u16(constraints.backedge_transport_copies > 0u16), bool_u16(interleave > 1u16 && !is_x86))
+    );
+    let reduction_accumulators: u16 = match constraints.has_reduction {
+        true ->
+            u32_to_u16_sat(
+                match shape.accumulators == 0u32 {
+                    true -> 1u32,
+                    false -> shape.accumulators
+                }
+            ),
+        false -> 0u16
+    };
+    let two_address_copy_overhead: u16 = match target.uses_destructive_two_address_sse {
+        true -> sat_mul_u16(constraints.two_address_tied_vector_ops, interleave),
+        false -> 0u16
+    };
+    let required_vectors: u16 = sat_add_u16(
+        sat_add_u16(sat_add_u16(constraints.live_through_vectors, sat_mul_u16(constraints.body_peak_vectors, interleave)), reduction_accumulators),
+        sat_add_u16(constraints.early_clobber_vectors, bool_u16(two_address_copy_overhead > 0u16))
+    );
+    let is_zmm: bool8 = shape.iterations_per_vector == 4u32;
+    let available_gprs: u16 = target.allocatable_gpr_units;
+    let available_vectors: u16 = match is_zmm {
+        true ->
+            match target.has_zmm_units {
+                true -> target.zmm_units,
+                false -> 0u16
+            },
+        false -> target.allocatable_vector_units
+    };
+    let supported: bool8 = shape.iterations_per_vector == 1u32 || shape.iterations_per_vector == 2u32 || (is_zmm && target_supports_zmm_widening(target)
+        && !shape.paired_transfers);
+    let bank_gpr_spills: u16 = sat_sub_u16(required_gprs, available_gprs);
+    let bank_vec_spills: u16 = sat_sub_u16(required_vectors, available_vectors);
+    let gpr_pool_deficit: u16 = match constraints.min_gpr_candidate_pool > 0u16 {
+        true -> sat_sub_u16(constraints.constrained_gpr_vregs, constraints.min_gpr_candidate_pool),
+        false -> 0u16
+    };
+    let vec_pool_deficit: u16 = match constraints.min_vector_candidate_pool > 0u16 {
+        true -> sat_sub_u16(sat_mul_u16(constraints.constrained_vector_vregs, interleave), constraints.min_vector_candidate_pool),
+        false -> 0u16
+    };
+    let pool_infeasible: bool8 = constraints.has_empty_candidate_span || gpr_pool_deficit > 0u16 || vec_pool_deficit > 0u16;
+    let estimated_gpr_spills: u16 = max_u16(bank_gpr_spills, gpr_pool_deficit);
+    let estimated_vector_spills: u16 = max_u16(bank_vec_spills, vec_pool_deficit);
+    let active_vectors: u16 = min_u16(required_vectors, available_vectors);
+    let volatile_count: u16 = match is_zmm {
+        true -> abi_vector_volatility(target.architecture, target.is_win64_abi, available_vectors).volatile_vector_units,
+        false -> target.volatile_vector_units
+    };
+    let extra_callee_save: u16 = sat_sub_u16(active_vectors, volatile_count);
+    let callee_save_q4: u32 = sat_mul_u32(extra_callee_save as u32, target.callee_save_vector_cost_quarter_cycles);
+    let loop_budget: |sc|::RegisterBudget = |sc|::simd_profile_loop_registers(@profile.base, effective_wide);
+    let spill_q4: u32 = sat_mul_u32(
+        sat_add_u32(
+            sat_mul_u32(estimated_gpr_spills as u32, loop_budget.gpr_spill_cycles),
+            sat_mul_u32(estimated_vector_spills as u32, loop_budget.vector_spill_cycles)
+        ),
+        4u32
+    );
+    let copy_q4: u32 = sat_mul_u32(two_address_copy_overhead as u32, profile.base.copy.recip_throughput_q4 as u32);
+    let total_penalty_q4: u32 = sat_add_u32(sat_add_u32(spill_q4, callee_save_q4), copy_q4);
+    let status: Tier2LegalityStatus = match !supported {
+        true -> Tier2LegalityStatus::UnsupportedWidth,
+        false ->
+            match pool_infeasible {
+                true -> Tier2LegalityStatus::InfeasibleConstrainedPool,
+                false ->
+                    match estimated_gpr_spills > 0u16 || estimated_vector_spills > 0u16 {
+                        true -> Tier2LegalityStatus::SpillsRequired,
+                        false -> Tier2LegalityStatus::Feasible
+                    }
+            }
+    };
+    Tier2LegalityVerdict {
+        shape: shape,
+        status: status,
+        required_gprs: required_gprs,
+        available_gprs: available_gprs,
+        required_vectors: required_vectors,
+        available_vectors: available_vectors,
+        estimated_gpr_spills: estimated_gpr_spills,
+        estimated_vector_spills: estimated_vector_spills,
+        extra_callee_save_vectors: extra_callee_save,
+        callee_save_cost_quarter_cycles: callee_save_q4,
+        two_address_copy_overhead: two_address_copy_overhead,
+        total_penalty_quarter_cycles: total_penalty_q4
+    }
+}

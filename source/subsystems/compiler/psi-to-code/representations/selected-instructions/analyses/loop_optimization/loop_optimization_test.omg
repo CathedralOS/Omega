@@ -1,0 +1,735 @@
+// Positive and negative unit tests for `analyses/loop_optimization/`.
+
+use simd_cost.omg as sc;
+use feature_availability.omg as fa;
+use access_footprint.omg as af;
+use loop_optimization/cost.omg as lc;
+use loop_optimization/dependence.omg as ld;
+use loop_optimization/legality.omg as ll;
+use loop_optimization/pairing.omg as lp;
+use loop_optimization/versioning.omg as lv;
+use loop_optimization/probe_diagnostics.omg as lpd;
+use loop_optimization/diagnostic.omg as ldg;
+
+public data Trap {}
+
+public trait LoopOptimizationAnalysisTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine fail_if(
+    cond: bool8
+)
+    crashes? Trap {
+    transition cond {
+        false -> {},
+        true -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_dependence_and_disjointness_verdicts()
+    satisfies LoopOptimizationAnalysisTests::run
+    crashes? Trap {
+    let params: [|ld|::StructuralParamRow; 3] = [
+        |ld|::StructuralParamRow {
+            place: 10u64,
+            access: |af|::STRUCTURAL_ACCESS_MUTABLE_BORROW,
+            structural_type_id: 1u32
+        },
+        |ld|::StructuralParamRow {
+            place: 11u64,
+            access: |af|::STRUCTURAL_ACCESS_SHARED_BORROW,
+            structural_type_id: 2u32
+        },
+        |ld|::StructuralParamRow {
+            place: 12u64,
+            access: |af|::STRUCTURAL_ACCESS_SHARED_BORROW,
+            structural_type_id: 3u32
+        }
+    ];
+    let types: [|ld|::StructuralTypeRow; 2] = [
+        |ld|::StructuralTypeRow {
+            type_id: 2u32,
+            shape_tag: |ld|::STRUCTURAL_TYPE_OTHER,
+            has_access: false,
+            access: |af|::STRUCTURAL_ACCESS_SHARED_BORROW
+        },
+        |ld|::StructuralTypeRow {
+            type_id: 3u32,
+            shape_tag: |ld|::STRUCTURAL_TYPE_ELEMENT_VIEW,
+            has_access: true,
+            access: |af|::STRUCTURAL_ACCESS_WRITE_ONLY_BORROW
+        }
+    ];
+    let locals: [u64; 1] = [99u64];
+    let good_sources: [u64; 2] = [11u64, 99u64];
+    let alias_sources: [u64; 2] = [11u64, 10u64];
+    let bad_sources: [u64; 1] = [77u64];
+    let empty_sources: [u64; 1] = [0u64];
+
+    let ok_direct: |ld|::LoopDependenceVerdict = |ld|::classify_stage03_disjointness(
+        true,
+        @params[..],
+        3u64,
+        @types[..],
+        2u64,
+        @locals[..],
+        1u64,
+        10u64,
+        @good_sources[..],
+        2u64
+    );
+    fail_if(!|ld|::verdict_is_disjoint(ok_direct));
+
+    let ok_view: |ld|::LoopDependenceVerdict = |ld|::classify_stage03_disjointness(
+        true,
+        @params[..],
+        3u64,
+        @types[..],
+        2u64,
+        @locals[..],
+        1u64,
+        12u64,
+        @good_sources[..],
+        2u64
+    );
+    fail_if(!|ld|::verdict_is_disjoint(ok_view));
+    fail_if(!|ld|::has_exclusive_structural_parameter(true, @params[..], 3u64, @types[..], 2u64));
+    fail_if(|ld|::has_exclusive_structural_parameter(false, @params[..], 3u64, @types[..], 2u64));
+
+    let ref_empty: |ld|::LoopDependenceVerdict = |ld|::classify_stage03_disjointness(
+        true,
+        @params[..],
+        3u64,
+        @types[..],
+        2u64,
+        @locals[..],
+        1u64,
+        10u64,
+        @empty_sources[..],
+        0u64
+    );
+    fail_if(|ld|::verdict_is_disjoint(ref_empty));
+
+    let ref_alias: |ld|::LoopDependenceVerdict = |ld|::classify_stage03_disjointness(
+        true,
+        @params[..],
+        3u64,
+        @types[..],
+        2u64,
+        @locals[..],
+        1u64,
+        10u64,
+        @alias_sources[..],
+        2u64
+    );
+    fail_if(|ld|::verdict_is_disjoint(ref_alias));
+
+    let ref_nocontract: |ld|::LoopDependenceVerdict = |ld|::classify_stage03_disjointness(
+        false,
+        @params[..],
+        3u64,
+        @types[..],
+        2u64,
+        @locals[..],
+        1u64,
+        10u64,
+        @good_sources[..],
+        2u64
+    );
+    fail_if(|ld|::verdict_is_disjoint(ref_nocontract));
+
+    let ref_shared_dst: |ld|::LoopDependenceVerdict = |ld|::classify_stage03_disjointness(
+        true,
+        @params[..],
+        3u64,
+        @types[..],
+        2u64,
+        @locals[..],
+        1u64,
+        11u64,
+        @bad_sources[..],
+        1u64
+    );
+    fail_if(|ld|::verdict_is_disjoint(ref_shared_dst));
+
+    let ref_unproved: |ld|::LoopDependenceVerdict = |ld|::classify_stage03_disjointness(
+        true,
+        @params[..],
+        3u64,
+        @types[..],
+        2u64,
+        @locals[..],
+        1u64,
+        10u64,
+        @bad_sources[..],
+        1u64
+    );
+    fail_if(|ld|::verdict_is_disjoint(ref_unproved));
+}
+
+public machine test_cost_model_legality_and_pairing_selection()
+    satisfies LoopOptimizationAnalysisTests::run
+    crashes? Trap {
+    let zen4_profile: |lc|::LoopSimdProfile = |lc|::loop_simd_profile_x86_64_zen4();
+    let m4_profile: |lc|::LoopSimdProfile = |lc|::loop_simd_profile_apple_m4();
+    let zen4_target: |ll|::LoopLegalityTarget = |ll|::loop_legality_target_from_capacity(
+        |sc|::ARCH_X86_64,
+        false,
+        true,
+        zen4_profile.base.registers.gpr,
+        zen4_profile.base.registers.vector
+    );
+    let m4_target: |ll|::LoopLegalityTarget = |ll|::loop_legality_target_from_capacity(
+        |sc|::ARCH_AARCH64,
+        false,
+        true,
+        m4_profile.base.registers.gpr,
+        m4_profile.base.registers.vector
+    );
+    let win64_target: |ll|::LoopLegalityTarget = |ll|::loop_legality_target_from_capacity(
+        |sc|::ARCH_X86_64,
+        true,
+        true,
+        zen4_profile.base.registers.gpr,
+        zen4_profile.base.registers.vector
+    );
+    let sse_target: |ll|::LoopLegalityTarget = |ll|::loop_legality_target_from_capacity(
+        |sc|::ARCH_X86_64,
+        false,
+        false,
+        zen4_profile.base.registers.gpr,
+        zen4_profile.base.registers.vector
+    );
+
+    let constraints_4x: |ll|::LoopRegisterConstraints = |ll|::LoopRegisterConstraints {
+        live_through_gprs: 5u16,
+        live_through_vectors: 3u16,
+        body_peak_gprs: 2u16,
+        body_peak_vectors: 4u16,
+        early_clobber_gprs: 0u16,
+        early_clobber_vectors: 0u16,
+        constrained_gpr_vregs: 0u16,
+        min_gpr_candidate_pool: 0u16,
+        constrained_vector_vregs: 0u16,
+        min_vector_candidate_pool: 0u16,
+        backedge_transport_copies: 0u16,
+        two_address_tied_vector_ops: 2u16,
+        has_reduction: false,
+        has_empty_candidate_span: false
+    };
+    let shape_4x: |lc|::LoopShape = |lc|::loop_shape_vector_group(1u32, 4u32, 1u32, true);
+    let zen4_4x: |ll|::Tier2LegalityVerdict = |ll|::validate_loop_shape_tier2(@zen4_target, @zen4_profile, @constraints_4x, shape_4x);
+    fail_if(|ll|::verdict_is_feasible(zen4_4x));
+    fail_if(zen4_4x.estimated_vector_spills != 5u16);
+    let m4_4x: |ll|::Tier2LegalityVerdict = |ll|::validate_loop_shape_tier2(@m4_target, @m4_profile, @constraints_4x, shape_4x);
+    fail_if(!|ll|::verdict_is_feasible(m4_4x));
+
+    // Win64 charges 4 nonvolatile XMM6..XMM9 saves (4 * 16 = 64 q4); SSE charges 2-address copies.
+    let c_win: |ll|::LoopRegisterConstraints = |ll|::LoopRegisterConstraints {
+        live_through_gprs: 4u16,
+        live_through_vectors: 2u16,
+        body_peak_gprs: 1u16,
+        body_peak_vectors: 4u16,
+        early_clobber_gprs: 0u16,
+        early_clobber_vectors: 0u16,
+        constrained_gpr_vregs: 0u16,
+        min_gpr_candidate_pool: 0u16,
+        constrained_vector_vregs: 0u16,
+        min_vector_candidate_pool: 0u16,
+        backedge_transport_copies: 0u16,
+        two_address_tied_vector_ops: 3u16,
+        has_reduction: false,
+        has_empty_candidate_span: false
+    };
+    let shape_2x: |lc|::LoopShape = |lc|::loop_shape_vector_group(1u32, 2u32, 1u32, false);
+    let win_v: |ll|::Tier2LegalityVerdict = |ll|::validate_loop_shape_tier2(@win64_target, @zen4_profile, @c_win, shape_2x);
+    let lin_v: |ll|::Tier2LegalityVerdict = |ll|::validate_loop_shape_tier2(@zen4_target, @zen4_profile, @c_win, shape_2x);
+    let sse_v: |ll|::Tier2LegalityVerdict = |ll|::validate_loop_shape_tier2(@sse_target, @zen4_profile, @c_win, shape_2x);
+    fail_if(win_v.extra_callee_save_vectors != 4u16);
+    fail_if(win_v.callee_save_cost_quarter_cycles != 64u32);
+    fail_if(lin_v.extra_callee_save_vectors != 0u16);
+    fail_if(sse_v.two_address_copy_overhead != 6u16);
+    fail_if(sse_v.required_vectors != (lin_v.required_vectors +| 1u16));
+
+    // Constrained candidate pool competition fails closed at 2x.
+    let c_pool: |ll|::LoopRegisterConstraints = |ll|::LoopRegisterConstraints {
+        live_through_gprs: 3u16,
+        live_through_vectors: 1u16,
+        body_peak_gprs: 1u16,
+        body_peak_vectors: 2u16,
+        early_clobber_gprs: 0u16,
+        early_clobber_vectors: 0u16,
+        constrained_gpr_vregs: 0u16,
+        min_gpr_candidate_pool: 0u16,
+        constrained_vector_vregs: 1u16,
+        min_vector_candidate_pool: 1u16,
+        backedge_transport_copies: 0u16,
+        two_address_tied_vector_ops: 0u16,
+        has_reduction: false,
+        has_empty_candidate_span: false
+    };
+    let pool_1x: |ll|::Tier2LegalityVerdict = |ll|::validate_loop_shape_tier2(
+        @zen4_target,
+        @zen4_profile,
+        @c_pool,
+        |lc|::loop_shape_vector_group(1u32, 1u32, 1u32, false)
+    );
+    let pool_2x: |ll|::Tier2LegalityVerdict = |ll|::validate_loop_shape_tier2(@zen4_target, @zen4_profile, @c_pool, shape_2x);
+    fail_if(!|ll|::verdict_is_feasible(pool_1x));
+    let pool_2x_infeasible: bool8 = match pool_2x.status {
+        |ll|::Tier2LegalityStatus::InfeasibleConstrainedPool -> true,
+        |ll|::Tier2LegalityStatus::Feasible -> false,
+        |ll|::Tier2LegalityStatus::SpillsRequired -> false,
+        |ll|::Tier2LegalityStatus::UnsupportedWidth -> false
+    };
+    fail_if(!pool_2x_infeasible || pool_2x.estimated_vector_spills != 1u16);
+
+    // Pair access classification.
+    let root: |af|::StorageRootId = |af|::StorageRootId::StructuralParameter { place: 1u64 };
+    let fp_shared: |af|::AccessFootprint = |af|::AccessFootprint {
+        instruction: 1u32,
+        root: root,
+        storage_version: 0u32,
+        displacement: |af|::affine_invariant(0i64),
+        width: 16u32,
+        access: |af|::AccessKind::Read
+    };
+    let fp_contig: |af|::AccessFootprint = |af|::AccessFootprint {
+        instruction: 1u32,
+        root: root,
+        storage_version: 0u32,
+        displacement: |af|::affine_strided(0i64, 16i64),
+        width: 16u32,
+        access: |af|::AccessKind::Read
+    };
+    let fp_overlap: |af|::AccessFootprint = |af|::AccessFootprint {
+        instruction: 1u32,
+        root: root,
+        storage_version: 0u32,
+        displacement: |af|::affine_strided(0i64, 8i64),
+        width: 16u32,
+        access: |af|::AccessKind::Read
+    };
+    let fp_strided: |af|::AccessFootprint = |af|::AccessFootprint {
+        instruction: 1u32,
+        root: root,
+        storage_version: 0u32,
+        displacement: |af|::affine_strided(0i64, 1920i64),
+        width: 16u32,
+        access: |af|::AccessKind::Read
+    };
+    fail_if(!|lp|::classify_pair_access(@fp_shared).has_access);
+    fail_if(!|lp|::classify_pair_access(@fp_contig).has_access);
+    fail_if(!|lp|::classify_pair_access(@fp_strided).has_access);
+    fail_if(|lp|::classify_pair_access(@fp_overlap).has_access);
+
+    // Compute-heavy 2D strided FIR selects 256x1 while simple copy stays 128x1.
+    let cands: [|lc|::LoopShape; 2] = [
+        |lc|::loop_shape_vector_group(1u32, 1u32, 1u32, false),
+        |lc|::loop_shape_vector_group(2u32, 1u32, 1u32, false)
+    ];
+    let zero_cost: |sc|::OpCost = |sc|::op_cost(0u32, 0u16);
+    let fir_workload: |lp|::PairedLoopWorkload = |lp|::PairedLoopWorkload {
+        demand: |lc|::LoopDemand {
+            x86: true,
+            wide: false,
+            profile: zen4_profile,
+            loads: 6u32,
+            half_loads: 0u32,
+            quarter_loads: 0u32,
+            shared_extensions: 0u32,
+            reused_addresses: 0u32,
+            arithmetic: 20u32,
+            arithmetic_quarter_cycles: 56u32,
+            has_reduction: false,
+            reduction: zero_cost,
+            invariant_vectors: 3u16,
+            peak_vectors: 6u16,
+            live_gprs: 5u16,
+            register_cutoff: false
+        },
+        independent32_loads: 0u32,
+        independent32_stores: 0u32,
+        indexed_addresses: 0u32,
+        independent16_loads: 6u32,
+        independent16_stores: 1u32,
+        shared16_broadcasts: 3u32,
+        in_lane_shuffles: 4u32,
+        cross_lane_permutes: 0u32,
+        encoded_bytes_per_iteration: 120u32
+    };
+    let fir_constraints: |ll|::LoopRegisterConstraints = |ll|::LoopRegisterConstraints {
+        live_through_gprs: 5u16,
+        live_through_vectors: 3u16,
+        body_peak_gprs: 1u16,
+        body_peak_vectors: 6u16,
+        early_clobber_gprs: 0u16,
+        early_clobber_vectors: 0u16,
+        constrained_gpr_vregs: 0u16,
+        min_gpr_candidate_pool: 0u16,
+        constrained_vector_vregs: 0u16,
+        min_vector_candidate_pool: 0u16,
+        backedge_transport_copies: 0u16,
+        two_address_tied_vector_ops: 0u16,
+        has_reduction: false,
+        has_empty_candidate_span: false
+    };
+    let empty_eval: |lp|::JointShapeEvaluation = |lp|::evaluate_paired_shape(@fir_workload, @zen4_target, @zen4_profile, @fir_constraints, cands[0u64]);
+    mutable scratch: [|lp|::JointShapeEvaluation; 2] = [empty_eval, empty_eval];
+    let fir_win: |lp|::SelectPairedResult = |lp|::select_best_paired_shape(
+        @fir_workload,
+        @zen4_target,
+        @zen4_profile,
+        @fir_constraints,
+        @cands[..],
+        2u64,
+        @mutable scratch[..]
+    );
+    fail_if(!fir_win.has_selected || fir_win.selected.shape.iterations_per_vector != 2u32);
+
+    let copy_workload: |lp|::PairedLoopWorkload = |lp|::PairedLoopWorkload {
+        demand: |lc|::LoopDemand {
+            x86: true,
+            wide: false,
+            profile: zen4_profile,
+            loads: 1u32,
+            half_loads: 0u32,
+            quarter_loads: 0u32,
+            shared_extensions: 0u32,
+            reused_addresses: 0u32,
+            arithmetic: 0u32,
+            arithmetic_quarter_cycles: 0u32,
+            has_reduction: false,
+            reduction: zero_cost,
+            invariant_vectors: 0u16,
+            peak_vectors: 1u16,
+            live_gprs: 4u16,
+            register_cutoff: false
+        },
+        independent32_loads: 0u32,
+        independent32_stores: 0u32,
+        indexed_addresses: 0u32,
+        independent16_loads: 1u32,
+        independent16_stores: 1u32,
+        shared16_broadcasts: 0u32,
+        in_lane_shuffles: 0u32,
+        cross_lane_permutes: 0u32,
+        encoded_bytes_per_iteration: 16u32
+    };
+    let copy_constraints: |ll|::LoopRegisterConstraints = |ll|::LoopRegisterConstraints {
+        live_through_gprs: 4u16,
+        live_through_vectors: 0u16,
+        body_peak_gprs: 1u16,
+        body_peak_vectors: 1u16,
+        early_clobber_gprs: 0u16,
+        early_clobber_vectors: 0u16,
+        constrained_gpr_vregs: 0u16,
+        min_gpr_candidate_pool: 0u16,
+        constrained_vector_vregs: 0u16,
+        min_vector_candidate_pool: 0u16,
+        backedge_transport_copies: 0u16,
+        two_address_tied_vector_ops: 0u16,
+        has_reduction: false,
+        has_empty_candidate_span: false
+    };
+    let copy_win: |lp|::SelectPairedResult = |lp|::select_best_paired_shape(
+        @copy_workload,
+        @zen4_target,
+        @zen4_profile,
+        @copy_constraints,
+        @cands[..],
+        2u64,
+        @mutable scratch[..]
+    );
+    fail_if(!copy_win.has_selected || copy_win.selected.shape.iterations_per_vector != 1u32);
+}
+
+public machine test_versioning_policy_order_and_break_even()
+    satisfies LoopOptimizationAnalysisTests::run
+    crashes? Trap {
+    let avx2_ref: |fa|::CpuFeatureRef = |fa|::CpuFeatureRef::X86_64 { tag: |fa|::X86_FEAT_AVX2 };
+    let neon_ref: |fa|::CpuFeatureRef = |fa|::CpuFeatureRef::Aarch64 { tag: |fa|::AARCH64_FEAT_NEON };
+    let avx2_bit: u32 = |fa|::x86_feature_bit(|fa|::X86_FEAT_AVX2);
+    let base_bits: u32 = |fa|::x86_baseline_bits();
+    let entries: [|fa|::BlockAvailabilityEntry; 3] = [
+        |fa|::BlockAvailabilityEntry {
+            reachable: true,
+            features: |fa|::AvailableFeatures::X86_64 { bits: base_bits }
+        },
+        |fa|::BlockAvailabilityEntry {
+            reachable: true,
+            features: |fa|::AvailableFeatures::X86_64 { bits: base_bits | avx2_bit }
+        },
+        |fa|::BlockAvailabilityEntry {
+            reachable: true,
+            features: |fa|::AvailableFeatures::X86_64 { bits: base_bits }
+        }
+    ];
+    let runtime_pol: |fa|::TargetCpuFeaturePolicies = |fa|::TargetCpuFeaturePolicies {
+        arch: |fa|::POLICY_ARCH_X86_64,
+        guaranteed_bits: base_bits,
+        disabled_bits: 0u32
+    };
+    let disabled_pol: |fa|::TargetCpuFeaturePolicies = |fa|::TargetCpuFeaturePolicies {
+        arch: |fa|::POLICY_ARCH_X86_64,
+        guaranteed_bits: base_bits,
+        disabled_bits: avx2_bit
+    };
+    let guaranteed_pol: |fa|::TargetCpuFeaturePolicies = |fa|::TargetCpuFeaturePolicies {
+        arch: |fa|::POLICY_ARCH_X86_64,
+        guaranteed_bits: base_bits | avx2_bit,
+        disabled_bits: 0u32
+    };
+    let overhead: |lv|::VersioningCostBreakdown = |lv|::x86_avx2_default_overhead();
+
+    let guarded: |lv|::VersioningDispatchPlan = |lv|::plan_loop_versioning(
+        runtime_pol,
+        @entries[..],
+        3u64,
+        1u32,
+        avx2_ref,
+        40u32,
+        24u32,
+        true,
+        true,
+        1u64,
+        overhead
+    );
+    fail_if(!|lv|::plan_allows_widening(guarded) || |lv|::dispatch_overhead_quarter_cycles(guarded) != 0u32);
+
+    let short_plan: |lv|::VersioningDispatchPlan = |lv|::plan_loop_versioning(
+        runtime_pol,
+        @entries[..],
+        3u64,
+        2u32,
+        avx2_ref,
+        40u32,
+        24u32,
+        true,
+        true,
+        1u64,
+        overhead
+    );
+    fail_if(|lv|::plan_allows_widening(short_plan));
+
+    let rt_plan: |lv|::VersioningDispatchPlan = |lv|::plan_loop_versioning(
+        runtime_pol,
+        @entries[..],
+        3u64,
+        2u32,
+        avx2_ref,
+        40u32,
+        24u32,
+        true,
+        false,
+        0u64,
+        overhead
+    );
+    fail_if(!|lv|::plan_allows_widening(rt_plan) || |lv|::dispatch_overhead_quarter_cycles(rt_plan) != 32u32);
+    let rt_min_ok: bool8 = match rt_plan {
+        |lv|::VersioningDispatchPlan::RuntimeVersioned { feature as _, minimum_groups, overhead_quarter_cycles as _, savings_per_group_quarter_cycles } ->
+            minimum_groups == 2u64 && savings_per_group_quarter_cycles == 16u32,
+        |lv|::VersioningDispatchPlan::StaticGuaranteed -> false,
+        |lv|::VersioningDispatchPlan::ReusedDominatingGuard -> false,
+        |lv|::VersioningDispatchPlan::Refused { reason as _ } -> false
+    };
+    fail_if(!rt_min_ok);
+
+    let dis_plan: |lv|::VersioningDispatchPlan = |lv|::plan_loop_versioning(
+        disabled_pol,
+        @entries[..],
+        3u64,
+        1u32,
+        avx2_ref,
+        40u32,
+        20u32,
+        true,
+        false,
+        0u64,
+        overhead
+    );
+    fail_if(|lv|::plan_allows_widening(dis_plan));
+
+    let for_plan: |lv|::VersioningDispatchPlan = |lv|::plan_loop_versioning(
+        runtime_pol,
+        @entries[..],
+        3u64,
+        1u32,
+        neon_ref,
+        40u32,
+        20u32,
+        true,
+        false,
+        0u64,
+        overhead
+    );
+    fail_if(|lv|::plan_allows_widening(for_plan));
+
+    let guar_plan: |lv|::VersioningDispatchPlan = |lv|::plan_loop_versioning(
+        guaranteed_pol,
+        @entries[..],
+        3u64,
+        2u32,
+        avx2_ref,
+        40u32,
+        20u32,
+        true,
+        true,
+        1u64,
+        overhead
+    );
+    fail_if(!|lv|::plan_allows_widening(guar_plan) || |lv|::dispatch_overhead_quarter_cycles(guar_plan) != 0u32);
+
+    let nopos_plan: |lv|::VersioningDispatchPlan = |lv|::plan_loop_versioning(
+        guaranteed_pol,
+        @entries[..],
+        3u64,
+        2u32,
+        avx2_ref,
+        20u32,
+        24u32,
+        true,
+        false,
+        0u64,
+        overhead
+    );
+    fail_if(|lv|::plan_allows_widening(nopos_plan));
+}
+
+public machine test_probe_diagnostics_and_decision_summary()
+    satisfies LoopOptimizationAnalysisTests::run
+    crashes? Trap {
+    let avx2: |fa|::CpuFeatureRef = |fa|::CpuFeatureRef::X86_64 { tag: |fa|::X86_FEAT_AVX2 };
+    let fma3: |fa|::CpuFeatureRef = |fa|::CpuFeatureRef::X86_64 { tag: |fa|::X86_FEAT_FMA3 };
+    let sse42: |fa|::CpuFeatureRef = |fa|::CpuFeatureRef::X86_64 { tag: |fa|::X86_FEAT_SSE4_2 };
+
+    // bb0 (entry, probe ignored) -> bb1 (outer header, probe FMA3) -> bb2 (inner self-loop, probe AVX2) -> bb1 / bb4 (exit); bb3 unreachable (probe ignored).
+    let blocks: [|lpd|::ProbeBlockRow; 5] = [
+        |lpd|::ProbeBlockRow {
+            block_id: 0u32,
+            succ_start: 0u64,
+            succ_count: 1u64,
+            inst_start: 0u64,
+            inst_count: 1u64
+        },
+        |lpd|::ProbeBlockRow {
+            block_id: 1u32,
+            succ_start: 1u64,
+            succ_count: 2u64,
+            inst_start: 1u64,
+            inst_count: 1u64
+        },
+        |lpd|::ProbeBlockRow {
+            block_id: 2u32,
+            succ_start: 3u64,
+            succ_count: 2u64,
+            inst_start: 2u64,
+            inst_count: 1u64
+        },
+        |lpd|::ProbeBlockRow {
+            block_id: 3u32,
+            succ_start: 5u64,
+            succ_count: 1u64,
+            inst_start: 3u64,
+            inst_count: 1u64
+        },
+        |lpd|::ProbeBlockRow {
+            block_id: 4u32,
+            succ_start: 6u64,
+            succ_count: 0u64,
+            inst_start: 4u64,
+            inst_count: 0u64
+        }
+    ];
+    let succs: [u32; 6] = [1u32, 2u32, 4u32, 2u32, 1u32, 3u32];
+    let insts: [|lpd|::ProbeInstRow; 4] = [
+        |lpd|::ProbeInstRow { instruction_id: 10u32, is_feature_probe: true, feature: avx2 },
+        |lpd|::ProbeInstRow { instruction_id: 20u32, is_feature_probe: true, feature: fma3 },
+        |lpd|::ProbeInstRow { instruction_id: 30u32, is_feature_probe: true, feature: avx2 },
+        |lpd|::ProbeInstRow {
+            instruction_id: 40u32,
+            is_feature_probe: true,
+            feature: sse42
+        }
+    ];
+    mutable idom: [u64; 5] = [0u64, 0u64, 0u64, 0u64, 0u64];
+    mutable rpo: [u64; 5] = [0u64, 0u64, 0u64, 0u64, 0u64];
+    mutable order_of: [u64; 5] = [0u64, 0u64, 0u64, 0u64, 0u64];
+    mutable visited: [bool8; 5] = [false, false, false, false, false];
+    mutable body_mark: [bool8; 5] = [false, false, false, false, false];
+    mutable inner_hdr: [u64; 5] = [0u64, 0u64, 0u64, 0u64, 0u64];
+    mutable inner_sz: [u64; 5] = [0u64, 0u64, 0u64, 0u64, 0u64];
+    mutable dfs_blk: [u64; 5] = [0u64, 0u64, 0u64, 0u64, 0u64];
+    mutable dfs_next: [u64; 5] = [0u64, 0u64, 0u64, 0u64, 0u64];
+    mutable work: [u64; 5] = [0u64, 0u64, 0u64, 0u64, 0u64];
+    let zero_diag: |lpd|::LoopFeatureProbeDiagnostic = |lpd|::LoopFeatureProbeDiagnostic {
+        function_id: 0u64,
+        loop_header_block: 0u32,
+        block_id: 0u32,
+        feature: avx2,
+        instruction_id: 0u32
+    };
+    mutable out_diags: [|lpd|::LoopFeatureProbeDiagnostic; 4] = [zero_diag, zero_diag, zero_diag, zero_diag];
+
+    let res: |lpd|::ProbeLoopScratch = |lpd|::diagnose_function_loop_feature_probes(
+        7u64,
+        0u32,
+        @blocks[..],
+        5u64,
+        @succs[..],
+        6u64,
+        @insts[..],
+        4u64,
+        @mutable idom[..],
+        @mutable rpo[..],
+        @mutable order_of[..],
+        @mutable visited[..],
+        @mutable body_mark[..],
+        @mutable inner_hdr[..],
+        @mutable inner_sz[..],
+        @mutable dfs_blk[..],
+        @mutable dfs_next[..],
+        @mutable work[..],
+        @mutable out_diags[..]
+    );
+    fail_if(res.has_error || res.diagnostic_count != 2u64);
+    fail_if(out_diags[0u64].block_id != 1u32 || out_diags[0u64].loop_header_block != 1u32 || out_diags[0u64].instruction_id != 20u32);
+    fail_if(out_diags[1u64].block_id != 2u32 || out_diags[1u64].loop_header_block != 2u32 || out_diags[1u64].instruction_id != 30u32);
+
+    // Decision summary and ASCII tag formatting ("L#2:256x1").
+    let shape: |lc|::LoopShape = |lc|::loop_shape_vector_group(2u32, 1u32, 1u32, false);
+    let evals: [|lc|::LoopCandidateEvaluation; 1] = [|lc|::LoopCandidateEvaluation { shape: shape, gpr_pressure: 5u16, vector_pressure: 6u16, spill_count: 0u32, score: |lc|::LoopScore { quarter_cycles: 24u32, instructions: 10u32 } }];
+    let zero_row: |ldg|::CandidateDiagnosticRow = |ldg|::CandidateDiagnosticRow {
+        vector_bits: 0u32,
+        interleave: 0u32,
+        gpr_pressure: 0u16,
+        vector_pressure: 0u16,
+        spill_count: 0u32,
+        cycles_per_iteration_hundredths: 0u32
+    };
+    mutable rows: [|ldg|::CandidateDiagnosticRow; 1] = [zero_row];
+    let dec: |ldg|::LoopOptimizationDecision = |ldg|::build_loop_optimization_decision(
+        2u32,
+        |ldg|::LoopIterationKind::Runtime,
+        |ldg|::FeatureRequirementStatus::Guaranteed { feature_tag: |fa|::X86_FEAT_AVX2 },
+        |ldg|::LoopIndependenceSummary::ExclusiveDestinationDistinctSources,
+        |ldg|::LoopMemoryTopology::Contiguous256,
+        @evals[..],
+        1u64,
+        @mutable rows[..],
+        true,
+        evals[0u64],
+        |ldg|::REFUSAL_NONE
+    );
+    fail_if(!|ldg|::decision_selected_is_some(@dec) || dec.candidate_count != 1u64);
+    mutable text_buf: [u8; 32] = [
+        0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8,
+        0u8, 0u8
+    ];
+    let written: u64 = |ldg|::decision_write_summary_tag(@dec, @mutable text_buf[..], 32u64);
+    fail_if(written != 9u64 || text_buf[0u64] != 76u8 || text_buf[2u64] != 50u8 || text_buf[4u64] != 50u8 || text_buf[8u64] != 49u8);
+}

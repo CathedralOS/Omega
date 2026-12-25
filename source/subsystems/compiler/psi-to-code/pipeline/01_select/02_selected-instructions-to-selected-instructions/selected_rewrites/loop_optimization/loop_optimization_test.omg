@@ -1,0 +1,1501 @@
+// Positive and negative unit tests for `selected_rewrites/loop_optimization/`.
+
+use {selected_analyses_dataflow}/access_footprint.omg as af;
+use {selected_analyses_dataflow}/feature_availability.omg as fa;
+use {selected_analyses_dataflow}/function_machine_context.omg as fmc;
+use {selected_analyses_dataflow}/loop_optimization/cost.omg as lc;
+use {selected_analyses_dataflow}/loop_optimization/dependence.omg as ld;
+use {selected_analyses_dataflow}/loop_optimization/diagnostic.omg as ldg;
+use {selected_analyses_dataflow}/loop_optimization/legality.omg as ll;
+use {selected_analyses_dataflow}/loop_optimization/pairing.omg as lp;
+use {selected_analyses_dataflow}/simd_cost.omg as sc;
+use cleanup.omg as cln;
+use counted_loop.omg as cl;
+use interleave.omg as ilv;
+use loop_optimization.omg as lopt;
+use scalar_loop.omg as sl;
+use simplify.omg as simp;
+use versioning.omg as ver;
+use widening.omg as wid;
+
+public data Trap {}
+
+public trait LoopOptimizationRewriteTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine fail_if(
+    cond: bool8
+)
+    crashes? Trap {
+    transition cond {
+        false -> {},
+        true -> {
+            crash Trap;
+        }
+    }
+}
+
+machine full_widening_keys(
+) -> |wid|::WideningKeyAvail
+    reaches none {
+    |wid|::WideningKeyAvail {
+        has_load256: true,
+        has_store256: true,
+        has_copy256: true,
+        has_zero256: true,
+        has_add_f32x8: true,
+        has_sub_f32x8: true,
+        has_mul_f32x8: true,
+        has_fma_f32x8: true,
+        has_mulhrs_i16x16: true,
+        has_insert_high128: true,
+        has_extract128: true,
+        has_load512: true,
+        has_store512: true,
+        has_copy512: true,
+        has_zero512: true,
+        has_add_f32x16: true,
+        has_mul_f32x16: true,
+        has_fma_f32x16: true
+    }
+}
+
+machine empty_widen_spec(
+) -> |wid|::BodySpecEntry
+    reaches none {
+    |wid|::BodySpecEntry {
+        position: 0u64,
+        spec: |wid|::WidenedInstructionSpec {
+            valid: false,
+            op_tag_256: |wid|::OP_OTHER,
+            constraint_key: 0u32,
+            role: |wid|::WidenedOpRole::CopyOrZero,
+            supports_evex_vl: false
+        }
+    }
+}
+
+machine empty_cleanup_inst(
+) -> |cln|::CleanupInstOut
+    reaches none {
+    |cln|::CleanupInstOut {
+        instruction_id: 0u32,
+        block_id: 0u32,
+        kind: |cln|::CleanupOpKind::Jump,
+        constraint_key: 0u32,
+        operand_start: 0u64,
+        operand_count: 0u64,
+        has_provenance: false
+    }
+}
+
+machine empty_counted_loop(
+) -> |cl|::CountedVectorLoop
+    reaches none {
+    |cl|::CountedVectorLoop {
+        preheader_block: 0u32,
+        header_block: 0u32,
+        body_block: 0u32,
+        induction_variable: 0u32,
+        step: 0u64,
+        step_instruction_offset: 0u64,
+        bound: |cl|::LoopBound::Constant { limit: 0u64 },
+        topology: |cl|::LoopAccessTopology::Contiguous32,
+        has_destination_place: false,
+        destination_place: 0u64,
+        source_start: 0u64,
+        source_count: 0u64
+    }
+}
+
+public machine test_counted_loop_discovery_and_widening_plan()
+    satisfies LoopOptimizationRewriteTests::run
+    crashes? Trap {
+    // preheader(0) -> header(1: iv < limit) -> body(2: load128, addf32x4, store128, iv += 4) -> header(1); else exit(3).
+    let blocks: [|cl|::CountedBlockRow; 4] = [
+        |cl|::CountedBlockRow {
+            block_id: 0u32,
+            inst_start: 0u64,
+            inst_count: 0u64,
+            term_kind: |cl|::CountedTermKind::Jump { target_block: 1u32, has_bindings: false },
+            edge_binding_start: 0u64,
+            edge_binding_count: 0u64
+        },
+        |cl|::CountedBlockRow {
+            block_id: 1u32,
+            inst_start: 0u64,
+            inst_count: 1u64,
+            term_kind: |cl|::CountedTermKind::BranchU64LessThan {
+                when_less_block: 2u32,
+                when_less_has_bindings: false,
+                when_not_less_block: 3u32,
+                when_not_less_has_bindings: false
+            },
+            edge_binding_start: 0u64,
+            edge_binding_count: 0u64
+        },
+        |cl|::CountedBlockRow {
+            block_id: 2u32,
+            inst_start: 1u64,
+            inst_count: 3u64,
+            term_kind: |cl|::CountedTermKind::Jump { target_block: 1u32, has_bindings: false },
+            edge_binding_start: 0u64,
+            edge_binding_count: 0u64
+        },
+        |cl|::CountedBlockRow {
+            block_id: 3u32,
+            inst_start: 4u64,
+            inst_count: 0u64,
+            term_kind: |cl|::CountedTermKind::Other,
+            edge_binding_start: 0u64,
+            edge_binding_count: 0u64
+        }
+    ];
+    let insts: [|cl|::CountedInstRow; 4] = [
+        |cl|::CountedInstRow {
+            instruction_id: 10u32,
+            kind: |cl|::CountedInstKind::CompareI64 { left_vreg: 2u32, right_vreg: 1u32 },
+            def_start: 0u64,
+            def_count: 0u64,
+            use_start: 0u64,
+            use_count: 0u64,
+            has_work_provenance: false
+        },
+        |cl|::CountedInstRow {
+            instruction_id: 11u32,
+            kind: |cl|::CountedInstKind::PackedLoad128Indexed {
+                scale: 4u8,
+                byte_offset: 0i32,
+                base_vreg: 4u32,
+                index_vreg: 2u32,
+                dest_vreg: 5u32
+            },
+            def_start: 0u64,
+            def_count: 1u64,
+            use_start: 0u64,
+            use_count: 0u64,
+            has_work_provenance: false
+        },
+        |cl|::CountedInstRow {
+            instruction_id: 12u32,
+            kind: |cl|::CountedInstKind::PackedStore128Indexed {
+                scale: 4u8,
+                byte_offset: 0i32,
+                base_vreg: 3u32,
+                index_vreg: 2u32,
+                value_vreg: 5u32
+            },
+            def_start: 0u64,
+            def_count: 0u64,
+            use_start: 0u64,
+            use_count: 0u64,
+            has_work_provenance: false
+        },
+        |cl|::CountedInstRow {
+            instruction_id: 13u32,
+            kind: |cl|::CountedInstKind::WrappingAddI64Immediate {
+                source_vreg: 2u32,
+                dest_vreg: 2u32,
+                valid_u64: true,
+                offset: 4u64
+            },
+            def_start: 1u64,
+            def_count: 1u64,
+            use_start: 0u64,
+            use_count: 0u64,
+            has_work_provenance: false
+        }
+    ];
+    let defs: [u32; 2] = [5u32, 2u32];
+    let uses: [u32; 1] = [0u32];
+    let bindings: [|cl|::CountedEdgeBindingRow; 1] = [|cl|::CountedEdgeBindingRow { is_register: false, argument_vreg: 0u32, parameter_vreg: 0u32 }];
+    let mem_rows: [|cl|::CountedMemAccessRow; 2] = [
+        |cl|::CountedMemAccessRow { instruction_id: 11u32, place: 11u64 },
+        |cl|::CountedMemAccessRow { instruction_id: 12u32, place: 10u64 }
+    ];
+    let vregs: [|cl|::CountedVregRow; 2] = [
+        |cl|::CountedVregRow { vreg: 3u32, has_structural_place: true, place: 10u64 },
+        |cl|::CountedVregRow { vreg: 4u32, has_structural_place: true, place: 11u64 }
+    ];
+    mutable scratch_preds: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
+    mutable scratch_bdefs: [u32; 8] = [0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32];
+    mutable out_loops: [|cl|::CountedVectorLoop; 2] = [empty_counted_loop(), empty_counted_loop()];
+    mutable out_sources: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
+
+    let disc: |cl|::DiscoverLoopsResult = |cl|::discover_counted_vector_loops(
+        @blocks[..],
+        4u64,
+        @insts[..],
+        4u64,
+        @defs[..],
+        2u64,
+        @uses[..],
+        0u64,
+        @bindings[..],
+        0u64,
+        @mem_rows[..],
+        2u64,
+        @vregs[..],
+        2u64,
+        @mutable scratch_preds[..],
+        @mutable scratch_bdefs[..],
+        @mutable out_loops[..],
+        @mutable out_sources[..]
+    );
+    fail_if(disc.loop_count != 1u64 || disc.source_place_count != 1u64);
+    fail_if(out_loops[0u64].step != 4u64 || !out_loops[0u64].has_destination_place || out_loops[0u64].destination_place != 10u64);
+
+    // Widening plan for load128 + addf32x4 + store128 + step.
+    let w_insts: [|wid|::WidenBodyInstRow; 4] = [
+        |wid|::WidenBodyInstRow {
+            op_tag: |wid|::OP_LOAD128_INDEXED,
+            scale: 4u8,
+            byte_offset: 0i32,
+            constraint_key: 1u32,
+            expected_operand_count: 3u8,
+            memory_role: |wid|::VEC_MEM_LOAD,
+            operand_start: 0u64,
+            operand_count: 3u64
+        },
+        |wid|::WidenBodyInstRow {
+            op_tag: |wid|::OP_ADD_F32X4,
+            scale: 0u8,
+            byte_offset: 0i32,
+            constraint_key: 2u32,
+            expected_operand_count: 3u8,
+            memory_role: |wid|::VEC_MEM_NONE,
+            operand_start: 3u64,
+            operand_count: 3u64
+        },
+        |wid|::WidenBodyInstRow {
+            op_tag: |wid|::OP_STORE128_INDEXED,
+            scale: 4u8,
+            byte_offset: 0i32,
+            constraint_key: 3u32,
+            expected_operand_count: 3u8,
+            memory_role: |wid|::VEC_MEM_STORE,
+            operand_start: 6u64,
+            operand_count: 3u64
+        },
+        |wid|::WidenBodyInstRow {
+            op_tag: |wid|::OP_OTHER,
+            scale: 0u8,
+            byte_offset: 0i32,
+            constraint_key: 4u32,
+            expected_operand_count: 2u8,
+            memory_role: |wid|::VEC_MEM_NONE,
+            operand_start: 9u64,
+            operand_count: 2u64
+        }
+    ];
+    let w_ops: [|wid|::WidenOperandRow; 11] = [
+        |wid|::WidenOperandRow {
+            operand_index: 0u16,
+            vreg: 4u32,
+            access: |wid|::OP_ACCESS_USE,
+            expected_access: |wid|::OP_ACCESS_USE
+        },
+        |wid|::WidenOperandRow {
+            operand_index: 1u16,
+            vreg: 2u32,
+            access: |wid|::OP_ACCESS_USE,
+            expected_access: |wid|::OP_ACCESS_USE
+        },
+        |wid|::WidenOperandRow {
+            operand_index: 2u16,
+            vreg: 5u32,
+            access: |wid|::OP_ACCESS_DEF,
+            expected_access: |wid|::OP_ACCESS_DEF
+        },
+        |wid|::WidenOperandRow {
+            operand_index: 0u16,
+            vreg: 5u32,
+            access: |wid|::OP_ACCESS_USE,
+            expected_access: |wid|::OP_ACCESS_USE
+        },
+        |wid|::WidenOperandRow {
+            operand_index: 1u16,
+            vreg: 5u32,
+            access: |wid|::OP_ACCESS_USE,
+            expected_access: |wid|::OP_ACCESS_USE
+        },
+        |wid|::WidenOperandRow {
+            operand_index: 2u16,
+            vreg: 6u32,
+            access: |wid|::OP_ACCESS_DEF,
+            expected_access: |wid|::OP_ACCESS_DEF
+        },
+        |wid|::WidenOperandRow {
+            operand_index: 0u16,
+            vreg: 3u32,
+            access: |wid|::OP_ACCESS_USE,
+            expected_access: |wid|::OP_ACCESS_USE
+        },
+        |wid|::WidenOperandRow {
+            operand_index: 1u16,
+            vreg: 2u32,
+            access: |wid|::OP_ACCESS_USE,
+            expected_access: |wid|::OP_ACCESS_USE
+        },
+        |wid|::WidenOperandRow {
+            operand_index: 2u16,
+            vreg: 6u32,
+            access: |wid|::OP_ACCESS_USE,
+            expected_access: |wid|::OP_ACCESS_USE
+        },
+        |wid|::WidenOperandRow {
+            operand_index: 0u16,
+            vreg: 2u32,
+            access: |wid|::OP_ACCESS_USE,
+            expected_access: |wid|::OP_ACCESS_USE
+        },
+        |wid|::WidenOperandRow {
+            operand_index: 1u16,
+            vreg: 2u32,
+            access: |wid|::OP_ACCESS_DEF,
+            expected_access: |wid|::OP_ACCESS_DEF
+        }
+    ];
+    let keys: |wid|::WideningKeyAvail = full_widening_keys();
+    mutable scratch_def: [u32; 8] = [0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32];
+    mutable scratch_bases: [u32; 8] = [0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32];
+    mutable out_specs: [|wid|::BodySpecEntry; 4] = [
+        empty_widen_spec(),
+        empty_widen_spec(),
+        empty_widen_spec(),
+        empty_widen_spec()
+    ];
+
+    let wplan: |wid|::WideningPlan = |wid|::build_widening_plan(
+        |cl|::LoopAccessTopology::Contiguous32,
+        4u64,
+        true,
+        3u64,
+        @w_insts[..],
+        4u64,
+        @w_ops[..],
+        11u64,
+        @keys,
+        @mutable scratch_def[..],
+        @mutable scratch_bases[..],
+        @mutable out_specs[..]
+    );
+    fail_if(!wplan.valid || wplan.spec_count != 3u64 || wplan.load_count != 1u32 || wplan.arithmetic_count != 1u32);
+    let zmm_add: |wid|::Widen512Spec = |wid|::widen_lane_equivalent_256_to_512(|wid|::OP_ADD_F32X8, 0u8, @keys);
+    let zmm_bad: |wid|::Widen512Spec = |wid|::widen_lane_equivalent_256_to_512(|wid|::OP_OTHER, 0u8, @keys);
+    fail_if(!zmm_add.valid || zmm_bad.valid);
+}
+
+public machine test_cleanup_interleave_and_versioning_planners()
+    satisfies LoopOptimizationRewriteTests::run
+    crashes? Trap {
+    let blocks: [|cl|::CountedBlockRow; 4] = [
+        |cl|::CountedBlockRow {
+            block_id: 0u32,
+            inst_start: 0u64,
+            inst_count: 0u64,
+            term_kind: |cl|::CountedTermKind::Jump { target_block: 1u32, has_bindings: false },
+            edge_binding_start: 0u64,
+            edge_binding_count: 0u64
+        },
+        |cl|::CountedBlockRow {
+            block_id: 1u32,
+            inst_start: 0u64,
+            inst_count: 1u64,
+            term_kind: |cl|::CountedTermKind::BranchU64LessThan {
+                when_less_block: 2u32,
+                when_less_has_bindings: false,
+                when_not_less_block: 3u32,
+                when_not_less_has_bindings: false
+            },
+            edge_binding_start: 0u64,
+            edge_binding_count: 0u64
+        },
+        |cl|::CountedBlockRow {
+            block_id: 2u32,
+            inst_start: 1u64,
+            inst_count: 2u64,
+            term_kind: |cl|::CountedTermKind::Jump { target_block: 1u32, has_bindings: false },
+            edge_binding_start: 0u64,
+            edge_binding_count: 0u64
+        },
+        |cl|::CountedBlockRow {
+            block_id: 3u32,
+            inst_start: 3u64,
+            inst_count: 0u64,
+            term_kind: |cl|::CountedTermKind::Other,
+            edge_binding_start: 0u64,
+            edge_binding_count: 0u64
+        }
+    ];
+    let body_insts: [|wid|::WidenBodyInstRow; 2] = [
+        |wid|::WidenBodyInstRow {
+            op_tag: |wid|::OP_LOAD128_INDEXED,
+            scale: 4u8,
+            byte_offset: 0i32,
+            constraint_key: 1u32,
+            expected_operand_count: 3u8,
+            memory_role: |wid|::VEC_MEM_LOAD,
+            operand_start: 0u64,
+            operand_count: 3u64
+        },
+        |wid|::WidenBodyInstRow {
+            op_tag: |wid|::OP_STORE128_INDEXED,
+            scale: 4u8,
+            byte_offset: 0i32,
+            constraint_key: 2u32,
+            expected_operand_count: 3u8,
+            memory_role: |wid|::VEC_MEM_STORE,
+            operand_start: 3u64,
+            operand_count: 3u64
+        }
+    ];
+    let body_ops: [|wid|::WidenOperandRow; 6] = [
+        |wid|::WidenOperandRow {
+            operand_index: 0u16,
+            vreg: 4u32,
+            access: |wid|::OP_ACCESS_USE,
+            expected_access: |wid|::OP_ACCESS_USE
+        },
+        |wid|::WidenOperandRow {
+            operand_index: 1u16,
+            vreg: 2u32,
+            access: |wid|::OP_ACCESS_USE,
+            expected_access: |wid|::OP_ACCESS_USE
+        },
+        |wid|::WidenOperandRow {
+            operand_index: 2u16,
+            vreg: 5u32,
+            access: |wid|::OP_ACCESS_DEF,
+            expected_access: |wid|::OP_ACCESS_DEF
+        },
+        |wid|::WidenOperandRow {
+            operand_index: 0u16,
+            vreg: 3u32,
+            access: |wid|::OP_ACCESS_USE,
+            expected_access: |wid|::OP_ACCESS_USE
+        },
+        |wid|::WidenOperandRow {
+            operand_index: 1u16,
+            vreg: 2u32,
+            access: |wid|::OP_ACCESS_USE,
+            expected_access: |wid|::OP_ACCESS_USE
+        },
+        |wid|::WidenOperandRow {
+            operand_index: 2u16,
+            vreg: 5u32,
+            access: |wid|::OP_ACCESS_USE,
+            expected_access: |wid|::OP_ACCESS_USE
+        }
+    ];
+    let keys: |wid|::WideningKeyAvail = full_widening_keys();
+    mutable scratch_def: [u32; 4] = [0u32, 0u32, 0u32, 0u32];
+    mutable scratch_bases: [u32; 4] = [0u32, 0u32, 0u32, 0u32];
+    mutable body_specs: [|wid|::BodySpecEntry; 2] = [empty_widen_spec(), empty_widen_spec()];
+    let wplan: |wid|::WideningPlan = |wid|::build_widening_plan(
+        |cl|::LoopAccessTopology::Contiguous32,
+        4u64,
+        false,
+        2u64,
+        @body_insts[..],
+        2u64,
+        @body_ops[..],
+        6u64,
+        @keys,
+        @mutable scratch_def[..],
+        @mutable scratch_bases[..],
+        @mutable body_specs[..]
+    );
+    fail_if(!wplan.valid);
+
+    let emit_keys: |cln|::CleanupEmitKeys = |cln|::CleanupEmitKeys {
+        add_i64_immediate: 20u32,
+        subtract_i64: 21u32,
+        compare_i64: 22u32,
+        compare_i64_immediate: 23u32,
+        conditional_branch: 24u32,
+        jump: 25u32,
+        has_insert_high128: true,
+        insert_high128: 26u32,
+        has_extract128: true,
+        extract128: 27u32
+    };
+    let mem_in: [|cln|::CleanupMemAccessIn; 2] = [
+        |cln|::CleanupMemAccessIn { instruction_id: 1u32, place: 11u64, byte_count: 16u32 },
+        |cln|::CleanupMemAccessIn { instruction_id: 2u32, place: 10u64, byte_count: 16u32 }
+    ];
+    let z_pair: |cln|::CleanupVregPair = |cln|::CleanupVregPair { source_vreg: 0u32, widened_vreg: 0u32 };
+    let z_op: |cln|::CleanupOperandOut = |cln|::CleanupOperandOut { operand_index: 0u16, vreg: 0u32, access: 0u8 };
+    let z_vreg: |cln|::CleanupVregOut = |cln|::CleanupVregOut {
+        vreg: 0u32,
+        width_bits: 0u16,
+        origin_inst_id: 0u32,
+        origin_operand: 0u16
+    };
+    let z_mem: |cln|::CleanupMemAccessOut = |cln|::CleanupMemAccessOut { instruction_id: 0u32, place: 0u64, byte_count: 0u32 };
+    let z_blk: |cln|::CleanupBlockPlan = |cln|::CleanupBlockPlan {
+        block_id: 0u32,
+        role: 0u8,
+        term_target_a: 0u32,
+        term_target_b: 0u32
+    };
+    mutable vreg_map: [|cln|::CleanupVregPair; 4] = [z_pair, z_pair, z_pair, z_pair];
+    mutable out_insts: [|cln|::CleanupInstOut; 16] = [
+        empty_cleanup_inst(),
+        empty_cleanup_inst(),
+        empty_cleanup_inst(),
+        empty_cleanup_inst(),
+        empty_cleanup_inst(),
+        empty_cleanup_inst(),
+        empty_cleanup_inst(),
+        empty_cleanup_inst(),
+        empty_cleanup_inst(),
+        empty_cleanup_inst(),
+        empty_cleanup_inst(),
+        empty_cleanup_inst(),
+        empty_cleanup_inst(),
+        empty_cleanup_inst(),
+        empty_cleanup_inst(),
+        empty_cleanup_inst()
+    ];
+    mutable out_ops: [|cln|::CleanupOperandOut; 24] = [
+        z_op,
+        z_op,
+        z_op,
+        z_op,
+        z_op,
+        z_op,
+        z_op,
+        z_op,
+        z_op,
+        z_op,
+        z_op,
+        z_op,
+        z_op,
+        z_op,
+        z_op,
+        z_op,
+        z_op,
+        z_op,
+        z_op,
+        z_op,
+        z_op,
+        z_op,
+        z_op,
+        z_op
+    ];
+    mutable out_vregs: [|cln|::CleanupVregOut; 8] = [z_vreg, z_vreg, z_vreg, z_vreg, z_vreg, z_vreg, z_vreg, z_vreg];
+    mutable out_mem: [|cln|::CleanupMemAccessOut; 4] = [z_mem, z_mem, z_mem, z_mem];
+    mutable out_blks: [|cln|::CleanupBlockPlan; 4] = [z_blk, z_blk, z_blk, z_blk];
+
+    let cand_const: |cl|::CountedVectorLoop = |cl|::CountedVectorLoop {
+        preheader_block: 0u32,
+        header_block: 1u32,
+        body_block: 2u32,
+        induction_variable: 2u32,
+        step: 4u64,
+        step_instruction_offset: 2u64,
+        bound: |cl|::LoopBound::Constant { limit: 16u64 },
+        topology: |cl|::LoopAccessTopology::Contiguous32,
+        has_destination_place: true,
+        destination_place: 10u64,
+        source_start: 0u64,
+        source_count: 1u64
+    };
+    let cplan: |cln|::WidenedLoopCfgPlan = |cln|::emit_widened_loop_returning_blocks(
+        @blocks[..],
+        4u64,
+        @cand_const,
+        @wplan,
+        @body_specs[..],
+        2u64,
+        @body_insts[..],
+        2u64,
+        @body_ops[..],
+        6u64,
+        @mem_in[..],
+        2u64,
+        @emit_keys,
+        100u32,
+        4u32,
+        20u32,
+        @mutable vreg_map[..],
+        @mutable out_insts[..],
+        @mutable out_ops[..],
+        @mutable out_vregs[..],
+        @mutable out_mem[..],
+        @mutable out_blks[..]
+    );
+    fail_if(!cplan.valid || cplan.wide_step != 8u64 || cplan.constant_exclusive_cutoff != 9u64);
+    fail_if(cplan.has_rem_block || cplan.emitted_mem_access_count != 2u64 || out_mem[0u64].byte_count != 32u32);
+
+    // Constant bound smaller than wide_step fails closed.
+    let cand_tiny: |cl|::CountedVectorLoop = |cl|::CountedVectorLoop {
+        preheader_block: 0u32,
+        header_block: 1u32,
+        body_block: 2u32,
+        induction_variable: 2u32,
+        step: 4u64,
+        step_instruction_offset: 2u64,
+        bound: |cl|::LoopBound::Constant { limit: 4u64 },
+        topology: |cl|::LoopAccessTopology::Contiguous32,
+        has_destination_place: true,
+        destination_place: 10u64,
+        source_start: 0u64,
+        source_count: 1u64
+    };
+    let tiny_plan: |cln|::WidenedLoopCfgPlan = |cln|::emit_widened_loop_returning_blocks(
+        @blocks[..],
+        4u64,
+        @cand_tiny,
+        @wplan,
+        @body_specs[..],
+        2u64,
+        @body_insts[..],
+        2u64,
+        @body_ops[..],
+        6u64,
+        @mem_in[..],
+        2u64,
+        @emit_keys,
+        100u32,
+        4u32,
+        20u32,
+        @mutable vreg_map[..],
+        @mutable out_insts[..],
+        @mutable out_ops[..],
+        @mutable out_vregs[..],
+        @mutable out_mem[..],
+        @mutable out_blks[..]
+    );
+    fail_if(tiny_plan.valid);
+
+    // Runtime-bound interleave 2x2 and runtime versioning planner.
+    let cand_rt: |cl|::CountedVectorLoop = |cl|::CountedVectorLoop {
+        preheader_block: 0u32,
+        header_block: 1u32,
+        body_block: 2u32,
+        induction_variable: 2u32,
+        step: 4u64,
+        step_instruction_offset: 2u64,
+        bound: |cl|::LoopBound::Runtime { limit_vreg: 1u32 },
+        topology: |cl|::LoopAccessTopology::Contiguous32,
+        has_destination_place: true,
+        destination_place: 10u64,
+        source_start: 0u64,
+        source_count: 1u64
+    };
+    mutable disps: [i32; 4] = [0i32, 0i32, 0i32, 0i32];
+    let iplan: |ilv|::InterleaveCfgPlan = |ilv|::plan_interleaved_loop(
+        @cand_rt,
+        |lc|::loop_shape_vector_group(2u32, 2u32, 1u32, false),
+        true,
+        false,
+        10u32,
+        @mutable disps[..]
+    );
+    fail_if(!iplan.valid || iplan.group_step != 16u64 || !iplan.has_rem_block || disps[1u64] != 32i32);
+
+    let avx2_ref: |fa|::CpuFeatureRef = |fa|::CpuFeatureRef::X86_64 { tag: |fa|::X86_FEAT_AVX2 };
+    let vplan_ok: |ver|::VersioningCfgPlan = |ver|::plan_runtime_versioned_loop_cfg(true, true, @cand_rt, avx2_ref, 2u64, 10u32, 20u32);
+    let vplan_bad: |ver|::VersioningCfgPlan = |ver|::plan_runtime_versioned_loop_cfg(false, true, @cand_rt, avx2_ref, 2u64, 10u32, 20u32);
+    fail_if(!vplan_ok.valid || !vplan_ok.emit_trip_guard || vplan_ok.min_span != 16u64 || vplan_bad.valid);
+}
+
+public machine test_simplify_loop_body_block()
+    satisfies LoopOptimizationRewriteTests::run
+    crashes? Trap {
+    // 0: addr_a = AddressOffset(base=0, +16)
+    // 1: addr_b = AddressOffset(base=0, +16)       -> CSE'd into addr_a
+    // 2: zero_a = PackedMaterializeZero256
+    // 3: zero_b = PackedMaterializeZero256         -> CSE'd into zero_a
+    // 4: loaded = PackedLoad256(addr_b, +32)       -> folds to (base=0, +48)
+    // 5: copied = PackedCopy256(loaded)            -> eliminated
+    // 6: sum    = Other(copied, zero_b)            -> rewritten to (loaded, zero_a)
+    // 7: store  = PackedStore256(addr_a, +0, sum)  -> folds to (base=0, +16)
+    mutable insts: [|simp|::SimpInstRow; 8] = [
+        |simp|::SimpInstRow {
+            op_tag: |simp|::SIMP_OP_ADDRESS_OFFSET,
+            immediate_u64: 0u64,
+            byte_offset: 16u32,
+            operand_start: 0u64,
+            operand_count: 2u64,
+            has_work_provenance: false
+        },
+        |simp|::SimpInstRow {
+            op_tag: |simp|::SIMP_OP_ADDRESS_OFFSET,
+            immediate_u64: 0u64,
+            byte_offset: 16u32,
+            operand_start: 2u64,
+            operand_count: 2u64,
+            has_work_provenance: false
+        },
+        |simp|::SimpInstRow {
+            op_tag: |simp|::SIMP_OP_PACKED_ZERO_256,
+            immediate_u64: 0u64,
+            byte_offset: 0u32,
+            operand_start: 4u64,
+            operand_count: 1u64,
+            has_work_provenance: false
+        },
+        |simp|::SimpInstRow {
+            op_tag: |simp|::SIMP_OP_PACKED_ZERO_256,
+            immediate_u64: 0u64,
+            byte_offset: 0u32,
+            operand_start: 5u64,
+            operand_count: 1u64,
+            has_work_provenance: false
+        },
+        |simp|::SimpInstRow {
+            op_tag: |simp|::SIMP_OP_PACKED_LOAD_256,
+            immediate_u64: 0u64,
+            byte_offset: 32u32,
+            operand_start: 6u64,
+            operand_count: 2u64,
+            has_work_provenance: false
+        },
+        |simp|::SimpInstRow {
+            op_tag: |simp|::SIMP_OP_PACKED_COPY_256,
+            immediate_u64: 0u64,
+            byte_offset: 0u32,
+            operand_start: 8u64,
+            operand_count: 2u64,
+            has_work_provenance: false
+        },
+        |simp|::SimpInstRow {
+            op_tag: |simp|::SIMP_OP_OTHER,
+            immediate_u64: 0u64,
+            byte_offset: 0u32,
+            operand_start: 10u64,
+            operand_count: 3u64,
+            has_work_provenance: false
+        },
+        |simp|::SimpInstRow {
+            op_tag: |simp|::SIMP_OP_PACKED_STORE_256,
+            immediate_u64: 0u64,
+            byte_offset: 0u32,
+            operand_start: 13u64,
+            operand_count: 2u64,
+            has_work_provenance: false
+        }
+    ];
+    mutable ops: [|simp|::SimpOperandRow; 15] = [
+        |simp|::SimpOperandRow { vreg: 0u32, access: |wid|::OP_ACCESS_USE },
+        |simp|::SimpOperandRow { vreg: 1u32, access: |wid|::OP_ACCESS_DEF },
+        |simp|::SimpOperandRow { vreg: 0u32, access: |wid|::OP_ACCESS_USE },
+        |simp|::SimpOperandRow { vreg: 2u32, access: |wid|::OP_ACCESS_DEF },
+        |simp|::SimpOperandRow { vreg: 3u32, access: |wid|::OP_ACCESS_DEF },
+        |simp|::SimpOperandRow { vreg: 4u32, access: |wid|::OP_ACCESS_DEF },
+        |simp|::SimpOperandRow { vreg: 2u32, access: |wid|::OP_ACCESS_USE },
+        |simp|::SimpOperandRow { vreg: 5u32, access: |wid|::OP_ACCESS_DEF },
+        |simp|::SimpOperandRow { vreg: 5u32, access: |wid|::OP_ACCESS_USE },
+        |simp|::SimpOperandRow { vreg: 6u32, access: |wid|::OP_ACCESS_DEF },
+        |simp|::SimpOperandRow { vreg: 6u32, access: |wid|::OP_ACCESS_USE },
+        |simp|::SimpOperandRow { vreg: 4u32, access: |wid|::OP_ACCESS_USE },
+        |simp|::SimpOperandRow { vreg: 7u32, access: |wid|::OP_ACCESS_DEF },
+        |simp|::SimpOperandRow { vreg: 1u32, access: |wid|::OP_ACCESS_USE },
+        |simp|::SimpOperandRow { vreg: 7u32, access: |wid|::OP_ACCESS_USE }
+    ];
+    let ext_uses: [u32; 1] = [99u32];
+    let z_cse: |simp|::CseEntry = |simp|::CseEntry {
+        active: false,
+        op_tag: 0u16,
+        immediate_u64: 0u64,
+        byte_offset: 0u32,
+        input_start: 0u64,
+        input_count: 0u64,
+        result: 0u32
+    };
+    let z_off: |simp|::AddressOffsetDef = |simp|::AddressOffsetDef { active: false, base: 0u32, byte_offset: 0u32, result: 0u32 };
+    let z_copy: |simp|::CopyDef = |simp|::CopyDef { active: false, source: 0u32, destination: 0u32 };
+    let z_alias: |simp|::AliasPair = |simp|::AliasPair { active: false, from_vreg: 0u32, to_vreg: 0u32 };
+    mutable cse_table: [|simp|::CseEntry; 8] = [z_cse, z_cse, z_cse, z_cse, z_cse, z_cse, z_cse, z_cse];
+    mutable cse_inputs: [u32; 16] = [
+        0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32
+    ];
+    mutable offsets: [|simp|::AddressOffsetDef; 8] = [z_off, z_off, z_off, z_off, z_off, z_off, z_off, z_off];
+    mutable copies: [|simp|::CopyDef; 8] = [z_copy, z_copy, z_copy, z_copy, z_copy, z_copy, z_copy, z_copy];
+    mutable aliases: [|simp|::AliasPair; 8] = [
+        z_alias,
+        z_alias,
+        z_alias,
+        z_alias,
+        z_alias,
+        z_alias,
+        z_alias,
+        z_alias
+    ];
+    mutable remove_flags: [bool8; 8] = [false, false, false, false, false, false, false, false];
+
+    let stats: |simp|::LoopSimplificationStats = |simp|::simplify_loop_body_block(
+        @mutable insts[..],
+        8u64,
+        @mutable ops[..],
+        15u64,
+        @ext_uses[..],
+        0u64,
+        @mutable cse_table[..],
+        @mutable cse_inputs[..],
+        @mutable offsets[..],
+        @mutable copies[..],
+        @mutable aliases[..],
+        @mutable remove_flags[..]
+    );
+    fail_if(stats.capacity_exhausted);
+    fail_if(stats.folded_shared_addresses != 1u64 || stats.eliminated_duplicate_broadcasts != 1u64);
+    fail_if(stats.folded_displacements != 2u64 || stats.eliminated_redundant_copies != 1u64);
+    fail_if(|simp|::total_changes(stats) != 5u64);
+    fail_if(insts[4u64].byte_offset != 48u32 || ops[6u64].vreg != 0u32);
+    fail_if(insts[7u64].byte_offset != 16u32 || ops[13u64].vreg != 0u32);
+    fail_if(ops[10u64].vreg != 5u32 || ops[11u64].vreg != 3u32);
+    fail_if(!remove_flags[1u64] || !remove_flags[3u64] || !remove_flags[5u64]);
+}
+
+public machine test_scalar_loop_reductions_float_and_coordinator()
+    satisfies LoopOptimizationRewriteTests::run
+    crashes? Trap {
+    // 1. Certified integer reduction loop (WrappingAddI64).
+    let blocks: [|sl|::ScalarBlockRow; 4] = [
+        |sl|::ScalarBlockRow {
+            block_id: 0u32,
+            inst_start: 0u64,
+            inst_count: 0u64,
+            term_kind: |cl|::CountedTermKind::Jump { target_block: 1u32, has_bindings: false },
+            has_boundary_settlement: false,
+            has_term_bindings: false,
+            term_vreg_start: 0u64,
+            term_vreg_count: 0u64
+        },
+        |sl|::ScalarBlockRow {
+            block_id: 1u32,
+            inst_start: 0u64,
+            inst_count: 1u64,
+            term_kind: |cl|::CountedTermKind::BranchU64LessThan {
+                when_less_block: 2u32,
+                when_less_has_bindings: false,
+                when_not_less_block: 3u32,
+                when_not_less_has_bindings: false
+            },
+            has_boundary_settlement: false,
+            has_term_bindings: false,
+            term_vreg_start: 0u64,
+            term_vreg_count: 0u64
+        },
+        |sl|::ScalarBlockRow {
+            block_id: 2u32,
+            inst_start: 1u64,
+            inst_count: 3u64,
+            term_kind: |cl|::CountedTermKind::Jump { target_block: 1u32, has_bindings: false },
+            has_boundary_settlement: false,
+            has_term_bindings: false,
+            term_vreg_start: 0u64,
+            term_vreg_count: 0u64
+        },
+        |sl|::ScalarBlockRow {
+            block_id: 3u32,
+            inst_start: 4u64,
+            inst_count: 0u64,
+            term_kind: |cl|::CountedTermKind::Other,
+            has_boundary_settlement: false,
+            has_term_bindings: false,
+            term_vreg_start: 0u64,
+            term_vreg_count: 0u64
+        }
+    ];
+    let add_insts: [|sl|::ScalarInstRow; 4] = [
+        |sl|::ScalarInstRow {
+            op_tag: |sl|::SCALAR_OP_COMPARE_I64,
+            constraint_key: 1u32,
+            byte_size: 0u8,
+            scale: 0u8,
+            offset_i64: 0i64,
+            immediate_valid_u64: false,
+            immediate_u64: 0u64,
+            operand_start: 0u64,
+            operand_count: 2u64,
+            has_work_or_edge_or_obligation: false,
+            is_call_or_barrier: false,
+            may_trap: false,
+            has_implicits: false,
+            is_packed_vector: false,
+            memory_effect: |sl|::MEM_EFFECT_NONE
+        },
+        |sl|::ScalarInstRow {
+            op_tag: |sl|::SCALAR_OP_LOAD_INDEXED,
+            constraint_key: 2u32,
+            byte_size: 8u8,
+            scale: 8u8,
+            offset_i64: 0i64,
+            immediate_valid_u64: false,
+            immediate_u64: 0u64,
+            operand_start: 2u64,
+            operand_count: 3u64,
+            has_work_or_edge_or_obligation: false,
+            is_call_or_barrier: false,
+            may_trap: false,
+            has_implicits: false,
+            is_packed_vector: false,
+            memory_effect: |sl|::MEM_EFFECT_READ
+        },
+        |sl|::ScalarInstRow {
+            op_tag: |sl|::SCALAR_OP_WRAPPING_ADD_I64,
+            constraint_key: 3u32,
+            byte_size: 0u8,
+            scale: 0u8,
+            offset_i64: 0i64,
+            immediate_valid_u64: false,
+            immediate_u64: 0u64,
+            operand_start: 5u64,
+            operand_count: 3u64,
+            has_work_or_edge_or_obligation: false,
+            is_call_or_barrier: false,
+            may_trap: false,
+            has_implicits: false,
+            is_packed_vector: false,
+            memory_effect: |sl|::MEM_EFFECT_NONE
+        },
+        |sl|::ScalarInstRow {
+            op_tag: |sl|::SCALAR_OP_ADD_I64_IMM,
+            constraint_key: 4u32,
+            byte_size: 0u8,
+            scale: 0u8,
+            offset_i64: 1i64,
+            immediate_valid_u64: false,
+            immediate_u64: 0u64,
+            operand_start: 8u64,
+            operand_count: 2u64,
+            has_work_or_edge_or_obligation: false,
+            is_call_or_barrier: false,
+            may_trap: false,
+            has_implicits: false,
+            is_packed_vector: false,
+            memory_effect: |sl|::MEM_EFFECT_NONE
+        }
+    ];
+    let ops: [|sl|::ScalarOperandRow; 10] = [
+        |sl|::ScalarOperandRow {
+            vreg: 2u32,
+            access: |wid|::OP_ACCESS_USE,
+            has_fixed_view: false,
+            early_clobber: false
+        },
+        |sl|::ScalarOperandRow {
+            vreg: 1u32,
+            access: |wid|::OP_ACCESS_USE,
+            has_fixed_view: false,
+            early_clobber: false
+        },
+        |sl|::ScalarOperandRow {
+            vreg: 0u32,
+            access: |wid|::OP_ACCESS_USE,
+            has_fixed_view: false,
+            early_clobber: false
+        },
+        |sl|::ScalarOperandRow {
+            vreg: 2u32,
+            access: |wid|::OP_ACCESS_USE,
+            has_fixed_view: false,
+            early_clobber: false
+        },
+        |sl|::ScalarOperandRow {
+            vreg: 4u32,
+            access: |wid|::OP_ACCESS_DEF,
+            has_fixed_view: false,
+            early_clobber: false
+        },
+        |sl|::ScalarOperandRow {
+            vreg: 3u32,
+            access: |wid|::OP_ACCESS_USE,
+            has_fixed_view: false,
+            early_clobber: false
+        },
+        |sl|::ScalarOperandRow {
+            vreg: 4u32,
+            access: |wid|::OP_ACCESS_USE,
+            has_fixed_view: false,
+            early_clobber: false
+        },
+        |sl|::ScalarOperandRow {
+            vreg: 3u32,
+            access: |wid|::OP_ACCESS_DEF,
+            has_fixed_view: false,
+            early_clobber: false
+        },
+        |sl|::ScalarOperandRow {
+            vreg: 2u32,
+            access: |wid|::OP_ACCESS_USE,
+            has_fixed_view: false,
+            early_clobber: false
+        },
+        |sl|::ScalarOperandRow {
+            vreg: 2u32,
+            access: |wid|::OP_ACCESS_DEF,
+            has_fixed_view: false,
+            early_clobber: false
+        }
+    ];
+    let term_vregs: [u32; 1] = [0u32];
+    let vregs: [|sl|::ScalarVregOriginRow; 1] = [|sl|::ScalarVregOriginRow { vreg: 0u32, has_structural_place: true, place: 2u64 }];
+    mutable sc_def: [u32; 8] = [0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32];
+    mutable sc_car: [u32; 8] = [0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32];
+    let z_loop: |sl|::ScalarCountedLoop = |sl|::ScalarCountedLoop {
+        preheader_block: 0u32,
+        header_block: 0u32,
+        body_block: 0u32,
+        induction_variable: 0u32,
+        step: 0u64,
+        step_instruction_index: 0u64,
+        bound: |cl|::LoopBound::Constant { limit: 0u64 },
+        reduction_start: 0u64,
+        reduction_count: 0u64,
+        has_ordered_carried_dependence: false,
+        has_stores: false,
+        has_overlapping_stride: false,
+        has_destination_place: false,
+        destination_place: 0u64,
+        source_start: 0u64,
+        source_count: 0u64
+    };
+    let z_red: |sl|::CertifiedReductionAccumulator = |sl|::CertifiedReductionAccumulator {
+        accumulator: 0u32,
+        instruction_index: 0u64,
+        op: |sl|::CertifiedReductionOp::WrappingAddI64,
+        constraint_key: 0u32
+    };
+    mutable out_loops: [|sl|::ScalarCountedLoop; 2] = [z_loop, z_loop];
+    mutable out_reds: [|sl|::CertifiedReductionAccumulator; 2] = [z_red, z_red];
+    mutable out_srcs: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
+
+    let sdisc: |sl|::DiscoverScalarResult = |sl|::discover_counted_scalar_loops(
+        @blocks[..],
+        4u64,
+        @add_insts[..],
+        4u64,
+        @ops[..],
+        10u64,
+        @term_vregs[..],
+        0u64,
+        @vregs[..],
+        1u64,
+        @mutable sc_def[..],
+        @mutable sc_car[..],
+        @mutable out_loops[..],
+        @mutable out_reds[..],
+        @mutable out_srcs[..]
+    );
+    fail_if(sdisc.loop_count != 1u64 || sdisc.reduction_count != 1u64 || sdisc.source_place_count > 4u64);
+    let empty_params: [|ld|::StructuralParamRow; 1] = [|ld|::StructuralParamRow { place: 1u64, access: |af|::STRUCTURAL_ACCESS_MUTABLE_BORROW, structural_type_id: 1u32 }];
+    let empty_types: [|ld|::StructuralTypeRow; 1] = [|ld|::StructuralTypeRow { type_id: 1u32, shape_tag: |ld|::STRUCTURAL_TYPE_OTHER, has_access: false, access: |af|::STRUCTURAL_ACCESS_SHARED_BORROW }];
+    let empty_locals: [u64; 1] = [0u64];
+    let strat_add: |sl|::ScalarLoopStrategyKind = |sl|::classify_scalar_loop(
+        @out_loops[0u64],
+        false,
+        @empty_params[..],
+        0u64,
+        @empty_types[..],
+        0u64,
+        @empty_locals[..],
+        0u64,
+        @out_srcs[..],
+        4u64
+    );
+    let is_cert: bool8 = match strat_add {
+        |sl|::ScalarLoopStrategyKind::CertifiedReductionInterleave2 -> true,
+        |sl|::ScalarLoopStrategyKind::IndependentInterleave2 -> false,
+        |sl|::ScalarLoopStrategyKind::SequentialDuplicate2 -> false,
+        |sl|::ScalarLoopStrategyKind::KeepScalar -> false
+    };
+    fail_if(!is_cert);
+    let splan: |sl|::ScalarLoopCfgPlan = |sl|::plan_scalar_loop_cfg(@out_loops[0u64], strat_add, 4u32);
+    fail_if(!splan.valid || !splan.has_reduction_init || !splan.has_reduction_combine || splan.emitted_odd_accumulators != 1u64);
+
+    // 2. IEEE-754 float add must NEVER split -> SequentialDuplicate2.
+    let f64_insts: [|sl|::ScalarInstRow; 4] = [
+        add_insts[0u64],
+        add_insts[1u64],
+        |sl|::ScalarInstRow {
+            op_tag: |sl|::SCALAR_OP_FLOAT_ADD_F64,
+            constraint_key: 3u32,
+            byte_size: 0u8,
+            scale: 0u8,
+            offset_i64: 0i64,
+            immediate_valid_u64: false,
+            immediate_u64: 0u64,
+            operand_start: 5u64,
+            operand_count: 3u64,
+            has_work_or_edge_or_obligation: false,
+            is_call_or_barrier: false,
+            may_trap: false,
+            has_implicits: false,
+            is_packed_vector: false,
+            memory_effect: |sl|::MEM_EFFECT_NONE
+        },
+        add_insts[3u64]
+    ];
+    let fdisc: |sl|::DiscoverScalarResult = |sl|::discover_counted_scalar_loops(
+        @blocks[..],
+        4u64,
+        @f64_insts[..],
+        4u64,
+        @ops[..],
+        10u64,
+        @term_vregs[..],
+        0u64,
+        @vregs[..],
+        1u64,
+        @mutable sc_def[..],
+        @mutable sc_car[..],
+        @mutable out_loops[..],
+        @mutable out_reds[..],
+        @mutable out_srcs[..]
+    );
+    fail_if(fdisc.loop_count != 1u64 || fdisc.reduction_count != 0u64 || !out_loops[0u64].has_ordered_carried_dependence || fdisc.source_place_count > 4u64);
+    let strat_f64: |sl|::ScalarLoopStrategyKind = |sl|::classify_scalar_loop(
+        @out_loops[0u64],
+        false,
+        @empty_params[..],
+        0u64,
+        @empty_types[..],
+        0u64,
+        @empty_locals[..],
+        0u64,
+        @out_srcs[..],
+        4u64
+    );
+    let is_seq: bool8 = match strat_f64 {
+        |sl|::ScalarLoopStrategyKind::SequentialDuplicate2 -> true,
+        |sl|::ScalarLoopStrategyKind::CertifiedReductionInterleave2 -> false,
+        |sl|::ScalarLoopStrategyKind::IndependentInterleave2 -> false,
+        |sl|::ScalarLoopStrategyKind::KeepScalar -> false
+    };
+    fail_if(!is_seq);
+
+    // 3. Tiny unroll deferral check.
+    let wkeys: |wid|::WideningKeyAvail = full_widening_keys();
+    let vec_defer_insts: [|wid|::WidenBodyInstRow; 3] = [
+        |wid|::WidenBodyInstRow {
+            op_tag: |wid|::OP_LOAD128_INDEXED,
+            scale: 4u8,
+            byte_offset: 0i32,
+            constraint_key: 1u32,
+            expected_operand_count: 3u8,
+            memory_role: |wid|::VEC_MEM_LOAD,
+            operand_start: 0u64,
+            operand_count: 3u64
+        },
+        |wid|::WidenBodyInstRow {
+            op_tag: |wid|::OP_STORE128_INDEXED,
+            scale: 4u8,
+            byte_offset: 0i32,
+            constraint_key: 2u32,
+            expected_operand_count: 3u8,
+            memory_role: |wid|::VEC_MEM_STORE,
+            operand_start: 0u64,
+            operand_count: 3u64
+        },
+        |wid|::WidenBodyInstRow {
+            op_tag: |wid|::OP_OTHER,
+            scale: 0u8,
+            byte_offset: 0i32,
+            constraint_key: 3u32,
+            expected_operand_count: 2u8,
+            memory_role: |wid|::VEC_MEM_NONE,
+            operand_start: 0u64,
+            operand_count: 2u64
+        }
+    ];
+    fail_if(!|sl|::should_defer_tiny_unroll_to_loop_optimization(|sl|::SCALAR_ARCH_X86_64, 1u64, 4u64, @vec_defer_insts[..], 3u64, 2u64, true, @wkeys));
+    fail_if(|sl|::should_defer_tiny_unroll_to_loop_optimization(|sl|::SCALAR_ARCH_X86_64, 1u64, 1u64, @vec_defer_insts[..], 3u64, 2u64, true, @wkeys));
+
+    // 4. Coordinator: missing contract refuses; runtime AVX2 versions when allowed.
+    let avx2_bit: u32 = |fa|::x86_feature_bit(|fa|::X86_FEAT_AVX2);
+    let base_bits: u32 = |fa|::x86_baseline_bits();
+    let prof: |lc|::LoopSimdProfile = |lc|::loop_simd_profile_x86_64_zen4();
+    let rt_pol: |fa|::TargetCpuFeaturePolicies = |fa|::TargetCpuFeaturePolicies {
+        arch: |fa|::POLICY_ARCH_X86_64,
+        guaranteed_bits: base_bits,
+        disabled_bits: 0u32
+    };
+    let caps: |fmc|::RegisterCapacities = |fmc|::RegisterCapacities {
+        gpr: 14u16,
+        baseline_vector: 16u16,
+        evex_vector: 16u16,
+        zmm_vector: 0u16
+    };
+    let ctx_res: |fmc|::ContextCreateResult = |fmc|::context_derive(
+        |sc|::ARCH_X86_64,
+        |sc|::ARCH_X86_64,
+        |fmc|::CALLING_POLICY_SYSTEM_V_AMD64,
+        base_bits,
+        base_bits,
+        rt_pol,
+        caps
+    );
+    fail_if(!ctx_res.ok);
+    let avail: [|fa|::BlockAvailabilityEntry; 2] = [
+        |fa|::BlockAvailabilityEntry {
+            reachable: true,
+            features: |fa|::AvailableFeatures::X86_64 { bits: base_bits }
+        },
+        |fa|::BlockAvailabilityEntry {
+            reachable: true,
+            features: |fa|::AvailableFeatures::X86_64 { bits: base_bits }
+        }
+    ];
+    let z_eval: |lc|::LoopCandidateEvaluation = |lc|::LoopCandidateEvaluation {
+        shape: |lc|::loop_shape_vector_group(1u32, 1u32, 1u32, false),
+        gpr_pressure: 0u16,
+        vector_pressure: 0u16,
+        spill_count: 0u32,
+        score: |lc|::LoopScore { quarter_cycles: 0u32, instructions: 0u32 }
+    };
+    let z_joint: |lp|::JointShapeEvaluation = |lp|::JointShapeEvaluation {
+        shape: |lc|::loop_shape_vector_group(1u32, 1u32, 1u32, false),
+        tier1: z_eval,
+        tier2: |ll|::Tier2LegalityVerdict {
+            shape: |lc|::loop_shape_vector_group(1u32, 1u32, 1u32, false),
+            status: |ll|::Tier2LegalityStatus::Feasible,
+            required_gprs: 0u16,
+            available_gprs: 0u16,
+            required_vectors: 0u16,
+            available_vectors: 0u16,
+            extra_callee_save_vectors: 0u16,
+            callee_save_cost_quarter_cycles: 0u32,
+            estimated_gpr_spills: 0u16,
+            estimated_vector_spills: 0u16,
+            two_address_copy_overhead: 0u16,
+            total_penalty_quarter_cycles: 0u32
+        },
+        pairing_overhead_quarter_cycles: 0u32,
+        shuffle_pressure_quarter_cycles: 0u32,
+        frontend_penalty_quarter_cycles: 0u32,
+        encoded_bytes: 0u32,
+        decoded_ops: 0u32,
+        total_quarter_cycles: 0u32
+    };
+    let z_row: |ldg|::CandidateDiagnosticRow = |ldg|::CandidateDiagnosticRow {
+        vector_bits: 0u32,
+        interleave: 0u32,
+        gpr_pressure: 0u16,
+        vector_pressure: 0u16,
+        spill_count: 0u32,
+        cycles_per_iteration_hundredths: 0u32
+    };
+    mutable sc_evals: [|lc|::LoopCandidateEvaluation; 4] = [z_eval, z_eval, z_eval, z_eval];
+    mutable sc_joint: [|lp|::JointShapeEvaluation; 4] = [z_joint, z_joint, z_joint, z_joint];
+    mutable sc_rows: [|ldg|::CandidateDiagnosticRow; 4] = [z_row, z_row, z_row, z_row];
+    let z_fp: |af|::AccessFootprint = |af|::AccessFootprint {
+        instruction: 0u32,
+        root: |af|::StorageRootId::StructuralParameter { place: 1u64 },
+        storage_version: 0u32,
+        displacement: |af|::affine_invariant(0i64),
+        width: 16u32,
+        access: |af|::AccessKind::Read
+    };
+    let fps: [|af|::AccessFootprint; 1] = [z_fp];
+    let fp_params: [|af|::FootprintParamRow; 1] = [|af|::FootprintParamRow { place: 1u64, access: |af|::STRUCTURAL_ACCESS_MUTABLE_BORROW, is_exclusive_view: true }];
+    let vcand: |cl|::CountedVectorLoop = |cl|::CountedVectorLoop {
+        preheader_block: 0u32,
+        header_block: 1u32,
+        body_block: 2u32,
+        induction_variable: 2u32,
+        step: 4u64,
+        step_instruction_offset: 2u64,
+        bound: |cl|::LoopBound::Runtime { limit_vreg: 1u32 },
+        topology: |cl|::LoopAccessTopology::Contiguous32,
+        has_destination_place: true,
+        destination_place: 10u64,
+        source_start: 0u64,
+        source_count: 1u64
+    };
+    let w_body: [|wid|::WidenBodyInstRow; 1] = [|wid|::WidenBodyInstRow { op_tag: |wid|::OP_ADD_F32X4, scale: 0u8, byte_offset: 0i32, constraint_key: 1u32, expected_operand_count: 3u8, memory_role: |wid|::VEC_MEM_NONE, operand_start: 0u64, operand_count: 0u64 }];
+    let w_ops: [|wid|::WidenOperandRow; 1] = [|wid|::WidenOperandRow { operand_index: 0u16, vreg: 0u32, access: |wid|::OP_ACCESS_USE, expected_access: |wid|::OP_ACCESS_USE }];
+    let bspecs: [|wid|::BodySpecEntry; 1] = [|wid|::BodySpecEntry { position: 0u64, spec: |wid|::WidenedInstructionSpec { valid: true, op_tag_256: |wid|::OP_ADD_F32X8, constraint_key: 2u32, role: |wid|::WidenedOpRole::Arithmetic { cycles_per_issue_q4: 2u16, is_shuffle: false }, supports_evex_vl: true } }];
+    let wplan_ok: |wid|::WideningPlan = |wid|::WideningPlan {
+        valid: true,
+        spec_count: 1u64,
+        load_count: 2u32,
+        independent16_loads: 0u32,
+        independent16_stores: 0u32,
+        in_lane_shuffles: 0u32,
+        arithmetic_count: 8u32,
+        arithmetic_quarter_cycles: 32u32,
+        peak_vectors: 4u16,
+        live_gprs: 4u16,
+        all_evex_vl: true,
+        all_zmm_eligible: true,
+        needs_avx512dq: false
+    };
+    let srcs_vec: [u64; 1] = [11u64];
+    let d_params: [|ld|::StructuralParamRow; 2] = [
+        |ld|::StructuralParamRow {
+            place: 10u64,
+            access: |af|::STRUCTURAL_ACCESS_MUTABLE_BORROW,
+            structural_type_id: 1u32
+        },
+        |ld|::StructuralParamRow {
+            place: 11u64,
+            access: |af|::STRUCTURAL_ACCESS_SHARED_BORROW,
+            structural_type_id: 2u32
+        }
+    ];
+    let ref_nc: |lopt|::LoopCandidateOutcome = |lopt|::evaluate_loop_candidate(
+        @vcand,
+        false,
+        @d_params[..],
+        2u64,
+        @empty_types[..],
+        0u64,
+        @empty_locals[..],
+        0u64,
+        @srcs_vec[..],
+        1u64,
+        false,
+        @fps[..],
+        0u64,
+        0u64,
+        @fp_params[..],
+        0u64,
+        @empty_locals[..],
+        0u64,
+        @w_body[..],
+        1u64,
+        @w_ops[..],
+        0u64,
+        @wkeys,
+        @wplan_ok,
+        @bspecs[..],
+        1u64,
+        @prof,
+        @ctx_res.context,
+        @avail[..],
+        2u64,
+        |lopt|::loop_feature_availability_from_bits(base_bits, base_bits | avx2_bit, 1u32),
+        @mutable sc_evals[..],
+        @mutable sc_joint[..],
+        @mutable sc_rows[..]
+    );
+    fail_if(ref_nc.has_winning_shape || ref_nc.refusal_code != |ldg|::REFUSAL_STAGE03_DISJOINTNESS);
+
+    let unavail: |lopt|::LoopCandidateOutcome = |lopt|::evaluate_loop_candidate(
+        @vcand,
+        true,
+        @d_params[..],
+        2u64,
+        @empty_types[..],
+        0u64,
+        @empty_locals[..],
+        0u64,
+        @srcs_vec[..],
+        1u64,
+        false,
+        @fps[..],
+        0u64,
+        0u64,
+        @fp_params[..],
+        0u64,
+        @empty_locals[..],
+        0u64,
+        @w_body[..],
+        1u64,
+        @w_ops[..],
+        0u64,
+        @wkeys,
+        @wplan_ok,
+        @bspecs[..],
+        1u64,
+        @prof,
+        @ctx_res.context,
+        @avail[..],
+        2u64,
+        |lopt|::LoopFeatureAvailability::UnavailableAvx2,
+        @mutable sc_evals[..],
+        @mutable sc_joint[..],
+        @mutable sc_rows[..]
+    );
+    fail_if(unavail.has_winning_shape || unavail.refusal_code != |ldg|::REFUSAL_AVX2_UNAVAILABLE);
+
+    let guar_ok: |lopt|::LoopCandidateOutcome = |lopt|::evaluate_loop_candidate(
+        @vcand,
+        true,
+        @d_params[..],
+        2u64,
+        @empty_types[..],
+        0u64,
+        @empty_locals[..],
+        0u64,
+        @srcs_vec[..],
+        1u64,
+        false,
+        @fps[..],
+        0u64,
+        0u64,
+        @fp_params[..],
+        0u64,
+        @empty_locals[..],
+        0u64,
+        @w_body[..],
+        1u64,
+        @w_ops[..],
+        0u64,
+        @wkeys,
+        @wplan_ok,
+        @bspecs[..],
+        1u64,
+        @prof,
+        @ctx_res.context,
+        @avail[..],
+        2u64,
+        |lopt|::LoopFeatureAvailability::GuaranteedAvx2,
+        @mutable sc_evals[..],
+        @mutable sc_joint[..],
+        @mutable sc_rows[..]
+    );
+    fail_if(!guar_ok.has_winning_shape || guar_ok.winning_shape.iterations_per_vector < 2u32);
+
+    let rt_ver: |lopt|::LoopCandidateOutcome = |lopt|::evaluate_loop_candidate_with_versioning(
+        @vcand,
+        true,
+        @d_params[..],
+        2u64,
+        @empty_types[..],
+        0u64,
+        @empty_locals[..],
+        0u64,
+        @srcs_vec[..],
+        1u64,
+        false,
+        @fps[..],
+        0u64,
+        0u64,
+        @fp_params[..],
+        0u64,
+        @empty_locals[..],
+        0u64,
+        @w_body[..],
+        1u64,
+        @w_ops[..],
+        0u64,
+        @wkeys,
+        @wplan_ok,
+        @bspecs[..],
+        1u64,
+        @prof,
+        @ctx_res.context,
+        @avail[..],
+        2u64,
+        |lopt|::LoopFeatureAvailability::UnavailableAvx2,
+        true,
+        @mutable sc_evals[..],
+        @mutable sc_joint[..],
+        @mutable sc_rows[..]
+    );
+    let is_rt_ver: bool8 = match rt_ver.emit_action {
+        |lopt|::LoopEmitActionKind::RuntimeVersioned -> true,
+        |lopt|::LoopEmitActionKind::DirectWide -> false,
+        |lopt|::LoopEmitActionKind::None -> false
+    };
+    fail_if(!is_rt_ver || rt_ver.minimum_groups == 0u64);
+}
