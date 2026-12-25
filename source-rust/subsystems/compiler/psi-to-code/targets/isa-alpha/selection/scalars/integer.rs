@@ -114,6 +114,78 @@ impl Selector<'_> {
             return self.wide_arithmetic(operator, integer, result, left, right);
         }
         let signed = integer.sign() == IntegerSign::Signed;
+        let left_const = self.known_constant(left);
+        let right_const = self.known_constant(right);
+        match operator {
+            Operator::Add => {
+                if right_const == Some(0) {
+                    self.code.push(Instruction::Mov(Value(result), Value(left)));
+                    return Ok(());
+                }
+                if left_const == Some(0) {
+                    self.code
+                        .push(Instruction::Mov(Value(result), Value(right)));
+                    return Ok(());
+                }
+            }
+            Operator::Subtract => {
+                if right_const == Some(0) {
+                    self.code.push(Instruction::Mov(Value(result), Value(left)));
+                    return Ok(());
+                }
+            }
+            Operator::Multiply => {
+                if left_const == Some(0) || right_const == Some(0) {
+                    self.code.push(Instruction::Imm(Value(result), 0));
+                    return Ok(());
+                }
+                if right_const == Some(1) {
+                    self.code.push(Instruction::Mov(Value(result), Value(left)));
+                    return Ok(());
+                }
+                if left_const == Some(1) {
+                    self.code
+                        .push(Instruction::Mov(Value(result), Value(right)));
+                    return Ok(());
+                }
+            }
+            Operator::Divide => {
+                if right_const == Some(1) {
+                    self.code.push(Instruction::Mov(Value(result), Value(left)));
+                    return Ok(());
+                }
+                if bits == 64
+                    && !signed
+                    && let Some(divisor) = right_const
+                    && divisor.is_power_of_two()
+                    && divisor >= 2
+                {
+                    let shift = divisor.trailing_zeros() as u8;
+                    self.code.push(Instruction::Mov(SCRATCH, Value(left)));
+                    self.shift_right_const(shift, false);
+                    self.code.push(Instruction::Mov(Value(result), SCRATCH));
+                    return Ok(());
+                }
+            }
+            Operator::Remainder => {
+                if right_const == Some(1) {
+                    self.code.push(Instruction::Imm(Value(result), 0));
+                    return Ok(());
+                }
+                if bits == 64
+                    && !signed
+                    && let Some(divisor) = right_const
+                    && divisor.is_power_of_two()
+                    && divisor >= 2
+                {
+                    let shift = divisor.trailing_zeros() as u16;
+                    self.code.push(Instruction::Mov(SCRATCH, Value(left)));
+                    self.wrap(shift, false);
+                    self.code.push(Instruction::Mov(Value(result), SCRATCH));
+                    return Ok(());
+                }
+            }
+        }
         self.code.push(Instruction::Mov(SCRATCH, Value(left)));
         let instruction = match operator {
             Operator::Add => Instruction::Add(SCRATCH, Value(right)),
