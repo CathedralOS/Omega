@@ -5,7 +5,8 @@
 // For flat native outputs (`publish_flat_native_files`), we verify each linked
 // component's bytes against its product record, deduplicate shared component
 // locators so two receivers referencing the same export write one file while
-// keeping separate receipts, generate `omega-components.tsv`, and check all
+// keeping separate receipts, generate `omega-components.tsv` and
+// `omega-symbols.tsv`, and check all
 // root and component companion images for filename collisions or byte
 // disagreements. Every file is staged first (`stage_exact_bytes`) and installed
 // together (`install_staged_files`) so a conflict or I/O error leaves prior
@@ -133,6 +134,7 @@ fn publish_executable(
     }
     let mut component_receipts = Vec::new();
     let mut package_publication = None;
+    let symbol_map = artifact.machine_symbol_map_tsv();
     let output_path = if let Some(package_platform) = package_platform {
         let application_name = name.ok_or_else(|| {
             "Apple application package publication requires the retained authored application name"
@@ -153,6 +155,14 @@ fn publish_executable(
         let output_path = receipt.inner_executable_path().ok_or_else(|| {
             "Apple package publication produced no inner executable component".to_owned()
         })?;
+        // Keep the `.app` bundle strictly limited to its executable and plist;
+        // write the profiling symbol map beside the bundle in `build_dir`.
+        let staged_symbol_map = stage_exact_bytes(
+            &build_dir.join("omega-symbols.tsv"),
+            symbol_map.as_bytes(),
+            false,
+        )?;
+        install_staged_files(&[staged_symbol_map])?;
         package_publication = Some(receipt);
         output_path
     } else {
@@ -165,7 +175,11 @@ fn publish_executable(
                 .image()
                 .companion_images()
                 .iter()
-                .map(|file| (file.filename(), file.contents())),
+                .map(|file| (file.filename(), file.contents()))
+                .chain(std::iter::once((
+                    "omega-symbols.tsv",
+                    symbol_map.as_bytes(),
+                ))),
             components,
         )?;
         output_path
@@ -221,11 +235,12 @@ fn publish_dynamic_elf(
         )
     })?;
     let output_path = build_dir.join(output.file_name.as_ref());
+    let symbol_map = artifact.machine_symbol_map_tsv();
     let receipts = publish_flat_native_files(
         &output_path,
         &output.bytes,
         artifact.target(),
-        [],
+        std::iter::once(("omega-symbols.tsv", symbol_map.as_bytes())),
         components,
     )?;
     let receipt = publication.into_receipt(output_path);

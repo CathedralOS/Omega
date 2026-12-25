@@ -169,6 +169,13 @@ impl RetainedDynamicElfArtifact {
         &self.parts.image
     }
 
+    /// Renders the `omega-symbols.tsv` sidecar mapping emitted symbol names
+    /// back to Terminal machine IDs, `.text` offsets, sizes, provenance labels,
+    /// and declaration identities.
+    pub fn machine_symbol_map_tsv(&self) -> String {
+        super::symbol_map::render_machine_symbol_map(&self.parts.psi_artifact, &self.parts.object)
+    }
+
     pub const fn identity(&self) -> DynamicElfNativeArtifactIdentity {
         self.identity
     }

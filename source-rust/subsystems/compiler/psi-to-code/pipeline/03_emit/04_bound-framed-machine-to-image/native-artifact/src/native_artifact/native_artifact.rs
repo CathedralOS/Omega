@@ -41,6 +41,7 @@ mod identity;
 mod mixed_structural_scalar;
 pub(crate) mod provider_execution;
 mod riscv64;
+mod symbol_map;
 #[cfg(test)]
 mod tests;
 mod wasm;
@@ -859,6 +860,13 @@ impl RetainedNativeArtifact {
 
     pub const fn image(&self) -> &image_emission::ExecutableImage {
         &self.parts.image
+    }
+
+    /// Renders the `omega-symbols.tsv` sidecar mapping emitted symbol names
+    /// back to Terminal machine IDs, `.text` offsets, sizes, provenance labels,
+    /// and declaration identities.
+    pub fn machine_symbol_map_tsv(&self) -> String {
+        symbol_map::render_machine_symbol_map(&self.parts.psi_artifact, &self.parts.object)
     }
 
     pub fn inspect_native_code_layouts(
