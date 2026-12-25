@@ -861,10 +861,23 @@ machine decode_fast_op(
             };
             match ra.status == |codec|::CODEC_OK && r.offset <= site.payload_end {
                 false -> none,
-                true ->
+                true -> {
+                    let bin_kind: u8 = match {
+                        site.scalar.qualifications != 0u64 -> 0u8,
+                        sres_ty.tag == |places|::SCALAR_INTEGER && sres_ty.sub_tag == |places|::INT_WIRE_UNSIGNED && sres_ty.width_bits == 64u16 && (tag == 3u8 || tag == 5u8 || tag == 7u8 || tag == 14u8 || tag == 15u8 || tag == 16u8 || tag == 24u8 || tag == 25u8) ->
+                            1u8,
+                        tag == 11u8 || tag == 12u8 || tag == 13u8 -> 2u8,
+                        _ -> 0u8
+                    };
+                    let cmp_bw: u8 = match sres_ty.tag == |places|::SCALAR_BOOLEAN {
+                        true -> 8u8,
+                        false -> (sres_ty.width_bits & 255u16) as u8
+                    };
                     |st|::FastOp {
                         kind: |st|::FAST_OP_BIN_SCALAR,
                         op_tag: tag,
+                        aux_a: bin_kind,
+                        aux_b: cmp_bw,
                         aux_c: sres_ty.tag,
                         aux_d: sres_ty.sub_tag,
                         aux_u16: sres_ty.width_bits,
@@ -875,6 +888,7 @@ machine decode_fast_op(
                         d: site.scalar.qualifications,
                         ..
                     }
+                }
             }
         },
         tag == 40u8 && sres_id == 0u64 && site.place == 0u64 -> {
@@ -1337,6 +1351,7 @@ machine write_block_meta(
         param_st_id: fast_params.st_id,
         param_st_type: fast_params.st_type,
         term_fast_kind: term.fast_kind,
+        term_jump_u64_ready: false,
         term_arg_count: term.arg_count,
         term_st_count: term.st_arg_count,
         term_st_arg_acc: term.st_arg_acc,
@@ -1590,7 +1605,603 @@ machine resolve_machine_term_slots(
     }
 }
 
-machine finish_indexed_machine_blocks(
+machine mark_machine_jump_ready(
+    blocks_mut: @mutable [|st|::IndexedBlock],
+    start: u64,
+    count: u64,
+    offset: u64
+)
+    requires start <= blocks_mut.length && count <= blocks_mut.length - start && offset <= count
+    terminates by count - offset {
+    transition offset >= count {
+        true -> {},
+        false -> {
+            let slot: u64 = start + offset;
+            let fk: u8 = blocks_mut[slot].meta.term_fast_kind;
+            let sa: u32 = blocks_mut[slot].meta.term_slot_a;
+            let ready: bool8 = match fk == |st|::TERM_FAST_JUMP && blocks_mut[slot].meta.term_val_id == 0u64 && blocks_mut[slot].meta.term_target_b == 0u64
+                    && blocks_mut[slot].meta.term_st_count <= 1u8 && sa != 0u32 && blocks_mut[slot].meta.term_edge_a > 0u64 {
+                false -> false,
+                true -> {
+                    let tslot: u64 = (sa as u64) - 1u64;
+                    let ac: u8 = blocks_mut[slot].meta.term_arg_count;
+                    let stc: u8 = blocks_mut[slot].meta.term_st_count;
+                    let st_arg_id: u64 = blocks_mut[slot].meta.term_st_arg_id;
+                    let st_arg_acc: u8 = blocks_mut[slot].meta.term_st_arg_acc;
+                    match tslot < blocks_mut.length {
+                        false -> false,
+                        true -> {
+                            let tm: @|st|::BlockMeta = @blocks_mut[tslot].meta;
+                            let sc0_u64: bool8 = ac < 1u8 || (tm.param_sc0_ty.tag == |places|::SCALAR_INTEGER && tm.param_sc0_ty.sub_tag == |places|::INT_WIRE_UNSIGNED
+                                && tm.param_sc0_ty.width_bits == 64u16);
+                            let sc1_u64: bool8 = ac < 2u8 || (tm.param_sc1_ty.tag == |places|::SCALAR_INTEGER && tm.param_sc1_ty.sub_tag == |places|::INT_WIRE_UNSIGNED
+                                && tm.param_sc1_ty.width_bits == 64u16);
+                            let st_ok: bool8 = stc == 0u8 || (st_arg_id == tm.param_st_id && st_arg_acc == tm.param_st_acc);
+                            tm.scalar_params_only && tm.param_sc_count == ac && tm.param_st_count == stc && st_ok && sc0_u64 && sc1_u64
+                        }
+                    }
+                }
+            };
+            blocks_mut[slot].meta.term_jump_u64_ready = ready;
+            mark_machine_jump_ready(blocks_mut, start, count, offset + 1u64)
+        }
+    }
+}
+
+machine fast_op_reads_scalar(
+    op: @|st|::FastOp,
+    sid: u64
+) -> bool8 {
+    let k: u8 = op.kind;
+    let known_no_read: bool8 = k == |st|::FAST_OP_INT_CONST || k == |st|::FAST_OP_BOOL_CONST || k == |st|::FAST_OP_STRUCT_U64_RMW_IMM || k == |st|::FAST_OP_ESTABLISH_LITERAL
+        || k == |st|::FAST_OP_BYTE_SEQ_LEN || k == |st|::FAST_OP_STRUCT_SCALAR_READ || k == |st|::FAST_OP_STRUCT_BYTE_VIEW_STORE || k == |st|::FAST_OP_REBIND_SIMPLE
+        || k == |st|::FAST_OP_RELEASE_ROOT || k == |st|::FAST_OP_PROJ_SCALAR_READ || k == |st|::FAST_OP_LEAF_COPY_SIMPLE;
+    let known_cond_read: bool8 = k == |st|::FAST_OP_BOOL_NOT || k == |st|::FAST_OP_BIN_SCALAR || k == |st|::FAST_OP_BIN_U64_IMM || k == |st|::FAST_OP_CMP_BRANCH
+        || k == |st|::FAST_OP_STRUCT_SCALAR_STORE || k == |st|::FAST_OP_DIRECT_CALL || k == |st|::FAST_OP_ARRAY_ELEM_READ || k == |st|::FAST_OP_ARRAY_ELEM_WRITE
+        || k == |st|::FAST_OP_PROJ_SCALAR_WRITE;
+    match known_no_read {
+        true -> false,
+        false ->
+            match known_cond_read {
+                false -> true,
+                true ->
+                    match {
+                        k == |st|::FAST_OP_BOOL_NOT -> op.b == sid,
+                        k == |st|::FAST_OP_BIN_SCALAR -> op.b == sid || op.c == sid,
+                        k == |st|::FAST_OP_BIN_U64_IMM -> op.b == sid,
+                        k == |st|::FAST_OP_CMP_BRANCH -> op.a == sid || (op.aux_a == 0u8 && op.b == sid),
+                        k == |st|::FAST_OP_STRUCT_SCALAR_STORE -> op.c == sid,
+                        k == |st|::FAST_OP_DIRECT_CALL -> (op.aux_a >= 1u8 && op.d == sid) || (op.aux_a >= 2u8 && op.e == sid),
+                        k == |st|::FAST_OP_ARRAY_ELEM_READ -> op.aux_a != 1u8 && op.c == sid,
+                        k == |st|::FAST_OP_ARRAY_ELEM_WRITE -> (op.aux_a != 1u8 && op.b == sid) || op.c == sid,
+                        _ -> op.c == sid
+                    }
+            }
+    }
+}
+
+machine fast_op_stride(
+    op: @|st|::FastOp
+) -> u64 {
+    let k: u8 = op.kind;
+    match {
+        k == |st|::FAST_OP_BIN_U64_IMM -> 2u64,
+        k == |st|::FAST_OP_STRUCT_U64_RMW_IMM -> 4u64,
+        (k == |st|::FAST_OP_ARRAY_ELEM_READ || k == |st|::FAST_OP_ARRAY_ELEM_WRITE) && op.aux_a >= 2u8 -> 3u64,
+        k == |st|::FAST_OP_STRUCT_BYTE_VIEW_STORE && op.aux_a == 1u8 -> 2u64,
+        k == |st|::FAST_OP_CMP_BRANCH && op.aux_b >= 3u8 -> 2u64,
+        _ -> 1u64
+    }
+}
+
+machine block_ops_all_fast(
+    fast_ops: @[|st|::FastOp],
+    idx: u64,
+    end: u64
+) -> bool8
+    requires idx <= end && end <= fast_ops.length
+    terminates by end - idx {
+    transition idx >= end {
+        true -> true,
+        false ->
+            match fast_ops[idx].kind == |st|::FAST_OP_NONE {
+                true -> false,
+                false -> block_ops_all_fast(fast_ops, idx + 1u64, end)
+            }
+    }
+}
+
+machine machine_blocks_all_fast(
+    blocks: @[|st|::IndexedBlock],
+    fast_ops: @[|st|::FastOp],
+    start: u64,
+    count: u64,
+    offset: u64
+) -> bool8
+    requires start <=
+    blocks.length && count <=
+    blocks.length - start && offset <= count
+    terminates by count - offset {
+    transition offset >= count {
+        true -> true,
+        false -> {
+            let meta: @|st|::BlockMeta = @blocks[start + offset].meta;
+            let op_start: u64 = meta.op_start as u64;
+            let op_count: u64 = meta.op_count as u64;
+            match meta.term_fast_kind != |st|::TERM_FAST_NONE && op_start <= fast_ops.length && op_count <= fast_ops.length - op_start && block_ops_all_fast(
+                    fast_ops,
+                    op_start,
+                    op_start + op_count
+                ) {
+                false -> false,
+                true -> machine_blocks_all_fast(blocks, fast_ops, start, count, offset + 1u64)
+            }
+        }
+    }
+}
+
+machine block_reads_scalar_outside(
+    fast_ops: @[|st|::FastOp],
+    idx: u64,
+    end: u64,
+    sid: u64,
+    skip_lo: u64,
+    skip_hi: u64
+) -> bool8
+    requires idx <= end && end <= fast_ops.length
+    terminates by end - idx {
+    transition idx >= end {
+        true -> false,
+        false -> {
+            let in_skip: bool8 = idx >= skip_lo && idx <= skip_hi;
+            let st_raw: u64 = fast_op_stride(@fast_ops[idx]);
+            let rem: u64 = end - idx;
+            let step: u64 = match st_raw > 0u64 && st_raw <= rem {
+                true -> st_raw,
+                false -> 1u64
+            };
+            match !in_skip && fast_op_reads_scalar(@fast_ops[idx], sid) {
+                true -> true,
+                false -> block_reads_scalar_outside(fast_ops, idx + step, end, sid, skip_lo, skip_hi)
+            }
+        }
+    }
+}
+
+machine machine_reads_scalar_outside(
+    blocks: @[|st|::IndexedBlock],
+    fast_ops: @[|st|::FastOp],
+    start: u64,
+    count: u64,
+    offset: u64,
+    sid: u64,
+    skip_lo: u64,
+    skip_hi: u64,
+    skip_term_blk: u64
+) -> bool8
+    requires start <=
+    blocks.length && count <=
+    blocks.length - start && offset <= count
+    terminates by count - offset {
+    transition offset >= count {
+        true -> false,
+        false -> {
+            let blk_slot: u64 = start + offset;
+            let meta: @|st|::BlockMeta = @blocks[blk_slot].meta;
+            let check_term: bool8 = blk_slot != skip_term_blk;
+            let term_uses: bool8 = check_term && (meta.term_val_id == sid || (meta.term_arg_count >= 1u8 && meta.term_arg0_id == sid) || (meta.term_arg_count >= 2u8
+                && meta.term_arg1_id == sid));
+            let op_start: u64 = meta.op_start as u64;
+            let op_count: u64 = meta.op_count as u64;
+            match term_uses || op_start > fast_ops.length || op_count > fast_ops.length - op_start || block_reads_scalar_outside(
+                    fast_ops,
+                    op_start,
+                    op_start + op_count,
+                    sid,
+                    skip_lo,
+                    skip_hi
+                ) {
+                true -> true,
+                false -> machine_reads_scalar_outside(blocks, fast_ops, start, count, offset + 1u64, sid, skip_lo, skip_hi, skip_term_blk)
+            }
+        }
+    }
+}
+
+machine fuse_block_bin_imm_loop(
+    blocks: @[|st|::IndexedBlock],
+    fast_ops: @mutable [|st|::FastOp],
+    start: u64,
+    count: u64,
+    idx: u64,
+    end: u64
+)
+    requires start <=
+    blocks.length && count <=
+    blocks.length - start && idx <= end && end <= fast_ops.length
+    terminates by end - idx {
+    transition idx >= end || idx + 1u64 >= end {
+        true -> {},
+        false -> {
+            let nxt: u64 = idx + 1u64;
+            let is_u64_const: bool8 = fast_ops[idx].kind == |st|::FAST_OP_INT_CONST && fast_ops[idx].aux_c == |vals|::VAL_INT && fast_ops[idx].aux_d == |places|::INT_WIRE_UNSIGNED
+                && fast_ops[idx].aux_u16 == 64u16 && fast_ops[idx].d == 0u64;
+            let is_u64_bin: bool8 = fast_ops[nxt].kind == |st|::FAST_OP_BIN_SCALAR && (fast_ops[nxt].aux_a == 1u8 || fast_ops[nxt].aux_a == 2u8);
+            let cid: u64 = fast_ops[idx].a;
+            let right_match: bool8 = fast_ops[nxt].c == cid && fast_ops[nxt].b != cid;
+            let left_match: bool8 = fast_ops[nxt].b == cid && fast_ops[nxt].c != cid;
+            match is_u64_const && is_u64_bin && (right_match || left_match) && !machine_reads_scalar_outside(
+                    blocks,
+                    @fast_ops[..],
+                    start,
+                    count,
+                    0u64,
+                    cid,
+                    idx,
+                    nxt,
+                    blocks.length
+                ) {
+                false -> fuse_block_bin_imm_loop(blocks, fast_ops, start, count, idx + 1u64, end),
+                true -> {
+                    let bin_tag: u8 = fast_ops[nxt].op_tag;
+                    let bin_kind: u8 = fast_ops[nxt].aux_a;
+                    let bin_bw: u8 = fast_ops[nxt].aux_b;
+                    let dst_id: u64 = fast_ops[nxt].a;
+                    let src_id: u64 = match right_match {
+                        true -> fast_ops[nxt].b,
+                        false -> fast_ops[nxt].c
+                    };
+                    let imm_mode: u8 = match right_match {
+                        true -> bin_kind,
+                        false -> bin_kind +% 2u8
+                    };
+                    let imm_val: u64 = fast_ops[idx].e;
+                    fast_ops[idx].kind = |st|::FAST_OP_BIN_U64_IMM;
+                    fast_ops[idx].op_tag = bin_tag;
+                    fast_ops[idx].aux_a = imm_mode;
+                    fast_ops[idx].aux_b = bin_bw;
+                    fast_ops[idx].a = dst_id;
+                    fast_ops[idx].b = src_id;
+                    fast_ops[idx].e = imm_val;
+                    fuse_block_bin_imm_loop(blocks, fast_ops, start, count, idx + 2u64, end)
+                }
+            }
+        }
+    }
+}
+
+machine fuse_block_superops_loop(
+    blocks: @[|st|::IndexedBlock],
+    fast_ops: @mutable [|st|::FastOp],
+    start: u64,
+    count: u64,
+    idx: u64,
+    end: u64
+)
+    requires start <=
+    blocks.length && count <=
+    blocks.length - start && idx <= end && end <= fast_ops.length
+    terminates by end - idx {
+    transition idx >= end {
+        true -> {},
+        false -> {
+            let k0: u8 = fast_ops[idx].kind;
+            let rem: u64 = end - idx;
+            let rmw_hit: bool8 = match k0 == |st|::FAST_OP_PROJ_SCALAR_READ && end >= 4u64 && idx <= end - 4u64 {
+                false -> false,
+                true -> {
+                    let i1: u64 = idx + 1u64;
+                    let i3: u64 = idx + 3u64;
+                    let is_u64_rd: bool8 = fast_ops[idx].aux_c == |vals|::VAL_INT && fast_ops[idx].aux_d == |places|::INT_WIRE_UNSIGNED && fast_ops[idx].aux_u16 == 64u16;
+                    let t1: u64 = fast_ops[idx].a;
+                    let is_imm_arith: bool8 = fast_ops[i1].kind == |st|::FAST_OP_BIN_U64_IMM && (fast_ops[i1].aux_a == 1u8 || fast_ops[i1].aux_a == 3u8)
+                        && fast_ops[i1].b == t1;
+                    let t2: u64 = fast_ops[i1].a;
+                    let is_same_st: bool8 = fast_ops[i3].kind == |st|::FAST_OP_STRUCT_SCALAR_STORE && fast_ops[i3].a == fast_ops[idx].b && fast_ops[i3].c == t2;
+                    match is_u64_rd && is_imm_arith && is_same_st && !machine_reads_scalar_outside(
+                            blocks,
+                            @fast_ops[..],
+                            start,
+                            count,
+                            0u64,
+                            t1,
+                            idx,
+                            i3,
+                            blocks.length
+                        ) && !machine_reads_scalar_outside(blocks, @fast_ops[..], start, count, 0u64, t2, idx, i3, blocks.length) {
+                        false -> false,
+                        true -> {
+                            let pl_id: u64 = fast_ops[i3].a;
+                            let store_fid: u64 = fast_ops[i3].b;
+                            let proj_fidx: u64 = fast_ops[idx].c;
+                            let op_tag: u8 = fast_ops[i1].op_tag;
+                            let imm_mode: u8 = fast_ops[i1].aux_a;
+                            let imm_val: u64 = fast_ops[i1].e;
+                            fast_ops[idx].kind = |st|::FAST_OP_STRUCT_U64_RMW_IMM;
+                            fast_ops[idx].op_tag = op_tag;
+                            fast_ops[idx].aux_a = imm_mode;
+                            fast_ops[idx].a = pl_id;
+                            fast_ops[idx].b = store_fid;
+                            fast_ops[idx].c = proj_fidx;
+                            fast_ops[idx].d = 0u64;
+                            fast_ops[idx].e = 0u64;
+                            fast_ops[idx].f = 0u64;
+                            fast_ops[idx].g = imm_val;
+                            true
+                        }
+                    }
+                }
+            };
+            let arr_hit: bool8 = match !rmw_hit && k0 == |st|::FAST_OP_BIN_U64_IMM && end >= 3u64 && idx <= end - 3u64 {
+                false -> false,
+                true -> {
+                    let i2: u64 = idx + 2u64;
+                    let is_add: bool8 = (fast_ops[idx].op_tag == 3u8 || fast_ops[idx].op_tag == 24u8) && (fast_ops[idx].aux_a == 1u8 || fast_ops[idx].aux_a == 3u8);
+                    let tid: u64 = fast_ops[idx].a;
+                    let is_ard: bool8 = fast_ops[i2].kind == |st|::FAST_OP_ARRAY_ELEM_READ && fast_ops[i2].aux_a == 0u8 && fast_ops[i2].c == tid;
+                    let is_awr: bool8 = fast_ops[i2].kind == |st|::FAST_OP_ARRAY_ELEM_WRITE && fast_ops[i2].aux_a == 0u8 && fast_ops[i2].b == tid
+                        && fast_ops[i2].c != tid;
+                    match is_add && (is_ard || is_awr) && !machine_reads_scalar_outside(blocks, @fast_ops[..], start, count, 0u64, tid, idx, i2, blocks.length) {
+                        false -> false,
+                        true -> {
+                            let src_idx: u64 = fast_ops[idx].b;
+                            let imm_off: u64 = fast_ops[idx].e;
+                            let new_mode: u8 = match fast_ops[idx].op_tag == 24u8 {
+                                true -> 3u8,
+                                false -> 2u8
+                            };
+                            match is_ard {
+                                true -> {
+                                    let dst_s: u64 = fast_ops[i2].a;
+                                    let arr_p: u64 = fast_ops[i2].b;
+                                    fast_ops[idx].kind = |st|::FAST_OP_ARRAY_ELEM_READ;
+                                    fast_ops[idx].aux_a = new_mode;
+                                    fast_ops[idx].a = dst_s;
+                                    fast_ops[idx].b = arr_p;
+                                    fast_ops[idx].c = src_idx;
+                                    fast_ops[idx].d = imm_off;
+                                },
+                                false -> {
+                                    let arr_p: u64 = fast_ops[i2].a;
+                                    let val_s: u64 = fast_ops[i2].c;
+                                    fast_ops[idx].kind = |st|::FAST_OP_ARRAY_ELEM_WRITE;
+                                    fast_ops[idx].aux_a = new_mode;
+                                    fast_ops[idx].a = arr_p;
+                                    fast_ops[idx].b = src_idx;
+                                    fast_ops[idx].c = val_s;
+                                    fast_ops[idx].d = imm_off;
+                                }
+                            };
+                            true
+                        }
+                    }
+                }
+            };
+            let step: u64 = match {
+                rmw_hit -> 4u64,
+                arr_hit -> 3u64,
+                _ -> {
+                    let s: u64 = fast_op_stride(@fast_ops[idx]);
+                    match s > 0u64 && s <= rem {
+                        true -> s,
+                        false -> 1u64
+                    }
+                }
+            };
+            fuse_block_superops_loop(blocks, fast_ops, start, count, idx + step, end)
+        }
+    }
+}
+
+machine find_last_live_op_in_block(
+    fast_ops: @[|st|::FastOp],
+    idx: u64,
+    end: u64,
+    prev: u64
+) -> u64
+    requires idx <= end && end <= fast_ops.length
+    terminates by end - idx {
+    transition idx >= end {
+        true -> prev,
+        false -> {
+            let rem: u64 = end - idx;
+            let s: u64 = fast_op_stride(@fast_ops[idx]);
+            let step: u64 = match s > 0u64 && s <= rem {
+                true -> s,
+                false -> 1u64
+            };
+            find_last_live_op_in_block(fast_ops, idx + step, end, idx)
+        }
+    }
+}
+
+machine fuse_block_cmp_branch(
+    blocks: @[|st|::IndexedBlock],
+    fast_ops: @mutable [|st|::FastOp],
+    start: u64,
+    count: u64,
+    blk_slot: u64
+)
+    requires start <=
+    blocks.length && count <=
+    blocks.length - start && blk_slot <
+    blocks.length {
+    let meta: @|st|::BlockMeta = @blocks[blk_slot].meta;
+    let op_start: u64 = meta.op_start as u64;
+    let op_count: u64 = meta.op_count as u64;
+    match meta.term_fast_kind == |st|::TERM_FAST_CONDITIONAL && meta.term_slot_a != 0u32 && meta.term_slot_b != 0u32 && meta.term_edge_a > 0u64
+            && meta.term_edge_b > 0u64 && op_count >= 1u64 && op_start <= fast_ops.length && op_count <= fast_ops.length - op_start {
+        false -> {},
+        true -> {
+            let tslot_a: u64 = (meta.term_slot_a as u64) - 1u64;
+            let tslot_b: u64 = (meta.term_slot_b as u64) - 1u64;
+            match tslot_a < blocks.length && tslot_b < blocks.length && blocks[tslot_a].meta.zero_params && blocks[tslot_b].meta.zero_params {
+                false -> {},
+                true -> {
+                    let op_end: u64 = op_start + op_count;
+                    let last_idx: u64 = find_last_live_op_in_block(@fast_ops[..], op_start, op_end, op_end);
+                    match last_idx < op_end && last_idx < fast_ops.length {
+                        false -> {},
+                        true -> {
+                            let cid: u64 = meta.term_val_id;
+                            let k: u8 = fast_ops[last_idx].kind;
+                            let is_rr: bool8 = k == |st|::FAST_OP_BIN_SCALAR && fast_ops[last_idx].aux_a == 2u8 && fast_ops[last_idx].a == cid;
+                            let is_ri: bool8 = k == |st|::FAST_OP_BIN_U64_IMM && (fast_ops[last_idx].aux_a == 2u8 || fast_ops[last_idx].aux_a == 4u8)
+                                && fast_ops[last_idx].a == cid;
+                            let skip_hi: u64 = match is_ri && last_idx + 1u64 < op_end {
+                                true -> last_idx + 1u64,
+                                false -> last_idx
+                            };
+                            match (is_rr || is_ri) && !machine_reads_scalar_outside(blocks, @fast_ops[..], start, count, 0u64, cid, last_idx, skip_hi, blk_slot) {
+                                false -> {},
+                                true -> {
+                                    let cmp_tag: u8 = fast_ops[last_idx].op_tag;
+                                    let cmp_mode: u8 = match {
+                                        is_rr -> 0u8,
+                                        fast_ops[last_idx].aux_a == 2u8 -> 1u8,
+                                        _ -> 2u8
+                                    };
+                                    let work_c: u8 = match is_ri {
+                                        true -> 3u8,
+                                        false -> 2u8
+                                    };
+                                    let op_a: u64 = fast_ops[last_idx].b;
+                                    let op_b: u64 = match is_rr {
+                                        true -> fast_ops[last_idx].c,
+                                        false -> fast_ops[last_idx].e
+                                    };
+                                    fast_ops[last_idx].kind = |st|::FAST_OP_CMP_BRANCH;
+                                    fast_ops[last_idx].op_tag = cmp_tag;
+                                    fast_ops[last_idx].aux_a = cmp_mode;
+                                    fast_ops[last_idx].aux_b = work_c;
+                                    fast_ops[last_idx].a = op_a;
+                                    fast_ops[last_idx].b = op_b;
+                                    fast_ops[last_idx].c = tslot_a;
+                                    fast_ops[last_idx].d = tslot_b;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine fuse_block_tail_view_store(
+    blocks: @[|st|::IndexedBlock],
+    fast_ops: @mutable [|st|::FastOp],
+    blk_slot: u64
+)
+    requires blk_slot <
+    blocks.length {
+    let meta: @|st|::BlockMeta = @blocks[blk_slot].meta;
+    let op_start: u64 = meta.op_start as u64;
+    let op_count: u64 = meta.op_count as u64;
+    match meta.term_fast_kind == |st|::TERM_FAST_RETURN_UNIT && meta.term_val_id == 0u64 && meta.term_target_b == 0u64 && op_count >= 2u64 && op_start <= fast_ops.length
+            && op_count <= fast_ops.length - op_start {
+        false -> {},
+        true -> {
+            let op_end: u64 = op_start + op_count;
+            let last_idx: u64 = find_last_live_op_in_block(@fast_ops[..], op_start, op_end, op_end);
+            match last_idx > op_start && last_idx < op_end && last_idx < fast_ops.length {
+                false -> {},
+                true -> {
+                    let prev_idx: u64 = find_last_live_op_in_block(@fast_ops[..], op_start, last_idx, last_idx);
+                    match prev_idx < last_idx && prev_idx + 1u64 == last_idx && prev_idx < fast_ops.length && fast_ops[prev_idx].kind == |st|::FAST_OP_LEAF_COPY_SIMPLE
+                            && fast_ops[last_idx].kind == |st|::FAST_OP_STRUCT_BYTE_VIEW_STORE && fast_ops[last_idx].aux_a == 0u8 && fast_ops[last_idx].c == fast_ops[prev_idx].a {
+                        false -> {},
+                        true -> {
+                            let dest_p: u64 = fast_ops[last_idx].a;
+                            let store_fid: u64 = fast_ops[last_idx].b;
+                            let src_p: u64 = fast_ops[prev_idx].b;
+                            let dst_ty: u64 = fast_ops[last_idx].d;
+                            let fslot: u64 = fast_ops[last_idx].e;
+                            let copy_ty: u64 = fast_ops[prev_idx].c;
+                            fast_ops[prev_idx].kind = |st|::FAST_OP_STRUCT_BYTE_VIEW_STORE;
+                            fast_ops[prev_idx].aux_a = 1u8;
+                            fast_ops[prev_idx].a = dest_p;
+                            fast_ops[prev_idx].b = store_fid;
+                            fast_ops[prev_idx].c = src_p;
+                            fast_ops[prev_idx].d = dst_ty;
+                            fast_ops[prev_idx].e = fslot;
+                            fast_ops[prev_idx].f = 0u64;
+                            fast_ops[prev_idx].g = copy_ty;
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine fuse_machine_blocks_loop(
+    blocks: @[|st|::IndexedBlock],
+    fast_ops: @mutable [|st|::FastOp],
+    start: u64,
+    count: u64,
+    offset: u64
+)
+    requires start <=
+    blocks.length && count <=
+    blocks.length - start && offset <= count
+    terminates by count - offset {
+    transition offset >= count {
+        true -> {},
+        false -> {
+            let blk_slot: u64 = start + offset;
+            let meta: @|st|::BlockMeta = @blocks[blk_slot].meta;
+            let op_start: u64 = meta.op_start as u64;
+            let op_count: u64 = meta.op_count as u64;
+            match op_count >= 2u64 && op_start <= fast_ops.length && op_count <= fast_ops.length - op_start {
+                true -> {
+                    fuse_block_bin_imm_loop(blocks, fast_ops, start, count, op_start, op_start + op_count);
+                    fuse_block_superops_loop(blocks, fast_ops, start, count, op_start, op_start + op_count);
+                },
+                false -> {}
+            };
+            fuse_block_cmp_branch(blocks, fast_ops, start, count, blk_slot);
+            fuse_block_tail_view_store(blocks, fast_ops, blk_slot);
+            fuse_machine_blocks_loop(blocks, fast_ops, start, count, offset + 1u64)
+        }
+    }
+}
+
+machine fuse_machine_fast_ops_mut(
+    blocks_ro: @[|st|::IndexedBlock],
+    fast_ops_opt: @mutable |st|::OptionalBuffer<|st|::FastOp>,
+    start_slot: u64,
+    block_count: u64
+) {
+    transition @mutable fast_ops_opt.inner {
+        |st|::OptionalBufferInner::Empty -> {},
+        |st|::OptionalBufferInner::Live { buffer as fb } -> {
+            let fast_mut: @mutable [|st|::FastOp] = |dyn|::as_mut_slice::<|st|::FastOp>(@mutable fb);
+            match start_slot <= blocks_ro.length && block_count <= blocks_ro.length - start_slot && machine_blocks_all_fast(
+                    blocks_ro,
+                    @fast_mut[..],
+                    start_slot,
+                    block_count,
+                    0u64
+                ) {
+                true -> fuse_machine_blocks_loop(blocks_ro, fast_mut, start_slot, block_count, 0u64),
+                false -> {}
+            }
+        }
+    }
+}
+
+machine fuse_machine_fast_ops_ro(
+    blocks_opt: @|st|::OptionalBuffer<|st|::IndexedBlock>,
+    fast_ops_opt: @mutable |st|::OptionalBuffer<|st|::FastOp>,
+    start_slot: u64,
+    block_count: u64
+) {
+    let blocks_ro: @[|st|::IndexedBlock] = |st|::opt_as_slice::<|st|::IndexedBlock>(blocks_opt);
+    fuse_machine_fast_ops_mut(blocks_ro, fast_ops_opt, start_slot, block_count);
+}
+
+machine resolve_indexed_machine_blocks_mut(
     vm: @mutable |st|::InterpreterState,
     start_slot: u64,
     block_count: u64
@@ -1600,11 +2211,23 @@ machine finish_indexed_machine_blocks(
         |st|::OptionalBufferInner::Live { buffer } -> {
             let blks_mut: @mutable [|st|::IndexedBlock] = |dyn|::as_mut_slice::<|st|::IndexedBlock>(@mutable buffer);
             match start_slot <= blks_mut.length && block_count <= blks_mut.length - start_slot {
-                true -> resolve_machine_term_slots(blks_mut, start_slot, block_count, 0u64),
+                true -> {
+                    resolve_machine_term_slots(blks_mut, start_slot, block_count, 0u64);
+                    mark_machine_jump_ready(blks_mut, start_slot, block_count, 0u64);
+                },
                 false -> {}
             }
         }
     }
+}
+
+machine finish_indexed_machine_blocks(
+    vm: @mutable |st|::InterpreterState,
+    start_slot: u64,
+    block_count: u64
+) {
+    resolve_indexed_machine_blocks_mut(vm, start_slot, block_count);
+    fuse_machine_fast_ops_ro(@vm.blocks, @mutable vm.fast_ops, start_slot, block_count);
 }
 
 machine mark_machine_indexed(

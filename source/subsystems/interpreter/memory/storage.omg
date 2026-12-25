@@ -305,6 +305,7 @@ public data BlockMeta [copy] {
     param_st_id: u64;
     param_st_type: u64;
     term_fast_kind: u8;
+    term_jump_u64_ready: bool8;
     term_arg_count: u8;
     term_st_count: u8;
     term_st_arg_acc: u8;
@@ -374,6 +375,9 @@ public const FAST_OP_LEAF_COPY_SIMPLE: u8 = 14u8;
 public const FAST_OP_ARRAY_ELEM_READ: u8 = 15u8;
 public const FAST_OP_ARRAY_ELEM_WRITE: u8 = 16u8;
 public const FAST_OP_PROJ_SCALAR_WRITE: u8 = 17u8;
+public const FAST_OP_BIN_U64_IMM: u8 = 18u8;
+public const FAST_OP_STRUCT_U64_RMW_IMM: u8 = 19u8;
+public const FAST_OP_CMP_BRANCH: u8 = 20u8;
 
 public data FastOp [copy] {
     kind: u8;
