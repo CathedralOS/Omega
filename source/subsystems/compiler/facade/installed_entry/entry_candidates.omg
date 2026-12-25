@@ -672,6 +672,20 @@ machine installed_profile(
     }
 }
 
+machine first_imported_parent(
+    surface: @|projection|::LocalSurface,
+    out_parent: @mutable |projection|::ImportedParent
+) -> bool8 {
+    let imports: @[|projection|::ImportedParent] = |projection|::imports_slice(surface);
+    transition imports.length == 0 {
+        true -> false,
+        false -> {
+            $out_parent = imports[0];
+            true
+        }
+    }
+}
+
 // The selected entry owns the use alias. Resolve its remaining direct
 // parent (`HostedProgramEntry`) from the installed `entry/entry_shapes.omg`
 // companion file. Alternate and UEFI slots declare their parents locally.
@@ -689,9 +703,11 @@ machine complete_parents(
     let index: u64 = workspace.file_index;
     let count: u64 = sources.file_count;
     let first: u64 = sources.files[0].source_id;
+    mutable parent: |projection|::ImportedParent = |projection|::ImportedParent { .. };
+    let has_parent: bool8 = first_imported_parent(surface, @mutable parent);
     transition {
         slot.slot_kind == |targets|::ENTRY_SLOT_KIND_ALTERNATE || slot.owner == |targets|::PROFILE_UEFI_X64 -> surface.import_count == 0,
-        surface.import_count != 1 || !shapes.is_selected || index >= count || count > sources.files.length || first > 4294967295 || count > 4294967295 - first ->
+        !has_parent || surface.import_count != 1 || !shapes.is_selected || index >= count || count > sources.files.length || first > 4294967295 || count > 4294967295 - first ->
             false,
         shapes.source_id > 4294967295 || !consecutive(@sources.files[..count], first, 0) -> false,
         _ -> {
@@ -702,7 +718,6 @@ machine complete_parents(
             let shapes_size: u64 = shapes.source.length;
             let shapes_route: u64 = shapes.relative_source.offset;
             let shapes_route_len: u64 = shapes.relative_source.length;
-            let parent: |projection|::ImportedParent = surface.imports[0];
             transition {
                 start > input.length || size > input.length - start -> false,
                 shapes_start > input.length || shapes_size > input.length - shapes_start -> false,
