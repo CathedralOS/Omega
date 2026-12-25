@@ -9,7 +9,7 @@ public boundary trait PosixCanonicalLibc {
 }
 
 public boundary trait PosixErrno {
-    machine slot(
-    ) -> @i32
+    machine slot<'errno>(
+    ) -> @'errno i32
         reaches none;
 }
