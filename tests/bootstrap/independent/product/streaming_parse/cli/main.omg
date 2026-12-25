@@ -516,12 +516,14 @@ machine read_parser_sources(
     reaches |vm|::OsPageMemory + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
     crashes? Trap
     crashes? Abort {
-    let parser_paths: [@[u8]; 9] = [
+    let parser_paths: [@[u8]; 11] = [
         "bootstrap/omega/compiler/representations.epsilon",
         "bootstrap/omega/compiler/request/request_and_utf8.epsilon",
         "bootstrap/omega/compiler/source-to-tokens/byte_classes.epsilon",
         "bootstrap/omega/compiler/source-to-tokens/scan.epsilon",
+        "bootstrap/omega/compiler/parser/unit_set.epsilon",
         "bootstrap/omega/compiler/parser/parser.epsilon",
+        "bootstrap/omega/compiler/parser/ast_helpers.epsilon",
         "bootstrap/omega/compiler/packages/source_set.epsilon",
         "bootstrap/omega/compiler/parser/file_imports.epsilon",
         "bootstrap/omega/compiler/parser/type_operands.epsilon",

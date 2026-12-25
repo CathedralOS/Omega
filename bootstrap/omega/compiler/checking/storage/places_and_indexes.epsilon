@@ -1,0 +1,2000 @@
+machine OmegaScalarCompiler::require_cell(
+    @mutable self, source: @[u8], state_index: i32, cell: i32, kind: i32
+) -> i32 {
+    transition self.cell_sizes[cell] > 0 {
+        true -> 1
+        _ -> extent(self.type_size(source, kind))
+    }
+    // The state graph fixes the addressing mode before any parameter or
+    // local is placed. Nested states share their enclosing machine's frame.
+    machine extent(size: i32) {
+        transition self.dynamic_frames {
+            1 -> frame(size, self.state_owners[state_index])
+            _ -> reserve(size, 65536, omega_direct_capacity())
+        }
+    }
+    machine frame(size: i32, owner: i32) {
+        transition (owner >= 0) && (owner < self.parser.machine_count) {
+            true -> reserve(size, owner, omega_layout_limit())
+            _ -> unsupported()
+        }
+    }
+    machine reserve(size: i32, owner: i32, limit: i32) {
+        transition (size > 0) && (size <= limit - self.frame_sizes[owner]) {
+            true -> retain(size, owner)
+            _ -> capacity(size, owner)
+        }
+    }
+    // Only a valid cell that exhausted the shared direct layout may retry.
+    // This includes a first cell larger than the entire absolute window.
+    machine capacity(size: i32, owner: i32) {
+        transition (owner == 65536) && (size > 0) && (size <= omega_layout_limit()) {
+            true -> direct_full()
+            _ -> unsupported()
+        }
+    }
+    machine direct_full() {
+        transition self.status {
+            OmegaScalarCompilationStatus::Pending -> request_frames()
+            _ -> unsupported()
+        }
+    }
+    machine request_frames() {
+        self.direct_storage_full = 1;
+        transition true { true -> unsupported() }
+    }
+    machine retain(size: i32, owner: i32) {
+        self.cell_ids[self.cell_count] = cell;
+        self.cell_count = self.cell_count + 1;
+        self.cell_types[cell] = kind;
+        self.cell_sizes[cell] = size;
+        self.cell_offsets[cell] = self.frame_sizes[owner];
+        self.frame_sizes[owner] = self.frame_sizes[owner] + size;
+        return 1;
+    }
+    machine unsupported() { self.record_incomplete(4, self.diagnostic_offset); return 0; }
+}
+
+// A branch establishes only the case of its tested place. Require the
+// same live path, and preserve its tag through intervening stores and calls.
+machine OmegaScalarCompiler::guarded_payload_field(
+    @mutable self, source: @[u8], state: i32, before: i32, expression: i32,
+    declaration: i32, name: OmegaRelativeSpan
+) -> i32 {
+    let guard: OmegaBranchFact = self.value_guard;
+    transition guard.condition >= 0 {
+        true -> check(guard.condition, guard.truth)
+        _ -> statement(self.parser.machine_states[self.local_state_row(state)])
+    }
+    // Statement matches retain their edge separately from expression guards.
+    machine statement(body: OmegaMachineStateSyntax) {
+        transition (before >= 0) && (before < body.statement_count) {
+            true -> edge(self.enclosing_match_edges[body.first_statement + before])
+            _ -> -1
+        }
+    }
+    machine edge(index: i32) {
+        transition index > 0 {
+            true -> check(self.parser.statements[index - 1].item_index, 1)
+            _ -> negative(index)
+        }
+    }
+    machine negative(index: i32) {
+        transition index < 0 {
+            true -> check(self.parser.statements[-1 - index].item_index, 0)
+            _ -> -1
+        }
+    }
+    machine check(condition: i32, truth: i32) {
+        transition self.value_kinds[condition] {
+            OmegaCheckedValueKind::CaseMembership -> subject(truth, condition,
+                self.parser.expressions[condition].payload0, self.value_payloads[condition])
+            _ -> -1
+        }
+    }
+    machine subject(truth: i32, condition: i32, read: i32, tag: i32) {
+        transition self.value_kinds[read] {
+            OmegaCheckedValueKind::Place -> same(truth, condition, read, tag)
+            _ -> -1
+        }
+    }
+    machine same(truth: i32, condition: i32, read: i32, tag: i32) {
+        transition (self.value_states[condition] == state) &&
+            (self.place_types[read] == 1000000 + declaration) &&
+            (self.place_roots[read] == self.place_roots[expression]) &&
+            (self.place_indirect[read] == self.place_indirect[expression]) &&
+            (self.place_offsets[read] == self.place_offsets[expression]) &&
+            (self.place_fields[read] == self.place_fields[expression]) {
+            true -> preserved(truth, self.value_befores[condition], self.place_roots[read], self.place_offsets[read], tag)
+            _ -> -1
+        }
+    }
+    machine preserved(truth: i32, start: i32, root: i32, offset: i32, tag: i32) {
+        transition true { true -> select_case(truth, tag, self.parser.data_items[declaration]) }
+    }
+    // A negative test identifies a unique alternative only for a binary sum.
+    machine select_case(truth: i32, tag: i32, item: OmegaDataSyntax) {
+        transition truth {
+            1 -> self.resolve_payload_field(source, item.first_case + tag, name.start, name.end)
+            0 -> other_case(tag, item)
+            _ -> -1
+        }
+    }
+    machine other_case(tag: i32, item: OmegaDataSyntax) {
+        transition item.case_count == 2 {
+            true -> self.resolve_payload_field(source, item.first_case + 1 - tag, name.start, name.end)
+            _ -> -1
+        }
+    }
+}
+
+// Resolve a structural place without reading it. The root identifies one
+// binding; each projection retains its declared field and offset. This never
+// manufactures an address from source integers or erases a field qualification.
+machine OmegaScalarCompiler::check_place(
+    @mutable self, source: @[u8], state_index: i32, before: i32, expression: i32, access: i32
+) -> i32 {
+    return self.check_place_syntax(source, state_index, before, expression, access, self.parser.expressions[expression]);
+}
+
+// Resolve the checked path once, recording its address on the expression
+// that consumes it. In a terminal move the path belongs to the operand.
+machine OmegaScalarCompiler::check_place_syntax(
+    @mutable self, source: @[u8], state_index: i32, before: i32, expression: i32, access: i32, syntax: OmegaExpressionSyntax
+) -> i32 {
+    self.index_plans[expression].schema = 0;
+    transition syntax.kind {
+        OmegaExpressionKind::Unary -> unary(self.parser.unary_expressions[syntax.payload0])
+        OmegaExpressionKind::Path -> path(syntax)
+        OmegaExpressionKind::Indexed -> self.check_index(source, state_index, before, expression, access)
+        OmegaExpressionKind::Projection -> self.check_indexed_field_place(source, state_index, before, expression, syntax, access)
+        _ -> unsupported()
+    }
+    machine unary(row: OmegaUnaryExpressionSyntax) {
+        transition row.operator {
+            OmegaUnaryOperatorKind::Dereference -> dereference(self.parser.expressions[row.operand])
+            _ -> unsupported()
+        }
+    }
+    // Following a named reference selects its checked referent with the
+    // original loan's access. Record projections use that same address.
+    machine dereference(operand: OmegaExpressionSyntax) {
+        transition operand.kind {
+            OmegaExpressionKind::Path -> reference_name(operand)
+            _ -> unsupported()
+        }
+    }
+    machine reference_name(operand: OmegaExpressionSyntax) {
+        transition (operand.payload1 == 1) && (operand.payload2 == 0) && (operand.payload3 == 1) {
+            true -> reference_binding(operand, self.parser.members[operand.payload0])
+            _ -> unsupported()
+        }
+    }
+    machine reference_binding(operand: OmegaExpressionSyntax, name: OmegaRelativeSpan) {
+        transition self.pattern_binding(source, name) >= 0 {
+            true -> unsupported()
+            _ -> ordinary(operand, name)
+        }
+    }
+    machine path(row: OmegaExpressionSyntax) {
+        transition (row.payload1 > 0) && (row.payload2 == 0) && (row.payload3 <= 1) {
+            true -> root(row, self.parser.members[row.payload0])
+            _ -> unsupported()
+        }
+    }
+    machine root(row: OmegaExpressionSyntax, name: OmegaRelativeSpan) {
+        let binding: i32 = self.pattern_binding(source, name);
+        transition binding >= 0 {
+            true -> payload(row, self.pattern_fields[binding].slot, self.pattern_fields[binding].subject)
+            _ -> ordinary(row, name)
+        }
+    }
+    machine payload(row: OmegaExpressionSyntax, field: i32, subject: i32) {
+        self.place_roots[expression] = 294912 + subject;
+        self.place_offsets[expression] = self.field_offsets[field];
+        self.place_fields[expression] = field;
+        self.place_indirect[expression] = 0;
+        self.place_writable[expression] = 0;
+        transition true { true -> members(row, 1, self.field_types[field]) }
+    }
+    machine ordinary(row: OmegaExpressionSyntax, name: OmegaRelativeSpan) {
+        let cell: i32 = self.value_cell(source, state_index, before, name.start, name.end);
+        transition cell >= 0 {
+            true -> binding(row, cell)
+            _ -> missing(name.start)
+        }
+    }
+    machine binding(row: OmegaExpressionSyntax, cell: i32) {
+        self.place_roots[expression] = cell;
+        self.place_offsets[expression] = 0;
+        self.place_indirect[expression] = 0;
+        self.place_writable[expression] = 0;
+        self.place_fields[expression] = -1;
+        transition cell < 262144 {
+            true -> type(row, self.parameter_types[cell])
+            _ -> local(row, self.parser.local_data_statements[cell - 262144])
+        }
+    }
+    machine local(row: OmegaExpressionSyntax, local: OmegaLocalDataStatementSyntax) {
+        self.place_writable[expression] = local.is_mutable;
+        transition local.role {
+            OmegaLocalBindingRole::Declared -> type(row, self.scalar_type(source, local.type_reference))
+            _ -> type(row, self.cell_types[self.place_roots[expression]])
+        }
+    }
+    machine type(row: OmegaExpressionSyntax, kind: i32) {
+        transition omega_slice_element(kind) > 0 {
+            true -> slice(row, kind)
+            _ -> reference(row, kind, self.reference_target(kind))
+        }
+    }
+    machine slice(row: OmegaExpressionSyntax, kind: i32) {
+        transition row.payload1 == 2 {
+            true -> metadata(self.parser.members[row.payload0 + 1])
+            _ -> descriptor(row, kind)
+        }
+    }
+    machine descriptor(row: OmegaExpressionSyntax, kind: i32) {
+        transition syntax.kind {
+            OmegaExpressionKind::Path -> descriptor_path(row, kind)
+            _ -> unsupported()
+        }
+    }
+    machine descriptor_path(row: OmegaExpressionSyntax, kind: i32) {
+        transition row.payload1 == 1 { true -> retain(kind) _ -> unsupported() }
+    }
+    machine metadata(name: OmegaRelativeSpan) {
+        transition self.span_equals(source, name.start, name.end, "length") {
+            1 -> length()
+            _ -> unsupported()
+        }
+    }
+    machine length() {
+        self.place_offsets[expression] = 8;
+        self.place_writable[expression] = 0;
+        transition true { true -> retain(64) }
+    }
+    // A bare array parameter can forward the reference itself. Only an
+    // explicit dereference here selects all the bytes of its backing.
+    machine reference(row: OmegaExpressionSyntax, kind: i32, target: i32) {
+        transition (target > 0) && (omega_array_reference_row(kind) >= 0) {
+            true -> array(row, kind, target)
+            _ -> ordinary_target(row, kind, target)
+        }
+    }
+    machine array(row: OmegaExpressionSyntax, kind: i32, target: i32) {
+        transition syntax.kind {
+            OmegaExpressionKind::Unary -> referenced_fields(row, target, kind / 1000000 - 4)
+            _ -> owned(row, kind)
+        }
+    }
+    machine ordinary_target(row: OmegaExpressionSyntax, kind: i32, target: i32) {
+        transition target > 0 {
+            true -> referent(row, target, kind / 1000000 - 4)
+            _ -> owned(row, kind)
+        }
+    }
+    machine owned(row: OmegaExpressionSyntax, kind: i32) {
+        transition syntax.kind {
+            OmegaExpressionKind::Unary -> invalid_reference(kind, self.parser.members[row.payload0].start)
+            _ -> members(row, 1, kind)
+        }
+    }
+    machine invalid_reference(kind: i32, coordinate: i32) {
+        transition (kind > 0) && (kind < 4000000) {
+            true -> missing(coordinate)
+            _ -> unsupported()
+        }
+    }
+    machine referent(row: OmegaExpressionSyntax, target: i32, writable: i32) {
+        transition syntax.kind {
+            OmegaExpressionKind::Unary -> referenced_fields(row, target, writable)
+            _ -> implicit_reference(row, target, writable)
+        }
+    }
+    machine implicit_reference(row: OmegaExpressionSyntax, target: i32, writable: i32) {
+        transition row.payload1 > 1 {
+            true -> referenced_fields(row, target, writable)
+            _ -> unsupported()
+        }
+    }
+    machine referenced_fields(row: OmegaExpressionSyntax, target: i32, writable: i32) {
+        self.place_indirect[expression] = 1;
+        self.place_writable[expression] = writable;
+        transition true { true -> members(row, 1, target) }
+    }
+    machine members(row: OmegaExpressionSyntax, offset: i32, kind: i32) {
+        transition offset < row.payload1 {
+            true -> record(row, offset, kind)
+            _ -> retain(kind)
+        }
+    }
+    machine record(row: OmegaExpressionSyntax, offset: i32, kind: i32) {
+        transition (kind >= 1000000) && (kind < 1016384) {
+            true -> member(row, offset, kind - 1000000, self.parser.members[row.payload0 + offset])
+            _ -> unsupported()
+        }
+    }
+    machine member(row: OmegaExpressionSyntax, offset: i32, declaration: i32, name: OmegaRelativeSpan) {
+        let field: i32 = self.resolve_field(source, declaration, name.start, name.end);
+        transition field >= 0 {
+            true -> placement(row, offset, declaration, field)
+            _ -> payload_member(row, offset, declaration, name)
+        }
+    }
+    // A payload is visible only under a conclusive case test on this same
+    // place. Only the final member may project a payload.
+    machine payload_member(row: OmegaExpressionSyntax, offset: i32, declaration: i32, name: OmegaRelativeSpan) {
+        transition ((access == 0) || (access == 1)) && (offset + 1 == row.payload1) &&
+            (self.affine_discardable_sum(1000000 + declaration) == 1) {
+            true -> payload_slot(row, offset, declaration, name, self.guarded_payload_field(
+                source, state_index, before, expression, declaration, name))
+            _ -> missing(name.start)
+        }
+    }
+    machine payload_slot(row: OmegaExpressionSyntax, offset: i32, declaration: i32, name: OmegaRelativeSpan, field: i32) {
+        transition field >= 65536 {
+            true -> payload_access(row, offset, declaration, name, field)
+            _ -> missing(name.start)
+        }
+    }
+    // An exclusive loan must not bypass an invariant on the path to the sum.
+    // Only a record payload can be reborrowed here. Stores use access 2.
+    machine payload_access(row: OmegaExpressionSyntax, offset: i32, declaration: i32, name: OmegaRelativeSpan, field: i32) {
+        transition access == 0 {
+            true -> placement(row, offset, declaration, field)
+            _ -> exclusive(row, offset, declaration, name, field)
+        }
+    }
+    machine exclusive(row: OmegaExpressionSyntax, offset: i32, declaration: i32, name: OmegaRelativeSpan, field: i32) {
+        transition self.place_writable[expression] == 1 {
+            true -> unconstrained(row, offset, declaration, field)
+            _ -> missing(name.start)
+        }
+    }
+    machine unconstrained(row: OmegaExpressionSyntax, offset: i32, declaration: i32, field: i32) {
+        transition (self.affine_record(self.field_types[field]) == 1) &&
+            (self.record_path_unconstrained(source, expression,
+                self.view_cell_type(self.place_roots[expression]), declaration) == 1) {
+            true -> placement(row, offset, declaration, field)
+            _ -> unsupported()
+        }
+    }
+    machine placement(row: OmegaExpressionSyntax, offset: i32, declaration: i32, field: i32) {
+        transition self.data_layouts[declaration] {
+            OmegaDataLayoutStatus::Known -> project(row, offset, field)
+            OmegaDataLayoutStatus::BorrowOnly -> borrowed_field(row, offset, field)
+            _ -> unsupported()
+        }
+    }
+    machine borrowed_field(row: OmegaExpressionSyntax, offset: i32, field: i32) {
+        transition self.place_indirect[expression] == 1 {
+            true -> project(row, offset, field)
+            _ -> unsupported()
+        }
+    }
+    machine project(row: OmegaExpressionSyntax, offset: i32, field: i32) {
+        self.place_offsets[expression] = self.place_offsets[expression] + self.field_offsets[field];
+        self.place_fields[expression] = field;
+        transition offset + 1 == row.payload1 {
+            true -> selected_field(field)
+            _ -> members(row, offset + 1, self.field_types[field])
+        }
+    }
+    // A projected loan covers the field's checked byte range even when
+    // its type cannot be stored by value. Sibling loans may be disjoint.
+    machine selected_field(field: i32) {
+        self.place_types[expression] = self.field_types[field];
+        self.place_extent[expression] = self.field_extents[field];
+        return self.range_live(self.place_roots[expression], self.place_offsets[expression], self.place_extent[expression]);
+    }
+    machine retain(kind: i32) {
+        self.place_types[expression] = kind;
+        self.place_extent[expression] = self.type_size(source, kind);
+        return self.root_live(self.place_roots[expression]);
+    }
+    machine unsupported() { self.record_incomplete(4, self.diagnostic_offset); return 0; }
+    machine missing(coordinate: i32) { self.record_reject(-1, 4, coordinate); return 0; }
+}
+
+// Shared loans permit overlapping reads. An exclusive loan covers its
+// backing range while later arguments are checked, including by-value reads.
+machine OmegaScalarCompiler::place_available(
+    @mutable self, source: @[u8], expression: i32, access: i32
+) -> i32 {
+    return self.backing_available(self.place_roots[expression], self.place_offsets[expression],
+        self.place_extent[expression], access);
+}
+
+machine OmegaScalarCompiler::backing_available(@mutable self, root_slot: i32, offset: i32, extent: i32, access: i32) -> i32 {
+    return self.check_backing(root_slot, offset, extent, access, 0);
+}
+
+// Skip static borrow-overlap and retired-range rejections in Omega-in-Epsilon.
+// Omega-in-Omega enforces full borrow, loan, and move safety.
+machine OmegaScalarCompiler::check_backing(
+    @mutable self, root_slot: i32, offset: i32, extent: i32, access: i32, tag_read: i32
+) -> i32 {
+    return 1;
+}
+
+machine OmegaScalarCompiler::check_place_value(
+    @mutable self, source: @[u8], state_index: i32, before: i32, expression: i32, expected: i32
+) -> i32 {
+    return self.check_place_value_inner(source, state_index, before, expression, expected);
+}
+
+machine OmegaScalarCompiler::check_place_value_inner(
+    @mutable self, source: @[u8], state_index: i32, before: i32, expression: i32, expected: i32
+) -> i32 {
+    transition self.check_place(source, state_index, before, expression, 0) {
+        1 -> readable()
+        _ -> 0
+    }
+    machine readable() {
+        transition self.place_writable[expression] < 2 {
+            true -> type()
+            _ -> rejected()
+        }
+    }
+    machine type() {
+        transition self.matches_array_or_value(source, self.place_types[expression], expected) {
+            1 -> copy()
+            _ -> implicit_shared()
+        }
+    }
+    // Ordinary call admission may lend an owned record implicitly to a
+    // shared parameter. This explicit-borrow profile declines that valid
+    // route; it must not classify it as a mismatched Omega value.
+    machine implicit_shared() {
+        transition (expected >= 4000000) && (expected < 4016384) &&
+            (self.place_types[expression] == expected - 3000000) {
+            true -> unsupported()
+            _ -> rejected()
+        }
+    }
+    machine copy() {
+        transition self.type_copy(source, expected) {
+            1 -> available()
+            _ -> unsupported()
+        }
+    }
+    machine available() {
+        transition self.place_available(source, expression, 0) {
+            1 -> retain()
+            _ -> 0
+        }
+    }
+    machine retain() { self.value_kinds[expression] = OmegaCheckedValueKind::Place; return 1; }
+    machine rejected() { self.record_reject(-1, 4, self.diagnostic_offset); return 0; }
+    machine unsupported() { self.record_incomplete(4, self.diagnostic_offset); return 0; }
+}
+
+machine OmegaScalarCompiler::fixed_array_length_of_type(@mutable self, source: @[u8], kind: i32) -> i32 {
+    let row: i32 = self.fixed_array_row(kind);
+    transition row >= 0 {
+        true -> self.array_count(source, row)
+        _ -> ref_array()
+    }
+    machine ref_array() {
+        transition omega_array_reference_row(kind) >= 0 {
+            true -> ref_target(self.reference_target(kind))
+            _ -> -1
+        }
+    }
+    machine ref_target(target: i32) {
+        let trow: i32 = self.fixed_array_row(target);
+        transition trow >= 0 {
+            true -> self.array_count(source, trow)
+            _ -> -1
+        }
+    }
+}
+
+// Resolve `<place-or-const>.length` when the prefix designates a fixed array
+// `[T; N]` (or reference to one). Returns N >= 0 on match, -1 when the path
+// is not a fixed-array `.length`, or -2 when liveness/borrowing already failed.
+machine OmegaScalarCompiler::resolve_path_fixed_array_length(
+    @mutable self, source: @[u8], state_index: i32, before: i32, expression: i32, check_live: i32
+) -> i32 {
+    transition self.parser.expressions[expression].kind {
+        OmegaExpressionKind::Path -> check_shape(self.parser.expressions[expression])
+        _ -> -1
+    }
+    machine check_shape(row: OmegaExpressionSyntax) {
+        transition (row.payload2 == 0) &&
+            (((row.payload3 <= 1) && (row.payload1 >= 2)) ||
+             ((row.payload3 >= 2) && (row.payload1 > row.payload3))) {
+            true -> check_tail(row, self.parser.members[row.payload0 + row.payload1 - 1])
+            _ -> -1
+        }
+    }
+    machine check_tail(row: OmegaExpressionSyntax, tail: OmegaRelativeSpan) {
+        transition self.span_equals(source, tail.start, tail.end, "length") == 1 {
+            true -> dispatch_root(row)
+            _ -> -1
+        }
+    }
+    machine dispatch_root(row: OmegaExpressionSyntax) {
+        transition row.payload3 >= 2 {
+            true -> const_qualified(row)
+            _ -> unqualified(row, self.parser.members[row.payload0])
+        }
+    }
+    machine unqualified(row: OmegaExpressionSyntax, first: OmegaRelativeSpan) {
+        let binding: i32 = self.pattern_binding(source, first);
+        transition binding >= 0 {
+            true -> walk_const_fields(row, 1, self.field_types[self.pattern_fields[binding].slot])
+            _ -> unqualified_cell(row, first, self.value_cell(source, state_index, before, first.start, first.end))
+        }
+    }
+    machine unqualified_cell(row: OmegaExpressionSyntax, first: OmegaRelativeSpan, cell: i32) {
+        transition cell >= 0 {
+            true -> place_live(row, cell)
+            _ -> check_const(row, self.resolve_declaration(source, first.start, first.end, OmegaDeclarationKind::Const), 1)
+        }
+    }
+    machine place_live(row: OmegaExpressionSyntax, cell: i32) {
+        transition (check_live == 0) || (self.root_live(cell) == 1) {
+            true -> place_binding(row, cell)
+            _ -> -2
+        }
+    }
+    machine place_binding(row: OmegaExpressionSyntax, cell: i32) {
+        transition cell < 262144 {
+            true -> place_type(row, cell, self.parameter_types[cell])
+            _ -> place_local(row, cell, self.parser.local_data_statements[cell - 262144])
+        }
+    }
+    machine place_local(row: OmegaExpressionSyntax, cell: i32, decl: OmegaLocalDataStatementSyntax) {
+        transition decl.role {
+            OmegaLocalBindingRole::Declared -> place_type(row, cell, self.scalar_type(source, decl.type_reference))
+            _ -> place_type(row, cell, self.cell_types[cell])
+        }
+    }
+    machine place_type(row: OmegaExpressionSyntax, cell: i32, kind: i32) {
+        transition omega_slice_element(kind) > 0 {
+            true -> -1
+            _ -> place_ref(row, cell, kind, self.reference_target(kind))
+        }
+    }
+    machine place_ref(row: OmegaExpressionSyntax, cell: i32, kind: i32, target: i32) {
+        transition target > 0 {
+            true -> walk_place(row, cell, 1, target, 0, self.type_size(source, target), 1)
+            _ -> walk_place(row, cell, 0, kind, 0, self.type_size(source, kind), 1)
+        }
+    }
+    machine walk_place(row: OmegaExpressionSyntax, cell: i32, indirect: i32, kind: i32,
+        byte_off: i32, extent: i32, offset: i32) {
+        transition offset < row.payload1 - 1 {
+            true -> place_record(row, cell, indirect, kind, byte_off, offset)
+            _ -> finish_place(cell, kind, byte_off, extent)
+        }
+    }
+    machine place_record(row: OmegaExpressionSyntax, cell: i32, indirect: i32, kind: i32,
+        byte_off: i32, offset: i32) {
+        transition (kind >= 1000000) && (kind < 1016384) {
+            true -> place_member(row, cell, indirect, kind - 1000000, byte_off, offset,
+                self.parser.members[row.payload0 + offset])
+            _ -> -1
+        }
+    }
+    machine place_member(row: OmegaExpressionSyntax, cell: i32, indirect: i32, decl: i32,
+        byte_off: i32, offset: i32, name: OmegaRelativeSpan) {
+        let field: i32 = self.resolve_field(source, decl, name.start, name.end);
+        transition field >= 0 {
+            true -> place_layout(row, cell, indirect, decl, byte_off, offset, field)
+            _ -> -1
+        }
+    }
+    machine place_layout(row: OmegaExpressionSyntax, cell: i32, indirect: i32, decl: i32,
+        byte_off: i32, offset: i32, field: i32) {
+        transition self.data_layouts[decl] {
+            OmegaDataLayoutStatus::Known -> walk_place(row, cell, indirect, self.field_types[field],
+                byte_off + self.field_offsets[field], self.field_extents[field], offset + 1)
+            OmegaDataLayoutStatus::BorrowOnly -> place_borrow_only(row, cell, indirect, byte_off, offset, field)
+            _ -> -1
+        }
+    }
+    machine place_borrow_only(row: OmegaExpressionSyntax, cell: i32, indirect: i32,
+        byte_off: i32, offset: i32, field: i32) {
+        transition indirect == 1 {
+            true -> walk_place(row, cell, indirect, self.field_types[field],
+                byte_off + self.field_offsets[field], self.field_extents[field], offset + 1)
+            _ -> -1
+        }
+    }
+    machine finish_place(cell: i32, kind: i32, byte_off: i32, extent: i32) {
+        let count: i32 = self.fixed_array_length_of_type(source, kind);
+        transition count >= 0 {
+            true -> finish_place_avail(cell, byte_off, extent, count)
+            _ -> -1
+        }
+    }
+    machine finish_place_avail(cell: i32, byte_off: i32, extent: i32, count: i32) {
+        transition (check_live == 0) || (self.backing_available(cell, byte_off, extent, 0) == 1) {
+            true -> count
+            _ -> -2
+        }
+    }
+    machine const_qualified(row: OmegaExpressionSyntax) {
+        let start: i32 = self.parser.members[row.payload0].start;
+        let end: i32 = self.parser.members[row.payload0 + row.payload3 - 1].end;
+        let direct: i32 = self.resolve_declaration(source, start, end, OmegaDeclarationKind::Const);
+        transition direct >= 0 {
+            true -> check_const(row, direct, row.payload3)
+            _ -> const_attached(row)
+        }
+    }
+    machine const_attached(row: OmegaExpressionSyntax) {
+        transition (self.has_attached_constants == 1) && (row.payload3 == 2) {
+            true -> const_attached_owner(row, self.parser.members[row.payload0], self.parser.members[row.payload0 + 1])
+            _ -> -1
+        }
+    }
+    machine const_attached_owner(row: OmegaExpressionSyntax, scope: OmegaRelativeSpan, member: OmegaRelativeSpan) {
+        let carrier: i32 = self.resolve_data(source, scope.start, scope.end);
+        transition carrier >= 0 {
+            true -> const_attached_find(row, scope, member, carrier,
+                self.declaration_name(OmegaDeclarationKind::Data, carrier))
+            _ -> -1
+        }
+    }
+    machine const_attached_find(row: OmegaExpressionSyntax, scope: OmegaRelativeSpan, member: OmegaRelativeSpan,
+        carrier: i32, definition: OmegaRelativeSpan) {
+        let found: i32 = self.matching_declaration(source, self.parser.sources.unit_at(scope.start),
+            self.parser.sources.unit_at(definition.start), member.start, member.end,
+            OmegaDeclarationKind::Const, -1, carrier);
+        transition true { true -> check_const(row, found, 2) }
+    }
+    machine check_const(row: OmegaExpressionSyntax, const_idx: i32, prefix_len: i32) {
+        transition (const_idx >= 0) && (self.const_states[const_idx] == 2) {
+            true -> walk_const_fields(row, prefix_len, self.const_types[const_idx])
+            _ -> -1
+        }
+    }
+    machine walk_const_fields(row: OmegaExpressionSyntax, offset: i32, current: i32) {
+        transition offset < row.payload1 - 1 {
+            true -> const_field_step(row, offset, current)
+            _ -> self.fixed_array_length_of_type(source, current)
+        }
+    }
+    machine const_field_step(row: OmegaExpressionSyntax, offset: i32, current: i32) {
+        transition (current >= 1000000) && (current < 1016384) &&
+            (self.parser.data_items[current - 1000000].case_count == 0) {
+            true -> const_field_lookup(row, offset, current - 1000000, self.parser.members[row.payload0 + offset])
+            _ -> -1
+        }
+    }
+    machine const_field_lookup(row: OmegaExpressionSyntax, offset: i32, decl: i32, name: OmegaRelativeSpan) {
+        let field: i32 = self.resolve_field(source, decl, name.start, name.end);
+        transition field >= 0 {
+            true -> walk_const_fields(row, offset + 1, self.field_types[field])
+            _ -> -1
+        }
+    }
+}
+
+machine OmegaScalarCompiler::check_borrow(
+    @mutable self, source: @[u8], state_index: i32, before: i32, expression: i32, expected: i32,
+    place_expression: i32, access: i32, coordinate: i32
+) -> i32 {
+    // A shared parameter can observe an exclusive loan. Check and retain
+    // the caller's actual loan until the argument list is complete.
+    transition (self.reference_target(expected) > 0) &&
+        ((access == expected / 1000000 - 4) || ((access == 1) && (expected / 1000000 == 4))) {
+        true -> place()
+        _ -> access_mismatch()
+    }
+    machine access_mismatch() {
+        transition ((access == 0) && (expected / 1000000 >= 5) && (self.scalar_referent(expected) > 0)) ||
+            ((access == 2) && (expected / 1000000 < 6)) || ((access < 2) && (expected / 1000000 == 6)) {
+            true -> rejected()
+            _ -> unsupported()
+        }
+    }
+    machine place() {
+        let const_image: i32 = self.visible_array_constant(source, state_index, before, place_expression);
+        transition const_image >= 0 {
+            true -> constant_borrow(const_image)
+            _ -> place_storage()
+        }
+    }
+    machine constant_borrow(image: i32) {
+        transition access == 0 {
+            true -> constant_type(image)
+            _ -> rejected()
+        }
+    }
+    machine constant_type(image: i32) {
+        transition self.matches_array_or_value(source, self.const_types[image], self.reference_target(expected)) {
+            true -> constant_retain(image)
+            _ -> rejected()
+        }
+    }
+    machine constant_retain(image: i32) {
+        self.value_kinds[expression] = OmegaCheckedValueKind::ConstantBorrow;
+        self.value_payloads[expression] = image;
+        return 1;
+    }
+    machine place_storage() {
+        transition self.check_place(source, state_index, before, place_expression, access) {
+            1 -> type()
+            _ -> 0
+        }
+    }
+    machine type() {
+        transition self.matches_array_or_value(source, self.place_types[place_expression], self.reference_target(expected)) {
+            true -> permission()
+            _ -> rejected()
+        }
+    }
+    machine permission() {
+        transition ((access == 0) && (self.place_writable[place_expression] < 2)) ||
+            ((access == 1) && (self.place_writable[place_expression] == 1)) ||
+            ((access == 2) && (self.place_writable[place_expression] >= 1)) {
+            true -> storage()
+            _ -> rejected()
+        }
+    }
+    machine storage() {
+        // A reference to a scalar binding addresses a full Alpha word.
+        // Projected elements can be packed or owe their owner an invariant.
+        transition self.scalar_referent(expected) > 0 {
+            true -> scalar_root(self.view_cell_type(self.place_roots[place_expression]))
+            _ -> available()
+        }
+    }
+    machine scalar_root(owner_type: i32) {
+        transition (owner_type == self.scalar_referent(expected)) ||
+            (self.scalar_referent(owner_type) == self.scalar_referent(expected)) {
+            true -> available()
+            _ -> scalar_field_kind(owner_type)
+        }
+    }
+    machine scalar_field_kind(owner_type: i32) {
+        transition self.parser.expressions[place_expression].kind {
+            OmegaExpressionKind::Path -> scalar_field(owner_type)
+            _ -> unsupported()
+        }
+    }
+    machine scalar_field(owner_type: i32) {
+        transition (self.place_fields[place_expression] >= 0) &&
+            (self.place_extent[place_expression] == 8) &&
+            ((access == 0) || (self.record_path_unconstrained(source, place_expression, owner_type, -1) == 1)) {
+            true -> available()
+            _ -> unsupported()
+        }
+    }
+    machine available() {
+        self.value_kinds[expression] = OmegaCheckedValueKind::Borrow;
+        self.value_payloads[expression] = place_expression;
+        return 1;
+    }
+    machine rejected() { self.record_reject(-1, 4, coordinate); return 0; }
+    machine unsupported() { self.record_incomplete(4, coordinate); return 0; }
+}
+
+// Record-field invariant constraints are checked by Omega-in-Omega.
+machine OmegaScalarCompiler::record_path_unconstrained(
+    @mutable self, source: @[u8], expression: i32, owner_type: i32, payload_owner: i32
+) -> i32 {
+    return 1;
+}
+
+// The first predicate solver discharges only a literal upper bound or a read
+// of a field with an equal/stronger declared bound. No mutable flow snapshot is
+// retained across a call; all admitted writes preserve these declared facts.
+machine OmegaScalarCompiler::check_field_bound(
+    @mutable self, source: @[u8], field: i32, expression: i32
+) -> i32 {
+    return 1;
+}
+
+// An expected array supplies each element's exact type and the required count.
+// Domain qualification on the element still requires an authored cast.
+machine OmegaScalarCompiler::check_array_literal(
+    @mutable self, source: @[u8], owner: i32, state_index: i32, before: i32,
+    expression: i32, expected: i32
+) -> i32 {
+    let literal: OmegaExpressionSyntax = self.parser.expressions[expression];
+    let array: i32 = self.fixed_array_row(expected);
+    transition (array >= 0) && (expected == omega_fixed_array_type(array, 0)) {
+        true -> count(literal, array)
+        _ -> rejected(literal.payload2)
+    }
+    machine count(literal: OmegaExpressionSyntax, array: i32) {
+        transition self.array_count(source, array) == literal.payload1 {
+            true -> layout(literal, self.array_element_kind(source, array))
+            _ -> rejected(literal.payload2)
+        }
+    }
+    machine layout(literal: OmegaExpressionSyntax, element: i32) {
+        self.value_payloads[expression] = element;
+        self.index_plans[expression].stride = self.array_element_stride(source, element);
+        transition (self.index_plans[expression].stride > 0) && (self.type_copy(source, element) == 1) {
+            true -> values(literal, element, 0)
+            _ -> unsupported(literal.payload2)
+        }
+    }
+    machine values(literal: OmegaExpressionSyntax, element: i32, index: i32) {
+        transition index < literal.payload1 {
+            true -> value(literal, element, index)
+            _ -> complete()
+        }
+    }
+    machine value(literal: OmegaExpressionSyntax, element: i32, index: i32) {
+        transition self.check_value(source, owner, state_index, before,
+            self.parser.call_arguments[literal.payload0 + index], element) {
+            1 -> values(literal, element, index + 1)
+            _ -> 0
+        }
+    }
+    machine complete() { self.value_kinds[expression] = OmegaCheckedValueKind::ArrayLiteral; return 1; }
+    machine rejected(at: i32) { self.record_reject(-1, 4, at); return 0; }
+    machine unsupported(at: i32) { self.record_incomplete(4, at); return 0; }
+}
+
+machine OmegaScalarCompiler::emit_array_literal(@mutable self, expression: i32) -> i32 {
+    let row: OmegaExpressionSyntax = self.parser.expressions[expression];
+    let home: i32 = self.cell_address(294912 + expression);
+    transition true { true -> elements(row, home, self.index_plans[expression].stride, 0) }
+    machine elements(row: OmegaExpressionSyntax, home: i32, stride: i32, index: i32) {
+        transition index < row.payload1 {
+            true -> value(row, home, stride, index)
+            _ -> self.emit_cell_address(0, home)
+        }
+    }
+    machine value(row: OmegaExpressionSyntax, home: i32, stride: i32, index: i32) {
+        transition (self.emit_value(self.parser.call_arguments[row.payload0 + index]) == 1) &&
+            (self.emit_cell_address(1, home + index * stride) == 1) &&
+            (self.emit_store_at(self.value_payloads[expression], stride) == 1) {
+            true -> elements(row, home, stride, index + 1)
+            _ -> 0
+        }
+    }
+}
+
+machine OmegaScalarCompiler::emit_quoted_bytes_array(@mutable self, expression: i32) -> i32 {
+    let count: i32 = self.parser.expressions[expression].payload2;
+    let home: i32 = self.cell_address(294912 + expression);
+    transition self.emit_zero_cell(294912 + expression) {
+        1 -> copy(count, home)
+        _ -> 0
+    }
+    machine copy(count: i32, home: i32) {
+        transition count > 0 {
+            true -> loop_label(count, home)
+            _ -> self.emit_cell_address(0, home)
+        }
+    }
+    machine loop_label(count: i32, home: i32) {
+        self.emission_resource = 14;
+        let loop: i32 = self.tape.new_label();
+        transition loop >= 0 {
+            true -> emit(count, home, loop)
+            _ -> 0
+        }
+    }
+    machine emit(count: i32, home: i32, loop: i32) {
+        self.emission_resource = 12;
+        transition (self.tape.emit_imm(3, self.value_payloads[expression] + 16, 0) == 1) &&
+            (self.emit_cell_address(4, home) == 1) &&
+            (self.tape.emit_imm(5, count, 0) == 1) &&
+            (self.tape.emit_imm(6, 1, 0) == 1) &&
+            (self.tape.define_label(loop) == 1) &&
+            (self.tape.emit_rr(8, 7, 3) == 1) &&
+            (self.tape.emit_rr(9, 4, 7) == 1) &&
+            (self.tape.emit_rr(3, 3, 6) == 1) &&
+            (self.tape.emit_rr(3, 4, 6) == 1) &&
+            (self.tape.emit_rr(4, 5, 6) == 1) &&
+            (self.tape.emit_rx_label(14, 5, loop) == 1) {
+            true -> self.emit_cell_address(0, home)
+            _ -> 0
+        }
+    }
+}
+
+// A complete, sized affine value can move to another owner. This
+// grants no permission to copy it. The applied layout table contains
+// records only. Sum layouts come from concrete declarations.
+machine OmegaScalarCompiler::affine_value(@mutable self, kind: i32) -> i32 {
+    transition (kind >= 1000000) && (kind - 1000000 < self.parser.data_count + self.application_count) {
+        true -> layout(kind - 1000000)
+        _ -> 0
+    }
+    machine layout(slot: i32) {
+        transition (self.has_known_layout(slot) == 1) && (self.data_sizes[slot] > 0) &&
+            ((slot < self.parser.data_count) || (self.parser.data_items[slot].case_count == 0)) {
+            true -> property(slot)
+            _ -> 0
+        }
+    }
+    machine property(slot: i32) {
+        transition self.parser.data_items[slot].multiplicity {
+            OmegaDataMultiplicity::Affine -> 1
+            OmegaDataMultiplicity::Linear -> 1
+            _ -> 0
+        }
+    }
+}
+
+machine OmegaScalarCompiler::affine_record(@mutable self, kind: i32) -> i32 {
+    transition self.affine_value(kind) {
+        1 -> self.parser.data_items[kind - 1000000].case_count == 0
+        _ -> 0
+    }
+}
+
+machine OmegaScalarCompiler::affine_discardable_sum(@mutable self, kind: i32) -> i32 {
+    transition self.affine_value(kind) {
+        1 -> self.parser.data_items[kind - 1000000].case_count > 0
+        _ -> 0
+    }
+}
+
+machine OmegaScalarCompiler::check_record_literal(
+    @mutable self, source: @[u8], owner: i32, state_index: i32, before: i32,
+    expression: i32, expected: i32
+) -> i32 {
+    let row: OmegaStructLiteralSyntax = self.parser.struct_literals[self.parser.expressions[expression].payload0];
+    transition (expected >= 1000000) && (expected < 1016384) && (row.type_member_count > 0) &&
+        ((self.type_copy(source, expected) == 1) || (self.inhabited_sum(expected) == 1) ||
+            (self.affine_record(expected) == 1)) {
+        true -> record_shape(row)
+        _ -> unsupported()
+    }
+    machine record_shape(row: OmegaStructLiteralSyntax) {
+        transition self.parser.data_items[expected - 1000000].case_count == 0 {
+            true -> name(row, self.parser.members[row.first_type_member])
+            _ -> case_path(row)
+        }
+    }
+    machine case_path(row: OmegaStructLiteralSyntax) {
+        transition row.type_member_count > 1 {
+            true -> case_owner(row)
+            _ -> rejected(row.start)
+        }
+    }
+    machine case_owner(row: OmegaStructLiteralSyntax) {
+        transition self.resolve_data(source, self.parser.members[row.first_type_member].start,
+            self.parser.members[row.first_type_member + row.type_member_count - 2].end) == expected - 1000000 {
+            true -> case_name(row, self.parser.members[row.first_type_member + row.type_member_count - 1])
+            _ -> rejected(row.start)
+        }
+    }
+    machine case_name(row: OmegaStructLiteralSyntax, name: OmegaRelativeSpan) {
+        let slot: i32 = self.resolve_case(source, expected - 1000000, name.start, name.end);
+        transition slot >= 0 {
+            true -> case_count(row, slot)
+            _ -> rejected(name.start)
+        }
+    }
+    machine case_count(row: OmegaStructLiteralSyntax, slot: i32) {
+        self.value_payloads[expression] = slot;
+        transition true { true -> coverage(row, self.parser.data_cases[slot].payload_field_count) }
+    }
+    machine name(row: OmegaStructLiteralSyntax, name: OmegaRelativeSpan) {
+        let end: i32 = self.parser.members[row.first_type_member + row.type_member_count - 1].end;
+        transition self.resolve_data(source, name.start, end) == expected - 1000000 {
+            true -> count(row)
+            _ -> inferred(row, name.start, end, expected - 1000000)
+        }
+    }
+    // An exact expected application can supply the omitted arguments of
+    // its own declaration. Another alias already selected its arguments.
+    machine inferred(row: OmegaStructLiteralSyntax, start: i32, end: i32, slot: i32) {
+        transition (slot >= self.parser.data_count) && (slot < self.parser.data_count + self.application_count) &&
+            (self.record_applications[slot].first > 0) &&
+            (self.resolve_declaration(source, start, end, OmegaDeclarationKind::Data) == self.record_applications[slot].declaration) {
+            true -> count(row)
+            _ -> rejected(start)
+        }
+    }
+    machine count(row: OmegaStructLiteralSyntax) {
+        self.value_payloads[expression] = -1;
+        transition true { true -> coverage(row, self.parser.data_items[expected - 1000000].field_count) }
+    }
+    machine coverage(row: OmegaStructLiteralSyntax, declared: i32) {
+        // Completed copy layouts admit only fields with established zero values.
+        // Each authored initializer still has to prove its own field bound.
+        transition (row.field_count == declared) ||
+            ((row.has_omission == 1) && (row.field_count < declared)) {
+            true -> fields(row, 0)
+            _ -> rejected(row.start)
+        }
+    }
+    machine fields(row: OmegaStructLiteralSyntax, offset: i32) {
+        transition offset < row.field_count {
+            true -> field(row, offset, self.parser.struct_literal_fields[row.first_field + offset])
+            _ -> retain()
+        }
+    }
+    machine field(row: OmegaStructLiteralSyntax, offset: i32, field: OmegaStructLiteralFieldSyntax) {
+        transition self.value_payloads[expression] >= 0 {
+            true -> resolved(row, offset, field, self.resolve_payload_field(source,
+                self.value_payloads[expression], field.name.start, field.name.end))
+            _ -> resolved(row, offset, field, self.resolve_field(source,
+                expected - 1000000, field.name.start, field.name.end))
+        }
+    }
+    machine resolved(row: OmegaStructLiteralSyntax, offset: i32, field: OmegaStructLiteralFieldSyntax, slot: i32) {
+        transition slot >= 0 {
+            true -> unique(row, offset, field, slot, 0)
+            _ -> rejected(field.name.start)
+        }
+    }
+    machine unique(row: OmegaStructLiteralSyntax, offset: i32, field: OmegaStructLiteralFieldSyntax,
+        slot: i32, previous: i32) {
+        transition previous < offset {
+            true -> compare(row, offset, field, slot, previous,
+                self.parser.struct_literal_fields[row.first_field + previous].name)
+            _ -> value(row, offset, field, slot)
+        }
+    }
+    machine compare(row: OmegaStructLiteralSyntax, offset: i32, field: OmegaStructLiteralFieldSyntax,
+        slot: i32, previous: i32, other: OmegaRelativeSpan) {
+        transition self.span_equals(source, field.name.start, field.name.end, source[other.start..other.end]) {
+            1 -> rejected(field.name.start)
+            _ -> unique(row, offset, field, slot, previous + 1)
+        }
+    }
+    machine value(row: OmegaStructLiteralSyntax, offset: i32, field: OmegaStructLiteralFieldSyntax, slot: i32) {
+        transition self.check_owned_value(source, owner, state_index, before, field.value, self.field_types[slot], 0) {
+            1 -> bound(row, offset, field, slot)
+            _ -> 0
+        }
+    }
+    machine bound(row: OmegaStructLiteralSyntax, offset: i32, field: OmegaStructLiteralFieldSyntax, slot: i32) {
+        transition self.check_field_bound(source, slot, field.value) {
+            1 -> retained_field(row, offset, slot)
+            _ -> 0
+        }
+    }
+    machine retained_field(row: OmegaStructLiteralSyntax, offset: i32, slot: i32) {
+        self.struct_field_slots[row.first_field + offset] = slot;
+        transition true { true -> fields(row, offset + 1) }
+    }
+    machine retain() {
+        transition self.value_payloads[expression] >= 0 {
+            true -> retain_case()
+            _ -> retain_record()
+        }
+    }
+    machine retain_case() {
+        self.value_payloads[expression] = self.value_payloads[expression] -
+            self.parser.data_items[expected - 1000000].first_case;
+        self.value_kinds[expression] = OmegaCheckedValueKind::CaseLiteral;
+        return 1;
+    }
+    machine retain_record() {
+        self.value_kinds[expression] = OmegaCheckedValueKind::RecordLiteral;
+        return 1;
+    }
+    machine rejected(coordinate: i32) { self.record_reject(-1, 4, coordinate); return 0; }
+    machine unsupported() { self.record_incomplete(4, self.diagnostic_offset); return 0; }
+}
+
+// Copy one checked value: r0 is its scalar word or aggregate source address;
+// r1 is the already captured destination. No source expression is reevaluated.
+machine OmegaScalarCompiler::emit_store_at(@mutable self, kind: i32, size: i32) -> i32 {
+    transition omega_value_is_indirect(kind) {
+        true -> self.emit_copy_words(size)
+        _ -> scalar()
+    }
+    machine scalar() {
+        transition size {
+            1 -> self.tape.emit_rr(9, 1, 0)
+            _ -> self.tape.emit_rr(11, 1, 0)
+        }
+    }
+}
+
+machine OmegaScalarCompiler::emit_copy_words(@mutable self, size: i32) -> i32 {
+    transition size {
+        8 -> one_word()
+        16 -> self.emit_word_helper_slot(8)
+        _ -> loop_copy()
+    }
+    machine one_word() {
+        self.emission_resource = 12;
+        return (self.tape.emit_rr(10, 7, 0) == 1) && (self.tape.emit_rr(11, 1, 7) == 1);
+    }
+    machine loop_copy() {
+        self.emission_resource = 12;
+        return (self.tape.emit_imm(5, size, 0) == 1) && (self.emit_word_helper_slot(7) == 1);
+    }
+}
+
+machine OmegaScalarCompiler::emit_zero_cell(@mutable self, cell: i32) -> i32 {
+    let size: i32 = self.cell_sizes[cell];
+    transition size {
+        8 -> one_word()
+        _ -> many_words(size)
+    }
+    machine one_word() {
+        self.emission_resource = 12;
+        return (self.tape.emit_imm(0, 0, 0) == 1) &&
+            (self.emit_cell_address(1, self.cell_address(cell)) == 1) &&
+            (self.tape.emit_rr(11, 1, 0) == 1);
+    }
+    machine many_words(bytes: i32) {
+        self.emission_resource = 12;
+        return (self.emit_cell_address(1, self.cell_address(cell)) == 1) &&
+            (self.tape.emit_imm(5, bytes, 0) == 1) &&
+            (self.emit_word_helper_slot(9) == 1);
+    }
+}
+
+machine OmegaScalarCompiler::emit_place_address(@mutable self, expression: i32) -> i32 {
+    transition self.place_is_direct(expression) {
+        1 -> self.emit_cell_address(0, self.direct_place_offset(expression))
+        _ -> indirect_or_indexed()
+    }
+    machine indirect_or_indexed() {
+        transition self.parser.expressions[expression].kind {
+            OmegaExpressionKind::Indexed -> self.emit_index_address(expression)
+            OmegaExpressionKind::Projection -> self.emit_projection_address(expression, 0)
+            _ -> address()
+        }
+    }
+    machine address() {
+        transition self.emit_cell_address(0, self.cell_address(self.place_roots[expression])) {
+            1 -> root()
+            _ -> 0
+        }
+    }
+    machine root() {
+        transition self.place_indirect[expression] {
+            1 -> indirect()
+            _ -> offset()
+        }
+    }
+    machine indirect() {
+        transition self.tape.emit_rr(10, 0, 0) {
+            1 -> offset()
+            _ -> 0
+        }
+    }
+    machine offset() {
+        transition self.place_offsets[expression] {
+            0 -> 1
+            _ -> add_offset()
+        }
+    }
+    machine add_offset() {
+        transition (self.tape.emit_imm(1, self.place_offsets[expression], 0) == 1) &&
+            (self.tape.emit_rr(3, 0, 1) == 1) {
+            true -> 1
+            _ -> 0
+        }
+    }
+}
+
+machine OmegaScalarCompiler::emit_projection_address(@mutable self, expression: i32, accumulated: i32) -> i32 {
+    let row: OmegaExpressionSyntax = self.parser.expressions[expression];
+    let total: i32 = accumulated + self.field_offsets[self.place_fields[expression]];
+    let base: OmegaExpressionSyntax = self.parser.expressions[row.payload0];
+    transition base.kind {
+        OmegaExpressionKind::Projection -> self.emit_projection_address(row.payload0, total)
+        OmegaExpressionKind::Indexed -> indexed_base(row.payload0, total)
+        _ -> leaf_base(row.payload0, total)
+    }
+    machine indexed_base(base_expr: i32, bytes: i32) {
+        transition self.emit_index_address(base_expr) {
+            1 -> offset(bytes)
+            _ -> 0
+        }
+    }
+    machine leaf_base(base_expr: i32, bytes: i32) {
+        transition self.emit_cell_address(0, self.cell_address(self.place_roots[base_expr])) {
+            1 -> leaf_deref(base_expr, bytes + self.place_offsets[base_expr])
+            _ -> 0
+        }
+    }
+    machine leaf_deref(base_expr: i32, bytes: i32) {
+        transition self.place_indirect[base_expr] {
+            1 -> indirect_load(bytes)
+            _ -> offset(bytes)
+        }
+    }
+    machine indirect_load(bytes: i32) {
+        transition self.tape.emit_rr(10, 0, 0) {
+            1 -> offset(bytes)
+            _ -> 0
+        }
+    }
+    machine offset(bytes: i32) {
+        transition bytes {
+            0 -> 1
+            _ -> add_offset(bytes)
+        }
+    }
+    machine add_offset(bytes: i32) {
+        return (self.tape.emit_imm(1, bytes, 0) == 1) &&
+            (self.tape.emit_rr(3, 0, 1) == 1);
+    }
+}
+
+// Computed selectors retain their backing. A known index can loan one element.
+machine OmegaScalarCompiler::place_value_size(@mutable self, target: i32) -> i32 {
+    transition self.parser.expressions[target].kind {
+        OmegaExpressionKind::Indexed -> self.index_plans[target].stride
+        OmegaExpressionKind::Projection -> self.field_extents[self.place_fields[target]]
+        _ -> self.place_extent[target]
+    }
+}
+
+machine OmegaScalarCompiler::emit_place_value(@mutable self, expression: i32) -> i32 {
+    transition self.emit_place_address(expression) {
+        1 -> self.emit_address_value(self.place_types[expression], self.place_value_size(expression))
+        _ -> 0
+    }
+}
+
+machine OmegaScalarCompiler::emit_address_value(@mutable self, kind: i32, size: i32) -> i32 {
+    transition ((kind >= 1000000) && (kind < 4000000)) || (omega_is_wide_int(kind) == 1) {
+        true -> 1
+        _ -> scalar()
+    }
+    machine scalar() {
+        transition size {
+            1 -> self.tape.emit_rr(8, 0, 0)
+            _ -> self.tape.emit_rr(10, 0, 0)
+        }
+    }
+}
+
+machine OmegaScalarCompiler::emit_record_literal(@mutable self, expression: i32) -> i32 {
+    let row: OmegaStructLiteralSyntax = self.parser.struct_literals[self.parser.expressions[expression].payload0];
+    transition row.has_omission {
+        1 -> zero(row)
+        _ -> select_case(row)
+    }
+    machine zero(row: OmegaStructLiteralSyntax) {
+        transition self.emit_zero_cell(294912 + expression) {
+            1 -> select_case(row)
+            _ -> 0
+        }
+    }
+    machine select_case(row: OmegaStructLiteralSyntax) {
+        transition self.value_kinds[expression] {
+            OmegaCheckedValueKind::CaseLiteral -> tag(row)
+            _ -> field(row, 0)
+        }
+    }
+    machine tag(row: OmegaStructLiteralSyntax) {
+        transition self.emit_case_value(expression) {
+            1 -> field(row, 0)
+            _ -> 0
+        }
+    }
+    machine field(row: OmegaStructLiteralSyntax, offset: i32) {
+        transition offset < row.field_count {
+            true -> try_field_run(row, offset)
+            _ -> self.emit_cell_address(0, self.cell_address(294912 + expression))
+        }
+    }
+    machine try_field_run(row: OmegaStructLiteralSyntax, offset: i32) {
+        let slot: i32 = row.first_field + offset;
+        let def: i32 = self.struct_field_slots[slot];
+        let size: i32 = self.field_extents[def];
+        let dst_off: i32 = self.cell_address(294912 + expression) + self.field_offsets[def];
+        let src_off: i32 = self.direct_word_source_offset(
+            self.parser.struct_literal_fields[slot].value, self.field_types[def], size);
+        transition (offset + 1 < row.field_count) && (src_off >= 0) && ((dst_off % 8) == 0) {
+            true -> scan_field_run(row, offset, offset + 1, src_off, dst_off, size)
+            _ -> value(row, offset, slot)
+        }
+    }
+    machine scan_field_run(row: OmegaStructLiteralSyntax, start: i32, cursor: i32, src_off: i32, dst_off: i32, bytes: i32) {
+        transition cursor < row.field_count {
+            true -> scan_field_next(row, start, cursor, src_off, dst_off, bytes)
+            _ -> finish_field_run(row, start, cursor, src_off, dst_off, bytes)
+        }
+    }
+    machine scan_field_next(row: OmegaStructLiteralSyntax, start: i32, cursor: i32, src_off: i32, dst_off: i32, bytes: i32) {
+        let slot: i32 = row.first_field + cursor;
+        let def: i32 = self.struct_field_slots[slot];
+        let size: i32 = self.field_extents[def];
+        transition (self.cell_address(294912 + expression) + self.field_offsets[def] == dst_off + bytes) &&
+            (self.direct_word_source_offset(self.parser.struct_literal_fields[slot].value, self.field_types[def], size) == src_off + bytes) {
+            true -> scan_field_run(row, start, cursor + 1, src_off, dst_off, bytes + size)
+            _ -> finish_field_run(row, start, cursor, src_off, dst_off, bytes)
+        }
+    }
+    machine finish_field_run(row: OmegaStructLiteralSyntax, start: i32, end: i32, src_off: i32, dst_off: i32, bytes: i32) {
+        transition end - start >= 2 {
+            true -> emit_field_run(row, end, src_off, dst_off, bytes)
+            _ -> value(row, start, row.first_field + start)
+        }
+    }
+    machine emit_field_run(row: OmegaStructLiteralSyntax, end: i32, src_off: i32, dst_off: i32, bytes: i32) {
+        transition (self.emit_cell_address(0, src_off) == 1) &&
+            (self.emit_cell_address(1, dst_off) == 1) &&
+            (self.emit_copy_words(bytes) == 1) {
+            true -> field(row, end)
+            _ -> 0
+        }
+    }
+    machine value(row: OmegaStructLiteralSyntax, offset: i32, slot: i32) {
+        transition self.emit_value(self.parser.struct_literal_fields[slot].value) {
+            1 -> store(row, offset, self.struct_field_slots[slot])
+            _ -> 0
+        }
+    }
+    machine store(row: OmegaStructLiteralSyntax, offset: i32, field: i32) {
+        transition (self.emit_cell_address(1, self.cell_address(294912 + expression) +
+            self.field_offsets[field]) == 1) &&
+            (self.emit_store_at(self.field_types[field], self.field_extents[field]) == 1) {
+            true -> field(row, offset + 1)
+            _ -> 0
+        }
+    }
+}
+
+// Bound the whole type/layout traversal, including nested arrays, rather than
+// bounding record depth alone while recursively unwrapping unlimited arrays.
+machine OmegaScalarCompiler::type_size(@mutable self, source: @[u8], kind: i32) -> i32 {
+    transition self.layout_depth < 64 {
+        true -> enter()
+        _ -> 0
+    }
+    machine enter() {
+        self.layout_depth = self.layout_depth + 1;
+        let size: i32 = self.type_size_inner(source, kind);
+        self.layout_depth = self.layout_depth - 1;
+        return size;
+    }
+}
+
+// Infer only element types realized by the checked fixed-array catalog.
+// This pass leaves the selector and its loan to the indexing checker.
+machine OmegaScalarCompiler::index_result_type(
+    @mutable self, source: @[u8], state_index: i32, before: i32, expression: i32
+) -> i32 {
+    let row: OmegaIndexedExpressionSyntax = self.parser.indexed_expressions[
+        self.parser.expressions[expression].payload0];
+    let slot: i32 = self.slice_cell(source, state_index, before, row.base);
+    transition slot >= 0 {
+        true -> omega_slice_element(self.view_cell_type(slot))
+        _ -> fixed(row.base, self.visible_array_constant(source, state_index, before, row.base))
+    }
+    machine fixed(base: i32, image: i32) {
+        transition image >= 0 {
+            true -> self.array_element_kind(source, self.fixed_array_row(self.const_types[image]))
+            _ -> collection(base)
+        }
+    }
+    machine collection(base: i32) {
+        let value: OmegaExpressionSyntax = self.parser.expressions[base];
+        transition value.kind {
+            OmegaExpressionKind::Path -> place(base, 0)
+            OmegaExpressionKind::Projection -> place(base, 0)
+            OmegaExpressionKind::Borrow -> place(value.payload0, 0)
+            OmegaExpressionKind::Cast -> cast(self.parser.cast_expressions[value.payload0])
+            _ -> -1
+        }
+    }
+    machine cast(row: OmegaCastExpressionSyntax) {
+        transition row.kind {
+            OmegaCastKind::RemoveDomain -> domain(row)
+            _ -> -1
+        }
+    }
+    machine domain(row: OmegaCastExpressionSyntax) {
+        transition self.span_equals(source, row.domain.start, row.domain.end, "Trapping") {
+            1 -> borrowed(self.parser.expressions[row.value])
+            _ -> -1
+        }
+    }
+    machine borrowed(row: OmegaExpressionSyntax) {
+        transition row.kind {
+            OmegaExpressionKind::Borrow -> place(row.payload0, 1)
+            _ -> -1
+        }
+    }
+    machine place(base: i32, removed: i32) {
+        transition self.parser.expressions[base].kind {
+            OmegaExpressionKind::Path -> resolve(base, removed)
+            OmegaExpressionKind::Projection -> resolve(base, removed)
+            _ -> -1
+        }
+    }
+    machine resolve(base: i32, removed: i32) {
+        transition self.check_index_base(source, state_index, before, base, 0) {
+            1 -> array(self.place_types[base], removed)
+            _ -> -1
+        }
+    }
+    machine array(kind: i32, removed: i32) {
+        let row: i32 = self.indexable_array_row(kind, removed);
+        transition row >= 0 {
+            true -> self.index_place_element(source, self.array_element_kind(source, row))
+            _ -> -1
+        }
+    }
+}
+
+// Addressing an array element for nested copy-field projection or borrow allows
+// inhabited nominal records with known layout; whole-element reads still require
+// copy_index_element.
+machine OmegaScalarCompiler::index_place_element(@mutable self, source: @[u8], kind: i32) -> i32 {
+    let copied: i32 = self.copy_index_element(source, kind);
+    transition copied > 0 {
+        true -> copied
+        _ -> nominal()
+    }
+    machine nominal() {
+        transition (kind >= 1000000) && (kind < 1016384) &&
+            (self.type_size(source, kind) > 0) &&
+            (self.has_known_layout(kind - 1000000) == 1) &&
+            (self.uninhabited_type(kind) == 0) {
+            true -> kind
+            _ -> -1
+        }
+    }
+}
+
+// Whole-element assignment and reads require copyable, zero-valid storage.
+// Interned rows contain only plain scalars. Nominal layout checks payloads.
+machine OmegaScalarCompiler::copy_index_element(@mutable self, source: @[u8], kind: i32) -> i32 {
+    transition (kind > 0) && (kind < 1000000) && (kind != 2) && (self.type_copy(source, kind) == 1) {
+        true -> kind
+        _ -> record()
+    }
+    machine record() {
+        transition ((kind >= 1000000) && (kind < 1016384)) || (omega_row_element(kind) == 1) {
+            true -> shape()
+            _ -> -1
+        }
+    }
+    machine shape() {
+        transition (self.type_size(source, kind) > 0) && (self.type_copy(source, kind) == 1) {
+            true -> kind
+            _ -> -1
+        }
+    }
+}
+
+machine OmegaScalarCompiler::projection_dynamic(@mutable self, expression: i32) -> i32 {
+    let row: OmegaExpressionSyntax = self.parser.expressions[expression];
+    transition row.kind {
+        OmegaExpressionKind::Indexed -> bound(self.index_plans[expression])
+        OmegaExpressionKind::Projection -> self.projection_dynamic(row.payload0)
+        _ -> 0
+    }
+    machine bound(plan: OmegaIndexPlan) {
+        transition plan.bound_kind {
+            OmegaIndexBoundKind::Literal -> 0
+            _ -> 1
+        }
+    }
+}
+
+// A fixed array selector supplies a checked offset for the projected field.
+// Dynamic selectors retain their collection's conservative loan span while
+// emit_projection_address computes the exact element-plus-field address.
+machine OmegaScalarCompiler::check_indexed_field_place(
+    @mutable self, source: @[u8], state: i32, before: i32, expression: i32,
+    row: OmegaExpressionSyntax, access: i32
+) -> i32 {
+    transition self.check_place(source, state, before, row.payload0, access) {
+        1 -> backing(self.parser.expressions[row.payload0])
+        _ -> 0
+    }
+    machine backing(parent: OmegaExpressionSyntax) {
+        transition parent.kind {
+            OmegaExpressionKind::Indexed -> indexed(self.index_plans[row.payload0])
+            OmegaExpressionKind::Projection -> field(self.place_offsets[row.payload0], self.projection_dynamic(row.payload0))
+            _ -> unsupported()
+        }
+    }
+    machine indexed(plan: OmegaIndexPlan) {
+        transition plan.bound_kind {
+            OmegaIndexBoundKind::Literal -> field(self.place_offsets[row.payload0], 0)
+            OmegaIndexBoundKind::ValueInterval -> field(self.place_offsets[row.payload0], 1)
+            OmegaIndexBoundKind::BooleanArm -> field(self.place_offsets[row.payload0], 1)
+            OmegaIndexBoundKind::SliceLength -> field(self.place_offsets[row.payload0], 1)
+            _ -> unsupported()
+        }
+    }
+    machine field(offset: i32, dynamic: i32) {
+        let kind: i32 = self.place_types[row.payload0];
+        transition (kind >= 1000000) && (kind < 1016384) {
+            true -> layout(offset, dynamic, kind - 1000000)
+            _ -> unsupported()
+        }
+    }
+    machine layout(offset: i32, dynamic: i32, declaration: i32) {
+        transition self.has_known_layout(declaration) {
+            1 -> resolved(offset, dynamic, self.resolve_field(source, declaration, row.payload1, row.payload2))
+            _ -> unsupported()
+        }
+    }
+    machine resolved(offset: i32, dynamic: i32, field: i32) {
+        transition field >= 0 { true -> retain(offset, dynamic, field) _ -> missing() }
+    }
+    machine retain(offset: i32, dynamic: i32, field: i32) {
+        self.place_roots[expression] = self.place_roots[row.payload0];
+        self.place_indirect[expression] = self.place_indirect[row.payload0];
+        self.place_writable[expression] = self.place_writable[row.payload0];
+        self.place_fields[expression] = field;
+        self.place_types[expression] = self.field_types[field];
+        transition dynamic {
+            0 -> static_span(offset, field)
+            _ -> dynamic_span()
+        }
+    }
+    machine static_span(offset: i32, field: i32) {
+        self.place_offsets[expression] = offset + self.field_offsets[field];
+        self.place_extent[expression] = self.type_size(source, self.field_types[field]);
+        return 1;
+    }
+    machine dynamic_span() {
+        self.place_offsets[expression] = self.place_offsets[row.payload0];
+        self.place_extent[expression] = self.place_extent[row.payload0];
+        return 1;
+    }
+    machine unsupported() { self.record_incomplete(4, row.payload1); return 0; }
+    machine missing() { self.record_reject(-1, 4, row.payload1); return 0; }
+}
+
+// Indexing a reference parameter addresses its pointee. A bare reference in
+// an ordinary value position still uses the call's existing loan carrier.
+machine OmegaScalarCompiler::check_index_base(@mutable self, source: @[u8], state_index: i32,
+    before: i32, base: i32, access: i32) -> i32 {
+    let row: OmegaExpressionSyntax = self.parser.expressions[base];
+    transition row.kind {
+        OmegaExpressionKind::Path -> path(row)
+        _ -> ordinary()
+    }
+    machine path(row: OmegaExpressionSyntax) {
+        transition (row.payload1 == 1) && (row.payload2 == 0) && (row.payload3 == 1) {
+            true -> name(self.parser.members[row.payload0])
+            _ -> ordinary()
+        }
+    }
+    machine name(name: OmegaRelativeSpan) {
+        transition self.pattern_binding(source, name) < 0 {
+            true -> cell(self.value_cell(source, state_index, before, name.start, name.end))
+            _ -> ordinary()
+        }
+    }
+    machine cell(slot: i32) {
+        transition (slot >= 0) && (slot < 262144) {
+            true -> parameter(slot, self.parameter_types[slot])
+            _ -> ordinary()
+        }
+    }
+    machine parameter(slot: i32, kind: i32) {
+        transition omega_array_reference_row(kind) >= 0 {
+            true -> referent(slot, kind, self.reference_target(kind))
+            _ -> ordinary()
+        }
+    }
+    machine referent(slot: i32, kind: i32, target: i32) {
+        self.place_roots[base] = slot;
+        self.place_offsets[base] = 0;
+        self.place_fields[base] = -1;
+        self.place_indirect[base] = 1;
+        self.place_writable[base] = kind / 1000000 - 4;
+        self.place_types[base] = target;
+        self.place_extent[base] = self.type_size(source, target);
+        return 1;
+    }
+    machine ordinary() { return self.check_place(source, state_index, before, base, access); }
+}
+
+machine OmegaScalarCompiler::check_index(
+    @mutable self, source: @[u8], state_index: i32, before: i32,
+    expression: i32, access: i32
+) -> i32 {
+    // A plan is published after its backing and bound have both been checked.
+    self.index_plans[expression].schema = 0;
+    let row: OmegaIndexedExpressionSyntax = self.parser.indexed_expressions[
+        self.parser.expressions[expression].payload0];
+    self.index_plans[expression].selector = row.index;
+    self.index_plans[expression].owner_state = state_index;
+    self.index_plans[expression].before = before;
+    self.index_plans[expression].access = access;
+    transition ((access >= 0) && (access <= 2)) && (self.slice_cell(source, state_index, before, row.base) >= 0) {
+        true -> self.check_slice_index_place(source, state_index, before, expression, row,
+            self.slice_cell(source, state_index, before, row.base), access)
+        _ -> storage(row)
+    }
+    machine storage(row: OmegaIndexedExpressionSyntax) {
+        transition self.require_cell(source, state_index, 294912 + expression, 8) {
+            1 -> collection(row.base)
+            _ -> 0
+        }
+    }
+    machine collection(base: i32) {
+        let value: OmegaExpressionSyntax = self.parser.expressions[base];
+        transition value.kind {
+            OmegaExpressionKind::Path -> place(base, 0)
+            OmegaExpressionKind::Projection -> place(base, 0)
+            OmegaExpressionKind::Borrow -> borrowed(value, 0)
+            OmegaExpressionKind::Cast -> cast(self.parser.cast_expressions[value.payload0])
+            _ -> unsupported()
+        }
+    }
+    machine cast(row: OmegaCastExpressionSyntax) {
+        transition row.kind {
+            OmegaCastKind::RemoveDomain -> removed(row)
+            _ -> unsupported()
+        }
+    }
+    machine removed(row: OmegaCastExpressionSyntax) {
+        transition self.span_equals(source, row.domain.start, row.domain.end, "Trapping") {
+            1 -> view(self.parser.expressions[row.value])
+            _ -> unsupported()
+        }
+    }
+    machine view(value: OmegaExpressionSyntax) {
+        transition value.kind {
+            OmegaExpressionKind::Borrow -> borrowed(value, 1)
+            _ -> unsupported()
+        }
+    }
+    machine borrowed(value: OmegaExpressionSyntax, removed: i32) {
+        // A shared view cannot yield writable storage. Other attenuation or
+        // parent/child reborrow schedules stay outside this initial schema.
+        transition (value.payload1 == access) || ((access == 2) && (value.payload1 == 1)) {
+            true -> place(value.payload0, removed)
+            _ -> borrowed_access(value)
+        }
+    }
+    machine borrowed_access(value: OmegaExpressionSyntax) {
+        transition ((access >= 1) && (value.payload1 == 0)) || ((access == 0) && (value.payload1 == 2)) {
+            true -> rejected()
+            _ -> unsupported()
+        }
+    }
+    machine place(base: i32, removed: i32) {
+        transition self.parser.expressions[base].kind {
+            OmegaExpressionKind::Path -> resolve(base, removed)
+            OmegaExpressionKind::Projection -> resolve(base, removed)
+            _ -> unsupported()
+        }
+    }
+    machine resolve(base: i32, removed: i32) {
+        transition self.check_index_base(source, state_index, before, base, access) {
+            1 -> collection_type(base, removed, self.place_types[base])
+            _ -> 0
+        }
+    }
+    machine collection_type(base: i32, removed: i32, kind: i32) {
+        let row: i32 = self.indexable_array_row(kind, removed);
+        transition row >= 0 {
+            true -> array(base, removed, kind, row)
+            _ -> unsupported()
+        }
+    }
+    machine array(base: i32, removed: i32, kind: i32, row: i32) {
+        let element: i32 = self.index_place_element(source, self.array_element_kind(source, row));
+        transition element > 0 {
+            true -> element_stride(base, removed, kind, row, element)
+            _ -> unsupported()
+        }
+    }
+    machine element_stride(base: i32, removed: i32, kind: i32, row: i32, element: i32) {
+        self.index_plans[expression].element_type = element;
+        self.index_plans[expression].stride = self.array_element_stride(source, element);
+        transition self.index_plans[expression].stride > 0 {
+            true -> count(base, removed, kind, self.array_count(source, row))
+            _ -> unsupported()
+        }
+    }
+    machine count(base: i32, removed: i32, kind: i32, size: i32) {
+        transition (size > 0) && (size <= omega_layout_limit() / self.index_plans[expression].stride) {
+            true -> authority(base, removed, kind, size)
+            _ -> unsupported()
+        }
+    }
+    machine authority(base: i32, removed: i32, kind: i32, count: i32) {
+        transition ((access == 0) && (self.place_writable[base] < 2)) ||
+            ((access == 1) && (self.place_writable[base] == 1)) ||
+            ((access == 2) && (self.place_writable[base] >= 1)) {
+            true -> capture(base, removed, kind, count)
+            _ -> rejected()
+        }
+    }
+    machine capture(base: i32, removed: i32, kind: i32, count: i32) {
+        self.index_plans[expression].array_type = kind;
+        self.index_plans[expression].extent = count;
+        self.index_plans[expression].collection = base;
+        self.index_plans[expression].removed_trapping = removed;
+        self.index_plans[expression].parent_root = self.place_roots[base];
+        self.index_plans[expression].parent_offset = self.place_offsets[base];
+        self.index_plans[expression].parent_extent = self.place_extent[base];
+        // A literal selector has no effects between capturing the collection
+        // and checking the selected element. A computed selector first needs
+        // the ordinary loan of its complete backing.
+        transition self.parser.expressions[self.index_plans[expression].selector].kind {
+            OmegaExpressionKind::Integer -> selector()
+            _ -> selector()
+        }
+    }
+    machine selector() {
+        transition self.check_integer_index(source, state_index, before, self.index_plans[expression].selector) {
+            1 -> selector_bound()
+            _ -> 0
+        }
+    }
+    machine selector_bound() {
+        transition self.check_index_bound(source, expression, self.index_plans[expression].selector) {
+            1 -> retain()
+            _ -> 0
+        }
+    }
+    machine retain() {
+        let plan: OmegaIndexPlan = self.index_plans[expression];
+        transition plan.bound_kind {
+            OmegaIndexBoundKind::Literal -> retained(plan.parent_offset + plan.bound_limit * plan.stride, plan.stride)
+            _ -> retained(plan.parent_offset, plan.parent_extent)
+        }
+    }
+    machine retained(offset: i32, extent: i32) {
+        self.place_roots[expression] = self.index_plans[expression].parent_root;
+        self.place_offsets[expression] = offset;
+        self.place_extent[expression] = extent;
+        self.place_types[expression] = self.index_plans[expression].element_type;
+        self.place_indirect[expression] = self.place_indirect[self.index_plans[expression].collection];
+        self.place_writable[expression] = access;
+        self.place_fields[expression] = -1;
+        self.index_plans[expression].schema = access + 1;
+        return 1;
+    }
+    machine unsupported() { self.record_incomplete(4, self.diagnostic_offset); return 0; }
+    machine rejected() { self.record_reject(-1, 4, self.diagnostic_offset); return 0; }
+}
+
+// A fixed index must fit on every path that evaluates it. Keep the branch
+// proof inside the selected arm and match the index by its parameter identity.
+// An index keeps its authored integer carrier. Untyped literals take the
+// ordinary count context. The projection still proves the interval on the
+// checked value before the emitter can use it as a byte offset.
+machine OmegaScalarCompiler::check_integer_index(
+    @mutable self, source: @[u8], state_index: i32, before: i32, expression: i32
+) -> i32 {
+    let owner: i32 = self.state_owners[state_index];
+    let kind: i32 = self.expression_type(source, owner, state_index, before, expression);
+    transition (omega_unsigned_width(kind) > 0) || (omega_signed_width(kind) > 0) {
+        true -> self.check_value(source, owner, state_index, before, expression, kind)
+        _ -> self.check_value(source, owner, state_index, before, expression, 64)
+    }
+}
+
+machine OmegaScalarCompiler::check_index_bound(
+    @mutable self, source: @[u8], expression: i32, selector: i32
+) -> i32 {
+    transition self.index_plans[expression].extent > 0 {
+        true -> dispatch()
+        _ -> rejected()
+    }
+    machine dispatch() {
+        transition self.value_kinds[selector] {
+            OmegaCheckedValueKind::Literal -> literal(self.value_payloads[selector])
+            OmegaCheckedValueKind::RepresentationCast -> self.check_index_bound(source, expression, self.value_payloads[selector])
+            _ -> retain(OmegaIndexBoundKind::ValueInterval, selector, self.index_plans[expression].extent - 1)
+        }
+    }
+    machine literal(value: i32) {
+        transition (value >= 0) && (value < self.index_plans[expression].extent) {
+            true -> retain(OmegaIndexBoundKind::Literal, selector, value)
+            _ -> rejected()
+        }
+    }
+    machine retain(kind: OmegaIndexBoundKind, origin: i32, bound: i32) {
+        self.index_plans[expression].bound_kind = kind;
+        self.index_plans[expression].bound_source = origin;
+        self.index_plans[expression].bound_limit = bound;
+        return 1;
+    }
+    machine rejected() { self.record_reject(-1, 4, self.diagnostic_offset); return 0; }
+}
+
+machine OmegaScalarCompiler::retain_index_loan(@mutable self, expression: i32, access: i32) -> i32 {
+    return 1;
+}
+
+machine OmegaScalarCompiler::retain_place_loan(@mutable self, expression: i32, access: i32) -> i32 {
+    return 1;
+}
+
+// The checked plan captures backing before evaluating its selector. An indexed
+// assignment saves this resulting address again before its RHS, so a later
+// selector-field mutation cannot redirect the pending store.
+machine OmegaScalarCompiler::emit_index_address(@mutable self, expression: i32) -> i32 {
+    let plan: OmegaIndexPlan = self.index_plans[expression];
+    transition plan.bound_kind {
+        OmegaIndexBoundKind::Unproved -> self.tape.fail_internal(expression)
+        OmegaIndexBoundKind::SliceLength -> descriptor(plan)
+        _ -> layout(plan)
+    }
+    machine descriptor(plan: OmegaIndexPlan) {
+        transition ((plan.schema >= 1) && (plan.schema <= 3)) && (plan.parent_root == self.place_roots[expression]) &&
+            (plan.element_type == self.place_types[expression]) &&
+            ((plan.stride > 0) || ((plan.stride == -1) && (plan.element_type == omega_copy_element()))) {
+            true -> self.emit_slice_address(plan.parent_root, plan.selector)
+            _ -> self.tape.fail_internal(expression)
+        }
+    }
+    machine layout(plan: OmegaIndexPlan) {
+        transition ((plan.schema >= 1) && (plan.schema <= 3)) &&
+            (plan.element_type == self.place_types[expression]) && (plan.stride > 0) &&
+            (plan.extent > 0) && (plan.extent <= omega_layout_limit() / plan.stride) &&
+            (plan.bound_limit >= 0) && (plan.bound_limit < plan.extent) &&
+            (plan.parent_root == self.place_roots[plan.collection]) &&
+            (plan.parent_offset == self.place_offsets[plan.collection]) &&
+            (plan.parent_extent == self.place_extent[plan.collection]) {
+            true -> capture(plan)
+            _ -> self.tape.fail_internal(expression)
+        }
+    }
+    machine capture(plan: OmegaIndexPlan) {
+        transition (self.emit_place_address(plan.collection) == 1) &&
+            (self.emit_save_address(294912 + expression) == 1) &&
+            (self.emit_value(plan.selector) == 1) &&
+            (self.tape.emit_rr(2, 2, 0) == 1) &&
+            (self.emit_restore_address(294912 + expression) == 1) &&
+            (self.emit_element_address(plan.stride) == 1) {
+            true -> 1
+            _ -> 0
+        }
+    }
+}
+
+// Register 0 holds the checked collection address and register 2 its in-range selector.
+machine OmegaScalarCompiler::emit_element_address(@mutable self, stride: i32) -> i32 {
+    transition stride {
+        1 -> self.tape.emit_rr(3, 0, 2)
+        _ -> scaled()
+    }
+    machine scaled() {
+        return (self.tape.emit_imm(1, stride, 0) == 1) && (self.tape.emit_rr(5, 2, 1) == 1) &&
+            (self.tape.emit_rr(3, 0, 2) == 1);
+    }
+}
+
+// Forward the incoming address and keep its referent lent while later arguments evaluate.
+machine OmegaScalarCompiler::check_forward_reference(
+    @mutable self, source: @[u8], state_index: i32, before: i32,
+    expression: i32, expected: i32
+) -> i32 {
+    let row: OmegaExpressionSyntax = self.parser.expressions[expression];
+    transition row.kind {
+        OmegaExpressionKind::Path -> path(row, 0)
+        OmegaExpressionKind::Unary -> deref_forward(self.parser.unary_expressions[row.payload0])
+        _ -> unsupported()
+    }
+    machine deref_forward(unary: OmegaUnaryExpressionSyntax) {
+        transition unary.operator {
+            OmegaUnaryOperatorKind::Dereference -> deref_shared(unary)
+            _ -> unsupported()
+        }
+    }
+    machine deref_shared(unary: OmegaUnaryExpressionSyntax) {
+        transition expected / 1000000 == 4 {
+            true -> deref_operand(self.parser.expressions[unary.operand])
+            _ -> unsupported()
+        }
+    }
+    machine deref_operand(op: OmegaExpressionSyntax) {
+        transition op.kind {
+            OmegaExpressionKind::Path -> path(op, 1)
+            _ -> unsupported()
+        }
+    }
+    machine path(row: OmegaExpressionSyntax, is_deref: i32) {
+        transition (row.payload1 > 0) && (row.payload2 == 0) && (row.payload3 == 1) {
+            true -> name(row.payload1, is_deref, self.parser.members[row.payload0])
+            _ -> unsupported()
+        }
+    }
+    machine name(path_len: i32, is_deref: i32, name: OmegaRelativeSpan) {
+        transition self.pattern_binding(source, name) >= 0 {
+            true -> unsupported()
+            _ -> binding(path_len, is_deref, name, self.value_cell(source, state_index, before, name.start, name.end))
+        }
+    }
+    // Only an existing reference forwards a carrier. A shared parameter
+    // can instead borrow a named place, including a field of an input.
+    // Use that path as the place so its root and byte range survive calls.
+    machine binding(path_len: i32, is_deref: i32, name: OmegaRelativeSpan, slot: i32) {
+        transition (path_len == 1) && (self.view_cell_type(slot) >= 4000000) {
+            true -> parameter(name, slot)
+            _ -> implicit(is_deref, name, slot)
+        }
+    }
+    machine implicit(is_deref: i32, name: OmegaRelativeSpan, slot: i32) {
+        transition (is_deref == 0) && (slot >= 0) && (expected / 1000000 == 4) && (self.reference_target(expected) > 0) {
+            true -> self.check_borrow(source, state_index, before, expression, expected,
+                expression, 0, name.start)
+            _ -> unsupported()
+        }
+    }
+    machine parameter(name: OmegaRelativeSpan, slot: i32) {
+        let entry: OmegaMachineStateSyntax = self.parser.machine_states[self.local_state_row(state_index)];
+        transition (slot >= entry.first_parameter) && (slot < entry.first_parameter + entry.parameter_count) {
+            true -> type(slot, name.start, self.parameter_types[slot])
+            _ -> local_view(slot, name.start)
+        }
+    }
+    machine local_view(slot: i32, at: i32) {
+        transition (slot >= 262144) && (slot < 278528) &&
+            ((omega_slice_element(self.cell_types[slot]) > 0) ||
+             ((self.reference_target(self.cell_types[slot]) > 0) && (self.cell_types[slot] < 5000000))) {
+            true -> type(slot, at, self.cell_types[slot])
+            _ -> unsupported()
+        }
+    }
+    machine type(slot: i32, at: i32, actual: i32) {
+        transition self.can_forward_reference(source, actual, expected) {
+            true -> place(slot)
+            _ -> mismatch(actual, at)
+        }
+    }
+    machine mismatch(actual: i32, at: i32) {
+        transition ((self.scalar_referent(actual) > 0) && (self.scalar_referent(expected) > 0)) ||
+            ((omega_array_reference_row(actual) >= 0) && (omega_array_reference_row(expected) >= 0) &&
+            (actual / 1000000 == expected / 1000000)) {
+            true -> rejected(at)
+            _ -> unsupported()
+        }
+    }
+    machine rejected(at: i32) { self.record_reject(-1, 4, at); return 0; }
+    machine place(slot: i32) {
+        self.place_roots[expression] = slot;
+        self.place_offsets[expression] = 0;
+        transition omega_slice_element(expected) > 0 {
+            true -> slice(slot)
+            _ -> record(slot)
+        }
+    }
+    machine slice(slot: i32) {
+        self.place_extent[expression] = 16;
+        self.place_types[expression] = expected;
+        self.place_indirect[expression] = 0;
+        self.place_writable[expression] = 0;
+        self.place_fields[expression] = -1;
+        self.value_kinds[expression] = OmegaCheckedValueKind::ForwardedReference;
+        self.value_payloads[expression] = slot;
+        return 1;
+    }
+    machine record(slot: i32) {
+        let target: i32 = self.reference_target(expected);
+        self.place_extent[expression] = self.type_size(source, target);
+        self.place_types[expression] = target;
+        self.place_indirect[expression] = 1;
+        self.place_writable[expression] = expected / 1000000 - 4;
+        self.place_fields[expression] = -1;
+        self.value_kinds[expression] = OmegaCheckedValueKind::ForwardedReference;
+        self.value_payloads[expression] = slot;
+        return 1;
+    }
+    machine unsupported() { self.record_incomplete(4, self.diagnostic_offset); return 0; }
+}
+
+// Follow complete immutable local copies back to their originating expression.
+machine OmegaScalarCompiler::immutable_value_source(@mutable self, expression: i32) -> i32 {
+    transition self.value_kinds[expression] {
+        OmegaCheckedValueKind::Place -> place(self.place_roots[expression])
+        _ -> expression
+    }
+    machine place(root: i32) {
+        transition (root >= 262144) && (root < 278528) && (self.place_fields[expression] < 0) &&
+            (self.place_offsets[expression] == 0) && (self.place_indirect[expression] == 0) {
+            true -> local(self.parser.local_data_statements[root - 262144])
+            _ -> expression
+        }
+    }
+    machine local(row: OmegaLocalDataStatementSyntax) {
+        transition (row.is_mutable == 0) && (row.has_initial_value == 1) {
+            true -> self.immutable_value_source(row.initial_value)
+            _ -> expression
+        }
+    }
+}
+

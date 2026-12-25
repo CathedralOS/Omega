@@ -1,0 +1,2259 @@
+// Use the same cause bits on concrete states and abstract operations.
+// A guarded clause needs a proof at each call before it can be narrowed.
+machine OmegaScalarCompiler::crash_effect(@mutable self, source: @[u8], row: OmegaMachineClauseSyntax) -> i32 {
+    transition (row.guard_count == 0) && (row.member_count == 1) {
+        true -> cause(self.parser.members[row.first_member])
+        _ -> 0
+    }
+    machine cause(name: OmegaRelativeSpan) {
+        transition self.span_equals(source, name.start, name.end, "Trap") {
+            1 -> 2
+            _ -> self.span_equals(source, name.start, name.end, "Abort") * 4
+        }
+    }
+}
+
+// Complete the scalar signature census before any body resolves a call or
+// transfer. Unsupported overload families cannot silently select a row.
+machine OmegaScalarCompiler::check_signatures(@mutable self, source: @[u8], owner: i32) -> i32 {
+    transition true { true -> next(self.parser.machine_items[owner].first_state) }
+    machine next(index: i32) {
+        transition index < self.parser.machine_items[owner].first_state + self.parser.machine_items[owner].state_count {
+            true -> signature(index, self.parser.machine_states[self.local_state_row(index)])
+            _ -> 1
+        }
+    }
+    machine signature(index: i32, row: OmegaMachineStateSyntax) {
+        let remaining: i32 = self.first_specialization_parameter(row);
+        transition remaining < 0 {
+            true -> clause(index, row.first_header_clause, row.first_header_clause + row.header_clause_count)
+            _ -> specialization(index, row, self.parser.static_parameters[remaining])
+        }
+    }
+    machine specialization(index: i32, row: OmegaMachineStateSyntax, param: OmegaStaticParameterSyntax) {
+        transition self.copy_slice_header(row) {
+            1 -> specialized(index, row, self.check_copy_signature(source, owner, index, row, param.name))
+            _ -> specialized(index, row, self.check_static_body(source, owner, row, param))
+        }
+    }
+    machine specialized(index: i32, row: OmegaMachineStateSyntax, ok: i32) {
+        transition ok {
+            1 -> clause(index, row.first_header_clause, row.first_header_clause + row.header_clause_count)
+            _ -> 0
+        }
+    }
+    machine clause(index: i32, cursor: i32, end: i32) {
+        transition cursor < end { true -> nested_bound(index, cursor, end) _ -> result(index) }
+    }
+    machine nested_bound(index: i32, cursor: i32, end: i32) {
+        transition self.parser.machine_clauses[cursor].kind {
+            OmegaMachineClauseKind::Terminates -> clause(index, cursor + 1, end)
+            OmegaMachineClauseKind::MayCrash -> clause(index, cursor + 1, end)
+            OmegaMachineClauseKind::MustCrash -> clause(index, cursor + 1, end)
+            OmegaMachineClauseKind::Reaches -> nested_reach(index, cursor, end)
+            OmegaMachineClauseKind::EventualTermination -> clause(index, cursor + 1, end)
+            _ -> unsupported(self.parser.machine_clauses[cursor].start)
+        }
+    }
+    machine nested_reach(index: i32, cursor: i32, end: i32) {
+        transition self.check_reach_clause(source, index, 0, cursor) {
+            1 -> clause(index, cursor + 1, end)
+            _ -> 0
+        }
+    }
+    machine result(index: i32) {
+        self.state_owners[index] = owner;
+        transition self.parser.machine_states[self.local_state_row(index)].has_return_type {
+            1 -> return_tag(index, self.parser.machine_states[self.local_state_row(index)].return_type)
+            _ -> retain_result(index, 2)
+        }
+    }
+    machine return_tag(index: i32, ty: i32) {
+        transition self.check_signature_region(source, index, ty) {
+            1 -> explicit_result(index, self.signature_type(source, ty))
+            _ -> 0
+        }
+    }
+    machine explicit_result(index: i32, kind: i32) {
+        transition (kind > 0) && (kind < 2000000) &&
+            ((self.type_copy(source, kind) == 1) || (self.uninhabited_type(kind) == 1) || (self.inhabited_sum(kind) == 1) ||
+             ((kind >= 1000000) && (kind < 1016384) && (self.parser.data_items[kind - 1000000].case_count == 0) && (self.type_size(source, kind) > 0))) {
+            true -> retain_result(index, kind)
+            _ -> aggregate_result(index, kind, self.fixed_array_row(kind))
+        }
+    }
+    machine aggregate_result(index: i32, kind: i32, array: i32) {
+        transition array >= 0 {
+            true -> array_result(index, kind, array)
+            _ -> slice_result(index, kind)
+        }
+    }
+    machine array_result(index: i32, kind: i32, array: i32) {
+        transition (self.type_copy(source, kind) == 1) && (self.type_size(source, kind) > 0) {
+            true -> owned_result(index, kind, array)
+            _ -> unsupported(self.parser.machine_items[owner].start)
+        }
+    }
+    machine owned_result(index: i32, kind: i32, array: i32) {
+        transition self.construction.active {
+            1 -> result_slot(index, kind, array, self.construction.result_shape_count)
+            _ -> retain_result(index, kind)
+        }
+    }
+    // Only array results consume a shape. A global state ID can exceed
+    // the handle space between constant arrays and nested elements.
+    machine result_slot(index: i32, kind: i32, array: i32, slot: i32) {
+        transition slot < 16384 {
+            true -> save_result_shape(index, kind, array, slot)
+            _ -> unsupported(self.parser.machine_items[owner].start)
+        }
+    }
+    machine save_result_shape(index: i32, kind: i32, array: i32, slot: i32) {
+        self.construction.result_shape_count = slot + 1;
+        transition true { true -> retained_result(index, kind, self.retain_array_shape(source, 57344 + slot, array)) }
+    }
+    machine retained_result(index: i32, kind: i32, array: i32) {
+        transition true { true -> retain_result(index, omega_fixed_array_type(array, kind / 1000000 - 2)) }
+    }
+    machine slice_result(index: i32, kind: i32) {
+        transition omega_shared_slice_element(kind) > 0 {
+            true -> result_input(index, kind, self.view_input_offset(source, index))
+            _ -> unsupported(self.parser.machine_items[owner].start)
+        }
+    }
+    machine result_input(index: i32, kind: i32, input: i32) {
+        transition input >= 0 {
+            true -> borrowed_result(index, kind, input)
+            _ -> image_result(index, kind, input)
+        }
+    }
+    machine borrowed_result(index: i32, kind: i32, offset: i32) {
+        self.result_view_sources[index] = OmegaReturnedViewSource::Input(offset);
+        transition true { true -> retain_result(index, kind) }
+    }
+    machine image_result(index: i32, kind: i32, input: i32) {
+        self.result_view_sources[index] = OmegaReturnedViewSource::Image;
+        transition input == -1 {
+            true -> retain_result(index, kind)
+            _ -> unsupported(self.parser.machine_items[owner].start)
+        }
+    }
+    machine retain_result(index: i32, kind: i32) {
+        self.state_types[index] = kind;
+        transition true { true -> parameter(index, 0) }
+    }
+    machine parameter(index: i32, offset: i32) {
+        transition offset < self.state_parameter_count(index) {
+            true -> parameter_type(index, offset, self.state_first_parameter(index) + offset)
+            _ -> sibling_names(index, self.parser.machine_states[self.local_state_row(index)].lexical_parent)
+        }
+    }
+    machine parameter_type(index: i32, offset: i32, slot: i32) {
+        transition self.check_signature_region(source, index, self.parser.machine_parameters[self.parameter_syntax_row(slot)].type_reference) {
+            1 -> parameter_carrier(index, offset, slot)
+            _ -> 0
+        }
+    }
+    machine parameter_carrier(index: i32, offset: i32, slot: i32) {
+        transition self.copy_binders[index].end > 0 {
+            true -> checked_carrier(index, offset, slot, self.parameter_types[slot])
+            _ -> checked_carrier(index, offset, slot, self.parameter_type(source, slot))
+        }
+    }
+    machine checked_carrier(index: i32, offset: i32, slot: i32, kind: i32) {
+        self.parameter_types[slot] = kind;
+        transition ((kind > 0) && (kind != 2) && (kind < 4000000) &&
+            ((self.type_copy(source, kind) == 1) || (self.affine_value(kind) == 1))) ||
+            (self.reference_target(kind) > 0) || (omega_slice_element(kind) > 0) {
+            true -> allocate_parameter(index, offset, slot, kind)
+            _ -> unsupported(self.parser.machine_parameters[self.parameter_syntax_row(slot)].name.start)
+        }
+    }
+    // Every call and transfer checks its arguments from left to right.
+    // The caller keeps each reference loan live while it checks later
+    // arguments, so an exclusive parameter cannot alias another parameter.
+    machine allocate_parameter(index: i32, offset: i32, slot: i32, kind: i32) {
+        transition (self.construction.compact_parameters == 1) && (slot >= self.construction.total.root_parameters) {
+            true -> parameter_scope(index, offset, self.parser.machine_parameters[self.parameter_syntax_row(slot)].name)
+            _ -> permanent_parameter(index, offset, slot, kind)
+        }
+    }
+    machine permanent_parameter(index: i32, offset: i32, slot: i32, kind: i32) {
+        transition self.require_cell(source, index, slot, kind) {
+            1 -> parameter_scope(index, offset, self.parser.machine_parameters[self.parameter_syntax_row(slot)].name)
+            _ -> 0
+        }
+    }
+    machine parameter_scope(index: i32, offset: i32, name: OmegaRelativeSpan) {
+        transition true {
+            true -> parameter_names(index, offset, name, 0)
+        }
+    }
+    machine parameter_names(index: i32, offset: i32, name: OmegaRelativeSpan, previous: i32) {
+        transition previous < offset {
+            true -> parameter_compare(index, offset, name, previous,
+                self.parser.machine_parameters[self.parameter_syntax_row(self.state_first_parameter(index) + previous)].name)
+            _ -> parameter(index, offset + 1)
+        }
+    }
+    machine parameter_compare(index: i32, offset: i32, name: OmegaRelativeSpan,
+        previous: i32, other: OmegaRelativeSpan) {
+        transition self.span_equals(source, name.start, name.end, source[other.start..other.end]) {
+            1 -> duplicate(name.start)
+            _ -> parameter_names(index, offset, name, previous + 1)
+        }
+    }
+    machine sibling_names(index: i32, parent: i32) {
+        transition parent < 0 {
+            true -> next(index + 1)
+            _ -> names(index, parent + 1)
+        }
+    }
+    machine names(index: i32, previous: i32) {
+        transition previous < index {
+            true -> compare_name(index, previous, self.parser.machine_states[self.local_state_row(index)].name,
+                self.parser.machine_states[self.local_state_row(previous)].name)
+            _ -> next(index + 1)
+        }
+    }
+    machine compare_name(index: i32, previous: i32, name: OmegaRelativeSpan, other: OmegaRelativeSpan) {
+        transition self.span_equals(source, name.start, name.end, source[other.start..other.end]) {
+            1 -> same_name(index, previous, name.start)
+            _ -> names(index, self.parser.machine_states[self.local_state_row(previous)].subtree_end)
+        }
+    }
+    machine same_name(index: i32, previous: i32, coordinate: i32) {
+        transition self.state_parameter_count(index) == self.state_parameter_count(previous) {
+            true -> same_parameters(index, previous, coordinate, 0)
+            _ -> unsupported(coordinate)
+        }
+    }
+    machine same_parameters(index: i32, previous: i32, coordinate: i32, offset: i32) {
+        transition offset < self.state_parameter_count(index) {
+            true -> same_parameter(index, previous, coordinate, offset)
+            _ -> duplicate(coordinate)
+        }
+    }
+    machine same_parameter(index: i32, previous: i32, coordinate: i32, offset: i32) {
+        transition self.same_parameter_type(source,
+            self.parameter_types[self.state_first_parameter(index) + offset],
+            self.parameter_types[self.state_first_parameter(previous) + offset]) {
+            true -> same_parameters(index, previous, coordinate, offset + 1)
+            _ -> unsupported(coordinate)
+        }
+    }
+    machine unsupported(coordinate: i32) { self.record_incomplete(4, coordinate); return 0; }
+    machine duplicate(coordinate: i32) { self.record_reject(10, 4, coordinate); return 0; }
+}
+
+machine OmegaScalarCompiler::compile(@mutable self, source: @[u8], entry: @[u8]) {
+    self.parser.sources.single(source.len);
+    self.compile_set(source, 0, entry);
+}
+
+// The caller supplies only immutable bytes, package edges and source ranges.
+// Parsing and declaration selection remain inside the compiler. This internal
+// construction entry does not claim full OCREQ admission.
+machine OmegaScalarCompiler::compile_set(@mutable self, source: @[u8], entry_unit: i32, entry: @[u8]) {
+    self.process_entry.end = 0;
+    self.compile_prepared_set(source, entry_unit, entry);
+}
+
+// The host has already compared the whole invocation with its own exact
+// deployment; the complete source-owned Build rejoined this root on this call.
+// A selected provider can justify lowering only inside that standalone process.
+machine OmegaScalarCompiler::compile_process_entry(@mutable self, source: @[u8], entry_unit: i32) {
+    let entry: OmegaRelativeSpan = self.build.entry_definition;
+    self.process_entry = entry;
+    self.compile_prepared_set(source, entry_unit, source[entry.start..entry.end]);
+    self.process_entry.end = 0;
+}
+
+machine OmegaScalarCompiler::compile_prepared_set(@mutable self, source: @[u8], entry_unit: i32, entry: @[u8]) {
+    self.compile_with_frames(source, entry_unit, entry, 0);
+    transition self.status {
+        OmegaScalarCompilationStatus::Incomplete -> capacity()
+        _ -> finish()
+    }
+    // Earlier units can already contain absolute addresses. Start over
+    // before assigning any relative offsets, keeping the same Build bindings.
+    machine capacity() {
+        transition self.direct_storage_full {
+            1 -> retry()
+            _ -> finish()
+        }
+    }
+    machine retry() {
+        self.compile_with_frames(source, entry_unit, entry, 1);
+        transition true { true -> finish() }
+    }
+    machine finish() {
+        self.build.selected_provider_count = 0;
+        transition self.status {
+            OmegaScalarCompilationStatus::Complete -> {}
+            _ -> failed()
+        }
+    }
+    machine failed() {
+        transition self.construction.active {
+            1 -> discard()
+            _ -> {}
+        }
+    }
+    // A later file or the final call graph can refuse after an earlier file
+    // emitted code. No unfinished tape survives that failed invocation.
+    machine discard() { self.tape.initialize(); }
+}
+
+machine OmegaScalarCompiler::compile_with_frames(
+    @mutable self, source: @[u8], entry_unit: i32, entry: @[u8], framed: i32
+) {
+    self.direct_storage_full = 0;
+    self.dynamic_frames = framed;
+    self.aliases_ready = 0;
+    self.application_count = 0;
+    self.family_reference_count = 0;
+    self.names.active = 0;
+    self.compile_closed_units(source, entry_unit, entry);
+    self.release_unit_syntax();
+    self.aliases_ready = 0;
+    self.names.active = 0;
+}
+
+machine OmegaScalarCompiler::compile_closed_units(@mutable self, source: @[u8], entry_unit: i32, entry: @[u8]) {
+    self.construction.field_shape_count = 0;
+    self.construction.element_shape_count = 0;
+    self.construction.result_shape_count = 0;
+    self.construction.parameter_shape_count = 0;
+    self.exit_service = -1;
+    self.exit_primitive = -1;
+    self.exit_primitive_start = 0;
+    self.exit_provider_machine = -1;
+    self.exit_result = -1;
+    self.exit_requirement.start = 0;
+    self.exit_requirement.end = 0;
+    self.stdin_service = -1;
+    self.stdout_service = -1;
+    self.console_service = -1;
+    self.console_byte_read = -1;
+    self.console_io_result = -1;
+    self.entry_unit = entry_unit;
+    self.status = OmegaScalarCompilationStatus::Pending;
+    self.diagnostic_offset = 0;
+    self.literal_offset = 0;
+    self.transition_anchor = 0;
+    self.value_guard.condition = -1;
+    self.active_stmt_state = -1;
+    self.active_stmt_before = -1;
+    self.pattern_scope = 0;
+    self.selected_machine = -1;
+    self.outcome_tag = 0;
+    self.outcome_space = 0;
+    self.outcome_code = -1;
+    self.outcome_coordinate = 0;
+    self.outcome_package_ordinal = 0;
+    self.outcome_unit_ordinal = 0;
+    self.outcome_limit = 0;
+    self.outcome_requested = 0;
+    self.emission_resource = 12;
+    self.emit_current_state = 0;
+    self.word_helper_labels[0] = -1;
+    self.word_helper_labels[1] = -1;
+    self.word_helper_labels[2] = -1;
+    self.word_helper_labels[3] = -1;
+    self.word_helper_labels[4] = -1;
+    self.word_helper_labels[5] = -1;
+    self.word_helper_labels[6] = -1;
+    self.word_helper_labels[7] = -1;
+    self.word_helper_labels[8] = -1;
+    self.word_helper_labels[9] = -1;
+    self.wide128_helper_labels[0] = -1;
+    self.wide128_helper_labels[1] = -1;
+    self.wide128_helper_labels[2] = -1;
+    self.wide128_helper_labels[3] = -1;
+    self.wide128_helper_labels[4] = -1;
+    self.wide128_helper_labels[5] = -1;
+    self.wide128_helper_labels[6] = -1;
+    self.wide128_helper_labels[7] = -1;
+    self.wide128_helper_labels[8] = -1;
+    self.wide128_helper_labels[9] = -1;
+    self.wide128_count = 0;
+    self.state_invocation_count = 0;
+    self.layout_depth = 0;
+    self.tape.initialize();
+    self.prepare_construction(source, entry);
+    transition self.construction_parse_succeeded() {
+        1 -> check_roots()
+        _ -> {}
+    }
+
+    // Index services and their requirements before checking selected providers.
+    machine check_roots() {
+        self.index_product_declarations(source);
+        transition self.check_service_declarations(source) {
+            1 -> check_ordinary_roots()
+            _ -> {}
+        }
+    }
+    machine check_ordinary_roots() {
+        // Check the complete carrier and obligation of every subject domain.
+        let bad_domain: i32 = self.first_unsupported_domain(source);
+        transition bad_domain >= 0 {
+            true -> incomplete(4, self.parser.domains[bad_domain].keyword_start)
+            _ -> check_known_roots()
+        }
+    }
+    machine check_known_roots() {
+        // The directory admits root kinds while indexing each file. Only
+        // that file owns its root rows, even when signatures span the whole
+        // program. Check subject traits with their file loaded in unit_traits.
+        transition self.construction.active {
+            1 -> unit_imports(0)
+            _ -> check_pooled_roots()
+        }
+    }
+    machine check_pooled_roots() {
+        transition (self.parser.machine_count > 0) && (self.entry_unit >= 0) &&
+            (self.entry_unit < self.parser.sources.unit_count) {
+            true -> check_root_kinds()
+            _ -> non_machine_root(0)
+        }
+    }
+    machine check_root_kinds() {
+        transition self.parser.root_count + self.construction.pooled_inline_count ==
+            self.parser.machine_count + self.parser.data_count + self.parser.use_count +
+            self.parser.boundary_trait_count + self.parser.implementation_count + self.parser.boundary_machine_count +
+            self.parser.const_count + self.parser.type_alias_count + self.parser.domain_count {
+            true -> pooled_imports()
+            _ -> check_extra_roots(0)
+        }
+    }
+    machine check_extra_roots(index: i32) {
+        transition index < self.parser.root_count {
+            true -> extra_root_kind(index)
+            _ -> pooled_imports()
+        }
+    }
+    machine extra_root_kind(index: i32) {
+        transition self.parser.roots[index].kind {
+            OmegaRootKind::InstructionEffect -> subject_unsupported_root(index, self.parser.callable_signatures[self.parser.roots[index].item_index].start)
+            OmegaRootKind::TraitRefinement -> subject_unsupported_root(index, self.parser.refinements[self.parser.roots[index].item_index].start)
+            OmegaRootKind::Trait -> ordinary_trait_root(index, self.parser.ordinary_traits[self.parser.roots[index].item_index])
+            _ -> check_extra_roots(index + 1)
+        }
+    }
+    machine ordinary_trait_root(index: i32, item: OmegaTraitSyntax) {
+        transition self.is_subject_unit(self.parser.sources.unit_at(item.keyword.start)) {
+            1 -> checked_ordinary_trait(index, self.check_ordinary_trait(source, item))
+            _ -> check_extra_roots(index + 1)
+        }
+    }
+    machine checked_ordinary_trait(index: i32, checked: i32) {
+        transition checked { 1 -> check_extra_roots(index + 1) _ -> {} }
+    }
+    machine subject_unsupported_root(index: i32, start: i32) {
+        transition self.is_subject_unit(self.parser.sources.unit_at(start)) {
+            1 -> incomplete(4, start)
+            _ -> check_extra_roots(index + 1)
+        }
+    }
+    machine pooled_imports() {
+        transition self.validate_imports(source, -1) {
+            1 -> terminal_suppliers()
+            _ -> {}
+        }
+    }
+    machine terminal_suppliers() {
+        transition (self.check_terminal_suppliers(source) == 1) && (self.product_providers_ready() == 1) {
+            true -> discover_demand()
+            _ -> {}
+        }
+    }
+    machine discover_demand() {
+        transition self.discover_declaration_demand(source) {
+            1 -> templates(0)
+            _ -> {}
+        }
+    }
+    // An alias can precede its template. Inspect the binders while the
+    // declaring file owns the syntax, before resolving any applications.
+    machine templates(index: i32) {
+        transition index < self.parser.data_count {
+            true -> classify(index)
+            _ -> aliases()
+        }
+    }
+    machine classify(index: i32) {
+        self.record_templates[index] = OmegaRecordTemplate::None;
+        transition (self.demand.types[index] == 1) && (self.parser.data_items[index].static_parameter_count > 0) {
+            true -> load_template(index)
+            _ -> templates(index + 1)
+        }
+    }
+    machine load_template(index: i32) {
+        transition self.select_construction_unit(source, self.construction.types[index].unit) {
+            1 -> classify_loaded(index)
+            _ -> {}
+        }
+    }
+    machine classify_loaded(index: i32) {
+        transition self.parser.data_items[index].is_erased {
+            1 -> templates(index + 1)
+            _ -> classify_record(index)
+        }
+    }
+    machine classify_record(index: i32) {
+        self.record_templates[index] = self.fixed_record_template(source, self.parser.data_items[index]);
+        transition true { true -> templates(index + 1) }
+    }
+    machine aliases() {
+        transition self.resolve_type_aliases(source) {
+            1 -> reset_storage(0)
+            _ -> {}
+        }
+    }
+    machine reset_storage(index: i32) {
+        transition index < self.cell_count {
+            true -> clear_cell(index)
+            _ -> storage_empty()
+        }
+    }
+    machine clear_cell(index: i32) {
+        self.cell_sizes[self.cell_ids[index]] = 0;
+        transition true { true -> reset_storage(index + 1) }
+    }
+    machine storage_empty() {
+        self.cell_count = 0;
+        self.frame_sizes[65536] = 0;
+        transition true { true -> reset_case_names(0) }
+    }
+    machine reset_case_names(index: i32) {
+        transition index < self.case_name_count {
+            true -> clear_case_bucket(index)
+            _ -> case_names_empty()
+        }
+    }
+    machine clear_case_bucket(index: i32) {
+        self.case_name_heads[self.case_name_buckets[index]] = 0;
+        transition true { true -> reset_case_names(index + 1) }
+    }
+    machine case_names_empty() {
+        self.case_name_count = 0;
+        transition self.check_consts(source) {
+            1 -> reset_data(0)
+            _ -> {}
+        }
+    }
+    machine reset_data(index: i32) {
+        transition index < self.parser.data_count + self.application_count {
+            true -> clear_data(index)
+            _ -> data_names(0)
+        }
+    }
+    machine clear_data(index: i32) {
+        self.data_layouts[index] = OmegaDataLayoutStatus::Unvisited;
+        transition true { true -> reset_data(index + 1) }
+    }
+    machine data_names(index: i32) {
+        transition index < self.parser.data_count {
+            true -> data_demanded(index)
+            _ -> data_lifetimes()
+        }
+    }
+    machine data_demanded(index: i32) {
+        transition self.demand.types[index] {
+            1 -> data_name(index, self.declaration_name(OmegaDeclarationKind::Data, index))
+            _ -> data_names(index + 1)
+        }
+    }
+    machine data_lifetimes() {
+        transition (self.construction.active == 0) && (self.parser.first_scoped_data_type < 0) {
+            true -> layouts(0)
+            _ -> check_lifetime_fields()
+        }
+    }
+    machine check_lifetime_fields() {
+        transition self.check_data_lifetimes(source) {
+            1 -> check_scoped_demanded_data(0)
+            _ -> {}
+        }
+    }
+    machine check_scoped_demanded_data(index: i32) {
+        transition index < self.parser.data_count {
+            true -> scoped_demanded_item(index)
+            _ -> layouts(0)
+        }
+    }
+    machine scoped_demanded_item(index: i32) {
+        transition (self.demand.types[index] == 1) && (self.parser.data_items[index].is_erased == 0) {
+            true -> scoped_demanded_unit(index)
+            _ -> check_scoped_demanded_data(index + 1)
+        }
+    }
+    machine scoped_demanded_unit(index: i32) {
+        transition self.select_construction_unit(source, self.construction.types[index].unit) {
+            1 -> scoped_demanded_row(index, self.parser.data_items[index])
+            _ -> {}
+        }
+    }
+    machine scoped_demanded_row(index: i32, row: OmegaDataSyntax) {
+        transition (row.lifetime_count > 0) &&
+            (row.static_parameter_count == row.lifetime_count) &&
+            (row.is_opaque == 0) {
+            true -> scoped_lifetime_multiplicity(index, row)
+            _ -> scoped_demanded_non_lifetime(index, row)
+        }
+    }
+    machine scoped_lifetime_multiplicity(index: i32, row: OmegaDataSyntax) {
+        transition row.multiplicity {
+            OmegaDataMultiplicity::Linear -> incomplete(4, row.start)
+            _ -> check_scoped_demanded_data(index + 1)
+        }
+    }
+    machine scoped_demanded_non_lifetime(index: i32, row: OmegaDataSyntax) {
+        transition row.static_parameter_count > 0 {
+            true -> template(index, row)
+            _ -> field_scope(index, row)
+        }
+    }
+    machine template(index: i32, row: OmegaDataSyntax) {
+        transition self.record_templates[index] {
+            OmegaRecordTemplate::Independent -> check_scoped_demanded_data(index + 1)
+            OmegaRecordTemplate::ScalarArray -> check_scoped_demanded_data(index + 1)
+            _ -> generic_template(index, row)
+        }
+    }
+    machine generic_template(index: i32, row: OmegaDataSyntax) {
+        transition (self.is_generic_template_row(row) == 1) &&
+            (self.is_subject_unit(self.declaration_unit(OmegaDeclarationKind::Data, index)) == 0) {
+            true -> check_scoped_demanded_data(index + 1)
+            _ -> incomplete(4, self.parser.static_parameters[row.first_static_parameter].name.start)
+        }
+    }
+    machine field_scope(index: i32, row: OmegaDataSyntax) {
+        transition (self.parser.first_scoped_data_type >= row.start) &&
+            (self.parser.first_scoped_data_type < row.end) {
+            true -> incomplete(4, self.parser.first_scoped_data_type)
+            _ -> scoped_demanded_counts(index, row)
+        }
+    }
+    machine scoped_demanded_counts(index: i32, row: OmegaDataSyntax) {
+        transition row.lifetime_count > 0 {
+            true -> incomplete(4, row.start)
+            _ -> check_scoped_demanded_data(index + 1)
+        }
+    }
+    machine data_name(index: i32, name: OmegaRelativeSpan) {
+        transition self.select_construction_unit(source, self.construction.types[index].unit) {
+            1 -> loaded_data_name(index, name)
+            _ -> {}
+        }
+    }
+    machine loaded_data_name(index: i32, name: OmegaRelativeSpan) {
+        transition (self.scalar_name(source, name.start, name.end) == 0) &&
+            (self.resolve_declaration(source, name.start, name.end, OmegaDeclarationKind::Data) == index) {
+            true -> data_namespace(index, name)
+            _ -> reject(10, 4, name.start)
+        }
+    }
+    machine data_namespace(index: i32, name: OmegaRelativeSpan) {
+        transition (self.resolve_machine(source, name.start, name.end) < 0) &&
+            (self.word_policy(source, name.start, name.end) == 0) {
+            true -> finish_data_name(index)
+            _ -> incomplete(4, name.start)
+        }
+    }
+    machine finish_data_name(index: i32) {
+        transition (self.construction.active == 1) && (self.array_template(index) == 0) {
+            true -> retain_field_types(index)
+            _ -> data_names(index + 1)
+        }
+    }
+    machine retain_field_types(index: i32) {
+        self.retain_construction_data_fields(source, index);
+        transition true { true -> data_names(index + 1) }
+    }
+    machine layouts(index: i32) {
+        transition index < self.parser.data_count + self.application_count {
+            true -> layout_demanded(index)
+            _ -> domain_predicates()
+        }
+    }
+    machine domain_predicates() {
+        transition self.check_record_domains(source) {
+            1 -> qualified_loans(self.parser.data_count)
+            _ -> {}
+        }
+    }
+    machine qualified_loans(slot: i32) {
+        transition slot < self.parser.data_count + self.application_count {
+            true -> verify_loan(slot, self.record_applications[slot])
+            _ -> record_consts()
+        }
+    }
+    machine record_consts() {
+        self.value_tail_expr = -1;
+        self.value_transition_type = -1;
+        self.value_transition_done = -1;
+        transition self.check_record_consts(source) {
+            1 -> reset_machine_layouts(0)
+            _ -> {}
+        }
+    }
+    machine verify_loan(slot: i32, item: OmegaRecordApplication) {
+        transition self.verified_application(item) {
+            1 -> qualified_loans(slot + 1)
+            _ -> unproved_loan(self.declaration_name(OmegaDeclarationKind::Domain, item.second))
+        }
+    }
+    machine unproved_loan(name: OmegaRelativeSpan) { transition true { true -> incomplete(4, name.start) } }
+    machine layout_demanded(index: i32) {
+        // A dependent array has no layout until its arguments are closed.
+        transition (self.demand.types[index] == 1) && (self.array_template(index) == 0) {
+            true -> layout(index)
+            _ -> layouts(index + 1)
+        }
+    }
+    machine layout(index: i32) {
+        transition self.layout_data(source, index) {
+            1 -> layouts(index + 1)
+            _ -> {}
+        }
+    }
+
+    machine reset_machine_layouts(index: i32) {
+        transition index < self.parser.machine_count {
+            true -> reset_call_node(index)
+            _ -> reset_state_graph(0)
+        }
+    }
+
+    machine reset_call_node(index: i32) {
+        self.static_bodies[index] = OmegaStaticBody::Concrete;
+        self.frame_sizes[index] = 0;
+        transition true { true -> reset_machine_layouts(index + 1) }
+    }
+
+    machine reset_state_graph(index: i32) {
+        transition index < self.program_state_count() {
+            true -> reset_state_node(index)
+            _ -> check_declarations(0)
+        }
+    }
+    machine reset_state_node(index: i32) {
+        self.state_owners[index] = -1;
+        self.copy_binders[index].end = 0;
+        self.dynamic_frames = self.dynamic_frames | self.state_may_diverge(index) | self.state_has_terminates(index);
+        self.provider_effects[index] = 0;
+        transition true { true -> reset_state_graph(index + 1) }
+    }
+
+    // A non-machine root is valid Omega this slice does not implement; the
+    // coverage refusal anchors at the first such root's item start. A source
+    // with no roots at all has no source position and reports space 0.
+    machine non_machine_root(index: i32) {
+        transition index < self.parser.root_count {
+            true -> root_kind(index)
+            _ -> incomplete(0, 0)
+        }
+    }
+
+    machine root_kind(index: i32) {
+        transition self.parser.roots[index].kind {
+            OmegaRootKind::Machine -> non_machine_root(index + 1)
+            OmegaRootKind::Implementation -> incomplete(4, self.parser.implementations[self.parser.roots[index].item_index].start)
+            OmegaRootKind::BoundaryMachine -> incomplete(4,
+                self.parser.owned_machines[self.parser.boundary_machines[self.parser.roots[index].item_index]].start)
+            OmegaRootKind::TypeAlias -> non_machine_root(index + 1)
+            OmegaRootKind::Data -> non_machine_root(index + 1)
+            OmegaRootKind::Const -> non_machine_root(index + 1)
+            OmegaRootKind::Domain -> incomplete(4, self.parser.domains[self.parser.roots[index].item_index].keyword_start)
+            OmegaRootKind::InstructionEffect -> incomplete(4, self.parser.callable_signatures[self.parser.roots[index].item_index].start)
+            OmegaRootKind::TraitRefinement -> incomplete(4, self.parser.refinements[self.parser.roots[index].item_index].start)
+            OmegaRootKind::Trait -> incomplete(4, self.parser.ordinary_traits[self.parser.roots[index].item_index].keyword.start)
+            OmegaRootKind::BoundaryTrait -> incomplete(4, self.parser.boundary_traits[self.parser.roots[index].item_index].boundary_keyword.start)
+            OmegaRootKind::Use -> incomplete(4, self.parser.uses[
+                self.parser.roots[index].item_index].start)
+        }
+    }
+
+    // Census all declaration identities before any body can resolve a call.
+    // Otherwise an earlier caller could select the first member of a later
+    // overload family and falsely reject its arity before coverage is known.
+    machine check_declarations(index: i32) {
+        transition index < self.parser.machine_count {
+            true -> declaration_demanded(index)
+            _ -> check_interfaces()
+        }
+    }
+    machine declaration_demanded(index: i32) {
+        transition self.demand.machines[index] {
+            1 -> declaration_unit(index)
+            _ -> check_declarations(index + 1)
+        }
+    }
+    machine declaration_unit(index: i32) {
+        transition self.select_construction_unit(source, self.construction.machines[index].unit) {
+            1 -> machine_shape(index)
+            _ -> {}
+        }
+    }
+    // The staged route validates every file's imports before any signature or
+    // body. This pass installs disjoint machine/state/parameter header rows.
+    machine unit_imports(unit: i32) {
+        transition unit < self.parser.sources.unit_count {
+            true -> unit_import_demanded(unit)
+            _ -> terminal_suppliers()
+        }
+    }
+    machine unit_import_demanded(unit: i32) {
+        transition self.parser.sources.unit_included(unit) {
+            1 -> unit_import_view(unit)
+            _ -> unit_imports(unit + 1)
+        }
+    }
+    machine unit_import_view(unit: i32) {
+        self.load_construction_unit(source, unit, 0);
+        transition self.construction_parse_succeeded() {
+            1 -> unit_import_check(unit)
+            _ -> {}
+        }
+    }
+    machine unit_import_check(unit: i32) {
+        transition self.validate_imports(source, -1) {
+            1 -> unit_traits(unit, 0)
+            _ -> {}
+        }
+    }
+    // Subject requirements are checked even if no machine satisfies them.
+    // Dependency requirements are checked when a satisfier selects them.
+    machine unit_traits(unit: i32, index: i32) {
+        transition (index < self.parser.ordinary_trait_count) && (self.is_subject_unit(unit) == 1) {
+            true -> unit_trait(unit, index)
+            _ -> unit_imports(unit + 1)
+        }
+    }
+    machine unit_trait(unit: i32, index: i32) {
+        transition self.check_ordinary_trait(source, self.parser.ordinary_traits[index]) {
+            1 -> unit_traits(unit, index + 1)
+            _ -> {}
+        }
+    }
+    machine check_interfaces() {
+        transition self.check_public_interfaces(source) {
+            1 -> signatures_ready()
+            _ -> {}
+        }
+    }
+    machine signatures_ready() {
+        transition self.construction.active {
+            1 -> parameter_storage_ready()
+            _ -> check_machine(0)
+        }
+    }
+    machine parameter_storage_ready() {
+        self.construction.parameter_cells = self.cell_count;
+        transition true { true -> labels(0) }
+    }
+
+    machine check_machine(index: i32) {
+        transition (self.construction.active == 1) && (index == self.construction.unit_end) {
+            true -> emit_unit_literals(self.construction.unit_first)
+            _ -> next_machine(index)
+        }
+    }
+    machine next_machine(index: i32) {
+        transition index < self.parser.machine_count {
+            true -> check_machine_demanded(index)
+            _ -> check_entry()
+        }
+    }
+    machine check_machine_demanded(index: i32) {
+        transition self.demand.machines[index] {
+            1 -> begin_states(index)
+            _ -> check_machine(index + 1)
+        }
+    }
+
+    machine machine_shape(index: i32) {
+        let item: OmegaMachineSyntax = self.parser.machine_items[index];
+        self.diagnostic_offset = item.start;
+        self.byte_observations[index] = OmegaByteObservation::Absent;
+        transition item.is_bodyless {
+            1 -> supplied_body(index, item)
+            _ -> executable_header(index, item)
+        }
+    }
+    machine supplied_body(index: i32, item: OmegaMachineSyntax) {
+        self.byte_observations[index] = self.byte_observation(source, item);
+        transition self.byte_observations[index] {
+            OmegaByteObservation::Absent -> absent_supply(item)
+            _ -> executable_header(index, item)
+        }
+    }
+    machine absent_supply(item: OmegaMachineSyntax) {
+        let unit: i32 = self.parser.sources.unit_at(item.start);
+        transition (unit >= 0) && (item.is_boundary == 0) && (item.has_target == 0) {
+            true -> supply_clauses(item, unit, 0)
+            _ -> incomplete(4, item.start)
+        }
+    }
+    machine supply_clauses(item: OmegaMachineSyntax, unit: i32, offset: i32) {
+        transition offset < item.clause_count {
+            true -> supply_clause(item, unit, offset, self.parser.machine_clauses[item.first_clause + offset])
+            _ -> missing_catalog(item, self.parser.sources.units[unit])
+        }
+    }
+    machine supply_clause(item: OmegaMachineSyntax, unit: i32, offset: i32, clause: OmegaMachineClauseSyntax) {
+        transition clause.kind {
+            OmegaMachineClauseKind::Satisfies -> incomplete(4, item.start)
+            _ -> supply_clauses(item, unit, offset + 1)
+        }
+    }
+    machine missing_catalog(item: OmegaMachineSyntax, unit: OmegaSourceUnit) {
+        transition (self.parser.sources.packages[unit.package].role == 0) ||
+            (self.byte_observation_path(source, unit) == 1) || (self.byte_observation_file(source, unit) == 1) {
+            true -> reject(-1, 4, item.start)
+            _ -> incomplete(4, item.start)
+        }
+    }
+    machine executable_header(index: i32, item: OmegaMachineSyntax) {
+        transition (item.bound_operator.end == 0) && (item.file_qualifier.end == 0) &&
+            (item.path_member_count == 1) && (item.state_count >= 1) && (item.has_target == 0) {
+            true -> member_contract(index, item)
+            _ -> incomplete(4, item.start)
+        }
+    }
+    machine member_contract(index: i32, item: OmegaMachineSyntax) {
+        transition self.check_inline_member(source, index, item) {
+            1 -> machine_clauses(index, item.first_clause, item.first_clause + item.clause_count)
+            _ -> {}
+        }
+    }
+
+    machine machine_clauses(index: i32, cursor: i32, end: i32) {
+        transition cursor < end {
+            true -> machine_clause(index, cursor, end)
+            _ -> machine_signatures(index)
+        }
+    }
+    machine machine_clause(index: i32, cursor: i32, end: i32) {
+        let clause: OmegaMachineClauseSyntax = self.parser.machine_clauses[cursor];
+        transition clause.kind {
+            OmegaMachineClauseKind::Satisfies -> satisfaction(index, cursor, end)
+            OmegaMachineClauseKind::Reaches -> reach_ceiling(index, cursor, end)
+            OmegaMachineClauseKind::Blocks -> block_ceiling(index, cursor, end, 1)
+            OmegaMachineClauseKind::BlocksFalse -> block_ceiling(index, cursor, end, 0)
+            OmegaMachineClauseKind::Terminates -> machine_clauses(index, cursor + 1, end)
+            OmegaMachineClauseKind::MayCrash -> declared_crash(index, cursor, end)
+            OmegaMachineClauseKind::MustCrash -> declared_crash(index, cursor, end)
+            OmegaMachineClauseKind::EventualTermination -> machine_clauses(index, cursor + 1, end)
+            _ -> incomplete(4, clause.start)
+        }
+    }
+    machine satisfaction(index: i32, cursor: i32, end: i32) {
+        transition self.check_ordinary_satisfaction(source, self.parser.machine_items[index], cursor) {
+            1 -> machine_clauses(index, cursor + 1, end)
+            _ -> {}
+        }
+    }
+    machine declared_crash(index: i32, cursor: i32, end: i32) {
+        transition true { true -> machine_clauses(index, cursor + 1, end) }
+    }
+    machine reach_ceiling(index: i32, cursor: i32, end: i32) {
+        transition self.check_reach_clause(source, self.parser.machine_items[index].first_state, self.parser.machine_items[index].is_public, cursor) {
+            1 -> machine_clauses(index, cursor + 1, end)
+            _ -> {}
+        }
+    }
+    machine block_ceiling(index: i32, cursor: i32, end: i32, bound: i32) {
+        // Blocking ceilings are enforced by Omega-in-Omega.
+        transition true { true -> machine_clauses(index, cursor + 1, end) }
+    }
+
+    // An empty unannotated outer body may have no generated entry row.
+    // Its first nested declaration must never become the outer callable.
+    machine machine_signatures(index: i32) {
+        transition self.parser.machine_states[self.local_state_row(
+            self.parser.machine_items[index].first_state)].name_kind {
+            OmegaMachineStateNameKind::GeneratedEntry -> machine_types(index)
+            _ -> incomplete(4, self.diagnostic_offset)
+        }
+    }
+
+    machine machine_types(index: i32) {
+        transition self.check_signatures(source, index) {
+            1 -> signature_ready(index, self.declaration_name(OmegaDeclarationKind::Machine, index))
+            _ -> {}
+        }
+    }
+
+    // The per-file path emits the entry adapter before checking the first
+    // body. Both paths need a concrete signature before reserving labels.
+    machine signature_ready(index: i32, name: OmegaRelativeSpan) {
+        transition self.inline_member(index) {
+            1 -> check_declarations(index + 1)
+            _ -> free_signature(index, name)
+        }
+    }
+    machine free_signature(index: i32, name: OmegaRelativeSpan) {
+        transition (self.matches_selection(index, -1) == 0) &&
+            (self.parser.sources.unit_at(name.start) == self.entry_unit) &&
+            (self.span_equals(source, name.start, name.end, entry) == 1) {
+            true -> incomplete(4, name.start)
+            _ -> check_duplicate(index, name)
+        }
+    }
+
+    machine check_duplicate(index: i32, name: OmegaRelativeSpan) {
+        let unit: i32 = self.parser.sources.unit_at(name.start);
+        let previous: i32 = self.matching_declaration(source, unit, unit, name.start,
+            name.end, OmegaDeclarationKind::Machine, index, -1);
+        transition previous >= 0 {
+            true -> duplicate_arity(index, previous, name.start)
+            _ -> check_declarations(index + 1)
+        }
+    }
+
+    // Structural identity ignores parameter spelling. Differing arity or an
+    // unimplemented operand type denotes an unsupported overload family.
+    machine duplicate_arity(index: i32, previous: i32, coordinate: i32) {
+        transition (self.demand.machines[previous] == 1) &&
+            (self.state_parameter_count(self.parser.machine_items[index].first_state) ==
+            self.state_parameter_count(self.parser.machine_items[previous].first_state)) {
+            true -> duplicate_parameter(index, previous, 0, coordinate)
+            _ -> incomplete(4, coordinate)
+        }
+    }
+
+    machine duplicate_parameter(index: i32, previous: i32, offset: i32, coordinate: i32) {
+        transition offset < self.state_parameter_count(
+            self.parser.machine_items[index].first_state) {
+            true -> duplicate_parameter_type(index, previous, offset, coordinate)
+            _ -> reject(10, 4, coordinate)
+        }
+    }
+
+    machine duplicate_parameter_type(index: i32, previous: i32,
+        offset: i32, coordinate: i32) {
+        transition self.matches_array_or_value(source, self.parameter_types[self.state_first_parameter(
+            self.parser.machine_items[index].first_state) + offset],
+            self.parameter_types[self.state_first_parameter(
+            self.parser.machine_items[previous].first_state) + offset]) == 1 {
+            true -> duplicate_parameter(index, previous, offset + 1, coordinate)
+            _ -> incomplete(4, coordinate)
+        }
+    }
+
+    // A free machine owns a contiguous run of machine_states rows; the first
+    // is its generated top-level entry and the rest are authored states.
+    machine begin_states(index: i32) {
+        self.terminal_loans.first_invocation = self.state_invocation_count;
+        let item: OmegaMachineSyntax = self.parser.machine_items[index];
+        self.diagnostic_offset = item.start;
+        transition true { true -> check_states(index, item.first_state) }
+    }
+
+    machine check_states(index: i32, state_index: i32) {
+        self.active_stmt_state = -1;
+        self.active_stmt_before = -1;
+        let item: OmegaMachineSyntax = self.parser.machine_items[index];
+        transition state_index < item.first_state + item.state_count {
+            true -> state_body(index, state_index)
+            _ -> finish_machine(index)
+        }
+    }
+
+    machine state_body(index: i32, state_index: i32) {
+        self.clear_terminal_loan_uses(state_index);
+        transition self.byte_observations[index] {
+            OmegaByteObservation::Absent -> authored_body(index, state_index)
+            _ -> check_states(index, state_index + 1)
+        }
+    }
+    machine authored_body(index: i32, state_index: i32) {
+        transition self.parser.machine_states[self.local_state_row(state_index)].statement_count {
+            0 -> missing_terminal(index, state_index)
+            _ -> with_match_edges(index, state_index)
+        }
+    }
+    machine with_match_edges(index: i32, state_index: i32) {
+        self.index_statement_match_edges(self.parser.machine_states[self.local_state_row(state_index)]);
+        transition true { true -> check_statement(index, state_index, 0) }
+    }
+
+    // A body ending after its last statement completes with Unit. That is
+    // its own result, never an inherited result from an enclosing machine.
+    machine missing_terminal(index: i32, state_index: i32) {
+        transition self.state_types[state_index] == 2 {
+            true -> retain_unit_terminal(index, state_index)
+            _ -> missing_scalar_terminal(index, state_index)
+        }
+    }
+    machine retain_unit_terminal(index: i32, state_index: i32) {
+        self.state_terminal_kind[self.local_state_row(state_index)] = 6;
+        transition true { true -> check_states(index, state_index + 1) }
+    }
+    machine missing_scalar_terminal(index: i32, state_index: i32) {
+        transition state_index ==
+            self.parser.machine_items[index].first_state {
+            true -> reject(-1, 4, self.diagnostic_offset)
+            _ -> reject(-1, 4,
+                self.state_name_start(state_index))
+        }
+    }
+
+    machine check_statement(index: i32, state_index: i32, statement_offset: i32) {
+        self.active_stmt_state = state_index;
+        self.active_stmt_before = statement_offset;
+        let statement: i32 =
+            self.parser.machine_states[self.local_state_row(state_index)].first_statement +
+            statement_offset;
+        transition self.parser.statements[statement].kind {
+            OmegaStatementKind::CaseArmBody -> next_statement(index, state_index,
+                statement_offset + self.parser.arm_scope_ends[statement] - statement)
+            OmegaStatementKind::UnitExpression -> check_statement_value(index, state_index, statement_offset, self.parser.statements[statement].item_index, 2)
+            OmegaStatementKind::Discard -> discard_result(index, state_index, statement_offset, self.parser.statements[statement].item_index)
+            OmegaStatementKind::ArmResult -> arm_result(index, state_index, statement_offset, statement)
+            OmegaStatementKind::JoinedResult -> joined_terminal(index, state_index, statement_offset)
+            OmegaStatementKind::MatchTest ->
+                check_match_test(index, state_index, statement_offset, statement, self.parser.statements[statement].item_index)
+            OmegaStatementKind::MatchOtherwise ->
+                check_match_otherwise(index, state_index, statement_offset, self.parser.statements[statement].item_index)
+            OmegaStatementKind::MatchEnd ->
+                check_match_end(index, state_index, statement_offset, statement)
+            OmegaStatementKind::ArmJoin ->
+                check_match_end(index, state_index, statement_offset, statement)
+            OmegaStatementKind::Call -> check_call(index, state_index, statement)
+            OmegaStatementKind::CrashTrap -> check_crash(index, state_index, statement_offset,
+                self.parser.statements[statement].item_index)
+            OmegaStatementKind::Expression ->
+                check_terminal(index, state_index, statement_offset, statement)
+            OmegaStatementKind::Transition ->
+                check_transition(index, state_index, statement_offset)
+            OmegaStatementKind::Assignment ->
+                check_assignment(index, state_index, statement_offset,
+                    self.parser.assignment_statements[self.parser.statements[statement].item_index])
+            OmegaStatementKind::LocalData ->
+                check_local(index, state_index, statement_offset, self.parser.statements[statement].item_index)
+            _ -> internal()
+        }
+    }
+
+    machine discard_result(index: i32, state_index: i32, offset: i32, expression: i32) {
+        transition self.parser.expressions[expression].kind {
+            OmegaExpressionKind::Call -> discard_type(index, state_index, offset, expression,
+                self.expression_type(source, index, state_index, offset, expression))
+            _ -> incomplete(4, self.diagnostic_offset)
+        }
+    }
+    machine discard_type(index: i32, state_index: i32, offset: i32, expression: i32, kind: i32) {
+        transition (kind > 0) && ((self.type_copy(source, kind) == 1) || (self.affine_value(kind) == 1)) {
+            true -> check_statement_value(index, state_index, offset, expression, kind)
+            _ -> incomplete(4, self.diagnostic_offset)
+        }
+    }
+    machine check_statement_value(index: i32, state_index: i32, offset: i32, expression: i32, kind: i32) {
+        transition self.check_value(source, index, state_index, offset, expression, kind) {
+            1 -> next_statement(index, state_index, offset + 1)
+            _ -> {}
+        }
+    }
+    machine arm_result(index: i32, state_index: i32, offset: i32, statement: i32) {
+        transition self.check_arm_value(source, index, state_index, offset, self.parser.statements[statement].item_index,
+            self.arm_returns_result(statement), self.diagnostic_offset) {
+            1 -> next_statement(index, state_index, offset + 1)
+            _ -> {}
+        }
+    }
+    machine joined_terminal(index: i32, state_index: i32, offset: i32) {
+        transition offset + 1 == self.parser.machine_states[self.local_state_row(state_index)].statement_count {
+            true -> retain_joined_terminal(index, state_index)
+            _ -> internal()
+        }
+    }
+    machine retain_joined_terminal(index: i32, state_index: i32) {
+        self.state_terminal_kind[self.local_state_row(state_index)] = 10;
+        transition true { true -> check_states(index, state_index + 1) }
+    }
+    machine check_match_test(index: i32, state_index: i32, offset: i32, statement: i32, subject: i32) {
+        transition self.check_value(source, index, state_index, offset, subject, 1) {
+            1 -> next_statement(index, state_index, offset + 1)
+            _ -> {}
+        }
+    }
+    machine check_match_otherwise(index: i32, state_index: i32, offset: i32, owner_test: i32) {
+        transition true { true -> next_statement(index, state_index, offset + 1) }
+    }
+    machine check_match_end(index: i32, state_index: i32, offset: i32, statement: i32) {
+        transition true { true -> next_statement(index, state_index, offset + 1) }
+    }
+
+    machine check_crash(index: i32, state_index: i32, offset: i32, coordinate: i32) {
+        transition offset + 1 == self.parser.machine_states[self.local_state_row(state_index)].statement_count {
+            true -> retain_trap_terminal(index, state_index)
+            _ -> check_match_arm_crash(index, state_index, offset, coordinate,
+                self.parser.machine_states[self.local_state_row(state_index)].first_statement + offset)
+        }
+    }
+    machine check_match_arm_crash(index: i32, state_index: i32, offset: i32, coordinate: i32, stmt: i32) {
+        transition self.enclosing_match_edges[stmt] != 0 {
+            true -> check_match_arm_crash_next(index, state_index, offset, coordinate, stmt + 1,
+                self.parser.statements[stmt + 1].kind)
+            _ -> incomplete(4, coordinate)
+        }
+    }
+    machine check_match_arm_crash_next(index: i32, state_index: i32, offset: i32, coordinate: i32,
+        next_stmt: i32, next_kind: OmegaStatementKind) {
+        transition next_kind {
+            OmegaStatementKind::MatchOtherwise -> next_statement(index, state_index, offset + 1)
+            OmegaStatementKind::MatchEnd -> next_statement(index, state_index, offset + 1)
+            OmegaStatementKind::ArmJoin -> next_statement(index, state_index, offset + 1)
+            OmegaStatementKind::ArmResult -> check_match_arm_crash_result(index, state_index, offset, coordinate, next_stmt)
+            _ -> incomplete(4, coordinate)
+        }
+    }
+    machine check_match_arm_crash_result(index: i32, state_index: i32, offset: i32, coordinate: i32, next_stmt: i32) {
+        transition self.parser.statements[next_stmt].item_index < 0 {
+            true -> next_statement(index, state_index, offset + 1)
+            _ -> incomplete(4, coordinate)
+        }
+    }
+    machine retain_trap_terminal(index: i32, state_index: i32) {
+        self.state_terminal_kind[self.local_state_row(state_index)] = 7;
+        transition true { true -> check_states(index, state_index + 1) }
+    }
+
+    machine check_local(index: i32, state_index: i32, statement_offset: i32,
+        slot: i32) {
+        transition self.check_declared_local(source, index, state_index, statement_offset, slot) {
+            1 -> next_statement(index, state_index, statement_offset + 1)
+            _ -> {}
+        }
+    }
+    machine check_assignment(index: i32, state_index: i32, statement_offset: i32,
+        row: OmegaAssignmentStatementSyntax) {
+        transition true { true -> check_store(index, state_index, statement_offset, row.target, row.value, row.start) }
+    }
+    machine check_store(index: i32, state_index: i32, offset: i32, target: i32, value: i32, at: i32) {
+        transition self.check_store_value(source, index, state_index, offset, target, value, at) {
+            1 -> next_statement(index, state_index, offset + 1)
+            _ -> {}
+        }
+    }
+
+    machine next_statement(index: i32, state_index: i32, statement_offset: i32) {
+        transition statement_offset <
+            self.parser.machine_states[self.local_state_row(state_index)].statement_count {
+            true -> check_statement(index, state_index, statement_offset)
+            _ -> missing_terminal(index, state_index)
+        }
+    }
+
+    machine check_call(index: i32, state_index: i32, statement: i32) {
+        let state: OmegaMachineStateSyntax = self.parser.machine_states[self.local_state_row(state_index)];
+        let next: i32 = statement - state.first_statement + 1;
+        transition self.check_statement_call(source, index, state_index, statement, next == state.statement_count) {
+            OmegaStatementCallFlow::Returns -> next_statement(index, state_index, next)
+            OmegaStatementCallFlow::Terminates -> check_states(index, state_index + 1)
+            OmegaStatementCallFlow::Refused -> {}
+        }
+    }
+
+    // The parser retains an expression statement only as a state's terminal.
+    machine check_terminal(index: i32, state_index: i32, statement_offset: i32,
+        statement: i32) {
+        transition statement_offset ==
+            self.parser.machine_states[self.local_state_row(state_index)].statement_count - 1 {
+            true -> terminal_kind(index, state_index,
+                self.parser.statements[statement].item_index)
+            _ -> internal()
+        }
+    }
+
+    machine terminal_kind(index: i32, state_index: i32, expression: i32) {
+        transition self.check_result_value(source, index, state_index,
+            self.parser.machine_states[self.local_state_row(state_index)].statement_count - 1, expression,
+            self.state_types[state_index], 1) {
+            1 -> retain_value_terminal(index, state_index, expression)
+            _ -> {}
+        }
+    }
+
+    machine retain_value_terminal(index: i32, state_index: i32, expression: i32) {
+        self.state_terminal_kind[self.local_state_row(state_index)] = 4;
+        self.state_targets[self.local_state_row(state_index)] = expression;
+        transition true { true -> check_states(index, state_index + 1) }
+    }
+
+    // A transition block is the consecutive run of transition rows sharing
+    // one subject; the parser expands every arm into its own row, so the run
+    // boundary is the first row whose subject differs or whose kind is not
+    // Transition. The block must close the state: a row after the run would
+    // be unreachable, a coverage boundary this slice refuses as Incomplete.
+    machine check_transition(index: i32, state_index: i32, statement_offset: i32) {
+        let statement: i32 =
+            self.parser.machine_states[self.local_state_row(state_index)].first_statement +
+            statement_offset;
+        let row: OmegaTransitionStatementSyntax =
+            self.parser.transition_statements[self.parser.statements[statement].item_index];
+        self.transition_anchor = row.start;
+        transition self.enclosing_match_edges[statement] != 0 {
+            true -> match_trans_start(index, state_index, statement_offset, statement,
+                row.has_subject, row.subject, row.start)
+            _ -> transition_run_end(index, state_index, statement_offset,
+                self.next_transition_offset(state_index, statement_offset), row.has_subject, row.subject)
+        }
+    }
+
+    machine match_trans_start(index: i32, state_index: i32, first_off: i32, statement: i32,
+        has_subject: i32, subject: i32, anchor: i32) {
+        transition self.arm_returns_result(statement) == 1 {
+            true -> match_trans_end(index, state_index, first_off,
+                self.next_transition_offset(state_index, first_off), has_subject, subject, anchor)
+            _ -> incomplete(4, anchor)
+        }
+    }
+
+    machine match_trans_end(index: i32, state_index: i32, first_off: i32, cursor: i32,
+        has_subject: i32, subject: i32, anchor: i32) {
+        transition cursor < self.parser.machine_states[self.local_state_row(state_index)].statement_count {
+            true -> match_trans_row(index, state_index, first_off, cursor, has_subject, subject, anchor,
+                self.parser.statements[self.parser.machine_states[self.local_state_row(state_index)].first_statement + cursor])
+            _ -> incomplete(4, anchor)
+        }
+    }
+
+    machine match_trans_row(index: i32, state_index: i32, first_off: i32, cursor: i32,
+        has_subject: i32, subject: i32, anchor: i32, next_stmt: OmegaStatementSyntax) {
+        transition next_stmt.kind {
+            OmegaStatementKind::Transition -> match_trans_same(index, state_index, first_off, cursor,
+                has_subject, subject, anchor, self.parser.transition_statements[next_stmt.item_index])
+            OmegaStatementKind::ArmResult -> match_trans_close(index, state_index, first_off, cursor,
+                has_subject, subject, anchor, next_stmt.item_index)
+            _ -> incomplete(4, anchor)
+        }
+    }
+
+    machine match_trans_same(index: i32, state_index: i32, first_off: i32, cursor: i32,
+        has_subject: i32, subject: i32, anchor: i32, next_row: OmegaTransitionStatementSyntax) {
+        transition (next_row.has_subject == has_subject) && (next_row.subject == subject) {
+            true -> match_trans_end(index, state_index, first_off,
+                self.next_transition_offset(state_index, cursor), has_subject, subject, anchor)
+            _ -> incomplete(4, anchor)
+        }
+    }
+
+    machine match_trans_close(index: i32, state_index: i32, first_off: i32, run_end: i32,
+        has_subject: i32, subject: i32, anchor: i32, arm_result_expr: i32) {
+        transition arm_result_expr < 0 {
+            true -> match_trans_dispatch(index, state_index, first_off, run_end, has_subject, subject, anchor)
+            _ -> incomplete(4, anchor)
+        }
+    }
+
+    machine match_trans_dispatch(index: i32, state_index: i32, first_off: i32, run_end: i32,
+        has_subject: i32, subject: i32, anchor: i32) {
+        transition has_subject {
+            0 -> match_trans_subjectless(index, state_index, first_off, run_end, anchor)
+            1 -> match_trans_subjectful(index, state_index, first_off, run_end, subject, anchor)
+            _ -> incomplete(4, anchor)
+        }
+    }
+
+    machine match_trans_subjectless(index: i32, state_index: i32, first_off: i32, run_end: i32, anchor: i32) {
+        let outer: OmegaBranchFact = self.value_guard;
+        let covered: i32 = self.check_predicate_arms(source, index, state_index, first_off, run_end);
+        self.restore_branch_scope(outer);
+        transition covered {
+            1 -> next_statement(index, state_index, run_end + 1)
+            0 -> incomplete(4, anchor)
+            _ -> {}
+        }
+    }
+
+    machine match_trans_subjectful(index: i32, state_index: i32, first_off: i32, run_end: i32,
+        subject: i32, anchor: i32) {
+        let outer: OmegaBranchFact = self.value_guard;
+        let ok: i32 = self.check_nested_subject_transition(source, index, state_index,
+            first_off, run_end, subject, 1, anchor);
+        self.restore_branch_scope(outer);
+        transition ok {
+            1 -> next_statement(index, state_index, run_end + 1)
+            _ -> {}
+        }
+    }
+
+    machine transition_run_end(index: i32, state_index: i32, statement_offset: i32,
+        cursor: i32, has_subject: i32, subject: i32) {
+        transition cursor <
+            self.parser.machine_states[self.local_state_row(state_index)].statement_count {
+            true -> transition_run_row(index, state_index, statement_offset,
+                cursor, has_subject, subject)
+            _ -> transition_subject(index, state_index, statement_offset,
+                cursor, has_subject, subject)
+        }
+    }
+
+    machine transition_run_row(index: i32, state_index: i32, statement_offset: i32,
+        cursor: i32, has_subject: i32, subject: i32) {
+        transition self.parser.statements[
+            self.parser.machine_states[self.local_state_row(state_index)].first_statement +
+            cursor].kind {
+            OmegaStatementKind::Transition ->
+                transition_run_signature(index, state_index, statement_offset,
+                    cursor, has_subject, subject)
+            _ -> incomplete(4, self.transition_anchor)
+        }
+    }
+
+    machine transition_run_signature(index: i32, state_index: i32,
+        statement_offset: i32, cursor: i32, has_subject: i32, subject: i32) {
+        let row: OmegaTransitionStatementSyntax =
+            self.parser.transition_statements[
+                self.parser.statements[
+                    self.parser.machine_states[self.local_state_row(state_index)].first_statement +
+                    cursor].item_index];
+        transition (row.has_subject == has_subject) && (row.subject == subject) {
+            true -> transition_run_end(index, state_index, statement_offset,
+                self.next_transition_offset(state_index, cursor), has_subject, subject)
+            _ -> incomplete(4, self.transition_anchor)
+        }
+    }
+
+    machine transition_subject(index: i32, state_index: i32,
+        statement_offset: i32, run_end: i32, has_subject: i32, subject: i32) {
+        transition has_subject {
+            0 -> subjectless(index, state_index, statement_offset, run_end)
+            1 -> subject_kind(index, state_index, statement_offset, run_end,
+                subject)
+            _ -> internal()
+        }
+    }
+
+    machine subjectless(index: i32, state_index: i32, first: i32, last: i32) {
+        let outer: OmegaBranchFact = self.value_guard;
+        let covered: i32 = self.check_predicate_arms(source, index, state_index, first, last);
+        self.restore_branch_scope(outer);
+        transition covered {
+            1 -> retain_dynamic(index, state_index, first, last)
+            0 -> incomplete(4, self.transition_anchor)
+            _ -> {}
+        }
+    }
+
+    // A subject transition folds its subject once: a Boolean literal keeps
+    // its Boolean class, and any other admitted spelling folds to a u8 under
+    // the same Exact policy as a terminal expression.
+    machine subject_kind(index: i32, state_index: i32, statement_offset: i32,
+        run_end: i32, subject: i32) {
+        transition self.is_constant_expression(subject) {
+            1 -> subject_fold(index, state_index, statement_offset, run_end, subject)
+            _ -> dynamic_subject(index, state_index, statement_offset, run_end, subject)
+        }
+    }
+
+    machine dynamic_subject(index: i32, state_index: i32, statement_offset: i32,
+        run_end: i32, subject: i32) {
+        transition true { true -> dynamic_type(index, state_index, statement_offset, run_end, subject,
+            self.expression_type(source, index, state_index, statement_offset, self.pattern_operand(subject))) }
+    }
+    machine dynamic_type(index: i32, state_index: i32, first: i32, last: i32, subject: i32, kind: i32) {
+        transition (kind == 1) || (kind == 9) || (kind == 17) || (kind == 33) || (omega_unsigned_width(kind) > 0) {
+            true -> dynamic_value(index, state_index, first, last, subject, kind)
+            _ -> dynamic_sum(index, state_index, first, last, kind)
+        }
+    }
+    machine dynamic_sum(index: i32, state_index: i32, first: i32, last: i32, kind: i32) {
+        transition (kind >= 1000000) && (kind < 1016384) {
+            true -> dynamic_sum_shape(index, state_index, first, last, kind - 1000000)
+            _ -> incomplete(4, self.transition_anchor)
+        }
+    }
+    machine dynamic_sum_shape(index: i32, state_index: i32, first: i32, last: i32, declaration: i32) {
+        transition self.parser.data_items[declaration].case_count > 0 {
+            true -> dynamic_sum_check(index, state_index, first, last, declaration)
+            _ -> incomplete(4, self.transition_anchor)
+        }
+    }
+    machine dynamic_sum_check(index: i32, state_index: i32, first: i32, last: i32, declaration: i32) {
+        transition self.check_case_transition(source, index, state_index, first, last, declaration) {
+            1 -> retain_dynamic(index, state_index, first, last)
+            _ -> {}
+        }
+    }
+
+    machine dynamic_value(index: i32, state_index: i32, statement_offset: i32,
+        run_end: i32, subject: i32, kind: i32) {
+        transition self.check_value(source, index, state_index, statement_offset, subject, kind) {
+            1 -> dynamic_arm(index, state_index, statement_offset, run_end, statement_offset, 0)
+            _ -> {}
+        }
+    }
+
+    machine dynamic_arm(index: i32, state_index: i32, first: i32, last: i32, arm: i32, covered: i32) {
+        transition arm < last {
+            true -> dynamic_guard(index, state_index, first, last, arm, covered,
+                self.parser.transition_statements[self.parser.statements[
+                    self.parser.machine_states[self.local_state_row(state_index)].first_statement + arm].item_index])
+            _ -> dynamic_covered(index, state_index, first, last, covered)
+        }
+    }
+    machine dynamic_guard(index: i32, state_index: i32, first: i32, last: i32,
+        arm: i32, covered: i32, row: OmegaTransitionStatementSyntax) {
+        transition row.guard.kind {
+            OmegaTransitionGuardKind::Always -> dynamic_default(index, state_index, first, last, arm, covered, row)
+            OmegaTransitionGuardKind::Boolean -> dynamic_boolean_type(index, state_index, first, last, arm, covered, row)
+            OmegaTransitionGuardKind::Integer -> dynamic_integer(index, state_index, first, last, arm, covered, row)
+            _ -> incomplete(4, row.guard.start)
+        }
+    }
+    machine dynamic_default(index: i32, state_index: i32, first: i32, last: i32, arm: i32, covered: i32,
+        row: OmegaTransitionStatementSyntax) {
+        // A checked Boolean subject has exactly two values. An earlier
+        // explicit false arm leaves true, and an earlier true arm leaves false.
+        transition (self.cell_types[294912 + row.subject] == 1) && ((covered == 1) || (covered == 2)) {
+            true -> dynamic_target_fact(index, state_index, first, last, arm, 3, covered == 1)
+            _ -> dynamic_target(index, state_index, first, last, arm, 3)
+        }
+    }
+    machine dynamic_boolean_type(index: i32, state_index: i32, first: i32, last: i32,
+        arm: i32, covered: i32, row: OmegaTransitionStatementSyntax) {
+        transition self.cell_types[294912 + row.subject] == 1 {
+            true -> dynamic_boolean(index, state_index, first, last, arm, covered, row.guard.boolean)
+            _ -> reject(-1, 4, row.guard.start)
+        }
+    }
+    machine dynamic_integer(index: i32, state_index: i32, first: i32, last: i32,
+        arm: i32, covered: i32, row: OmegaTransitionStatementSyntax) {
+        let row_index: i32 = self.parser.statements[self.parser.machine_states[self.local_state_row(state_index)].first_statement + arm].item_index;
+        transition self.check_integer_guard(source, row_index, row, self.cell_types[294912 + row.subject]) {
+            1 -> dynamic_target(index, state_index, first, last, arm, covered)
+            _ -> {}
+        }
+    }
+    machine dynamic_boolean(index: i32, state_index: i32, first: i32, last: i32,
+        arm: i32, covered: i32, value: i32) {
+        transition value {
+            0 -> dynamic_target(index, state_index, first, last, arm, covered | 1)
+            _ -> dynamic_target(index, state_index, first, last, arm, covered | 2)
+        }
+    }
+    machine dynamic_target(index: i32, state_index: i32, first: i32, last: i32, arm: i32, covered: i32) {
+        transition true { true -> dynamic_target_fact(index, state_index, first, last, arm, covered, -1) }
+    }
+    machine dynamic_target_fact(index: i32, state_index: i32, first: i32, last: i32, arm: i32, covered: i32,
+        default_truth: i32) {
+        let statement: i32 = self.parser.machine_states[self.local_state_row(state_index)].first_statement + arm;
+        let checked: i32 = self.check_guarded_transition(source, index, state_index, first, self.parser.statements[statement].item_index, default_truth);
+        transition checked {
+            1 -> dynamic_arm(index, state_index, first, last, self.next_transition_offset(state_index, arm), covered)
+            _ -> {}
+        }
+    }
+    machine dynamic_covered(index: i32, state_index: i32, first: i32, last: i32, covered: i32) {
+        transition covered == 3 {
+            true -> retain_dynamic(index, state_index, first, last)
+            _ -> reject(-1, 4, self.transition_anchor)
+        }
+    }
+    machine retain_dynamic(index: i32, state_index: i32, first: i32, last: i32) {
+        self.state_terminal_kind[self.local_state_row(state_index)] = 5;
+        self.state_targets[self.local_state_row(state_index)] = first;
+        self.state_values[self.local_state_row(state_index)] = last;
+        transition true { true -> check_states(index, state_index + 1) }
+    }
+
+    machine subject_fold(index: i32, state_index: i32, statement_offset: i32,
+        run_end: i32, subject: i32) {
+        transition self.is_bounded_constant(source, subject) {
+            1 -> subject_fold_value(index, state_index, statement_offset, run_end, subject)
+            _ -> incomplete(4, self.transition_anchor)
+        }
+    }
+    machine subject_fold_value(index: i32, state_index: i32, statement_offset: i32,
+        run_end: i32, subject: i32) {
+        transition self.fold_expression(source, subject) {
+            0 -> subject_folded(index, state_index, statement_offset, run_end)
+            1 -> incomplete(4, self.transition_anchor)
+            _ -> {}
+        }
+    }
+
+    machine subject_folded(index: i32, state_index: i32, statement_offset: i32,
+        run_end: i32) {
+        self.subject_class = self.fold_class;
+        self.subject_value = self.fold_value;
+        transition true {
+            true -> scan_arm(index, state_index, run_end, statement_offset, -1)
+        }
+    }
+
+    // Arms are checked in source order: each guard either proves it matches
+    // the folded subject or stays a coverage refusal, every arm's target
+    // resolves and binds, and the first matching arm owns the transition.
+    machine scan_arm(index: i32, state_index: i32, run_end: i32, arm: i32,
+        selected: i32) {
+        transition arm < run_end {
+            true -> arm_guard(index, state_index, run_end, arm, selected)
+            _ -> transition_covered(index, state_index, selected)
+        }
+    }
+
+    machine arm_guard(index: i32, state_index: i32, run_end: i32, arm: i32,
+        selected: i32) {
+        let row: OmegaTransitionStatementSyntax =
+            self.parser.transition_statements[
+                self.parser.statements[
+                    self.parser.machine_states[self.local_state_row(state_index)].first_statement +
+                    arm].item_index];
+        transition row.guard.kind {
+            OmegaTransitionGuardKind::Always ->
+                arm_target(index, state_index, run_end, arm, selected, 1)
+            OmegaTransitionGuardKind::Integer ->
+                arm_integer(index, state_index, run_end, arm, selected)
+            OmegaTransitionGuardKind::Boolean ->
+                arm_boolean(index, state_index, run_end, arm, selected, row)
+            _ -> incomplete(4, row.guard.start)
+        }
+    }
+
+    // An integer guard can only match a u8 subject; its literal folds under
+    // the same bounds as an expression literal.
+    machine arm_integer(index: i32, state_index: i32, run_end: i32, arm: i32,
+        selected: i32) {
+        let row: OmegaTransitionStatementSyntax =
+            self.parser.transition_statements[
+                self.parser.statements[
+                    self.parser.machine_states[self.local_state_row(state_index)].first_statement +
+                    arm].item_index];
+        transition self.subject_class {
+            0 -> arm_integer_literal(index, state_index, run_end, arm,
+                selected, row)
+            _ -> incomplete(4, row.guard.start)
+        }
+    }
+
+    machine arm_integer_literal(index: i32, state_index: i32, run_end: i32,
+        arm: i32, selected: i32, row: OmegaTransitionStatementSyntax) {
+        transition self.eval_const_expr(source, row.guard.expression, 8) {
+            1 -> arm_integer_compare(index, state_index, run_end, arm, selected, row, self.const_eval_low)
+            _ -> {}
+        }
+    }
+
+    machine arm_integer_compare(index: i32, state_index: i32, run_end: i32,
+        arm: i32, selected: i32, row: OmegaTransitionStatementSyntax,
+        literal: i32) {
+        transition literal == self.subject_value {
+            true -> arm_target(index, state_index, run_end, arm, selected, 1)
+            _ -> arm_target(index, state_index, run_end, arm, selected, 0)
+        }
+    }
+
+    // A Boolean guard can only match a Boolean subject.
+    machine arm_boolean(index: i32, state_index: i32, run_end: i32, arm: i32,
+        selected: i32, row: OmegaTransitionStatementSyntax) {
+        transition self.subject_class == 1 {
+            true -> arm_boolean_compare(index, state_index, run_end, arm,
+                selected, row)
+            _ -> incomplete(4, row.guard.start)
+        }
+    }
+
+    machine arm_boolean_compare(index: i32, state_index: i32, run_end: i32,
+        arm: i32, selected: i32, row: OmegaTransitionStatementSyntax) {
+        transition row.guard.boolean == self.subject_value {
+            true -> arm_target(index, state_index, run_end, arm, selected, 1)
+            _ -> arm_target(index, state_index, run_end, arm, selected, 0)
+        }
+    }
+
+    machine arm_target(index: i32, state_index: i32, run_end: i32, arm: i32,
+        selected: i32, matched: i32) {
+        let row_index: i32 = self.parser.statements[
+            self.parser.machine_states[self.local_state_row(state_index)].first_statement + arm].item_index;
+        transition self.check_transition_target(source, index, state_index,
+            arm, row_index) {
+            1 -> arm_advance(index, state_index, run_end, arm, selected, matched, row_index)
+            _ -> {}
+        }
+    }
+    machine arm_advance(index: i32, state_index: i32, run_end: i32, arm: i32,
+        selected: i32, matched: i32, row_index: i32) {
+        transition (matched == 1) && (selected < 0) {
+            true -> scan_arm(index, state_index, run_end, self.next_transition_offset(state_index, arm), row_index)
+            _ -> scan_arm(index, state_index, run_end, self.next_transition_offset(state_index, arm), selected)
+        }
+    }
+
+    // A subjectful block that matched no arm has no transfer for its subject
+    // value, a checking refusal anchored at the block's first arrow.
+    machine transition_covered(index: i32, state_index: i32, selected: i32) {
+        transition selected >= 0 {
+            true -> retain_transition(index, state_index, selected)
+            _ -> reject(-1, 4, self.transition_anchor)
+        }
+    }
+
+    machine retain_transition(index: i32, state_index: i32, target: i32) {
+        self.state_terminal_kind[self.local_state_row(state_index)] = 3;
+        self.state_targets[self.local_state_row(state_index)] = target;
+        transition true { true -> check_states(index, state_index + 1) }
+    }
+
+    machine finish_machine(index: i32) {
+        self.finish_local_transfers(self.terminal_loans.first_invocation);
+        transition true { true -> finished_private_arrivals(index) }
+    }
+    machine finished_private_arrivals(index: i32) {
+        let name: OmegaRelativeSpan = self.declaration_name(OmegaDeclarationKind::Machine, index);
+        transition (self.inline_member(index) == 0) && (self.parser.sources.unit_at(name.start) == self.entry_unit) &&
+            (self.span_equals(source, name.start, name.end, entry) == 1) {
+            true -> select(index)
+            _ -> check_machine(index + 1)
+        }
+    }
+
+    machine select(index: i32) {
+        self.selected_machine = index;
+        transition true { true -> check_machine(index + 1) }
+    }
+
+    machine check_entry() {
+        transition self.selected_machine >= 0 {
+            true -> chosen_entry(self.declaration_name(OmegaDeclarationKind::Machine, self.selected_machine))
+            _ -> reject(11, 0, 0)
+        }
+    }
+    machine chosen_entry(name: OmegaRelativeSpan) {
+        transition (self.process_entry.end == 0) || ((self.process_entry.start == name.start) && (self.process_entry.end == name.end)) {
+            true -> entry_arity()
+            _ -> reject(11, 4, name.start)
+        }
+    }
+
+    machine entry_arity() {
+        transition self.state_parameter_count(
+            self.parser.machine_items[self.selected_machine].first_state) {
+            0 -> entry_result()
+            _ -> incomplete(4, self.parser.machine_items[self.selected_machine].start)
+        }
+    }
+
+    // The isolated Alpha adapter calls a parameterless entry. A returned byte
+    // is its process status; normal Unit completion already returns zero.
+    machine entry_result() {
+        let result: i32 = self.state_types[self.parser.machine_items[self.selected_machine].first_state];
+        transition (result == 8) || (result == 2) {
+            true -> call_graph()
+            _ -> incomplete(4, self.parser.machine_items[self.selected_machine].start)
+        }
+    }
+
+    machine call_graph() {
+        // Skip static interprocedural effect, crash, blocking, and
+        // service-reach ceiling propagation; Omega-in-Omega enforces them.
+        transition true { true -> authorized_graph() }
+    }
+    machine authorized_graph() {
+        transition self.construction.active {
+            1 -> finalize()
+            _ -> labels(0)
+        }
+    }
+
+    // One Alpha label per parsed state and per machine entry; a machine's
+    // label is its entry state's label, so calls and adapter entry reach the
+    // top-level body exactly as the state contract specifies.
+    machine labels(index: i32) {
+        transition index < self.program_state_count() {
+            true -> label_demanded(index)
+            _ -> machine_entry_labels(0)
+        }
+    }
+    machine label_demanded(index: i32) {
+        transition (self.state_owners[index] >= 0) && (self.concrete_machine(self.state_owners[index]) == 1) {
+            true -> label(index)
+            _ -> labels(index + 1)
+        }
+    }
+
+    machine label(index: i32) {
+        self.emission_resource = 14;
+        self.state_labels[index] = self.tape.new_label();
+        transition self.state_labels[index] >= 0 {
+            true -> labels(index + 1)
+            _ -> emission_failure()
+        }
+    }
+
+    machine machine_entry_labels(index: i32) {
+        transition index < self.parser.machine_count {
+            true -> machine_entry_label_demanded(index)
+            _ -> adapter()
+        }
+    }
+    machine machine_entry_label_demanded(index: i32) {
+        transition (self.demand.machines[index] == 1) && (self.concrete_machine(index) == 1) {
+            true -> machine_entry_label(index)
+            _ -> machine_entry_labels(index + 1)
+        }
+    }
+
+    machine machine_entry_label(index: i32) {
+        self.machine_labels[index] = self.state_labels[
+            self.parser.machine_items[index].first_state];
+        transition true { true -> machine_entry_labels(index + 1) }
+    }
+
+    machine adapter() {
+        // A missing entry is diagnosed after all bodies have been checked.
+        transition self.selected_machine < 0 {
+            true -> start_unit(0)
+            _ -> emit_adapter()
+        }
+    }
+    machine emit_adapter() {
+        self.emission_resource = 12;
+        transition self.dynamic_frames {
+            1 -> emit_adapter_recursive()
+            _ -> emit_adapter_plain()
+        }
+    }
+    machine emit_adapter_plain() {
+        transition (self.tape.emit_jump_label(19,
+            self.machine_labels[self.selected_machine]) == 1) &&
+            (self.tape.emit_r(0, 0) == 1) {
+            true -> adapter_ready()
+            _ -> emission_failure()
+        }
+    }
+    machine emit_adapter_recursive() {
+        transition (self.tape.emit_imm(199, 0, 1) == 1) &&
+            (self.tape.emit_const_pool_init() == 1) &&
+            (self.tape.emit_jump_label(19, self.machine_labels[self.selected_machine]) == 1) &&
+            (self.tape.emit_r(0, 0) == 1) {
+            true -> adapter_ready()
+            _ -> emission_failure()
+        }
+    }
+    machine adapter_ready() {
+        transition self.constant_image.length > 0 { true -> image() _ -> emit_units() }
+    }
+    machine image() {
+        transition self.emit_constant_image() { 1 -> emit_units() _ -> emission_failure() }
+    }
+    machine emit_units() {
+        transition self.construction.active {
+            1 -> start_unit(0)
+            _ -> emit_unit_literals(0)
+        }
+    }
+    machine start_unit(unit: i32) {
+        transition unit < self.parser.sources.unit_count {
+            true -> start_unit_demanded(unit)
+            _ -> check_entry()
+        }
+    }
+    machine start_unit_demanded(unit: i32) {
+        transition (self.parser.sources.unit_included(unit) == 1) && (self.unit_has_demanded_machines(unit) == 1) {
+            true -> start_unit_bodies(unit)
+            _ -> start_unit(unit + 1)
+        }
+    }
+    machine start_unit_bodies(unit: i32) {
+        self.load_construction_unit(source, unit, 1);
+        transition self.construction_parse_succeeded() {
+            1 -> nested_parameters(unit)
+            _ -> {}
+        }
+    }
+    machine nested_parameters(unit: i32) {
+        transition self.prepare_nested_parameters(source, unit) {
+            1 -> start_unit_check()
+            _ -> {}
+        }
+    }
+    machine start_unit_check() {
+        self.clear_unit_checking_tables();
+        transition true { true -> check_machine(self.construction.unit_first) }
+    }
+
+    machine emit_unit_literals(first: i32) {
+        self.emission_resource = 12;
+        transition self.emit_quoted_image(source) {
+            1 -> emit_machine(first)
+            _ -> emission_failure()
+        }
+    }
+
+    machine emit_machine(index: i32) {
+        transition (self.construction.active == 1) && (index == self.construction.unit_end) {
+            true -> release_unit_cells(self.construction.parameter_cells)
+            _ -> next_emitted_machine(index)
+        }
+    }
+    // Emitted instructions retain physical offsets. Local row numbers may be
+    // reused by the next file; its storage must not overwrite a live caller.
+    machine release_unit_cells(index: i32) {
+        transition index < self.cell_count {
+            true -> release_unit_cell(index)
+            _ -> released_unit()
+        }
+    }
+    machine release_unit_cell(index: i32) {
+        self.cell_sizes[self.cell_ids[index]] = 0;
+        transition true { true -> release_unit_cells(index + 1) }
+    }
+    machine released_unit() {
+        self.cell_count = self.construction.parameter_cells;
+        transition true { true -> start_unit(self.parser.unit_index + 1) }
+    }
+    machine next_emitted_machine(index: i32) {
+        transition index < self.parser.machine_count {
+            true -> emit_machine_demanded(index)
+            _ -> finalize()
+        }
+    }
+    machine emit_machine_demanded(index: i32) {
+        transition (self.demand.machines[index] == 1) && (self.concrete_machine(index) == 1) {
+            true -> emit_first_state(index)
+            _ -> emit_machine(index + 1)
+        }
+    }
+
+    machine emit_first_state(index: i32) {
+        let item: OmegaMachineSyntax = self.parser.machine_items[index];
+        transition true {
+            true -> emit_state(index, item.first_state)
+        }
+    }
+
+    // States emit in declared order: each defines its label, runs its
+    // non-terminal calls, then its single terminal exit.
+    machine emit_state(index: i32, state_index: i32) {
+        let item: OmegaMachineSyntax = self.parser.machine_items[index];
+        transition state_index < item.first_state + item.state_count {
+            true -> emit_state_body(index, state_index)
+            _ -> emit_machine(index + 1)
+        }
+    }
+
+    machine emit_state_body(index: i32, state_index: i32) {
+        self.emission_resource = 12;
+        self.emit_current_state = state_index;
+        transition self.tape.define_label(self.state_labels[state_index]) {
+            1 -> emit_checked_body(index, state_index)
+            _ -> emission_failure()
+        }
+    }
+
+    machine emit_checked_body(index: i32, state_index: i32) {
+        transition self.byte_observations[index] {
+            OmegaByteObservation::Absent -> emit_statements(index, state_index, 0)
+            _ -> emit_observation(index, state_index)
+        }
+    }
+    machine emit_observation(index: i32, state_index: i32) {
+        transition self.emit_byte_observation(self.byte_observations[index], self.state_first_parameter(state_index)) {
+            1 -> emit_state(index, state_index + 1)
+            _ -> emission_failure()
+        }
+    }
+
+    machine emit_statements(index: i32, state_index: i32,
+        statement_offset: i32) {
+        transition (statement_offset < self.parser.machine_states[self.local_state_row(state_index)].statement_count) &&
+            ((self.state_terminal_kind[self.local_state_row(state_index)] == 6) || (self.state_terminal_kind[self.local_state_row(state_index)] == 8) ||
+            (self.state_terminal_kind[self.local_state_row(state_index)] == 10) ||
+            (statement_offset < self.parser.machine_states[self.local_state_row(state_index)].statement_count - 1)) {
+            true -> emit_nonterminal(index, state_index, statement_offset)
+            _ -> emit_terminal(index, state_index)
+        }
+    }
+
+    // Non-terminal transition rows are the arms of the state's tail block;
+    // their single selected target emits once at the terminal.
+    machine emit_nonterminal(index: i32, state_index: i32,
+        statement_offset: i32) {
+        let statement: i32 = self.parser.machine_states[self.local_state_row(state_index)].first_statement + statement_offset;
+        let row: OmegaStatementSyntax = self.parser.statements[statement];
+        transition row.kind {
+            OmegaStatementKind::CaseArmBody -> emit_statements(index, state_index,
+                statement_offset + self.parser.arm_scope_ends[statement] - statement)
+            OmegaStatementKind::UnitExpression -> emit_unit_expression(index, state_index, statement_offset, row.item_index)
+            OmegaStatementKind::Discard -> emit_unit_expression(index, state_index, statement_offset, row.item_index)
+            OmegaStatementKind::ArmResult -> emit_arm_result(index, state_index, statement_offset, row.item_index)
+            OmegaStatementKind::JoinedResult -> emit_match_end(index, state_index, statement_offset, row.item_index)
+            OmegaStatementKind::MatchTest -> emit_match_test(index, state_index, statement_offset, statement, row.item_index)
+            OmegaStatementKind::MatchOtherwise -> emit_match_otherwise(index, state_index, statement_offset, row.item_index)
+            OmegaStatementKind::MatchEnd -> emit_match_end(index, state_index, statement_offset, row.item_index)
+            OmegaStatementKind::ArmJoin -> emit_match_end(index, state_index, statement_offset, row.item_index)
+            OmegaStatementKind::Call ->
+                emit_call_statement(index, state_index, statement_offset)
+            OmegaStatementKind::CrashTrap ->
+                emit_nonterminal_trap(index, state_index, statement_offset)
+            OmegaStatementKind::Transition -> emit_statement_transition(index, state_index, statement_offset, statement)
+            OmegaStatementKind::LocalData ->
+                emit_local(index, state_index, statement_offset)
+            OmegaStatementKind::Assignment ->
+                emit_assignment_statement(index, state_index, statement_offset)
+            _ -> internal()
+        }
+    }
+    machine emit_nonterminal_trap(index: i32, state_index: i32, offset: i32) {
+        transition self.emit_trap() {
+            1 -> emit_statements(index, state_index, offset + 1)
+            _ -> emission_failure()
+        }
+    }
+
+    machine emit_statement_transition(index: i32, state_index: i32, first_off: i32, statement: i32) {
+        transition self.enclosing_match_edges[statement] != 0 {
+            true -> emit_match_trans_start(index, state_index, first_off,
+                self.parser.transition_statements[self.parser.statements[statement].item_index])
+            _ -> emit_terminal(index, state_index)
+        }
+    }
+    machine emit_match_trans_start(index: i32, state_index: i32, first_off: i32, row: OmegaTransitionStatementSyntax) {
+        transition true {
+            true -> emit_match_trans_end(index, state_index, first_off,
+                self.next_transition_offset(state_index, first_off), row.has_subject, row.subject)
+        }
+    }
+    machine emit_match_trans_end(index: i32, state_index: i32, first_off: i32, cursor: i32,
+        has_subject: i32, subject: i32) {
+        transition cursor < self.parser.machine_states[self.local_state_row(state_index)].statement_count {
+            true -> emit_match_trans_kind(index, state_index, first_off, cursor, has_subject, subject,
+                self.parser.statements[self.parser.machine_states[self.local_state_row(state_index)].first_statement + cursor])
+            _ -> emit_match_trans_run(index, state_index, first_off, cursor)
+        }
+    }
+    machine emit_match_trans_kind(index: i32, state_index: i32, first_off: i32, cursor: i32,
+        has_subject: i32, subject: i32, next_stmt: OmegaStatementSyntax) {
+        transition next_stmt.kind {
+            OmegaStatementKind::Transition -> emit_match_trans_same(index, state_index, first_off, cursor,
+                has_subject, subject, self.parser.transition_statements[next_stmt.item_index])
+            _ -> emit_match_trans_run(index, state_index, first_off, cursor)
+        }
+    }
+    machine emit_match_trans_same(index: i32, state_index: i32, first_off: i32, cursor: i32,
+        has_subject: i32, subject: i32, next_row: OmegaTransitionStatementSyntax) {
+        transition (next_row.has_subject == has_subject) && (next_row.subject == subject) {
+            true -> emit_match_trans_end(index, state_index, first_off,
+                self.next_transition_offset(state_index, cursor), has_subject, subject)
+            _ -> emit_match_trans_run(index, state_index, first_off, cursor)
+        }
+    }
+    machine emit_match_trans_run(index: i32, state_index: i32, first_off: i32, run_end: i32) {
+        transition self.emit_dynamic_transition(state_index, first_off, run_end) {
+            1 -> emit_statements(index, state_index, run_end + 1)
+            _ -> emission_failure()
+        }
+    }
+
+    machine emit_arm_result(index: i32, state_index: i32, offset: i32, expression: i32) {
+        transition expression >= 0 {
+            true -> emit_unit_expression(index, state_index, offset, expression)
+            _ -> emit_statements(index, state_index, offset + 1)
+        }
+    }
+    machine emit_unit_expression(index: i32, state_index: i32, offset: i32, expression: i32) {
+        transition self.emit_value(expression) {
+            1 -> emit_statements(index, state_index, offset + 1)
+            _ -> emission_failure()
+        }
+    }
+    machine emit_match_test(index: i32, state_index: i32, offset: i32, test: i32, subject: i32) {
+        transition self.emit_boolean_test(test, subject) {
+            1 -> emit_statements(index, state_index, offset + 1)
+            _ -> emission_failure()
+        }
+    }
+    machine emit_match_otherwise(index: i32, state_index: i32, offset: i32, test: i32) {
+        transition self.emit_boolean_alternative(test) {
+            1 -> emit_statements(index, state_index, offset + 1)
+            _ -> emission_failure()
+        }
+    }
+    machine emit_match_end(index: i32, state_index: i32, offset: i32, test: i32) {
+        transition self.tape.define_label(self.match_joins[test]) {
+            1 -> emit_statements(index, state_index, offset + 1)
+            _ -> emission_failure()
+        }
+    }
+
+    machine emit_local(index: i32, state_index: i32, statement_offset: i32) {
+        let local: i32 = self.parser.statements[
+            self.parser.machine_states[self.local_state_row(state_index)].first_statement + statement_offset].item_index;
+        transition self.emit_declared_local(local, statement_offset) {
+            1 -> emit_statements(index, state_index, statement_offset + 1)
+            _ -> emission_failure()
+        }
+    }
+    machine emit_assignment_statement(index: i32, state_index: i32, statement_offset: i32) {
+        let row: OmegaAssignmentStatementSyntax = self.parser.assignment_statements[
+            self.parser.statements[self.parser.machine_states[self.local_state_row(state_index)].first_statement + statement_offset].item_index];
+        transition true { true -> emit_store(index, state_index, statement_offset, row.target, row.value) }
+    }
+
+    machine emit_store(index: i32, state_index: i32, statement_offset: i32, target: i32, value: i32) {
+        transition self.emit_checked_store(target, value) {
+            1 -> emit_statements(index, state_index, statement_offset + 1)
+            _ -> emission_failure()
+        }
+    }
+
+    machine emit_call_statement(index: i32, state_index: i32, statement_offset: i32) {
+        let statement: i32 = self.parser.machine_states[self.local_state_row(state_index)].first_statement + statement_offset;
+        transition self.emit_checked_statement_call(statement) {
+            1 -> emit_statements(index, state_index, statement_offset + 1)
+            _ -> emission_failure()
+        }
+    }
+
+    machine emit_terminal(index: i32, state_index: i32) {
+        transition self.state_terminal_kind[self.local_state_row(state_index)] {
+            3 -> emit_jump_terminal(index, state_index)
+            4 -> emit_value_terminal(index, state_index)
+            5 -> emit_dynamic_terminal(index, state_index)
+            6 -> emit_unit_terminal(index, state_index)
+            7 -> emit_trap_terminal(index, state_index)
+            // A selected process terminal consumes its one signed status.
+            9 -> emit_process_terminal(index, state_index)
+            10 -> emit_joined_terminal(index, state_index)
+            // The last statement already transferred to its no-return callee.
+            8 -> emit_state(index, state_index + 1)
+            _ -> internal()
+        }
+    }
+    machine emit_joined_terminal(index: i32, state_index: i32) {
+        transition self.state_types[state_index] {
+            2 -> emit_unit_terminal(index, state_index)
+            _ -> joined_value_return(index, state_index)
+        }
+    }
+    machine joined_value_return(index: i32, state_index: i32) {
+        transition self.tape.emit_ret() {
+            1 -> emit_state(index, state_index + 1)
+            _ -> emission_failure()
+        }
+    }
+    machine emit_process_terminal(index: i32, state_index: i32) {
+        transition self.emit_process_terminal(self.state_targets[self.local_state_row(state_index)]) {
+            1 -> emit_state(index, state_index + 1)
+            _ -> emission_failure()
+        }
+    }
+    machine emit_trap_terminal(index: i32, state_index: i32) {
+        transition self.emit_trap() {
+            1 -> emit_state(index, state_index + 1)
+            _ -> emission_failure()
+        }
+    }
+    machine emit_unit_terminal(index: i32, state_index: i32) {
+        transition self.emit_unit_return() {
+            1 -> emit_state(index, state_index + 1)
+            _ -> emission_failure()
+        }
+    }
+
+    machine emit_value_terminal(index: i32, state_index: i32) {
+        transition (self.emit_value(self.state_targets[self.local_state_row(state_index)]) == 1) &&
+            (self.tape.emit_ret() == 1) {
+            true -> emit_state(index, state_index + 1)
+            _ -> emission_failure()
+        }
+    }
+
+    // A transition is a direct jump: no call frame, no return edge, and the
+    // departed state never resumes.
+    machine emit_jump_terminal(index: i32, state_index: i32) {
+        transition self.emit_transition_target(self.state_targets[self.local_state_row(state_index)]) {
+            1 -> emit_state(index, state_index + 1)
+            _ -> emission_failure()
+        }
+    }
+    machine emit_dynamic_terminal(index: i32, state_index: i32) {
+        transition self.emit_dynamic_transition(state_index,
+            self.state_targets[self.local_state_row(state_index)], self.state_values[self.local_state_row(state_index)]) {
+            1 -> emit_state(index, state_index + 1)
+            _ -> emission_failure()
+        }
+    }
+
+    machine finalize() {
+        transition (self.emit_word_helpers() == 1) && (self.tape.finalize() == 1) {
+            1 -> complete()
+            _ -> emission_failure()
+        }
+    }
+
+    machine emission_failure() {
+        transition self.tape.status {
+            1 -> emission_resource()
+            _ -> emission_internal()
+        }
+    }
+
+    // Tape construction capacity reports under space 2 with the resource the
+    // refused operation was drawing on; coordinates are payload-relative.
+    machine emission_resource() {
+        self.status = OmegaScalarCompilationStatus::ResourceFailure;
+        self.outcome_tag = 2;
+        self.outcome_space = 2;
+        self.outcome_code = self.emission_resource;
+        self.outcome_coordinate = self.tape.failure_offset;
+        self.outcome_limit = omega_compiler_resource_limit(
+            self.emission_resource);
+        transition self.emission_resource {
+            12 -> emission_payload_requested()
+            _ -> emission_generic_requested()
+        }
+    }
+
+    // tape_payload_bytes exhaustion requests the committed payload length
+    // plus the refused write, normalized for publication.
+    machine emission_payload_requested() {
+        self.outcome_requested = omega_saturating_i32_sum(
+            self.tape.failure_offset, self.tape.failure_requested);
+        return;
+    }
+
+    machine emission_generic_requested() {
+        self.outcome_requested = self.tape.failure_requested;
+        return;
+    }
+
+    machine emission_internal() {
+        self.status = OmegaScalarCompilationStatus::InternalFailure;
+        self.outcome_tag = 3;
+        self.outcome_space = 3;
+        self.outcome_code = 1;
+        self.outcome_coordinate = 0;
+        self.outcome_limit = 0;
+        self.outcome_requested = 0;
+    }
+
+    machine complete() { self.status = OmegaScalarCompilationStatus::Complete; }
+
+    // Source-anchored refusals report space 4; space 0 marks a refusal with
+    // no single source anchor, such as a missing selected entry. The code is
+    // the contract's assigned Reject code, or -1 for a syntax or checking
+    // refusal whose inventory is still unassigned.
+    machine reject(code: i32, space: i32, coordinate: i32) {
+        self.record_reject(code, space, coordinate);
+    }
+
+    // Unsupported valid Omega is an Incomplete coverage refusal until the
+    // request contract assigns its provision codes.
+    machine incomplete(space: i32, coordinate: i32) {
+        self.record_incomplete(space, coordinate);
+    }
+
+    machine internal() {
+        self.record_internal();
+    }
+}
+

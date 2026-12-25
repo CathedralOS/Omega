@@ -1,0 +1,1073 @@
+// Fold a bounded subset of anonymous exact arithmetic and Boolean expressions.
+// Anonymous nodes do not acquire u8 meaning from their destination. This
+// implementation retains only integral intermediate values in 0..255; a wider
+// or fractional intermediate is unsupported, never silently narrowed. Returns
+// 0 with self.fold_value and self.fold_class (0 = anonymous number, 1 = Boolean),
+// 1 when any node is an unsupported form, or 2 after the
+// source's refusal tuple has been recorded through the shared recorders.
+// Children always precede their parents in eval_order, so one preorder
+// collect followed by a reverse scan evaluates every operand before its
+// consumer without recursion.
+machine OmegaScalarCompiler::fold_expression(
+    @mutable self, source: @[u8], root: i32
+) -> i32 {
+    self.eval_order[0] = root;
+    self.eval_count = 1;
+    self.eval_scan = 0;
+    transition true { true -> collect() }
+
+    machine collect() {
+        transition self.eval_scan < self.eval_count {
+            true -> collect_node()
+            _ -> fold_start()
+        }
+    }
+
+    machine collect_node() {
+        let expression: i32 = self.eval_order[self.eval_scan];
+        self.eval_scan = self.eval_scan + 1;
+        transition self.parser.expressions[expression].kind {
+            OmegaExpressionKind::Binary -> collect_binary(expression)
+            OmegaExpressionKind::Unary -> collect_unary(expression)
+            _ -> collect()
+        }
+    }
+
+    // The subtree is bounded by the parser's expression arena, so the collect
+    // worklist can never exceed its capacity; the guard is the bounded form.
+    machine collect_binary(expression: i32) {
+        transition self.eval_count + 2 <= 16384 {
+            true -> collect_binary_bounded(expression)
+            _ -> fail_internal()
+        }
+    }
+
+    machine collect_binary_bounded(expression: i32) {
+        let row: OmegaBinaryExpressionSyntax = self.parser.binary_expressions[
+            self.parser.expressions[expression].payload0];
+        self.eval_order[self.eval_count] = row.left;
+        self.eval_order[self.eval_count + 1] = row.right;
+        self.eval_count = self.eval_count + 2;
+        transition true { true -> collect() }
+    }
+
+    machine collect_unary(expression: i32) {
+        transition self.eval_count < 16384 {
+            true -> collect_unary_bounded(expression)
+            _ -> fail_internal()
+        }
+    }
+
+    machine collect_unary_bounded(expression: i32) {
+        self.eval_order[self.eval_count] = self.parser.unary_expressions[
+            self.parser.expressions[expression].payload0].operand;
+        self.eval_count = self.eval_count + 1;
+        transition true { true -> collect() }
+    }
+
+    machine fold_start() {
+        self.eval_scan = self.eval_count;
+        transition true { true -> fold_next() }
+    }
+
+    machine fold_next() {
+        transition self.eval_scan > 0 {
+            true -> fold_node()
+            _ -> finish()
+        }
+    }
+
+    machine fold_node() {
+        self.eval_scan = self.eval_scan - 1;
+        let expression: i32 = self.eval_order[self.eval_scan];
+        transition self.parser.expressions[expression].kind {
+            OmegaExpressionKind::Integer -> integer(expression)
+            OmegaExpressionKind::Boolean -> boolean(expression)
+            OmegaExpressionKind::Binary -> fold_binary(expression)
+            OmegaExpressionKind::Unary -> fold_unary(expression)
+            _ -> mark_unsupported(expression)
+        }
+    }
+
+    // A Boolean literal folds to its 0/1 payload under the Boolean class.
+    machine boolean(expression: i32) {
+        self.operand_values[expression] =
+            self.parser.expressions[expression].payload0;
+        self.operand_classes[expression] = 1;
+        transition true { true -> fold_next() }
+    }
+
+    // Width-dependent anonymous complement and signed intermediate values
+    // are outside this bounded folder. Boolean negation retains its class.
+    machine fold_unary(expression: i32) {
+        let row: OmegaUnaryExpressionSyntax = self.parser.unary_expressions[
+            self.parser.expressions[expression].payload0];
+        transition self.operand_values[row.operand] >= 0 {
+            true -> fold_unary_operator(expression, row)
+            _ -> mark_unsupported(expression)
+        }
+    }
+
+    machine fold_unary_operator(expression: i32, row: OmegaUnaryExpressionSyntax) {
+        transition row.operator {
+            OmegaUnaryOperatorKind::LogicalNot -> fold_logical_not(expression, row)
+            _ -> mark_unsupported(expression)
+        }
+    }
+
+    // `!x` complements a Boolean operand; a u8 operand is a carrier-class
+    // rejection at the operator.
+    machine fold_logical_not(expression: i32, row: OmegaUnaryExpressionSyntax) {
+        transition self.operand_classes[row.operand] == 1 {
+            true -> fold_logical_not_value(expression, row)
+            _ -> reject_unary_operator(row)
+        }
+    }
+
+    machine fold_logical_not_value(expression: i32, row: OmegaUnaryExpressionSyntax) {
+        transition self.operand_values[row.operand] == 1 {
+            true -> store_folded(expression, 0, 1)
+            _ -> store_folded(expression, 1, 1)
+        }
+    }
+
+    machine reject_unary_operator(row: OmegaUnaryExpressionSyntax) {
+        self.record_reject(-1, 4, row.operator_start);
+        return 2;
+    }
+
+    machine integer(expression: i32) {
+        let value: i32 = self.scan_u8(source,
+            self.parser.expressions[expression].payload0,
+            self.parser.expressions[expression].payload1);
+        transition value < 256 {
+            true -> store(expression, value)
+            _ -> integer_failed(expression, value)
+        }
+    }
+
+    machine integer_failed(expression: i32, value: i32) {
+        transition value == 256 {
+            true -> non_digit()
+            _ -> out_of_range(expression)
+        }
+    }
+
+    machine non_digit() {
+        self.record_incomplete(4, self.literal_offset);
+        return 2;
+    }
+
+    machine out_of_range(expression: i32) {
+        transition expression == root {
+            true -> reject_literal(expression)
+            _ -> mark_unsupported(expression)
+        }
+    }
+
+    machine reject_literal(expression: i32) {
+        self.record_reject(12, 4,
+            self.parser.expressions[expression].payload0);
+        return 2;
+    }
+
+    machine store(expression: i32, value: i32) {
+        self.operand_values[expression] = value;
+        self.operand_classes[expression] = 0;
+        transition true { true -> fold_next() }
+    }
+
+    machine fold_binary(expression: i32) {
+        let row: OmegaBinaryExpressionSyntax = self.parser.binary_expressions[
+            self.parser.expressions[expression].payload0];
+        transition (self.operand_values[row.left] >= 0) &&
+            (self.operand_values[row.right] >= 0) {
+            true -> fold_class_route(expression, row)
+            _ -> mark_unsupported(expression)
+        }
+    }
+
+    // Arithmetic consumes anonymous exact numbers; ordering compares them.
+    // Neither operation introduces a computational carrier. Equality
+    // compares same-class operands; the logical operators take Boolean
+    // operands to a Boolean result. A class mismatch is a carrier-class
+    // rejection at the operator, not an unsupported form.
+    machine fold_class_route(expression: i32, row: OmegaBinaryExpressionSyntax) {
+        transition row.operator {
+            OmegaBinaryOperatorKind::Equal -> fold_equality(expression, row)
+            OmegaBinaryOperatorKind::NotEqual -> fold_equality(expression, row)
+            OmegaBinaryOperatorKind::Less -> fold_ordered(expression, row)
+            OmegaBinaryOperatorKind::LessEqual -> fold_ordered(expression, row)
+            OmegaBinaryOperatorKind::Greater -> fold_ordered(expression, row)
+            OmegaBinaryOperatorKind::GreaterEqual -> fold_ordered(expression, row)
+            OmegaBinaryOperatorKind::And -> fold_logical(expression, row)
+            OmegaBinaryOperatorKind::Or -> fold_logical(expression, row)
+            _ -> fold_u8_operands(expression, row)
+        }
+    }
+
+    machine fold_u8_operands(expression: i32, row: OmegaBinaryExpressionSyntax) {
+        transition (self.operand_classes[row.left] == 0) &&
+            (self.operand_classes[row.right] == 0) {
+            true -> fold_operator(expression, row)
+            _ -> reject_operator(row)
+        }
+    }
+
+    machine fold_operator(expression: i32, row: OmegaBinaryExpressionSyntax) {
+        transition row.operator {
+            OmegaBinaryOperatorKind::Add -> fold_add(expression, row)
+            OmegaBinaryOperatorKind::Subtract -> fold_subtract(expression, row)
+            OmegaBinaryOperatorKind::Multiply -> fold_multiply(expression, row)
+            OmegaBinaryOperatorKind::Divide -> fold_divide(expression, row)
+            _ -> mark_unsupported(expression)
+        }
+    }
+
+    machine fold_add(expression: i32, row: OmegaBinaryExpressionSyntax) {
+        transition self.operand_values[row.left] <=
+            255 - self.operand_values[row.right] {
+            true -> store_folded(expression,
+                self.operand_values[row.left] + self.operand_values[row.right], 0)
+            _ -> mark_unsupported(expression)
+        }
+    }
+
+    machine fold_subtract(expression: i32, row: OmegaBinaryExpressionSyntax) {
+        transition self.operand_values[row.left] >= self.operand_values[row.right] {
+            true -> store_folded(expression,
+                self.operand_values[row.left] - self.operand_values[row.right], 0)
+            _ -> mark_unsupported(expression)
+        }
+    }
+
+    machine fold_multiply(expression: i32, row: OmegaBinaryExpressionSyntax) {
+        transition self.operand_values[row.right] == 0 {
+            true -> store_folded(expression, 0, 0)
+            _ -> fold_multiply_bounded(expression, row)
+        }
+    }
+
+    machine fold_multiply_bounded(expression: i32, row: OmegaBinaryExpressionSyntax) {
+        transition self.operand_values[row.left] <=
+            255 / self.operand_values[row.right] {
+            true -> store_folded(expression,
+                self.operand_values[row.left] * self.operand_values[row.right], 0)
+            _ -> mark_unsupported(expression)
+        }
+    }
+
+    // A zero divisor is an undefined operand under every arithmetic policy,
+    // not a representability failure.
+    machine fold_divide(expression: i32, row: OmegaBinaryExpressionSyntax) {
+        transition self.operand_values[row.right] == 0 {
+            true -> reject_operator(row)
+            _ -> fold_integral_divide(expression, row)
+        }
+    }
+
+    machine fold_integral_divide(expression: i32, row: OmegaBinaryExpressionSyntax) {
+        transition self.operand_values[row.left] % self.operand_values[row.right] == 0 {
+            true -> store_folded(expression,
+                self.operand_values[row.left] / self.operand_values[row.right], 0)
+            _ -> mark_unsupported(expression)
+        }
+    }
+
+    // Equality admits same-class operands: two anonymous numbers or Booleans,
+    // and produces a Boolean result; mixed classes are a carrier-class
+    // rejection at the operator.
+    machine fold_equality(expression: i32, row: OmegaBinaryExpressionSyntax) {
+        transition self.operand_classes[row.left] ==
+            self.operand_classes[row.right] {
+            true -> fold_equality_operator(expression, row)
+            _ -> reject_operator(row)
+        }
+    }
+
+    machine fold_equality_operator(expression: i32, row: OmegaBinaryExpressionSyntax) {
+        transition row.operator {
+            OmegaBinaryOperatorKind::Equal -> fold_equal(expression, row)
+            _ -> fold_not_equal(expression, row)
+        }
+    }
+
+    machine fold_equal(expression: i32, row: OmegaBinaryExpressionSyntax) {
+        transition self.operand_values[row.left] ==
+            self.operand_values[row.right] {
+            true -> store_folded(expression, 1, 1)
+            _ -> store_folded(expression, 0, 1)
+        }
+    }
+
+    machine fold_not_equal(expression: i32, row: OmegaBinaryExpressionSyntax) {
+        transition self.operand_values[row.left] !=
+            self.operand_values[row.right] {
+            true -> store_folded(expression, 1, 1)
+            _ -> store_folded(expression, 0, 1)
+        }
+    }
+
+    // Ordering compares anonymous numbers and produces a Boolean result.
+    machine fold_ordered(expression: i32, row: OmegaBinaryExpressionSyntax) {
+        transition (self.operand_classes[row.left] == 0) &&
+            (self.operand_classes[row.right] == 0) {
+            true -> fold_ordered_operator(expression, row)
+            _ -> reject_operator(row)
+        }
+    }
+
+    machine fold_ordered_operator(expression: i32, row: OmegaBinaryExpressionSyntax) {
+        transition row.operator {
+            OmegaBinaryOperatorKind::Less -> fold_less(expression, row)
+            OmegaBinaryOperatorKind::LessEqual -> fold_less_equal(expression, row)
+            OmegaBinaryOperatorKind::Greater -> fold_greater(expression, row)
+            _ -> fold_greater_equal(expression, row)
+        }
+    }
+
+    machine fold_less(expression: i32, row: OmegaBinaryExpressionSyntax) {
+        transition self.operand_values[row.left] <
+            self.operand_values[row.right] {
+            true -> store_folded(expression, 1, 1)
+            _ -> store_folded(expression, 0, 1)
+        }
+    }
+
+    machine fold_less_equal(expression: i32, row: OmegaBinaryExpressionSyntax) {
+        transition self.operand_values[row.left] <=
+            self.operand_values[row.right] {
+            true -> store_folded(expression, 1, 1)
+            _ -> store_folded(expression, 0, 1)
+        }
+    }
+
+    machine fold_greater(expression: i32, row: OmegaBinaryExpressionSyntax) {
+        transition self.operand_values[row.left] >
+            self.operand_values[row.right] {
+            true -> store_folded(expression, 1, 1)
+            _ -> store_folded(expression, 0, 1)
+        }
+    }
+
+    machine fold_greater_equal(expression: i32, row: OmegaBinaryExpressionSyntax) {
+        transition self.operand_values[row.left] >=
+            self.operand_values[row.right] {
+            true -> store_folded(expression, 1, 1)
+            _ -> store_folded(expression, 0, 1)
+        }
+    }
+
+    // The logical operators combine Boolean operands into a Boolean result.
+    machine fold_logical(expression: i32, row: OmegaBinaryExpressionSyntax) {
+        transition (self.operand_classes[row.left] == 1) &&
+            (self.operand_classes[row.right] == 1) {
+            true -> fold_logical_operator(expression, row)
+            _ -> reject_operator(row)
+        }
+    }
+
+    machine fold_logical_operator(expression: i32, row: OmegaBinaryExpressionSyntax) {
+        transition row.operator {
+            OmegaBinaryOperatorKind::And -> fold_and(expression, row)
+            _ -> fold_or(expression, row)
+        }
+    }
+
+    machine fold_and(expression: i32, row: OmegaBinaryExpressionSyntax) {
+        transition (self.operand_values[row.left] == 1) &&
+            (self.operand_values[row.right] == 1) {
+            true -> store_folded(expression, 1, 1)
+            _ -> store_folded(expression, 0, 1)
+        }
+    }
+
+    machine fold_or(expression: i32, row: OmegaBinaryExpressionSyntax) {
+        transition (self.operand_values[row.left] == 1) ||
+            (self.operand_values[row.right] == 1) {
+            true -> store_folded(expression, 1, 1)
+            _ -> store_folded(expression, 0, 1)
+        }
+    }
+
+    machine reject_operator(row: OmegaBinaryExpressionSyntax) {
+        self.record_reject(-1, 4, row.operator_start);
+        return 2;
+    }
+
+    machine store_folded(expression: i32, value: i32, class: i32) {
+        self.operand_values[expression] = value;
+        self.operand_classes[expression] = class;
+        transition true { true -> fold_next() }
+    }
+
+    machine mark_unsupported(expression: i32) {
+        self.operand_values[expression] = -2;
+        transition true { true -> fold_next() }
+    }
+
+    machine finish() {
+        transition self.operand_values[root] >= 0 {
+            true -> complete()
+            _ -> 1
+        }
+    }
+
+    machine complete() {
+        self.fold_value = self.operand_values[root];
+        self.fold_class = self.operand_classes[root];
+        return 0;
+    }
+
+    machine fail_internal() {
+        self.record_internal();
+        return 2;
+    }
+}
+
+machine OmegaScalarCompiler::simple_type_domain(@mutable self, row: OmegaTypeReferenceSyntax) -> i32 {
+    let domain: OmegaTypeDomainSyntax = self.parser.type_domains[row.payload1];
+    transition (domain.previous < 0) && (domain.application < 0) {
+        true -> row.payload1
+        _ -> -1
+    }
+}
+
+// Preserve the complete supported scalar type, including policy. Unknown
+// constraints stay unsupported; a domain is never erased to reach its carrier.
+machine OmegaScalarCompiler::primitive_type(
+    @mutable self, source: @[u8], type_index: i32
+) -> i32 {
+    let row: OmegaTypeReferenceSyntax = self.parser.type_references[type_index];
+    transition row.kind {
+        OmegaTypeReferenceKind::Named -> named(row)
+        OmegaTypeReferenceKind::Constrained -> constrained(row)
+        _ -> 0
+    }
+    machine named(row: OmegaTypeReferenceSyntax) {
+        let scalar: i32 = self.scalar_name(source, row.payload0, row.payload1);
+        transition (scalar == 0) && (self.aliases_ready == 1) {
+            true -> alias(row)
+            _ -> scalar
+        }
+    }
+    machine alias(row: OmegaTypeReferenceSyntax) {
+        let carrier: i32 = self.named_alias_carrier(source, row.payload0, row.payload1);
+        transition carrier < 1000000 { true -> carrier _ -> 0 }
+    }
+    machine constrained(row: OmegaTypeReferenceSyntax) {
+        let domain_index: i32 = self.simple_type_domain(row);
+        transition domain_index >= 0 {
+            true -> named_domain(row, self.parser.type_domains[domain_index].name)
+            _ -> 0
+        }
+    }
+    machine named_domain(row: OmegaTypeReferenceSyntax, name: OmegaRelativeSpan) {
+        let base: OmegaTypeReferenceSyntax = self.parser.type_references[row.payload0];
+        transition base.kind {
+            OmegaTypeReferenceKind::Named -> self.policy_word(self.primitive_type(source, row.payload0),
+                self.word_qualification(source, name))
+            _ -> 0
+        }
+    }
+}
+
+// The Alpha construction route has 64-bit words. An address fits a word
+// but remains distinct from every integer, policy and reference carrier.
+machine omega_address_carrier() -> i32 { return 66; }
+
+machine OmegaScalarCompiler::scalar_name(@mutable self, source: @[u8], start: i32, end: i32) -> i32 {
+    transition self.span_equals(source, start, end, "bool8") {
+        1 -> 1
+        _ -> numeric()
+    }
+    machine numeric() {
+        transition (end - start == 7) && (self.span_equals(source, start, end, "address") == 1) {
+            1 -> omega_address_carrier()
+            _ -> self.integer_carrier(source, start, end)
+        }
+    }
+}
+
+machine OmegaScalarCompiler::literal_carrier(@mutable self, source: @[u8], row: OmegaExpressionSyntax) -> i32 {
+    transition row.payload2 == 0 {
+        true -> 0
+        _ -> landed(self.integer_carrier(source, row.payload2, row.payload1))
+    }
+    machine landed(carrier: i32) {
+        transition carrier == 0 { true -> -1 _ -> carrier }
+    }
+}
+
+// The low byte is the carrier width. Only these carrier/policy pairs have
+// checking, storage and emission rules in this compiler. File-selected policy
+// domains must resolve to core's numeric/numeric_policy.omg so a local or
+// third-party domain with the same spelling stays distinct.
+machine OmegaScalarCompiler::word_policy(@mutable self, source: @[u8], start: i32, end: i32) -> i32 {
+    transition (start >= 0) && (start < end) && (end <= source.len) {
+        true -> dispatch()
+        _ -> 0
+    }
+    machine dispatch() {
+        transition source[start] == '|' {
+            true -> selected_policy(self.parser.sources.unit_at(start))
+            _ -> bare(start, end)
+        }
+    }
+    machine selected_policy(owner: i32) {
+        transition (owner >= 0) && (self.parser.file_selected_name(source[0..end], start) == 1) &&
+            (self.parser.scan.token_end == end) {
+            true -> import_row(owner, self.file_import_named(source, owner, self.parser.selector_alias),
+                self.parser.selector_member)
+            _ -> 0
+        }
+    }
+    machine import_row(owner: i32, binding: i32, member: OmegaRelativeSpan) {
+        transition binding >= 0 {
+            true -> target_unit(self.import_target(source, owner, binding), member)
+            _ -> 0
+        }
+    }
+    machine target_unit(unit: i32, member: OmegaRelativeSpan) {
+        transition (unit >= 0) &&
+            (self.parser.sources.packages[self.parser.sources.units[unit].package].role == 1) &&
+            (self.span_equals(source, self.parser.sources.units[unit].path.start,
+                self.parser.sources.units[unit].path.end, "numeric/numeric_policy.omg") == 1) {
+            true -> bare(member.start, member.end)
+            _ -> 0
+        }
+    }
+    machine bare(s: i32, e: i32) {
+        transition self.span_equals(source, s, e, "Trapping") {
+            1 -> 256
+            _ -> wrapping(s, e)
+        }
+    }
+    machine wrapping(s: i32, e: i32) {
+        transition self.span_equals(source, s, e, "Wrapping") {
+            1 -> 512
+            _ -> 0
+        }
+    }
+}
+
+machine OmegaScalarCompiler::core_policy_domain(@mutable self, source: @[u8], index: i32) -> i32 {
+    let row: OmegaDomainSyntax = self.parser.domains[index];
+    let unit: i32 = self.parser.sources.unit_at(row.keyword_start);
+    transition (unit >= 0) &&
+        (self.parser.sources.packages[self.parser.sources.units[unit].package].role == 1) &&
+        (self.span_equals(source, self.parser.sources.units[unit].path.start,
+            self.parser.sources.units[unit].path.end, "numeric/numeric_policy.omg") == 1) {
+        true -> (self.span_equals(source, row.name.start, row.name.end, "Wrapping") == 1) ||
+            (self.span_equals(source, row.name.start, row.name.end, "Trapping") == 1) ||
+            (self.span_equals(source, row.name.start, row.name.end, "Saturating") == 1)
+        _ -> 0
+    }
+}
+
+// A bare domain<T> T::Name has no issuer, access rule, index or predicate.
+// Keep the binder exact. A concrete carrier or a constrained family has a
+// different admission rule even when no expression mentions its name.
+machine OmegaScalarCompiler::carrier_family(@mutable self, source: @[u8], index: i32) -> i32 {
+    let row: OmegaDomainSyntax = self.parser.domains[index];
+    transition (row.application < 0) && (row.access_policy < 0) && (row.static_parameter_count == 1) &&
+        (row.requirement_count == 0) && (row.carrier >= 0) {
+        true -> binder(row, self.parser.static_parameters[row.first_static_parameter])
+        _ -> 0
+    }
+    machine binder(item: OmegaDomainSyntax, parameter: OmegaStaticParameterSyntax) {
+        transition parameter.kind {
+            OmegaStaticParameterKind::Type -> property(item, parameter)
+            _ -> 0
+        }
+    }
+    machine property(item: OmegaDomainSyntax, parameter: OmegaStaticParameterSyntax) {
+        transition parameter.property {
+            OmegaMultiplicitySyntax::Unspecified -> carrier(item, parameter.name, self.parser.type_references[item.carrier])
+            _ -> 0
+        }
+    }
+    machine carrier(item: OmegaDomainSyntax, name: OmegaRelativeSpan, target: OmegaTypeReferenceSyntax) {
+        transition target.kind {
+            OmegaTypeReferenceKind::Named -> exact(item, name, target)
+            _ -> 0
+        }
+    }
+    machine exact(item: OmegaDomainSyntax, name: OmegaRelativeSpan, target: OmegaTypeReferenceSyntax) {
+        transition (self.parser.reserved_namespace(source, name.start, name.end) == 0) &&
+            (self.span_equals(source, target.payload0, target.payload1, source[name.start..name.end]) == 1) {
+            1 -> prior(item.name, index - 1, self.parser.sources.unit_at(item.keyword_start))
+            _ -> 0
+        }
+    }
+    machine prior(name: OmegaRelativeSpan, previous: i32, unit: i32) {
+        transition previous >= 0 {
+            true -> distinct(name, previous, unit, self.parser.domains[previous])
+            _ -> 1
+        }
+    }
+    machine distinct(name: OmegaRelativeSpan, previous: i32, unit: i32, other: OmegaDomainSyntax) {
+        transition self.parser.sources.unit_at(other.keyword_start) == unit {
+            true -> compare(name, previous, unit, other.name)
+            _ -> 1
+        }
+    }
+    machine compare(name: OmegaRelativeSpan, previous: i32, unit: i32, other: OmegaRelativeSpan) {
+        transition self.parser.sources.equal_name(source, name, other) {
+            1 -> 0
+            _ -> prior(name, previous - 1, unit)
+        }
+    }
+}
+
+// A resolved family owns eight scalar identities. Its declaration ordinal
+// selects the group and the carrier selects the low three bits. These tags
+// lie above primitive integers and below the data declaration range.
+machine omega_family_scalar(kind: i32) -> i32 {
+    return (kind >= 16384) && (kind < 49152);
+}
+
+machine omega_family_application(base: i32, carrier: i32) -> i32 {
+    transition carrier {
+        1 -> base
+        8 -> base + 1
+        32 -> base + 2
+        64 -> base + 3
+        9 -> base + 4
+        17 -> base + 5
+        33 -> base + 6
+        65 -> base + 7
+        _ -> 0
+    }
+}
+
+machine omega_cast_carrier(kind: i32) -> i32 {
+    transition omega_family_scalar(kind) {
+        1 -> scalar(kind % 8)
+        _ -> kind % 256
+    }
+    machine scalar(slot: i32) {
+        transition slot {
+            0 -> 1
+            1 -> 8
+            2 -> 32
+            3 -> 64
+            4 -> 9
+            5 -> 17
+            6 -> 33
+            _ -> 65
+        }
+    }
+}
+
+machine OmegaScalarCompiler::family_policy(@mutable self, source: @[u8], index: i32) -> i32 {
+    transition self.construction.active {
+        1 -> resolved(self.construction.carrier_families[index])
+        _ -> resolved(self.carrier_family(source, index))
+    }
+    machine resolved(family: i32) {
+        transition family {
+            1 -> 16384 + 8 * index
+            _ -> 0
+        }
+    }
+}
+
+machine OmegaScalarCompiler::word_qualification(@mutable self, source: @[u8], name: OmegaRelativeSpan) -> i32 {
+    let index: i32 = self.resolve_declaration(source, name.start, name.end, OmegaDeclarationKind::Domain);
+    transition index >= 0 {
+        true -> resolved(self.family_policy(source, index))
+        _ -> fallback(index)
+    }
+    machine fallback(index: i32) {
+        transition index == -1 {
+            true -> self.word_policy(source, name.start, name.end)
+            _ -> 0
+        }
+    }
+    machine resolved(policy: i32) {
+        transition policy > 0 {
+            true -> policy
+            _ -> self.word_policy(source, name.start, name.end)
+        }
+    }
+}
+
+machine OmegaScalarCompiler::first_unsupported_domain(@mutable self, source: @[u8]) -> i32 {
+    transition true { true -> scan(0) }
+    machine scan(index: i32) {
+        transition index < self.parser.domain_count {
+            true -> check(index)
+            _ -> -1
+        }
+    }
+    machine check(index: i32) {
+        transition (self.core_policy_domain(source, index) == 1) ||
+            (self.carrier_family(source, index) == 1) ||
+            (self.shared_byte_domain(source, index) == 1) ||
+            (self.record_domain_candidate(self.parser.domains[index]) == 1) ||
+            (self.is_subject_unit(self.parser.sources.unit_at(self.parser.domains[index].keyword_start)) == 0) {
+            true -> scan(index + 1)
+            _ -> index
+        }
+    }
+}
+
+machine OmegaScalarCompiler::policy_word(@mutable self, carrier: i32, policy: i32) -> i32 {
+    transition omega_family_scalar(policy) {
+        1 -> omega_family_application(policy, carrier)
+        _ -> numeric()
+    }
+    machine numeric() {
+        transition ((policy == 256) || (policy == 512)) && ((carrier == 32) || (carrier == 64)) {
+            true -> policy + carrier
+            _ -> 0
+        }
+    }
+}
+
+machine OmegaScalarCompiler::is_policy_word(@mutable self, kind: i32) -> i32 {
+    transition (kind == 288) || (kind == 320) || (kind == 544) || (kind == 576) { true -> 1 _ -> 0 }
+}
+
+// Read every entry of the same 'as' before choosing the operand's type.
+// Trapping and Wrapping are mutually exclusive. An unrecognized domain needs
+// its own establishment rules and cannot be accounted for as either policy.
+machine OmegaScalarCompiler::read_cast_policies(@mutable self, source: @[u8],
+    last: i32) -> OmegaCastPolicyStatus {
+    let first: i32 = self.parser.cast_expressions[last].first_entry;
+    self.cast_operand = self.parser.cast_expressions[first].value;
+    transition true { true -> entry(first, 0, 0) }
+    machine entry(index: i32, incoming: i32, outgoing: i32) {
+        let current: OmegaCastExpressionSyntax = self.parser.cast_expressions[index];
+        self.cast_policy_error = current.domain.start;
+        let policy: i32 = self.word_qualification(source, current.domain);
+        transition (current.domain_application >= 0) || (policy == 0) {
+            true -> OmegaCastPolicyStatus::UnsupportedDomain
+            _ -> unique(index, incoming, outgoing, policy)
+        }
+    }
+    machine unique(index: i32, incoming: i32, outgoing: i32, policy: i32) {
+        transition (policy == incoming) || (policy == outgoing) {
+            true -> OmegaCastPolicyStatus::ConflictingEntries
+            _ -> operation(index, incoming, outgoing, policy)
+        }
+    }
+    machine operation(index: i32, incoming: i32, outgoing: i32, policy: i32) {
+        transition self.parser.cast_expressions[index].kind {
+            OmegaCastKind::AddDomain -> add(index, incoming, outgoing, policy)
+            OmegaCastKind::RemoveDomain -> remove(index, incoming, outgoing, policy)
+            OmegaCastKind::KeepDomain -> keep(index, incoming, outgoing, policy)
+            _ -> OmegaCastPolicyStatus::UnsupportedDomain
+        }
+    }
+    machine add(index: i32, incoming: i32, outgoing: i32, policy: i32) {
+        transition outgoing == 0 {
+            true -> next(index, incoming, policy)
+            _ -> OmegaCastPolicyStatus::ConflictingEntries
+        }
+    }
+    machine remove(index: i32, incoming: i32, outgoing: i32, policy: i32) {
+        transition incoming == 0 {
+            true -> next(index, policy, outgoing)
+            _ -> OmegaCastPolicyStatus::ConflictingEntries
+        }
+    }
+    machine keep(index: i32, incoming: i32, outgoing: i32, policy: i32) {
+        transition (incoming == 0) && (outgoing == 0) {
+            true -> next(index, policy, policy)
+            _ -> OmegaCastPolicyStatus::ConflictingEntries
+        }
+    }
+    machine next(index: i32, incoming: i32, outgoing: i32) {
+        transition index < last {
+            true -> entry(index + 1, incoming, outgoing)
+            _ -> finish(incoming, outgoing)
+        }
+    }
+    machine finish(incoming: i32, outgoing: i32) {
+        self.cast_input_policy = incoming;
+        self.cast_output_policy = outgoing;
+        return OmegaCastPolicyStatus::Complete;
+    }
+}
+
+machine OmegaScalarCompiler::cast_word(@mutable self, carrier: i32, policy: i32) -> i32 {
+    transition policy == 0 { true -> carrier _ -> self.policy_word(carrier, policy) }
+}
+
+machine OmegaScalarCompiler::parameter_type(
+    @mutable self, source: @[u8], parameter_index: i32
+) -> i32 {
+    let parameter: OmegaMachineParameterSyntax =
+        self.parser.machine_parameters[self.parameter_syntax_row(parameter_index)];
+    let kind: i32 = self.signature_type(source, parameter.type_reference);
+    // The parser's legacy mutable flag also marks exclusive reference access.
+    // Referent authority comes from the Reference type, not carrier mutability;
+    // rebinding a reference carrier remains unsupported by place checking.
+    transition (parameter.is_const == 0) &&
+        ((parameter.is_mutable == 0) || (self.reference_target(kind) > 0) || (omega_slice_element(kind) > 0)) {
+        true -> self.retain_parameter_type(source, kind)
+        _ -> 0
+    }
+}
+
+// A requirement and its implementation can be loaded from different
+// source units. Retain the shape before the next unit reuses the syntax row.
+machine OmegaScalarCompiler::retain_parameter_type(@mutable self, source: @[u8], carrier: i32) -> i32 {
+    transition self.construction.active {
+        1 -> construction_array(carrier, omega_array_reference_row(carrier), self.fixed_array_row(carrier))
+        _ -> carrier
+    }
+    machine construction_array(kind: i32, referent: i32, owned: i32) {
+        transition referent >= 0 {
+            true -> parameter_array(kind, referent, 1)
+            _ -> owned_array(kind, owned)
+        }
+    }
+    machine owned_array(kind: i32, array: i32) {
+        transition array >= 0 { true -> parameter_array(kind, array, 0) _ -> kind }
+    }
+    machine parameter_array(kind: i32, array: i32, reference: i32) {
+        transition true { true -> shape(kind, reference, self.array_element_kind(source, array), self.array_count(source, array), 0) }
+    }
+    // A nested parameter can be checked repeatedly or reuse another
+    // file's slot. Keep its array identity independent of both lifetimes.
+    machine shape(kind: i32, reference: i32, element: i32, count: i32, slot: i32) {
+        transition slot < self.construction.parameter_shape_count {
+            true -> compare_shape(kind, reference, element, count, slot, self.construction.arrays[32768 + slot])
+            _ -> reserve_shape(kind, reference, element, count, slot)
+        }
+    }
+    machine compare_shape(kind: i32, reference: i32, element: i32, count: i32, slot: i32, row: OmegaConstructionArray) {
+        transition (row.element == element) && (row.count == count) {
+            true -> retained_shape(kind, reference, 49152 + slot)
+            _ -> shape(kind, reference, element, count, slot + 1)
+        }
+    }
+    machine reserve_shape(kind: i32, reference: i32, element: i32, count: i32, slot: i32) {
+        transition slot < 16384 {
+            true -> store_shape(kind, reference, element, count, slot)
+            _ -> 0
+        }
+    }
+    machine store_shape(kind: i32, reference: i32, element: i32, count: i32, slot: i32) {
+        self.construction.arrays[32768 + slot].element = element;
+        self.construction.arrays[32768 + slot].count = count;
+        self.construction.parameter_shape_count = slot + 1;
+        transition true { true -> retained_shape(kind, reference, 49152 + slot) }
+    }
+    machine retained_shape(kind: i32, reference: i32, retained: i32) {
+        transition reference {
+            1 -> omega_array_reference(retained, kind / 1000000 - 4)
+            _ -> omega_fixed_array_type(retained, kind / 1000000 - 2)
+        }
+    }
+}
+
+// A suffix fixes the carrier before storage, arguments, returns and bounds.
+// Status 4 reports a different destination at the authored literal.
+machine OmegaScalarCompiler::scan_integer(@mutable self, source: @[u8], row: OmegaExpressionSyntax, expected: i32) {
+    transition row.payload2 == 0 {
+        true -> self.scan_scalar_literal(source, row.payload0, row.payload1, expected)
+        _ -> fixed(self.integer_carrier(source, row.payload2, row.payload1))
+    }
+    machine fixed(carrier: i32) {
+        transition carrier == 0 { true -> unsupported() _ -> destination(carrier) }
+    }
+    machine destination(carrier: i32) {
+        transition carrier == expected {
+            true -> self.scan_scalar_literal(source, row.payload0, row.payload2, expected)
+            _ -> mismatched()
+        }
+    }
+    machine unsupported() { self.literal_status = 2; }
+    machine mismatched() { self.literal_status = 4; }
+}
+
+// Accumulate four base-65536 digits. Each multiplication fits Epsilon's i32.
+// A full word preserves the upper pair in Alpha's high word.
+machine OmegaScalarCompiler::scan_scalar_literal(
+    @mutable self, source: @[u8], start: i32, end: i32, expected: i32
+) {
+    self.literal_high = 0;
+    self.literal_w2 = 0;
+    self.literal_w3 = 0;
+    transition omega_is_wide_int(expected) {
+        1 -> scan_wide128()
+        _ -> scan_word()
+    }
+    machine scan_wide128() {
+        transition omega_natural_magnitude_128(source, start, end) {
+            OmegaWideMagnitude::Value{w0, w1, w2, w3} -> wide128_fit(w0, w1, w2, w3)
+            OmegaWideMagnitude::Invalid{offset} -> invalid_digit(offset)
+            OmegaWideMagnitude::OutOfRange -> out_of_range()
+        }
+    }
+    machine wide128_fit(w0: i32, w1: i32, w2: i32, w3: i32) {
+        transition (expected == 128) || (w3 >= 0) {
+            true -> wide128_ok(w0, w1, w2, w3)
+            _ -> out_of_range()
+        }
+    }
+    machine wide128_ok(w0: i32, w1: i32, w2: i32, w3: i32) {
+        self.literal_value = w0;
+        self.literal_high = w1;
+        self.literal_w2 = w2;
+        self.literal_w3 = w3;
+        self.literal_status = 6;
+    }
+    machine scan_word() {
+        transition omega_natural_magnitude(source, start, end) {
+        OmegaNaturalMagnitude::Value{low, high} -> words(low, high)
+        OmegaNaturalMagnitude::Invalid{offset} -> invalid_digit(offset)
+        OmegaNaturalMagnitude::OutOfRange -> out_of_range()
+        }
+    }
+    machine invalid_digit(cursor: i32) { self.literal_offset = cursor; self.literal_status = 2; }
+    machine words(low: i32, high: i32) {
+        self.literal_value = low;
+        transition high == 0 { true -> low_word(low) _ -> upper_word(high) }
+    }
+    machine low_word(low: i32) {
+        transition (expected == 32) || (expected == 64) || (expected == 65) || (expected == omega_address_carrier()) ||
+            ((expected == 33) && (low >= 0)) ||
+            ((expected == 17) && (low >= 0) && (low <= 32767)) ||
+            ((expected == 9) && (low >= 0) && (low <= 127)) ||
+            ((low >= 0) && (low <= omega_subword_ceiling(omega_unsigned_width(expected)))) {
+            true -> narrow()
+            _ -> out_of_range()
+        }
+    }
+    machine upper_word(high: i32) {
+        transition (expected == 64) || (expected == omega_address_carrier()) || ((expected == 65) && (high >= 0)) {
+            true -> wide(high)
+            _ -> out_of_range()
+        }
+    }
+    machine wide(high: i32) { self.literal_high = high; self.literal_status = 5; }
+    machine narrow() { self.literal_status = 1; }
+    machine out_of_range() { self.literal_status = 3; }
+}
+
+// Lookup sees this state's parameters and only already completed local
+// declarations. Initializers cannot read their own not-yet-created binding;
+// nested states never capture another state's values.
+machine OmegaScalarCompiler::value_cell(
+    @mutable self, source: @[u8], state_index: i32, before: i32,
+    start: i32, end: i32
+) -> i32 {
+    let want_len: i32 = end - start;
+    transition (want_len == 1) && (source[start] == '_') {
+        true -> -1
+        _ -> begin(self.parser.machine_states[self.local_state_row(state_index)], want_len)
+    }
+    machine begin(body: OmegaMachineStateSyntax, want_len: i32) {
+        transition true {
+            true -> parameter(self.state_first_parameter(state_index), self.state_parameter_count(state_index), body.first_statement, want_len, 0)
+        }
+    }
+    machine parameter(first_param: i32, param_count: i32, first_stmt: i32, want_len: i32, offset: i32) {
+        transition offset < param_count {
+            true -> parameter_name(first_param, param_count, first_stmt, want_len, offset, first_param + offset)
+            _ -> local(first_stmt, want_len, 0)
+        }
+    }
+    machine parameter_name(first_param: i32, param_count: i32, first_stmt: i32, want_len: i32, offset: i32, slot: i32) {
+        let name: OmegaRelativeSpan = self.parser.machine_parameters[self.parameter_syntax_row(slot)].name;
+        transition (name.end - name.start == want_len) && (want_len > 0) &&
+            (source[start] == source[name.start]) &&
+            (self.span_equals(source, start, end, source[name.start..name.end]) == 1) {
+            true -> slot
+            _ -> parameter(first_param, param_count, first_stmt, want_len, offset + 1)
+        }
+    }
+    machine local(first_stmt: i32, want_len: i32, offset: i32) {
+        transition offset < before {
+            true -> local_kind(first_stmt, want_len, offset, self.parser.statements[first_stmt + offset])
+            _ -> -1
+        }
+    }
+    machine local_kind(first_stmt: i32, want_len: i32, offset: i32, row: OmegaStatementSyntax) {
+        transition row.kind {
+            OmegaStatementKind::LocalData -> local_scope(first_stmt, want_len, offset, row.item_index)
+            OmegaStatementKind::CaseArmBody -> skip_case_arm(first_stmt, want_len, offset,
+                self.parser.arm_scope_ends[first_stmt + offset])
+            _ -> local(first_stmt, want_len, offset + 1)
+        }
+    }
+    machine skip_case_arm(first_stmt: i32, want_len: i32, offset: i32, arm_end: i32) {
+        transition (arm_end > first_stmt + offset) && (arm_end <= first_stmt + before) {
+            true -> local(first_stmt, want_len, arm_end - first_stmt)
+            _ -> local(first_stmt, want_len, offset + 1)
+        }
+    }
+    machine local_scope(first_stmt: i32, want_len: i32, offset: i32, local_index: i32) {
+        let arm: i32 = self.parser.local_data_statements[local_index].arm_scope;
+        transition arm < 0 {
+            true -> local_name(first_stmt, want_len, offset, local_index)
+            _ -> arm_local_scope(first_stmt, want_len, offset, local_index, self.parser.arm_scope_ends[arm])
+        }
+    }
+    machine arm_local_scope(first_stmt: i32, want_len: i32, offset: i32, local_index: i32, arm_end: i32) {
+        transition first_stmt + before < arm_end {
+            true -> local_name(first_stmt, want_len, offset, local_index)
+            _ -> skip_closed_arm(first_stmt, want_len, offset, arm_end)
+        }
+    }
+    machine skip_closed_arm(first_stmt: i32, want_len: i32, offset: i32, arm_end: i32) {
+        transition arm_end > first_stmt + offset {
+            true -> local(first_stmt, want_len, arm_end - first_stmt)
+            _ -> local(first_stmt, want_len, offset + 1)
+        }
+    }
+    machine local_name(first_stmt: i32, want_len: i32, offset: i32, local_index: i32) {
+        let name: OmegaRelativeSpan = self.parser.local_data_statements[local_index].name;
+        transition (name.end - name.start == want_len) && (want_len > 0) &&
+            (source[start] == source[name.start]) &&
+            (self.span_equals(source, start, end, source[name.start..name.end]) == 1) {
+            true -> 262144 + local_index
+            _ -> local(first_stmt, want_len, offset + 1)
+        }
+    }
+}
+
+machine OmegaScalarCompiler::check_invocation_target(
+    @mutable self, caller: i32, target: i32, coordinate: i32, selected: i32
+) -> i32 {
+    // A copy body keeps its element stride across self transfers. Refuse
+    // any other call until a nested invocation can preserve the stride.
+    transition ((self.copy_binders[caller].end > 0) && (caller != target)) ||
+        (self.state_owners[target] < 0) || (self.matches_selection(self.state_owners[target], selected) == 0) {
+        true -> abstract_target()
+        _ -> 1
+    }
+    machine abstract_target() { self.record_incomplete(4, coordinate); return 0; }
+}
+
+machine OmegaScalarCompiler::retain_state_invocation(
+    @mutable self, caller: i32, target: i32, coordinate: i32, selected: i32
+) -> i32 {
+    transition self.check_invocation_target(caller, target, coordinate, selected) {
+        1 -> capacity()
+        _ -> 0
+    }
+    machine capacity() {
+        transition self.state_invocation_count < 262144 {
+            true -> retain(self.state_invocation_count)
+            _ -> fail()
+        }
+    }
+    machine retain(edge: i32) {
+        self.state_invocations[edge].caller = caller;
+        self.state_invocations[edge].target = target;
+        self.state_invocations[edge].retains_caller = 0;
+        self.state_invocations[edge].transition_row = -1;
+        self.state_invocations[edge].first_argument = -1;
+        self.state_invocations[edge].argument_count = -1;
+        self.state_invocation_count = edge + 1;
+        return 1;
+    }
+    machine fail() { self.record_internal(); return 0; }
+}
+
