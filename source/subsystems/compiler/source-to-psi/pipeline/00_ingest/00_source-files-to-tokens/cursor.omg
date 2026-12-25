@@ -9,7 +9,7 @@ use {omega}/language/core/collections/byte_observation.omg as bytes;
 use {omega}/language/core/numeric/integer.omg as int_ops;
 use {source_lexer_literals}/identifiers.omg;
 use {source_lexer_literals}/numbers.omg;
-use {source_lexer_literals}/lexer.omg as lex;
+use {source_lexer_literals}/tokens.omg as lex;
 use {psi_tokens}/ingest.omg as ing;
 use pipeline/00_ingest/00_source-files-to-tokens/fast_tables.omg as ftab;
 use pipeline/00_ingest/00_source-files-to-tokens/simd_scan/tables_and_masks.omg as scan_tm;

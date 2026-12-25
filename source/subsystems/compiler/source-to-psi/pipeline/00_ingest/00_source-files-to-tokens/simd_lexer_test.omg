@@ -1,7 +1,7 @@
 /*
 Differential and exact token tests for Stage 00
 (`00_source-files-to-tokens`): verifies 1:1 token-for-token parity across
-`|lex|::lex_slice` (scalar oracle), `cursor_next`, `cursor_drain_count`, and
+`|bounded|::lex_slice` (scalar oracle), `cursor_next`, `cursor_drain_count`, and
 `lex_compact_soa`, including all 34 keywords, all 1/2/3-byte operators, floats,
 strings, nested block comments, 64-byte chunk boundary alignments, and lexical
 refusal positions.
@@ -11,7 +11,8 @@ use {omega}/language/core/collections/byte_observation.omg as bytes;
 use {source_lexer_literals}/numbers.omg;
 use {omega}/language/core/hardware/aarch64.omg as arm;
 use {omega}/language/core/hardware/x86_64.omg as x86;
-use {source_lexer_literals}/lexer.omg as lex;
+use {source_lexer_literals}/tokens.omg as lex;
+use {source_lexer_literals}/lexer.omg as bounded;
 use pipeline/00_ingest/00_source-files-to-tokens/simd_scan/tables_and_masks.omg as scan_tm;
 use pipeline/00_ingest/00_source-files-to-tokens/simd_scan/chunk_classify.omg as scan_cc;
 use pipeline/00_ingest/00_source-files-to-tokens/simd_scan/delimiters_and_bitmask.omg as scan_db;
@@ -23,7 +24,7 @@ use {stage00_bitmask_index}/bitmask_index.omg;
 
 public trait SimdLexerTests {
     machine run(
-        ts: @mutable |lex|::TokenStream,
+        ts: @mutable |bounded|::TokenStream,
         kinds: @mutable [u8; 512],
         starts: @mutable [u32; 512],
         lens: @mutable [u32; 512]
@@ -31,11 +32,11 @@ public trait SimdLexerTests {
         crashes? Trap;
 }
 
-public data SimdLexerTestFn = machine(ts: @mutable |lex|::TokenStream, kinds: @mutable [u8; 512], starts: @mutable [u32; 512], lens: @mutable [u32; 512]) crashes? Trap;
+public data SimdLexerTestFn = machine(ts: @mutable |bounded|::TokenStream, kinds: @mutable [u8; 512], starts: @mutable [u32; 512], lens: @mutable [u32; 512]) crashes? Trap;
 
 public machine with_simd_lexer_fixture<const Test: SimdLexerTestFn>()
     crashes? Trap {
-    mutable ts: |lex|::TokenStream;
+    mutable ts: |bounded|::TokenStream;
     mutable kinds: [u8; 512];
     mutable starts: [u32; 512];
     mutable lens: [u32; 512];
@@ -64,12 +65,12 @@ machine require_true(
 // produce the exact same token count and (kind, start, len) sequence on `src`.
 machine assert_all_four_agree(
     src: @[u8],
-    ts: @mutable |lex|::TokenStream,
+    ts: @mutable |bounded|::TokenStream,
     kinds: @mutable [u8; 512],
     starts: @mutable [u32; 512],
     lens: @mutable [u32; 512]
 ) -> bool8 {
-    let ok_oracle: bool8 = |lex|::lex_slice(src, ts);
+    let ok_oracle: bool8 = |bounded|::lex_slice(src, ts);
     let drained: |ing|::TokenCursor = |cur00|::cursor_drain_count(src, 0u64, src.length);
     let soa: |cur00|::CompactLexResult = |cur00|::lex_compact_soa(src, 0u64, src.length, @mutable kinds[..], @mutable starts[..], @mutable lens[..]);
     let n: u64 = ts.count;
@@ -80,7 +81,7 @@ machine assert_all_four_agree(
 
     machine check_each(
         src: @[u8],
-        ts: @mutable |lex|::TokenStream,
+        ts: @mutable |bounded|::TokenStream,
         kinds: @mutable [u8; 512],
         starts: @mutable [u32; 512],
         lens: @mutable [u32; 512],
@@ -94,7 +95,7 @@ machine assert_all_four_agree(
     machine walk(
         src: @[u8],
         cur: @mutable |ing|::TokenCursor,
-        ts: @mutable |lex|::TokenStream,
+        ts: @mutable |bounded|::TokenStream,
         kinds: @mutable [u8; 512],
         starts: @mutable [u32; 512],
         lens: @mutable [u32; 512],
@@ -135,7 +136,7 @@ machine assert_all_four_agree(
 }
 
 machine test_keywords_and_near_matches(
-    ts: @mutable |lex|::TokenStream,
+    ts: @mutable |bounded|::TokenStream,
     kinds: @mutable [u8; 512],
     starts: @mutable [u32; 512],
     lens: @mutable [u32; 512]
@@ -146,7 +147,7 @@ machine test_keywords_and_near_matches(
 }
 
 machine test_ops_literals_and_comments(
-    ts: @mutable |lex|::TokenStream,
+    ts: @mutable |bounded|::TokenStream,
     kinds: @mutable [u8; 512],
     starts: @mutable [u32; 512],
     lens: @mutable [u32; 512]
@@ -157,7 +158,7 @@ machine test_ops_literals_and_comments(
 }
 
 machine test_chunk_boundary_alignments(
-    ts: @mutable |lex|::TokenStream,
+    ts: @mutable |bounded|::TokenStream,
     kinds: @mutable [u8; 512],
     starts: @mutable [u32; 512],
     lens: @mutable [u32; 512]
@@ -167,7 +168,7 @@ machine test_chunk_boundary_alignments(
 
     machine sweep(
         src: @[u8],
-        ts: @mutable |lex|::TokenStream,
+        ts: @mutable |bounded|::TokenStream,
         kinds: @mutable [u8; 512],
         starts: @mutable [u32; 512],
         lens: @mutable [u32; 512],
@@ -225,7 +226,7 @@ machine test_negative_twins(
 }
 
 machine simd_lexer_operator_lookahead_across_vectors(
-    _tokens: @mutable |lex|::TokenStream,
+    _tokens: @mutable |bounded|::TokenStream,
     _kinds: @mutable [u8; 512],
     _starts: @mutable [u32; 512],
     _lengths: @mutable [u32; 512]
@@ -248,7 +249,7 @@ machine simd_lexer_operator_lookahead_across_vectors(
 }
 
 machine simd_lexer_reuses_chunk_masks(
-    _ts: @mutable |lex|::TokenStream,
+    _ts: @mutable |bounded|::TokenStream,
     _kinds: @mutable [u8; 512],
     _starts: @mutable [u32; 512],
     _lens: @mutable [u32; 512]
@@ -272,7 +273,7 @@ machine simd_lexer_reuses_chunk_masks(
 }
 
 machine simd_lexer_keywords(
-    ts: @mutable |lex|::TokenStream,
+    ts: @mutable |bounded|::TokenStream,
     kinds: @mutable [u8; 512],
     starts: @mutable [u32; 512],
     lens: @mutable [u32; 512]
@@ -296,7 +297,7 @@ machine simd_lexer_keywords(
 }
 
 machine simd_lexer_ops_and_literals(
-    ts: @mutable |lex|::TokenStream,
+    ts: @mutable |bounded|::TokenStream,
     kinds: @mutable [u8; 512],
     starts: @mutable [u32; 512],
     lens: @mutable [u32; 512]
@@ -307,7 +308,7 @@ machine simd_lexer_ops_and_literals(
 }
 
 machine simd_lexer_numeric_boundaries(
-    ts: @mutable |lex|::TokenStream,
+    ts: @mutable |bounded|::TokenStream,
     kinds: @mutable [u8; 512],
     starts: @mutable [u32; 512],
     lens: @mutable [u32; 512]
@@ -328,7 +329,7 @@ machine simd_lexer_numeric_boundaries(
 }
 
 machine simd_lexer_chunk_boundaries(
-    ts: @mutable |lex|::TokenStream,
+    ts: @mutable |bounded|::TokenStream,
     kinds: @mutable [u8; 512],
     starts: @mutable [u32; 512],
     lens: @mutable [u32; 512]
@@ -339,7 +340,7 @@ machine simd_lexer_chunk_boundaries(
 }
 
 machine simd_lexer_negative_twins(
-    _ts: @mutable |lex|::TokenStream,
+    _ts: @mutable |bounded|::TokenStream,
     kinds: @mutable [u8; 512],
     starts: @mutable [u32; 512],
     lens: @mutable [u32; 512]
@@ -398,7 +399,7 @@ machine test_packed_soa_and_fnv1a(
 }
 
 machine simd_lexer_packed_soa_and_fnv1a(
-    _ts: @mutable |lex|::TokenStream,
+    _ts: @mutable |bounded|::TokenStream,
     kinds: @mutable [u8; 512],
     starts: @mutable [u32; 512],
     lens: @mutable [u32; 512]
@@ -409,7 +410,7 @@ machine simd_lexer_packed_soa_and_fnv1a(
 }
 
 machine simd_lexer_wave6(
-    _ts: @mutable |lex|::TokenStream,
+    _ts: @mutable |bounded|::TokenStream,
     kinds: @mutable [u8; 512],
     starts: @mutable [u32; 512],
     lens: @mutable [u32; 512]
@@ -575,7 +576,7 @@ machine check_token_lanes(
 }
 
 public machine test_wired_simd_string_masks_and_bitmask_index_twins(
-    ts: @mutable |lex|::TokenStream,
+    ts: @mutable |bounded|::TokenStream,
     kinds: @mutable [u8; 512],
     starts: @mutable [u32; 512],
     lens: @mutable [u32; 512]
@@ -701,7 +702,7 @@ public machine test_wired_simd_string_masks_and_bitmask_index_twins(
 // `run_ends_with_tables` parity, identifiers spanning byte 63..64, >64B identifiers,
 // and lane-63 `possible_first` (`::` vs `= `) boundaries.
 machine simd_lexer_neon_fixed64_and_run_ends_twins(
-    ts: @mutable |lex|::TokenStream,
+    ts: @mutable |bounded|::TokenStream,
     kinds: @mutable [u8; 512],
     starts: @mutable [u32; 512],
     lens: @mutable [u32; 512]
@@ -734,7 +735,7 @@ machine simd_lexer_neon_fixed64_and_run_ends_twins(
 // `0u64..10u64` vs `0.5`/`1e5`/`0x1a`, `r2`/`rr`/`rb` vs `r"raw"`, pure-decimal & 1-op fixed-64 paths,
 // and trailing-digit-at-byte-63 (`999999999.5`) boundaries.
 machine simd_lexer_fast_path_and_dirty_count_twins(
-    ts: @mutable |lex|::TokenStream,
+    ts: @mutable |bounded|::TokenStream,
     kinds: @mutable [u8; 512],
     starts: @mutable [u32; 512],
     lens: @mutable [u32; 512]
@@ -893,7 +894,7 @@ machine scalar_token_index_64b(
 // 63/64/65-byte boundaries, escaped strings & cross-chunk backslash carry,
 // nested comments, CRLF, multi-char operators, and UTF-8 bytes.
 machine simd_lexer_avx2_u8x32_torture_twins(
-    ts: @mutable |lex|::TokenStream,
+    ts: @mutable |bounded|::TokenStream,
     kinds: @mutable [u8; 512],
     starts: @mutable [u32; 512],
     lens: @mutable [u32; 512]

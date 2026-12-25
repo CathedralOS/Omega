@@ -1,6 +1,8 @@
 // Entrypoint for `source/subsystems/source/lexer-literals`.
 //
 // Directory map:
+// - `tokens.omg`: shared token kinds, spans, and keyword classification
+// - `lexer.omg`: bounded lexer using hosted SIMD routines in `window_scans.omg`
 // - `identifiers.omg`: ASCII/Unicode identifier start and continuation checks
 // - `numbers.omg`: integer and floating-point literal scanning
 // - `quoted_bytes.omg`: string and byte literal validation and decoding

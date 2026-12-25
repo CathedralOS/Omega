@@ -1,0 +1,207 @@
+// Hosted token windows only. Alpha ingest uses identifiers.omg directly.
+use identifiers.omg;
+use {omega}/language/core/numeric/integer.omg as int_ops;
+use {hardware}/simd/simd.omg;
+use {hardware}/simd/mask.omg;
+use {hardware}/simd/u8x16.omg;
+
+machine load_window(
+    source: @[u8],
+    byte_index: u64
+) -> |simd|::Lanes<u8, 16>
+    requires byte_index <= source.length, source.length - byte_index >= 16 {
+    let window: @[u8] = @source[byte_index..byte_index + 16];
+    |simd|::Lanes {
+        values: [
+            window[0],
+            window[1],
+            window[2],
+            window[3],
+            window[4],
+            window[5],
+            window[6],
+            window[7],
+            window[8],
+            window[9],
+            window[10],
+            window[11],
+            window[12],
+            window[13],
+            window[14],
+            window[15]
+        ]
+    }
+}
+
+machine equal_bytes(
+    chunk: @|simd|::Lanes<u8, 16>,
+    byte: u8
+) -> |mask|::Mask<u8, 16> {
+    let repeated: |simd|::Lanes<u8, 16> = |u8x16|::splat(byte);
+    |u8x16|::cmp_eq(chunk, @repeated)
+}
+
+// Subtracting the lower bound wraps smaller bytes above the accepted span.
+machine in_range(
+    chunk: @|simd|::Lanes<u8, 16>,
+    first: u8,
+    span: u8
+) -> |mask|::Mask<u8, 16> {
+    let base: |simd|::Lanes<u8, 16> = |u8x16|::splat(first);
+    let limit: |simd|::Lanes<u8, 16> = |u8x16|::splat(span);
+    let offset: |simd|::Lanes<u8, 16> = |u8x16|::wrapping_sub(chunk, @base);
+    let clamped: |simd|::Lanes<u8, 16> = |u8x16|::min(@offset, @limit);
+    |u8x16|::cmp_eq(@offset, @clamped)
+}
+
+machine identifier_stops(
+    source: @[u8],
+    byte_index: u64
+) -> u64
+    requires byte_index <= source.length, source.length - byte_index >= 16 {
+    let chunk: |simd|::Lanes<u8, 16> = load_window(source, byte_index);
+    let case_bit: |simd|::Lanes<u8, 16> = |u8x16|::splat(32);
+    let lower: |simd|::Lanes<u8, 16> = |u8x16|::bit_or(@chunk, @case_bit);
+    let letters: |mask|::Mask<u8, 16> = in_range(@lower, 97, 25);
+    let digits: |mask|::Mask<u8, 16> = in_range(@chunk, 48, 9);
+    let underscore: |mask|::Mask<u8, 16> = equal_bytes(@chunk, 95);
+    let alphanumeric: |mask|::Mask<u8, 16> = |mask|::or_u8x16(@letters, @digits);
+    let accepted: |mask|::Mask<u8, 16> = |mask|::or_u8x16(@alphanumeric, @underscore);
+    (|mask|::to_bitmask_u8x16(@accepted)) ^ 65535u64
+}
+
+public machine identifier_end(
+    source: @[u8],
+    byte_index: u64
+) -> u64
+    requires byte_index <= source.length
+    ensures result >= byte_index && result <= source.length
+    terminates by source.length - byte_index {
+    transition source.length - byte_index >= 16 {
+        true -> {
+            let stops: u64 = identifier_stops(source, byte_index);
+            transition stops != 0u64 {
+                true -> first_matching_position(byte_index, source.length, stops),
+                false -> identifier_end(source, byte_index + 16)
+            }
+        },
+        false -> |identifiers|::identifier_end(source, byte_index)
+    }
+}
+
+// Both whitespace and quoted strings check CR and LF. The two other
+// bytes to match are space/tab or quote/backslash.
+machine line_break_or_pair_mask(
+    source: @[u8],
+    byte_index: u64,
+    first: u8,
+    second: u8
+) -> u64
+    requires byte_index <= source.length, source.length - byte_index >= 16 {
+    let chunk: |simd|::Lanes<u8, 16> = load_window(source, byte_index);
+    let newline: |mask|::Mask<u8, 16> = equal_bytes(@chunk, 10);
+    let carriage_return: |mask|::Mask<u8, 16> = equal_bytes(@chunk, 13);
+    let first_match: |mask|::Mask<u8, 16> = equal_bytes(@chunk, first);
+    let second_match: |mask|::Mask<u8, 16> = equal_bytes(@chunk, second);
+    let breaks: |mask|::Mask<u8, 16> = |mask|::or_u8x16(@newline, @carriage_return);
+    let pair: |mask|::Mask<u8, 16> = |mask|::or_u8x16(@first_match, @second_match);
+    let matched: |mask|::Mask<u8, 16> = |mask|::or_u8x16(@breaks, @pair);
+    |mask|::to_bitmask_u8x16(@matched)
+}
+
+// The low 16 bits each select one byte. A mask outside the current
+// window leaves the cursor at its first byte.
+machine first_matching_position(
+    cursor: u64,
+    window_end: u64,
+    mask: u64
+) -> u64
+    requires cursor <= window_end, window_end - cursor >= 16, mask != 0
+    ensures result >= cursor && result <= window_end {
+    let lane: u64 = |int_ops|::trailing_zeros_u64(mask) as u64;
+    let position: u64 = cursor +| lane;
+    transition lane < 16 && position >= cursor && position < window_end {
+        true -> position,
+        false -> cursor
+    }
+}
+
+public machine whitespace_end(
+    source: @[u8],
+    byte_index: u64
+) -> u64
+    requires byte_index <= source.length
+    ensures result >= byte_index && result <= source.length
+    terminates by source.length - byte_index {
+    transition {
+        source.length - byte_index >= 16 -> {
+            let stops: u64 = line_break_or_pair_mask(source, byte_index, 32, 9) ^ 65535u64;
+            transition stops != 0u64 {
+                true -> first_matching_position(byte_index, source.length, stops),
+                _ -> whitespace_end(source, byte_index + 16)
+            }
+        },
+        byte_index < source.length -> {
+            let byte: u8 = source[byte_index];
+            transition byte == 32 || byte == 10 || byte == 13 || byte == 9 {
+                true -> whitespace_end(source, byte_index + 1),
+                _ -> byte_index
+            }
+        },
+        _ -> byte_index
+    }
+}
+
+public machine skip_quoted_chunks(
+    source: @[u8],
+    cursor: u64
+) -> u64
+    requires cursor <= source.length
+    ensures result >= cursor && result <= source.length
+    terminates by source.length - cursor {
+    transition source.length - cursor < 16 {
+        true -> cursor,
+        false -> {
+            let stops: u64 = line_break_or_pair_mask(source, cursor, 34, 92);
+            transition stops == 0 {
+                true -> skip_quoted_chunks(source, cursor + 16),
+                false -> first_matching_position(cursor, source.length, stops)
+            }
+        }
+    }
+}
+
+public machine skip_line_comment(
+    source: @[u8],
+    byte_index: u64
+) -> u64
+    requires byte_index <= source.length
+    ensures result >= byte_index && result <= source.length
+    terminates by source.length - byte_index {
+    transition {
+        source.length - byte_index >= 16 -> {
+            let chunk: |simd|::Lanes<u8, 16> = load_window(source, byte_index);
+            let newline: |mask|::Mask<u8, 16> = equal_bytes(@chunk, 10);
+            let mask: u64 = |mask|::to_bitmask_u8x16(@newline);
+            transition mask != 0u64 {
+                true -> {
+                    let position: u64 = first_matching_position(byte_index, source.length, mask);
+                    transition position < source.length {
+                        true -> position + 1,
+                        false -> source.length
+                    }
+                },
+                _ -> skip_line_comment(source, byte_index + 16)
+            }
+        },
+        byte_index < source.length -> {
+            transition source[byte_index] == 10 {
+                true -> {
+                    byte_index + 1
+                },
+                _ -> skip_line_comment(source, byte_index + 1)
+            }
+        },
+        _ -> byte_index
+    }
+}

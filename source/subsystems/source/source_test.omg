@@ -3,7 +3,8 @@
 use source.omg as src;
 use requires.omg as req;
 use {source_lexer_literals}/utf8.omg;
-use {source_lexer_literals}/lexer.omg as lex;
+use {source_lexer_literals}/tokens.omg as lex;
+use {source_lexer_literals}/lexer.omg as bounded;
 use source.omg as entry;
 use format/format.omg as fmt;
 use {source_rewrite}/plan.omg as rw_plan;
@@ -62,7 +63,7 @@ public data SourceTestWorkspace {
     constrained_scratch: [bool8; 8];
     order_work: [u32; 8];
     dp_work: [|an_order|::SubsetBest; 64];
-    lex_stream: |lex|::TokenStream;
+    lex_stream: |bounded|::TokenStream;
     small_lex_tokens: [|lex|::Token; 128];
 }
 
@@ -1195,8 +1196,8 @@ public machine test_wired_all_source_entrypoints(
     require_true(!|entry|::source_lex_slice(@bad_lex[..], @mutable workspace.lex_stream));
     require_true(!workspace.lex_stream.ok);
 
-    let small_good: |lex|::ScanResult = |entry|::source_lex_into(@good_lex[..], @mutable workspace.small_lex_tokens[..]);
+    let small_good: |bounded|::ScanResult = |entry|::source_lex_into(@good_lex[..], @mutable workspace.small_lex_tokens[..]);
     require_true(small_good.ok && small_good.count == 7u64);
-    let small_bad: |lex|::ScanResult = |entry|::source_lex_into(@bad_lex[..], @mutable workspace.small_lex_tokens[..]);
+    let small_bad: |bounded|::ScanResult = |entry|::source_lex_into(@bad_lex[..], @mutable workspace.small_lex_tokens[..]);
     require_true(!small_bad.ok);
 }

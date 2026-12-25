@@ -13,7 +13,8 @@
 
 use {omega_source_text}/source_text.omg as text_helpers;
 use {source_lexer_literals}/keywords.omg as kw;
-use {source_lexer_literals}/lexer.omg as lex;
+use {source_lexer_literals}/tokens.omg as lex;
+use {source_lexer_literals}/lexer.omg as bounded;
 use {source_lexer_literals}/utf8.omg;
 use source_encoding.omg as encoding;
 use requires.omg as source_requires;
@@ -1158,16 +1159,16 @@ public machine source_is_word_token(
 
 public machine source_lex_slice(
     src_bytes: @[u8],
-    ts: @mutable |lex|::TokenStream
+    ts: @mutable |bounded|::TokenStream
 ) -> bool8 {
-    |lex|::lex_slice(src_bytes, ts)
+    |bounded|::lex_slice(src_bytes, ts)
 }
 
 public machine source_lex_into(
     src_bytes: @[u8],
     tokens: @mutable [|lex|::Token]
-) -> |lex|::ScanResult {
-    |lex|::lex_into(src_bytes, tokens)
+) -> |bounded|::ScanResult {
+    |bounded|::lex_into(src_bytes, tokens)
 }
 
 public machine source_requires_prop_other(
