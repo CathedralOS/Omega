@@ -130,27 +130,22 @@ machine bind_contract(
                             let has_consts_v: @[bool8] = @inferred_has_consts[..];
                             let consts_v: @[u64] = @inferred_consts[..];
                             let types_v: @[u32] = @inferred_types[..];
-                            transition expected_count <= has_consts_v.length && expected_count <= consts_v.length && expected_count <= types_v.length {
-                                false -> |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_STATIC_ARITY_MISMATCH, start, end, symbol),
-                                true -> {
-                                    let open_all: bool8 = bind_inferred(
-                                        resolved,
-                                        typed,
-                                        caller,
-                                        symbol,
-                                        formals,
-                                        first,
-                                        explicit_count,
-                                        expected_count,
-                                        has_consts_v,
-                                        consts_v,
-                                        types_v,
-                                        open_explicit,
-                                        prepared
-                                    );
-                                    finish_bind_contract(caller, symbol, signature, first, expected_count, site, start, end, open_all, prepared);
-                                }
-                            }
+                            let open_all: bool8 = bind_inferred(
+                                resolved,
+                                typed,
+                                caller,
+                                symbol,
+                                formals,
+                                first,
+                                explicit_count,
+                                expected_count,
+                                has_consts_v,
+                                consts_v,
+                                types_v,
+                                open_explicit,
+                                prepared
+                            );
+                            finish_bind_contract(caller, symbol, signature, first, expected_count, site, start, end, open_all, prepared);
                         }
                     }
                 },

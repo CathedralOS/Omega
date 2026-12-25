@@ -1532,12 +1532,14 @@ public machine test_generic_specialization_copy_bounds_and_template_validation()
     mutable row_w_1230: |tside|::RankingExpressionCustody = |tside|::ranking_expression_custody_get(@typed, slot);
     row_w_1230.subjects = make_span(0, 1);
     |tside|::ranking_expression_custody_set(@mutable typed, slot, row_w_1230);
+    |tside|::mark_symbol_dirty(@mutable typed, |tside|::COLD_RANKING_EXPRESSION_CUSTODY, slot);
     |prep|::init_prepared_side_table(@mutable prepared);
     |prep|::prepare_machine_spec(@tables, @resolved, @typed, ranked, template_sym, 2, @mutable prepared);
     require_ok(prepared.refusal.kind == |pside|::PREP_REFUSAL_TEMPLATE_INVALID);
     mutable row_w_1234: |tside|::RankingExpressionCustody = |tside|::ranking_expression_custody_get(@typed, slot);
     row_w_1234.subjects = ranked.ranking_subjects;
     |tside|::ranking_expression_custody_set(@mutable typed, slot, row_w_1234);
+    |tside|::mark_symbol_dirty(@mutable typed, |tside|::COLD_RANKING_EXPRESSION_CUSTODY, slot);
     |prep|::init_prepared_side_table(@mutable prepared);
     |prep|::prepare_machine_spec(@tables, @resolved, @typed, ranked, template_sym, 2, @mutable prepared);
     require_ok(|prep|::is_ok(@prepared));
@@ -2565,6 +2567,7 @@ public machine test_measure_selection_preserves_component_order_and_rejects_stal
     let view: |rside|::RankingViewSelection = |rside|::RankingViewSelection::Declaration { symbol: measure };
     |rside|::ranking_views_set(@mutable resolved, symbol_slot(caller), view);
     |tside|::ranking_expression_custody_set(@mutable typed, symbol_slot(caller), |tside|::RankingExpressionCustody { view: view, subjects: make_span(2, 1), .. });
+    |tside|::mark_symbol_dirty(@mutable typed, |tside|::COLD_RANKING_EXPRESSION_CUSTODY, symbol_slot(caller));
     tables.expressions.path_count = 1;
     |exprs|::expr_nodes_set(@mutable tables.expressions, 0, make_name_node());
     |exprs|::expr_nodes_set(@mutable tables.expressions, 1, make_name_node());
@@ -6038,7 +6041,9 @@ public machine test_close_applications_materializes_specialized_types_and_fields
                             |tside|::init_typed_side_table(@mutable typed);
                             |tside|::sym_types_set(@mutable typed, symbol_slot(u64_sym), |tside|::TYPE_U64);
                             |tside|::data_parameters_set(@mutable typed, symbol_slot(inner_sym), |tside|::DataParameters { arguments: 1u32, lifetimes: 0u32 });
+                            |tside|::mark_symbol_dirty(@mutable typed, |tside|::COLD_DATA_PARAMETERS, symbol_slot(inner_sym));
                             |tside|::data_parameters_set(@mutable typed, symbol_slot(outcome_sym), |tside|::DataParameters { arguments: 1u32, lifetimes: 0u32 });
+                            |tside|::mark_symbol_dirty(@mutable typed, |tside|::COLD_DATA_PARAMETERS, symbol_slot(outcome_sym));
 
                             let inner_a_ty: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_GENERIC_PARAM, inner_param, 0u32, 0u32);
                             let outcome_b_ty: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_GENERIC_PARAM, outcome_param, 0u32, 0u32);

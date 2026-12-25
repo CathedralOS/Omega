@@ -77,7 +77,6 @@ machine publish_result(
             mutable positive: u64;
             mutable negative: i64;
             match {
-                index > expr_consts.length -> |prep|::PREP_REFUSAL_CAPACITY,
                 !|bn|::br_to_integer_exact(value, @mutable integer) -> |prep|::PREP_REFUSAL_NON_CONST_EXPR,
                 |bn|::bi_to_u64(integer, @mutable positive) -> {
                     expr_consts[index - 1] = |prep|::const_uint(positive);
