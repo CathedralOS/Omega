@@ -32,6 +32,7 @@ use host/dependencies/staged_children.omg as children;
 use host/dependencies/dependency_requests.omg as requests;
 use activation/receiver_inputs.omg as receiver;
 use activation/returned_product.omg as product;
+use activation/returned_settings.omg;
 use {compiler_build_manifest_planner}/manifest_planner.omg as planner;
 use {build_evaluation_activation}/project_and_providers.omg as project;
 use {build_evaluation_host_results}/binding_tickets.omg as tickets;
@@ -179,7 +180,8 @@ machine plan_member(
         optimization_slots: |build_opt|::initial_optimization_slots(),
         tests_disabled: false,
         proof: |receiver|::ProofLimit::Absent,
-        destination: |product|::Destination::Named { variant: |project|::PRODUCT_VARIANT_PACKAGE, length: 6 }
+        destination: |product|::Destination::Named { variant: |project|::PRODUCT_VARIANT_PACKAGE, length: 6 },
+        settings: |returned_settings|::defaults()
     };
     check(|children|::retain_bundled(0, buffers.host.issued[0].marker, member, child, 0, "system", @mutable buffers.work) in |children|::Result::Retained);
     let parent: |receiver|::Invocation = |receiver|::Invocation::Completed {
@@ -188,7 +190,8 @@ machine plan_member(
         optimization_slots: |build_opt|::initial_optimization_slots(),
         tests_disabled: true,
         proof: |receiver|::ProofLimit::Terms { value: 128 },
-        destination: |product|::Destination::Successor { length: 11 }
+        destination: |product|::Destination::Successor { length: 11 },
+        settings: |returned_settings|::defaults()
     };
     mutable manifest: |planner|::ParsedBuildManifest;
     |successor|::prepare(
@@ -228,7 +231,8 @@ public machine test_external_member_uses_the_checked_name_instead_of_the_alias(
         optimization_slots: |build_opt|::initial_optimization_slots(),
         tests_disabled: false,
         proof: |receiver|::ProofLimit::Absent,
-        destination: |product|::Destination::Named { variant: |project|::PRODUCT_VARIANT_PACKAGE, length: 6 }
+        destination: |product|::Destination::Named { variant: |project|::PRODUCT_VARIANT_PACKAGE, length: 6 },
+        settings: |returned_settings|::defaults()
     };
     let owner: |tickets|::Owner = |tickets|::Owner { invocation: 7, .. };
     |tickets|::begin(@mutable buffers.host.roots, @mutable buffers.activation_buffers, owner, |tickets|::Receiver { root: 3, record_type: 8 });
@@ -387,7 +391,8 @@ machine registered_package(
         optimization_slots: |build_opt|::initial_optimization_slots(),
         tests_disabled: false,
         proof: |receiver|::ProofLimit::Absent,
-        destination: |product|::Destination::Named { variant: |project|::PRODUCT_VARIANT_PACKAGE, length: 6 }
+        destination: |product|::Destination::Named { variant: |project|::PRODUCT_VARIANT_PACKAGE, length: 6 },
+        settings: |returned_settings|::defaults()
     };
     check(|children|::retain_external(
         @buffers.host,
@@ -407,7 +412,8 @@ machine registered_package(
         optimization_slots: |build_opt|::initial_optimization_slots(),
         tests_disabled: false,
         proof: |receiver|::ProofLimit::Absent,
-        destination: |product|::Destination::Named { variant: |project|::PRODUCT_VARIANT_PACKAGE, length: 5 }
+        destination: |product|::Destination::Named { variant: |project|::PRODUCT_VARIANT_PACKAGE, length: 5 },
+        settings: |returned_settings|::defaults()
     };
     mutable request: |planner|::BuildPlanRequest = |planner|::default_plan_request();
     request.run_tests = true;

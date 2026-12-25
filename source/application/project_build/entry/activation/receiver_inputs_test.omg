@@ -8,6 +8,7 @@ use activation/returned_tests.omg as tests;
 use host/bindings/installed_requests.omg as installed;
 use {checked_program_to_psi}/production/build_requests.omg as source;
 use activation/returned_product.omg as product;
+use activation/returned_settings.omg;
 use {omega_interpreter}/engine.omg;
 use {omega_interpreter}/memory/storage.omg;
 use {omega_interpreter}/instructions/values.omg;
@@ -697,6 +698,7 @@ machine finish_without_product(
         path,
         selection,
         |opts|::Selection::Absent,
+        |returned_settings|::absent(),
         "",
         @buffers.identities[..0],
         |storage|::catalog_structural_types_prefix(@buffers.session_buffers.catalog_bufs, 0),

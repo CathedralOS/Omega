@@ -561,3 +561,24 @@ public machine test_psi_section_stream_roundtrip_and_refusals()
     let r_off: |psi_stream|::StreamReadResult = |psi_stream|::stream_decode_and_verify_section(@mutable enc, 8u64, @frame_a[0u64..72u64]);
     require_true(r_off.status == |psi_stream|::STREAM_ERR_OFFSET_MISMATCH);
 }
+
+public machine test_symbols_sidecar_helpers_and_collision()
+    satisfies PublicationTests::run
+    crashes? Trap {
+    let sidecar_name: [u8; 17] = |pub_mod|::symbols_sidecar_filename();
+    require_true(|pub_mod|::is_symbols_sidecar_filename(@sidecar_name[..]));
+    require_true(!|pub_mod|::is_symbols_sidecar_filename("omega-components.tsv"));
+
+    let valid_tsv: @[u8] = "omega-symbols-v1\nsymbol\tmachine_id\ttext_offset\tbyte_count\tlabel\tdeclaration\nmain\t1\t0\t16\tmain\tapp.omg::main\n";
+    let bad_tsv: @[u8] = "omega-symbols-v0\nsymbol\tmachine_id\ttext_offset\tbyte_count\tlabel\tdeclaration\n";
+    require_true(|pub_mod|::has_valid_symbols_sidecar_header(valid_tsv));
+    require_true(!|pub_mod|::has_valid_symbols_sidecar_header(bad_tsv));
+    require_true(!|pub_mod|::has_valid_symbols_sidecar_header("short"));
+
+    let companion_pool: @[u8] = "omega-symbols.tsv";
+    let companion_rows: [|pub_mod|::CompanionFileRow; 1] = [|pub_mod|::CompanionFileRow { filename: |pub_mod|::TextSpan { start: 0u64, len: 17u64 }, contents_hash: 42u64 }];
+    let no_components: [|pub_mod|::TextSpan; 0] = [];
+    require_true(|pub_mod|::check_companion_files("omega-program", @no_components[..], @companion_rows[..], companion_pool) == |pub_mod|::PUB_OK);
+    // Negative twin: colliding executable or component filename fails closed.
+    require_true(|pub_mod|::check_companion_files("omega-symbols.tsv", @no_components[..], @companion_rows[..], companion_pool) == |pub_mod|::PUB_ERR_COMPANION_COLLISION);
+}

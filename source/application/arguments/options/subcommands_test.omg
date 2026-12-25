@@ -208,19 +208,7 @@ public machine test_source_and_token_policies()
     assert_true(|policies|::parse_positive_u64("18446744073709551615").found);
 
     let prog_launch: [u8; 13] = [
-        80u8,
-        114u8,
-        111u8,
-        103u8,
-        114u8,
-        97u8,
-        109u8,
-        76u8,
-        97u8,
-        117u8,
-        110u8,
-        99u8,
-        104u8
+        80u8, 114u8, 111u8, 103u8, 114u8, 97u8, 109u8, 76u8, 97u8, 117u8, 110u8, 99u8, 104u8
     ];
     let network_svc: [u8; 7] = [78u8, 101u8, 116u8, 119u8, 111u8, 114u8, 107u8];
     match |args|::classify_grant_service(|args|::GrantScope::RuntimeProduct, @prog_launch[..]) {
@@ -373,4 +361,57 @@ public machine test_format_input_selection()
     assert_true(|format|::take(@mutable literal, "--stdin"));
     assert_true(|format|::take(@mutable literal, "--check"));
     assert_true(!literal.check && literal.selection in |format|::Selection::Paths);
+}
+
+public machine test_packages_directory_mapping_and_audit_rules()
+    satisfies CliSubcommandArgumentsTests::run
+    crashes? Trap {
+    // Positive/negative directory mapping separator checks used by packages audit/install/update.
+    let valid_map: |policies|::OptionalU64 = |policies|::find_directory_mapping_separator("/host::/guest");
+    assert_true(valid_map.found && valid_map.value == 5u64);
+    assert_true(!|policies|::find_directory_mapping_separator("/host:/guest").found);
+    assert_true(!|policies|::find_directory_mapping_separator("::/guest").found);
+    assert_true(!|policies|::find_directory_mapping_separator("/host::guest").found);
+
+    // Audit flags: directory mapping / offline / grants / build-inputs count as project args
+    // and therefore refuse mixing with --kind/--rev/locator.
+    match |policies|::validate_audit_flag_combinations(true, true, true, false, false, true) {
+        |policies|::AuditFlagValidation::MixedLocatorAndProject -> {},
+        _ -> {
+            crash Trap;
+        }
+    };
+    match |policies|::validate_audit_flag_combinations(true, false, false, false, false, false) {
+        |policies|::AuditFlagValidation::ProjectAudit -> {},
+        _ -> {
+            crash Trap;
+        }
+    };
+    // Git source audit with --rev passes; local source audit with --rev is refused.
+    match |policies|::validate_audit_flag_combinations(false, true, true, false, true, true) {
+        |policies|::AuditFlagValidation::LocatorAudit -> {},
+        _ -> {
+            crash Trap;
+        }
+    };
+    match |policies|::validate_audit_flag_combinations(false, true, true, true, true, true) {
+        |policies|::AuditFlagValidation::RevDisallowedForLocal -> {},
+        _ -> {
+            crash Trap;
+        }
+    };
+    // Install/update --resume and --discard-review allow directory mappings (not part of selection),
+    // while refusing build inputs (has_build_inputs = true).
+    match |args|::validate_package_command_combination(|args|::PackageCommandKind::Install, true, false, false, false, 0u64, false, false, false, false, false) {
+        |args|::PackageArgumentStatus::Valid -> {},
+        _ -> {
+            crash Trap;
+        }
+    };
+    match |args|::validate_package_command_combination(|args|::PackageCommandKind::Install, true, false, false, false, 0u64, false, false, false, true, false) {
+        |args|::PackageArgumentStatus::Rejected { issue } -> assert_true(issue in |args|::PackageArgumentIssue::ResumeOrDiscardWithSelection),
+        _ -> {
+            crash Trap;
+        }
+    };
 }

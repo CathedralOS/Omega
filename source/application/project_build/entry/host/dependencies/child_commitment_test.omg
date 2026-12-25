@@ -2,6 +2,7 @@ use {compiler_build_inputs_build_value}/optimization.omg as build_opt;
 use {build_inputs}/package_construction.omg as bytes;
 use activation/receiver_inputs.omg as receiver;
 use activation/returned_product.omg as product;
+use activation/returned_settings.omg;
 use host/dependencies/child_commitment.omg as child;
 use {compiler_build_inputs_source_consumption}/source_provenance.omg as units;
 use {compiler_build_inputs_anonymous_owner}/canonical_fs.omg as source;
@@ -94,7 +95,8 @@ machine capture(
         destination: |product|::Destination::Named {
             variant: |project|::PRODUCT_VARIANT_PACKAGE,
             length: name.length
-        }
+        },
+        settings: |returned_settings|::defaults()
     };
     mutable selection: |selected|::SourceSelection;
     selection.kind = |selected|::SEL_EXPLICIT;

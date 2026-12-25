@@ -20,6 +20,7 @@ use {omega}/language/core/authority/filesystem_authority.omg as auth;
 use {omega}/language/core/authority/process_authority.omg as process;
 use {omega}/language/core/process/process_exit.omg;
 use {omega}/language/core/process/program_launch.omg as launch_auth;
+use {compiler_facade}/consent/request_outcome.omg as req_outcome;
 use {system}/console/console.omg as out;
 use {system}/console/stderr.omg as err;
 use {system}/time/time_host.omg;
@@ -109,7 +110,8 @@ machine packages_usage_message(
                 |tokens|::PackageArgumentIssue::InstallMissingSource -> "install requires a source"
             },
         |args|::PackagesUsageReason::InvalidGrantService -> "--allow requires Network or ProgramLaunch",
-        |args|::PackagesUsageReason::InvalidGrantCombination -> "invalid Build grant option combination"
+        |args|::PackagesUsageReason::InvalidGrantCombination -> "invalid Build grant option combination",
+        |args|::PackagesUsageReason::InvalidDirectoryMapping -> "directory mapping must be <host::/guest>"
     }
 }
 
@@ -171,10 +173,16 @@ machine execute(
             |usage|::help(false);
         },
         |args|::Invocation::Build { request } -> {
-            let success: bool8 = blocks? |compile_cmd|::run_build(request, @work.names, @work.inputs, @mutable work.argument[..]);
-            match success {
+            let build_outcome: |req_outcome|::CompilerRequestOutcome = blocks? |compile_cmd|::run_build(
+                request,
+                @work.names,
+                @work.inputs,
+                @mutable work.argument[..]
+            );
+            let exit_code: u8 = |req_outcome|::outcome_halt_value(build_outcome);
+            match exit_code == 0u8 {
                 true -> {},
-                false -> |process_exit|::ProcessExit::exit_process(1)
+                false -> |process_exit|::ProcessExit::exit_process(exit_code as i32)
             };
         },
         |args|::Invocation::ListProfiles { root_arg_index } -> {
@@ -442,7 +450,7 @@ machine execute(
             |usage|::packages_audit(true);
             |process_exit|::ProcessExit::exit_process(|cmd_policies|::USAGE_ERROR_EXIT);
         },
-        |args|::Invocation::PackagesAuditProject { has_project, project_length, details, offline as _ } -> {
+        |args|::Invocation::PackagesAuditProject { has_project, project_length, details, offline, allow_network, allow_program_launch, build_dir_mapping_count, build_input_count } -> {
             transition !has_project || project_length <= work.argument.length {
                 false -> {
                     |err|::ErrorConsole::write_line("omega: could not read a complete command-line argument");
@@ -459,23 +467,38 @@ machine execute(
                             |usage|::packages_audit(true);
                             |process_exit|::ProcessExit::exit_process(|cmd_policies|::USAGE_ERROR_EXIT);
                         },
-                        true -> blocks? |packages_cmd|::run_project_audit(@targets.profiles[..targets.count], has_project, project_slice, details)
+                        true ->
+                            blocks? |packages_cmd|::run_project_audit(
+                                @targets.profiles[..targets.count],
+                                has_project,
+                                project_slice,
+                                details,
+                                offline,
+                                allow_network,
+                                allow_program_launch,
+                                build_dir_mapping_count,
+                                build_input_count
+                            )
                     }
                 }
             }
         },
-        |args|::Invocation::PackagesAuditSource { is_git, locator_length, has_rev } -> {
-            transition locator_length <= work.argument.length {
+        |args|::Invocation::PackagesAuditSource { is_git, locator_length, has_rev, rev_offset, rev_length } -> {
+            transition locator_length <= work.argument.length && (!has_rev || (rev_offset <= work.inputs.arguments.bytes.length && rev_length <= work.inputs.arguments.bytes.length - rev_offset)) {
                 false -> {
                     |err|::ErrorConsole::write_line("omega: could not read a complete command-line argument");
                     |process_exit|::ProcessExit::exit_process(1);
                 },
                 true -> {
-                    blocks? |packages_cmd|::run_source_audit(is_git, @work.argument[0..locator_length], has_rev);
+                    let rev_slice: @[u8] = match has_rev {
+                        true -> @work.inputs.arguments.bytes[rev_offset..rev_offset + rev_length],
+                        false -> ""
+                    };
+                    blocks? |packages_cmd|::run_source_audit(is_git, @work.argument[0..locator_length], has_rev, rev_slice);
                 }
             }
         },
-        |args|::Invocation::PackagesCommandRun { selection, resume, discard_review, has_project, project_length } -> {
+        |args|::Invocation::PackagesCommandRun { selection, resume, discard_review, has_project, project_length, allow_network, allow_program_launch, build_dir_mapping_count, build_input_count } -> {
             transition !has_project || project_length <= work.argument.length {
                 false -> {
                     |err|::ErrorConsole::write_line("omega: could not read a complete command-line argument");
@@ -503,7 +526,11 @@ machine execute(
                                 resume,
                                 discard_review,
                                 has_project,
-                                project_slice
+                                project_slice,
+                                allow_network,
+                                allow_program_launch,
+                                build_dir_mapping_count,
+                                build_input_count
                             )
                     }
                 }

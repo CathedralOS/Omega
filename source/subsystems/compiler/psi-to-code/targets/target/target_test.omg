@@ -1185,6 +1185,72 @@ public machine test_image_request_and_entry_contract(
     );
     require_true(s_bad_intent.error == |ir|::IMAGE_META_ERR_INVALID_REQUEST);
 
+    // AUD5-05: iOS Console builds require an application identifier; macOS Console does not.
+    let s_ios_console_miss: |ir|::ImageMetadataSettlement = |ir|::settle_application_metadata_for_profile(
+        |tp|::PROFILE_IOS_ARM64,
+        |ir|::IMAGE_REQ_DIRECT,
+        3u16,
+        false,
+        "",
+        |tp|::INTENT_CONSOLE,
+        3u16,
+        false,
+        ""
+    );
+    require_true(s_ios_console_miss.error == |ir|::IMAGE_META_ERR_MISSING_IOS_IDENTIFIER);
+
+    let s_ios_sim_miss: |ir|::ImageMetadataSettlement = |ir|::settle_application_metadata_for_profile(
+        |tp|::PROFILE_IOS_ARM64_SIMULATOR,
+        |ir|::IMAGE_REQ_DIRECT,
+        3u16,
+        false,
+        "",
+        |tp|::INTENT_CONSOLE,
+        3u16,
+        false,
+        ""
+    );
+    require_true(s_ios_sim_miss.error == |ir|::IMAGE_META_ERR_MISSING_IOS_IDENTIFIER);
+
+    let s_ios_console_ok: |ir|::ImageMetadataSettlement = |ir|::settle_application_metadata_for_profile(
+        |tp|::PROFILE_IOS_ARM64,
+        |ir|::IMAGE_REQ_DIRECT,
+        3u16,
+        false,
+        "",
+        |tp|::INTENT_CONSOLE,
+        3u16,
+        true,
+        "com.omega.console-ios"
+    );
+    require_true(s_ios_console_ok.error == |ir|::IMAGE_META_OK && s_ios_console_ok.adopted_authored_identifier);
+
+    let s_macos_console_ok: |ir|::ImageMetadataSettlement = |ir|::settle_application_metadata_for_profile(
+        |tp|::PROFILE_MACOS_ARM64,
+        |ir|::IMAGE_REQ_DIRECT,
+        3u16,
+        false,
+        "",
+        |tp|::INTENT_CONSOLE,
+        3u16,
+        false,
+        ""
+    );
+    require_true(s_macos_console_ok.error == |ir|::IMAGE_META_OK && !s_macos_console_ok.adopted_authored_identifier);
+
+    let s_ios_bad_intent: |ir|::ImageMetadataSettlement = |ir|::settle_application_metadata_for_profile(
+        |tp|::PROFILE_IOS_ARM64,
+        |ir|::IMAGE_REQ_DIRECT,
+        3u16,
+        false,
+        "",
+        99u8,
+        3u16,
+        false,
+        ""
+    );
+    require_true(s_ios_bad_intent.error == |ir|::IMAGE_META_ERR_INVALID_REQUEST);
+
     // Entry contract digest computation and tamper rejection.
     let sample_src: @[u8] = "machine enter() {}";
     let d_lin: |ec|::EntryContractDigest = |ec|::entry_contract_digest_for_source(@mutable bufs.enc, |ec|::ENTRY_PKG_LINUX_X64, sample_src);

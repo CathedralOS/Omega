@@ -15,6 +15,7 @@ use {compiler_build_manifest_planner}/manifest_planner.omg as planner;
 use {build_evaluation_activation}/project_and_providers.omg as role;
 use activation/receiver_inputs.omg as receiver;
 use activation/returned_product.omg as product;
+use activation/returned_settings.omg;
 use product/local_product.omg as local;
 use product/declarations/provider_declarations.omg as declarations;
 use product/declarations/imported_member_test.omg as fixture;
@@ -60,7 +61,8 @@ machine returned_application(
         proof: |receiver|::ProofLimit::Absent,
         destination: |product|::Destination::Named { variant: |role|::PRODUCT_VARIANT_APPLICATION, length: 4 },
         optimization_slots: |build_opt|::initial_optimization_slots(),
-        tests_disabled: true
+        tests_disabled: true,
+        settings: |returned_settings|::defaults()
     };
     let admitted: |local|::Admission = |local|::admit(
         result,
@@ -118,7 +120,8 @@ public machine test_executed_paths_survive_publication_reuse_only_for_the_return
         proof: |receiver|::ProofLimit::Absent,
         destination: |product|::Destination::Named { variant: |role|::PRODUCT_VARIANT_APPLICATION, length: 4 },
         optimization_slots: |build_opt|::initial_optimization_slots(),
-        tests_disabled: true
+        tests_disabled: true,
+        settings: |returned_settings|::defaults()
     };
     |fixture|::check(|local|::admit(result, @storage.session, "demo", @storage.companion, |targets|::PROFILE_LINUX_X64, @mutable policy, @mutable selected) in |local|::Admission::MissingBinding);
     |binding|::prepare(
@@ -193,7 +196,8 @@ public machine test_local_application_admits_authenticated_native_bindings_and_r
         proof: |receiver|::ProofLimit::Absent,
         destination: |product|::Destination::Named { variant: |role|::PRODUCT_VARIANT_PACKAGE, length: 4 },
         optimization_slots: |build_opt|::initial_optimization_slots(),
-        tests_disabled: true
+        tests_disabled: true,
+        settings: |returned_settings|::defaults()
     };
     // Negative twin: a Package product role is never admitted as an executable Application.
     |fixture|::check(|local|::admit(
@@ -211,7 +215,8 @@ public machine test_local_application_admits_authenticated_native_bindings_and_r
         proof: |receiver|::ProofLimit::Absent,
         destination: |product|::Destination::Named { variant: |role|::PRODUCT_VARIANT_APPLICATION, length: 4 },
         optimization_slots: |build_opt|::initial_optimization_slots(),
-        tests_disabled: true
+        tests_disabled: true,
+        settings: |returned_settings|::defaults()
     };
     // Positive: an authenticated native binding with an accounted ticket is admitted.
     |fixture|::check(storage.session.host.roots.issued == 1 && storage.session.host.roots.consumed == 1);
@@ -269,7 +274,8 @@ public machine test_local_application_admits_authenticated_native_bindings_and_r
         proof: |receiver|::ProofLimit::Terms { value: 128 },
         destination: |product|::Destination::Named { variant: |role|::PRODUCT_VARIANT_APPLICATION, length: 4 },
         optimization_slots: |build_opt|::initial_optimization_slots(),
-        tests_disabled: true
+        tests_disabled: true,
+        settings: |returned_settings|::defaults()
     };
     |fixture|::check(|local|::admit(
         custom_proof,
@@ -286,7 +292,8 @@ public machine test_local_application_admits_authenticated_native_bindings_and_r
         proof: |receiver|::ProofLimit::Terms { value: 0 },
         destination: |product|::Destination::Named { variant: |role|::PRODUCT_VARIANT_APPLICATION, length: 4 },
         optimization_slots: |build_opt|::initial_optimization_slots(),
-        tests_disabled: true
+        tests_disabled: true,
+        settings: |returned_settings|::defaults()
     };
     |fixture|::check(|local|::admit(zero_proof, @storage.session, "demo", @storage.companion, |targets|::PROFILE_LINUX_X64, @mutable policy, @mutable selected) in |local|::Admission::UnsupportedProofLimit);
 }
@@ -373,7 +380,8 @@ machine provider_activation(
         proof: |receiver|::ProofLimit::Absent,
         destination: |product|::Destination::Named { variant: |role|::PRODUCT_VARIANT_APPLICATION, length: 4 },
         optimization_slots: |build_opt|::initial_optimization_slots(),
-        tests_disabled: true
+        tests_disabled: true,
+        settings: |returned_settings|::defaults()
     }
 }
 
@@ -436,7 +444,8 @@ machine check_provider_package(
         optimization_slots: |build_opt|::initial_optimization_slots(),
         tests_disabled: false,
         proof: |receiver|::ProofLimit::Absent,
-        destination: |product|::Destination::Named { variant: |role|::PRODUCT_VARIANT_PACKAGE, length: 6 }
+        destination: |product|::Destination::Named { variant: |role|::PRODUCT_VARIANT_PACKAGE, length: 6 },
+        settings: |returned_settings|::defaults()
     };
     |fixture|::check(|children|::retain_external(
         host,
@@ -842,7 +851,8 @@ machine plan(
         proof: |receiver|::ProofLimit::Absent,
         destination: |product|::Destination::Named { variant: |role|::PRODUCT_VARIANT_APPLICATION, length: 4 },
         optimization_slots: |build_opt|::initial_optimization_slots(),
-        tests_disabled: true
+        tests_disabled: true,
+        settings: |returned_settings|::defaults()
     };
     |local|::plan(
         entry,

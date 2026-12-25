@@ -1,5 +1,6 @@
 use {compiler_build_inputs_build_value}/optimization.omg as build_opt;
 use activation/returned_optimizations.omg as opts;
+use activation/returned_settings.omg as settings_read;
 // Application bridge for build/evaluation/activation/activation.rs::instantiate.
 // The caller selects and authorizes a compiled Build before supplying its
 // bound machine and fingerprint. The saved program path stays separate.
@@ -49,7 +50,8 @@ public data Invocation [copy] {
         proof: ProofLimit,
         destination: |product|::Destination,
         tests_disabled: bool8,
-        optimization_slots: |build_opt|::OptimizationSlots
+        optimization_slots: |build_opt|::OptimizationSlots,
+        settings: |settings_read|::Settings
     );
 }
 
@@ -72,6 +74,7 @@ machine finish(
     proof_path: |storage|::PathKey,
     selection: |tests|::Selection,
     optimizations: |opts|::Selection,
+    settings_selection: |settings_read|::Selection,
     semantic: @[u8],
     identities: @[|prefix|::IdentitySlot],
     types: @[|records|::StructuralRow],
@@ -80,7 +83,8 @@ machine finish(
     transition {
         !(result.event in |engine|::RunEvent::CompleteUnit) -> Invocation::Stopped { event: result.event },
         result.root_id == 0 -> Invocation::InvalidReceiver,
-        proof_path.len == 0 -> completed(vm, receiver, result.root_id, ProofLimit::Absent, selection, optimizations, semantic, identities, types, product_text),
+        proof_path.len == 0 ->
+            completed(vm, receiver, result.root_id, ProofLimit::Absent, selection, optimizations, settings_selection, semantic, identities, types, product_text),
         _ -> {
             let terms: |storage|::ScalarLookupResult = |storage|::cell_get(vm, result.root_id, proof_path);
             transition {
@@ -95,6 +99,7 @@ machine finish(
                         ProofLimit::Terms { value: terms.val.lo },
                         selection,
                         optimizations,
+                        settings_selection,
                         semantic,
                         identities,
                         types,
@@ -112,6 +117,7 @@ machine completed(
     proof: ProofLimit,
     selection: |tests|::Selection,
     optimizations: |opts|::Selection,
+    settings_selection: |settings_read|::Selection,
     semantic: @[u8],
     identities: @[|prefix|::IdentitySlot],
     types: @[|records|::StructuralRow],
@@ -121,15 +127,41 @@ machine completed(
     mutable slots: |build_opt|::OptimizationSlots = |build_opt|::initial_optimization_slots();
     transition setting in |tests|::Setting::Invalid || !|opts|::read(vm, root, optimizations, @mutable slots) {
         true -> Invocation::InvalidReceiver,
-        false ->
-            Invocation::Completed {
-                receiver_type: receiver,
-                root_id: root,
-                proof: proof,
-                optimization_slots: slots,
-                tests_disabled: setting in |tests|::Setting::Set,
-                destination: |product|::complete_closed(semantic, identities, types, vm, receiver, root, product_text)
+        false -> {
+            let destination: |product|::Destination = |product|::complete_closed(semantic, identities, types, vm, receiver, root, product_text);
+            let product_used: u64 = match destination {
+                |product|::Destination::Named { length,.. } -> length,
+                |product|::Destination::Successor { length } -> length,
+                |product|::Destination::InvalidProjectName { length } -> length,
+                _ -> 0u64
+            };
+            mutable read_settings: |settings_read|::Settings = |settings_read|::defaults();
+            let settings_status: u8 = |settings_read|::read(
+                vm,
+                semantic,
+                identities,
+                types,
+                root,
+                settings_selection,
+                product_text,
+                product_used,
+                @mutable read_settings
+            );
+            transition settings_status {
+                0u8 ->
+                    Invocation::Completed {
+                        receiver_type: receiver,
+                        root_id: root,
+                        proof: proof,
+                        optimization_slots: slots,
+                        tests_disabled: setting in |tests|::Setting::Set,
+                        destination: destination,
+                        settings: read_settings
+                    },
+                2u8 -> Invocation::Capacity,
+                _ -> Invocation::InvalidReceiver
             }
+        }
     }
 }
 
@@ -445,6 +477,7 @@ machine advance(
                         session.proof_path,
                         |tests|::select(semantic, @identities[..names], @st_rows[..types], receiver),
                         |opts|::select(vm, semantic, @identities[..names], @st_rows[..types], receiver),
+                        |settings_read|::select(semantic, @identities[..names], @st_rows[..types], receiver),
                         semantic,
                         @identities[..names],
                         @st_rows[..types],
