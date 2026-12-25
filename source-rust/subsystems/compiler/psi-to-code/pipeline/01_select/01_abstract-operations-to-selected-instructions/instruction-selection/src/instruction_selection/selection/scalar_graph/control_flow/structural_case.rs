@@ -526,7 +526,7 @@ mod tests {
             operation_result_dispatch_source(operation, unaliased, 16, &pointers),
             SelectedCaseDispatchSource::Local {
                 slot: LocalStorageSlotId::Structural {
-                    operation: operation,
+                    operation,
                     place: unaliased,
                 },
             }
