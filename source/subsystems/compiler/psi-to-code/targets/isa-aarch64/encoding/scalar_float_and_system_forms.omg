@@ -21,6 +21,7 @@ public const ATOMIC_W8: u8 = 0u8;
 public const ATOMIC_W16: u8 = 1u8;
 public const ATOMIC_W32: u8 = 2u8;
 public const ATOMIC_W64: u8 = 3u8;
+public const ATOMIC_W128: u8 = 4u8;
 
 // Atomic operations.
 public const ATOMIC_LOAD: u8 = 0u8;
@@ -112,6 +113,25 @@ public const SIMPLE_RRI12: u8 = 14u8;
 public const SIMPLE_RRR: u8 = 15u8;
 public const SIMPLE_RRRR: u8 = 16u8;
 public const SIMPLE_REM: u8 = 17u8;
+
+// Conditional select arm transform bits (`SelectArmTransform` ORed into `CSEL`).
+public const CSEL_TRANSFORM_NONE: u32 = 0u32;
+public const CSEL_TRANSFORM_INC: u32 = 0x00000400u32; // CSINC (1 << 10)
+public const CSEL_TRANSFORM_INV: u32 = 0x40000000u32; // CSINV (1 << 30)
+public const CSEL_TRANSFORM_NEG: u32 = 0x40000400u32; // CSNEG ((1 << 30) | (1 << 10))
+
+// Shifted register shift-direction kinds (`ShiftDirection`).
+public const SHIFT_LSL: u8 = 0u8;
+public const SHIFT_LSR: u8 = 1u8;
+public const SHIFT_ASR: u8 = 2u8;
+
+public machine shifted_register_bits(
+    shift_kind: u8,
+    shift: u8
+) -> u32
+    requires shift_kind <= SHIFT_ASR && shift < 64u8 {
+    ((shift_kind as u32) << 22u32) | ((shift as u32) << 10u32)
+}
 
 machine fail_at(
     position: u64
@@ -534,8 +554,8 @@ public machine encode_simple_scalar_form(
                         false -> fail_at(0u64)
                     },
                 kind == SIMPLE_CSEL ->
-                    match imm_or_cond < 16u32 {
-                        true -> push_w(out, 0u64, |sfe|::word_csel(r2, first_value, second_value, imm_or_cond as u8)),
+                    match imm_or_cond < 16u32 && (op1 == CSEL_TRANSFORM_NONE || op1 == CSEL_TRANSFORM_INC || op1 == CSEL_TRANSFORM_INV || op1 == CSEL_TRANSFORM_NEG) {
+                        true -> push_w(out, 0u64, |sfe|::word_csel(r2, first_value, second_value, imm_or_cond as u8) | op1),
                         false -> fail_at(0u64)
                     },
                 kind == SIMPLE_RR -> push_w(out, 0u64, word_rr(op1, second_value, first_value)),
@@ -568,7 +588,13 @@ public machine encode_simple_scalar_form(
                 kind == SIMPLE_RM_RD -> push_w(out, 0u64, op1 | ((first_value as u32) << 16u32) | (second_value as u32)),
                 kind == SIMPLE_CMP0 -> push_w(out, 0u64, |sfe|::word_cmp_imm(true, first_value, 0u16)),
                 kind == SIMPLE_CMP_IMM -> push_arithmetic_immediate(out, |sfe|::word_cmp_imm(true, first_value, 0u16), imm_or_cond),
-                kind == SIMPLE_CMP_REG -> push_w(out, 0u64, |sfe|::word_cmp_reg(first_value, second_value)),
+                kind == SIMPLE_CMP_REG -> {
+                    let cmp_opcode: u32 = match op1 == 0u32 {
+                        true -> 0xEB000000u32,
+                        false -> op1
+                    };
+                    push_w(out, 0u64, |sfe|::word_rrr(cmp_opcode, 31u8, first_value, second_value))
+                },
                 kind == SIMPLE_CCMP_REG ->
                     match imm_or_cond < 16u32 && aux_u8 <= 15u8 {
                         true ->
@@ -1374,6 +1400,79 @@ machine atomic_alu_op(
         operation == ATOMIC_SWAP || operation == ATOMIC_FETCH_OR -> 704643072u32, // 0x2a00_0000
         operation == ATOMIC_FETCH_AND -> 167772160u32, // 0x0a00_0000
         _ -> 1241513984u32 // 0x4a00_0000
+    }
+}
+
+machine wide_cas_register_not_scratch(
+    register: u8
+) -> bool8 {
+    register != 16u8 && register != 17u8
+}
+
+machine word_wide_atomic_pair(
+    operation: u32,
+    low: u8,
+    high: u8,
+    address: u8
+) -> u32
+    requires low < 32u8 && high < 32u8 && address < 32u8 {
+    word_rr(operation, low, address) | ((high as u32) << 10u32)
+}
+
+// Encodes 128-bit wide compare-exchange (`dmb ish` + `ldaxp`/`stlxp` 11-word
+// loop over 7 GPR operands), rejecting `x16`/`x17`, invalid registers, and
+// destination aliasing. Mirrors `operations/atomic.rs::encode_wide_compare_exchange`.
+public machine encode_wide_compare_exchange_form(
+    address: u8,
+    expected_low: u8,
+    expected_high: u8,
+    replacement_low: u8,
+    replacement_high: u8,
+    observed_low: u8,
+    observed_high: u8,
+    out: @mutable [u8]
+) -> |io|::AppendBytesResult
+    ensures result.next_len <= out.length {
+    let not_scratch: bool8 = wide_cas_register_not_scratch(address) && wide_cas_register_not_scratch(expected_low) && wide_cas_register_not_scratch(expected_high)
+        && wide_cas_register_not_scratch(replacement_low) && wide_cas_register_not_scratch(replacement_high) && wide_cas_register_not_scratch(observed_low)
+        && wide_cas_register_not_scratch(observed_high);
+    let observed_low_distinct: bool8 = observed_low != address && observed_low != expected_low && observed_low != expected_high && observed_low != replacement_low
+        && observed_low != replacement_high;
+    let observed_high_distinct: bool8 = observed_high != address && observed_high != expected_low && observed_high != expected_high && observed_high != replacement_low
+        && observed_high != replacement_high && observed_high != observed_low;
+    transition address <= 30u8 && expected_low <= 30u8 && expected_high <= 30u8 && replacement_low <= 30u8 && replacement_high <= 30u8 && observed_low <= 30u8
+            && observed_high <= 30u8 && not_scratch && observed_low_distinct && observed_high_distinct && out.length >= 44u64 {
+        true -> {
+            let acquire_pair: u32 = word_wide_atomic_pair(0xC87F8000u32, observed_low, observed_high, address);
+            let release_replacement: u32 = word_wide_atomic_pair(0xC8208000u32, replacement_low, replacement_high, address) | (17u32 << 16u32);
+            let release_observed: u32 = word_wide_atomic_pair(0xC8208000u32, observed_low, observed_high, address) | (17u32 << 16u32);
+            let part0: |io|::AppendBytesResult = push_w4(
+                out,
+                0u64,
+                |sfe|::DMB_ISH,
+                acquire_pair,
+                |sfe|::word_cmp_reg(observed_low, expected_low),
+                |sfe|::word_b_cond(|sfe|::COND_NE, 5i64)
+            );
+            transition part0.ok && part0.next_len <= out.length {
+                true -> {
+                    let part1: |io|::AppendBytesResult = push_w4(
+                        out,
+                        part0.next_len,
+                        |sfe|::word_cmp_reg(observed_high, expected_high),
+                        |sfe|::word_b_cond(|sfe|::COND_NE, 3i64),
+                        release_replacement,
+                        |sfe|::word_b(2i64)
+                    );
+                    transition part1.ok && part1.next_len <= out.length {
+                        true -> push_w3(out, part1.next_len, release_observed, 0x35FFFF11u32, |sfe|::DMB_ISH),
+                        false -> fail_at(0u64)
+                    }
+                },
+                false -> fail_at(0u64)
+            }
+        },
+        false -> fail_at(0u64)
     }
 }
 

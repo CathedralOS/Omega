@@ -311,6 +311,43 @@ public machine test_frame_protocol_and_memory_encoders(
         @mutable bufs.buf_a[..]
     );
     assert_true(ic4.error == |fp|::ISA_FRAME_OK && ic4.len == 16u64);
+
+    // Optimal logical-immediate `orr` and 32-bit `movn` shortcuts via `encode_aarch64_integer_constant`.
+    let ic_log64: |fp|::SmallEncodedResult = |fp|::encode_aarch64_integer_constant(
+        @id_ok,
+        @id_ok,
+        |pm|::view_x(1u8),
+        0x5555555555555555u64,
+        @mutable bufs.buf_a[..]
+    );
+    assert_true(ic_log64.error == |fp|::ISA_FRAME_OK && ic_log64.len == 4u64 && word_at(@bufs.buf_a[0u64..4u64], 0u64) == 0xB200F3E1u32);
+    let ic_log32: |fp|::SmallEncodedResult = |fp|::encode_aarch64_integer_constant(@id_ok, @id_ok, |pm|::view_x(1u8), 0x55555555u64, @mutable bufs.buf_a[..]);
+    assert_true(ic_log32.error == |fp|::ISA_FRAME_OK && ic_log32.len == 4u64 && word_at(@bufs.buf_a[0u64..4u64], 0u64) == 0x3200F3E1u32);
+    let ic_movn32_lo: |fp|::SmallEncodedResult = |fp|::encode_aarch64_integer_constant(
+        @id_ok,
+        @id_ok,
+        |pm|::view_x(1u8),
+        0xFFFF1234u64,
+        @mutable bufs.buf_a[..]
+    );
+    assert_true(ic_movn32_lo.error == |fp|::ISA_FRAME_OK && ic_movn32_lo.len == 4u64 && word_at(@bufs.buf_a[0u64..4u64], 0u64) == 0x129DB961u32);
+    let ic_movn32_hi: |fp|::SmallEncodedResult = |fp|::encode_aarch64_integer_constant(
+        @id_ok,
+        @id_ok,
+        |pm|::view_x(1u8),
+        0x1234FFFFu64,
+        @mutable bufs.buf_a[..]
+    );
+    assert_true(ic_movn32_hi.error == |fp|::ISA_FRAME_OK && ic_movn32_hi.len == 4u64 && word_at(@bufs.buf_a[0u64..4u64], 0u64) == 0x12BDB961u32);
+    let ic_log_patch: |fp|::SmallEncodedResult = |fp|::encode_aarch64_integer_constant(
+        @id_ok,
+        @id_ok,
+        |pm|::view_x(1u8),
+        0x1234555555555555u64,
+        @mutable bufs.buf_a[..]
+    );
+    assert_true(ic_log_patch.error == |fp|::ISA_FRAME_OK && ic_log_patch.len == 8u64 && word_at(@bufs.buf_a[0u64..8u64], 0u64) == 0xB200F3E1u32
+        && word_at(@bufs.buf_a[0u64..8u64], 4u64) == 0xF2E24681u32);
 }
 
 public machine test_selected_form_encoding_branches_plan_memory_and_calls(
@@ -666,6 +703,128 @@ public machine test_scalar_and_materialization_forms(
     assert_true(!|sfs|::encode_simple_scalar_form(|sfs|::SIMPLE_CMP_IMM, 0u32, 0u32, 4097u32, 0u8, 1u8, 2u8, 0u8, 0u8, @mutable bufs.buf_a[..]).ok);
     assert_true(!|sfs|::encode_simple_scalar_form(|sfs|::SIMPLE_RRI12, 0xD1000000u32, 0u32, 16777216u32, 0u8, 1u8, 2u8, 0u8, 0u8, @mutable bufs.buf_a[..]).ok);
 
+    // SelectI64 (`CSEL`) and SelectTransformedI64 (`CSINC`/`CSINV`/`CSNEG`) + invalid transform fail-closed.
+    let csel_plain: |io|::AppendBytesResult = |sfs|::encode_simple_scalar_form(
+        |sfs|::SIMPLE_CSEL,
+        |sfs|::CSEL_TRANSFORM_NONE,
+        0u32,
+        |sfe|::COND_EQ as u32,
+        0u8,
+        0u8,
+        1u8,
+        2u8,
+        0u8,
+        @mutable bufs.buf_a[..]
+    );
+    assert_true(csel_plain.ok && csel_plain.next_len == 4u64 && word_at(@bufs.buf_a[0u64..4u64], 0u64) == 0x9A810002u32);
+    let csinc: |io|::AppendBytesResult = |sfs|::encode_simple_scalar_form(
+        |sfs|::SIMPLE_CSEL,
+        |sfs|::CSEL_TRANSFORM_INC,
+        0u32,
+        |sfe|::COND_EQ as u32,
+        0u8,
+        0u8,
+        1u8,
+        2u8,
+        0u8,
+        @mutable bufs.buf_a[..]
+    );
+    assert_true(csinc.ok && csinc.next_len == 4u64 && word_at(@bufs.buf_a[0u64..4u64], 0u64) == 0x9A810402u32);
+    let csinv: |io|::AppendBytesResult = |sfs|::encode_simple_scalar_form(
+        |sfs|::SIMPLE_CSEL,
+        |sfs|::CSEL_TRANSFORM_INV,
+        0u32,
+        |sfe|::COND_LT as u32,
+        0u8,
+        3u8,
+        4u8,
+        5u8,
+        0u8,
+        @mutable bufs.buf_a[..]
+    );
+    assert_true(csinv.ok && csinv.next_len == 4u64 && word_at(@bufs.buf_a[0u64..4u64], 0u64) == 0xDA84B065u32);
+    let csneg: |io|::AppendBytesResult = |sfs|::encode_simple_scalar_form(
+        |sfs|::SIMPLE_CSEL,
+        |sfs|::CSEL_TRANSFORM_NEG,
+        0u32,
+        |sfe|::COND_NE as u32,
+        0u8,
+        6u8,
+        7u8,
+        8u8,
+        0u8,
+        @mutable bufs.buf_a[..]
+    );
+    assert_true(csneg.ok && csneg.next_len == 4u64 && word_at(@bufs.buf_a[0u64..4u64], 0u64) == 0xDA8714C8u32);
+    assert_true(!|sfs|::encode_simple_scalar_form(|sfs|::SIMPLE_CSEL, 1u32, 0u32, |sfe|::COND_EQ as u32, 0u8, 0u8, 1u8, 2u8, 0u8, @mutable bufs.buf_a[..]).ok);
+
+    // CompareI64 (`op1 == 0`) and CompareShifted/TestShifted (32-bit and 64-bit).
+    let cmp_plain: |io|::AppendBytesResult = |sfs|::encode_simple_scalar_form(
+        |sfs|::SIMPLE_CMP_REG,
+        0u32,
+        0u32,
+        0u32,
+        0u8,
+        1u8,
+        2u8,
+        0u8,
+        0u8,
+        @mutable bufs.buf_a[..]
+    );
+    assert_true(cmp_plain.ok && cmp_plain.next_len == 4u64 && word_at(@bufs.buf_a[0u64..4u64], 0u64) == 0xEB02003Fu32);
+    let cmp_sh64: |io|::AppendBytesResult = |sfs|::encode_simple_scalar_form(
+        |sfs|::SIMPLE_CMP_REG,
+        0xEB000000u32 | |sfs|::shifted_register_bits(|sfs|::SHIFT_LSL, 3u8),
+        0u32,
+        0u32,
+        0u8,
+        1u8,
+        2u8,
+        0u8,
+        0u8,
+        @mutable bufs.buf_a[..]
+    );
+    assert_true(cmp_sh64.ok && cmp_sh64.next_len == 4u64 && word_at(@bufs.buf_a[0u64..4u64], 0u64) == 0xEB020C3Fu32);
+    let cmp_sh32: |io|::AppendBytesResult = |sfs|::encode_simple_scalar_form(
+        |sfs|::SIMPLE_CMP_REG,
+        0x6B000000u32 | |sfs|::shifted_register_bits(|sfs|::SHIFT_LSR, 5u8),
+        0u32,
+        0u32,
+        0u8,
+        1u8,
+        2u8,
+        0u8,
+        0u8,
+        @mutable bufs.buf_a[..]
+    );
+    assert_true(cmp_sh32.ok && cmp_sh32.next_len == 4u64 && word_at(@bufs.buf_a[0u64..4u64], 0u64) == 0x6B42143Fu32);
+    let tst_sh64: |io|::AppendBytesResult = |sfs|::encode_simple_scalar_form(
+        |sfs|::SIMPLE_CMP_REG,
+        0xEA000000u32 | |sfs|::shifted_register_bits(|sfs|::SHIFT_ASR, 12u8),
+        0u32,
+        0u32,
+        0u8,
+        3u8,
+        4u8,
+        0u8,
+        0u8,
+        @mutable bufs.buf_a[..]
+    );
+    assert_true(tst_sh64.ok && tst_sh64.next_len == 4u64 && word_at(@bufs.buf_a[0u64..4u64], 0u64) == 0xEA84307Fu32);
+    let tst_sh32: |io|::AppendBytesResult = |sfs|::encode_simple_scalar_form(
+        |sfs|::SIMPLE_CMP_REG,
+        0x6A000000u32 | |sfs|::shifted_register_bits(|sfs|::SHIFT_LSL, 1u8),
+        0u32,
+        0u32,
+        0u8,
+        3u8,
+        4u8,
+        0u8,
+        0u8,
+        @mutable bufs.buf_a[..]
+    );
+    assert_true(tst_sh32.ok && tst_sh32.next_len == 4u64 && word_at(@bufs.buf_a[0u64..4u64], 0u64) == 0x6A04047Fu32);
+
     let img: |io|::AppendBytesResult = |sfs|::encode_image_address(7u8, @mutable bufs.buf_a[..]);
     assert_true(img.ok && img.next_len == 8u64 && word_at(@bufs.buf_a[0u64..8u64], 0u64) == 2415919111u32);
 
@@ -885,6 +1044,29 @@ public machine test_atomic_and_sysreg_forms(
     assert_true(f_ld.ok && f_ld.next_len == 4u64 && word_at(@bufs.buf_a[0u64..4u64], 0u64) == 3573759423u32);
     let sr: |io|::AppendBytesResult = |sfs|::encode_system_register_access(true, |sfs|::SYSREG_TPIDR_EL1, 5u8, @mutable bufs.buf_a[..]);
     assert_true(sr.ok && sr.next_len == 4u64 && word_at(@bufs.buf_a[0u64..4u64], 0u64) == 3577270405u32); // 0xd538_d085
+
+    // 128-bit wide compare-exchange: exact 11-word sequence + fail-closed rejection on x16/x17, >30, aliasing, and short buffer.
+    let cas128: |io|::AppendBytesResult = |aarch64_entry|::aarch64_encode_wide_compare_exchange(0u8, 1u8, 2u8, 3u8, 4u8, 5u8, 6u8, @mutable bufs.buf_a[..]);
+    assert_true(cas128.ok && cas128.next_len == 44u64);
+    assert_true(word_at(@bufs.buf_a[0u64..44u64], 0u64) == |sfe|::DMB_ISH);
+    assert_true(word_at(@bufs.buf_a[0u64..44u64], 4u64) == 0xC87F9805u32);
+    assert_true(word_at(@bufs.buf_a[0u64..44u64], 8u64) == 0xEB0100BFu32);
+    assert_true(word_at(@bufs.buf_a[0u64..44u64], 12u64) == 0x540000A1u32);
+    assert_true(word_at(@bufs.buf_a[0u64..44u64], 16u64) == 0xEB0200DFu32);
+    assert_true(word_at(@bufs.buf_a[0u64..44u64], 20u64) == 0x54000061u32);
+    assert_true(word_at(@bufs.buf_a[0u64..44u64], 24u64) == 0xC8319003u32);
+    assert_true(word_at(@bufs.buf_a[0u64..44u64], 28u64) == 0x14000002u32);
+    assert_true(word_at(@bufs.buf_a[0u64..44u64], 32u64) == 0xC8319805u32);
+    assert_true(word_at(@bufs.buf_a[0u64..44u64], 36u64) == 0x35FFFF11u32);
+    assert_true(word_at(@bufs.buf_a[0u64..44u64], 40u64) == |sfe|::DMB_ISH);
+    assert_true(!|aarch64_entry|::aarch64_encode_wide_compare_exchange(16u8, 1u8, 2u8, 3u8, 4u8, 5u8, 6u8, @mutable bufs.buf_a[..]).ok);
+    assert_true(!|aarch64_entry|::aarch64_encode_wide_compare_exchange(0u8, 17u8, 2u8, 3u8, 4u8, 5u8, 6u8, @mutable bufs.buf_a[..]).ok);
+    assert_true(!|aarch64_entry|::aarch64_encode_wide_compare_exchange(0u8, 1u8, 2u8, 3u8, 16u8, 5u8, 6u8, @mutable bufs.buf_a[..]).ok);
+    assert_true(!|aarch64_entry|::aarch64_encode_wide_compare_exchange(0u8, 1u8, 2u8, 3u8, 4u8, 17u8, 6u8, @mutable bufs.buf_a[..]).ok);
+    assert_true(!|aarch64_entry|::aarch64_encode_wide_compare_exchange(0u8, 1u8, 2u8, 3u8, 4u8, 5u8, 31u8, @mutable bufs.buf_a[..]).ok);
+    assert_true(!|aarch64_entry|::aarch64_encode_wide_compare_exchange(0u8, 1u8, 2u8, 3u8, 4u8, 3u8, 6u8, @mutable bufs.buf_a[..]).ok);
+    assert_true(!|aarch64_entry|::aarch64_encode_wide_compare_exchange(0u8, 1u8, 2u8, 3u8, 4u8, 5u8, 5u8, @mutable bufs.buf_a[..]).ok);
+    assert_true(!|aarch64_entry|::aarch64_encode_wide_compare_exchange(0u8, 1u8, 2u8, 3u8, 4u8, 5u8, 6u8, @mutable bufs.buf_a[0u64..43u64]).ok);
 }
 
 public machine test_scalar_float_forms(
