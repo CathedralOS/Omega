@@ -64,11 +64,23 @@ pub(crate) fn element_observation(
     }
 }
 
-fn element_view_read(
+pub(crate) struct ElementViewReadLocation {
+    pub(crate) source: PlaceId,
+    pub(crate) address: VirtualRegisterId,
+    pub(crate) byte_offset: u32,
+    pub(crate) byte_count: u32,
+    pub(crate) index: semantic_vocabulary::ValueId,
+    pub(crate) length: semantic_vocabulary::ValueId,
+    pub(crate) obligation: semantic_vocabulary::ObligationId,
+    pub(crate) accepted_fact: optimization_core::AcceptedObligationFactIdentity,
+    pub(crate) definition: legalized_operations::LegalizedValueDefinition,
+}
+
+pub(crate) fn element_view_read_location(
     function: &crate::instruction_selection::native_geometry::NativeFunction<'_>,
     builder: &mut Builder<'_>,
     row: &LegalizedScalarInstruction,
-) -> Result<VirtualRegisterId, SelectedInstructionError> {
+) -> Result<ElementViewReadLocation, SelectedInstructionError> {
     let LegalizedScalarInstructionKind::ElementViewRead {
         source: ref descriptor,
         index,
@@ -165,31 +177,50 @@ fn element_view_read(
         )?;
         address
     };
+    Ok(ElementViewReadLocation {
+        source,
+        address,
+        byte_offset,
+        byte_count,
+        index,
+        length,
+        obligation,
+        accepted_fact,
+        definition,
+    })
+}
+
+fn element_view_read(
+    function: &crate::instruction_selection::native_geometry::NativeFunction<'_>,
+    builder: &mut Builder<'_>,
+    row: &LegalizedScalarInstruction,
+) -> Result<VirtualRegisterId, SelectedInstructionError> {
+    let location = element_view_read_location(function, builder, row)?;
     let output = builder.register(
-        definition.value,
-        definition.definition_site,
-        definition.scalar_type,
+        location.definition.value,
+        location.definition.definition_site,
+        location.definition.scalar_type,
     )?;
     let (address, displacement) =
         crate::instruction_selection::selection::construction::scalar_graph::structural::memory_pointer(
             builder,
             row,
-            source,
-            address,
-            byte_offset,
-            byte_count,
+            location.source,
+            location.address,
+            location.byte_offset,
+            location.byte_count,
         )?;
     memory(
         builder,
         row,
-        source,
-        byte_offset,
-        byte_count,
+        location.source,
+        location.byte_offset,
+        location.byte_count,
         SelectedMemoryAccessRole::ReadElementView {
-            index,
-            length,
-            obligation,
-            accepted_fact,
+            index: location.index,
+            length: location.length,
+            obligation: location.obligation,
+            accepted_fact: location.accepted_fact,
         },
     )?;
     crate::instruction_selection::selection::construction::scalar_graph::aggregate_memory::load(
@@ -197,10 +228,13 @@ fn element_view_read(
         address,
         output,
         displacement,
-        byte_count,
-        operation_provenance(row, vec![index, length, definition.value]),
+        location.byte_count,
+        operation_provenance(
+            row,
+            vec![location.index, location.length, location.definition.value],
+        ),
     )?;
-    crate::instruction_selection::selection::construction::scalar_graph::structural::primitive_locals::normalize_storage_load(builder, definition, output)
+    crate::instruction_selection::selection::construction::scalar_graph::structural::primitive_locals::normalize_storage_load(builder, location.definition, output)
 }
 
 fn element_view_length_from_view(

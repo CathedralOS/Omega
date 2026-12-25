@@ -32,15 +32,29 @@ pub(crate) fn write(
         return Err(invalid());
     };
     let (_, index_register, _, index_type) = builder.resolve(index).ok_or_else(|| invalid())?;
-    let (_, value_register, _, value_type) = builder.resolve(value).ok_or_else(|| invalid())?;
+    let wide_value = builder.resolve_wide(value);
+    let (narrow_value_register, value_type) = if let Some((_, integer)) = wide_value {
+        (
+            None,
+            semantic_vocabulary::ClosedScalarType::Integer(integer),
+        )
+    } else {
+        let (_, value_register, _, value_type) = builder.resolve(value).ok_or_else(|| invalid())?;
+        if crate::instruction_selection::structural_inputs::structural_reference_input::scalar_shape(
+            value_type,
+        )
+        .is_none()
+        {
+            return Err(invalid());
+        }
+        (Some(value_register), value_type)
+    };
     if row.result.is_some()
         || index_type
             != semantic_vocabulary::ClosedScalarType::Integer(
                 semantic_vocabulary::ClosedIntegerType::new(IntegerSign::Unsigned, 64)
                     .map_err(|_| invalid())?,
             )
-        || crate::instruction_selection::structural_inputs::structural_reference_input::scalar_shape(value_type)
-            .is_none()
     {
         return Err(invalid());
     }
@@ -142,6 +156,24 @@ pub(crate) fn write(
             accepted_fact,
         },
     )?;
+    if let Some((source_slot, integer)) = wide_value {
+        if byte_count
+            != crate::instruction_selection::selection::construction::scalar_graph::wide_integer::mem_bytes(
+                integer,
+            )
+        {
+            return Err(invalid());
+        }
+        return crate::instruction_selection::selection::construction::scalar_graph::wide_integer::storage::store_wide_to_memory(
+            builder,
+            row,
+            source_slot,
+            integer,
+            address,
+            byte_offset,
+        );
+    }
+    let value_register = narrow_value_register.ok_or_else(invalid)?;
     crate::instruction_selection::selection::construction::scalar_graph::aggregate_memory::store(
         builder,
         address,
