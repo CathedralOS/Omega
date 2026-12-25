@@ -1944,7 +1944,14 @@ public machine window(
                 positive,
                 negative
             ) || branch_start_at_most_stop(program, facts, history, instruction.arg_b, stop_unwrapped as u32, branches, positive, negative, 0u64)
-                || guard_orders_endpoints(program, facts, machine_idx, instruction.arg_b, stop_unwrapped as u32);
+                || guard_orders_endpoints(program, facts, machine_idx, instruction.arg_b, stop_unwrapped as u32) || call_result_field_relates_to_arg(
+                program,
+                facts,
+                history,
+                instruction.arg_b,
+                stop_unwrapped as u32,
+                true
+            ) || call_result_field_relates_to_arg(program, facts, history, stop_unwrapped as u32, instruction.arg_b, false);
             match !proven || minimum > maximum {
                 true -> |checks|::Interval { .. },
                 false -> |checks|::unsigned_interval(minimum, maximum)
@@ -1955,6 +1962,104 @@ public machine window(
 
 // Discharge `start <= call(...)` in `@slice[start..call(..., start)]` when
 // the callee proves an unconditional `ensures result >= param` lower bound.
+// Prove `other_val <= call().field` (`want_lower == true`, from `ensures result.field >= param`)
+// or `call().field <= other_val` (`want_lower == false`, from `ensures result.field <= param`)
+// using unconditional `program.ensures_field_bounds` entries (e.g. `split_at_space`).
+machine call_result_field_relates_to_arg(
+    program: @|ir|::LoweredProgram,
+    facts: @|types|::LoweredTypes,
+    history: @|projection|::History,
+    other_val: u32,
+    field_val: u32,
+    want_lower: bool8
+) -> bool8 {
+    let f_u: u32 = |bounds|::unique_immutable_init(program, field_val);
+    let f_slot: u64 = (f_u as u64) -| 1u64;
+    let limit: u64 = match program.ensures_field_bound_count <= program.ensures_field_bounds.length {
+        true -> program.ensures_field_bound_count,
+        false -> program.ensures_field_bounds.length
+    };
+    transition other_val == 0u32 || f_u == 0u32 || f_slot >= (program.inst_count as u64) || f_slot >= program.insts.length || limit == 0u64 {
+        true -> false,
+        false -> {
+            let f_inst: |ir|::LoweredInst = program.insts[f_slot];
+            let producer: u32 = match f_inst.op == |ir|::OP_FIELD_READ && f_inst.imm_u64 == 0u64 {
+                true -> |bounds|::unique_immutable_init(program, f_inst.arg_a),
+                false -> 0u32
+            };
+            let p_slot: u64 = (producer as u64) -| 1u64;
+            transition producer == 0u32 || p_slot >= (program.inst_count as u64) || p_slot >= program.insts.length || program.insts[p_slot].op != |ir|::OP_CALL {
+                true -> false,
+                false -> {
+                    let call_inst: |ir|::LoweredInst = program.insts[p_slot];
+                    let cid: u64 = |ir|::find_machine_by_spec(program, call_inst.arg_a) as u64;
+                    transition cid == 0u64 || cid >(program.machine_count as u64) || cid > program.machines.length || cid > program.residual_ensures.length
+                            || program.residual_ensures[cid - 1u64] || program.machines[cid - 1u64].return_type != call_inst.type_id {
+                        true -> false,
+                        false ->
+                            scan_bounds(
+                                program,
+                                facts,
+                                history,
+                                other_val,
+                                f_inst.arg_b,
+                                program.machines[cid - 1u64],
+                                cid - 1u64,
+                                call_inst,
+                                want_lower,
+                                0u64,
+                                limit
+                            )
+                    }
+                }
+            }
+        }
+    }
+
+    machine scan_bounds(
+        program: @|ir|::LoweredProgram,
+        facts: @|types|::LoweredTypes,
+        history: @|projection|::History,
+        other_val: u32,
+        field_off: u32,
+        callee: |ir|::LoweredMachine,
+        callee_slot: u64,
+        call_inst: |ir|::LoweredInst,
+        want_lower: bool8,
+        index: u64,
+        limit: u64
+    ) -> bool8
+        requires index <= limit && limit <= program.ensures_field_bounds.length
+        terminates by limit - index {
+        transition index >= limit {
+            true -> false,
+            false -> {
+                let row: |ir|::EnsuresFieldBound = program.ensures_field_bounds[index];
+                let dir_ok: bool8 = match want_lower {
+                    true -> row.lower && !row.upper,
+                    false -> !row.lower && row.upper
+                };
+                let p_id: u64 = row.value_param as u64;
+                let pstart: u64 = callee.param_start as u64;
+                let off: u64 = (p_id -| pstart) -| 1u64;
+                let pos: u64 = (call_inst.arg_b as u64) +| off;
+                let hit: bool8 = row.owner == callee_slot && row.param_local == 0u32 && row.result_peer == 0u32 && row.guard_field == 0u32 && row.guard_variant == 0u32
+                    && row.prefix_depth == 1u64 && row.prefix_offsets[0] == field_off && !row.has_index && row.suffix_depth == 0u64 && dir_ok
+                    && row.value_param != 0u32 && !row.value_param_is_length && p_id > pstart && off < (callee.param_count as u64) && off < call_inst.imm_u64
+                    && pos < (program.arg_count as u64) && pos < program.args.length && program.args[pos] != 0u32 && (program.args[pos] == other_val
+                    || (|bounds|::stable_local(program, other_val) != |ir|::LOCAL_NONE && |bounds|::stable_local(program, other_val) == |bounds|::stable_local(
+                    program,
+                    program.args[pos]
+                )) || |projection|::same_path_with_types(program, facts, history, other_val, program.args[pos], 0u64, program.insts.length));
+                transition hit {
+                    true -> true,
+                    false -> scan_bounds(program, facts, history, other_val, field_off, callee, callee_slot, call_inst, want_lower, index + 1u64, limit)
+                }
+            }
+        }
+    }
+}
+
 public machine start_le_call_result_lower_bound(
     program: @|ir|::LoweredProgram,
     start_val: u32,
