@@ -590,10 +590,138 @@ machine search(
     }
 }
 
+public data DirRange [copy] {
+    valid: bool8;
+    directory_slot: u64;
+    first: u64;
+    end: u64;
+}
+
+// Locate the contiguous sorted entry range `(first..end)` of a top-level
+// bundled directory in `O(log N)` without reading or hashing any payloads.
+public machine directory_entry_range(
+    bytes: @[u8],
+    entries: @[Entry],
+    directory: @[u8]
+) -> DirRange {
+    let hit: DirSearchResult = lower_bound_directory(bytes, entries, directory, 0u64, entries.length);
+    transition {
+        hit.invalid || hit.index >= entries.length -> DirRange { .. },
+        _ -> {
+            let root_row: Entry = entries[hit.index];
+            transition {
+                root_row.start >= root_row.end || root_row.end > bytes.length || root_row.body > root_row.limit -> DirRange { .. },
+                !root_row.directory || !equal(@bytes[root_row.start..root_row.end], directory) -> DirRange { .. },
+                _ -> {
+                    let first: u64 = hit.index + 1u64;
+                    let end: u64 = scan_end(bytes, entries, directory, first);
+                    DirRange {
+                        valid: true,
+                        directory_slot: hit.index,
+                        first: first,
+                        end: end
+                    }
+                }
+            }
+        }
+    }
+
+    machine scan_end(
+        bytes: @[u8],
+        entries: @[Entry],
+        directory: @[u8],
+        index: u64
+    ) -> u64
+        requires index <= entries.length
+        ensures result >= index && result <= entries.length
+        terminates by entries.length - index {
+        transition index == entries.length {
+            true -> index,
+            false -> {
+                let row: Entry = entries[index];
+                transition row.start >= row.end || row.end > bytes.length {
+                    true -> index,
+                    false ->
+                        match past_directory_range(@bytes[row.start..row.end], directory) {
+                            true -> index,
+                            false -> scan_end(bytes, entries, directory, index + 1u64)
+                        }
+                }
+            }
+        }
+    }
+}
+
+machine inventory_structure(
+    bytes: @[u8],
+    entries: @[Entry],
+    index: u64,
+    catalog_index: u64,
+    used: u64
+) -> u64
+    requires index <= entries.length
+    terminates by entries.length - index {
+    transition index == entries.length {
+        true -> catalog_index,
+        false -> {
+            let row: Entry = entries[index];
+            let prior: Entry = entries[index -| 1];
+            transition {
+                row.start >= row.end || row.end > bytes.length || row.limit < row.body || row.limit > bytes.length -> entries.length,
+                row.directory && (row.executable || row.body != row.limit) -> entries.length,
+                prior.start >= prior.end || prior.end > bytes.length -> entries.length,
+                index > 0 && !before(@bytes[prior.start..prior.end], @bytes[row.start..row.end], 0) -> entries.length,
+                !|paths|::valid_source_relative_path(@bytes[row.start..row.end]) || !fits(@bytes[row.start..row.end], 256, 0) -> entries.length,
+                used > 536870912 || row.limit - row.body > 536870912 - used -> entries.length,
+                _ -> {
+                    let next: u64 = match !row.directory && equal(@bytes[row.start..row.end], "packages.tsv") {
+                        true -> index,
+                        false -> catalog_index
+                    };
+                    inventory_structure(bytes, entries, index + 1, next, used +| (row.limit - row.body))
+                }
+            }
+        }
+    }
+}
+
 public data VerifiedLibrary [copy] {
     case InvalidLibrary;
     case InvalidCatalog;
     case Verified(digest: [u8; 32], catalog_slot: u64, catalog_count: u64);
+}
+
+// Validate structural invariants (canonical sorted order, path safety, depth,
+// byte ceiling) and index `packages.tsv` for a library whose identity digest
+// was already computed by the host capture, avoiding a redundant full-tree
+// BLAKE3 re-hash.
+public machine index_captured_library(
+    library: @[u8; 32],
+    bytes: @[u8],
+    entries: @[Entry],
+    scratch: @mutable [|catalog|::Entry]
+) -> VerifiedLibrary {
+    let slot: u64 = match entries.length <= 65536 {
+        true -> inventory_structure(bytes, entries, 0, entries.length, 0),
+        false -> entries.length
+    };
+    transition slot >= entries.length {
+        true -> VerifiedLibrary::InvalidLibrary,
+        false -> {
+            let row: Entry = entries[slot];
+            transition row.body <= row.limit && row.limit <= bytes.length {
+                false -> VerifiedLibrary::InvalidLibrary,
+                true -> {
+                    let text: @[u8] = @bytes[row.body..row.limit];
+                    let count: u64 = |catalog|::index_catalog(text, scratch);
+                    transition count == 0 || count > scratch.length {
+                        true -> VerifiedLibrary::InvalidCatalog,
+                        false -> VerifiedLibrary::Verified { digest: $library, catalog_slot: slot, catalog_count: count }
+                    }
+                }
+            }
+        }
+    }
 }
 
 // Verify the entire bundled library inventory once and index `packages.tsv`

@@ -244,7 +244,8 @@ machine populate_deps<'bytes, 'members>(
                                             )
                                         },
                                         false -> {
-                                            let verified: |member|::VerifiedLibrary = |member|::verify_library(
+                                            let verified: |member|::VerifiedLibrary = verify_or_index_library(
+                                                library.lazy_dev,
                                                 @identity,
                                                 @library_bytes[..used],
                                                 @audit_records[..entries],
@@ -391,6 +392,19 @@ machine populate_deps<'bytes, 'members>(
                 edges[count] = edges[count - 1];
                 shift_edges(edges, at, count - 1)
             }
+        }
+    }
+
+    machine verify_or_index_library(
+        lazy_dev: bool8,
+        identity: @[u8; 32],
+        bytes: @[u8],
+        entries: @[|member|::Entry],
+        catalog_scratch: @mutable [|catalog|::Entry]
+    ) -> |member|::VerifiedLibrary {
+        match lazy_dev {
+            true -> |member|::index_captured_library(identity, bytes, entries, catalog_scratch),
+            false -> |member|::verify_library(identity, bytes, entries, catalog_scratch)
         }
     }
 

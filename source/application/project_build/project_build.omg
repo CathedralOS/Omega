@@ -3143,40 +3143,14 @@ machine evaluate_selected(
     child_workspace: @mutable |frontend|::Stage06Workspace,
     child_slabs: @mutable |page_slabs|::PageSlabs,
     query_slabs: @mutable |page_slabs|::PageSlabs,
+    child_artifact: @mutable [u8],
     buffers: @mutable BuildBuffers
 ) -> |plan_core|::BuildInputResult
     reaches |vm|::OsPageMemory
     terminates?
     crashes? Trap
     crashes? Abort {
-    transition |db|::allocate::<u8>(|canonical|::CANONICAL_MAX_ARTIFACT_BYTES) {
-        |db|::CreateOutcome::Failed -> |plan_core|::BuildInputResult::Capacity,
-        |db|::CreateOutcome::Ok { buffer } ->
-            match |db|::resize_zeroed::<u8>(move buffer, |canonical|::CANONICAL_MAX_ARTIFACT_BYTES) {
-                |db|::GrowOutcome::Failed { buffer as unchanged } -> {
-                    |db|::release::<u8>(move unchanged);
-                    |plan_core|::BuildInputResult::Capacity
-                },
-                |db|::GrowOutcome::Ok { buffer as sized } -> {
-                    mutable child_artifact: |db|::DynamicBuffer<u8> = move sized;
-                    let result: |plan_core|::BuildInputResult = evaluate_selected_with_artifact(
-                        selected,
-                        slot,
-                        target,
-                        library,
-                        library_bytes,
-                        child,
-                        child_workspace,
-                        child_slabs,
-                        query_slabs,
-                        |db|::as_mut_slice::<u8>(@mutable child_artifact),
-                        buffers
-                    );
-                    |db|::release::<u8>(move child_artifact);
-                    result
-                }
-            }
-    }
+    evaluate_selected_with_artifact(selected, slot, target, library, library_bytes, child, child_workspace, child_slabs, query_slabs, child_artifact, buffers)
 }
 
 machine evaluate_selected_with_artifact(
@@ -4046,23 +4020,40 @@ machine visit_children_with_workspace(
     crashes? Abort {
     transition slots.length > 0 {
         false -> fail_child(command, path, "virtual memory allocation failed"),
-        true ->
-            blocks? visit_children(
-                command,
-                path,
-                target,
-                requester,
-                root,
-                base_dir,
-                host,
-                library,
-                library_bytes,
-                child,
-                @mutable slots[0],
-                child_slabs,
-                query_slabs,
-                buffers
-            )
+        true -> {
+            transition |db|::allocate::<u8>(|canonical|::CANONICAL_MAX_ARTIFACT_BYTES) {
+                |db|::CreateOutcome::Failed -> fail_child(command, path, "virtual memory allocation failed"),
+                |db|::CreateOutcome::Ok { buffer } ->
+                    match |db|::resize_zeroed::<u8>(move buffer, |canonical|::CANONICAL_MAX_ARTIFACT_BYTES) {
+                        |db|::GrowOutcome::Failed { buffer as unchanged } -> {
+                            |db|::release::<u8>(move unchanged);
+                            fail_child(command, path, "virtual memory allocation failed")
+                        },
+                        |db|::GrowOutcome::Ok { buffer as sized } -> {
+                            mutable child_artifact: |db|::DynamicBuffer<u8> = move sized;
+                            let visited: bool8 = blocks? visit_children(
+                                command,
+                                path,
+                                target,
+                                requester,
+                                root,
+                                base_dir,
+                                host,
+                                library,
+                                library_bytes,
+                                child,
+                                @mutable slots[0],
+                                child_slabs,
+                                query_slabs,
+                                |db|::as_mut_slice::<u8>(@mutable child_artifact),
+                                buffers
+                            );
+                            |db|::release::<u8>(move child_artifact);
+                            visited
+                        }
+                    }
+            }
+        }
     }
 }
 
@@ -4080,6 +4071,7 @@ machine visit_children(
     child_workspace: @mutable |frontend|::Stage06Workspace,
     child_slabs: @mutable |page_slabs|::PageSlabs,
     query_slabs: @mutable |page_slabs|::PageSlabs,
+    child_artifact: @mutable [u8],
     buffers: @mutable BuildBuffers
 ) -> bool8
     reaches |process|::ProcessArguments + |process|::StandardError + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::DirectoryEnumeration + |vm|::OsPageMemory
@@ -4130,6 +4122,7 @@ machine visit_children(
                                 child_workspace,
                                 child_slabs,
                                 query_slabs,
+                                child_artifact,
                                 buffers
                             )
                     }
@@ -4177,6 +4170,7 @@ machine visit_children(
                                 child_workspace,
                                 child_slabs,
                                 query_slabs,
+                                child_artifact,
                                 buffers
                             )
                     }
@@ -4199,6 +4193,7 @@ machine visit_children(
                         child_workspace,
                         child_slabs,
                         query_slabs,
+                        child_artifact,
                         buffers
                     )
             }
@@ -4290,6 +4285,7 @@ machine evaluate_and_accept_child(
     child_workspace: @mutable |frontend|::Stage06Workspace,
     child_slabs: @mutable |page_slabs|::PageSlabs,
     query_slabs: @mutable |page_slabs|::PageSlabs,
+    child_artifact: @mutable [u8],
     buffers: @mutable BuildBuffers
 ) -> bool8
     reaches |process|::StandardError + |vm|::OsPageMemory
@@ -4306,6 +4302,7 @@ machine evaluate_and_accept_child(
         child_workspace,
         child_slabs,
         query_slabs,
+        child_artifact,
         buffers
     );
     transition outcome in |plan_core|::BuildInputResult::Capacity && selected in |acquisition|::Result::Bundled {
@@ -4325,6 +4322,7 @@ machine evaluate_and_accept_child(
                 child_workspace,
                 child_slabs,
                 query_slabs,
+                child_artifact,
                 buffers
             )
     }
@@ -4344,6 +4342,7 @@ machine retry_bundled_child_with_capacity(
     child_workspace: @mutable |frontend|::Stage06Workspace,
     fallback_slabs: @|page_slabs|::PageSlabs,
     query_slabs: @mutable |page_slabs|::PageSlabs,
+    child_artifact: @mutable [u8],
     buffers: @mutable BuildBuffers
 ) -> bool8
     reaches |process|::StandardError + |vm|::OsPageMemory
@@ -4387,6 +4386,7 @@ machine retry_bundled_child_with_capacity(
                         child_workspace,
                         @mutable scaled,
                         query_slabs,
+                        child_artifact,
                         buffers
                     );
                     transition outcome in |plan_core|::BuildInputResult::Capacity {
@@ -4406,6 +4406,7 @@ machine retry_bundled_child_with_capacity(
                                 child_workspace,
                                 fallback_slabs,
                                 query_slabs,
+                                child_artifact,
                                 buffers
                             )
                         },

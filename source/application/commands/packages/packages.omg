@@ -159,10 +159,21 @@ machine copy_bytes_at(
     requires source.length <= destination.length - destination_offset
     requires source_index <= source.length
     terminates by source.length - source_index {
-    transition source_index < source.length {
-        false -> {},
-        true -> {
-            destination[destination_offset + source_index] = source[source_index];
+    let dst_at: u64 = destination_offset + source_index;
+    transition {
+        source_index >= source.length -> {},
+        source.length - source_index >= 8u64 && dst_at <= destination.length && destination.length - dst_at >= 8u64 -> {
+            let word: u64 = |bytes|::load_u64_le(source, source_index);
+            |bytes|::store_u64_le(destination, dst_at, word);
+            copy_bytes_at(destination, destination_offset, source, source_index + 8u64)
+        },
+        source.length - source_index >= 4u64 && dst_at <= destination.length && destination.length - dst_at >= 4u64 -> {
+            let half: u32 = |bytes|::load_u32_le(source, source_index);
+            |bytes|::store_u32_le(destination, dst_at, half);
+            copy_bytes_at(destination, destination_offset, source, source_index + 4u64)
+        },
+        _ -> {
+            destination[dst_at] = source[source_index];
             copy_bytes_at(destination, destination_offset, source, source_index + 1u64)
         }
     }
@@ -673,20 +684,50 @@ machine stream_local_file(
         true -> min_chunk(remaining, STREAM_CHUNK_BUFFER_BYTES),
         false -> 1u64
     };
-    transition requested <= chunk_buf.length {
-        false -> false,
+    transition scratch.retain && remaining > 0u64 {
         true -> {
-            match blocks? |fs|::Filesystem::read(file, @mutable chunk_buf[0u64..requested], requested) {
-                |fs|::IoResult::Error { kind as _ } -> false,
-                |fs|::IoResult::Ok { count } -> {
-                    transition count == 0u64 {
-                        true -> remaining == 0u64,
-                        false -> {
-                            transition count <= requested && count <= remaining && retain_chunk(scratch, @chunk_buf[..], payload, count) {
-                                false -> false,
-                                true -> {
-                                    |identity|::file_chunk(@mutable scratch.identity_state, @chunk_buf[0u64..count]);
-                                    blocks? stream_local_file(file, remaining - count, chunk_buf, payload, scratch)
+            let at: u64 = scratch.retained;
+            transition at <= payload.length && requested <= payload.length - at {
+                false -> false,
+                true ->
+                    match blocks? |fs|::Filesystem::read(file, @mutable payload[at..at + requested], requested) {
+                        |fs|::IoResult::Error { kind as _ } -> false,
+                        |fs|::IoResult::Ok { count } -> {
+                            transition count == 0u64 {
+                                true -> false,
+                                false -> {
+                                    transition count <= requested && count <= remaining && count <= payload.length - at {
+                                        false -> false,
+                                        true -> {
+                                            let next_at: u64 = at + count;
+                                            scratch.retained = next_at;
+                                            |identity|::file_chunk(@mutable scratch.identity_state, @payload[at..next_at]);
+                                            blocks? stream_local_file(file, remaining - count, chunk_buf, payload, scratch)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+            }
+        },
+        false -> {
+            transition requested <= chunk_buf.length {
+                false -> false,
+                true -> {
+                    match blocks? |fs|::Filesystem::read(file, @mutable chunk_buf[0u64..requested], requested) {
+                        |fs|::IoResult::Error { kind as _ } -> false,
+                        |fs|::IoResult::Ok { count } -> {
+                            transition count == 0u64 {
+                                true -> remaining == 0u64,
+                                false -> {
+                                    transition count <= requested && count <= remaining && retain_chunk(scratch, @chunk_buf[..], payload, count) {
+                                        false -> false,
+                                        true -> {
+                                            |identity|::file_chunk(@mutable scratch.identity_state, @chunk_buf[0u64..count]);
+                                            blocks? stream_local_file(file, remaining - count, chunk_buf, payload, scratch)
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -1127,6 +1168,427 @@ machine hash_inventory(
 // The resolver supplies the selected toolchain root and checks the returned
 // digest against its installation policy. No declaration in a project can
 // choose the root. Publish the spans only after the entire read succeeds.
+machine stream_file_into_payload(
+    file: |fs|::File,
+    remaining: u64,
+    payload: @mutable [u8],
+    used: @mutable u64,
+    probe: @mutable [u8]
+) -> bool8
+    reaches |fsauth|::FilesystemContentRead
+    blocks?
+    terminates? {
+    transition remaining == 0u64 {
+        true ->
+            match probe.length > 0u64 {
+                false -> false,
+                true ->
+                    match blocks? |fs|::Filesystem::read(file, @mutable probe[0u64..1u64], 1u64) {
+                        |fs|::IoResult::Ok { count } -> count == 0u64,
+                        _ -> false
+                    }
+            },
+        false -> {
+            let at: u64 = $used;
+            let requested: u64 = min_chunk(remaining, STREAM_CHUNK_BUFFER_BYTES);
+            transition at <= payload.length && requested <= payload.length - at {
+                false -> false,
+                true ->
+                    match blocks? |fs|::Filesystem::read(file, @mutable payload[at..at + requested], requested) {
+                        |fs|::IoResult::Error { kind as _ } -> false,
+                        |fs|::IoResult::Ok { count } -> {
+                            transition count > 0u64 && count <= requested && count <= remaining && count <= payload.length - at {
+                                false -> false,
+                                true -> {
+                                    $used = at + count;
+                                    blocks? stream_file_into_payload(file, remaining - count, payload, used, probe)
+                                }
+                            }
+                        }
+                    }
+            }
+        }
+    }
+}
+
+machine load_file_direct(
+    file_path: @[u8],
+    payload: @mutable [u8],
+    used: @mutable u64,
+    executable_out: @mutable bool8
+) -> bool8
+    requires |bytes|::no_nul(file_path)
+    reaches |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
+    blocks?
+    terminates? {
+    match blocks? |fs|::Filesystem::open(file_path as + |fshost|::Path) {
+        |fs|::OpenResult::Error { kind as _ } -> false,
+        |fs|::OpenResult::Ok { file } -> {
+            let complete: bool8 = match blocks? |fs|::Filesystem::metadata(file) {
+                |fs|::MetadataResult::Ok { meta } ->
+                    match |fs|::metadata_is_file(@meta) && meta.length >= 0i64 {
+                        false -> false,
+                        true -> {
+                            let length: u64 = meta.length as u64;
+                            let at: u64 = $used;
+                            match length <= MAX_TREE_BYTES && at <= payload.length && length <= payload.length - at {
+                                false -> false,
+                                true -> {
+                                    $executable_out = match meta.permissions {
+                                        |fs|::Permissions::Posix { mode } -> (mode & 73u32) != 0u32,
+                                        _ -> false
+                                    };
+                                    mutable probe: [u8; 1];
+                                    blocks? stream_file_into_payload(file, length, payload, used, @mutable probe[..]) && blocks? verify_open_file(file, @meta)
+                                }
+                            }
+                        }
+                    },
+                _ -> false
+            };
+            _ = blocks? |fs|::Filesystem::close(file);
+            complete
+        }
+    }
+}
+
+machine load_catalog_entry(
+    root: @[u8],
+    relative: @[u8],
+    payload: @mutable [u8],
+    scratch: @mutable PackageAuditScratch,
+    body_start_out: @mutable u64,
+    body_limit_out: @mutable u64,
+    is_exec_out: @mutable bool8
+) -> bool8
+    reaches |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
+    blocks?
+    terminates? {
+    mutable full_path: [u8; 4096];
+    let full_len: u64 = join_child_path(root, relative, @mutable full_path[..]);
+    transition full_len > 0u64 && full_len <= full_path.length {
+        false -> false,
+        true -> {
+            let path_slice: @[u8] = @full_path[0u64..full_len];
+            transition |bytes|::no_nul(path_slice) {
+                false -> false,
+                true -> {
+                    mutable cursor: u64 = scratch.retained;
+                    let start: u64 = cursor;
+                    transition blocks? load_file_direct(path_slice, payload, @mutable cursor, is_exec_out) {
+                        false -> false,
+                        true -> {
+                            let limit: u64 = cursor;
+                            $body_start_out = start;
+                            $body_limit_out = limit;
+                            scratch.retained = limit;
+                            transition start <= limit && limit <= payload.length {
+                                false -> false,
+                                true -> {
+                                    |identity|::add_file(@mutable scratch.identity_state, relative, $is_exec_out, @payload[start..limit]);
+                                    true
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine populate_inventory_records(
+    root: @[u8],
+    paths_buf: @[u8],
+    entries_view: @[|inventory|::Entry],
+    payload: @mutable [u8],
+    scratch: @mutable PackageAuditScratch,
+    records_buf: @mutable |db|::DynamicBuffer<|member|::Entry>,
+    index: u64
+) -> bool8
+    reaches |process|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |vmem|::OsPageMemory
+    blocks?
+    terminates? {
+    transition {
+        index >= scratch.entry_count -> true,
+        index >= entries_view.length || index >= MAX_TREE_ENTRIES -> false,
+        _ -> {
+            let entry: |inventory|::Entry = entries_view[index];
+            transition !(entry.start < entry.end && entry.end <= paths_buf.length && entry.end <= payload.length) {
+                true -> false,
+                false -> {
+                    let relative: @[u8] = @paths_buf[entry.start..entry.end];
+                    let is_catalog: bool8 = !entry.directory && |views|::view_bytes_equal(
+                        paths_buf,
+                        |views|::FieldSpan { offset: entry.start, length: entry.end - entry.start },
+                        "packages.tsv"
+                    );
+                    mutable body_start: u64 = 0u64;
+                    mutable body_limit: u64 = 0u64;
+                    mutable is_exec: bool8 = false;
+                    let loaded_ok: bool8 = match is_catalog {
+                        false -> {
+                            match entry.directory {
+                                true -> |identity|::add_directory(@mutable scratch.identity_state, relative),
+                                false -> |identity|::begin_file(@mutable scratch.identity_state, relative, false, 0u64)
+                            };
+                            true
+                        },
+                        true -> blocks? load_catalog_entry(root, relative, payload, scratch, @mutable body_start, @mutable body_limit, @mutable is_exec)
+                    };
+                    transition !loaded_ok {
+                        true -> false,
+                        false -> {
+                            let wrote: bool8 = match |db|::ensure_len_zeroed_in_place::<|member|::Entry>(records_buf, index + 1u64) {
+                                false -> false,
+                                true -> {
+                                    let records_mut: @mutable [|member|::Entry] = |db|::as_mut_slice::<|member|::Entry>(records_buf);
+                                    match index < records_mut.length {
+                                        false -> false,
+                                        true -> {
+                                            records_mut[index] = |member|::Entry {
+                                                start: entry.start,
+                                                end: entry.end,
+                                                directory: entry.directory,
+                                                executable: is_exec,
+                                                body: body_start,
+                                                limit: body_limit
+                                            };
+                                            true
+                                        }
+                                    }
+                                }
+                            };
+                            transition !wrote {
+                                true -> false,
+                                false -> blocks? populate_inventory_records(root, paths_buf, entries_view, payload, scratch, records_buf, index + 1u64)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine sort_inventory_entries(
+    entries_buf: @mutable |db|::DynamicBuffer<|inventory|::Entry>,
+    count: u64,
+    paths: @[u8]
+) -> bool8 {
+    let entries_mut: @mutable [|inventory|::Entry] = |db|::as_mut_slice::<|inventory|::Entry>(entries_buf);
+    count <= entries_mut.length && |inventory|::sort(@mutable entries_mut[0u64..count], paths)
+}
+
+machine capture_inventory_with_paths(
+    root: @[u8],
+    paths_buf: @mutable [u8],
+    payload: @mutable [u8],
+    scratch: @mutable PackageAuditScratch,
+    buffers: @mutable PackageAuditBuffers
+) -> bool8
+    reaches |process|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |fsauth|::DirectoryEnumeration + |vmem|::OsPageMemory
+    blocks?
+    terminates? {
+    |db|::clear::<|inventory|::Entry>(@mutable buffers.entries);
+    |db|::clear::<|member|::Entry>(@mutable buffers.records);
+    scratch.entry_count = 0;
+    scratch.paths_used = 0;
+    scratch.file_count = 0;
+    scratch.byte_count = 0;
+    scratch.retain = true;
+    scratch.retained = 0;
+    mutable dummy_chunk: [u8; 1];
+    transition {
+        !blocks? open_and_scan_source_dir(root, 0, paths_buf, scratch, buffers) -> false,
+        !blocks? visit_inventory(root, 0, false, paths_buf, @mutable dummy_chunk[..], payload, scratch, buffers) -> false,
+        _ -> {
+            let count: u64 = scratch.entry_count;
+            let used: u64 = scratch.paths_used;
+            transition count <= MAX_TREE_ENTRIES && used <= MAX_TREE_PATH_BYTES && used <= paths_buf.length && used <= payload.length && count <= |db|::len::<|inventory|::Entry>(@buffers.entries) {
+                false -> false,
+                true -> {
+                    let sorted_ok: bool8 = sort_inventory_entries(@mutable buffers.entries, count, @paths_buf[0u64..used]);
+                    transition !sorted_ok {
+                        true -> false,
+                        false -> {
+                            copy_bytes_at(payload, 0u64, @paths_buf[0u64..used], 0u64);
+                            scratch.retained = used;
+                            |identity|::begin(@mutable scratch.identity_state, count);
+                            blocks? populate_inventory_records(
+                                root,
+                                @paths_buf[0u64..used],
+                                |db|::as_slice::<|inventory|::Entry>(@buffers.entries),
+                                payload,
+                                scratch,
+                                @mutable buffers.records,
+                                0u64
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Development-mode fast library capture: scans and sorts every canonical path
+// once so every `Root::Bundled { directory }` slot is permanent and immutable,
+// reading only `packages.tsv` up front. Requested package directories load
+// their file payloads in-place on first demand via `materialize_library_directory`.
+public machine capture_library_inventory(
+    root: @[u8],
+    payload: @mutable [u8],
+    scratch: @mutable PackageAuditScratch,
+    buffers: @mutable PackageAuditBuffers
+) -> FrozenLibrary
+    reaches |vmem|::OsPageMemory + |process|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |fsauth|::DirectoryEnumeration
+    blocks?
+    terminates? {
+    scratch.top_filter_active = false;
+    scratch.top_filter_len = 0u64;
+    match blocks? source_entry_metadata(root) {
+        |fs|::MetadataResult::Ok { meta } ->
+            match |fs|::metadata_is_dir(@meta) {
+                false -> FrozenLibrary::Failed,
+                true ->
+                    match allocate_bytes_buffer(MAX_TREE_PATH_BYTES) {
+                        |db|::CreateOutcome::Failed -> FrozenLibrary::Failed,
+                        |db|::CreateOutcome::Ok { buffer } -> {
+                            mutable active: |db|::DynamicBuffer<u8> = move buffer;
+                            let ok: bool8 = blocks? capture_inventory_with_paths(root, |db|::as_mut_slice::<u8>(@mutable active), payload, scratch, buffers);
+                            |db|::release::<u8>(move active);
+                            match ok {
+                                false -> FrozenLibrary::Failed,
+                                true ->
+                                    FrozenLibrary::Captured {
+                                        count: scratch.entry_count,
+                                        used: scratch.retained,
+                                        identity: |identity|::finish(@scratch.identity_state)
+                                    }
+                            }
+                        }
+                    }
+            },
+        _ -> FrozenLibrary::Failed
+    }
+}
+
+// Load all unmaterialized file bodies inside `directory/` directly into
+// `payload[used..]` in-place without shifting any `buffers.records` indices.
+public machine materialize_library_directory(
+    root: @[u8],
+    directory: @[u8],
+    entry_count: u64,
+    payload: @mutable [u8],
+    used: @mutable u64,
+    buffers: @mutable PackageAuditBuffers
+) -> bool8
+    reaches |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
+    blocks?
+    terminates? {
+    let current_used: u64 = $used;
+    let range: |member|::DirRange = lookup_dir_range(@buffers.records, @payload[..], current_used, entry_count, directory);
+    transition !range.valid || range.end > entry_count {
+        true -> false,
+        false -> {
+            let records_mut: @mutable [|member|::Entry] = |db|::as_mut_slice::<|member|::Entry>(@mutable buffers.records);
+            blocks? load_range(root, range.first, range.end, payload, used, records_mut)
+        }
+    }
+
+    machine lookup_dir_range(
+        records_buf: @|db|::DynamicBuffer<|member|::Entry>,
+        payload_view: @[u8],
+        current_used: u64,
+        entry_count: u64,
+        directory: @[u8]
+    ) -> |member|::DirRange {
+        let records_view: @[|member|::Entry] = |db|::as_slice::<|member|::Entry>(records_buf);
+        match entry_count > records_view.length || current_used > payload_view.length {
+            true -> |member|::DirRange { .. },
+            false -> |member|::directory_entry_range(@payload_view[..current_used], @records_view[..entry_count], directory)
+        }
+    }
+
+    machine materialize_entry_file(
+        root: @[u8],
+        row: |member|::Entry,
+        payload: @mutable [u8],
+        used: @mutable u64,
+        records_mut: @mutable [|member|::Entry],
+        index: u64
+    ) -> bool8
+        requires index < records_mut.length
+        reaches |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
+        blocks?
+        terminates? {
+        let cur: u64 = $used;
+        transition row.start >= row.end || row.end > cur || cur > payload.length {
+            true -> false,
+            false -> {
+                mutable full_path: [u8; 4096];
+                let full_len: u64 = join_child_path(root, @payload[row.start..row.end], @mutable full_path[..]);
+                transition full_len > 0u64 && full_len <= full_path.length {
+                    false -> false,
+                    true -> {
+                        let path_slice: @[u8] = @full_path[0u64..full_len];
+                        transition |bytes|::no_nul(path_slice) {
+                            false -> false,
+                            true -> {
+                                let body_start: u64 = $used;
+                                mutable is_exec: bool8 = false;
+                                transition blocks? load_file_direct(path_slice, payload, used, @mutable is_exec) {
+                                    false -> false,
+                                    true -> {
+                                        records_mut[index] = |member|::Entry {
+                                            start: row.start,
+                                            end: row.end,
+                                            body: body_start,
+                                            limit: $used,
+                                            directory: false,
+                                            executable: is_exec
+                                        };
+                                        true
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine load_range(
+        root: @[u8],
+        index: u64,
+        end: u64,
+        payload: @mutable [u8],
+        used: @mutable u64,
+        records_mut: @mutable [|member|::Entry]
+    ) -> bool8
+        reaches |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
+        blocks?
+        terminates? {
+        transition {
+            index >= end -> true,
+            index >= records_mut.length -> false,
+            _ -> {
+                let row: |member|::Entry = records_mut[index];
+                let ok: bool8 = match row.directory || row.limit != 0u64 {
+                    true -> true,
+                    false -> blocks? materialize_entry_file(root, row, payload, used, records_mut, index)
+                };
+                transition ok {
+                    false -> false,
+                    true -> blocks? load_range(root, index + 1u64, end, payload, used, records_mut)
+                }
+            }
+        }
+    }
+}
+
 public machine capture_library(
     root: @[u8],
     payload: @mutable [u8],

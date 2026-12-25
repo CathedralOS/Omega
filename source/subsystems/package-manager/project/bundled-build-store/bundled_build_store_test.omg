@@ -876,6 +876,93 @@ public machine test_retention_key_commits_to_capture(
     require_true(!derive(@mutable enc, @context, @sorted[..], @mutable no_space[..], @entries[..], @pool[..]).ok);
 }
 
+// Test 11: Captured library structural indexing and O(log N) directory range lookup.
+public machine test_index_captured_library_and_directory_range(
+    bufs: @mutable StoreTestBufs
+)
+    satisfies BundledBuildStoreTests::run
+    crashes? Trap {
+    let bytes: @[u8] = "buildbuild/build.omgpackages.tsvsystemsystem/a.omgsystem/subsystem/sub/b.omgsystem\tsystem\nhello";
+    mutable rows: [|member|::Entry; 7];
+    rows[0] = |member|::Entry {
+        start: 0,
+        end: 5,
+        directory: true,
+        executable: false,
+        body: 0,
+        limit: 0
+    };
+    rows[1] = |member|::Entry {
+        start: 5,
+        end: 20,
+        directory: false,
+        executable: false,
+        body: 0,
+        limit: 0
+    };
+    rows[2] = |member|::Entry {
+        start: 20,
+        end: 32,
+        directory: false,
+        executable: false,
+        body: 76,
+        limit: 90
+    };
+    rows[3] = |member|::Entry {
+        start: 32,
+        end: 38,
+        directory: true,
+        executable: false,
+        body: 0,
+        limit: 0
+    };
+    rows[4] = |member|::Entry {
+        start: 38,
+        end: 50,
+        directory: false,
+        executable: false,
+        body: 90,
+        limit: 95
+    };
+    rows[5] = |member|::Entry {
+        start: 50,
+        end: 60,
+        directory: true,
+        executable: false,
+        body: 0,
+        limit: 0
+    };
+    rows[6] = |member|::Entry {
+        start: 60,
+        end: 76,
+        directory: false,
+        executable: false,
+        body: 0,
+        limit: 0
+    };
+    mutable catalog_rows: [|catalog|::Entry; 4];
+    match |member|::index_captured_library(@bufs.key, bytes, @rows[..], @mutable catalog_rows[..]) {
+        |member|::VerifiedLibrary::Verified { digest, catalog_slot, catalog_count } -> {
+            require_true(digests_equal_32(@digest, @bufs.key, 0));
+            require_true(catalog_slot == 2u64 && catalog_count == 1u64);
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
+    let sys_range: |member|::DirRange = |member|::directory_entry_range(bytes, @rows[..], "system");
+    require_true(sys_range.valid && sys_range.directory_slot == 3u64 && sys_range.first == 4u64 && sys_range.end == 7u64);
+    let bld_range: |member|::DirRange = |member|::directory_entry_range(bytes, @rows[..], "build");
+    require_true(bld_range.valid && bld_range.directory_slot == 0u64 && bld_range.first == 1u64 && bld_range.end == 2u64);
+    require_true(!|member|::directory_entry_range(bytes, @rows[..], "audio").valid);
+    require_true(!|member|::directory_entry_range(bytes, @rows[..], "packages.tsv").valid);
+    // Negative twin: unsorted entries are rejected by index_captured_library.
+    let saved: |member|::Entry = rows[0];
+    rows[0] = rows[1];
+    rows[1] = saved;
+    require_true(|member|::index_captured_library(@bufs.key, bytes, @rows[..], @mutable catalog_rows[..]) in |member|::VerifiedLibrary::InvalidLibrary);
+}
+
 machine derive(
     enc: @mutable |dde|::DomainDigestEncoder,
     context: @|entry|::StoreKeyContext,
