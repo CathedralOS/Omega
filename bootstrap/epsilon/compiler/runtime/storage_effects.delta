@@ -38,6 +38,28 @@
     ((EpsilonRuntimeSumValue caseValue payload) (StopB (EpsilonEvaluatorInternal offset)))
     ((EpsilonRuntimeViewValue view) (StopB (EpsilonEvaluatorInternal offset)))))
 
+(def stepL ((value EpsilonRuntimeValue)) EpsilonCompiledBindingStep
+  (match value
+    ((EpsilonRuntimeInteger scalar) (StopB (EpsilonEvaluatorInternal 0)))
+    ((EpsilonRuntimeSumValue caseValue payloads) (StopB (EpsilonEvaluatorInternal 0)))
+    ((EpsilonRuntimeViewValue view) (NextB (epsilon_runtime_view_length view)))
+    ((EpsilonRuntimeAggregate typeValue children)
+      (match typeValue
+        ((EpsilonArrayType start end element lengthValue)
+          (NextB (epsilon_integer_literal_value lengthValue)))
+        ((EpsilonI32Type start end) (StopB (EpsilonEvaluatorInternal start)))
+        ((EpsilonU8Type start end) (StopB (EpsilonEvaluatorInternal start)))
+        ((EpsilonNeverType start end) (StopB (EpsilonEvaluatorInternal start)))
+        ((EpsilonNamedType start end name) (StopB (EpsilonEvaluatorInternal start)))
+        ((EpsilonViewType start end element) (StopB (EpsilonEvaluatorInternal start)))))))
+
+(def stepC ((outcome EpsilonCompiledOutcome) (output Bytes)) EpsilonCompiledBindingStep
+  (match outcome
+    ((EpsilonCompiledScalar scalar) (NextB scalar))
+    (EpsilonCompiledResultless (StopB (EpsilonEvaluatorInternal 0)))
+    ((EpsilonCompiledTrap kind) (StopB (EpsilonEvaluatorTrap kind output)))
+    ((EpsilonCompiledInternal offset) (StopB (EpsilonEvaluatorInternal offset)))))
+
 (def stepI ((outcome EpsilonEvaluatorOutcome) (offset Int)) EpsilonCompiledScalarStep
   (match outcome
     ((EpsilonEvaluatorValue value place store output)
