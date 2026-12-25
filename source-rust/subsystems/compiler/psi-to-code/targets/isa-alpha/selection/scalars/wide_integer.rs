@@ -531,6 +531,24 @@ impl Selector<'_> {
             }
         }
 
+        // O(1) word-swap fast path when shift count >= 64: shifts by 64 bits
+        // in one step, cutting max loop iterations from 127 to 63 and making
+        // `<< 64` / `>> 64` execute with zero loop iterations.
+        let less_than_64 = self.label();
+        self.code.extend([
+            Instruction::Imm(SCRATCH, 64),
+            Instruction::JumpLess(W2, SCRATCH, less_than_64),
+            Instruction::Sub(W2, SCRATCH),
+        ]);
+        if !right {
+            self.code
+                .extend([Instruction::Mov(W1, W0), Instruction::Imm(W0, 0)]);
+        } else {
+            self.code.push(Instruction::Mov(W0, W1));
+            self.emit_extend_u64_to_wide_hi(W0, W1, signed);
+        }
+        self.code.push(Instruction::Label(less_than_64));
+
         let loop_head = self.label();
         let done = self.label();
         self.code.extend([
