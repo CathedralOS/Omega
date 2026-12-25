@@ -20,6 +20,145 @@ machine copy_alpha_tape_bytes(
     }
 }
 
+const ALPHA_LABELS_SMALL: u64 = 64u64;
+const ALPHA_LABELS_MEDIUM: u64 = 512u64;
+const ALPHA_FUNCTIONS_SMALL: u64 = 16u64;
+
+machine append_alpha_small(
+    bound: @|bound_ir|::BoundFramedMachineProgram,
+    bf_functions: @[|bound_ir|::BoundFunctionEntry],
+    bf_parameter_moves: @[|bound_ir|::ParameterMove],
+    bf_blocks: @[|bound_ir|::BoundBlockEntry],
+    bf_instructions: @[|bound_ir|::BoundInstructionEntry],
+    bf_terminators: @[|bound_ir|::BoundTerminatorEntry],
+    bf_trapping: @[|bound_ir|::TrappingInteger],
+    bf_arg_rows: @[|bound_ir|::CallArgument],
+    first: u64,
+    total: u64,
+    prior: |link|::Progress,
+    text_store: @mutable [u8],
+    alpha_symbols: @mutable [|alpha|::AlphaPackageSymbol],
+    alpha_patches: @mutable [|alpha|::AlphaCallPatch]
+) -> |link|::Outcome
+    requires bf_functions.length == |bound_ir|::MAX_BOUND_FUNCTIONS
+    requires bf_parameter_moves.length == |bound_ir|::MAX_BOUND_FUNCTIONS * |bound_ir|::MAX_PARAMETERS
+    requires bf_blocks.length == |bound_ir|::MAX_BOUND_BLOCKS
+    requires bf_instructions.length == |bound_ir|::MAX_BOUND_INSTRUCTIONS
+    requires bf_terminators.length == |bound_ir|::MAX_BOUND_BLOCKS
+    requires bf_trapping.length == |bound_ir|::MAX_BOUND_TRAPPING
+    requires bf_arg_rows.length == |bound_ir|::MAX_BOUND_INSTRUCTIONS {
+    mutable alpha_labels: [u64; ALPHA_LABELS_SMALL];
+    mutable alpha_functions: [u64; ALPHA_FUNCTIONS_SMALL];
+    |link|::append(
+        bound,
+        bf_functions,
+        bf_parameter_moves,
+        bf_blocks,
+        bf_instructions,
+        bf_terminators,
+        bf_trapping,
+        bf_arg_rows,
+        first,
+        total,
+        prior,
+        text_store,
+        alpha_symbols,
+        alpha_patches,
+        @mutable alpha_labels[..],
+        @mutable alpha_functions[..]
+    )
+}
+
+machine append_alpha_medium(
+    bound: @|bound_ir|::BoundFramedMachineProgram,
+    bf_functions: @[|bound_ir|::BoundFunctionEntry],
+    bf_parameter_moves: @[|bound_ir|::ParameterMove],
+    bf_blocks: @[|bound_ir|::BoundBlockEntry],
+    bf_instructions: @[|bound_ir|::BoundInstructionEntry],
+    bf_terminators: @[|bound_ir|::BoundTerminatorEntry],
+    bf_trapping: @[|bound_ir|::TrappingInteger],
+    bf_arg_rows: @[|bound_ir|::CallArgument],
+    first: u64,
+    total: u64,
+    prior: |link|::Progress,
+    text_store: @mutable [u8],
+    alpha_symbols: @mutable [|alpha|::AlphaPackageSymbol],
+    alpha_patches: @mutable [|alpha|::AlphaCallPatch]
+) -> |link|::Outcome
+    requires bf_functions.length == |bound_ir|::MAX_BOUND_FUNCTIONS
+    requires bf_parameter_moves.length == |bound_ir|::MAX_BOUND_FUNCTIONS * |bound_ir|::MAX_PARAMETERS
+    requires bf_blocks.length == |bound_ir|::MAX_BOUND_BLOCKS
+    requires bf_instructions.length == |bound_ir|::MAX_BOUND_INSTRUCTIONS
+    requires bf_terminators.length == |bound_ir|::MAX_BOUND_BLOCKS
+    requires bf_trapping.length == |bound_ir|::MAX_BOUND_TRAPPING
+    requires bf_arg_rows.length == |bound_ir|::MAX_BOUND_INSTRUCTIONS {
+    mutable alpha_labels: [u64; ALPHA_LABELS_MEDIUM];
+    mutable alpha_functions: [u64; |bound_ir|::MAX_BOUND_FUNCTIONS];
+    |link|::append(
+        bound,
+        bf_functions,
+        bf_parameter_moves,
+        bf_blocks,
+        bf_instructions,
+        bf_terminators,
+        bf_trapping,
+        bf_arg_rows,
+        first,
+        total,
+        prior,
+        text_store,
+        alpha_symbols,
+        alpha_patches,
+        @mutable alpha_labels[..],
+        @mutable alpha_functions[..]
+    )
+}
+
+machine append_alpha_large(
+    bound: @|bound_ir|::BoundFramedMachineProgram,
+    bf_functions: @[|bound_ir|::BoundFunctionEntry],
+    bf_parameter_moves: @[|bound_ir|::ParameterMove],
+    bf_blocks: @[|bound_ir|::BoundBlockEntry],
+    bf_instructions: @[|bound_ir|::BoundInstructionEntry],
+    bf_terminators: @[|bound_ir|::BoundTerminatorEntry],
+    bf_trapping: @[|bound_ir|::TrappingInteger],
+    bf_arg_rows: @[|bound_ir|::CallArgument],
+    first: u64,
+    total: u64,
+    prior: |link|::Progress,
+    text_store: @mutable [u8],
+    alpha_symbols: @mutable [|alpha|::AlphaPackageSymbol],
+    alpha_patches: @mutable [|alpha|::AlphaCallPatch]
+) -> |link|::Outcome
+    requires bf_functions.length == |bound_ir|::MAX_BOUND_FUNCTIONS
+    requires bf_parameter_moves.length == |bound_ir|::MAX_BOUND_FUNCTIONS * |bound_ir|::MAX_PARAMETERS
+    requires bf_blocks.length == |bound_ir|::MAX_BOUND_BLOCKS
+    requires bf_instructions.length == |bound_ir|::MAX_BOUND_INSTRUCTIONS
+    requires bf_terminators.length == |bound_ir|::MAX_BOUND_BLOCKS
+    requires bf_trapping.length == |bound_ir|::MAX_BOUND_TRAPPING
+    requires bf_arg_rows.length == |bound_ir|::MAX_BOUND_INSTRUCTIONS {
+    mutable alpha_labels: [u64; |bound_ir|::MAX_BOUND_BLOCKS];
+    mutable alpha_functions: [u64; |bound_ir|::MAX_BOUND_FUNCTIONS];
+    |link|::append(
+        bound,
+        bf_functions,
+        bf_parameter_moves,
+        bf_blocks,
+        bf_instructions,
+        bf_terminators,
+        bf_trapping,
+        bf_arg_rows,
+        first,
+        total,
+        prior,
+        text_store,
+        alpha_symbols,
+        alpha_patches,
+        @mutable alpha_labels[..],
+        @mutable alpha_functions[..]
+    )
+}
+
 public machine emit_alpha_batched_image(
     text_store: @mutable [u8],
     bound: @|bound_ir|::BoundFramedMachineProgram,
@@ -52,26 +191,59 @@ public machine emit_alpha_batched_image(
         encoded: workspace.pending_encoded,
         patches: workspace.call_patch_count
     };
-    mutable alpha_labels: [u64; |bound_ir|::MAX_BOUND_BLOCKS];
-    mutable alpha_functions: [u64; |bound_ir|::MAX_BOUND_FUNCTIONS];
-    let outcome: |link|::Outcome = |link|::append(
-        bound,
-        bf_functions,
-        bf_parameter_moves,
-        bf_blocks,
-        bf_instructions,
-        bf_terminators,
-        bf_trapping,
-        bf_arg_rows,
-        first,
-        total,
-        prior,
-        text_store,
-        alpha_symbols,
-        alpha_patches,
-        @mutable alpha_labels[..],
-        @mutable alpha_functions[..]
-    );
+    let outcome: |link|::Outcome = match {
+        bound.block_count <= ALPHA_LABELS_SMALL && bound.function_count <= ALPHA_FUNCTIONS_SMALL ->
+            append_alpha_small(
+                bound,
+                bf_functions,
+                bf_parameter_moves,
+                bf_blocks,
+                bf_instructions,
+                bf_terminators,
+                bf_trapping,
+                bf_arg_rows,
+                first,
+                total,
+                prior,
+                text_store,
+                alpha_symbols,
+                alpha_patches
+            ),
+        bound.block_count <= ALPHA_LABELS_MEDIUM ->
+            append_alpha_medium(
+                bound,
+                bf_functions,
+                bf_parameter_moves,
+                bf_blocks,
+                bf_instructions,
+                bf_terminators,
+                bf_trapping,
+                bf_arg_rows,
+                first,
+                total,
+                prior,
+                text_store,
+                alpha_symbols,
+                alpha_patches
+            ),
+        _ ->
+            append_alpha_large(
+                bound,
+                bf_functions,
+                bf_parameter_moves,
+                bf_blocks,
+                bf_instructions,
+                bf_terminators,
+                bf_trapping,
+                bf_arg_rows,
+                first,
+                total,
+                prior,
+                text_store,
+                alpha_symbols,
+                alpha_patches
+            )
+    };
     transition outcome {
         |link|::Outcome::Pending { next, progress } -> {
             workspace.pending_functions = next;
