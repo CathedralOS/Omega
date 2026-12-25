@@ -43,13 +43,13 @@ pub fn collect_root_bindings_from_side_tables(
     }
 
     for binding in executed {
-        let slot = binding.slot.as_str();
+        let slot = binding.slot.as_ref();
         let (implementation, implementation_symbol) = match &binding.implementation {
             // Described bindings already carry a retained source file and span;
             // rejoin that exact file in Product scope rather than re-resolving
             // by authored package visibility.
             RootBindingSelection::Described(described) => {
-                if slot != described.slot {
+                if slot != described.slot.as_ref() {
                     let message = format!(
                         "root binding slot `{slot}` does not match the product description's slot `{}`",
                         described.slot
@@ -61,7 +61,7 @@ pub fn collect_root_bindings_from_side_tables(
                     );
                     continue;
                 }
-                let expected_name = described.machine_name.as_str();
+                let expected_name = described.machine_name.as_ref();
                 let declaration = &described.declaration;
                 let selected_file = crate::compile_product::retained_application::receiving_file(
                     sources,
@@ -111,7 +111,7 @@ pub fn collect_root_bindings_from_side_tables(
             // Authored paths resolve from the Build call's rejoined source
             // context; cross-package machines must be `public`.
             RootBindingSelection::AuthoredPath(implementation) => {
-                let implementation = implementation.as_str();
+                let implementation = implementation.as_ref();
                 let occurrence = rejoin_product_occurrence(sources, binding.source_span);
                 if occurrence.span.start != occurrence.span.end
                     && !sources.source_is_selected(occurrence.source_id)

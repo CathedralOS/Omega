@@ -62,10 +62,10 @@ pub struct ProgressSubject {
 
 #[derive(Debug, Clone, PartialEq, Eq, Default, record_storage::Record)]
 pub struct RankingWitness {
-    pub subjects: Vec<String>,
+    pub subjects: Vec<Box<str>>,
     pub ranking_view: RankingViewId,
-    pub view_path: String,
-    pub view_arguments: Vec<String>,
+    pub view_path: Box<str>,
+    pub view_arguments: Vec<Box<str>>,
     pub rank_range: Option<RankRange>,
 }
 
@@ -85,8 +85,8 @@ pub enum RankingViewSelection {
 
 #[derive(Debug, Clone, PartialEq, Eq, Default, record_storage::Record)]
 pub struct RankRange {
-    pub floor: String,
-    pub ceiling: String,
+    pub floor: Box<str>,
+    pub ceiling: Box<str>,
     pub ceiling_inclusive: bool,
 }
 

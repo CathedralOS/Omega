@@ -1269,8 +1269,8 @@ public machine start() { }
         let source_map = Arc::new(files);
 
         let mut build_span = ProductEntryBinding {
-            slot: String::new(),
-            implementation: RootBindingSelection::AuthoredPath(String::new()),
+            slot: Box::from(""),
+            implementation: RootBindingSelection::AuthoredPath(Box::from("")),
             source_span: Default::default(),
         }
         .source_span;
@@ -1286,7 +1286,7 @@ public machine start() { }
             source_span: build_span,
             operation: BuildOperation::ServiceAudit,
             operands: vec![ProductDeclarationOperand {
-                path: "Clock".to_owned(),
+                path: Box::from("Clock"),
                 source_span: build_span,
                 application: None,
             }]
@@ -1304,8 +1304,8 @@ public machine start() { }
         let accounting =
             source_compiler::compile_time_invocations::SourceCompletionAccounting::default();
         let root_bindings = vec![ProductEntryBinding {
-            slot: "linux_x86_64::ProgramEntry".to_owned(),
-            implementation: RootBindingSelection::AuthoredPath("main".to_owned()),
+            slot: Box::from("linux_x86_64::ProgramEntry"),
+            implementation: RootBindingSelection::AuthoredPath(Box::from("main")),
             source_span: build_span,
         }];
         let mut targets = linux_targets();
@@ -1382,7 +1382,7 @@ public machine start() { }
             Some(diagnostics::DriverRefusalKind::EntryContractInvalid.into())
         );
         let valid_bindings = [ProductEntryBinding {
-            implementation: RootBindingSelection::AuthoredPath("start".to_owned()),
+            implementation: RootBindingSelection::AuthoredPath(Box::from("start")),
             ..root_bindings[0].clone()
         }];
         stage.product.root_binding_requests = &valid_bindings;

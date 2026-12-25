@@ -186,7 +186,7 @@ pub struct ProductDeclarationRequest {
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, record_storage::Record)]
 pub struct ProductDeclarationOperand {
-    pub path: String,
+    pub path: Box<str>,
     pub source_span: source_text::SourceSpan,
     pub application: Option<std::sync::Arc<super::product_operands::ProductStaticOperandGraph>>,
 }
@@ -267,7 +267,7 @@ pub enum ExecutedBuildSelection {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TestGroupConfiguration {
     pub disabled: bool,
-    pub tags: Vec<String>,
+    pub tags: Vec<Box<str>>,
     /// Ordinary provider choices made with this registration's issued handle.
     pub providers: Vec<ExecutedProductSelection>,
     pub inputs: TestInvocationInputs,
@@ -348,13 +348,13 @@ pub struct ExecutedNativeExport {
 #[derive(Debug, Clone, Default, PartialEq, Eq, record_storage::Record)]
 pub struct RootBindingRequest {
     pub source_span: source_text::SourceSpan,
-    pub slot: String,
+    pub slot: Box<str>,
     pub implementation: RootBindingOperand,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, record_storage::Record)]
 pub enum RootBindingOperand {
-    AuthoredPath(String),
+    AuthoredPath(Box<str>),
     #[default]
     Description,
 }
@@ -362,39 +362,39 @@ pub enum RootBindingOperand {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DescribedProductEntry {
     pub declaration: source_admission::RetainedDeclaration,
-    pub machine_name: String,
-    pub slot: String,
+    pub machine_name: Box<str>,
+    pub slot: Box<str>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DescribedProductSchema {
     pub declaration: source_admission::RetainedDeclaration,
-    pub canonical_path: String,
+    pub canonical_path: Box<str>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DescribedProductProvider {
     pub declaration: source_admission::RetainedDeclaration,
-    pub canonical_path: String,
+    pub canonical_path: Box<str>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum RootBindingSelection {
-    AuthoredPath(String),
+    AuthoredPath(Box<str>),
     Described(DescribedProductEntry),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ProductEntryBinding {
     pub source_span: source_text::SourceSpan,
-    pub slot: String,
+    pub slot: Box<str>,
     pub implementation: RootBindingSelection,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NativeBindingSource {
     pub producer: NativeBindingProducer,
-    pub requirement_path: String,
+    pub requirement_path: Box<str>,
     pub source_occurrence_digest: [u8; 32],
     pub resolution_stratum: source_admission::SourceResolutionStratum,
 }
@@ -412,8 +412,8 @@ pub struct NativeBindingFormation {
     pub author: source_text::SourceSpan,
     pub author_package: Option<semantic_vocabulary::PackageKeyIdentity>,
     pub root_scope: bool,
-    pub declaration_path: String,
-    pub callable_identity: String,
+    pub declaration_path: Box<str>,
+    pub callable_identity: Box<str>,
     pub source_occurrence_digest: [u8; 32],
     pub resolution_stratum: source_admission::SourceResolutionStratum,
 }
@@ -436,8 +436,8 @@ impl NativeBindingFormation {
         Ok(NativeBindingSource {
             producer: NativeBindingProducer {
                 package,
-                declaration_path: std::sync::Arc::from(self.declaration_path.as_str()),
-                callable_identity: std::sync::Arc::from(self.callable_identity.as_str()),
+                declaration_path: std::sync::Arc::from(self.declaration_path.as_ref()),
+                callable_identity: std::sync::Arc::from(self.callable_identity.as_ref()),
             },
             requirement_path: operand.path.clone(),
             source_occurrence_digest: self.source_occurrence_digest,

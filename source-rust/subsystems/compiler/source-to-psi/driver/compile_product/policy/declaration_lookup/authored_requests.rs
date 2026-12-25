@@ -293,7 +293,7 @@ machine configure(builder: @mutable BuildPlan) {
         let declared_req = Arc::new(ProductDeclarationRequest {
             operation: BuildOperation::ServiceExclusion,
             operands: vec![ProductDeclarationOperand {
-                path: "Clock".to_owned(),
+                path: Box::from("Clock"),
                 source_span: build_occ,
                 application: None,
             }]

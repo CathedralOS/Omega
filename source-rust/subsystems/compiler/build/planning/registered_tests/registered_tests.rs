@@ -428,7 +428,7 @@ fn validate_test_selection(
     available_names.dedup();
     let mut available_tags: Vec<&str> = configs
         .iter()
-        .flat_map(|config| config.tags.iter().map(String::as_str))
+        .flat_map(|config| config.tags.iter().map(Box::as_ref))
         .collect();
     available_tags.sort_unstable();
     available_tags.dedup();
@@ -470,10 +470,21 @@ fn validate_test_selection(
     }
 }
 
-fn selection_includes_group(selection: &TestSelection, group_name: &str, tags: &[String]) -> bool {
+fn selection_includes_group(
+    selection: &TestSelection,
+    group_name: &str,
+    tags: &[Box<str>],
+) -> bool {
     (selection.groups.is_empty() || selection.groups.iter().any(|group| group == group_name))
-        && (selection.tags.is_empty() || selection.tags.iter().any(|tag| tags.contains(tag)))
-        && !selection.excluded_tags.iter().any(|tag| tags.contains(tag))
+        && (selection.tags.is_empty()
+            || selection
+                .tags
+                .iter()
+                .any(|tag| tags.iter().any(|group_tag| group_tag.as_ref() == tag)))
+        && !selection
+            .excluded_tags
+            .iter()
+            .any(|tag| tags.iter().any(|group_tag| group_tag.as_ref() == tag))
 }
 
 fn engines_for_profile(
@@ -542,7 +553,7 @@ fn discover_registered_test_roots(
             .operands
             .get(1)
             .map(|adapter_op| plan::PlannedTestAdapter {
-                path: adapter_op.path.as_str().into(),
+                path: adapter_op.path.as_ref().into(),
                 source_span: adapter_op.source_span,
             });
         let group_name = if trait_args.is_empty() {
@@ -802,7 +813,7 @@ fn discover_registered_test_roots(
                     .config
                     .tags
                     .iter()
-                    .map(|tag| std::sync::Arc::from(tag.as_str()))
+                    .map(|tag| std::sync::Arc::from(tag.as_ref()))
                     .collect(),
                 name: machine_name.into(),
                 declaration: source_admission::RetainedDeclaration::from_source_occurrence(

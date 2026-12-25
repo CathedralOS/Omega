@@ -223,7 +223,7 @@ fn resolve_provider_operand_type(
             let Some(name_entry) = graph.names.try_get(*name_handle) else {
                 return (0, invalid, Vec::new());
             };
-            let builtin = match name_entry.text.as_str() {
+            let builtin = match name_entry.text.as_ref() {
                 "bool" => Some(TypeId::BOOL),
                 "byte" | "u8" => Some(TypeId::U8),
                 "u16" => Some(TypeId::U16),

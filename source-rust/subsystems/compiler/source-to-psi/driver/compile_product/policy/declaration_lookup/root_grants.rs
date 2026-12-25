@@ -104,7 +104,7 @@ fn resolve_root_grant_in_syntax(
             "root grant needs one exact subject",
         ));
     };
-    let path = operand.path.as_str();
+    let path = operand.path.as_ref();
     let scope = super::SideTableProductScope::new(sources, resolved, operand.source_span, path);
     let direct_matches = index
         .machines_and_conformances
@@ -369,7 +369,7 @@ boundary trait HiddenClock { machine now() -> u64 reaches HiddenClock; }",
             Arc::new(ProductDeclarationRequest {
                 operation: BuildOperation::BoundaryAcceptance,
                 operands: vec![ProductDeclarationOperand {
-                    path: path.to_owned(),
+                    path: Box::from(path),
                     source_span: occ,
                     application: None,
                 }]

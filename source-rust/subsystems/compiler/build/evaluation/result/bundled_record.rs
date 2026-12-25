@@ -23,7 +23,7 @@ fn write_test_engine_policy(
     tag.write(output)
 }
 
-fn valid_test_group_tags(tags: &[String]) -> bool {
+fn valid_test_group_tags(tags: &[Box<str>]) -> bool {
     tags.iter()
         .all(|tag| !tag.is_empty() && !tag.contains('\0'))
 }

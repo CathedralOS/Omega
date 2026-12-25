@@ -83,7 +83,7 @@ impl RegisteredTestGroup {
             tags: self
                 .tags
                 .into_iter()
-                .map(|(tag, _lease)| tag.to_string())
+                .map(|(tag, _lease)| tag.to_string().into_boxed_str())
                 .collect(),
             engines: self.engines.into_iter().map(|(row, _lease)| row).collect(),
             expected,

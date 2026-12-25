@@ -1021,14 +1021,14 @@ machine build(builder: @mutable BuildPlan) {
                 Span::new(build_name_offset, build_name_offset + "build".len())
             ))
         );
-        assert_eq!(selection.request.operands[0].path, "|app|::Output");
-        assert_eq!(selection.request.operands[1].path, "|app|::Writer");
+        assert_eq!(selection.request.operands[0].path.as_ref(), "|app|::Output");
+        assert_eq!(selection.request.operands[1].path.as_ref(), "|app|::Writer");
         let binding = &evaluated.configuration.root_binding_requests[0];
-        assert_eq!(binding.slot, "linux_x86_64::ProgramEntry");
+        assert_eq!(binding.slot.as_ref(), "linux_x86_64::ProgramEntry");
         assert_eq!(
             binding.implementation,
             source_compiler::representations::declaration_selection::RootBindingSelection::AuthoredPath(
-                "|app|::main".to_owned()
+                Box::from("|app|::main")
             )
         );
     }

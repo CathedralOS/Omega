@@ -318,7 +318,7 @@ impl super::super::ProductSourceInputs<'_> {
         let entry_slots = self
             .root_binding_requests
             .iter()
-            .map(|row| row.slot.as_str())
+            .map(|row| row.slot.as_ref())
             .filter(|slot| {
                 !allow_private_callback_slots
                     || crate::compile_product::bindings::native_export_data::is_program_entry_slot(

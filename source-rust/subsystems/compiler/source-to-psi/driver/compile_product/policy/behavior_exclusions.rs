@@ -312,7 +312,7 @@ mod side_table_behavior_exclusions_tests {
             Arc::new(ProductDeclarationRequest {
                 operation: BuildOperation::ServiceExclusion,
                 operands: vec![ProductDeclarationOperand {
-                    path: path.to_owned(),
+                    path: Box::from(path),
                     source_span: occ,
                     application: None,
                 }]

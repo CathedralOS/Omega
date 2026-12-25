@@ -161,10 +161,10 @@ fn seed_operand_files(
 ) -> Result<(), Vec<Diagnostic>> {
     let entry_operands = bindings.iter().flat_map(|binding| {
         let implementation = match &binding.implementation {
-            RootBindingSelection::AuthoredPath(path) => Some(path.as_str()),
+            RootBindingSelection::AuthoredPath(path) => Some(path.as_ref()),
             RootBindingSelection::Described(_) => None,
         };
-        std::iter::once(binding.slot.as_str())
+        std::iter::once(binding.slot.as_ref())
             .chain(implementation)
             .map(|path| (binding.source_span, path))
     });
@@ -175,7 +175,7 @@ fn seed_operand_files(
             request
                 .operands
                 .iter()
-                .map(|operand| (operand.source_span, operand.path.as_str()))
+                .map(|operand| (operand.source_span, operand.path.as_ref()))
         });
     let mut visited: Vec<(source_text::SourceId, &str)> = Vec::new();
     for (span, path) in entry_operands.chain(declaration_operands) {

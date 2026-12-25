@@ -6,7 +6,7 @@ use source_text::SourceSpan;
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, record_storage::Record)]
 pub struct ProductOperandName {
-    pub text: String,
+    pub text: Box<str>,
     pub source_span: SourceSpan,
     pub declaration: Option<SourceSpan>,
     pub builtin_type: Option<symbols::BuiltinTypeAtom>,

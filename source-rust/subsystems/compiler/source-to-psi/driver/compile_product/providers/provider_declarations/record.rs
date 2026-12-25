@@ -60,7 +60,7 @@ pub(crate) fn resolve_provider_operand_in_syntax(
     ) else {
         return Ok(None);
     };
-    found.path = Box::from(operand.path.as_str());
+    found.path = operand.path.clone();
     if let Some(graph) = &operand.application
         && let Some((handle, _)) = item_in_scope(
             syntax,

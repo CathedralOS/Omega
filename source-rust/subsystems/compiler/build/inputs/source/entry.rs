@@ -51,7 +51,7 @@ impl NamedSource {
                     description.declaration.source().path.as_path() == self.path.as_ref()
                 }
                 RootBindingSelection::AuthoredPath(name) => {
-                    name != "build" && self.syntax.free_machines(name).next().is_some()
+                    name.as_ref() != "build" && self.syntax.free_machines(name).next().is_some()
                 }
             })
     }

@@ -435,19 +435,21 @@ fn describe_from_syntax<'syntax>(
                     .ok_or("Product entry query has no slot")?;
                 return Ok(BuildProductDescription::Entry(DescribedProductEntry {
                     declaration,
-                    machine_name: path.declaration.to_owned(),
-                    slot: std::str::from_utf8(slot)
-                        .map_err(|_| "Product entry query slot is not valid UTF-8")?
-                        .to_owned(),
+                    machine_name: Box::from(path.declaration),
+                    slot: Box::from(
+                        std::str::from_utf8(slot)
+                            .map_err(|_| "Product entry query slot is not valid UTF-8")?,
+                    ),
                 }));
             }
             // Directory namespaces come from the admitted package, independent of import aliases.
             let filename = file.logical_filename()?;
-            let canonical_path = match filename.rsplit_once('/') {
+            let canonical_path: Box<str> = match filename.rsplit_once('/') {
                 Some((directory, _)) => {
                     format!("{}::{}", directory.replace('/', "::"), path.declaration)
+                        .into_boxed_str()
                 }
-                None => path.declaration.to_owned(),
+                None => Box::from(path.declaration),
             };
             if query.operation == Schema {
                 Ok(BuildProductDescription::Schema(DescribedProductSchema {
@@ -488,7 +490,7 @@ mod member_tests {
             operation,
             source_span: SourceSpan::new(SourceId(5), Span::new(20, 120)),
             operands: Box::new([ProductDeclarationOperand {
-                path: path.to_owned(),
+                path: Box::from(path),
                 source_span: SourceSpan::new(SourceId(5), Span::new(40, 40 + path.len())),
                 application: None,
             }]),

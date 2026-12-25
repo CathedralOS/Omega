@@ -305,7 +305,7 @@ impl<'syntax> BoundaryServices<'syntax> {
                 .span(operand.path)
                 .ok_or(invalid)?
                 .iter()
-                .map(|name| name.text.as_str())
+                .map(|name| name.text.as_ref())
                 .collect::<Vec<_>>()
                 .join("::");
             let (target, path) = names.resolve(author, &path)?;
@@ -403,7 +403,7 @@ impl<'syntax> BoundaryServices<'syntax> {
                 None => {
                     let joined = names
                         .iter()
-                        .map(|name| name.text.as_str())
+                        .map(|name| name.text.as_ref())
                         .collect::<Vec<_>>()
                         .join("::");
                     let stripped = if let Some(rest) = joined.strip_prefix('|')

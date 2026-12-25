@@ -264,7 +264,7 @@ pub fn partition_root_and_callback_bindings_from_side_tables(
     let mut program_entries = Vec::new();
     let mut callback_requests = Vec::new();
     for request in requests {
-        if allow_private_callback_slots && !is_program_entry_slot(request.slot.as_str(), targets) {
+        if allow_private_callback_slots && !is_program_entry_slot(request.slot.as_ref(), targets) {
             callback_requests.push(request);
         } else {
             program_entries.push(request.clone());
@@ -304,7 +304,7 @@ pub fn partition_root_and_callback_bindings_from_side_tables(
         Vec::with_capacity(callback_requests.len());
     let mut diagnostics = Vec::new();
     for request in callback_requests {
-        let slot_path = request.slot.as_str();
+        let slot_path = request.slot.as_ref();
         let resolve = |reason: &'static str| {
             vec![
                 Diagnostic::error(reason)
@@ -316,8 +316,8 @@ pub fn partition_root_and_callback_bindings_from_side_tables(
             .resolve(request.source_span.source_id, slot_path)
             .map_err(resolve)?;
         let implementation_path = match &request.implementation {
-            RootBindingSelection::AuthoredPath(path) => path.as_str(),
-            RootBindingSelection::Described(described) => described.machine_name.as_str(),
+            RootBindingSelection::AuthoredPath(path) => path.as_ref(),
+            RootBindingSelection::Described(described) => described.machine_name.as_ref(),
         };
         let (implementation_source, implementation_name) = names
             .resolve(request.source_span.source_id, implementation_path)
