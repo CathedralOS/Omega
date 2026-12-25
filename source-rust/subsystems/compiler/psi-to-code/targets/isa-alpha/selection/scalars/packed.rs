@@ -2,6 +2,8 @@
 // matching the Terminal Psi interpreter's bit-exact lane semantics.
 
 use semantic_vocabulary::{
+    IeeeFloatComparisonOperation as FloatRelation, IeeeFloatFormat,
+    PackedFloatBinaryOperation as FloatBinaryOp, PackedFloatTernaryOperation as FloatTernaryOp,
     PackedIntegerBinaryOperation as BinaryOp, PackedIntegerTernaryOperation as TernaryOp,
     PackedIntegerUnaryOperation as UnaryOp, PlaceId,
 };
@@ -3718,6 +3720,301 @@ impl Selector<'_> {
             }
             TernaryOp::UsdotAddU8I8x64ToI32x16 => {
                 self.emit_packed_dot_add(result_place, first, second, third, 16, false, true)
+            }
+        }
+    }
+
+    fn emit_packed_float_lane_binary(
+        &mut self,
+        result_place: PlaceId,
+        left: &StructuralArgument,
+        right: &StructuralArgument,
+        format: IeeeFloatFormat,
+        lane_count: usize,
+        op: FloatBinaryOp,
+    ) -> Result<(), String> {
+        let lane_bytes: u8 = match format {
+            IeeeFloatFormat::Binary32 => 4,
+            IeeeFloatFormat::Binary64 => 8,
+        };
+        self.resolve_packed_argument(left)?;
+        self.code.push(Instruction::Mov(P1, SCRATCH));
+        self.resolve_packed_argument(right)?;
+        self.code.push(Instruction::Mov(P2, SCRATCH));
+        self.local_address(result_place)?;
+        self.code.push(Instruction::Mov(P3, SCRATCH));
+        let loop_head = self.label();
+        let done = self.label();
+        self.code.extend([
+            Instruction::Imm(P0, lane_count as u64),
+            Instruction::Label(loop_head),
+            Instruction::JumpZero(P0, done),
+            Instruction::Mov(SCRATCH, P1),
+        ]);
+        self.load_le_bytes_to(P4, lane_bytes, false)?;
+        self.code.push(Instruction::Mov(SCRATCH, P2));
+        self.load_le_bytes_to(P5, lane_bytes, false)?;
+        match op {
+            FloatBinaryOp::AddF32x4
+            | FloatBinaryOp::AddF32x8
+            | FloatBinaryOp::AddF32x16
+            | FloatBinaryOp::AddF64x2 => {
+                self.emit_float_add_sub_nearest(P6, format, P4, P5, false);
+            }
+            FloatBinaryOp::SubF32x4 | FloatBinaryOp::SubF32x8 | FloatBinaryOp::SubF64x2 => {
+                self.emit_float_add_sub_nearest(P6, format, P4, P5, true);
+            }
+            FloatBinaryOp::MulF32x4
+            | FloatBinaryOp::MulF32x8
+            | FloatBinaryOp::MulF32x16
+            | FloatBinaryOp::MulF64x2 => {
+                self.emit_float_mul_nearest(P6, format, P4, P5);
+            }
+            FloatBinaryOp::DivF32x4 | FloatBinaryOp::DivF64x2 => {
+                self.emit_float_div_nearest(P6, format, P4, P5);
+            }
+            FloatBinaryOp::CmpEqF32x4 | FloatBinaryOp::CmpEqF32x8 | FloatBinaryOp::CmpEqF64x2 => {
+                self.emit_float_compare_mask(P6, FloatRelation::Equal, format, P4, P5);
+            }
+            FloatBinaryOp::CmpLtF32x4 | FloatBinaryOp::CmpLtF32x8 | FloatBinaryOp::CmpLtF64x2 => {
+                self.emit_float_compare_mask(P6, FloatRelation::Less, format, P4, P5);
+            }
+            FloatBinaryOp::CmpLeF32x4 | FloatBinaryOp::CmpLeF32x8 | FloatBinaryOp::CmpLeF64x2 => {
+                self.emit_float_compare_mask(P6, FloatRelation::LessOrEqual, format, P4, P5);
+            }
+            FloatBinaryOp::MinF32x4 | FloatBinaryOp::MinF32x8 | FloatBinaryOp::MinF64x2 => {
+                self.emit_float_min_max_num(P6, format, P4, P5, false);
+            }
+            FloatBinaryOp::MaxF32x4 | FloatBinaryOp::MaxF32x8 | FloatBinaryOp::MaxF64x2 => {
+                self.emit_float_min_max_num(P6, format, P4, P5, true);
+            }
+            FloatBinaryOp::ConcatPairF32x4ToF32x8 => unreachable!(),
+        }
+        self.code.push(Instruction::Mov(SCRATCH, P3));
+        self.store_le_bytes(P6, lane_bytes)?;
+        let step_reg = if lane_bytes == 8 {
+            STRIDE
+        } else {
+            self.code
+                .push(Instruction::Imm(SCRATCH, u64::from(lane_bytes)));
+            SCRATCH
+        };
+        self.code.extend([
+            Instruction::Add(P1, step_reg),
+            Instruction::Add(P2, step_reg),
+            Instruction::Add(P3, step_reg),
+            Instruction::Imm(RIGHT_SCRATCH, 1),
+            Instruction::Sub(P0, RIGHT_SCRATCH),
+            Instruction::Jump(loop_head),
+            Instruction::Label(done),
+        ]);
+        Ok(())
+    }
+
+    pub(super) fn packed_float_binary(
+        &mut self,
+        result_place: PlaceId,
+        operation: FloatBinaryOp,
+        left: &StructuralArgument,
+        right: &StructuralArgument,
+    ) -> Result<(), String> {
+        match operation {
+            FloatBinaryOp::ConcatPairF32x4ToF32x8 => {
+                self.resolve_packed_argument(left)?;
+                self.code.extend([
+                    Instruction::Mov(TEMP1, SCRATCH),
+                    Instruction::Load(P0, TEMP1),
+                    Instruction::Add(TEMP1, STRIDE),
+                    Instruction::Load(P1, TEMP1),
+                ]);
+                self.resolve_packed_argument(right)?;
+                self.code.extend([
+                    Instruction::Mov(TEMP1, SCRATCH),
+                    Instruction::Load(P2, TEMP1),
+                    Instruction::Add(TEMP1, STRIDE),
+                    Instruction::Load(P3, TEMP1),
+                ]);
+                self.local_address(result_place)?;
+                self.code.extend([
+                    Instruction::Store(SCRATCH, P0),
+                    Instruction::Add(SCRATCH, STRIDE),
+                    Instruction::Store(SCRATCH, P1),
+                    Instruction::Add(SCRATCH, STRIDE),
+                    Instruction::Store(SCRATCH, P2),
+                    Instruction::Add(SCRATCH, STRIDE),
+                    Instruction::Store(SCRATCH, P3),
+                ]);
+                Ok(())
+            }
+            FloatBinaryOp::AddF32x4
+            | FloatBinaryOp::SubF32x4
+            | FloatBinaryOp::MulF32x4
+            | FloatBinaryOp::DivF32x4
+            | FloatBinaryOp::CmpEqF32x4
+            | FloatBinaryOp::CmpLtF32x4
+            | FloatBinaryOp::CmpLeF32x4
+            | FloatBinaryOp::MinF32x4
+            | FloatBinaryOp::MaxF32x4 => self.emit_packed_float_lane_binary(
+                result_place,
+                left,
+                right,
+                IeeeFloatFormat::Binary32,
+                4,
+                operation,
+            ),
+            FloatBinaryOp::AddF32x8
+            | FloatBinaryOp::SubF32x8
+            | FloatBinaryOp::MulF32x8
+            | FloatBinaryOp::CmpEqF32x8
+            | FloatBinaryOp::CmpLtF32x8
+            | FloatBinaryOp::CmpLeF32x8
+            | FloatBinaryOp::MinF32x8
+            | FloatBinaryOp::MaxF32x8 => self.emit_packed_float_lane_binary(
+                result_place,
+                left,
+                right,
+                IeeeFloatFormat::Binary32,
+                8,
+                operation,
+            ),
+            FloatBinaryOp::AddF32x16 | FloatBinaryOp::MulF32x16 => self
+                .emit_packed_float_lane_binary(
+                    result_place,
+                    left,
+                    right,
+                    IeeeFloatFormat::Binary32,
+                    16,
+                    operation,
+                ),
+            FloatBinaryOp::AddF64x2
+            | FloatBinaryOp::SubF64x2
+            | FloatBinaryOp::MulF64x2
+            | FloatBinaryOp::DivF64x2
+            | FloatBinaryOp::CmpEqF64x2
+            | FloatBinaryOp::CmpLtF64x2
+            | FloatBinaryOp::CmpLeF64x2
+            | FloatBinaryOp::MinF64x2
+            | FloatBinaryOp::MaxF64x2 => self.emit_packed_float_lane_binary(
+                result_place,
+                left,
+                right,
+                IeeeFloatFormat::Binary64,
+                2,
+                operation,
+            ),
+        }
+    }
+
+    pub(super) fn packed_float_ternary(
+        &mut self,
+        result_place: PlaceId,
+        operation: FloatTernaryOp,
+        first: &StructuralArgument,
+        second: &StructuralArgument,
+        third: &StructuralArgument,
+    ) -> Result<(), String> {
+        match operation {
+            FloatTernaryOp::BitSelectF32x4 | FloatTernaryOp::BitSelectF32x8 => {
+                // `(second & first) | (third & !first)` word-by-word (2 words for F32x4, 4 for F32x8).
+                let word_count: u64 = if matches!(operation, FloatTernaryOp::BitSelectF32x8) {
+                    4
+                } else {
+                    2
+                };
+                self.resolve_packed_argument(first)?;
+                self.code.push(Instruction::Mov(P1, SCRATCH));
+                self.resolve_packed_argument(second)?;
+                self.code.push(Instruction::Mov(P2, SCRATCH));
+                self.resolve_packed_argument(third)?;
+                self.code.push(Instruction::Mov(P3, SCRATCH));
+                self.local_address(result_place)?;
+                self.code.push(Instruction::Mov(P6, SCRATCH));
+                let loop_head = self.label();
+                let done = self.label();
+                self.code.extend([
+                    Instruction::Imm(P0, word_count),
+                    Instruction::Label(loop_head),
+                    Instruction::JumpZero(P0, done),
+                    Instruction::Load(P4, P1), // mask
+                    Instruction::Load(P5, P2), // true_bits
+                    Instruction::Load(P7, P3), // false_bits
+                ]);
+                self.bitwise_regs(BitwiseOp::And, P8, P5, P4);
+                self.code.extend([
+                    Instruction::Imm(SCRATCH, u64::MAX),
+                    Instruction::Sub(SCRATCH, P4),
+                    Instruction::Mov(P4, SCRATCH),
+                ]);
+                self.bitwise_regs(BitwiseOp::And, P9, P7, P4);
+                self.bitwise_regs(BitwiseOp::Or, P8, P8, P9);
+                self.code.extend([
+                    Instruction::Store(P6, P8),
+                    Instruction::Add(P1, STRIDE),
+                    Instruction::Add(P2, STRIDE),
+                    Instruction::Add(P3, STRIDE),
+                    Instruction::Add(P6, STRIDE),
+                    Instruction::Imm(RIGHT_SCRATCH, 1),
+                    Instruction::Sub(P0, RIGHT_SCRATCH),
+                    Instruction::Jump(loop_head),
+                    Instruction::Label(done),
+                ]);
+                Ok(())
+            }
+            FloatTernaryOp::FmaF32x4
+            | FloatTernaryOp::FmaF32x8
+            | FloatTernaryOp::FmaF32x16
+            | FloatTernaryOp::FmaF64x2 => {
+                let (format, lane_bytes, lane_count): (IeeeFloatFormat, u8, u64) = match operation {
+                    FloatTernaryOp::FmaF32x4 => (IeeeFloatFormat::Binary32, 4, 4),
+                    FloatTernaryOp::FmaF32x8 => (IeeeFloatFormat::Binary32, 4, 8),
+                    FloatTernaryOp::FmaF32x16 => (IeeeFloatFormat::Binary32, 4, 16),
+                    FloatTernaryOp::FmaF64x2 => (IeeeFloatFormat::Binary64, 8, 2),
+                    FloatTernaryOp::BitSelectF32x4 | FloatTernaryOp::BitSelectF32x8 => {
+                        unreachable!()
+                    }
+                };
+                self.resolve_packed_argument(first)?;
+                self.code.push(Instruction::Mov(P1, SCRATCH));
+                self.resolve_packed_argument(second)?;
+                self.code.push(Instruction::Mov(P2, SCRATCH));
+                self.resolve_packed_argument(third)?;
+                self.code.push(Instruction::Mov(P3, SCRATCH));
+                self.local_address(result_place)?;
+                self.code.push(Instruction::Mov(P6, SCRATCH));
+                let loop_head = self.label();
+                let done = self.label();
+                self.code.extend([
+                    Instruction::Imm(P0, lane_count),
+                    Instruction::Label(loop_head),
+                    Instruction::JumpZero(P0, done),
+                    Instruction::Mov(SCRATCH, P1),
+                ]);
+                self.load_le_bytes_to(P4, lane_bytes, false)?;
+                self.code.push(Instruction::Mov(SCRATCH, P2));
+                self.load_le_bytes_to(P5, lane_bytes, false)?;
+                self.code.push(Instruction::Mov(SCRATCH, P3));
+                self.load_le_bytes_to(P7, lane_bytes, false)?;
+                self.emit_float_fma_nearest(P8, format, P4, P5, P7);
+                self.code.push(Instruction::Mov(SCRATCH, P6));
+                self.store_le_bytes(P8, lane_bytes)?;
+                let step_reg = if lane_bytes == 8 {
+                    STRIDE
+                } else {
+                    self.code
+                        .push(Instruction::Imm(SCRATCH, u64::from(lane_bytes)));
+                    SCRATCH
+                };
+                self.code.extend([
+                    Instruction::Add(P1, step_reg),
+                    Instruction::Add(P2, step_reg),
+                    Instruction::Add(P3, step_reg),
+                    Instruction::Add(P6, step_reg),
+                    Instruction::Imm(RIGHT_SCRATCH, 1),
+                    Instruction::Sub(P0, RIGHT_SCRATCH),
+                    Instruction::Jump(loop_head),
+                    Instruction::Label(done),
+                ]);
+                Ok(())
             }
         }
     }

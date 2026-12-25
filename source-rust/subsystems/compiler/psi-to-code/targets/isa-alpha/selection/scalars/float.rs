@@ -2928,4 +2928,145 @@ impl Selector<'_> {
             }
         }
     }
+
+    pub(super) fn emit_float_add_sub_nearest(
+        &mut self,
+        destination: Register,
+        format: IeeeFloatFormat,
+        left: Register,
+        right: Register,
+        subtract: bool,
+    ) {
+        self.emit_add_sub(
+            destination,
+            format,
+            left,
+            right,
+            subtract,
+            AlphaRounding::NearestEven,
+        );
+    }
+
+    pub(super) fn emit_float_mul_nearest(
+        &mut self,
+        destination: Register,
+        format: IeeeFloatFormat,
+        left: Register,
+        right: Register,
+    ) {
+        self.emit_multiply(destination, format, left, right, AlphaRounding::NearestEven);
+    }
+
+    pub(super) fn emit_float_div_nearest(
+        &mut self,
+        destination: Register,
+        format: IeeeFloatFormat,
+        left: Register,
+        right: Register,
+    ) {
+        self.emit_divide(destination, format, left, right, AlphaRounding::NearestEven);
+    }
+
+    pub(super) fn emit_float_fma_nearest(
+        &mut self,
+        destination: Register,
+        format: IeeeFloatFormat,
+        left: Register,
+        right: Register,
+        addend: Register,
+    ) {
+        self.emit_fma(
+            destination,
+            format,
+            left,
+            right,
+            addend,
+            AlphaRounding::NearestEven,
+        );
+    }
+
+    pub(super) fn emit_float_compare_mask(
+        &mut self,
+        destination: Register,
+        comparison: Relation,
+        format: IeeeFloatFormat,
+        left: Register,
+        right: Register,
+    ) {
+        let mask = match format {
+            IeeeFloatFormat::Binary32 => u64::from(u32::MAX),
+            IeeeFloatFormat::Binary64 => u64::MAX,
+        };
+        self.emit_split_ieee_float(left, format, TEMP1, TEMP2, None);
+        self.emit_split_ieee_float(right, format, TEMP3, TEMP4, None);
+        self.emit_ieee_float_compare_split(
+            FLOAT_OUT, comparison, format, TEMP1, TEMP2, TEMP3, TEMP4,
+        );
+        let is_false = self.label();
+        let done = self.label();
+        self.code.extend([
+            Instruction::JumpZero(FLOAT_OUT, is_false),
+            Instruction::Imm(destination, mask),
+            Instruction::Jump(done),
+            Instruction::Label(is_false),
+            Instruction::Imm(destination, 0),
+            Instruction::Label(done),
+        ]);
+    }
+
+    pub(super) fn emit_float_min_max_num(
+        &mut self,
+        destination: Register,
+        format: IeeeFloatFormat,
+        left: Register,
+        right: Register,
+        is_max: bool,
+    ) {
+        let inf = match format {
+            IeeeFloatFormat::Binary32 => 0x7f80_0000u64,
+            IeeeFloatFormat::Binary64 => 0x7ff0_0000_0000_0000u64,
+        };
+        self.emit_split_ieee_float(left, format, TEMP1, TEMP2, None);
+        self.emit_split_ieee_float(right, format, TEMP3, TEMP4, None);
+        let pick_left = self.label();
+        let pick_right = self.label();
+        let same_sign = self.label();
+        let both_neg = self.label();
+        let left_lt_right = self.label();
+        let left_ge_right = self.label();
+        let done = self.label();
+        // If left is NaN (`inf < left_abs`), return right; if right is NaN, return left.
+        self.code.extend([
+            Instruction::Imm(SCRATCH, inf),
+            Instruction::JumpLess(SCRATCH, TEMP2, pick_right),
+            Instruction::JumpLess(SCRATCH, TEMP4, pick_left),
+            Instruction::JumpEqual(TEMP1, TEMP3, same_sign),
+            // Different signs: left < right iff left is negative (`TEMP1 != 0`).
+            Instruction::JumpZero(TEMP1, left_ge_right),
+            Instruction::Jump(left_lt_right),
+            Instruction::Label(same_sign),
+            Instruction::JumpZero(TEMP1, both_neg),
+        ]);
+        // Wait: TEMP1 != 0 means both negative, TEMP1 == 0 means both positive.
+        // Swap label roles cleanly:
+        let both_pos = both_neg;
+        self.code.extend([
+            // Both negative: left < right iff right_abs < left_abs.
+            Instruction::JumpLess(TEMP4, TEMP2, left_lt_right),
+            Instruction::Jump(left_ge_right),
+            Instruction::Label(both_pos),
+            // Both positive: left < right iff left_abs < right_abs.
+            Instruction::JumpLess(TEMP2, TEMP4, left_lt_right),
+            Instruction::Label(left_ge_right),
+            Instruction::Jump(if is_max { pick_left } else { pick_right }),
+            Instruction::Label(left_lt_right),
+            Instruction::Jump(if is_max { pick_right } else { pick_left }),
+            Instruction::Label(pick_left),
+            Instruction::Mov(destination, left),
+            Instruction::Jump(done),
+            Instruction::Label(pick_right),
+            Instruction::Mov(destination, right),
+            Instruction::Label(done),
+        ]);
+    }
 }
