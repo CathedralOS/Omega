@@ -360,7 +360,7 @@ machine imports_match_profile(
         index >= table.entries.length -> false,
         table.entries[index].is_linux_syscall && profile != |target_profile_mod|::PROFILE_LINUX_X64 && profile != |target_profile_mod|::PROFILE_LINUX_ARM64 ->
             false,
-        !table.entries[index].is_linux_syscall && !|target_profile_mod|::profile_imports_through_pe(profile) && profile != |target_profile_mod|::PROFILE_MACOS_X64 && profile != |target_profile_mod|::PROFILE_MACOS_ARM64 ->
+        !table.entries[index].is_linux_syscall && !|target_profile_mod|::profile_imports_through_pe(profile) && |target_profile_mod|::profile_macho_platform(profile) == |target_profile_mod|::MACHO_PLATFORM_NONE ->
             false,
         _ -> imports_match_profile(table, profile, index + 1u64)
     }

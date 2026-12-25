@@ -10406,6 +10406,41 @@ public machine test_emit_macho_external_imports_and_refusals(
         0x100000000u64 +| arm.text_file_offset +| (bufs.workspace.slot_calls[1].text_offset as u64),
         data + 8
     );
+    require_ok(find_build_version_platform(image, 32, commands) == 1u32);
+
+    let ios_dev: |emitter|::EmittedNativeImage = emit_image(
+        @bufs.bound,
+        @bufs.bf_functions[..],
+        @bufs.bf_parameter_moves[..],
+        @bufs.bf_blocks[..],
+        @bufs.bf_instructions[..],
+        @bufs.bf_terminators[..],
+        @bufs.bf_trapping[..],
+        @bufs.bf_arg_rows[..],
+        |target_profile_mod|::PROFILE_IOS_ARM64,
+        @mutable bufs.workspace,
+        @mutable bufs.image_output[..]
+    );
+    require_ok(ios_dev.admitted && ios_dev.image_byte_length <= bufs.image_output.length && ios_dev.image_byte_length >= 32);
+    let ios_dev_img: @[u8] = @bufs.image_output[..ios_dev.image_byte_length];
+    require_ok(find_build_version_platform(ios_dev_img, 32, read_le_u32_test(ios_dev_img, 16)) == 2u32);
+
+    let ios_sim: |emitter|::EmittedNativeImage = emit_image(
+        @bufs.bound,
+        @bufs.bf_functions[..],
+        @bufs.bf_parameter_moves[..],
+        @bufs.bf_blocks[..],
+        @bufs.bf_instructions[..],
+        @bufs.bf_terminators[..],
+        @bufs.bf_trapping[..],
+        @bufs.bf_arg_rows[..],
+        |target_profile_mod|::PROFILE_IOS_ARM64_SIMULATOR,
+        @mutable bufs.workspace,
+        @mutable bufs.image_output[..]
+    );
+    require_ok(ios_sim.admitted && ios_sim.image_byte_length <= bufs.image_output.length && ios_sim.image_byte_length >= 32);
+    let ios_sim_img: @[u8] = @bufs.image_output[..ios_sim.image_byte_length];
+    require_ok(find_build_version_platform(ios_sim_img, 32, read_le_u32_test(ios_sim_img, 16)) == 7u32);
 
     bufs.bf_instructions[1].call_arg_count = 0;
     let missing_status: |emitter|::EmittedNativeImage = emit_image(
@@ -10480,6 +10515,29 @@ public machine test_emit_macho_external_imports_and_refusals(
                         match cmdsize < 8u64 || cmdsize > bytes.length - position {
                             true -> false,
                             false -> has_load_cmd(bytes, position + cmdsize, remaining - 1u32, wanted)
+                        }
+                }
+            }
+        }
+    }
+
+    machine find_build_version_platform(
+        bytes: @[u8],
+        position: u64,
+        remaining: u32
+    ) -> u32
+        terminates by remaining as u64 {
+        transition remaining == 0u32 || bytes.length < 12u64 || position > bytes.length - 12u64 {
+            true -> 0u32,
+            false -> {
+                let cmd: u32 = read_le_u32_test(bytes, position);
+                let cmdsize: u64 = read_le_u32_test(bytes, position + 4u64) as u64;
+                match cmd == 0x32u32 {
+                    true -> read_le_u32_test(bytes, position + 8u64),
+                    false ->
+                        match cmdsize < 8u64 || cmdsize > bytes.length - position {
+                            true -> 0u32,
+                            false -> find_build_version_platform(bytes, position + cmdsize, remaining - 1u32)
                         }
                 }
             }

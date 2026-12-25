@@ -36,7 +36,7 @@ public data MachoTestBufs {
     trie: ExportTrieTestBufs;
     dylib_roster: [|mimp|::TextSpan; 15];
     import_libs: [|mimp|::TextSpan; 16];
-    import_thunks: [|mimp|::MachoImportThunkSpec; 2];
+    import_thunks: [|mimp|::MachoImportThunkSpecU32; 2];
     bind_bytes: [u8; 64];
     placed_thunks: [|mimp|::PlacedImportThunk; 2];
     placed_slots: [|mimp|::PlacedBindingSlot; 2];
@@ -45,7 +45,7 @@ public data MachoTestBufs {
     fixup_img: [u8; 1024];
     fixup_rebases: [|mfix|::MachoRebasePointer; 2];
     fixup_imports: [|mfix|::MachoImportPointer; 2];
-    fixup_scratch: |mfix|::FixupValidateScratch;
+    fixup_dylibs: [|mimp|::TextSpan; 16];
     sym_inputs: [|memit|::SymtabSymbolInput; 2];
     nlist_buf: [u8; 64];
     strtab_buf: [u8; 64];
@@ -629,30 +629,30 @@ public machine test_macho_import_bind_and_thunk_pairing(
     assert_true(plan.status == |mimp|::IMPORT_OK && plan.dylib_count == 2u64);
 
     // Encode dyld bind opcode stream for ordinal 1, symbol "_write", __DATA seg 2, offset 8.
-    bufs.import_thunks[0] = |mimp|::MachoImportThunkSpec {
+    bufs.import_thunks[0] = |mimp|::MachoImportThunkSpecU32 {
         symbol: sym_span,
         bind_symbol: sym_span,
         text_offset: 0u64,
         data_offset: 8u64,
         library: libsys_span,
-        dylib_ordinal: 1u8
+        dylib_ordinal: 1u32
     };
-    let bind: |mimp|::BindEncodeResult = |mimp|::encode_macho_bind_info(@bufs.export_pool[..], @bufs.import_thunks[0..1], 2u8, @mutable bufs.bind_bytes[..]);
+    let bind: |mimp|::BindEncodeResult = |mimp|::encode_macho_bind_info_u32(@bufs.export_pool[..], @bufs.import_thunks[0..1], 2u8, @mutable bufs.bind_bytes[..]);
     assert_true(bind.status == |mimp|::IMPORT_OK && bind.bytes_written == 14u64);
     assert_true(bufs.bind_bytes[0] == 0x11u8 && bufs.bind_bytes[1] == 0x40u8 && bufs.bind_bytes[8] == 0u8 && bufs.bind_bytes[9] == 0x51u8 && bufs.bind_bytes[10] == 0x72u8
         && bufs.bind_bytes[11] == 8u8 && bufs.bind_bytes[12] == 0x90u8 && bufs.bind_bytes[13] == 0u8);
 
     // Dyld pointer slots must be aligned, strictly ordered and disjoint.
     bufs.import_thunks[1] = bufs.import_thunks[0];
-    assert_true(|mimp|::encode_macho_bind_info(@bufs.export_pool[..], @bufs.import_thunks[..], 2u8, @mutable bufs.bind_bytes[..]).status == |mimp|::IMPORT_ERR_BAD_THUNK);
+    assert_true(|mimp|::encode_macho_bind_info_u32(@bufs.export_pool[..], @bufs.import_thunks[..], 2u8, @mutable bufs.bind_bytes[..]).status == |mimp|::IMPORT_ERR_BAD_THUNK);
     bufs.import_thunks[1].data_offset = 0u64;
-    assert_true(|mimp|::encode_macho_bind_info(@bufs.export_pool[..], @bufs.import_thunks[..], 2u8, @mutable bufs.bind_bytes[..]).status == |mimp|::IMPORT_ERR_BAD_THUNK);
+    assert_true(|mimp|::encode_macho_bind_info_u32(@bufs.export_pool[..], @bufs.import_thunks[..], 2u8, @mutable bufs.bind_bytes[..]).status == |mimp|::IMPORT_ERR_BAD_THUNK);
     bufs.import_thunks[1].data_offset = 17u64;
-    assert_true(|mimp|::encode_macho_bind_info(@bufs.export_pool[..], @bufs.import_thunks[..], 2u8, @mutable bufs.bind_bytes[..]).status == |mimp|::IMPORT_ERR_BAD_THUNK);
+    assert_true(|mimp|::encode_macho_bind_info_u32(@bufs.export_pool[..], @bufs.import_thunks[..], 2u8, @mutable bufs.bind_bytes[..]).status == |mimp|::IMPORT_ERR_BAD_THUNK);
     bufs.import_thunks[1].data_offset = 0xfffffffffffffff8u64;
-    assert_true(|mimp|::encode_macho_bind_info(@bufs.export_pool[..], @bufs.import_thunks[..], 2u8, @mutable bufs.bind_bytes[..]).status == |mimp|::IMPORT_ERR_BAD_THUNK);
+    assert_true(|mimp|::encode_macho_bind_info_u32(@bufs.export_pool[..], @bufs.import_thunks[..], 2u8, @mutable bufs.bind_bytes[..]).status == |mimp|::IMPORT_ERR_BAD_THUNK);
     bufs.import_thunks[1].data_offset = 16u64;
-    assert_true(|mimp|::encode_macho_bind_info(@bufs.export_pool[..], @bufs.import_thunks[..], 2u8, @mutable bufs.bind_bytes[..]).status == |mimp|::IMPORT_OK);
+    assert_true(|mimp|::encode_macho_bind_info_u32(@bufs.export_pool[..], @bufs.import_thunks[..], 2u8, @mutable bufs.bind_bytes[..]).status == |mimp|::IMPORT_OK);
 
     // Decode & pair an AArch64 import thunk:
     // ADRP X16, +1 page (imm21=1 -> immlo=1 at bits 30:29 -> 0xb0000010);
@@ -749,15 +749,15 @@ public machine test_macho_loader_fixups_validation(
     bufs.fixup_img[647] = 0u8;
 
     // Encode bind opcodes into fixup_img[648..662].
-    bufs.import_thunks[0] = |mimp|::MachoImportThunkSpec {
+    bufs.import_thunks[0] = |mimp|::MachoImportThunkSpecU32 {
         symbol: sym_span,
         bind_symbol: sym_span,
         text_offset: 0u64,
         data_offset: 8u64,
         library: libsys_span,
-        dylib_ordinal: 1u8
+        dylib_ordinal: 1u32
     };
-    let bind: |mimp|::BindEncodeResult = |mimp|::encode_macho_bind_info(
+    let bind: |mimp|::BindEncodeResult = |mimp|::encode_macho_bind_info_u32(
         @bufs.export_pool[..],
         @bufs.import_thunks[0..1],
         2u8,
@@ -778,26 +778,26 @@ public machine test_macho_loader_fixups_validation(
         symbol: sym_span
     };
 
-    assert_true(|mfix|::validate_macho_loader_fixups_for_segment(
+    assert_true(|mfix|::validate_macho_loader_fixups_for_segment_with_dylibs(
         @bufs.fixup_img[..],
         @bufs.data_bytes[0..16],
         @bufs.export_pool[..],
         @bufs.fixup_rebases[0..1],
         @bufs.fixup_imports[0..1],
         2u8,
-        @mutable bufs.fixup_scratch
+        @mutable bufs.fixup_dylibs[..]
     ) == |mfix|::FIXUP_OK);
 
     // Non-zero import slot in final_data must reject.
     bufs.data_bytes[8] = 1u8;
-    assert_true(|mfix|::validate_macho_loader_fixups_for_segment(
+    assert_true(|mfix|::validate_macho_loader_fixups_for_segment_with_dylibs(
         @bufs.fixup_img[..],
         @bufs.data_bytes[0..16],
         @bufs.export_pool[..],
         @bufs.fixup_rebases[0..1],
         @bufs.fixup_imports[0..1],
         2u8,
-        @mutable bufs.fixup_scratch
+        @mutable bufs.fixup_dylibs[..]
     ) == |mfix|::FIXUP_ERR_INVALID);
 }
 
@@ -857,15 +857,15 @@ public machine test_macho_end_to_end_executable_emission_and_loader_mapping(
     );
     assert_true(reb.status == |mreb|::REBASE_OK && reb.byte_len > 0u64);
 
-    bufs.import_thunks[0] = |mimp|::MachoImportThunkSpec {
+    bufs.import_thunks[0] = |mimp|::MachoImportThunkSpecU32 {
         symbol: sym_write,
         bind_symbol: sym_write,
         text_offset: 0u64,
         data_offset: 8u64,
         library: libsys_span,
-        dylib_ordinal: 1u8
+        dylib_ordinal: 1u32
     };
-    let bind: |mimp|::BindEncodeResult = |mimp|::encode_macho_bind_info(@bufs.export_pool[..], @bufs.import_thunks[0..1], 2u8, @mutable bufs.bind_bytes[..]);
+    let bind: |mimp|::BindEncodeResult = |mimp|::encode_macho_bind_info_u32(@bufs.export_pool[..], @bufs.import_thunks[0..1], 2u8, @mutable bufs.bind_bytes[..]);
     assert_true(bind.status == |mimp|::IMPORT_OK && bind.bytes_written > 0u64);
 
     // Pre-plan to obtain text/data/bss virtual addresses for symtab and preferred pointer.
@@ -977,14 +977,14 @@ public machine test_macho_end_to_end_executable_emission_and_loader_mapping(
         install_name: libsys_span,
         symbol: sym_write
     };
-    assert_true(|mfix|::validate_macho_loader_fixups_for_segment(
+    assert_true(|mfix|::validate_macho_loader_fixups_for_segment_with_dylibs(
         @bufs.emit_out[0..emitted.bytes_written],
         @bufs.data_bytes[0..16],
         @bufs.export_pool[..],
         @bufs.fixup_rebases[0..1],
         @bufs.fixup_imports[0..1],
         2u8,
-        @mutable bufs.fixup_scratch
+        @mutable bufs.fixup_dylibs[..]
     ) == |mfix|::FIXUP_OK);
 
     // 3. Parse and verify the ad-hoc CodeDirectory identifier embedded in the emitted container.
@@ -1966,16 +1966,16 @@ public machine test_emit_macho_and_imports_fail_closed(
         @mutable bufs.arm64_out[..]
     ).status == |memit|::EMIT_ERR_INVALID_INPUT);
 
-    // 3. encode_macho_bind_info rejects empty, OOB, and NUL-containing bind_symbol as IMPORT_ERR_BAD_THUNK.
-    let bad_empty_thunk: [|mimp|::MachoImportThunkSpec; 1] = [|mimp|::MachoImportThunkSpec { symbol: |mimp|::TextSpan { start: 0u64, len: 0u64 }, bind_symbol: |mimp|::TextSpan { start: 0u64, len: 0u64 }, text_offset: 0u64, data_offset: 0u64, library: |mimp|::TextSpan { start: 0u64, len: 0u64 }, dylib_ordinal: 1u8 }];
-    assert_true(|mimp|::encode_macho_bind_info(@pool_with_nul[..], @bad_empty_thunk[..], 2u8, @mutable bufs.bind_bytes[..]).status == |mimp|::IMPORT_ERR_BAD_THUNK);
+    // 3. encode_macho_bind_info_u32 rejects empty, OOB, and NUL-containing bind_symbol as IMPORT_ERR_BAD_THUNK.
+    let bad_empty_thunk: [|mimp|::MachoImportThunkSpecU32; 1] = [|mimp|::MachoImportThunkSpecU32 { symbol: |mimp|::TextSpan { start: 0u64, len: 0u64 }, bind_symbol: |mimp|::TextSpan { start: 0u64, len: 0u64 }, text_offset: 0u64, data_offset: 0u64, library: |mimp|::TextSpan { start: 0u64, len: 0u64 }, dylib_ordinal: 1u32 }];
+    assert_true(|mimp|::encode_macho_bind_info_u32(@pool_with_nul[..], @bad_empty_thunk[..], 2u8, @mutable bufs.bind_bytes[..]).status == |mimp|::IMPORT_ERR_BAD_THUNK);
 
-    let bad_nul_thunk: [|mimp|::MachoImportThunkSpec; 1] = [|mimp|::MachoImportThunkSpec { symbol: |mimp|::TextSpan { start: 0u64, len: 4u64 }, bind_symbol: |mimp|::TextSpan { start: 0u64, len: 4u64 }, text_offset: 0u64, data_offset: 0u64, library: |mimp|::TextSpan { start: 0u64, len: 0u64 }, dylib_ordinal: 1u8 }];
-    assert_true(|mimp|::encode_macho_bind_info(@pool_with_nul[..], @bad_nul_thunk[..], 2u8, @mutable bufs.bind_bytes[..]).status == |mimp|::IMPORT_ERR_BAD_THUNK);
+    let bad_nul_thunk: [|mimp|::MachoImportThunkSpecU32; 1] = [|mimp|::MachoImportThunkSpecU32 { symbol: |mimp|::TextSpan { start: 0u64, len: 4u64 }, bind_symbol: |mimp|::TextSpan { start: 0u64, len: 4u64 }, text_offset: 0u64, data_offset: 0u64, library: |mimp|::TextSpan { start: 0u64, len: 0u64 }, dylib_ordinal: 1u32 }];
+    assert_true(|mimp|::encode_macho_bind_info_u32(@pool_with_nul[..], @bad_nul_thunk[..], 2u8, @mutable bufs.bind_bytes[..]).status == |mimp|::IMPORT_ERR_BAD_THUNK);
 
     // Positive twin: clean bind_symbol "_c" succeeds.
-    let ok_thunk: [|mimp|::MachoImportThunkSpec; 1] = [|mimp|::MachoImportThunkSpec { symbol: |mimp|::TextSpan { start: 4u64, len: 2u64 }, bind_symbol: |mimp|::TextSpan { start: 4u64, len: 2u64 }, text_offset: 0u64, data_offset: 0u64, library: |mimp|::TextSpan { start: 0u64, len: 0u64 }, dylib_ordinal: 1u8 }];
-    assert_true(|mimp|::encode_macho_bind_info(@pool_with_nul[..], @ok_thunk[..], 2u8, @mutable bufs.bind_bytes[..]).status == |mimp|::IMPORT_OK);
+    let ok_thunk: [|mimp|::MachoImportThunkSpecU32; 1] = [|mimp|::MachoImportThunkSpecU32 { symbol: |mimp|::TextSpan { start: 4u64, len: 2u64 }, bind_symbol: |mimp|::TextSpan { start: 4u64, len: 2u64 }, text_offset: 0u64, data_offset: 0u64, library: |mimp|::TextSpan { start: 0u64, len: 0u64 }, dylib_ordinal: 1u32 }];
+    assert_true(|mimp|::encode_macho_bind_info_u32(@pool_with_nul[..], @ok_thunk[..], 2u8, @mutable bufs.bind_bytes[..]).status == |mimp|::IMPORT_OK);
 
     // 4. build_macho_rebase_info rejects unknown symbol_section (> SECTION_BSS) as REBASE_ERR_BAD_SYMBOL.
     let bad_sec_reloc: [|mreb|::RelocationInput; 1] = [|mreb|::RelocationInput { kind: |mreb|::RELOC_ABSOLUTE64, section: |mreb|::SECTION_DATA, offset: 0u64, byte_width: 8u64, symbol_valid: true, symbol_section: 4u8, symbol_offset: 0u64, addend: 0i64 }];
@@ -2233,7 +2233,7 @@ public machine test_wired_all_image_macho_entrypoints(
     let empty_bytes: [u8; 0] = [];
     let empty_ptrs: [|mfix|::MachoRebasePointer; 0] = [];
     let empty_imps: [|mfix|::MachoImportPointer; 0] = [];
-    assert_true(|m_ep|::macho_validate_loader_fixups(@bad_img[..], @empty_bytes[..], "", @empty_ptrs[..], @empty_imps[..], 2u8, @mutable bufs.fixup_scratch) != |mfix|::FIXUP_OK);
+    assert_true(|m_ep|::macho_validate_loader_fixups(@bad_img[..], @empty_bytes[..], "", @empty_ptrs[..], @empty_imps[..], 2u8, @mutable bufs.fixup_dylibs[..]) != |mfix|::FIXUP_OK);
     let lay: |mmap|::FinalImageLayout = |mmap|::FinalImageLayout {
         stack_size: 0,
         text_address: 0x100000000u64,

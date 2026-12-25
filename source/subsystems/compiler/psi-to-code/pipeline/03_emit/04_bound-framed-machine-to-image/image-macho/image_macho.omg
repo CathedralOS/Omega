@@ -78,9 +78,9 @@ public machine macho_validate_loader_fixups(
     fixup_pointers: @[|im_fix|::MachoRebasePointer],
     imports: @[|im_fix|::MachoImportPointer],
     expected_data_segment: u8,
-    scratch: @mutable |im_fix|::FixupValidateScratch
+    dylibs: @mutable [|im_imp|::TextSpan]
 ) -> u8 {
-    |im_fix|::validate_macho_loader_fixups_for_segment(bytes, final_data, pool, fixup_pointers, imports, expected_data_segment, scratch)
+    |im_fix|::validate_macho_loader_fixups_for_segment_with_dylibs(bytes, final_data, pool, fixup_pointers, imports, expected_data_segment, dylibs)
 }
 
 public machine macho_validate_executable_mapping(
