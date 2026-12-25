@@ -1238,3 +1238,40 @@ public machine test_selection_names_reset_bumps_epoch_across_reuses()
     require_true(|symbols|::intern_name(@mutable typed.selection_names, "fresh") == 1u32);
     require_true(|symbols|::intern_name(@mutable typed.selection_names, "gamma") == 2u32);
 }
+
+public machine test_type_refusal_discriminants_and_local_carried_lifetimes()
+    satisfies TypeSystemIndicesTests::run
+    crashes? Trap {
+    // Discriminants 28..32 match Rust TypeRefusalKind; Omega-only refined refusals stay disjoint at 33..34.
+    require_true(|side|::TYPE_REFUSAL_INVALID_ARRAY_EXTENT == 28u8);
+    require_true(|side|::TYPE_REFUSAL_INVALID_LIFETIME_ARGUMENT == 29u8);
+    require_true(|side|::TYPE_REFUSAL_VISITOR_PRECONDITION == 30u8);
+    require_true(|side|::TYPE_REFUSAL_VISITOR_TYPE_REQUIREMENT == 31u8);
+    require_true(|side|::TYPE_REFUSAL_INSPECTOR_PRECONDITION == 32u8);
+    require_true(|side|::TYPE_REFUSAL_REFINED_BLOCKING == 33u8);
+    require_true(|side|::TYPE_REFUSAL_REFINED_SUSPENSION == 34u8);
+
+    mutable table: |side|::LocalCarriedLifetimeTable;
+    mutable entries: [|side|::LocalCarriedLifetimeEntry; 2];
+    |side|::local_carried_lifetimes_reset(@mutable table);
+    require_true(|side|::local_carried_lifetimes_record(@mutable table, @mutable entries[..], 10u32, 0u32) == |side|::CARRIED_LIFETIME_OK);
+    require_true(|side|::local_carried_lifetimes_record(@mutable table, @mutable entries[..], 10u32, 0u32) == |side|::CARRIED_LIFETIME_OK);
+    require_true(table.count == 1u64);
+    require_true(|side|::local_carried_lifetimes_record(@mutable table, @mutable entries[..], 10u32, 1u32) == |side|::CARRIED_LIFETIME_OK);
+    require_true(table.count == 2u64);
+    require_true(|side|::local_carried_lifetimes_record(@mutable table, @mutable entries[..], 10u32, 2u32) == |side|::CARRIED_LIFETIME_CAPACITY);
+    require_true(|side|::local_carried_lifetimes_contains(@table, @entries[..], 10u32, 1u32));
+    require_true(!|side|::local_carried_lifetimes_contains(@table, @entries[..], 11u32, 1u32));
+
+    let only_zero: [u32; 1] = [0u32];
+    let zero_and_one: [u32; 2] = [0u32, 1u32];
+    require_true(|side|::local_carried_lifetimes_has_unrelated(@table, @entries[..], 10u32, @only_zero[..]));
+    require_true(!|side|::local_carried_lifetimes_has_unrelated(@table, @entries[..], 10u32, @zero_and_one[..]));
+
+    mutable copied: [u32; 2] = [0u32, 0u32];
+    let copy_ok: |side|::CopyCarriedLifetimesResult = |side|::local_carried_lifetimes_copy_from_binding(@table, @entries[..], 10u32, @mutable copied[..], 0u64);
+    require_true(copy_ok.status == |side|::CARRIED_LIFETIME_OK && copy_ok.count == 2u64 && copied[0] == 0u32 && copied[1] == 1u32);
+    mutable tiny: [u32; 1] = [0u32];
+    let copy_full: |side|::CopyCarriedLifetimesResult = |side|::local_carried_lifetimes_copy_from_binding(@table, @entries[..], 10u32, @mutable tiny[..], 0u64);
+    require_true(copy_full.status == |side|::CARRIED_LIFETIME_CAPACITY && copy_full.count == 1u64);
+}

@@ -8581,3 +8581,390 @@ public machine test_transition_unsuffixed_literal_pattern_lands_at_subject()
     |patterns|::check_pattern(@tables.spellings, @tables, @resolved, @parameters.items[..], t_bad, @mutable typed);
     require_ok(!|tside|::is_ok(@typed) && typed.refusal.kind == |tside|::TYPE_REFUSAL_TYPE_MISMATCH);
 }
+
+public machine test_pinned_call_and_explicit_local_lifetimes_reject_unrelated_intersection_inputs()
+    satisfies PolicyIntegerBindingTests::run
+    crashes? Trap {
+    // Mirrors Rust commit 8fd0989e:
+    //   data Plan<'storage> { value: u64; }
+    //   data Pair<'storage> { first: @'storage [u8]; second: @'storage [u8]; }
+    //   nested combine<'storage>(a: @'storage [u8], b: @'storage [u8]) -> Pair<'storage>
+    //   nested borrow_use<'plan, 'view>(plan: @mutable Plan<'plan>, pair: Pair<'view>)
+    //   nested retain<'storage>(plan: @mutable Plan<'storage>, pair: Pair<'storage>)
+    //   nested pin<'storage>(pair: Pair<'storage>)
+    let text: @[u8] = "a b storage plan view Plan Pair u8 combine borrow_use retain pin x y pair";
+    mutable tables: |trees|::SyntaxTreeTables;
+    |trees|::clear(@mutable tables);
+    tables.text.sources[0].generation = 1u32;
+    |fixtures|::prepare(@mutable tables.spellings, text);
+
+    // Caller lifetime params: 'a (0..1), 'b (2..3)
+    // Callee lifetime params: 'storage (4..11), 'plan (12..16), 'view (17..21)
+    tables.generics.lifetimes[0] = make_ident(0, 1);
+    tables.generics.lifetimes[1] = make_ident(2, 3);
+    tables.generics.lifetimes[2] = make_ident(4, 11);
+    tables.generics.lifetimes[3] = make_ident(12, 16);
+    tables.generics.lifetimes[4] = make_ident(17, 21);
+    tables.generics.lifetime_count = 5u32;
+
+    // Type names: Plan (22..26), Pair (27..31), u8 (32..34)
+    tables.type_references.names[0] = make_ident(22, 26);
+    tables.type_references.names[1] = make_ident(27, 31);
+    tables.type_references.names[2] = make_ident(32, 34);
+    tables.type_references.used = 3u64;
+
+    // Type lifetimes: 'a (0), 'b (1), 'storage (2), 'plan (3), 'view (4)
+    tables.type_references.lifetimes[0] = make_ident(0, 1);
+    tables.type_references.lifetimes[1] = make_ident(2, 3);
+    tables.type_references.lifetimes[2] = make_ident(4, 11);
+    tables.type_references.lifetimes[3] = make_ident(12, 16);
+    tables.type_references.lifetimes[4] = make_ident(17, 21);
+    tables.type_references.lifetime_count = 5u64;
+
+    // TypeReferenceNodes (1-based handles = index + 1):
+    // 1: u8
+    // 2: [u8]
+    // 3: @'a [u8]
+    // 4: @'b [u8]
+    // 5: @'storage [u8]
+    // 6: Pair<'storage>
+    // 7: Pair<'a>
+    // 8: Pair (elided)
+    // 9: Plan<'a>
+    // 10: @mutable Plan<'a>
+    // 11: Plan<'plan>
+    // 12: @mutable Plan<'plan>
+    // 13: Pair<'view>
+    // 14: Plan<'storage>
+    // 15: @mutable Plan<'storage>
+    tables.type_references.nodes[0] = |types|::TypeReferenceNode::Named { name: |types|::StaticName { path: make_span(2, 1),.. } };
+    tables.type_references.nodes[1] = |types|::TypeReferenceNode::Slice { element_type: make_handle(0) };
+    tables.type_references.nodes[2] = |types|::TypeReferenceNode::Reference {
+        access: |semantics|::REF_SHARED,
+        referee: make_handle(1),
+        lifetime: make_ident(0, 1)
+    };
+    tables.type_references.nodes[3] = |types|::TypeReferenceNode::Reference {
+        access: |semantics|::REF_SHARED,
+        referee: make_handle(1),
+        lifetime: make_ident(2, 3)
+    };
+    tables.type_references.nodes[4] = |types|::TypeReferenceNode::Reference {
+        access: |semantics|::REF_SHARED,
+        referee: make_handle(1),
+        lifetime: make_ident(4, 11)
+    };
+    tables.type_references.nodes[5] = |types|::TypeReferenceNode::Generic {
+        base_name: |types|::StaticName { path: make_span(1, 1), .. },
+        lifetime_arguments: make_span(2, 1),
+        arguments: |rel|::PageHandleSpan { .. }
+    };
+    tables.type_references.nodes[6] = |types|::TypeReferenceNode::Generic {
+        base_name: |types|::StaticName { path: make_span(1, 1), .. },
+        lifetime_arguments: make_span(0, 1),
+        arguments: |rel|::PageHandleSpan { .. }
+    };
+    tables.type_references.nodes[7] = |types|::TypeReferenceNode::Named { name: |types|::StaticName { path: make_span(1, 1),.. } };
+    tables.type_references.nodes[8] = |types|::TypeReferenceNode::Generic {
+        base_name: |types|::StaticName { path: make_span(0, 1), .. },
+        lifetime_arguments: make_span(0, 1),
+        arguments: |rel|::PageHandleSpan { .. }
+    };
+    tables.type_references.nodes[9] = |types|::TypeReferenceNode::Reference {
+        access: |semantics|::REF_MUTABLE,
+        referee: make_handle(8),
+        lifetime: make_ident(0, 1)
+    };
+    tables.type_references.nodes[10] = |types|::TypeReferenceNode::Generic {
+        base_name: |types|::StaticName { path: make_span(0, 1), .. },
+        lifetime_arguments: make_span(3, 1),
+        arguments: |rel|::PageHandleSpan { .. }
+    };
+    tables.type_references.nodes[11] = |types|::TypeReferenceNode::Reference {
+        access: |semantics|::REF_MUTABLE,
+        referee: make_handle(10),
+        lifetime: make_ident(12, 16)
+    };
+    tables.type_references.nodes[12] = |types|::TypeReferenceNode::Generic {
+        base_name: |types|::StaticName { path: make_span(1, 1), .. },
+        lifetime_arguments: make_span(4, 1),
+        arguments: |rel|::PageHandleSpan { .. }
+    };
+    tables.type_references.nodes[13] = |types|::TypeReferenceNode::Generic {
+        base_name: |types|::StaticName { path: make_span(0, 1), .. },
+        lifetime_arguments: make_span(2, 1),
+        arguments: |rel|::PageHandleSpan { .. }
+    };
+    tables.type_references.nodes[14] = |types|::TypeReferenceNode::Reference {
+        access: |semantics|::REF_MUTABLE,
+        referee: make_handle(13),
+        lifetime: make_ident(4, 11)
+    };
+    tables.type_references.count = 15u64;
+
+    mutable parameters: |machines|::ParameterPage;
+    // Caller params: 0=plan:@mutable Plan<'a>, 1=x:@'a [u8], 2=y:@'b [u8], 3=y_same:@'a [u8]
+    parameters.items[0] = |machines|::StateParameterNode { name: make_ident(12, 16), type_reference: make_handle(9), .. };
+    parameters.items[1] = |machines|::StateParameterNode { name: make_ident(65, 66), type_reference: make_handle(2), .. };
+    parameters.items[2] = |machines|::StateParameterNode { name: make_ident(67, 68), type_reference: make_handle(3), .. };
+    parameters.items[3] = |machines|::StateParameterNode { name: make_ident(67, 68), type_reference: make_handle(2), .. };
+    // combine params: 4=@'storage [u8], 5=@'storage [u8]
+    parameters.items[4] = |machines|::StateParameterNode { name: make_ident(0, 1), type_reference: make_handle(4), .. };
+    parameters.items[5] = |machines|::StateParameterNode { name: make_ident(2, 3), type_reference: make_handle(4), .. };
+    // borrow_use params: 6=@mutable Plan<'plan>, 7=Pair<'view>
+    parameters.items[6] = |machines|::StateParameterNode { name: make_ident(12, 16), type_reference: make_handle(11), .. };
+    parameters.items[7] = |machines|::StateParameterNode { name: make_ident(69, 73), type_reference: make_handle(12), .. };
+    // retain params: 8=@mutable Plan<'storage>, 9=Pair<'storage>
+    parameters.items[8] = |machines|::StateParameterNode { name: make_ident(12, 16), type_reference: make_handle(14), .. };
+    parameters.items[9] = |machines|::StateParameterNode { name: make_ident(69, 73), type_reference: make_handle(5), .. };
+    // pin param: 10=Pair<'storage>
+    parameters.items[10] = |machines|::StateParameterNode { name: make_ident(69, 73), type_reference: make_handle(5), .. };
+    parameters.used = 11u32;
+
+    // Nested machines: 0=combine, 1=borrow_use, 2=retain, 3=pin
+    tables.nested_machines.items[0] = |machines|::Machine {
+        generics: |decl|::GenericParameters { lifetime_parameters: make_span(2, 1), .. },
+        parameters: make_span(4, 2),
+        return_type: make_handle(5),
+        ..
+    };
+    tables.nested_machines.items[1] = |machines|::Machine {
+        generics: |decl|::GenericParameters { lifetime_parameters: make_span(3, 2), .. },
+        parameters: make_span(6, 2),
+        ..
+    };
+    tables.nested_machines.items[2] = |machines|::Machine {
+        generics: |decl|::GenericParameters { lifetime_parameters: make_span(2, 1), .. },
+        parameters: make_span(8, 2),
+        ..
+    };
+    tables.nested_machines.items[3] = |machines|::Machine {
+        generics: |decl|::GenericParameters { lifetime_parameters: make_span(2, 1), .. },
+        parameters: make_span(10, 1),
+        ..
+    };
+    tables.nested_machines.used = 4u32;
+
+    mutable resolved: |rside|::ResolvedSyntaxSideTable;
+    |rside|::init_side_table(@mutable resolved);
+    let plan_sym: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_PARAMETER, |rside|::ROOT_SYMBOL, 1u32, false, 0u32, 0u64, 0u64);
+    let x_sym: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_PARAMETER, |rside|::ROOT_SYMBOL, 2u32, false, 1u32, 0u64, 0u64);
+    let y_sym: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_PARAMETER, |rside|::ROOT_SYMBOL, 3u32, false, 2u32, 0u64, 0u64);
+    let y_same_sym: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_PARAMETER, |rside|::ROOT_SYMBOL, 4u32, false, 3u32, 0u64, 0u64);
+    let combine_sym: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_STATE, |rside|::ROOT_SYMBOL, 5u32, false, 0u32, 0u64, 0u64);
+    let borrow_use_sym: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_STATE, |rside|::ROOT_SYMBOL, 6u32, false, 1u32, 0u64, 0u64);
+    let retain_sym: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_STATE, |rside|::ROOT_SYMBOL, 7u32, false, 2u32, 0u64, 0u64);
+    let pin_sym: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_STATE, |rside|::ROOT_SYMBOL, 8u32, false, 3u32, 0u64, 0u64);
+    let pair_sym: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_LOCAL, |rside|::ROOT_SYMBOL, 9u32, false, 0u32, 0u64, 0u64);
+    let pair_same_sym: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_LOCAL, |rside|::ROOT_SYMBOL, 10u32, false, 1u32, 0u64, 0u64);
+    let pair_explicit_sym: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_LOCAL, |rside|::ROOT_SYMBOL, 11u32, false, 2u32, 0u64, 0u64);
+
+    // Expressions:
+    // 0: plan, 1: x, 2: y, 3: y_same, 4: pair, 5: pair_same
+    // 6: combine(x, y), 7: combine(x, y_same)
+    // 8: borrow_use(plan, pair), 9: retain(plan, pair_same), 10: retain(plan, pair), 11: pin::<'a>(pair)
+    tables.expressions.nodes[0] = |exprs|::ExpressionNode::Name { .. };
+    tables.expressions.nodes[1] = |exprs|::ExpressionNode::Name { .. };
+    tables.expressions.nodes[2] = |exprs|::ExpressionNode::Name { .. };
+    tables.expressions.nodes[3] = |exprs|::ExpressionNode::Name { .. };
+    tables.expressions.nodes[4] = |exprs|::ExpressionNode::Name { .. };
+    tables.expressions.nodes[5] = |exprs|::ExpressionNode::Name { .. };
+    resolved.expr_syms[0] = plan_sym;
+    resolved.expr_syms[1] = x_sym;
+    resolved.expr_syms[2] = y_sym;
+    resolved.expr_syms[3] = y_same_sym;
+    resolved.expr_syms[4] = pair_sym;
+    resolved.expr_syms[5] = pair_same_sym;
+
+    tables.expressions.expression_handles[0] = make_handle(1);
+    tables.expressions.expression_handles[1] = make_handle(2);
+    tables.expressions.expression_handles[2] = make_handle(1);
+    tables.expressions.expression_handles[3] = make_handle(3);
+    tables.expressions.expression_handles[4] = make_handle(0);
+    tables.expressions.expression_handles[5] = make_handle(4);
+    tables.expressions.expression_handles[6] = make_handle(0);
+    tables.expressions.expression_handles[7] = make_handle(5);
+    tables.expressions.expression_handles[8] = make_handle(0);
+    tables.expressions.expression_handles[9] = make_handle(4);
+    tables.expressions.expression_handles[10] = make_handle(4);
+    tables.expressions.handle_count = 11u32;
+
+    tables.expressions.lifetimes[0] = make_ident(0, 1);
+    tables.expressions.lifetime_count = 1u32;
+
+    tables.expressions.nodes[6] = |exprs|::ExpressionNode::Call {
+        slot: |exprs|::store_call(@mutable tables.expressions, |exprs|::TableCallExpression { arguments: make_span(0, 2),.. })
+    };
+    tables.expressions.nodes[7] = |exprs|::ExpressionNode::Call {
+        slot: |exprs|::store_call(@mutable tables.expressions, |exprs|::TableCallExpression { arguments: make_span(2, 2),.. })
+    };
+    tables.expressions.nodes[8] = |exprs|::ExpressionNode::Call {
+        slot: |exprs|::store_call(@mutable tables.expressions, |exprs|::TableCallExpression { arguments: make_span(4, 2),.. })
+    };
+    tables.expressions.nodes[9] = |exprs|::ExpressionNode::Call {
+        slot: |exprs|::store_call(@mutable tables.expressions, |exprs|::TableCallExpression { arguments: make_span(6, 2),.. })
+    };
+    tables.expressions.nodes[10] = |exprs|::ExpressionNode::Call {
+        slot: |exprs|::store_call(@mutable tables.expressions, |exprs|::TableCallExpression { arguments: make_span(8, 2),.. })
+    };
+    tables.expressions.nodes[11] = |exprs|::ExpressionNode::Call {
+        slot: |exprs|::store_call(
+            @mutable tables.expressions,
+            |exprs|::TableCallExpression {
+                arguments: make_span(10, 1),
+                lifetime_arguments: make_span(0, 1),
+                ..
+            }
+        )
+    };
+    tables.expressions.count = 12u64;
+
+    mutable typed: |tside|::TypedSyntaxSideTable;
+    |type_declarations|::init_typed_side_table(@resolved, @mutable typed);
+    typed.call_targets[6] = combine_sym;
+    typed.call_targets[7] = combine_sym;
+    typed.call_targets[8] = borrow_use_sym;
+    typed.call_targets[9] = retain_sym;
+    typed.call_targets[10] = retain_sym;
+    typed.call_targets[11] = pin_sym;
+
+    mutable local_ctx: |work|::LocalTypeContext;
+    |work|::init_local_type_context(@mutable local_ctx);
+    local_ctx.machine_lifetime_parameters = make_span(0, 2);
+    local_ctx.machine_parameters = make_span(0, 3);
+
+    // Record `let pair: Pair = combine(x, y);` (elided local carrying 'a and 'b)
+    |finish|::record_local_binding_lifetimes(
+        @tables.spellings,
+        @tables,
+        @resolved,
+        @parameters.items[..],
+        @mutable local_ctx,
+        pair_sym,
+        make_handle(7),
+        make_handle(6),
+        |tside|::TYPE_NONE,
+        false,
+        @mutable typed
+    );
+    require_ok(|tside|::is_ok(@typed));
+
+    // Record `let pair_same: Pair = combine(x, y_same);` (elided local carrying only 'a)
+    |finish|::record_local_binding_lifetimes(
+        @tables.spellings,
+        @tables,
+        @resolved,
+        @parameters.items[..],
+        @mutable local_ctx,
+        pair_same_sym,
+        make_handle(7),
+        make_handle(7),
+        |tside|::TYPE_NONE,
+        false,
+        @mutable typed
+    );
+    require_ok(|tside|::is_ok(@typed));
+
+    // Positive 1: covariant shared-view intersection passes into separate-lifetime consumer `borrow_use(plan, pair)`.
+    |finish|::check_shared_call_lifetimes(
+        @tables.spellings,
+        @tables,
+        @resolved,
+        @parameters.items[..],
+        @local_ctx,
+        make_handle(8),
+        make_handle(0),
+        borrow_use_sym,
+        make_span(4, 2),
+        0u64,
+        1u64,
+        @mutable typed
+    );
+    require_ok(|tside|::is_ok(@typed));
+
+    // Positive 2: same caller lifetime satisfies writable-pinned callee `retain(plan, pair_same)`.
+    |finish|::check_shared_call_lifetimes(
+        @tables.spellings,
+        @tables,
+        @resolved,
+        @parameters.items[..],
+        @local_ctx,
+        make_handle(9),
+        make_handle(0),
+        retain_sym,
+        make_span(6, 2),
+        0u64,
+        1u64,
+        @mutable typed
+    );
+    require_ok(|tside|::is_ok(@typed));
+
+    // Negative 1: passing intersection result into writable-pinned callee `retain(plan, pair)` fails closed.
+    |finish|::check_shared_call_lifetimes(
+        @tables.spellings,
+        @tables,
+        @resolved,
+        @parameters.items[..],
+        @local_ctx,
+        make_handle(10),
+        make_handle(0),
+        retain_sym,
+        make_span(8, 2),
+        0u64,
+        1u64,
+        @mutable typed
+    );
+    require_ok(typed.refusal.kind == |tside|::TYPE_REFUSAL_INVALID_LIFETIME_ARGUMENT);
+
+    // Negative 2: explicit local lifetime annotation `let pair_explicit: Pair<'a> = combine(x, y);` fails closed.
+    typed.refusal = |tside|::TypeRefusal { .. };
+    |finish|::record_local_binding_lifetimes(
+        @tables.spellings,
+        @tables,
+        @resolved,
+        @parameters.items[..],
+        @mutable local_ctx,
+        pair_explicit_sym,
+        make_handle(6),
+        make_handle(6),
+        |tside|::TYPE_NONE,
+        false,
+        @mutable typed
+    );
+    require_ok(typed.refusal.kind == |tside|::TYPE_REFUSAL_INVALID_LIFETIME_ARGUMENT);
+
+    // Negative 3: explicit static call lifetime pinning `pin::<'a>(pair)` fails closed.
+    typed.refusal = |tside|::TypeRefusal { .. };
+    |finish|::check_shared_call_lifetimes(
+        @tables.spellings,
+        @tables,
+        @resolved,
+        @parameters.items[..],
+        @local_ctx,
+        make_handle(11),
+        make_handle(0),
+        pin_sym,
+        make_span(10, 1),
+        0u64,
+        1u64,
+        @mutable typed
+    );
+    require_ok(typed.refusal.kind == |tside|::TYPE_REFUSAL_INVALID_LIFETIME_ARGUMENT);
+
+    // Negative 4: assigning intersection result into explicitly annotated local `pair_explicit = combine(x, y);` fails closed.
+    typed.refusal = |tside|::TypeRefusal { .. };
+    |finish|::record_local_binding_lifetimes(
+        @tables.spellings,
+        @tables,
+        @resolved,
+        @parameters.items[..],
+        @mutable local_ctx,
+        pair_explicit_sym,
+        |rel|::PageHandle { .. },
+        make_handle(6),
+        |tside|::TYPE_NONE,
+        true,
+        @mutable typed
+    );
+    require_ok(typed.refusal.kind == |tside|::TYPE_REFUSAL_INVALID_LIFETIME_ARGUMENT);
+}

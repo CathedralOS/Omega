@@ -1628,6 +1628,7 @@ machine resolve_refusal_label(
         |symbols|::REFUSAL_INVALID_COMPUTED_MEASURE -> "omega: source name resolution failed (REFUSAL_INVALID_COMPUTED_MEASURE)",
         |symbols|::REFUSAL_INVALID_COMPILER_MACHINE_DECLARATION -> "omega: source name resolution failed (REFUSAL_INVALID_COMPILER_MACHINE_DECLARATION)",
         |symbols|::REFUSAL_INVALID_IMPORTED_INTERFACE -> "omega: source name resolution failed (REFUSAL_INVALID_IMPORTED_INTERFACE)",
+        |symbols|::REFUSAL_PRIVATE_INTERFACE -> "omega: source name resolution failed (REFUSAL_PRIVATE_INTERFACE)",
         _ -> "omega: source name resolution failed"
     }
 }
@@ -1670,6 +1671,9 @@ machine source_check_error(
                 |types|::TYPE_REFUSAL_UNSUPPORTED_MATHEMATICS -> "omega: source type checking failed (UNSUPPORTED_MATHEMATICS)",
                 |types|::TYPE_REFUSAL_INVALID_ARRAY_EXTENT -> "omega: source type checking failed (INVALID_ARRAY_EXTENT)",
                 |types|::TYPE_REFUSAL_INVALID_LIFETIME_ARGUMENT -> "omega: source type checking failed (INVALID_LIFETIME_ARGUMENT)",
+                |types|::TYPE_REFUSAL_VISITOR_PRECONDITION -> "omega: source type checking failed (VISITOR_PRECONDITION)",
+                |types|::TYPE_REFUSAL_VISITOR_TYPE_REQUIREMENT -> "omega: source type checking failed (VISITOR_TYPE_REQUIREMENT)",
+                |types|::TYPE_REFUSAL_INSPECTOR_PRECONDITION -> "omega: source type checking failed (INSPECTOR_PRECONDITION)",
                 |types|::TYPE_REFUSAL_REFINED_BLOCKING -> "omega: source type checking failed (REFINED_BLOCKING)",
                 |types|::TYPE_REFUSAL_REFINED_SUSPENSION -> "omega: source type checking failed (REFINED_SUSPENSION)",
                 _ -> "omega: source type checking failed"

@@ -3447,3 +3447,135 @@ public machine test_boundary_requirement_const_generic_call_arguments()
         }
     };
 }
+
+public machine test_public_machine_interface_rejects_private_types_and_allows_public_and_callable_aliases()
+    satisfies ResolveSyntaxTests::run
+    crashes? Trap {
+    let source: @[u8] = "PrivData PubData PrivAlias CallAlias pub_fn priv_fn p1 p2 p3 n1 n2 n3 n4";
+    mutable tables: |trees|::SyntaxTreeTables;
+    |trees|::clear(@mutable tables);
+    tables.text.sources[0].generation = 1u32;
+    mutable signatures: |machines|::MachinePage;
+    mutable parameters: |machines|::ParameterPage;
+    mutable clauses: |machines|::ClausePage;
+    mutable resolved: |rside|::ResolvedSyntaxSideTable;
+    |resolver|::init_side_table(@mutable resolved);
+
+    // Index private data, public data, private non-callable alias, and private callable alias.
+    let priv_data: |decl|::DataDefinition = |decl|::DataDefinition { name: make_ident(0, 8), is_public: false, .. };
+    let pub_data: |decl|::DataDefinition = |decl|::DataDefinition { name: make_ident(9, 16), is_public: true, .. };
+    _ = |resolver|::index_data_definition(source, @tables, priv_data, 0u32, @mutable resolved);
+    _ = |resolver|::index_data_definition(source, @tables, pub_data, 1u32, @mutable resolved);
+
+    tables.type_references.names[0] = make_ident(0, 8);
+    tables.type_references.names[1] = make_ident(9, 16);
+    tables.type_references.used = 2u64;
+    tables.type_references.nodes[0] = |types|::TypeReferenceNode::Named { name: |types|::StaticName { path: make_span(0, 1),.. } };
+    tables.type_references.nodes[1] = |types|::TypeReferenceNode::Named { name: |types|::StaticName { path: make_span(1, 1),.. } };
+    tables.type_references.nodes[2] = |types|::TypeReferenceNode::Callable { signature: make_handle(0) };
+    tables.type_references.nodes[3] = |types|::TypeReferenceNode::Reference {
+        access: 0u8,
+        referee: make_handle(0),
+        lifetime: |ids|::ident_missing()
+    };
+    tables.type_references.names[2] = make_ident(17, 26);
+    tables.type_references.names[3] = make_ident(27, 36);
+    tables.type_references.used = 4u64;
+    tables.type_references.nodes[4] = |types|::TypeReferenceNode::Named { name: |types|::StaticName { path: make_span(2, 1),.. } };
+    tables.type_references.nodes[5] = |types|::TypeReferenceNode::Named { name: |types|::StaticName { path: make_span(3, 1),.. } };
+    tables.type_references.count = 6u64;
+
+    let priv_alias: |decl|::TypeAliasDefinition = |decl|::TypeAliasDefinition {
+        name: make_ident(17, 26),
+        is_public: false,
+        expansion: make_handle(0),
+        ..
+    };
+    let call_alias: |decl|::TypeAliasDefinition = |decl|::TypeAliasDefinition {
+        name: make_ident(27, 36),
+        is_public: false,
+        expansion: make_handle(2),
+        ..
+    };
+    _ = |resolver|::index_type_alias(source, @tables, priv_alias, 2u32, @mutable resolved);
+    _ = |resolver|::index_type_alias(source, @tables, call_alias, 3u32, @mutable resolved);
+
+    // Positive 1: public machine accepting public data passes.
+    parameters.items[0] = |machines|::StateParameterNode { name: make_ident(52, 54), type_reference: make_handle(1), .. };
+    parameters.used = 1u32;
+    let pub_ok: |machines|::Machine = |machines|::Machine {
+        is_public: true,
+        parameters: make_span(0, 1),
+        return_type: make_handle(1),
+        span: |rel|::SyntaxSourceSpan {
+            source_id: 0u32,
+            span: |rel|::SyntaxSpan { start: 37u32, end: 43u32 }
+        },
+        ..
+    };
+    |resolver|::resolve_machine_header(source, @tables, @signatures, @parameters, @clauses, pub_ok, |rside|::ROOT_SYMBOL, @mutable resolved);
+    require_ok(|resolver|::is_ok(@resolved));
+
+    // Positive 2: private machine accepting private data passes.
+    parameters.items[0] = |machines|::StateParameterNode { name: make_ident(55, 57), type_reference: make_handle(0), .. };
+    let priv_ok: |machines|::Machine = |machines|::Machine {
+        is_public: false,
+        parameters: make_span(0, 1),
+        return_type: make_handle(0),
+        span: |rel|::SyntaxSourceSpan {
+            source_id: 0u32,
+            span: |rel|::SyntaxSpan { start: 44u32, end: 51u32 }
+        },
+        ..
+    };
+    |resolver|::resolve_machine_header(source, @tables, @signatures, @parameters, @clauses, priv_ok, |rside|::ROOT_SYMBOL, @mutable resolved);
+    require_ok(|resolver|::is_ok(@resolved));
+
+    // Positive 3: public machine accepting private callable alias passes (matches Rust bodies.rs:1189).
+    parameters.items[0] = |machines|::StateParameterNode { name: make_ident(58, 60), type_reference: make_handle(5), .. };
+    let pub_callable_ok: |machines|::Machine = |machines|::Machine {
+        is_public: true,
+        parameters: make_span(0, 1),
+        return_type: make_handle(1),
+        span: |rel|::SyntaxSourceSpan {
+            source_id: 0u32,
+            span: |rel|::SyntaxSpan { start: 37u32, end: 43u32 }
+        },
+        ..
+    };
+    |resolver|::resolve_machine_header(source, @tables, @signatures, @parameters, @clauses, pub_callable_ok, |rside|::ROOT_SYMBOL, @mutable resolved);
+    require_ok(|resolver|::is_ok(@resolved));
+
+    // Negative 1: public machine accepting private data fails with REFUSAL_PRIVATE_INTERFACE.
+    parameters.items[0] = |machines|::StateParameterNode { name: make_ident(61, 63), type_reference: make_handle(0), .. };
+    |resolver|::resolve_machine_header(source, @tables, @signatures, @parameters, @clauses, pub_ok, |rside|::ROOT_SYMBOL, @mutable resolved);
+    require_ok(resolved.refusal.kind == |resolver|::REFUSAL_PRIVATE_INTERFACE);
+
+    // Negative 2: public machine accepting borrowed private data fails with REFUSAL_PRIVATE_INTERFACE.
+    resolved.refusal = |rside|::ResolveRefusal { .. };
+    parameters.items[0] = |machines|::StateParameterNode { name: make_ident(64, 66), type_reference: make_handle(3), .. };
+    |resolver|::resolve_machine_header(source, @tables, @signatures, @parameters, @clauses, pub_ok, |rside|::ROOT_SYMBOL, @mutable resolved);
+    require_ok(resolved.refusal.kind == |resolver|::REFUSAL_PRIVATE_INTERFACE);
+
+    // Negative 3: public machine accepting private non-callable alias fails with REFUSAL_PRIVATE_INTERFACE.
+    resolved.refusal = |rside|::ResolveRefusal { .. };
+    parameters.items[0] = |machines|::StateParameterNode { name: make_ident(67, 69), type_reference: make_handle(4), .. };
+    |resolver|::resolve_machine_header(source, @tables, @signatures, @parameters, @clauses, pub_ok, |rside|::ROOT_SYMBOL, @mutable resolved);
+    require_ok(resolved.refusal.kind == |resolver|::REFUSAL_PRIVATE_INTERFACE);
+
+    // Negative 4: public machine returning private data fails with REFUSAL_PRIVATE_INTERFACE.
+    resolved.refusal = |rside|::ResolveRefusal { .. };
+    parameters.items[0] = |machines|::StateParameterNode { name: make_ident(70, 72), type_reference: make_handle(1), .. };
+    let pub_bad_ret: |machines|::Machine = |machines|::Machine {
+        is_public: true,
+        parameters: make_span(0, 1),
+        return_type: make_handle(0),
+        span: |rel|::SyntaxSourceSpan {
+            source_id: 0u32,
+            span: |rel|::SyntaxSpan { start: 37u32, end: 43u32 }
+        },
+        ..
+    };
+    |resolver|::resolve_machine_header(source, @tables, @signatures, @parameters, @clauses, pub_bad_ret, |rside|::ROOT_SYMBOL, @mutable resolved);
+    require_ok(resolved.refusal.kind == |resolver|::REFUSAL_PRIVATE_INTERFACE);
+}

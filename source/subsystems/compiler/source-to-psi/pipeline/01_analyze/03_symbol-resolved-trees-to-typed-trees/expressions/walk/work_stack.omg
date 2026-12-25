@@ -63,15 +63,26 @@ public data ExprWorkStack {
     len: u64;
 }
 
+public data LocalTypeRefEntry [copy] {
+    binding_symbol: u32;
+    type_reference: |rel|::PageHandle;
+}
+
 public data LocalTypeContext {
     machine_symbol: u32;
     machine_result: u32;
+    machine_lifetime_parameters: |rel|::PageHandleSpan;
+    machine_parameters: |rel|::PageHandleSpan;
     in_const_declaration: bool8;
     predicate: |rel|::PageHandle;
     return_type: |rel|::PageHandle;
     table: |local_ty|::LocalTypeTable;
     rows: [|local_ty|::LocalTypeRow; LOCAL_TYPE_CAPACITY];
     slots: [|local_ty|::LocalTypeSlot; LOCAL_TYPE_CAPACITY * 2u64];
+    local_type_refs: [LocalTypeRefEntry; LOCAL_TYPE_CAPACITY];
+    local_type_refs_count: u64;
+    local_carried_table: |tside|::LocalCarriedLifetimeTable;
+    local_carried_entries: [|tside|::LocalCarriedLifetimeEntry; LOCAL_TYPE_CAPACITY];
 }
 
 machine init_local_type_context(
@@ -79,8 +90,12 @@ machine init_local_type_context(
 ) {
     context.machine_result = |tside|::TYPE_NONE;
     context.machine_symbol = 0;
+    context.machine_lifetime_parameters = |rel|::PageHandleSpan { .. };
+    context.machine_parameters = |rel|::PageHandleSpan { .. };
     context.predicate = |rel|::PageHandle { .. };
     context.return_type = |rel|::PageHandle { .. };
+    context.local_type_refs_count = 0u64;
+    |tside|::local_carried_lifetimes_reset(@mutable context.local_carried_table);
     |local_ty|::local_type_table_reset(@mutable context.table, @mutable context.slots[..]);
 }
 

@@ -102,6 +102,8 @@ public const REFUSAL_AMBIGUOUS_MEMBERSHIP: u8 = |rside|::REFUSAL_AMBIGUOUS_MEMBE
 
 public const REFUSAL_DUPLICATE_MEMBER: u8 = |rside|::REFUSAL_DUPLICATE_MEMBER;
 
+public const REFUSAL_PRIVATE_INTERFACE: u8 = |rside|::REFUSAL_PRIVATE_INTERFACE;
+
 public data NamePool = |rside|::NamePool;
 
 public data ResolveRefusal = |rside|::ResolveRefusal;
@@ -2878,7 +2880,224 @@ public machine resolve_machine_header_with_stack(
         }
     };
     |enqueue|::enqueue_signature(source, tables, parameters, declaration, machine_sym, stack, resolved);
-    drain_worklist(source, tables, signatures, parameters, stack, resolved)
+    drain_worklist(source, tables, signatures, parameters, stack, resolved);
+    check_public_machine_interface(tables, parameters, declaration, machine_sym, stack, resolved)
+
+    machine is_public_interface_machine(
+        declaration: |machines|::Machine,
+        machine_sym: u32,
+        resolved: @ResolvedSyntaxSideTable
+    ) -> bool8 {
+        match declaration.is_public {
+            true -> true,
+            false ->
+                match machine_sym > 0u32 && (machine_sym as u64) <= MAX_SYMBOLS {
+                    true -> {
+                        let parent_sym: u32 = resolved.symbol_parent[(machine_sym - 1u32) as u64];
+                        match parent_sym > 0u32 && (parent_sym as u64) <= MAX_SYMBOLS {
+                            true -> {
+                                let parent_slot: u64 = (parent_sym - 1u32) as u64;
+                                match parent_slot < resolved.symbol_kind.length && parent_slot < resolved.symbol_is_public.length {
+                                    true -> resolved.symbol_kind[parent_slot] == |rside|::KIND_CONFORMANCE && resolved.symbol_is_public[parent_slot],
+                                    false -> false
+                                }
+                            },
+                            false -> false
+                        }
+                    },
+                    false -> false
+                }
+        }
+    }
+
+    machine exposes_private_symbol(
+        resolved: @ResolvedSyntaxSideTable,
+        symbol: u32
+    ) -> bool8 {
+        transition symbol == SYMBOL_NONE || (symbol as u64) > MAX_SYMBOLS {
+            true -> false,
+            false -> {
+                let slot: u64 = (symbol - 1u32) as u64;
+                transition resolved.symbol_is_public[slot] {
+                    true -> false,
+                    false ->
+                        match resolved.symbol_kind[slot] {
+                            |rside|::KIND_DATA -> true,
+                            |rside|::KIND_TRAIT -> true,
+                            KIND_TYPE_ALIAS -> !resolved.callable_alias[slot],
+                            _ -> false
+                        }
+                }
+            }
+        }
+    }
+
+    machine push_interface_arg_span(
+        tables: @|trees|::SyntaxTreeTables,
+        span_handles: |rel|::PageHandleSpan,
+        owner_sym: u32,
+        stack: @mutable WorkStack,
+        resolved: @mutable ResolvedSyntaxSideTable
+    ) {
+        let first: u64 = span_handles.start.arena_index as u64;
+        let count: u64 = span_handles.count as u64;
+        transition {
+            count == 0u64 || first == 0u64 || !|primitives|::is_ok(resolved) -> {},
+            first - 1u64 > tables.type_references.arguments.length || count > tables.type_references.arguments.length - (first - 1u64) -> {},
+            _ -> walk_args(tables, first - 1u64, count, 0u64, owner_sym, stack, resolved)
+        }
+
+        machine walk_args(
+            tables: @|trees|::SyntaxTreeTables,
+            base: u64,
+            total: u64,
+            offset: u64,
+            owner_sym: u32,
+            stack: @mutable WorkStack,
+            resolved: @mutable ResolvedSyntaxSideTable
+        )
+            requires base <= tables.type_references.arguments.length && total <= tables.type_references.arguments.length - base && offset <= total
+            terminates by total - offset {
+            transition offset < total && |primitives|::is_ok(resolved) {
+                false -> {},
+                true -> {
+                    |primitives|::push_work(stack, |primitives|::WORK_TYPE, tables.type_references.arguments[base + offset], owner_sym, resolved);
+                    walk_args(tables, base, total, offset + 1u64, owner_sym, stack, resolved)
+                }
+            }
+        }
+    }
+
+    machine check_interface_type_ref(
+        tables: @|trees|::SyntaxTreeTables,
+        root_type_reference: |rel|::PageHandle,
+        span: |rel|::SyntaxSpan,
+        owner_sym: u32,
+        stack: @mutable WorkStack,
+        resolved: @mutable ResolvedSyntaxSideTable
+    ) {
+        |primitives|::reset_work_stack(stack);
+        |primitives|::push_work(stack, |primitives|::WORK_TYPE, root_type_reference, owner_sym, resolved);
+        drain_interface_stack(tables, span, owner_sym, stack, resolved, |primitives|::WORKLIST_FUEL)
+
+        machine drain_interface_stack(
+            tables: @|trees|::SyntaxTreeTables,
+            span: |rel|::SyntaxSpan,
+            owner_sym: u32,
+            stack: @mutable WorkStack,
+            resolved: @mutable ResolvedSyntaxSideTable,
+            fuel: u64
+        )
+            terminates by fuel {
+            transition fuel > 0u64 && stack.len > 0u64 && |primitives|::is_ok(resolved) {
+                false -> {
+                    match fuel == 0u64 && stack.len > 0u64 && |primitives|::is_ok(resolved) {
+                        true -> |primitives|::record_refusal(resolved, REFUSAL_INVALID_HANDLE, span.start as u64, span.end as u64, owner_sym, SYMBOL_NONE),
+                        false -> {}
+                    };
+                },
+                true -> {
+                    let top_index: u64 = stack.len - 1u64;
+                    stack.len = top_index;
+                    transition top_index < |primitives|::WORKLIST_CAP {
+                        false -> {},
+                        true -> {
+                            let type_reference: |rel|::PageHandle = stack.items[top_index].handle;
+                            let slot: u64 = (type_reference.arena_index -| 1u32) as u64;
+                            match type_reference.arena_index == 0u32 || slot >= tables.type_references.count || slot >= tables.type_references.nodes.length
+                                    || slot >= MAX_TYPE_SYMS {
+                                true -> {},
+                                false -> {
+                                    let resolved_sym: u32 = resolved.type_syms[slot];
+                                    match exposes_private_symbol(resolved, resolved_sym) {
+                                        true ->
+                                            |primitives|::record_refusal(
+                                                resolved,
+                                                REFUSAL_PRIVATE_INTERFACE,
+                                                span.start as u64,
+                                                span.end as u64,
+                                                resolved_sym,
+                                                SYMBOL_NONE
+                                            ),
+                                        false ->
+                                            match tables.type_references.nodes[slot] {
+                                                |types|::TypeReferenceNode::Named { .. } -> {},
+                                                |types|::TypeReferenceNode::Unit -> {},
+                                                |types|::TypeReferenceNode::SomeOpening { .. } -> {},
+                                                |types|::TypeReferenceNode::ConstExpression { .. } -> {},
+                                                |types|::TypeReferenceNode::StaticSelection { .. } -> {},
+                                                |types|::TypeReferenceNode::ConstructorCarrier { .. } -> {},
+                                                |types|::TypeReferenceNode::Callable { .. } -> {},
+                                                |types|::TypeReferenceNode::Reference { referee,.. } ->
+                                                    |primitives|::push_work(stack, |primitives|::WORK_TYPE, referee, owner_sym, resolved),
+                                                |types|::TypeReferenceNode::Slice { element_type } ->
+                                                    |primitives|::push_work(stack, |primitives|::WORK_TYPE, element_type, owner_sym, resolved),
+                                                |types|::TypeReferenceNode::FixedArray { element_type,.. } ->
+                                                    |primitives|::push_work(stack, |primitives|::WORK_TYPE, element_type, owner_sym, resolved),
+                                                |types|::TypeReferenceNode::Constrained { base_type,.. } ->
+                                                    |primitives|::push_work(stack, |primitives|::WORK_TYPE, base_type, owner_sym, resolved),
+                                                |types|::TypeReferenceNode::Generic { arguments,.. } ->
+                                                    push_interface_arg_span(tables, arguments, owner_sym, stack, resolved)
+                                            }
+                                    };
+                                }
+                            };
+                            drain_interface_stack(tables, span, owner_sym, stack, resolved, fuel - 1u64)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine check_public_machine_interface(
+        tables: @|trees|::SyntaxTreeTables,
+        parameters: @|machines|::ParameterPage,
+        declaration: |machines|::Machine,
+        machine_sym: u32,
+        stack: @mutable WorkStack,
+        resolved: @mutable ResolvedSyntaxSideTable
+    ) {
+        transition {
+            !|primitives|::is_ok(resolved) || !is_public_interface_machine(declaration, machine_sym, resolved) -> {},
+            _ -> {
+                let param_span: |rel|::PageHandleSpan = declaration.parameters;
+                let first: u64 = param_span.start.arena_index as u64;
+                let count: u64 = param_span.count as u64;
+                match count > 0u64 && first > 0u64 && first - 1u64 <= parameters.items.length && count <= parameters.items.length - (first - 1u64)
+                        && first - 1u64 + count <= (parameters.used as u64) {
+                    true -> walk_interface_params(tables, parameters, first - 1u64, count, 0u64, machine_sym, stack, resolved),
+                    false -> {}
+                };
+                match |primitives|::is_ok(resolved) && declaration.return_type.arena_index != 0u32 {
+                    true -> check_interface_type_ref(tables, declaration.return_type, declaration.span.span, machine_sym, stack, resolved),
+                    false -> {}
+                };
+            }
+        }
+
+        machine walk_interface_params(
+            tables: @|trees|::SyntaxTreeTables,
+            parameters: @|machines|::ParameterPage,
+            base: u64,
+            total: u64,
+            offset: u64,
+            owner_sym: u32,
+            stack: @mutable WorkStack,
+            resolved: @mutable ResolvedSyntaxSideTable
+        )
+            requires base <= parameters.items.length && total <= parameters.items.length - base && offset <= total
+            terminates by total - offset {
+            transition offset < total && |primitives|::is_ok(resolved) {
+                false -> {},
+                true -> {
+                    let parameter: |machines|::StateParameterNode = parameters.items[base + offset];
+                    check_interface_type_ref(tables, parameter.type_reference, parameter.name.source_span.span, owner_sym, stack, resolved);
+                    walk_interface_params(tables, parameters, base, total, offset + 1u64, owner_sym, stack, resolved)
+                }
+            }
+        }
+    }
 }
 
 machine resolve_single_machine_body_with_stack(

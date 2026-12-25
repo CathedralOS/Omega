@@ -976,6 +976,18 @@ machine drain_expr_worklist(
                                     };
                                     |domains|::check_binding_domain(source, tables, resolved, local_sym, work.handle, destination, typed);
                                     record_local_binding(local_ctx, local_sym, final_ty, typed);
+                                    record_local_stmt_lifetimes(
+                                        source,
+                                        tables,
+                                        resolved,
+                                        parameters,
+                                        local_ctx,
+                                        work.index,
+                                        local_sym,
+                                        work.handle,
+                                        final_ty,
+                                        typed
+                                    );
                                 },
                                 TypeWorkKind::CheckAssign -> {
                                     match work.handle.arena_index > 0u32 {
@@ -1024,13 +1036,15 @@ machine drain_expr_worklist(
                                                                             match at > 0 && at <= resolved.expr_syms.length && at <= tables.expressions.nodes.length
                                                                                     && tables.expressions.nodes[at - 1] in |exprs|::ExpressionNode::Name {
                                                                                 true ->
-                                                                                    |domains|::check_binding_domain(
+                                                                                    record_assign_local_lifetimes(
                                                                                         source,
                                                                                         tables,
                                                                                         resolved,
+                                                                                        parameters,
+                                                                                        local_ctx,
                                                                                         resolved.expr_syms[at - 1],
                                                                                         value.value,
-                                                                                        |tside|::TypeEvidence::Assigned,
+                                                                                        target_ty,
                                                                                         typed
                                                                                     ),
                                                                                 false -> {}
@@ -1339,4 +1353,66 @@ machine check_local_callable_collision(
         true -> |type_declarations|::check_callable_binding_collision(resolved, local_sym, ann_ty, span, typed),
         false -> {}
     }
+}
+
+machine record_local_stmt_lifetimes(
+    source: @|spelling_pool|::StringPool,
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    parameters: @[|machines|::StateParameterNode],
+    local_ctx: @mutable |work|::LocalTypeContext,
+    stmt_index: u32,
+    local_sym: u32,
+    initializer: |rel|::PageHandle,
+    final_ty: u32,
+    typed: @mutable |tside|::TypedSyntaxSideTable
+) {
+    let local_stmt_slot: u64 = stmt_index as u64;
+    let local_type_ref: |rel|::PageHandle = match local_stmt_slot < tables.statements.statements.length {
+        true ->
+            match tables.statements.statements[local_stmt_slot] {
+                |flow|::StatementNode::LocalData { slot as local_data_slot } ->
+                    match (local_data_slot as u64) < tables.statements.local_data.length {
+                        true -> tables.statements.local_data[local_data_slot as u64].type_reference,
+                        false -> |rel|::PageHandle { .. }
+                    },
+                _ -> |rel|::PageHandle { .. }
+            },
+        false -> |rel|::PageHandle { .. }
+    };
+    |finish|::record_local_binding_lifetimes(source, tables, resolved, parameters, local_ctx, local_sym, local_type_ref, initializer, final_ty, false, typed);
+}
+
+machine record_assign_local_lifetimes(
+    source: @|spelling_pool|::StringPool,
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    parameters: @[|machines|::StateParameterNode],
+    local_ctx: @mutable |work|::LocalTypeContext,
+    target_sym: u32,
+    rhs_value: |rel|::PageHandle,
+    target_ty: u32,
+    typed: @mutable |tside|::TypedSyntaxSideTable
+) {
+    match target_sym > 0u32 && ((target_sym - 1u32) as u64) < |rside|::MAX_SYMBOLS && resolved.symbol_kind[(target_sym - 1u32) as u64] == |rside|::KIND_LOCAL {
+        true ->
+            |finish|::record_local_binding_lifetimes(
+                source,
+                tables,
+                resolved,
+                parameters,
+                local_ctx,
+                target_sym,
+                |rel|::PageHandle { .. },
+                rhs_value,
+                target_ty,
+                true,
+                typed
+            ),
+        false -> {}
+    };
+    match |tside|::is_ok(typed) {
+        true -> |domains|::check_binding_domain(source, tables, resolved, target_sym, rhs_value, |tside|::TypeEvidence::Assigned, typed),
+        false -> {}
+    };
 }

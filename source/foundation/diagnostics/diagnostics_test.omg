@@ -149,7 +149,32 @@ public machine test_refusal_kind_identities_across_families(
     let exp1: [u8; 50] = "resolution:private_declaration_in_public_interface";
     require_true(second_value.ok && bytes_eq(@bufs.out[..], second_value.next_pos, @exp1[..]));
 
-    // Out-of-range refusal code fails closed.
+    // Verify 361st RefusalKind and adjacent shifted family base indices.
+    let k_defect: |rk|::RefusalKind = |rk|::refusal_kind_new(|rk|::REFUSAL_FAMILY_RESOLUTION, |rk|::REFUSAL_RESOLUTION_RESOLUTION_STATE_DEFECT);
+    let defect_out: |rids|::IdentityCopyResult = |rk|::refusal_kind_write_identity(k_defect, @mutable bufs.out[..], 0);
+    let exp_defect: [u8; 34] = "resolution:resolution_state_defect";
+    require_true(defect_out.ok && bytes_eq(@bufs.out[..], defect_out.next_pos, @exp_defect[..]));
+
+    let k_imported: |rk|::RefusalKind = |rk|::refusal_kind_new(|rk|::REFUSAL_FAMILY_RESOLUTION, |rk|::REFUSAL_RESOLUTION_INVALID_IMPORTED_INTERFACE);
+    require_true(|rk|::refusal_kind_is_some(k_imported));
+    let imported_out: |rids|::IdentityCopyResult = |rk|::refusal_kind_write_identity(k_imported, @mutable bufs.out[..], 0);
+    let exp_imported: [u8; 37] = "resolution:invalid_imported_interface";
+    require_true(imported_out.ok && bytes_eq(@bufs.out[..], imported_out.next_pos, @exp_imported[..]));
+
+    let k_typing: |rk|::RefusalKind = |rk|::refusal_kind_new(|rk|::REFUSAL_FAMILY_TYPING, |rk|::REFUSAL_TYPING_PATTERN_FIELD_NOT_FOUND);
+    let typing_out: |rids|::IdentityCopyResult = |rk|::refusal_kind_write_identity(k_typing, @mutable bufs.out[..], 0);
+    let exp_typing: [u8; 30] = "typing:pattern_field_not_found";
+    require_true(typing_out.ok && bytes_eq(@bufs.out[..], typing_out.next_pos, @exp_typing[..]));
+
+    let k_cli: |rk|::RefusalKind = |rk|::refusal_kind_new(|rk|::REFUSAL_FAMILY_CLI, |rk|::REFUSAL_CLI_SAVED_PROGRAM_INVALID);
+    let cli_out: |rids|::IdentityCopyResult = |rk|::refusal_kind_write_identity(k_cli, @mutable bufs.out[..], 0);
+    let exp_cli: [u8; 25] = "cli:saved_program_invalid";
+    require_true(cli_out.ok && bytes_eq(@bufs.out[..], cli_out.next_pos, @exp_cli[..]));
+
+    // Out-of-range refusal codes fail closed.
+    let k_res_bad: |rk|::RefusalKind = |rk|::refusal_kind_new(|rk|::REFUSAL_FAMILY_RESOLUTION, 63u16);
+    require_true(!|rk|::refusal_kind_is_some(k_res_bad));
+    require_true(!|rk|::refusal_kind_write_identity(k_res_bad, @mutable bufs.out[..], 0).ok);
     let k_bad: |rk|::RefusalKind = |rk|::refusal_kind_new(|rk|::REFUSAL_FAMILY_CLI, 99u16);
     require_true(!|rk|::refusal_kind_write_identity(k_bad, @mutable bufs.out[..], 0).ok);
 }
