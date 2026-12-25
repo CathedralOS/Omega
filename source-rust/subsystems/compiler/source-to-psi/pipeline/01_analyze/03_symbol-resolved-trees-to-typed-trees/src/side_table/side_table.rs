@@ -70,6 +70,8 @@ pub const LATE_CODE_LAYOUT_REASON: &str = "late native code-layout metadata is u
 /// Scope key for unqualified global data names in `data_symbols_by_name`.
 const GLOBAL_DATA_NAME_SCOPE: u32 = 0;
 
+#[path = "declarations/aliases.rs"]
+mod aliases;
 #[path = "expressions/bodies.rs"]
 mod bodies;
 #[path = "declarations/build_prelude.rs"]
@@ -80,6 +82,8 @@ use build_prelude::{DeclarationNames, DeclarationTable};
 mod calls;
 #[path = "declarations/conformance_checks.rs"]
 mod conformance_checks;
+#[path = "declarations/conformances.rs"]
+mod conformances;
 #[path = "expressions/const_eval.rs"]
 mod const_eval;
 #[path = "declarations/declarations.rs"]
@@ -88,6 +92,10 @@ mod declarations;
 mod expressions;
 #[path = "declarations/generics.rs"]
 mod generics;
+#[path = "declarations/items.rs"]
+mod items;
+#[path = "declarations/machines.rs"]
+mod machines;
 #[path = "queries/member_lookup.rs"]
 mod member_lookup;
 #[path = "queries/refusals.rs"]

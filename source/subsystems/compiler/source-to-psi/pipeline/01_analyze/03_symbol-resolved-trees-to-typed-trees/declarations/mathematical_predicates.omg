@@ -149,19 +149,16 @@ machine sort_zero(
                                 0,
                             !level_zero(tables, slot_of(tables.type_references.arguments[first].arena_index)) -> 0,
                             _ -> {
-                                let sort_sym: u32 = match resolved.type_syms[slot] != 0 {
-                                    true -> resolved.type_syms[slot],
-                                    false ->
-                                        match resolved.first_fixed_core != 0 && target.found {
-                                            true -> {
-                                                let sym64: u64 = (resolved.first_fixed_core as u64) +| target.ordinal;
-                                                match sym64 <= 4294967295u64 {
-                                                    true -> sym64 as u32,
-                                                    false -> 0u32
-                                                }
-                                            },
+                                let sort_sym: u32 = match {
+                                    resolved.type_syms[slot] != 0 -> resolved.type_syms[slot],
+                                    resolved.first_fixed_core != 0 && target.found -> {
+                                        let sym64: u64 = (resolved.first_fixed_core as u64) +| target.ordinal;
+                                        match sym64 <= 4294967295u64 {
+                                            true -> sym64 as u32,
                                             false -> 0u32
                                         }
+                                    },
+                                    _ -> 0u32
                                 };
                                 let result: u32 = |side|::intern_type(@mutable typed.pool, |side|::TY_KIND_MATHEMATICAL_SORT, sort_sym, 0, 0);
                                 typed.type_ref_types[slot] = result;
@@ -766,6 +763,11 @@ data ValueWorkItem [copy] {
     expected: u32;
 }
 
+data ValueWorkStep [copy] {
+    ok: bool8;
+    next_top: u64;
+}
+
 // Type-check a closed `|proof|::Identity::<Carrier>(lhs, rhs)` term for a
 // `Type<0>` mathematical definition. Fails closed on unknown forms, non-plain
 // carriers, unresolved field/callee types, and operand type mismatches.
@@ -803,45 +805,47 @@ public machine check_identity_term(
                                     false,
                                 arg_first >= (tables.expressions.handle_count as u64) || arg_first + 1u64 >= (tables.expressions.handle_count as u64) || arg_first + 1u64 >= tables.expressions.expression_handles.length ->
                                     false,
-                                _ -> {
-                                    let carrier: u32 = plain_identity_carrier(tables, resolved, static_slot, typed);
-                                    transition carrier == |side|::TYPE_NONE {
-                                        true -> false,
-                                        false -> {
-                                            let left_ty: u32 = check_value_term(
-                                                source,
-                                                tables,
-                                                resolved,
-                                                owner,
-                                                tables.expressions.expression_handles[arg_first],
-                                                carrier,
-                                                typed
-                                            );
-                                            let right_ty: u32 = check_value_term(
-                                                source,
-                                                tables,
-                                                resolved,
-                                                owner,
-                                                tables.expressions.expression_handles[arg_first + 1u64],
-                                                carrier,
-                                                typed
-                                            );
-                                            transition left_ty != |side|::TYPE_NONE && right_ty != |side|::TYPE_NONE {
-                                                true -> {
-                                                    typed.static_types[static_slot] = carrier;
-                                                    typed.call_targets[root] = callee;
-                                                    typed.expr_types[root] = result;
-                                                    true
-                                                },
-                                                false -> false
-                                            }
-                                        }
-                                    }
-                                }
+                                _ -> check_identity_operands(source, tables, resolved, owner, root, callee, static_slot, arg_first, result, typed)
                             }
                         },
                         _ -> false
                     }
+            }
+        }
+    }
+
+    machine check_identity_operands(
+        source: @|spelling_pool|::StringPool,
+        tables: @|trees|::SyntaxTreeTables,
+        resolved: @|symbols|::ResolvedSyntaxSideTable,
+        owner: u32,
+        root: u64,
+        callee: u32,
+        static_slot: u64,
+        arg_first: u64,
+        result: u32,
+        typed: @mutable |side|::TypedSyntaxSideTable
+    ) -> bool8
+        requires root < typed.expr_types.length && root < typed.call_targets.length
+        requires static_slot < tables.expressions.static_arguments.length
+            && static_slot < resolved.static_syms.length
+            && static_slot < typed.static_types.length
+        requires arg_first < 18446744073709551615u64 && arg_first + 1u64 < tables.expressions.expression_handles.length {
+        let carrier: u32 = plain_identity_carrier(tables, resolved, static_slot, typed);
+        transition carrier == |side|::TYPE_NONE {
+            true -> false,
+            false -> {
+                let left_ty: u32 = check_value_term(source, tables, resolved, owner, tables.expressions.expression_handles[arg_first], carrier, typed);
+                let right_ty: u32 = check_value_term(source, tables, resolved, owner, tables.expressions.expression_handles[arg_first + 1u64], carrier, typed);
+                transition left_ty != |side|::TYPE_NONE && right_ty != |side|::TYPE_NONE {
+                    true -> {
+                        typed.static_types[static_slot] = carrier;
+                        typed.call_targets[root] = callee;
+                        typed.expr_types[root] = result;
+                        true
+                    },
+                    false -> false
+                }
             }
         }
     }
@@ -999,6 +1003,208 @@ public machine check_identity_term(
         }
     }
 
+    machine step_value_name(
+        tables: @|trees|::SyntaxTreeTables,
+        resolved: @|symbols|::ResolvedSyntaxSideTable,
+        owner: u32,
+        slot: u64,
+        expected: u32,
+        members_count: u32,
+        extra: u32,
+        typed: @mutable |side|::TypedSyntaxSideTable
+    ) -> bool8
+        requires slot < resolved.expr_syms.length && slot < typed.expr_types.length {
+        let application: |exprs|::StaticSymbolApplication = |exprs|::name_application(@tables.expressions, extra);
+        let sym: u32 = resolved.expr_syms[slot];
+        let sym_slot: u64 = slot_of(sym);
+        transition sym == 0u32 || sym > resolved.symbol_count || sym_slot >= resolved.symbol_kind.length || sym_slot >= resolved.symbol_parent.length
+                || sym_slot >= typed.sym_types.length || |exprs|::has_application(application) || application.member.arena_index != 0 {
+            true -> false,
+            false -> {
+                let kind: u8 = resolved.symbol_kind[sym_slot];
+                let actual: u32 = match {
+                    members_count <= 1 && resolved.symbol_parent[sym_slot] == owner && kind == |symbols|::KIND_PARAMETER -> typed.sym_types[sym_slot],
+                    kind == |symbols|::KIND_VARIANT && |symbols|::find_child_by_decl_and_kind(resolved, sym, 0u32, |symbols|::KIND_FIELD) == 0u32 -> {
+                        let data_sym: u32 = resolved.symbol_parent[sym_slot];
+                        let data_slot: u64 = slot_of(data_sym);
+                        match data_sym > 0u32 && data_sym <= resolved.symbol_count && data_slot < resolved.symbol_kind.length && data_slot < typed.sym_types.length
+                                && resolved.symbol_kind[data_slot] == |symbols|::KIND_DATA {
+                            true -> typed.sym_types[data_slot],
+                            false -> |side|::TYPE_NONE
+                        }
+                    },
+                    _ -> |side|::TYPE_NONE
+                };
+                transition value_type_matches(typed, actual, expected) {
+                    true -> {
+                        typed.expr_types[slot] = actual;
+                        true
+                    },
+                    false -> false
+                }
+            }
+        }
+    }
+
+    machine step_value_member(
+        source: @|spelling_pool|::StringPool,
+        tables: @|trees|::SyntaxTreeTables,
+        resolved: @|symbols|::ResolvedSyntaxSideTable,
+        owner: u32,
+        slot: u64,
+        expected: u32,
+        member_slot: u32,
+        typed: @mutable |side|::TypedSyntaxSideTable
+    ) -> bool8
+        requires slot < typed.expr_types.length && slot < typed.member_fields.length {
+        let value: |exprs|::TableMemberExpression = |exprs|::member_at(@tables.expressions, member_slot);
+        let recv_slot: u64 = slot_of(value.receiver.arena_index);
+        transition recv_slot >= tables.expressions.count || recv_slot >= tables.expressions.nodes.length || recv_slot >= resolved.expr_syms.length
+                || recv_slot >= typed.expr_types.length {
+            true -> false,
+            false ->
+                match tables.expressions.nodes[recv_slot] {
+                    |exprs|::ExpressionNode::Name { members, extra } -> {
+                        let application: |exprs|::StaticSymbolApplication = |exprs|::name_application(@tables.expressions, extra);
+                        let recv_sym: u32 = resolved.expr_syms[recv_slot];
+                        let recv_sym_slot: u64 = slot_of(recv_sym);
+                        transition members.count > 1 || |exprs|::has_application(application) || application.member.arena_index != 0 || recv_sym == 0u32
+                                || recv_sym > resolved.symbol_count || recv_sym_slot >= resolved.symbol_kind.length || recv_sym_slot >= resolved.symbol_parent.length
+                                || recv_sym_slot >= typed.sym_types.length || resolved.symbol_parent[recv_sym_slot] != owner || resolved.symbol_kind[recv_sym_slot] != |symbols|::KIND_PARAMETER
+                                || |side|::type_kind(@typed.pool, typed.sym_types[recv_sym_slot]) != |side|::TY_KIND_DATA {
+                            true -> false,
+                            false -> {
+                                let recv_ty: u32 = typed.sym_types[recv_sym_slot];
+                                let data_sym: u32 = |side|::type_data_a(@typed.pool, recv_ty);
+                                let name_id: u32 = lookup_ident_name_id(source, @tables.expressions.path_text, resolved, value.member);
+                                let field_sym: u32 = |symbols|::find_child_by_name_and_kind(resolved, data_sym, name_id, |symbols|::KIND_FIELD);
+                                let field_slot: u64 = slot_of(field_sym);
+                                transition field_sym == 0u32 || field_slot >= typed.sym_types.length {
+                                    true -> false,
+                                    false -> {
+                                        let field_ty: u32 = typed.sym_types[field_slot];
+                                        transition value_type_matches(typed, field_ty, expected) {
+                                            true -> {
+                                                typed.expr_types[recv_slot] = recv_ty;
+                                                typed.member_fields[slot] = field_sym;
+                                                typed.expr_dirty = typed.expr_dirty | |side|::EXPR_DIRTY_MEMBER_FIELDS;
+                                                typed.expr_types[slot] = field_ty;
+                                                true
+                                            },
+                                            false -> false
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    },
+                    _ -> false
+                }
+        }
+    }
+
+    machine step_value_call(
+        tables: @|trees|::SyntaxTreeTables,
+        resolved: @|symbols|::ResolvedSyntaxSideTable,
+        slot: u64,
+        item: ValueWorkItem,
+        call_slot: u32,
+        typed: @mutable |side|::TypedSyntaxSideTable,
+        work: @mutable [ValueWorkItem],
+        base_top: u64
+    ) -> ValueWorkStep
+        requires slot < resolved.expr_syms.length && slot < typed.expr_types.length && slot < typed.call_targets.length
+        requires base_top <= work.length && work.length <= 64u64
+        ensures result.next_top <= work.length {
+        let value: |exprs|::TableCallExpression = |exprs|::call_at(@tables.expressions, call_slot);
+        // A unique free machine can be bound on its name. Overload groups
+        // stay on the call and require ordinary overload selection.
+        let head: u64 = slot_of(value.callee.arena_index);
+        let callee: u32 = match {
+            resolved.expr_syms[slot] != 0 -> resolved.expr_syms[slot],
+            value.callee.generation == item.handle.generation && head < tables.expressions.count && head < tables.expressions.nodes.length && head < resolved.expr_syms.length && tables.expressions.nodes[head] in |exprs|::ExpressionNode::Name ->
+                resolved.expr_syms[head],
+            _ -> 0
+        };
+        let callee_slot: u64 = slot_of(callee);
+        transition {
+            value.receiver.arena_index != 0 || value.machine_arguments.count != 0 || value.lifetime_arguments.count != 0 || value.evidence_arguments.count != 0 || |semantics|::ack_has_waiting_acknowledgement(value.operational_acknowledgement) || callee == 0u32 || callee > resolved.symbol_count || callee_slot >= resolved.symbol_kind.length || callee_slot >= typed.sym_types.length || resolved.symbol_kind[callee_slot] != |symbols|::KIND_MACHINE || |symbols|::overloaded(resolved, callee) ->
+                ValueWorkStep { ok: false, next_top: base_top },
+            _ -> {
+                let sig: u32 = typed.sym_types[callee_slot];
+                transition |side|::type_kind(@typed.pool, sig) != |side|::TY_KIND_MACHINE {
+                    true -> ValueWorkStep { ok: false, next_top: base_top },
+                    false -> {
+                        let param_first: u64 = |side|::type_data_a(@typed.pool, sig) as u64;
+                        let param_count: u32 = |side|::type_data_b(@typed.pool, sig);
+                        let ret: u32 = |side|::type_data_c(@typed.pool, sig);
+                        transition value.arguments.count == param_count && value_type_matches(typed, ret, item.expected) {
+                            true -> {
+                                let next_top: u64 = push_call_args(tables, value.arguments, param_first, 0u32, @typed.pool, work, base_top);
+                                transition next_top <= work.length {
+                                    true -> {
+                                        typed.call_targets[slot] = callee;
+                                        typed.expr_types[slot] = ret;
+                                        ValueWorkStep { ok: true, next_top: next_top }
+                                    },
+                                    false -> ValueWorkStep { ok: false, next_top: base_top }
+                                }
+                            },
+                            false -> ValueWorkStep { ok: false, next_top: base_top }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine step_value_struct_literal(
+        source: @|spelling_pool|::StringPool,
+        tables: @|trees|::SyntaxTreeTables,
+        resolved: @|symbols|::ResolvedSyntaxSideTable,
+        slot: u64,
+        expected: u32,
+        lit_slot: u32,
+        typed: @mutable |side|::TypedSyntaxSideTable,
+        work: @mutable [ValueWorkItem],
+        base_top: u64
+    ) -> ValueWorkStep
+        requires slot < resolved.expr_syms.length && slot < typed.expr_types.length
+        requires base_top <= work.length && work.length <= 64u64
+        ensures result.next_top <= work.length {
+        let value: |exprs|::TableStructLiteral = |exprs|::struct_literal_at(@tables.expressions, lit_slot);
+        let ctor_sym: u32 = resolved.expr_syms[slot];
+        let ctor_slot: u64 = slot_of(ctor_sym);
+        transition {
+            value.zero_omitted_fields || ctor_sym == 0u32 || ctor_sym > resolved.symbol_count || ctor_slot >= resolved.symbol_kind.length || ctor_slot >= resolved.symbol_parent.length ->
+                ValueWorkStep { ok: false, next_top: base_top },
+            _ -> {
+                let ctor_kind: u8 = resolved.symbol_kind[ctor_slot];
+                let data_sym: u32 = match {
+                    ctor_kind == |symbols|::KIND_DATA -> ctor_sym,
+                    ctor_kind == |symbols|::KIND_VARIANT -> resolved.symbol_parent[ctor_slot],
+                    _ -> 0u32
+                };
+                let data_slot: u64 = slot_of(data_sym);
+                transition data_sym > 0u32 && data_sym <= resolved.symbol_count && data_slot < resolved.symbol_kind.length && data_slot < typed.sym_types.length
+                        && resolved.symbol_kind[data_slot] == |symbols|::KIND_DATA && value_type_matches(typed, typed.sym_types[data_slot], expected) {
+                    true -> {
+                        let field_span: |rel|::PageHandleSpan = value.fields;
+                        let next_top: u64 = push_struct_fields(source, tables, resolved, ctor_sym, field_span, 0u32, typed, work, base_top);
+                        transition next_top <= work.length {
+                            true -> {
+                                typed.expr_types[slot] = typed.sym_types[data_slot];
+                                ValueWorkStep { ok: true, next_top: next_top }
+                            },
+                            false -> ValueWorkStep { ok: false, next_top: base_top }
+                        }
+                    },
+                    false -> ValueWorkStep { ok: false, next_top: base_top }
+                }
+            }
+        }
+    }
+
     machine check_value_work(
         source: @|spelling_pool|::StringPool,
         tables: @|trees|::SyntaxTreeTables,
@@ -1048,201 +1254,39 @@ public machine check_identity_term(
                                 }
                             },
                             |exprs|::ExpressionNode::Name { members, extra } -> {
-                                let application: |exprs|::StaticSymbolApplication = |exprs|::name_application(@tables.expressions, extra);
-                                let sym: u32 = resolved.expr_syms[slot];
-                                let sym_slot: u64 = slot_of(sym);
-                                transition sym == 0u32 || sym > resolved.symbol_count || sym_slot >= resolved.symbol_kind.length || sym_slot >= resolved.symbol_parent.length
-                                        || sym_slot >= typed.sym_types.length || |exprs|::has_application(application) || application.member.arena_index != 0 {
-                                    true -> false,
-                                    false -> {
-                                        let kind: u8 = resolved.symbol_kind[sym_slot];
-                                        let actual: u32 = match {
-                                            members.count <= 1 && resolved.symbol_parent[sym_slot] == owner && kind == |symbols|::KIND_PARAMETER ->
-                                                typed.sym_types[sym_slot],
-                                            kind == |symbols|::KIND_VARIANT && |symbols|::find_child_by_decl_and_kind(resolved, sym, 0u32, |symbols|::KIND_FIELD) == 0u32 -> {
-                                                let data_sym: u32 = resolved.symbol_parent[sym_slot];
-                                                let data_slot: u64 = slot_of(data_sym);
-                                                match data_sym > 0u32 && data_sym <= resolved.symbol_count && data_slot < resolved.symbol_kind.length
-                                                        && data_slot < typed.sym_types.length && resolved.symbol_kind[data_slot] == |symbols|::KIND_DATA {
-                                                    true -> typed.sym_types[data_slot],
-                                                    false -> |side|::TYPE_NONE
-                                                }
-                                            },
-                                            _ -> |side|::TYPE_NONE
-                                        };
-                                        transition value_type_matches(typed, actual, item.expected) {
-                                            true -> {
-                                                typed.expr_types[slot] = actual;
-                                                check_value_work(source, tables, resolved, owner, typed, work, top - 1u64, fuel - 1u64)
-                                            },
-                                            false -> false
-                                        }
-                                    }
+                                transition step_value_name(tables, resolved, owner, slot, item.expected, members.count, extra, typed) {
+                                    true -> check_value_work(source, tables, resolved, owner, typed, work, top - 1u64, fuel - 1u64),
+                                    false -> false
                                 }
                             },
                             |exprs|::ExpressionNode::Member { slot as member_slot } -> {
-                                let value: |exprs|::TableMemberExpression = |exprs|::member_at(@tables.expressions, member_slot);
-                                let recv_slot: u64 = slot_of(value.receiver.arena_index);
-                                transition recv_slot >= tables.expressions.count || recv_slot >= tables.expressions.nodes.length || recv_slot >= resolved.expr_syms.length
-                                        || recv_slot >= typed.expr_types.length {
-                                    true -> false,
-                                    false ->
-                                        match tables.expressions.nodes[recv_slot] {
-                                            |exprs|::ExpressionNode::Name { members, extra } -> {
-                                                let application: |exprs|::StaticSymbolApplication = |exprs|::name_application(@tables.expressions, extra);
-                                                let recv_sym: u32 = resolved.expr_syms[recv_slot];
-                                                let recv_sym_slot: u64 = slot_of(recv_sym);
-                                                transition members.count > 1 || |exprs|::has_application(application) || application.member.arena_index != 0
-                                                        || recv_sym == 0u32 || recv_sym > resolved.symbol_count || recv_sym_slot >= resolved.symbol_kind.length
-                                                        || recv_sym_slot >= resolved.symbol_parent.length || recv_sym_slot >= typed.sym_types.length
-                                                        || resolved.symbol_parent[recv_sym_slot] != owner || resolved.symbol_kind[recv_sym_slot] != |symbols|::KIND_PARAMETER {
-                                                    true -> false,
-                                                    false -> {
-                                                        let recv_ty: u32 = typed.sym_types[recv_sym_slot];
-                                                        transition |side|::type_kind(@typed.pool, recv_ty) != |side|::TY_KIND_DATA {
-                                                            true -> false,
-                                                            false -> {
-                                                                let data_sym: u32 = |side|::type_data_a(@typed.pool, recv_ty);
-                                                                let name_id: u32 = lookup_ident_name_id(
-                                                                    source,
-                                                                    @tables.expressions.path_text,
-                                                                    resolved,
-                                                                    value.member
-                                                                );
-                                                                let field_sym: u32 = |symbols|::find_child_by_name_and_kind(
-                                                                    resolved,
-                                                                    data_sym,
-                                                                    name_id,
-                                                                    |symbols|::KIND_FIELD
-                                                                );
-                                                                let field_slot: u64 = slot_of(field_sym);
-                                                                transition field_sym == 0u32 || field_slot >= typed.sym_types.length {
-                                                                    true -> false,
-                                                                    false -> {
-                                                                        let field_ty: u32 = typed.sym_types[field_slot];
-                                                                        transition value_type_matches(typed, field_ty, item.expected) {
-                                                                            true -> {
-                                                                                typed.expr_types[recv_slot] = recv_ty;
-                                                                                typed.member_fields[slot] = field_sym;
-                                                                                typed.expr_dirty = typed.expr_dirty | |side|::EXPR_DIRTY_MEMBER_FIELDS;
-                                                                                typed.expr_types[slot] = field_ty;
-                                                                                check_value_work(
-                                                                                    source,
-                                                                                    tables,
-                                                                                    resolved,
-                                                                                    owner,
-                                                                                    typed,
-                                                                                    work,
-                                                                                    top - 1u64,
-                                                                                    fuel - 1u64
-                                                                                )
-                                                                            },
-                                                                            false -> false
-                                                                        }
-                                                                    }
-                                                                }
-                                                            }
-                                                        }
-                                                    }
-                                                }
-                                            },
-                                            _ -> false
-                                        }
+                                transition step_value_member(source, tables, resolved, owner, slot, item.expected, member_slot, typed) {
+                                    true -> check_value_work(source, tables, resolved, owner, typed, work, top - 1u64, fuel - 1u64),
+                                    false -> false
                                 }
                             },
                             |exprs|::ExpressionNode::Call { slot as call_slot } -> {
-                                let value: |exprs|::TableCallExpression = |exprs|::call_at(@tables.expressions, call_slot);
-                                // A unique free machine can be bound on its name. Overload groups
-                                // stay on the call and require ordinary overload selection.
-                                let head: u64 = slot_of(value.callee.arena_index);
-                                let callee: u32 = match {
-                                    resolved.expr_syms[slot] != 0 -> resolved.expr_syms[slot],
-                                    value.callee.generation == item.handle.generation && head < tables.expressions.count && head < tables.expressions.nodes.length && head < resolved.expr_syms.length && tables.expressions.nodes[head] in |exprs|::ExpressionNode::Name ->
-                                        resolved.expr_syms[head],
-                                    _ -> 0
-                                };
-                                let callee_slot: u64 = slot_of(callee);
-                                transition {
-                                    value.receiver.arena_index != 0 || value.machine_arguments.count != 0 || value.lifetime_arguments.count != 0 || value.evidence_arguments.count != 0 || |semantics|::ack_has_waiting_acknowledgement(value.operational_acknowledgement) || callee == 0u32 || callee > resolved.symbol_count || callee_slot >= resolved.symbol_kind.length || callee_slot >= typed.sym_types.length || resolved.symbol_kind[callee_slot] != |symbols|::KIND_MACHINE || |symbols|::overloaded(resolved, callee) ->
-                                        false,
-                                    _ -> {
-                                        let sig: u32 = typed.sym_types[callee_slot];
-                                        transition |side|::type_kind(@typed.pool, sig) != |side|::TY_KIND_MACHINE {
-                                            true -> false,
-                                            false -> {
-                                                let param_first: u64 = |side|::type_data_a(@typed.pool, sig) as u64;
-                                                let param_count: u32 = |side|::type_data_b(@typed.pool, sig);
-                                                let ret: u32 = |side|::type_data_c(@typed.pool, sig);
-                                                transition value.arguments.count == param_count && value_type_matches(typed, ret, item.expected) {
-                                                    true -> {
-                                                        let next_top: u64 = push_call_args(
-                                                            tables,
-                                                            value.arguments,
-                                                            param_first,
-                                                            0u32,
-                                                            @typed.pool,
-                                                            work,
-                                                            top - 1u64
-                                                        );
-                                                        transition next_top <= work.length {
-                                                            true -> {
-                                                                typed.call_targets[slot] = callee;
-                                                                typed.expr_types[slot] = ret;
-                                                                check_value_work(source, tables, resolved, owner, typed, work, next_top, fuel - 1u64)
-                                                            },
-                                                            false -> false
-                                                        }
-                                                    },
-                                                    false -> false
-                                                }
-                                            }
-                                        }
-                                    }
+                                let step: ValueWorkStep = step_value_call(tables, resolved, slot, item, call_slot, typed, work, top - 1u64);
+                                transition step.ok {
+                                    true -> check_value_work(source, tables, resolved, owner, typed, work, step.next_top, fuel - 1u64),
+                                    false -> false
                                 }
                             },
                             |exprs|::ExpressionNode::StructLiteral { slot as lit_slot } -> {
-                                let value: |exprs|::TableStructLiteral = |exprs|::struct_literal_at(@tables.expressions, lit_slot);
-                                let ctor_sym: u32 = resolved.expr_syms[slot];
-                                let ctor_slot: u64 = slot_of(ctor_sym);
-                                transition {
-                                    value.zero_omitted_fields || ctor_sym == 0u32 || ctor_sym > resolved.symbol_count || ctor_slot >= resolved.symbol_kind.length || ctor_slot >= resolved.symbol_parent.length ->
-                                        false,
-                                    _ -> {
-                                        let ctor_kind: u8 = resolved.symbol_kind[ctor_slot];
-                                        let data_sym: u32 = match {
-                                            ctor_kind == |symbols|::KIND_DATA -> ctor_sym,
-                                            ctor_kind == |symbols|::KIND_VARIANT -> resolved.symbol_parent[ctor_slot],
-                                            _ -> 0u32
-                                        };
-                                        let data_slot: u64 = slot_of(data_sym);
-                                        transition data_sym > 0u32 && data_sym <= resolved.symbol_count && data_slot < resolved.symbol_kind.length
-                                                && data_slot < typed.sym_types.length && resolved.symbol_kind[data_slot] == |symbols|::KIND_DATA
-                                                && value_type_matches(typed, typed.sym_types[data_slot], item.expected) {
-                                            true -> {
-                                                let base_top: u64 = top - 1u64;
-                                                let field_span: |rel|::PageHandleSpan = value.fields;
-                                                let next_top: u64 = push_struct_fields(
-                                                    source,
-                                                    tables,
-                                                    resolved,
-                                                    ctor_sym,
-                                                    field_span,
-                                                    0u32,
-                                                    typed,
-                                                    work,
-                                                    base_top
-                                                );
-                                                transition next_top <= work.length {
-                                                    true -> {
-                                                        typed.expr_types[slot] = typed.sym_types[data_slot];
-                                                        check_value_work(source, tables, resolved, owner, typed, work, next_top, fuel - 1u64)
-                                                    },
-                                                    false -> false
-                                                }
-                                            },
-                                            false -> false
-                                        }
-                                    }
+                                let step: ValueWorkStep = step_value_struct_literal(
+                                    source,
+                                    tables,
+                                    resolved,
+                                    slot,
+                                    item.expected,
+                                    lit_slot,
+                                    typed,
+                                    work,
+                                    top - 1u64
+                                );
+                                transition step.ok {
+                                    true -> check_value_work(source, tables, resolved, owner, typed, work, step.next_top, fuel - 1u64),
+                                    false -> false
                                 }
                             },
                             _ -> false
