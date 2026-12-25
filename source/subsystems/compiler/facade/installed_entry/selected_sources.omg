@@ -4,6 +4,8 @@ use {build_inputs_build_execution_inputs}/build_imports.omg as catalog;
 use {build_inputs_package_selection_and_generated}/entry_contract_seed.omg as seed;
 use {build_inputs_package_selection_and_generated}/package_selection_and_contracts.omg as contracts;
 use {backend_target}/target_profile.omg as targets;
+use {system}/virtual_memory/dynamic_buffer.omg as dyn;
+use {system}/virtual_memory/virtual_memory.omg as vm;
 
 public machine count_with_scratch(
     implicit: bool8,
@@ -44,81 +46,67 @@ public machine count_with_scratch(
     }
 }
 
-const COUNT_ROOTS_SMALL: u64 = 48u64;
-const COUNT_EDGES_SMALL: u64 = 256u64;
-const COUNT_ROOTS_MEDIUM: u64 = 320u64;
-const COUNT_EDGES_MEDIUM: u64 = 1024u64;
-
-machine count_small(
+machine count_dynamic(
     implicit: bool8,
     build_files: u64,
     product_files: u64,
     imports: @|catalog|::EntryImports,
-    selected: @|contracts|::EntryContractSelection
-) -> u64 {
-    mutable roots: [|catalog|::Occurrence; COUNT_ROOTS_SMALL];
-    mutable active: [bool8; |catalog|::FILE_COUNT];
-    mutable expanded: [bool8; |catalog|::FILE_COUNT];
-    mutable edges: [|catalog|::Occurrence; COUNT_EDGES_SMALL];
-    count_with_scratch(
-        implicit,
-        build_files,
-        product_files,
-        imports,
-        selected,
-        @mutable roots[..],
-        @mutable active[..],
-        @mutable expanded[..],
-        @mutable edges[..]
-    )
-}
-
-machine count_medium(
-    implicit: bool8,
-    build_files: u64,
-    product_files: u64,
-    imports: @|catalog|::EntryImports,
-    selected: @|contracts|::EntryContractSelection
-) -> u64 {
-    mutable roots: [|catalog|::Occurrence; COUNT_ROOTS_MEDIUM];
-    mutable active: [bool8; |catalog|::FILE_COUNT];
-    mutable expanded: [bool8; |catalog|::FILE_COUNT];
-    mutable edges: [|catalog|::Occurrence; COUNT_EDGES_MEDIUM];
-    count_with_scratch(
-        implicit,
-        build_files,
-        product_files,
-        imports,
-        selected,
-        @mutable roots[..],
-        @mutable active[..],
-        @mutable expanded[..],
-        @mutable edges[..]
-    )
-}
-
-machine count_large(
-    implicit: bool8,
-    build_files: u64,
-    product_files: u64,
-    imports: @|catalog|::EntryImports,
-    selected: @|contracts|::EntryContractSelection
-) -> u64 {
-    mutable roots: [|catalog|::Occurrence; |catalog|::IMPORT_CAPACITY + |catalog|::FILE_COUNT];
-    mutable active: [bool8; |catalog|::FILE_COUNT];
-    mutable expanded: [bool8; |catalog|::FILE_COUNT];
-    mutable edges: [|catalog|::Occurrence; |catalog|::IMPORT_CAPACITY + |catalog|::FILE_COUNT];
-    count_with_scratch(
-        implicit,
-        build_files,
-        product_files,
-        imports,
-        selected,
-        @mutable roots[..],
-        @mutable active[..],
-        @mutable expanded[..],
-        @mutable edges[..]
-    )
+    selected: @|contracts|::EntryContractSelection,
+    occurrence_capacity: u64
+) -> u64
+    reaches |vm|::OsPageMemory {
+    transition |dyn|::allocate_zeroed::<|catalog|::Occurrence>(occurrence_capacity) {
+        |dyn|::CreateOutcome::Failed -> 0u64,
+        |dyn|::CreateOutcome::Ok { buffer as roots_raw } -> {
+            transition |dyn|::allocate_zeroed::<bool8>(|catalog|::FILE_COUNT) {
+                |dyn|::CreateOutcome::Failed -> {
+                    |dyn|::release::<|catalog|::Occurrence>(move roots_raw);
+                    0u64
+                },
+                |dyn|::CreateOutcome::Ok { buffer as active_raw } -> {
+                    transition |dyn|::allocate_zeroed::<bool8>(|catalog|::FILE_COUNT) {
+                        |dyn|::CreateOutcome::Failed -> {
+                            |dyn|::release::<bool8>(move active_raw);
+                            |dyn|::release::<|catalog|::Occurrence>(move roots_raw);
+                            0u64
+                        },
+                        |dyn|::CreateOutcome::Ok { buffer as expanded_raw } -> {
+                            transition |dyn|::allocate_zeroed::<|catalog|::Occurrence>(occurrence_capacity) {
+                                |dyn|::CreateOutcome::Failed -> {
+                                    |dyn|::release::<bool8>(move expanded_raw);
+                                    |dyn|::release::<bool8>(move active_raw);
+                                    |dyn|::release::<|catalog|::Occurrence>(move roots_raw);
+                                    0u64
+                                },
+                                |dyn|::CreateOutcome::Ok { buffer as edges_raw } -> {
+                                    mutable roots_buf: |dyn|::DynamicBuffer<|catalog|::Occurrence> = move roots_raw;
+                                    mutable active_buf: |dyn|::DynamicBuffer<bool8> = move active_raw;
+                                    mutable expanded_buf: |dyn|::DynamicBuffer<bool8> = move expanded_raw;
+                                    mutable edges_buf: |dyn|::DynamicBuffer<|catalog|::Occurrence> = move edges_raw;
+                                    let result: u64 = count_with_scratch(
+                                        implicit,
+                                        build_files,
+                                        product_files,
+                                        imports,
+                                        selected,
+                                        |dyn|::as_mut_slice::<|catalog|::Occurrence>(@mutable roots_buf),
+                                        |dyn|::as_mut_slice::<bool8>(@mutable active_buf),
+                                        |dyn|::as_mut_slice::<bool8>(@mutable expanded_buf),
+                                        |dyn|::as_mut_slice::<|catalog|::Occurrence>(@mutable edges_buf)
+                                    );
+                                    |dyn|::release::<|catalog|::Occurrence>(move edges_buf);
+                                    |dyn|::release::<bool8>(move expanded_buf);
+                                    |dyn|::release::<bool8>(move active_buf);
+                                    |dyn|::release::<|catalog|::Occurrence>(move roots_buf);
+                                    result
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
 }
 
 public machine count(
@@ -127,25 +115,23 @@ public machine count(
     product_files: u64,
     imports: @|catalog|::EntryImports,
     selected: @|contracts|::EntryContractSelection
-) -> u64 {
+) -> u64
+    reaches |vm|::OsPageMemory {
     transition {
         build_files == 0 && !implicit -> 0,
         product_files == 0 || imports.count > imports.edges.length -> 0,
-        imports.count <= 32u64 -> {
-            let small: u64 = count_small(implicit, build_files, product_files, imports, selected);
-            match small != 0u64 {
-                true -> small,
-                false -> count_large(implicit, build_files, product_files, imports, selected)
+        _ -> {
+            let needed: u64 = |catalog|::FILE_COUNT +| imports.count;
+            let initial: u64 = match needed > 0u64 {
+                true -> needed,
+                false -> 1u64
+            };
+            let first: u64 = count_dynamic(implicit, build_files, product_files, imports, selected, initial);
+            match first != 0u64 {
+                true -> first,
+                false -> count_dynamic(implicit, build_files, product_files, imports, selected, |catalog|::IMPORT_CAPACITY +| |catalog|::FILE_COUNT)
             }
-        },
-        imports.count <= 256u64 -> {
-            let medium: u64 = count_medium(implicit, build_files, product_files, imports, selected);
-            match medium != 0u64 {
-                true -> medium,
-                false -> count_large(implicit, build_files, product_files, imports, selected)
-            }
-        },
-        _ -> count_large(implicit, build_files, product_files, imports, selected)
+        }
     }
 }
 

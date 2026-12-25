@@ -15,9 +15,90 @@ use {psi_wire_service_schema_wire}/methods/service_method.omg as method;
 use {psi_wire_service_schema_wire}/methods/method_body.omg as body;
 use {backend_target}/target_profile.omg as targets;
 
-public data Surface {
-    bytes: [u8; 8192];
+const SURFACE_INITIAL_BYTES: u64 = 8192u64;
+
+public data Surface [linear] {
+    bytes: |dynamic_buffer|::DynamicBuffer<u8>;
     length: u64;
+}
+
+public data SurfaceCreateOutcome {
+    case Ok(surface: Surface);
+    case Failed;
+}
+
+public machine surface_create(
+) -> SurfaceCreateOutcome
+    reaches |vm|::OsPageMemory {
+    transition |dynamic_buffer|::allocate_zeroed::<u8>(SURFACE_INITIAL_BYTES) {
+        |dynamic_buffer|::CreateOutcome::Failed -> SurfaceCreateOutcome::Failed,
+        |dynamic_buffer|::CreateOutcome::Ok { buffer } -> SurfaceCreateOutcome::Ok { surface: Surface { bytes: move buffer, length: 0u64 } }
+    }
+}
+
+public machine surface_release(
+    surface: Surface
+)
+    reaches |vm|::OsPageMemory {
+    let { bytes, length as _ } = move surface;
+    |dynamic_buffer|::release::<u8>(move bytes);
+}
+
+public machine surface_slice(
+    surface: @Surface
+) -> @[u8]
+    reaches none {
+    let storage: @[u8] = |dynamic_buffer|::as_slice::<u8>(@surface.bytes);
+    transition surface.length <= storage.length {
+        true -> @storage[..surface.length],
+        false -> @storage[..0]
+    }
+}
+
+public machine encode_into_surface(
+    path: @[u8],
+    application: @[u8],
+    calling: @|text|::Receiver,
+    entries: @|methods|::Entries,
+    surface: @mutable Surface
+) -> u64
+    reaches |vm|::OsPageMemory {
+    encode_growing(path, application, calling, entries, surface, 6u64)
+
+    machine encode_growing(
+        path: @[u8],
+        application: @[u8],
+        calling: @|text|::Receiver,
+        entries: @|methods|::Entries,
+        surface: @mutable Surface,
+        attempts: u64
+    ) -> u64
+        reaches |vm|::OsPageMemory
+        terminates by attempts {
+        transition attempts == 0u64 {
+            true -> 0u64,
+            false -> {
+                let written: u64 = encode(path, application, calling, entries, |dynamic_buffer|::as_mut_slice::<u8>(@mutable surface.bytes));
+                transition written > 0u64 {
+                    true -> {
+                        surface.length = written;
+                        written
+                    },
+                    false -> {
+                        let current_len: u64 = surface.bytes.length;
+                        let next_len: u64 = match current_len >= SURFACE_INITIAL_BYTES && current_len <= 33554432u64 {
+                            true -> current_len + current_len,
+                            false -> SURFACE_INITIAL_BYTES
+                        };
+                        transition next_len > current_len && |dynamic_buffer|::resize_zeroed_in_place::<u8>(@mutable surface.bytes, next_len) {
+                            true -> encode_growing(path, application, calling, entries, surface, attempts - 1u64),
+                            false -> 0u64
+                        }
+                    }
+                }
+            }
+        }
+    }
 }
 
 data Method [copy] {
@@ -253,21 +334,54 @@ machine encode_with_params_large(
 ) -> u64
     requires entries.count == 2 && physical_param_count <= param_slots.length
     reaches |vm|::OsPageMemory {
-    mutable id_starts: [u64; |ids|::MAX_PROVIDER_IDENTITIES];
-    mutable id_lens: [u64; |ids|::MAX_PROVIDER_IDENTITIES];
-    mutable id_pool: [u8; |ids|::MAX_PROVIDER_POOL_BYTES];
-    encode_with_scratch(
-        path,
-        application,
-        calling,
-        entries,
-        output,
-        param_slots,
-        physical_param_count,
-        @mutable id_starts[..],
-        @mutable id_lens[..],
-        @mutable id_pool[..]
-    )
+    transition |dynamic_buffer|::allocate_zeroed::<u64>(|ids|::MAX_PROVIDER_IDENTITIES) {
+        |dynamic_buffer|::CreateOutcome::Failed -> 0u64,
+        |dynamic_buffer|::CreateOutcome::Ok { buffer as starts_raw } -> {
+            transition |dynamic_buffer|::allocate_zeroed::<u64>(|ids|::MAX_PROVIDER_IDENTITIES) {
+                |dynamic_buffer|::CreateOutcome::Failed -> {
+                    |dynamic_buffer|::release::<u64>(move starts_raw);
+                    0u64
+                },
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as lens_raw } -> {
+                    transition |dynamic_buffer|::allocate_zeroed::<u8>(|ids|::MAX_PROVIDER_POOL_BYTES) {
+                        |dynamic_buffer|::CreateOutcome::Failed -> {
+                            |dynamic_buffer|::release::<u64>(move lens_raw);
+                            |dynamic_buffer|::release::<u64>(move starts_raw);
+                            0u64
+                        },
+                        |dynamic_buffer|::CreateOutcome::Ok { buffer as pool_raw } -> {
+                            mutable id_starts_buf: |dynamic_buffer|::DynamicBuffer<u64> = move starts_raw;
+                            mutable id_lens_buf: |dynamic_buffer|::DynamicBuffer<u64> = move lens_raw;
+                            mutable id_pool_buf: |dynamic_buffer|::DynamicBuffer<u8> = move pool_raw;
+                            let id_starts: @mutable [u64] = |dynamic_buffer|::as_mut_slice::<u64>(@mutable id_starts_buf);
+                            let id_lens: @mutable [u64] = |dynamic_buffer|::as_mut_slice::<u64>(@mutable id_lens_buf);
+                            let id_pool: @mutable [u8] = |dynamic_buffer|::as_mut_slice::<u8>(@mutable id_pool_buf);
+                            let written: u64 = match id_starts.length == id_lens.length {
+                                true ->
+                                    encode_with_scratch(
+                                        path,
+                                        application,
+                                        calling,
+                                        entries,
+                                        output,
+                                        param_slots,
+                                        physical_param_count,
+                                        id_starts,
+                                        id_lens,
+                                        id_pool
+                                    ),
+                                false -> 0u64
+                            };
+                            |dynamic_buffer|::release::<u8>(move id_pool_buf);
+                            |dynamic_buffer|::release::<u64>(move id_lens_buf);
+                            |dynamic_buffer|::release::<u64>(move id_starts_buf);
+                            written
+                        }
+                    }
+                }
+            }
+        }
+    }
 }
 
 machine encode_with_params(

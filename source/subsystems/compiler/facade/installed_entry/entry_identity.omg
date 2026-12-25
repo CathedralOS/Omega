@@ -24,7 +24,7 @@ public data Text {
     length: u64;
 }
 
-public data Names {
+public data Names [linear] {
     source_id: u64;
     generation: u32;
     exact: Text;
@@ -38,6 +38,45 @@ public data Names {
     records_page: |plans|::RecordPage;
     policy_machine: Text;
     policy_entry: Text;
+}
+
+public data NamesCreateOutcome {
+    case Ok(names: Names);
+    case Failed;
+}
+
+public machine names_create(
+) -> NamesCreateOutcome
+    reaches |vm|::OsPageMemory {
+    transition |service|::surface_create() {
+        |service|::SurfaceCreateOutcome::Failed -> NamesCreateOutcome::Failed,
+        |service|::SurfaceCreateOutcome::Ok { surface } ->
+            NamesCreateOutcome::Ok {
+                names: Names {
+                    source_id: 0u64,
+                    generation: 0u32,
+                    exact: zero_value::<Text>(),
+                    declaration: zero_value::<Text>(),
+                    application: zero_value::<Text>(),
+                    calling: zero_value::<|policy|::Receiver>(),
+                    methods: zero_value::<|methods|::Entries>(),
+                    service: move surface,
+                    realization: zero_value::<|realized|::Realization>(),
+                    plan: zero_value::<|plans|::Plan>(),
+                    records_page: zero_value::<|plans|::RecordPage>(),
+                    policy_machine: zero_value::<Text>(),
+                    policy_entry: zero_value::<Text>()
+                }
+            }
+    }
+}
+
+public machine names_release(
+    names: Names
+)
+    reaches |vm|::OsPageMemory {
+    let { service, .. } = move names;
+    |service|::surface_release(move service);
 }
 
 public machine clear(
@@ -108,12 +147,12 @@ public machine retain_in(
                     let size_application: u64 = names.application.length;
                     match size_application <= names.application.bytes.length {
                         true -> {
-                            names.service.length = |service|::encode(
+                            names.service.length = |service|::encode_into_surface(
                                 path,
                                 @names.application.bytes[..size_application],
                                 @names.calling,
                                 @names.methods,
-                                @mutable names.service.bytes[..]
+                                @mutable names.service
                             );
                         },
                         false -> {}
@@ -201,12 +240,12 @@ public machine retain(
                     let size_application: u64 = names.application.length;
                     match size_application <= names.application.bytes.length {
                         true -> {
-                            names.service.length = |service|::encode(
+                            names.service.length = |service|::encode_into_surface(
                                 path,
                                 @names.application.bytes[..size_application],
                                 @names.calling,
                                 @names.methods,
-                                @mutable names.service.bytes[..]
+                                @mutable names.service
                             );
                         },
                         false -> {}

@@ -78,13 +78,22 @@ machine page_create(
             crash Trap;
         }
     };
+    mutable text: |retained|::SyntaxTextOwner = match |retained|::owner_create() {
+        |retained|::SyntaxTextOwnerCreateOutcome::Ok { owner } -> move owner,
+        |retained|::SyntaxTextOwnerCreateOutcome::Failed -> {
+            |machines|::machine_page_release(move signatures);
+            |typing|::typed_syntax_side_table_release(move typed);
+            |symbols|::resolved_syntax_side_table_release(move product);
+            crash Trap;
+        }
+    };
     mutable empty_roots: [u32; 2];
     mutable empty_names: [|ids|::Identifier; 1];
     Page {
         file: |custody|::SourceFile { .. },
         product: move product,
         typed: move typed,
-        text: |retained|::SyntaxTextOwner { .. },
+        text: move text,
         roots: empty_roots,
         root: 0,
         module_scope: 0,
@@ -102,7 +111,7 @@ machine page_release(
         file as _,
         product,
         typed,
-        text as _,
+        text,
         roots as _,
         root as _,
         module_scope as _,
@@ -110,6 +119,7 @@ machine page_release(
         signatures,
         names as _
     } = move page;
+    |retained|::owner_release(move text);
     |machines|::machine_page_release(move signatures);
     |typing|::typed_syntax_side_table_release(move typed);
     |symbols|::resolved_syntax_side_table_release(move product);

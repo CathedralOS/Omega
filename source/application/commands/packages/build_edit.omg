@@ -25,7 +25,6 @@ use {syntax_trees_text}/statements/control_flow.omg as flow;
 use {syntax_trees_text}/storage/relocation.omg as rel;
 use {syntax_trees_text}/types/types.omg;
 use {system}/virtual_memory/dynamic_buffer.omg as db;
-use {system}/virtual_memory/pages.omg as vm_pages;
 use {system}/virtual_memory/virtual_memory.omg as vm;
 use {omega}/language/core/collections/slice.omg as slice_ops;
 use {wire}/record_views.omg as views;
@@ -50,34 +49,331 @@ public data BuildEditResult [copy] {
     case Unavailable;
 }
 
-data TranslatedBuild {
+const INITIAL_ITEMS_CAP: u64 = 64u64;
+const INITIAL_EXPRS_CAP: u64 = 256u64;
+const INITIAL_FIELDS_CAP: u64 = 128u64;
+const INITIAL_ARGS_CAP: u64 = 256u64;
+const INITIAL_STMTS_CAP: u64 = 64u64;
+const INITIAL_DEP_ROWS_CAP: u64 = 16u64;
+const INITIAL_ACCEPTED_CALLS_CAP: u64 = 48u64;
+const MAX_TRANSLATED_SLOTS: u64 = 1048576u64;
+
+data TranslatedBuild [linear] {
     pool_used: u64;
-    items: [|projection|::RootItem; 64];
+    items: |db|::DynamicBuffer<|projection|::RootItem>;
     item_count: u64;
-    exprs: [|projection|::ExprNode; 256];
+    exprs: |db|::DynamicBuffer<|projection|::ExprNode>;
     expr_count: u64;
-    expr_source_spans: [|views|::FieldSpan; 256];
-    fields: [|projection|::StructFieldNode; 128];
+    expr_source_spans: |db|::DynamicBuffer<|views|::FieldSpan>;
+    fields: |db|::DynamicBuffer<|projection|::StructFieldNode>;
     field_count: u64;
-    args: [u64; 256];
+    args: |db|::DynamicBuffer<u64>;
     arg_count: u64;
-    stmts: [|projection|::StmtNode; 64];
+    stmts: |db|::DynamicBuffer<|projection|::StmtNode>;
     stmt_count: u64;
     alias_count: u64;
-    raw_rows: [|projection|::DependencyRow; 16];
-    accepted_sources: [u64; 16];
-    accepted_sels: [u64; 16];
-    accepted_calls: [u64; 48];
-    staged_rows: [|projection|::ProjectedRow; 16];
-    projected_rows: [|projection|::ProjectedRow; 16];
+    raw_rows: |db|::DynamicBuffer<|projection|::DependencyRow>;
+    accepted_sources: |db|::DynamicBuffer<u64>;
+    accepted_sels: |db|::DynamicBuffer<u64>;
+    accepted_calls: |db|::DynamicBuffer<u64>;
+    staged_rows: |db|::DynamicBuffer<|projection|::ProjectedRow>;
+    projected_rows: |db|::DynamicBuffer<|projection|::ProjectedRow>;
     projected_count: u64;
     receiver_span: |projection|::TextSpan;
     overflowed: bool8;
 }
 
-data EditWorkspace {
+data TranslatedBuildOutcome {
+    case Ok(build: TranslatedBuild);
+    case Failed;
+}
+
+data EditWorkspace [linear] {
     before: TranslatedBuild;
     after: TranslatedBuild;
+}
+
+data EditWorkspaceOutcome {
+    case Ok(workspace: EditWorkspace);
+    case Failed;
+}
+
+machine release_translated_build(
+    build: TranslatedBuild
+)
+    reaches |vm|::OsPageMemory {
+    let {
+        pool_used as _,
+        items,
+        item_count as _,
+        exprs,
+        expr_count as _,
+        expr_source_spans,
+        fields,
+        field_count as _,
+        args,
+        arg_count as _,
+        stmts,
+        stmt_count as _,
+        alias_count as _,
+        raw_rows,
+        accepted_sources,
+        accepted_sels,
+        accepted_calls,
+        staged_rows,
+        projected_rows,
+        projected_count as _,
+        receiver_span as _,
+        overflowed as _
+    } = move build;
+    |db|::release::<|projection|::ProjectedRow>(move projected_rows);
+    |db|::release::<|projection|::ProjectedRow>(move staged_rows);
+    |db|::release::<u64>(move accepted_calls);
+    |db|::release::<u64>(move accepted_sels);
+    |db|::release::<u64>(move accepted_sources);
+    |db|::release::<|projection|::DependencyRow>(move raw_rows);
+    |db|::release::<|projection|::StmtNode>(move stmts);
+    |db|::release::<u64>(move args);
+    |db|::release::<|projection|::StructFieldNode>(move fields);
+    |db|::release::<|views|::FieldSpan>(move expr_source_spans);
+    |db|::release::<|projection|::ExprNode>(move exprs);
+    |db|::release::<|projection|::RootItem>(move items);
+}
+
+machine release_edit_workspace(
+    workspace: EditWorkspace
+)
+    reaches |vm|::OsPageMemory {
+    let { before, after } = move workspace;
+    release_translated_build(move after);
+    release_translated_build(move before);
+}
+
+machine allocate_translated_build(
+) -> TranslatedBuildOutcome
+    reaches |vm|::OsPageMemory {
+    transition |db|::allocate_zeroed::<|projection|::RootItem>(INITIAL_ITEMS_CAP) {
+        |db|::CreateOutcome::Failed -> TranslatedBuildOutcome::Failed,
+        |db|::CreateOutcome::Ok { buffer as items } -> {
+            transition |db|::allocate_zeroed::<|projection|::ExprNode>(INITIAL_EXPRS_CAP) {
+                |db|::CreateOutcome::Failed -> {
+                    |db|::release::<|projection|::RootItem>(move items);
+                    TranslatedBuildOutcome::Failed
+                },
+                |db|::CreateOutcome::Ok { buffer as exprs } -> {
+                    transition |db|::allocate_zeroed::<|views|::FieldSpan>(INITIAL_EXPRS_CAP) {
+                        |db|::CreateOutcome::Failed -> {
+                            |db|::release::<|projection|::ExprNode>(move exprs);
+                            |db|::release::<|projection|::RootItem>(move items);
+                            TranslatedBuildOutcome::Failed
+                        },
+                        |db|::CreateOutcome::Ok { buffer as expr_source_spans } -> allocate_translated_mid(move items, move exprs, move expr_source_spans)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine allocate_translated_mid(
+    items: |db|::DynamicBuffer<|projection|::RootItem>,
+    exprs: |db|::DynamicBuffer<|projection|::ExprNode>,
+    expr_source_spans: |db|::DynamicBuffer<|views|::FieldSpan>
+) -> TranslatedBuildOutcome
+    reaches |vm|::OsPageMemory {
+    transition |db|::allocate_zeroed::<|projection|::StructFieldNode>(INITIAL_FIELDS_CAP) {
+        |db|::CreateOutcome::Failed -> {
+            |db|::release::<|views|::FieldSpan>(move expr_source_spans);
+            |db|::release::<|projection|::ExprNode>(move exprs);
+            |db|::release::<|projection|::RootItem>(move items);
+            TranslatedBuildOutcome::Failed
+        },
+        |db|::CreateOutcome::Ok { buffer as fields } -> {
+            transition |db|::allocate_zeroed::<u64>(INITIAL_ARGS_CAP) {
+                |db|::CreateOutcome::Failed -> {
+                    |db|::release::<|projection|::StructFieldNode>(move fields);
+                    |db|::release::<|views|::FieldSpan>(move expr_source_spans);
+                    |db|::release::<|projection|::ExprNode>(move exprs);
+                    |db|::release::<|projection|::RootItem>(move items);
+                    TranslatedBuildOutcome::Failed
+                },
+                |db|::CreateOutcome::Ok { buffer as args } -> {
+                    transition |db|::allocate_zeroed::<|projection|::StmtNode>(INITIAL_STMTS_CAP) {
+                        |db|::CreateOutcome::Failed -> {
+                            |db|::release::<u64>(move args);
+                            |db|::release::<|projection|::StructFieldNode>(move fields);
+                            |db|::release::<|views|::FieldSpan>(move expr_source_spans);
+                            |db|::release::<|projection|::ExprNode>(move exprs);
+                            |db|::release::<|projection|::RootItem>(move items);
+                            TranslatedBuildOutcome::Failed
+                        },
+                        |db|::CreateOutcome::Ok { buffer as stmts } ->
+                            allocate_translated_rows(move items, move exprs, move expr_source_spans, move fields, move args, move stmts)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine release_translated_prefix(
+    items: |db|::DynamicBuffer<|projection|::RootItem>,
+    exprs: |db|::DynamicBuffer<|projection|::ExprNode>,
+    expr_source_spans: |db|::DynamicBuffer<|views|::FieldSpan>,
+    fields: |db|::DynamicBuffer<|projection|::StructFieldNode>,
+    args: |db|::DynamicBuffer<u64>,
+    stmts: |db|::DynamicBuffer<|projection|::StmtNode>
+)
+    reaches |vm|::OsPageMemory {
+    |db|::release::<|projection|::StmtNode>(move stmts);
+    |db|::release::<u64>(move args);
+    |db|::release::<|projection|::StructFieldNode>(move fields);
+    |db|::release::<|views|::FieldSpan>(move expr_source_spans);
+    |db|::release::<|projection|::ExprNode>(move exprs);
+    |db|::release::<|projection|::RootItem>(move items);
+}
+
+machine allocate_translated_rows(
+    items: |db|::DynamicBuffer<|projection|::RootItem>,
+    exprs: |db|::DynamicBuffer<|projection|::ExprNode>,
+    expr_source_spans: |db|::DynamicBuffer<|views|::FieldSpan>,
+    fields: |db|::DynamicBuffer<|projection|::StructFieldNode>,
+    args: |db|::DynamicBuffer<u64>,
+    stmts: |db|::DynamicBuffer<|projection|::StmtNode>
+) -> TranslatedBuildOutcome
+    reaches |vm|::OsPageMemory {
+    transition |db|::allocate_zeroed::<|projection|::DependencyRow>(INITIAL_DEP_ROWS_CAP) {
+        |db|::CreateOutcome::Failed -> {
+            release_translated_prefix(move items, move exprs, move expr_source_spans, move fields, move args, move stmts);
+            TranslatedBuildOutcome::Failed
+        },
+        |db|::CreateOutcome::Ok { buffer as raw_rows } -> {
+            transition |db|::allocate_zeroed::<u64>(INITIAL_DEP_ROWS_CAP) {
+                |db|::CreateOutcome::Failed -> {
+                    |db|::release::<|projection|::DependencyRow>(move raw_rows);
+                    release_translated_prefix(move items, move exprs, move expr_source_spans, move fields, move args, move stmts);
+                    TranslatedBuildOutcome::Failed
+                },
+                |db|::CreateOutcome::Ok { buffer as accepted_sources } -> {
+                    transition |db|::allocate_zeroed::<u64>(INITIAL_DEP_ROWS_CAP) {
+                        |db|::CreateOutcome::Failed -> {
+                            |db|::release::<u64>(move accepted_sources);
+                            |db|::release::<|projection|::DependencyRow>(move raw_rows);
+                            release_translated_prefix(move items, move exprs, move expr_source_spans, move fields, move args, move stmts);
+                            TranslatedBuildOutcome::Failed
+                        },
+                        |db|::CreateOutcome::Ok { buffer as accepted_sels } ->
+                            allocate_translated_tail(
+                                move items,
+                                move exprs,
+                                move expr_source_spans,
+                                move fields,
+                                move args,
+                                move stmts,
+                                move raw_rows,
+                                move accepted_sources,
+                                move accepted_sels
+                            )
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine allocate_translated_tail(
+    items: |db|::DynamicBuffer<|projection|::RootItem>,
+    exprs: |db|::DynamicBuffer<|projection|::ExprNode>,
+    expr_source_spans: |db|::DynamicBuffer<|views|::FieldSpan>,
+    fields: |db|::DynamicBuffer<|projection|::StructFieldNode>,
+    args: |db|::DynamicBuffer<u64>,
+    stmts: |db|::DynamicBuffer<|projection|::StmtNode>,
+    raw_rows: |db|::DynamicBuffer<|projection|::DependencyRow>,
+    accepted_sources: |db|::DynamicBuffer<u64>,
+    accepted_sels: |db|::DynamicBuffer<u64>
+) -> TranslatedBuildOutcome
+    reaches |vm|::OsPageMemory {
+    transition |db|::allocate_zeroed::<u64>(INITIAL_ACCEPTED_CALLS_CAP) {
+        |db|::CreateOutcome::Failed -> {
+            |db|::release::<u64>(move accepted_sels);
+            |db|::release::<u64>(move accepted_sources);
+            |db|::release::<|projection|::DependencyRow>(move raw_rows);
+            release_translated_prefix(move items, move exprs, move expr_source_spans, move fields, move args, move stmts);
+            TranslatedBuildOutcome::Failed
+        },
+        |db|::CreateOutcome::Ok { buffer as accepted_calls } -> {
+            transition |db|::allocate_zeroed::<|projection|::ProjectedRow>(INITIAL_DEP_ROWS_CAP) {
+                |db|::CreateOutcome::Failed -> {
+                    |db|::release::<u64>(move accepted_calls);
+                    |db|::release::<u64>(move accepted_sels);
+                    |db|::release::<u64>(move accepted_sources);
+                    |db|::release::<|projection|::DependencyRow>(move raw_rows);
+                    release_translated_prefix(move items, move exprs, move expr_source_spans, move fields, move args, move stmts);
+                    TranslatedBuildOutcome::Failed
+                },
+                |db|::CreateOutcome::Ok { buffer as staged_rows } -> {
+                    transition |db|::allocate_zeroed::<|projection|::ProjectedRow>(INITIAL_DEP_ROWS_CAP) {
+                        |db|::CreateOutcome::Failed -> {
+                            |db|::release::<|projection|::ProjectedRow>(move staged_rows);
+                            |db|::release::<u64>(move accepted_calls);
+                            |db|::release::<u64>(move accepted_sels);
+                            |db|::release::<u64>(move accepted_sources);
+                            |db|::release::<|projection|::DependencyRow>(move raw_rows);
+                            release_translated_prefix(move items, move exprs, move expr_source_spans, move fields, move args, move stmts);
+                            TranslatedBuildOutcome::Failed
+                        },
+                        |db|::CreateOutcome::Ok { buffer as projected_rows } ->
+                            TranslatedBuildOutcome::Ok {
+                                build: TranslatedBuild {
+                                    pool_used: 0u64,
+                                    items: move items,
+                                    item_count: 0u64,
+                                    exprs: move exprs,
+                                    expr_count: 0u64,
+                                    expr_source_spans: move expr_source_spans,
+                                    fields: move fields,
+                                    field_count: 0u64,
+                                    args: move args,
+                                    arg_count: 0u64,
+                                    stmts: move stmts,
+                                    stmt_count: 0u64,
+                                    alias_count: 0u64,
+                                    raw_rows: move raw_rows,
+                                    accepted_sources: move accepted_sources,
+                                    accepted_sels: move accepted_sels,
+                                    accepted_calls: move accepted_calls,
+                                    staged_rows: move staged_rows,
+                                    projected_rows: move projected_rows,
+                                    projected_count: 0u64,
+                                    receiver_span: |projection|::empty_span(),
+                                    overflowed: false
+                                }
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine allocate_edit_workspace(
+) -> EditWorkspaceOutcome
+    reaches |vm|::OsPageMemory {
+    transition allocate_translated_build() {
+        TranslatedBuildOutcome::Failed -> EditWorkspaceOutcome::Failed,
+        TranslatedBuildOutcome::Ok { build as before } -> {
+            transition allocate_translated_build() {
+                TranslatedBuildOutcome::Failed -> {
+                    release_translated_build(move before);
+                    EditWorkspaceOutcome::Failed
+                },
+                TranslatedBuildOutcome::Ok { build as after } ->
+                    EditWorkspaceOutcome::Ok {
+                        workspace: EditWorkspace { before: move before, after: move after }
+                    }
+            }
+        }
+    }
 }
 
 data EditBuffers [linear] {
@@ -516,7 +812,8 @@ machine copy_struct_fields_loop(
         true -> {
             let src_field: |values|::TableStructLiteralField = |values|::expr_fields_get(@parsed.roots.tables.expressions, field_base + field_offset);
             let field_name: |projection|::TextSpan = append_identifier(target, pool, source, @parsed.roots.tables.expressions.path_text, src_field.name);
-            target.fields[out_start + field_offset] = |projection|::StructFieldNode {
+            let field_rows: @mutable [|projection|::StructFieldNode] = |db|::as_mut_slice::<|projection|::StructFieldNode>(@mutable target.fields);
+            field_rows[out_start + field_offset] = |projection|::StructFieldNode {
                 name: field_name,
                 value_expr: handle_to_expr_index(src_field.value, expr_count)
             };
@@ -544,7 +841,8 @@ machine copy_call_args_loop(
         false -> {},
         true -> {
             let arg_handle: |rel|::PageHandle = |values|::expr_expression_handles_get(@parsed.roots.tables.expressions, handle_base + arg_offset);
-            target.args[out_start + arg_offset] = handle_to_expr_index(arg_handle, expr_count);
+            let arg_rows: @mutable [u64] = |db|::as_mut_slice::<u64>(@mutable target.args);
+            arg_rows[out_start + arg_offset] = handle_to_expr_index(arg_handle, expr_count);
             copy_call_args_loop(parsed, target, handle_base, arg_count, arg_offset + 1u64, expr_count, out_start)
         }
     }
@@ -560,9 +858,8 @@ machine translate_all_exprs_loop(
 ) -> bool8
     requires expr_count <= parsed.roots.tables.expressions.nodes.length
     requires expr_count <= parsed.roots.tables.expressions.spans.length
-    requires expr_count <= target.exprs.length
-    requires expr_count <= target.expr_source_spans.length
     requires expr_index <= expr_count
+    reaches |vm|::OsPageMemory
     terminates by expr_count - expr_index {
     transition expr_index < expr_count {
         false -> !target.overflowed,
@@ -573,7 +870,15 @@ machine translate_all_exprs_loop(
                 true -> (expr_span.end - expr_span.start) as u64,
                 false -> 0u64
             };
-            target.expr_source_spans[expr_index] = |views|::FieldSpan { offset: expr_span.start as u64, length: span_length };
+            let spans_mut: @mutable [|views|::FieldSpan] = |db|::as_mut_slice::<|views|::FieldSpan>(@mutable target.expr_source_spans);
+            match expr_index < spans_mut.length {
+                true -> {
+                    spans_mut[expr_index] = |views|::FieldSpan { offset: expr_span.start as u64, length: span_length };
+                },
+                false -> {
+                    target.overflowed = true;
+                }
+            };
             mutable node: |projection|::ExprNode = |projection|::empty_expr();
             match expr {
                 |values|::ExpressionNode::Name { members, extra } -> {
@@ -616,15 +921,25 @@ machine translate_all_exprs_loop(
                         },
                         false ->
                             match src_first > 0u64 && src_first - 1u64 <= parsed.roots.tables.expressions.fields.length && fcount <= parsed.roots.tables.expressions.fields.length - (src_first - 1u64)
-                                    && out_start <= target.fields.length && fcount <= target.fields.length - out_start {
+                                    && out_start <= MAX_TRANSLATED_SLOTS && fcount <= MAX_TRANSLATED_SLOTS - out_start && |db|::ensure_len_zeroed_in_place::<|projection|::StructFieldNode>(
+                                    @mutable target.fields,
+                                    out_start + fcount
+                                ) {
                                 false -> {
                                     target.overflowed = true;
                                 },
                                 true -> {
-                                    target.field_count = out_start + fcount;
-                                    _ = copy_struct_fields_loop(source, parsed, target, pool, src_first - 1u64, fcount, 0u64, expr_count, out_start);
-                                    node.field_start = out_start;
-                                    node.field_len = fcount;
+                                    match out_start <= target.fields.length && fcount <= target.fields.length - out_start {
+                                        false -> {
+                                            target.overflowed = true;
+                                        },
+                                        true -> {
+                                            target.field_count = out_start + fcount;
+                                            _ = copy_struct_fields_loop(source, parsed, target, pool, src_first - 1u64, fcount, 0u64, expr_count, out_start);
+                                            node.field_start = out_start;
+                                            node.field_len = fcount;
+                                        }
+                                    }
                                 }
                             }
                     };
@@ -654,15 +969,25 @@ machine translate_all_exprs_loop(
                         },
                         false ->
                             match src_first > 0u64 && src_first - 1u64 <= parsed.roots.tables.expressions.expression_handles.length && acount <= parsed.roots.tables.expressions.expression_handles.length - (src_first - 1u64)
-                                    && out_start <= target.args.length && acount <= target.args.length - out_start {
+                                    && out_start <= MAX_TRANSLATED_SLOTS && acount <= MAX_TRANSLATED_SLOTS - out_start && |db|::ensure_len_zeroed_in_place::<u64>(
+                                    @mutable target.args,
+                                    out_start + acount
+                                ) {
                                 false -> {
                                     target.overflowed = true;
                                 },
                                 true -> {
-                                    target.arg_count = out_start + acount;
-                                    copy_call_args_loop(parsed, target, src_first - 1u64, acount, 0u64, expr_count, out_start);
-                                    node.arg_start = out_start;
-                                    node.arg_len = acount;
+                                    match out_start <= target.args.length && acount <= target.args.length - out_start {
+                                        false -> {
+                                            target.overflowed = true;
+                                        },
+                                        true -> {
+                                            target.arg_count = out_start + acount;
+                                            copy_call_args_loop(parsed, target, src_first - 1u64, acount, 0u64, expr_count, out_start);
+                                            node.arg_start = out_start;
+                                            node.arg_len = acount;
+                                        }
+                                    }
                                 }
                             }
                     };
@@ -674,7 +999,15 @@ machine translate_all_exprs_loop(
                 },
                 _ -> {}
             };
-            target.exprs[expr_index] = node;
+            let expr_rows: @mutable [|projection|::ExprNode] = |db|::as_mut_slice::<|projection|::ExprNode>(@mutable target.exprs);
+            match expr_index < expr_rows.length {
+                true -> {
+                    expr_rows[expr_index] = node;
+                },
+                false -> {
+                    target.overflowed = true;
+                }
+            };
             transition target.overflowed {
                 true -> false,
                 false -> translate_all_exprs_loop(source, parsed, target, pool, expr_count, expr_index + 1u64)
@@ -739,7 +1072,8 @@ machine translate_statements_loop(
             transition target.overflowed {
                 true -> false,
                 false -> {
-                    target.stmts[out_start + stmt_offset] = out_stmt;
+                    let stmt_rows: @mutable [|projection|::StmtNode] = |db|::as_mut_slice::<|projection|::StmtNode>(@mutable target.stmts);
+                    stmt_rows[out_start + stmt_offset] = out_stmt;
                     translate_statements_loop(source, parsed, target, pool, handle_base, stmt_count, stmt_offset + 1u64, out_start)
                 }
             }
@@ -753,7 +1087,8 @@ machine translate_machine_item(
     target: @mutable TranslatedBuild,
     pool: @mutable [u8],
     decl: |machine_decls|::Machine
-) -> |projection|::RootItem {
+) -> |projection|::RootItem
+    reaches |vm|::OsPageMemory {
     mutable item: |projection|::RootItem = |projection|::empty_item();
     item.kind = |projection|::ITEM_MACHINE;
     item.bodyless = decl.bodyless == true;
@@ -856,15 +1191,25 @@ machine translate_machine_item(
         false -> {},
         true ->
             match stmt_first > 0u64 && stmt_first - 1u64 <= parsed.roots.tables.statements.handles.length && scount <= parsed.roots.tables.statements.handles.length - (stmt_first - 1u64)
-                    && out_start <= target.stmts.length && scount <= target.stmts.length - out_start {
+                    && out_start <= MAX_TRANSLATED_SLOTS && scount <= MAX_TRANSLATED_SLOTS - out_start && |db|::ensure_len_zeroed_in_place::<|projection|::StmtNode>(
+                    @mutable target.stmts,
+                    out_start + scount
+                ) {
                 false -> {
                     target.overflowed = true;
                 },
                 true -> {
-                    target.stmt_count = out_start + scount;
-                    item.stmt_start = out_start;
-                    item.stmt_len = scount;
-                    _ = translate_statements_loop(source, parsed, target, pool, stmt_first - 1u64, scount, 0u64, out_start);
+                    match out_start <= target.stmts.length && scount <= target.stmts.length - out_start {
+                        false -> {
+                            target.overflowed = true;
+                        },
+                        true -> {
+                            target.stmt_count = out_start + scount;
+                            item.stmt_start = out_start;
+                            item.stmt_len = scount;
+                            _ = translate_statements_loop(source, parsed, target, pool, stmt_first - 1u64, scount, 0u64, out_start);
+                        }
+                    }
                 }
             }
     };
@@ -923,6 +1268,7 @@ machine translate_roots_loop(
 ) -> bool8
     requires root_index <= parsed.roots.count
     requires parsed.roots.count <= parsed.roots.items.length
+    reaches |vm|::OsPageMemory
     terminates by parsed.roots.count - root_index {
     transition root_index < parsed.roots.count {
         false -> !target.overflowed,
@@ -956,15 +1302,90 @@ machine translate_roots_loop(
                 _ -> |projection|::empty_item()
             };
             let item_slot: u64 = target.item_count;
-            transition target.overflowed || item_slot >= target.items.length {
+            transition target.overflowed || item_slot >= MAX_TRANSLATED_SLOTS || !|db|::ensure_len_zeroed_in_place::<|projection|::RootItem>(
+                    @mutable target.items,
+                    item_slot + 1u64
+                ) {
                 true -> {
                     target.overflowed = true;
                     false
                 },
                 false -> {
-                    target.items[item_slot] = translated_item;
-                    target.item_count = item_slot + 1u64;
-                    translate_roots_loop(source, parsed, target, aliases, pool, root_index + 1u64)
+                    let item_rows: @mutable [|projection|::RootItem] = |db|::as_mut_slice::<|projection|::RootItem>(@mutable target.items);
+                    transition item_slot < item_rows.length {
+                        false -> {
+                            target.overflowed = true;
+                            false
+                        },
+                        true -> {
+                            item_rows[item_slot] = translated_item;
+                            target.item_count = item_slot + 1u64;
+                            translate_roots_loop(source, parsed, target, aliases, pool, root_index + 1u64)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine project_with_growing_rows(
+    pool: @[u8],
+    target: @mutable TranslatedBuild,
+    item_count: u64,
+    expr_count: u64,
+    attempts: u64
+) -> u8
+    reaches |vm|::OsPageMemory
+    terminates by attempts {
+    transition attempts == 0u64 {
+        true -> |projection|::ERR_CAPACITY_EXCEEDED,
+        false -> {
+            let summary: |projection|::ProjectionSummary = |projection|::project_editable_build_dependencies_with_scratch(
+                pool,
+                |db|::as_slice::<|projection|::RootItem>(@target.items),
+                item_count,
+                |db|::as_slice::<|projection|::ExprNode>(@target.exprs),
+                expr_count,
+                |db|::as_slice::<|projection|::StructFieldNode>(@target.fields),
+                |db|::as_slice::<u64>(@target.args),
+                |db|::as_slice::<|projection|::StmtNode>(@target.stmts),
+                |db|::as_mut_slice::<|projection|::DependencyRow>(@mutable target.raw_rows),
+                |db|::as_mut_slice::<u64>(@mutable target.accepted_sources),
+                |db|::as_mut_slice::<u64>(@mutable target.accepted_sels),
+                |db|::as_mut_slice::<u64>(@mutable target.accepted_calls),
+                |db|::as_mut_slice::<|projection|::ProjectedRow>(@mutable target.staged_rows),
+                |db|::as_mut_slice::<|projection|::ProjectedRow>(@mutable target.projected_rows)
+            );
+            transition summary.err == |projection|::ERR_CAPACITY_EXCEEDED {
+                false -> {
+                    target.projected_count = summary.row_count;
+                    summary.err
+                },
+                true -> {
+                    let cur_rows: u64 = target.raw_rows.length;
+                    let cur_calls: u64 = target.accepted_calls.length;
+                    let next_rows: u64 = match cur_rows >= INITIAL_DEP_ROWS_CAP && cur_rows <= 65536u64 {
+                        true -> cur_rows + cur_rows,
+                        false -> INITIAL_DEP_ROWS_CAP
+                    };
+                    let next_calls: u64 = match cur_calls >= INITIAL_ACCEPTED_CALLS_CAP && cur_calls <= 196608u64 {
+                        true -> cur_calls + cur_calls,
+                        false -> INITIAL_ACCEPTED_CALLS_CAP
+                    };
+                    transition next_rows > cur_rows && next_calls > cur_calls && |db|::resize_zeroed_in_place::<|projection|::DependencyRow>(
+                            @mutable target.raw_rows,
+                            next_rows
+                        ) && |db|::resize_zeroed_in_place::<u64>(@mutable target.accepted_sources, next_rows) && |db|::resize_zeroed_in_place::<u64>(
+                            @mutable target.accepted_sels,
+                            next_rows
+                        ) && |db|::resize_zeroed_in_place::<u64>(@mutable target.accepted_calls, next_calls) && |db|::resize_zeroed_in_place::<|projection|::ProjectedRow>(
+                            @mutable target.staged_rows,
+                            next_rows
+                        ) && |db|::resize_zeroed_in_place::<|projection|::ProjectedRow>(@mutable target.projected_rows, next_rows) {
+                        true -> project_with_growing_rows(pool, target, item_count, expr_count, attempts - 1u64),
+                        false -> |projection|::ERR_CAPACITY_EXCEEDED
+                    }
                 }
             }
         }
@@ -981,13 +1402,15 @@ machine parse_and_project(
     aliases: @mutable [|rendering|::AliasSpan],
     pool: @mutable [u8]
 ) -> u8
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     reset_translated(target);
     transition |syntax|::parse_text(source, parsed) {
         |syntax|::ParseResult::Complete -> {
             let expr_count: u64 = parsed.roots.tables.expressions.count;
             transition parsed.roots.count <= parsed.roots.items.length && expr_count <= parsed.roots.tables.expressions.nodes.length && expr_count <= parsed.roots.tables.expressions.spans.length
-                    && expr_count <= target.exprs.length && expr_count <= target.expr_source_spans.length {
+                    && expr_count <= MAX_TRANSLATED_SLOTS && |db|::ensure_len_zeroed_in_place::<|projection|::ExprNode>(@mutable target.exprs, expr_count)
+                    && |db|::ensure_len_zeroed_in_place::<|views|::FieldSpan>(@mutable target.expr_source_spans, expr_count) {
                 false -> |projection|::ERR_CAPACITY_EXCEEDED,
                 true -> {
                     target.expr_count = expr_count;
@@ -1005,28 +1428,11 @@ machine parse_and_project(
                                 true -> {
                                     let entry: |projection|::BuildEntryProjection = |projection|::project_build_entry_syntax(
                                         @pool[..],
-                                        @target.items[..],
+                                        |db|::as_slice::<|projection|::RootItem>(@target.items),
                                         item_count
                                     );
                                     target.receiver_span = entry.receiver_name;
-                                    let summary: |projection|::ProjectionSummary = |projection|::project_editable_build_dependencies_with_scratch(
-                                        @pool[..],
-                                        @target.items[..],
-                                        item_count,
-                                        @target.exprs[..],
-                                        expr_count,
-                                        @target.fields[..],
-                                        @target.args[..],
-                                        @target.stmts[..],
-                                        @mutable target.raw_rows[..],
-                                        @mutable target.accepted_sources[..],
-                                        @mutable target.accepted_sels[..],
-                                        @mutable target.accepted_calls[..],
-                                        @mutable target.staged_rows[..],
-                                        @mutable target.projected_rows[..]
-                                    );
-                                    target.projected_count = summary.row_count;
-                                    summary.err
+                                    project_with_growing_rows(@pool[..], target, item_count, expr_count, 8u64)
                                 }
                             }
                         }
@@ -1080,13 +1486,12 @@ machine find_revision_field_span_loop(
                 span: |views|::FieldSpan { offset: 0u64, length: 0u64 }
             },
         true -> {
-            let field: |projection|::StructFieldNode = translated.fields[field_start + field_offset];
+            let fields_view: @[|projection|::StructFieldNode] = |db|::as_slice::<|projection|::StructFieldNode>(@translated.fields);
+            let spans_view: @[|views|::FieldSpan] = |db|::as_slice::<|views|::FieldSpan>(@translated.expr_source_spans);
+            let field: |projection|::StructFieldNode = fields_view[field_start + field_offset];
             let is_rev: bool8 = |projection|::span_eq_lit(pool, field.name, "revision");
-            match is_rev && field.value_expr < translated.expr_count && field.value_expr < translated.expr_source_spans.length {
-                true -> SpanLookup {
-                        found: true,
-                        span: translated.expr_source_spans[field.value_expr]
-                    },
+            match is_rev && field.value_expr < translated.expr_count && field.value_expr < spans_view.length {
+                true -> SpanLookup { found: true, span: spans_view[field.value_expr] },
                 false -> find_revision_field_span_loop(translated, pool, field_start, field_len, field_offset + 1u64)
             }
         }
@@ -1109,18 +1514,20 @@ machine find_matched_git_revision_span(
                 span: |views|::FieldSpan { offset: 0u64, length: 0u64 }
             },
         true -> {
-            let row: |projection|::ProjectedRow = translated.projected_rows[row_index];
+            let proj_view: @[|projection|::ProjectedRow] = |db|::as_slice::<|projection|::ProjectedRow>(@translated.projected_rows);
+            let exprs_view: @[|projection|::ExprNode] = |db|::as_slice::<|projection|::ExprNode>(@translated.exprs);
+            let row: |projection|::ProjectedRow = proj_view[row_index];
             match |edit|::projected_row_matches_request(pool, @row, request_bytes, accepted) {
                 false -> find_matched_git_revision_span(translated, pool, request_bytes, accepted, row_index + 1u64),
                 true -> {
                     let src_expr: u64 = row.source_expr;
-                    match src_expr < translated.expr_count && src_expr < translated.exprs.length {
+                    match src_expr < translated.expr_count && src_expr < exprs_view.length {
                         false -> SpanLookup {
                                 found: false,
                                 span: |views|::FieldSpan { offset: 0u64, length: 0u64 }
                             },
                         true -> {
-                            let expression: |projection|::ExprNode = translated.exprs[src_expr];
+                            let expression: |projection|::ExprNode = exprs_view[src_expr];
                             match expression.kind == |projection|::EXPR_STRUCT && expression.field_start <= translated.fields.length && expression.field_len <= translated.fields.length - expression.field_start {
                                 true -> find_revision_field_span_loop(translated, pool, expression.field_start, expression.field_len, 0u64),
                                 false -> SpanLookup {
@@ -1289,7 +1696,7 @@ machine finish_plan_install(
                     let outcome: |edit|::EditPlanOutcome = |edit|::plan_dependency_addition_from_projected(
                         source,
                         @before_pool[..],
-                        @work.before.projected_rows[..],
+                        |db|::as_slice::<|projection|::ProjectedRow>(@work.before.projected_rows),
                         work.before.projected_count,
                         receiver,
                         @before_aliases[0u64..work.before.alias_count],
@@ -1333,12 +1740,12 @@ machine finish_plan_install(
                                     );
                                     let roundtrip_ok: bool8 = after_err == |projection|::PROJ_OK && |edit|::verify_dependency_addition_roundtrip(
                                         @before_pool[..],
-                                        @work.before.projected_rows[..],
+                                        |db|::as_slice::<|projection|::ProjectedRow>(@work.before.projected_rows),
                                         work.before.projected_count,
                                         effective_req_bytes,
                                         normalized_req,
                                         @after_pool[..],
-                                        @work.after.projected_rows[..],
+                                        |db|::as_slice::<|projection|::ProjectedRow>(@work.after.projected_rows),
                                         work.after.projected_count
                                     );
                                     match roundtrip_ok {
@@ -1443,7 +1850,7 @@ machine apply_root_git_edges_loop(
                             let outcome: |edit|::EditPlanOutcome = |edit|::plan_git_revision_from_projected(
                                 @working_slice[0u64..current_source_len],
                                 @before_pool[..],
-                                @work.before.projected_rows[..],
+                                |db|::as_slice::<|projection|::ProjectedRow>(@work.before.projected_rows),
                                 work.before.projected_count,
                                 edge.purpose_is_product,
                                 edges_pool_slice,
@@ -1491,14 +1898,14 @@ machine apply_root_git_edges_loop(
                                             );
                                             let roundtrip_ok: bool8 = after_err == |projection|::PROJ_OK && |edit|::verify_git_revision_roundtrip(
                                                 @before_pool[..],
-                                                @work.before.projected_rows[..],
+                                                |db|::as_slice::<|projection|::ProjectedRow>(@work.before.projected_rows),
                                                 work.before.projected_count,
                                                 outcome.matched_row_index,
                                                 edges_pool_slice,
                                                 @accepted_req,
                                                 next_revision,
                                                 @after_pool[..],
-                                                @work.after.projected_rows[..],
+                                                |db|::as_slice::<|projection|::ProjectedRow>(@work.after.projected_rows),
                                                 work.after.projected_count
                                             );
                                             transition !roundtrip_ok {
@@ -1663,43 +2070,38 @@ machine run_update_revision_with_bufs(
     }
 }
 
-machine run_install_in_slots(
+machine run_install_in_workspace(
     source: @[u8],
     request_bytes: @[u8],
     request: @|edit|::DependencyRequest,
     manual_proposal_out: @mutable [u8],
     replacement_out: @mutable [u8],
-    slots: @mutable [EditWorkspace],
+    work: @mutable EditWorkspace,
     parsed: @mutable |syntax|::ParsedText
 ) -> BuildEditResult
     reaches |vm|::OsPageMemory
     crashes? Trap {
-    transition slots.length > 0u64 {
-        false -> BuildEditResult::Unavailable,
-        true -> {
-            transition allocate_edit_buffers() {
-                EditBuffersOutcome::Failed -> BuildEditResult::Unavailable,
-                EditBuffersOutcome::Ok { buffers as owned_bufs } -> {
-                    mutable bufs: EditBuffers = move owned_bufs;
-                    let result: BuildEditResult = run_install_with_bufs(
-                        source,
-                        request_bytes,
-                        request,
-                        manual_proposal_out,
-                        replacement_out,
-                        @mutable slots[0u64],
-                        @mutable bufs,
-                        parsed
-                    );
-                    release_edit_buffers(move bufs);
-                    result
-                }
-            }
+    transition allocate_edit_buffers() {
+        EditBuffersOutcome::Failed -> BuildEditResult::Unavailable,
+        EditBuffersOutcome::Ok { buffers as owned_bufs } -> {
+            mutable bufs: EditBuffers = move owned_bufs;
+            let result: BuildEditResult = run_install_with_bufs(
+                source,
+                request_bytes,
+                request,
+                manual_proposal_out,
+                replacement_out,
+                work,
+                @mutable bufs,
+                parsed
+            );
+            release_edit_buffers(move bufs);
+            result
         }
     }
 }
 
-machine run_update_revision_in_slots(
+machine run_update_revision_in_workspace(
     source: @[u8],
     lock_bytes: @[u8],
     selection_span: |views|::FieldSpan,
@@ -1707,34 +2109,29 @@ machine run_update_revision_in_slots(
     next_revision: @[u8],
     manual_proposal_out: @mutable [u8],
     replacement_out: @mutable [u8],
-    slots: @mutable [EditWorkspace],
+    work: @mutable EditWorkspace,
     parsed: @mutable |syntax|::ParsedText
 ) -> BuildEditResult
     reaches |vm|::OsPageMemory
     crashes? Trap {
-    transition slots.length > 0u64 {
-        false -> BuildEditResult::Unavailable,
-        true -> {
-            transition allocate_edit_buffers() {
-                EditBuffersOutcome::Failed -> BuildEditResult::Unavailable,
-                EditBuffersOutcome::Ok { buffers as owned_bufs } -> {
-                    mutable bufs: EditBuffers = move owned_bufs;
-                    let result: BuildEditResult = run_update_revision_with_bufs(
-                        source,
-                        lock_bytes,
-                        selection_span,
-                        argument_bytes,
-                        next_revision,
-                        manual_proposal_out,
-                        replacement_out,
-                        @mutable slots[0u64],
-                        @mutable bufs,
-                        parsed
-                    );
-                    release_edit_buffers(move bufs);
-                    result
-                }
-            }
+    transition allocate_edit_buffers() {
+        EditBuffersOutcome::Failed -> BuildEditResult::Unavailable,
+        EditBuffersOutcome::Ok { buffers as owned_bufs } -> {
+            mutable bufs: EditBuffers = move owned_bufs;
+            let result: BuildEditResult = run_update_revision_with_bufs(
+                source,
+                lock_bytes,
+                selection_span,
+                argument_bytes,
+                next_revision,
+                manual_proposal_out,
+                replacement_out,
+                work,
+                @mutable bufs,
+                parsed
+            );
+            release_edit_buffers(move bufs);
+            result
         }
     }
 }
@@ -1749,28 +2146,28 @@ public machine plan_install_build_edit(
     reaches |vm|::OsPageMemory
     crashes? Trap
     crashes? Abort {
-    transition |vm_pages|::allocate_zeroed::<EditWorkspace>(1u64) {
-        |vm_pages|::ZeroedAllocation::Failed -> BuildEditResult::Unavailable,
-        |vm_pages|::ZeroedAllocation::Ready { storage as owned } -> {
-            mutable storage: |vm_pages|::PageBuffer<EditWorkspace> = move owned;
+    transition allocate_edit_workspace() {
+        EditWorkspaceOutcome::Failed -> BuildEditResult::Unavailable,
+        EditWorkspaceOutcome::Ok { workspace as owned_work } -> {
+            mutable work: EditWorkspace = move owned_work;
             transition |syntax|::parsed_text_create() {
                 |syntax|::ParsedTextCreateOutcome::Failed -> {
-                    |vm_pages|::release_plain::<EditWorkspace>(move storage);
+                    release_edit_workspace(move work);
                     BuildEditResult::Unavailable
                 },
                 |syntax|::ParsedTextCreateOutcome::Ok { parsed as owned_parsed } -> {
                     mutable parsed: |syntax|::ParsedText = move owned_parsed;
-                    let ran: BuildEditResult = run_install_in_slots(
+                    let ran: BuildEditResult = run_install_in_workspace(
                         source,
                         request_bytes,
                         request,
                         manual_proposal_out,
                         replacement_out,
-                        |vm_pages|::as_mut_slice::<EditWorkspace>(@mutable storage),
+                        @mutable work,
                         @mutable parsed
                     );
                     |syntax|::parsed_text_release(move parsed);
-                    |vm_pages|::release_plain::<EditWorkspace>(move storage);
+                    release_edit_workspace(move work);
                     ran
                 }
             }
@@ -1790,18 +2187,18 @@ public machine plan_update_revision_build_edit(
     reaches |vm|::OsPageMemory
     crashes? Trap
     crashes? Abort {
-    transition |vm_pages|::allocate_zeroed::<EditWorkspace>(1u64) {
-        |vm_pages|::ZeroedAllocation::Failed -> BuildEditResult::Unavailable,
-        |vm_pages|::ZeroedAllocation::Ready { storage as owned } -> {
-            mutable storage: |vm_pages|::PageBuffer<EditWorkspace> = move owned;
+    transition allocate_edit_workspace() {
+        EditWorkspaceOutcome::Failed -> BuildEditResult::Unavailable,
+        EditWorkspaceOutcome::Ok { workspace as owned_work } -> {
+            mutable work: EditWorkspace = move owned_work;
             transition |syntax|::parsed_text_create() {
                 |syntax|::ParsedTextCreateOutcome::Failed -> {
-                    |vm_pages|::release_plain::<EditWorkspace>(move storage);
+                    release_edit_workspace(move work);
                     BuildEditResult::Unavailable
                 },
                 |syntax|::ParsedTextCreateOutcome::Ok { parsed as owned_parsed } -> {
                     mutable parsed: |syntax|::ParsedText = move owned_parsed;
-                    let ran: BuildEditResult = run_update_revision_in_slots(
+                    let ran: BuildEditResult = run_update_revision_in_workspace(
                         source,
                         lock_bytes,
                         selection_span,
@@ -1809,11 +2206,11 @@ public machine plan_update_revision_build_edit(
                         next_revision,
                         manual_proposal_out,
                         replacement_out,
-                        |vm_pages|::as_mut_slice::<EditWorkspace>(@mutable storage),
+                        @mutable work,
                         @mutable parsed
                     );
                     |syntax|::parsed_text_release(move parsed);
-                    |vm_pages|::release_plain::<EditWorkspace>(move storage);
+                    release_edit_workspace(move work);
                     ran
                 }
             }

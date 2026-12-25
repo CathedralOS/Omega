@@ -40,8 +40,8 @@ data Workspace [linear] {
     lock: |db|::DynamicBuffer<u8>;
     check: |db|::DynamicBuffer<u8>;
     proposed_build: |db|::DynamicBuffer<u8>;
-    review_doc: [u8; REVIEW_DOC_BUFFER];
-    review_rewritten: [u8; REVIEW_DOC_BUFFER];
+    review_doc: |db|::DynamicBuffer<u8>;
+    review_rewritten: |db|::DynamicBuffer<u8>;
 }
 
 data WorkspaceCreateOutcome {
@@ -59,9 +59,11 @@ machine release_workspace(
         lock,
         check,
         proposed_build,
-        review_doc as _,
-        review_rewritten as _
+        review_doc,
+        review_rewritten
     } = move workspace;
+    |db|::release::<u8>(move review_rewritten);
+    |db|::release::<u8>(move review_doc);
     |db|::release::<u8>(move proposed_build);
     |db|::release::<u8>(move check);
     |db|::release::<u8>(move lock);
@@ -95,31 +97,64 @@ machine allocate_workspace(
                                     |db|::release::<u8>(move proposal);
                                     WorkspaceCreateOutcome::Failed
                                 },
-                                |db|::CreateOutcome::Ok { buffer as check } -> {
-                                    transition allocate_bytes_buffer(FILE_LIMIT) {
-                                        |db|::CreateOutcome::Failed -> {
-                                            |db|::release::<u8>(move check);
-                                            |db|::release::<u8>(move lock);
-                                            |db|::release::<u8>(move declaration);
-                                            |db|::release::<u8>(move proposal);
-                                            WorkspaceCreateOutcome::Failed
-                                        },
-                                        |db|::CreateOutcome::Ok { buffer as proposed_build } ->
-                                            WorkspaceCreateOutcome::Ok {
-                                                workspace: Workspace {
-                                                    proposal: move proposal,
-                                                    declaration: move declaration,
-                                                    lock: move lock,
-                                                    check: move check,
-                                                    proposed_build: move proposed_build,
-                                                    review_doc: zero_value::<[u8; REVIEW_DOC_BUFFER]>(),
-                                                    review_rewritten: zero_value::<[u8; REVIEW_DOC_BUFFER]>()
-                                                }
-                                            }
-                                    }
-                                }
+                                |db|::CreateOutcome::Ok { buffer as check } -> allocate_workspace_tail(move proposal, move declaration, move lock, move check)
                             }
                         }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine allocate_workspace_tail(
+    proposal: |db|::DynamicBuffer<u8>,
+    declaration: |db|::DynamicBuffer<u8>,
+    lock: |db|::DynamicBuffer<u8>,
+    check: |db|::DynamicBuffer<u8>
+) -> WorkspaceCreateOutcome
+    reaches |vm|::OsPageMemory {
+    transition allocate_bytes_buffer(FILE_LIMIT) {
+        |db|::CreateOutcome::Failed -> {
+            |db|::release::<u8>(move check);
+            |db|::release::<u8>(move lock);
+            |db|::release::<u8>(move declaration);
+            |db|::release::<u8>(move proposal);
+            WorkspaceCreateOutcome::Failed
+        },
+        |db|::CreateOutcome::Ok { buffer as proposed_build } -> {
+            transition allocate_bytes_buffer(REVIEW_DOC_BUFFER) {
+                |db|::CreateOutcome::Failed -> {
+                    |db|::release::<u8>(move proposed_build);
+                    |db|::release::<u8>(move check);
+                    |db|::release::<u8>(move lock);
+                    |db|::release::<u8>(move declaration);
+                    |db|::release::<u8>(move proposal);
+                    WorkspaceCreateOutcome::Failed
+                },
+                |db|::CreateOutcome::Ok { buffer as review_doc } -> {
+                    transition allocate_bytes_buffer(REVIEW_DOC_BUFFER) {
+                        |db|::CreateOutcome::Failed -> {
+                            |db|::release::<u8>(move review_doc);
+                            |db|::release::<u8>(move proposed_build);
+                            |db|::release::<u8>(move check);
+                            |db|::release::<u8>(move lock);
+                            |db|::release::<u8>(move declaration);
+                            |db|::release::<u8>(move proposal);
+                            WorkspaceCreateOutcome::Failed
+                        },
+                        |db|::CreateOutcome::Ok { buffer as review_rewritten } ->
+                            WorkspaceCreateOutcome::Ok {
+                                workspace: Workspace {
+                                    proposal: move proposal,
+                                    declaration: move declaration,
+                                    lock: move lock,
+                                    check: move check,
+                                    proposed_build: move proposed_build,
+                                    review_doc: move review_doc,
+                                    review_rewritten: move review_rewritten
+                                }
+                            }
                     }
                 }
             }
@@ -830,18 +865,12 @@ machine write_pending_reviews_loop(
             transition !path_out.ok || path_out.written == 0u64 || path_out.written > rel_path_buf.length {
                 true -> false,
                 false -> {
-                    let doc_len: u64 = |tx_driver|::render_policy_review_document(
-                        source_digest,
-                        has_baseline,
-                        baseline_digest,
-                        source_digest,
-                        false,
-                        @mutable work.review_doc[..]
-                    );
-                    transition doc_len == 0u64 || doc_len > work.review_doc.length {
+                    let doc_buf: @mutable [u8] = |db|::as_mut_slice::<u8>(@mutable work.review_doc);
+                    let doc_len: u64 = |tx_driver|::render_policy_review_document(source_digest, has_baseline, baseline_digest, source_digest, false, doc_buf);
+                    transition doc_len == 0u64 || doc_len > doc_buf.length {
                         true -> false,
                         false -> {
-                            let wrote: bool8 = blocks? write_state_record(lease, @rel_path_buf[0u64..path_out.written], @work.review_doc[0u64..doc_len], 0u64);
+                            let wrote: bool8 = blocks? write_state_record(lease, @rel_path_buf[0u64..path_out.written], @doc_buf[0u64..doc_len], 0u64);
                             transition wrote {
                                 false -> false,
                                 true ->
@@ -897,28 +926,30 @@ machine read_target_review(
         true -> TargetReview::Failed { code: |tx_driver|::TX_ERR_REVIEW_FORMAT },
         false -> {
             let name: @[u8] = @path[..formatted.written];
-            let observed: Observation = blocks? observe(@lease.root, name, @mutable work.review_doc[..]);
+            let doc_buf: @mutable [u8] = |db|::as_mut_slice::<u8>(@mutable work.review_doc);
+            let rewritten_buf: @mutable [u8] = |db|::as_mut_slice::<u8>(@mutable work.review_rewritten);
+            let observed: Observation = blocks? observe(@lease.root, name, doc_buf);
             transition {
-                !observed.ok || observed.length > work.review_doc.length -> TargetReview::Failed { code: |tx_driver|::TX_ERR_REVIEW_CORRUPT },
+                !observed.ok || observed.length > doc_buf.length -> TargetReview::Failed { code: |tx_driver|::TX_ERR_REVIEW_CORRUPT },
                 !observed.present -> TargetReview::Failed { code: |tx_driver|::TX_ERR_REVIEW_MISSING },
                 _ -> {
                     let review: |tx_driver|::ReviewRecovery = |tx_driver|::recover_root_review(
                         source_digest,
                         has_baseline,
                         baseline_digest,
-                        @work.review_doc[..observed.length],
+                        @doc_buf[..observed.length],
                         accept_all,
-                        @mutable work.review_rewritten[..]
+                        rewritten_buf
                     );
                     transition {
-                        !review.ok || review.edited_bytes > work.review_rewritten.length -> TargetReview::Failed { code: |tx_driver|::TX_ERR_REVIEW_CORRUPT },
+                        !review.ok || review.edited_bytes > rewritten_buf.length -> TargetReview::Failed { code: |tx_driver|::TX_ERR_REVIEW_CORRUPT },
                         review.edited_bytes == 0u64 -> TargetReview::Verified {
                                 outcome: review.outcome,
                                 length: observed.length,
                                 edited: false
                             },
                         _ -> {
-                            let written: bool8 = blocks? write_state_record(lease, name, @work.review_rewritten[..review.edited_bytes], 0u64);
+                            let written: bool8 = blocks? write_state_record(lease, name, @rewritten_buf[..review.edited_bytes], 0u64);
                             match written {
                                 false -> TargetReview::Failed { code: |tx_driver|::TX_ERR_REVIEW_CORRUPT },
                                 true -> TargetReview::Verified {
