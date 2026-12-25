@@ -1132,3 +1132,36 @@ machine mem_unary_body_spec(
         _ -> |ps|::vex_reg_bin(false, |ps|::VEX_MAP_0F, |ps|::VEX_PP_NONE, false, 91u8, 0u8, 0u8, 0u8)
     }
 }
+
+// Mirrors `Kind::Packed{Min,Max}{F32x4,F64x2}` memory forms:
+// `vmovdqu xmm0, [left]; vmovdqu xmm1, [right]; float_minmax_num(is_max, is_f64, xmm0); vmovdqu [dst], xmm0`.
+public machine encode_packed_float_minmax_mem(
+    is_max: bool8,
+    is_f64: bool8,
+    left_pointer: u8,
+    right_pointer: u8,
+    destination_pointer: u8,
+    output: @mutable [u8]
+) -> |sfe|::AppendResult
+    ensures result.next_len <= output.length {
+    transition left_pointer < 16u8 && right_pointer < 16u8 && destination_pointer < 16u8 {
+        false -> fail_at(0u64),
+        true -> {
+            let loads: [|ps|::VexSpec; 2] = [
+                vex_vmovdqu_load(0u8, left_pointer),
+                vex_vmovdqu_load(1u8, right_pointer)
+            ];
+            let step_loads: |sfe|::AppendResult = append_vex_sequence(output, 0u64, @loads[..], 0u64, 2u64);
+            transition step_loads.ok {
+                false -> fail_at(0u64),
+                true -> {
+                    let step_minmax: |sfe|::AppendResult = |ps|::append_float_minmax_num_at(output, step_loads.next_len, is_max, is_f64, false, 0u8);
+                    transition step_minmax.ok {
+                        false -> fail_at(0u64),
+                        true -> |ps|::append_vex_spec(output, step_minmax.next_len, vex_vmovdqu_store(destination_pointer, 0u8))
+                    }
+                }
+            }
+        }
+    }
+}

@@ -2367,3 +2367,182 @@ public machine encode_packed_abs_diff_i16x8_reg(
         }
     }
 }
+
+// ---------------------------------------------------------------------------
+// Legacy SSE2 / SSSE3 / SSE4.1 128-bit packed register-form encoders
+// (`selected_form_encoding/packed_integer/register_ops.rs` & `sse_and_shifts.rs`)
+// ---------------------------------------------------------------------------
+
+// `SseUnaryOp` discriminants (6 variants).
+public const SSE_UNARY_SPLAT_F32: u8 = 0u8;
+public const SSE_UNARY_ABS_WORDS: u8 = 1u8;
+public const SSE_UNARY_ABS_DWORDS: u8 = 2u8;
+public const SSE_UNARY_SEXT_WORDS_TO_DWORDS: u8 = 3u8;
+public const SSE_UNARY_ZEXT_BYTES_TO_WORDS: u8 = 4u8;
+public const SSE_UNARY_ZEXT_BYTES_TO_DWORDS: u8 = 5u8;
+
+// `SseIntegerOp` discriminants (30 variants).
+public const SSE_BIN_ADD_BYTES_USAT: u8 = 0u8;
+public const SSE_BIN_SUB_BYTES_USAT: u8 = 1u8;
+public const SSE_BIN_ADD_WORDS_SSAT: u8 = 2u8;
+public const SSE_BIN_SUB_WORDS_SSAT: u8 = 3u8;
+public const SSE_BIN_ADD_BYTES: u8 = 4u8;
+public const SSE_BIN_SUB_BYTES: u8 = 5u8;
+public const SSE_BIN_ADD_WORDS: u8 = 6u8;
+public const SSE_BIN_SUB_WORDS: u8 = 7u8;
+public const SSE_BIN_MUL_LOW_WORDS: u8 = 8u8;
+public const SSE_BIN_ADD_DWORDS: u8 = 9u8;
+public const SSE_BIN_SUB_DWORDS: u8 = 10u8;
+public const SSE_BIN_MUL_LOW_DWORDS: u8 = 11u8;
+public const SSE_BIN_AND: u8 = 12u8;
+public const SSE_BIN_OR: u8 = 13u8;
+public const SSE_BIN_XOR: u8 = 14u8;
+public const SSE_BIN_ADD_F32: u8 = 15u8;
+public const SSE_BIN_SUB_F32: u8 = 16u8;
+public const SSE_BIN_MUL_F32: u8 = 17u8;
+public const SSE_BIN_UNPACK_LO_QWORDS: u8 = 18u8;
+public const SSE_BIN_SAD_UBYTES: u8 = 19u8;
+public const SSE_BIN_MIN_UBYTES: u8 = 20u8;
+public const SSE_BIN_MAX_UBYTES: u8 = 21u8;
+public const SSE_BIN_MIN_SWORDS: u8 = 22u8;
+public const SSE_BIN_MAX_SWORDS: u8 = 23u8;
+public const SSE_BIN_MIN_UWORDS: u8 = 24u8;
+public const SSE_BIN_MAX_UWORDS: u8 = 25u8;
+public const SSE_BIN_MIN_SDWORDS: u8 = 26u8;
+public const SSE_BIN_MAX_SDWORDS: u8 = 27u8;
+public const SSE_BIN_MIN_UDWORDS: u8 = 28u8;
+public const SSE_BIN_MAX_UDWORDS: u8 = 29u8;
+
+// Mirrors `Kind::PackedSseMaterializeZero` (`pxor dst, dst`).
+public machine encode_packed_sse_materialize_zero(
+    destination_xmm: u8,
+    output: @mutable [u8]
+) -> |sfe|::AppendResult
+    ensures result.next_len <= output.length {
+    transition destination_xmm < 16u8 {
+        false -> |sfe|::AppendResult { ok: false, next_len: 0u64 },
+        true -> |ps|::append_legacy_sse_reg(output, 0u64, 0x66u8, false, 0xefu8, destination_xmm, destination_xmm, false, 0u8)
+    }
+}
+
+// Mirrors `Kind::PackedSseUnary128Reg { operation }` (6 legacy SSE/SSSE3/SSE4.1 unary forms).
+public machine encode_packed_sse_unary_128_reg(
+    operation: u8,
+    source_xmm: u8,
+    destination_xmm: u8,
+    output: @mutable [u8]
+) -> |sfe|::AppendResult
+    ensures result.next_len <= output.length {
+    transition operation <= SSE_UNARY_ZEXT_BYTES_TO_DWORDS && source_xmm < 16u8 && destination_xmm < 16u8 {
+        false -> |sfe|::AppendResult { ok: false, next_len: 0u64 },
+        true ->
+            match operation == SSE_UNARY_SPLAT_F32 {
+                true -> |ps|::append_legacy_sse_reg(output, 0u64, 0x66u8, false, 0x70u8, destination_xmm, source_xmm, true, 0u8),
+                false -> {
+                    let op3: u8 = match operation {
+                        1u8 -> 0x1du8,
+                        2u8 -> 0x1eu8,
+                        3u8 -> 0x23u8,
+                        4u8 -> 0x30u8,
+                        _ -> 0x31u8
+                    };
+                    |ps|::append_legacy_sse_reg(output, 0u64, 0x66u8, true, op3, destination_xmm, source_xmm, false, 0u8)
+                }
+            }
+    }
+}
+
+machine sse_binary_prefix(
+    operation: u8
+) -> u8 {
+    match operation == SSE_BIN_ADD_F32 || operation == SSE_BIN_SUB_F32 || operation == SSE_BIN_MUL_F32 {
+        true -> 0u8,
+        false -> 0x66u8
+    }
+}
+
+machine sse_binary_has_0f38(
+    operation: u8
+) -> bool8 {
+    operation == SSE_BIN_MUL_LOW_DWORDS || operation >= SSE_BIN_MIN_UWORDS
+}
+
+machine sse_binary_opcode(
+    operation: u8
+) -> u8 {
+    match operation {
+        0u8 -> 0xdcu8,
+        1u8 -> 0xd8u8,
+        2u8 -> 0xedu8,
+        3u8 -> 0xe9u8,
+        4u8 -> 0xfcu8,
+        5u8 -> 0xf8u8,
+        6u8 -> 0xfdu8,
+        7u8 -> 0xf9u8,
+        8u8 -> 0xd5u8,
+        9u8 -> 0xfeu8,
+        10u8 -> 0xfau8,
+        11u8 -> 0x40u8,
+        12u8 -> 0xdbu8,
+        13u8 -> 0xebu8,
+        14u8 -> 0xefu8,
+        15u8 -> 0x58u8,
+        16u8 -> 0x5cu8,
+        17u8 -> 0x59u8,
+        18u8 -> 0x6cu8,
+        19u8 -> 0xf6u8,
+        20u8 -> 0xdau8,
+        21u8 -> 0xdeu8,
+        22u8 -> 0xeau8,
+        23u8 -> 0xeeu8,
+        24u8 -> 0x3au8,
+        25u8 -> 0x3eu8,
+        26u8 -> 0x39u8,
+        27u8 -> 0x3du8,
+        28u8 -> 0x3bu8,
+        _ -> 0x3fu8
+    }
+}
+
+// Mirrors `Kind::PackedSseBinary128Reg { operation }` (30 legacy SSE/SSE4.1 binary forms;
+// requires `destination_xmm == left_xmm`).
+public machine encode_packed_sse_binary_128_reg(
+    operation: u8,
+    left_xmm: u8,
+    right_xmm: u8,
+    destination_xmm: u8,
+    output: @mutable [u8]
+) -> |sfe|::AppendResult
+    ensures result.next_len <= output.length {
+    let valid: bool8 = operation <= SSE_BIN_MAX_UDWORDS && left_xmm < 16u8 && right_xmm < 16u8 && destination_xmm == left_xmm;
+    transition valid {
+        false -> |sfe|::AppendResult { ok: false, next_len: 0u64 },
+        true ->
+            |ps|::append_legacy_sse_reg(
+                output,
+                0u64,
+                sse_binary_prefix(operation),
+                sse_binary_has_0f38(operation),
+                sse_binary_opcode(operation),
+                destination_xmm,
+                right_xmm,
+                false,
+                0u8
+            )
+    }
+}
+
+// Mirrors `Kind::PackedShiftLeftUniformI16x8Reg` (`psllw dst, count`; requires `destination_xmm == left_xmm`).
+public machine encode_packed_sse_shift_left_uniform_i16x8_reg(
+    left_xmm: u8,
+    count_xmm: u8,
+    destination_xmm: u8,
+    output: @mutable [u8]
+) -> |sfe|::AppendResult
+    ensures result.next_len <= output.length {
+    let valid: bool8 = left_xmm < 16u8 && count_xmm < 16u8 && destination_xmm == left_xmm;
+    transition valid {
+        false -> |sfe|::AppendResult { ok: false, next_len: 0u64 },
+        true -> |ps|::append_legacy_sse_reg(output, 0u64, 0x66u8, false, 0xf1u8, destination_xmm, count_xmm, false, 0u8)
+    }
+}

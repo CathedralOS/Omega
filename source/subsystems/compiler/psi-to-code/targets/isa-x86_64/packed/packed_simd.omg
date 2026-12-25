@@ -240,6 +240,58 @@ public machine append_vex_spec(
     }
 }
 
+// Mirrors `x86_64-encoding/src/packed_integer/sse.rs::Instruction::encode_fixed` for
+// legacy register-to-register SSE2/SSSE3/SSE4.1 instructions (optional prefix, optional REX,
+// 0x0f [0x38] opcode, ModRM(mod=3, reg, rm), optional imm8).
+public machine append_legacy_sse_reg(
+    out: @mutable [u8],
+    position: u64,
+    mandatory_prefix: u8,
+    has_0f38: bool8,
+    opcode: u8,
+    reg_field: u8,
+    rm_field: u8,
+    has_imm8: bool8,
+    imm8: u8
+) -> |sfe|::AppendResult
+    requires position <= out.length && reg_field < 16u8 && rm_field < 16u8
+    ensures result.next_len <= out.length {
+    mutable buffer: [u8; 15];
+    let after_prefix: u64 = match mandatory_prefix != 0u8 {
+        true -> {
+            buffer[0u64] = mandatory_prefix;
+            1u64
+        },
+        false -> 0u64
+    };
+    let rex: u8 = 64u8 | ((reg_field >> 3u8) << 2u8) | (rm_field >> 3u8);
+    let after_rex: u64 = match rex != 64u8 {
+        true -> {
+            buffer[after_prefix] = rex;
+            after_prefix + 1u64
+        },
+        false -> after_prefix
+    };
+    buffer[after_rex] = 15u8;
+    let after_map: u64 = match has_0f38 {
+        true -> {
+            buffer[after_rex + 1u64] = 56u8;
+            after_rex + 2u64
+        },
+        false -> after_rex + 1u64
+    };
+    buffer[after_map] = opcode;
+    buffer[after_map + 1u64] = 192u8 | ((reg_field & 7u8) << 3u8) | (rm_field & 7u8);
+    let total_len: u64 = match has_imm8 {
+        true -> {
+            buffer[after_map + 2u64] = imm8;
+            after_map + 3u64
+        },
+        false -> after_map + 2u64
+    };
+    copy_bytes_loop(out, position, @buffer[..], 0u64, total_len)
+}
+
 machine append_vex_list_loop(
     out: @mutable [u8],
     position: u64,
