@@ -23,6 +23,13 @@ machine copy_alpha_tape_bytes(
 public machine emit_alpha_batched_image(
     text_store: @mutable [u8],
     bound: @|bound_ir|::BoundFramedMachineProgram,
+    bf_functions: @[|bound_ir|::BoundFunctionEntry],
+    bf_parameter_moves: @[|bound_ir|::ParameterMove],
+    bf_blocks: @[|bound_ir|::BoundBlockEntry],
+    bf_instructions: @[|bound_ir|::BoundInstructionEntry],
+    bf_terminators: @[|bound_ir|::BoundTerminatorEntry],
+    bf_trapping: @[|bound_ir|::TrappingInteger],
+    bf_arg_rows: @[|bound_ir|::CallArgument],
     selected_profile: u8,
     workspace: @mutable |pipeline|::EmitScratch,
     alpha_symbols: @mutable [|alpha|::AlphaPackageSymbol],
@@ -30,7 +37,14 @@ public machine emit_alpha_batched_image(
     image_output: @mutable [u8],
     first: u64,
     total: u64
-) -> |pipeline|::EmittedNativeImage {
+) -> |pipeline|::EmittedNativeImage
+    requires bf_functions.length == |bound_ir|::MAX_BOUND_FUNCTIONS
+    requires bf_parameter_moves.length == |bound_ir|::MAX_BOUND_FUNCTIONS * |bound_ir|::MAX_PARAMETERS
+    requires bf_blocks.length == |bound_ir|::MAX_BOUND_BLOCKS
+    requires bf_instructions.length == |bound_ir|::MAX_BOUND_INSTRUCTIONS
+    requires bf_terminators.length == |bound_ir|::MAX_BOUND_BLOCKS
+    requires bf_trapping.length == |bound_ir|::MAX_BOUND_TRAPPING
+    requires bf_arg_rows.length == |bound_ir|::MAX_BOUND_INSTRUCTIONS {
     // A hosted batch may be resumed with a different output buffer.
     // Keep the unfinished tape in the caller's persistent text store.
     let prior: |link|::Progress = |link|::Progress {

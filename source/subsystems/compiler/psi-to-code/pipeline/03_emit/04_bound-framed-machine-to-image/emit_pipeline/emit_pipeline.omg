@@ -130,6 +130,13 @@ machine hosted_text_length(
 public machine emit_batch(
     text_store: @mutable [u8],
     bound: @|bound_ir|::BoundFramedMachineProgram,
+    bf_functions: @[|bound_ir|::BoundFunctionEntry],
+    bf_parameter_moves: @[|bound_ir|::ParameterMove],
+    bf_blocks: @[|bound_ir|::BoundBlockEntry],
+    bf_instructions: @[|bound_ir|::BoundInstructionEntry],
+    bf_terminators: @[|bound_ir|::BoundTerminatorEntry],
+    bf_trapping: @[|bound_ir|::TrappingInteger],
+    bf_arg_rows: @[|bound_ir|::CallArgument],
     selected_profile: u8,
     selections: |selections|::OptimizationSelections,
     workspace: @mutable EmitScratch,
@@ -154,7 +161,14 @@ public machine emit_batch(
     image_output: @mutable [u8],
     first: u64,
     total: u64
-) -> EmittedNativeImage {
+) -> EmittedNativeImage
+    requires bf_functions.length == |bound_ir|::MAX_BOUND_FUNCTIONS
+    requires bf_parameter_moves.length == |bound_ir|::MAX_BOUND_FUNCTIONS * |bound_ir|::MAX_PARAMETERS
+    requires bf_blocks.length == |bound_ir|::MAX_BOUND_BLOCKS
+    requires bf_instructions.length == |bound_ir|::MAX_BOUND_INSTRUCTIONS
+    requires bf_terminators.length == |bound_ir|::MAX_BOUND_BLOCKS
+    requires bf_trapping.length == |bound_ir|::MAX_BOUND_TRAPPING
+    requires bf_arg_rows.length == |bound_ir|::MAX_BOUND_INSTRUCTIONS {
     let hosted_capacity: u64 = hosted_text_length(text_store.length);
     let ready: bool8 = first == 0 || (first == workspace.pending_functions && total == workspace.pending_total && selected_profile == workspace.pending_profile
         && |selections|::opt_selections_eq(selections, workspace.selections) && bound.entry_machine_id == workspace.pending_entry && |publication|::same_entry(
@@ -178,7 +192,7 @@ public machine emit_batch(
         selected_profile != |target_profile_mod|::PROFILE_ALPHA_BOOTSTRAP ->
             |hosted_image|::emit_hosted_image(
                 @mutable text_store[..hosted_capacity],
-                bound,
+                bound, bf_functions, bf_parameter_moves, bf_blocks, bf_instructions, bf_terminators, bf_trapping, bf_arg_rows,
                 selected_profile,
                 workspace,
                 functions,
@@ -206,7 +220,7 @@ public machine emit_batch(
         bound.target_arch != |bound_ir|::BOUND_ARCH_ALPHA || bound.abi != |bound_ir|::BOUND_ABI_ALPHA || bound.frame_protocol_codec != |bound_ir|::BOUND_CODEC_ALPHA ->
             failed_emit(EMIT_REFUSAL_ARCH_MISMATCH, bound.target_arch as u64, selected_profile),
         first == 0 && total == bound.function_count ->
-            match |alpha|::encode(bound, image_output) {
+            match |alpha|::encode(bound, bf_functions, bf_parameter_moves, bf_blocks, bf_instructions, bf_terminators, bf_trapping, bf_arg_rows, image_output) {
                 |alpha|::Outcome::Unsupported -> failed_emit(EMIT_REFUSAL_UNSUPPORTED_OP, 0, selected_profile),
                 |alpha|::Outcome::BufferTooSmall -> failed_emit(EMIT_REFUSAL_BUFFER_TOO_SMALL, 0, selected_profile),
                 |alpha|::Outcome::Ready { length } ->
@@ -230,6 +244,13 @@ public machine emit_batch(
 public machine emit_single_function(
     text_store: @mutable [u8],
     bound: @|bound_ir|::BoundFramedMachineProgram,
+    bf_functions: @[|bound_ir|::BoundFunctionEntry],
+    bf_parameter_moves: @[|bound_ir|::ParameterMove],
+    bf_blocks: @[|bound_ir|::BoundBlockEntry],
+    bf_instructions: @[|bound_ir|::BoundInstructionEntry],
+    bf_terminators: @[|bound_ir|::BoundTerminatorEntry],
+    bf_trapping: @[|bound_ir|::TrappingInteger],
+    bf_arg_rows: @[|bound_ir|::CallArgument],
     selected_profile: u8,
     workspace: @mutable EmitScratch,
     functions: @mutable [|physical|::PhysicalStackFunction],
@@ -253,7 +274,14 @@ public machine emit_single_function(
     total_fns: u64,
     text_start: u64,
     encoded_start: u64
-) -> EmittedNativeImage {
+) -> EmittedNativeImage
+    requires bf_functions.length == |bound_ir|::MAX_BOUND_FUNCTIONS
+    requires bf_parameter_moves.length == |bound_ir|::MAX_BOUND_FUNCTIONS * |bound_ir|::MAX_PARAMETERS
+    requires bf_blocks.length == |bound_ir|::MAX_BOUND_BLOCKS
+    requires bf_instructions.length == |bound_ir|::MAX_BOUND_INSTRUCTIONS
+    requires bf_terminators.length == |bound_ir|::MAX_BOUND_BLOCKS
+    requires bf_trapping.length == |bound_ir|::MAX_BOUND_TRAPPING
+    requires bf_arg_rows.length == |bound_ir|::MAX_BOUND_INSTRUCTIONS {
     let hosted_capacity: u64 = hosted_text_length(text_store.length);
     transition {
         !imports_match_profile(@bound.external_imports, selected_profile, 0u64) -> failed_emit(EMIT_REFUSAL_IMAGE_EMISSION, fn_slot, selected_profile),
@@ -266,7 +294,7 @@ public machine emit_single_function(
         _ ->
             |hosted_image|::emit_single_function_raw(
                 @mutable text_store[..hosted_capacity],
-                bound,
+                bound, bf_functions, bf_parameter_moves, bf_blocks, bf_instructions, bf_terminators, bf_trapping, bf_arg_rows,
                 selected_profile,
                 workspace,
                 functions,

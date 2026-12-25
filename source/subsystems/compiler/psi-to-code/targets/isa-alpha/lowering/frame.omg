@@ -208,10 +208,13 @@ public machine enter(
     t: @mutable |tape|::Tape,
     out: @mutable [u8],
     program: @|bound|::BoundFramedMachineProgram,
+    bf_functions: @[|bound|::BoundFunctionEntry],
+    bf_parameter_moves: @[|bound|::ParameterMove],
     index: u64
 ) -> bool8
-    requires index < |bound|::MAX_BOUND_FUNCTIONS {
-    let func: |bound|::BoundFunctionEntry = program.functions[index];
+    requires index < |bound|::MAX_BOUND_FUNCTIONS
+    requires bf_functions.length == |bound|::MAX_BOUND_FUNCTIONS && bf_parameter_moves.length == |bound|::MAX_BOUND_FUNCTIONS * |bound|::MAX_PARAMETERS {
+    let func: |bound|::BoundFunctionEntry = bf_functions[index];
     transition {
         func.parameter_count > |bound|::MAX_PARAMETERS || func.spill_slot_count > |bound|::MAX_FRAME_SLOTS || func.callee_saved_count > 8 || (func.callee_saved_mask & 16777215u32) != 0 ->
             false,
@@ -226,7 +229,7 @@ public machine enter(
                 },
                 false -> {}
             };
-            saved_registers(t, out, @func, false) && move_parameters(t, out, program, @func, index, 0)
+            saved_registers(t, out, @func, false) && move_parameters(t, out, program, bf_parameter_moves, @func, index, 0)
         }
     }
 
@@ -237,17 +240,19 @@ public machine enter(
         cursor: @mutable |tape|::Tape,
         bytes: @mutable [u8],
         source: @|bound|::BoundFramedMachineProgram,
+    bf_parameter_moves: @[|bound|::ParameterMove],
         row: @|bound|::BoundFunctionEntry,
         fn_index: u64,
         arg: u64
     ) -> bool8
         requires fn_index < |bound|::MAX_BOUND_FUNCTIONS && arg <= |bound|::MAX_PARAMETERS
-        terminates by |bound|::MAX_PARAMETERS - arg {
+        requires bf_parameter_moves.length == |bound|::MAX_BOUND_FUNCTIONS * |bound|::MAX_PARAMETERS
+    terminates by |bound|::MAX_PARAMETERS - arg {
         transition {
             arg >= |bound|::MAX_PARAMETERS -> true,
             (row.parameter_move_mask & (1u64 << arg)) == 0 -> move_parameters(cursor, bytes, source, row, fn_index, arg + 1),
             _ -> {
-                let item: |bound|::ParameterMove = source.parameter_moves[fn_index * |bound|::MAX_PARAMETERS + arg];
+                let item: |bound|::ParameterMove = bf_parameter_moves[fn_index * |bound|::MAX_PARAMETERS + arg];
                 transition arg >= row.parameter_count {
                     true -> false,
                     false -> {

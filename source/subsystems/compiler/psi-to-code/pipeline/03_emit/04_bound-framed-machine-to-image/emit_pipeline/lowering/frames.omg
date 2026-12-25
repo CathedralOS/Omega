@@ -306,6 +306,8 @@ machine load_stack_parameter(
 machine emit_parameter_moves(
     text_store: @mutable [u8],
     program: @|bound_ir|::BoundFramedMachineProgram,
+    bf_functions: @[|bound_ir|::BoundFunctionEntry],
+    bf_parameter_moves: @[|bound_ir|::ParameterMove],
     function_index: u64,
     index: u64,
     mask: u64,
@@ -314,6 +316,7 @@ machine emit_parameter_moves(
     workspace: @mutable |pipeline|::EmitScratch
 ) -> u64
     requires function_index < |bound_ir|::MAX_BOUND_FUNCTIONS && index <= |bound_ir|::MAX_PARAMETERS
+    requires bf_functions.length == |bound_ir|::MAX_BOUND_FUNCTIONS && bf_parameter_moves.length == |bound_ir|::MAX_BOUND_FUNCTIONS * |bound_ir|::MAX_PARAMETERS
     terminates by |bound_ir|::MAX_PARAMETERS - index {
     transition index < |bound_ir|::MAX_PARAMETERS && mask != 0 && text_len <= |text|::REL32_SPAN {
         false -> text_len,
@@ -321,10 +324,10 @@ machine emit_parameter_moves(
             let next: u64 = match (mask & 1u64) == 0u64 {
                 true -> text_len,
                 false -> {
-                    let move_record: |bound_ir|::ParameterMove = program.parameter_moves[function_index * |bound_ir|::MAX_PARAMETERS + index];
+                    let move_record: |bound_ir|::ParameterMove = bf_parameter_moves[function_index * |bound_ir|::MAX_PARAMETERS + index];
                     let source: u8 = move_record.source;
                     let destination: u8 = move_record.destination;
-                    let frame: |bound_ir|::BoundFunctionEntry = program.functions[function_index];
+                    let frame: |bound_ir|::BoundFunctionEntry = bf_functions[function_index];
                     let bank: |bound_ir|::ScalarCallLayout = |bound_ir|::argument_bank(program.scalar_calls, program.target_arch, frame.indirect_result);
                     match {
                         index >= frame.parameter_count -> |text|::INVALID_OFFSET,
@@ -363,7 +366,7 @@ machine emit_parameter_moves(
                     }
                 }
             };
-            emit_parameter_moves(text_store, program, function_index, index + 1u64, mask >> 1u64, frame_bytes, next, workspace)
+            emit_parameter_moves(text_store, program, bf_functions, bf_parameter_moves, function_index, index + 1u64, mask >> 1u64, frame_bytes, next, workspace)
         }
     }
 }

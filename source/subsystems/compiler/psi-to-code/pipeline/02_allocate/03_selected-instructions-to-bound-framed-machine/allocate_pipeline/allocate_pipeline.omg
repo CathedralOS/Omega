@@ -427,9 +427,23 @@ data AllocStepResult [copy] {
 
 machine fail_bound_program(
     out_program: @mutable |bound_ir|::BoundFramedMachineProgram,
+    bf_functions: @mutable [|bound_ir|::BoundFunctionEntry],
+    bf_parameter_moves: @mutable [|bound_ir|::ParameterMove],
+    bf_blocks: @mutable [|bound_ir|::BoundBlockEntry],
+    bf_instructions: @mutable [|bound_ir|::BoundInstructionEntry],
+    bf_terminators: @mutable [|bound_ir|::BoundTerminatorEntry],
+    bf_trapping: @mutable [|bound_ir|::TrappingInteger],
+    bf_arg_rows: @mutable [|bound_ir|::CallArgument],
     code: u32,
     site: u64
-) -> u32 {
+) -> u32
+    requires bf_functions.length == |bound_ir|::MAX_BOUND_FUNCTIONS
+    requires bf_parameter_moves.length == |bound_ir|::MAX_BOUND_FUNCTIONS * |bound_ir|::MAX_PARAMETERS
+    requires bf_blocks.length == |bound_ir|::MAX_BOUND_BLOCKS
+    requires bf_instructions.length == |bound_ir|::MAX_BOUND_INSTRUCTIONS
+    requires bf_terminators.length == |bound_ir|::MAX_BOUND_BLOCKS
+    requires bf_trapping.length == |bound_ir|::MAX_BOUND_TRAPPING
+    requires bf_arg_rows.length == |bound_ir|::MAX_BOUND_INSTRUCTIONS {
     out_program.admitted = false;
     out_program.refusal_code = code;
     out_program.refusal_site = site;
@@ -2615,11 +2629,25 @@ machine publish_parameter_moves(
     b_crossing: @ [u64],
     b_parameters: @ [u64],
     program: @mutable |bound_ir|::BoundFramedMachineProgram,
+    bf_functions: @mutable [|bound_ir|::BoundFunctionEntry],
+    bf_parameter_moves: @mutable [|bound_ir|::ParameterMove],
+    bf_blocks: @mutable [|bound_ir|::BoundBlockEntry],
+    bf_instructions: @mutable [|bound_ir|::BoundInstructionEntry],
+    bf_terminators: @mutable [|bound_ir|::BoundTerminatorEntry],
+    bf_trapping: @mutable [|bound_ir|::TrappingInteger],
+    bf_arg_rows: @mutable [|bound_ir|::CallArgument],
     function_index: u64,
     index: u64,
     mask: u64
 ) -> u64
     requires b_domain_of.length >= MAX_TRACKED_VREGS && b_vregs.length >= MAX_DOMAINS && b_homes.length >= MAX_DOMAINS && b_defined.length >= MAX_TRACKED_VREGS && b_assigned_preg.length >= MAX_TRACKED_VREGS && b_assigned_spill.length >= MAX_TRACKED_VREGS && b_domain_masks.length >= MAX_DOMAINS && b_copy_peer.length >= MAX_DOMAINS && b_copies.length >= MAX_SOLVER_COPIES && b_edges.length >= MAX_SOLVER_EDGES && b_occupants.length >= SLOT_MATRIX_WORDS && b_blocked.length >= SLOT_MATRIX_WORDS && b_offsets.length >= |selected_ir|::MAX_SELECTED_BLOCKS + 1u64 && b_targets.length >= MAX_FLOW_EDGES && b_sub_offsets.length >= MAX_FLOW_EDGES + 1u64 && b_uses.length >= |selected_ir|::MAX_SELECTED_BLOCKS && b_kills.length >= |selected_ir|::MAX_SELECTED_BLOCKS && b_entries.length >= |selected_ir|::MAX_SELECTED_BLOCKS && b_exits.length >= |selected_ir|::MAX_SELECTED_BLOCKS && b_conflicts.length >= CONFLICT_MATRIX_WORDS && b_crossing.length >= DOMAIN_WORDS && b_parameters.length >= DOMAIN_WORDS && b_domain_of.length >= MAX_TRACKED_VREGS && b_vregs.length >= MAX_DOMAINS && b_homes.length >= MAX_DOMAINS && b_defined.length >= MAX_TRACKED_VREGS && b_assigned_preg.length >= MAX_TRACKED_VREGS && b_assigned_spill.length >= MAX_TRACKED_VREGS && b_domain_masks.length >= MAX_DOMAINS && b_copy_peer.length >= MAX_DOMAINS && b_copies.length >= MAX_SOLVER_COPIES && b_edges.length >= MAX_SOLVER_EDGES && b_occupants.length >= SLOT_MATRIX_WORDS && b_blocked.length >= SLOT_MATRIX_WORDS && b_offsets.length >= |selected_ir|::MAX_SELECTED_BLOCKS + 1u64 && b_targets.length >= MAX_FLOW_EDGES && b_sub_offsets.length >= MAX_FLOW_EDGES + 1u64 && b_uses.length >= |selected_ir|::MAX_SELECTED_BLOCKS && b_kills.length >= |selected_ir|::MAX_SELECTED_BLOCKS && b_entries.length >= |selected_ir|::MAX_SELECTED_BLOCKS && b_exits.length >= |selected_ir|::MAX_SELECTED_BLOCKS && b_conflicts.length >= CONFLICT_MATRIX_WORDS && b_crossing.length >= DOMAIN_WORDS && b_parameters.length >= DOMAIN_WORDS && function_index < |bound_ir|::MAX_BOUND_FUNCTIONS && index <= |bound_ir|::MAX_PARAMETERS
+    requires bf_functions.length == |bound_ir|::MAX_BOUND_FUNCTIONS
+    requires bf_parameter_moves.length == |bound_ir|::MAX_BOUND_FUNCTIONS * |bound_ir|::MAX_PARAMETERS
+    requires bf_blocks.length == |bound_ir|::MAX_BOUND_BLOCKS
+    requires bf_instructions.length == |bound_ir|::MAX_BOUND_INSTRUCTIONS
+    requires bf_terminators.length == |bound_ir|::MAX_BOUND_BLOCKS
+    requires bf_trapping.length == |bound_ir|::MAX_BOUND_TRAPPING
+    requires bf_arg_rows.length == |bound_ir|::MAX_BOUND_INSTRUCTIONS
     terminates by |bound_ir|::MAX_PARAMETERS - index {
     transition index < |bound_ir|::MAX_PARAMETERS && (b_parameters[0] & (1u64 << index)) != 0u64 {
         false -> mask,
@@ -2627,7 +2655,7 @@ machine publish_parameter_moves(
             let next: u64 = match needs_saved_home(@b_crossing[..], index) {
                 false -> mask,
                 true -> {
-                    program.parameter_moves[function_index * |bound_ir|::MAX_PARAMETERS + index] = |bound_ir|::ParameterMove {
+                    bf_parameter_moves[function_index * |bound_ir|::MAX_PARAMETERS + index] = |bound_ir|::ParameterMove {
                         carrier: function.parameter_carriers[index],
                         source: state.incoming.rows[index].register,
                         stack_offset: state.incoming.rows[index].offset,
@@ -2638,7 +2666,7 @@ machine publish_parameter_moves(
                     mask | (1u64 << index)
                 }
             };
-            publish_parameter_moves(function, state, @b_domain_of[..], @b_vregs[..], @b_homes[..], @b_defined[..], @b_assigned_preg[..], @b_assigned_spill[..], @b_domain_masks[..], @b_copy_peer[..], @b_copies[..], @b_edges[..], @b_occupants[..], @b_blocked[..], @b_offsets[..], @b_targets[..], @b_sub_offsets[..], @b_uses[..], @b_kills[..], @b_entries[..], @b_exits[..], @b_conflicts[..], @b_crossing[..], @b_parameters[..], program, function_index, index + 1u64, next)
+            publish_parameter_moves(function, state, @b_domain_of[..], @b_vregs[..], @b_homes[..], @b_defined[..], @b_assigned_preg[..], @b_assigned_spill[..], @b_domain_masks[..], @b_copy_peer[..], @b_copies[..], @b_edges[..], @b_occupants[..], @b_blocked[..], @b_offsets[..], @b_targets[..], @b_sub_offsets[..], @b_uses[..], @b_kills[..], @b_entries[..], @b_exits[..], @b_conflicts[..], @b_crossing[..], @b_parameters[..], program, bf_functions, bf_parameter_moves, bf_blocks, bf_instructions, bf_terminators, bf_trapping, bf_arg_rows, function_index, index + 1u64, next)
         }
     }
 }
@@ -2855,20 +2883,48 @@ machine plan_preservation(
 public machine allocate_selected_instructions(
     selected: @|selected_ir|::SelectedInstructionProgram,
     abi: u8,
-    out_program: @mutable |bound_ir|::BoundFramedMachineProgram
+    out_program: @mutable |bound_ir|::BoundFramedMachineProgram,
+    bf_functions: @mutable [|bound_ir|::BoundFunctionEntry],
+    bf_parameter_moves: @mutable [|bound_ir|::ParameterMove],
+    bf_blocks: @mutable [|bound_ir|::BoundBlockEntry],
+    bf_instructions: @mutable [|bound_ir|::BoundInstructionEntry],
+    bf_terminators: @mutable [|bound_ir|::BoundTerminatorEntry],
+    bf_trapping: @mutable [|bound_ir|::TrappingInteger],
+    bf_arg_rows: @mutable [|bound_ir|::CallArgument]
 ) -> u32
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+    requires bf_functions.length == |bound_ir|::MAX_BOUND_FUNCTIONS
+    requires bf_parameter_moves.length == |bound_ir|::MAX_BOUND_FUNCTIONS * |bound_ir|::MAX_PARAMETERS
+    requires bf_blocks.length == |bound_ir|::MAX_BOUND_BLOCKS
+    requires bf_instructions.length == |bound_ir|::MAX_BOUND_INSTRUCTIONS
+    requires bf_terminators.length == |bound_ir|::MAX_BOUND_BLOCKS
+    requires bf_trapping.length == |bound_ir|::MAX_BOUND_TRAPPING
+    requires bf_arg_rows.length == |bound_ir|::MAX_BOUND_INSTRUCTIONS {
     mutable state: VregAllocationState;
-    allocate_with_state(selected, abi, out_program, @mutable state)
+    allocate_with_state(selected, abi, out_program, bf_functions, bf_parameter_moves, bf_blocks, bf_instructions, bf_terminators, bf_trapping, bf_arg_rows, @mutable state)
 }
 
 public machine allocate_with_state(
     selected: @|selected_ir|::SelectedInstructionProgram,
     abi: u8,
     out_program: @mutable |bound_ir|::BoundFramedMachineProgram,
+    bf_functions: @mutable [|bound_ir|::BoundFunctionEntry],
+    bf_parameter_moves: @mutable [|bound_ir|::ParameterMove],
+    bf_blocks: @mutable [|bound_ir|::BoundBlockEntry],
+    bf_instructions: @mutable [|bound_ir|::BoundInstructionEntry],
+    bf_terminators: @mutable [|bound_ir|::BoundTerminatorEntry],
+    bf_trapping: @mutable [|bound_ir|::TrappingInteger],
+    bf_arg_rows: @mutable [|bound_ir|::CallArgument],
     vstate: @mutable VregAllocationState
 ) -> u32
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+    requires bf_functions.length == |bound_ir|::MAX_BOUND_FUNCTIONS
+    requires bf_parameter_moves.length == |bound_ir|::MAX_BOUND_FUNCTIONS * |bound_ir|::MAX_PARAMETERS
+    requires bf_blocks.length == |bound_ir|::MAX_BOUND_BLOCKS
+    requires bf_instructions.length == |bound_ir|::MAX_BOUND_INSTRUCTIONS
+    requires bf_terminators.length == |bound_ir|::MAX_BOUND_BLOCKS
+    requires bf_trapping.length == |bound_ir|::MAX_BOUND_TRAPPING
+    requires bf_arg_rows.length == |bound_ir|::MAX_BOUND_INSTRUCTIONS {
     out_program.admitted = false;
     out_program.refusal_code = |bound_ir|::ALLOC_OK;
     out_program.refusal_site = 0u64;
@@ -2890,26 +2946,26 @@ public machine allocate_with_state(
     out_program.callee_saved_count = 0u64;
 
     transition !selected.admitted {
-        true -> fail_bound_program(out_program, |bound_ir|::ALLOC_REFUSAL_NOT_ADMITTED, 0u64),
+        true -> fail_bound_program(out_program, bf_functions, bf_parameter_moves, bf_blocks, bf_instructions, bf_terminators, bf_trapping, bf_arg_rows, |bound_ir|::ALLOC_REFUSAL_NOT_ADMITTED, 0u64),
         false -> {
             let codec: u8 = |frame_proto|::frame_protocol_codec(abi);
             transition selected.target_arch != |selected_ir|::SEL_ARCH_ALPHA && selected.target_arch != |selected_ir|::SEL_ARCH_X86_64 && selected.target_arch != |selected_ir|::SEL_ARCH_AARCH64 {
-                true -> fail_bound_program(out_program, |bound_ir|::ALLOC_REFUSAL_UNSUPPORTED_TARGET, selected.target_arch as u64),
+                true -> fail_bound_program(out_program, bf_functions, bf_parameter_moves, bf_blocks, bf_instructions, bf_terminators, bf_trapping, bf_arg_rows, |bound_ir|::ALLOC_REFUSAL_UNSUPPORTED_TARGET, selected.target_arch as u64),
                 false -> {
                     transition codec == |frame_proto|::CODEC_NONE || !abi_matches_arch(selected.target_arch, abi) {
-                        true -> fail_bound_program(out_program, |bound_ir|::ALLOC_REFUSAL_UNSUPPORTED_ABI, abi as u64),
+                        true -> fail_bound_program(out_program, bf_functions, bf_parameter_moves, bf_blocks, bf_instructions, bf_terminators, bf_trapping, bf_arg_rows, |bound_ir|::ALLOC_REFUSAL_UNSUPPORTED_ABI, abi as u64),
                         false -> {
                             transition selected.function_count == 0u64 || selected.block_count == 0u64 {
-                                true -> fail_bound_program(out_program, |bound_ir|::ALLOC_REFUSAL_EMPTY_PROGRAM, 0u64),
+                                true -> fail_bound_program(out_program, bf_functions, bf_parameter_moves, bf_blocks, bf_instructions, bf_terminators, bf_trapping, bf_arg_rows, |bound_ir|::ALLOC_REFUSAL_EMPTY_PROGRAM, 0u64),
                                 false -> {
                                     transition selected.function_count > |bound_ir|::MAX_BOUND_FUNCTIONS || selected.block_count > |bound_ir|::MAX_BOUND_BLOCKS
                                             || selected.instruction_count > |bound_ir|::MAX_BOUND_INSTRUCTIONS {
-                                        true -> fail_bound_program(out_program, |bound_ir|::ALLOC_REFUSAL_CAPACITY, selected.function_count),
+                                        true -> fail_bound_program(out_program, bf_functions, bf_parameter_moves, bf_blocks, bf_instructions, bf_terminators, bf_trapping, bf_arg_rows, |bound_ir|::ALLOC_REFUSAL_CAPACITY, selected.function_count),
                                         false -> {
                                             out_program.frame_protocol_codec = codec;
                                             out_program.scalar_calls = |frame_proto|::scalar_call_layout(abi);
                                             match alloc_buffers_new() {
-                                                AllocBuffersOutcome::Failed -> fail_bound_program(out_program, |bound_ir|::ALLOC_REFUSAL_CAPACITY, 0u64),
+                                                AllocBuffersOutcome::Failed -> fail_bound_program(out_program, bf_functions, bf_parameter_moves, bf_blocks, bf_instructions, bf_terminators, bf_trapping, bf_arg_rows, |bound_ir|::ALLOC_REFUSAL_CAPACITY, 0u64),
                                                 AllocBuffersOutcome::Ok { buffers as raw_bufs } -> {
                                                     mutable bufs: AllocBuffers = move raw_bufs;
 
@@ -2953,13 +3009,13 @@ public machine allocate_with_state(
                                                                     selected.function_count,
                                                                     vstate,
                                                                     b_domain_of, b_vregs, b_homes, b_defined, b_assigned_preg, b_assigned_spill, b_domain_masks, b_copy_peer, b_copies, b_edges, b_occupants, b_blocked, b_offsets, b_targets, b_sub_offsets, b_uses, b_kills, b_entries, b_exits, b_conflicts, b_crossing, b_parameters, b_predecessors, b_cursors, b_sources, b_pending, b_stack,
-                                                                    out_program
+                                                                    out_program, bf_functions, bf_parameter_moves, bf_blocks, bf_instructions, bf_terminators, bf_trapping, bf_arg_rows
                                                                 )
                                                             }
                                                         };
                                                     release_alloc_buffers(move bufs);
                                                             transition res.status != |bound_ir|::ALLOC_OK {
-                                                                true -> fail_bound_program(out_program, res.status, res.site),
+                                                                true -> fail_bound_program(out_program, bf_functions, bf_parameter_moves, bf_blocks, bf_instructions, bf_terminators, bf_trapping, bf_arg_rows, res.status, res.site),
                                                                 false -> {
                                                                     vstate.maps_ready = true;
                                                                     out_program.function_count = selected.function_count;
@@ -3398,9 +3454,23 @@ public machine allocate_with_state(
     b_conflicts: @mutable [u64],
     b_crossing: @mutable [u64],
     b_parameters: @mutable [u64],
-        out_prog: @mutable |bound_ir|::BoundFramedMachineProgram
+        out_prog: @mutable |bound_ir|::BoundFramedMachineProgram,
+    bf_functions: @mutable [|bound_ir|::BoundFunctionEntry],
+    bf_parameter_moves: @mutable [|bound_ir|::ParameterMove],
+    bf_blocks: @mutable [|bound_ir|::BoundBlockEntry],
+    bf_instructions: @mutable [|bound_ir|::BoundInstructionEntry],
+    bf_terminators: @mutable [|bound_ir|::BoundTerminatorEntry],
+    bf_trapping: @mutable [|bound_ir|::TrappingInteger],
+    bf_arg_rows: @mutable [|bound_ir|::CallArgument]
     ) -> AllocStepResult
         requires b_domain_of.length >= MAX_TRACKED_VREGS && b_vregs.length >= MAX_DOMAINS && b_homes.length >= MAX_DOMAINS && b_defined.length >= MAX_TRACKED_VREGS && b_assigned_preg.length >= MAX_TRACKED_VREGS && b_assigned_spill.length >= MAX_TRACKED_VREGS && b_domain_masks.length >= MAX_DOMAINS && b_copy_peer.length >= MAX_DOMAINS && b_copies.length >= MAX_SOLVER_COPIES && b_edges.length >= MAX_SOLVER_EDGES && b_occupants.length >= SLOT_MATRIX_WORDS && b_blocked.length >= SLOT_MATRIX_WORDS && b_offsets.length >= |selected_ir|::MAX_SELECTED_BLOCKS + 1u64 && b_targets.length >= MAX_FLOW_EDGES && b_sub_offsets.length >= MAX_FLOW_EDGES + 1u64 && b_uses.length >= |selected_ir|::MAX_SELECTED_BLOCKS && b_kills.length >= |selected_ir|::MAX_SELECTED_BLOCKS && b_entries.length >= |selected_ir|::MAX_SELECTED_BLOCKS && b_exits.length >= |selected_ir|::MAX_SELECTED_BLOCKS && b_conflicts.length >= CONFLICT_MATRIX_WORDS && b_crossing.length >= DOMAIN_WORDS && b_parameters.length >= DOMAIN_WORDS && ioffset <= ilen && istart <= |selected_ir|::MAX_SELECTED_INSTRUCTIONS && ilen <= |selected_ir|::MAX_SELECTED_INSTRUCTIONS - istart
+    requires bf_functions.length == |bound_ir|::MAX_BOUND_FUNCTIONS
+    requires bf_parameter_moves.length == |bound_ir|::MAX_BOUND_FUNCTIONS * |bound_ir|::MAX_PARAMETERS
+    requires bf_blocks.length == |bound_ir|::MAX_BOUND_BLOCKS
+    requires bf_instructions.length == |bound_ir|::MAX_BOUND_INSTRUCTIONS
+    requires bf_terminators.length == |bound_ir|::MAX_BOUND_BLOCKS
+    requires bf_trapping.length == |bound_ir|::MAX_BOUND_TRAPPING
+    requires bf_arg_rows.length == |bound_ir|::MAX_BOUND_INSTRUCTIONS
     terminates by ilen - ioffset {
         transition ioffset < ilen {
             false -> AllocStepResult { status: |bound_ir|::ALLOC_OK, site: 0u64 },
@@ -3435,7 +3505,7 @@ public machine allocate_with_state(
                                         true
                                     },
                                     false ->
-                                        first <= out_prog.arguments.rows.length && count <= out_prog.arguments.rows.length - first && offset <= src.arguments.vregs.length
+                                        first <= bf_arg_rows.length && count <= bf_arg_rows.length - first && offset <= src.arguments.vregs.length
                                             && count <= src.arguments.vregs.length - offset && place_inputs(
                                             out_prog.abi,
                                             |bound_ir|::argument_bank(out_prog.scalar_calls, src.target_arch, inst.result_storage_bytes != 0),
@@ -3445,7 +3515,7 @@ public machine allocate_with_state(
                                         ) && bind_call_arguments(
                                             state, @b_domain_of[..], @b_vregs[..], @b_homes[..], @b_defined[..], @b_assigned_preg[..], @b_assigned_spill[..], @b_domain_masks[..], @b_copy_peer[..], @b_copies[..], @b_edges[..], @b_occupants[..], @b_blocked[..], @b_offsets[..], @b_targets[..], @b_sub_offsets[..], @b_uses[..], @b_kills[..], @b_entries[..], @b_exits[..], @b_conflicts[..], @b_crossing[..], @b_parameters[..],
                                             @src.arguments.vregs[offset..offset + count],
-                                            @mutable out_prog.arguments.rows[first..first + count],
+                                            @mutable bf_arg_rows[first..first + count],
                                             0
                                         )
                                 };
@@ -3467,7 +3537,7 @@ public machine allocate_with_state(
                                                     true -> {
                                                         let trap_info: |selected_ir|::TrappingInteger = |selected_ir|::trapping_of(src, inst);
                                                         |bound_ir|::record_trapping(
-                                                            @mutable out_prog.trapping,
+                                                            @mutable out_prog.trapping, bf_trapping,
                                                             |bound_ir|::TrappingInteger {
                                                                 psi_operation: trap_info.psi_operation,
                                                                 form: trap_info.form,
@@ -3480,7 +3550,7 @@ public machine allocate_with_state(
                                                 transition (inst.trapping_index != 0u16 && bound_trap == 0u16) || first > 65535u64 || count > 65535u64 {
                                                     true -> AllocStepResult { status: |bound_ir|::ALLOC_REFUSAL_CAPACITY, site: islot },
                                                     false -> {
-                                                        match count != 0u64 && first <= out_prog.arguments.rows.length && count <= out_prog.arguments.rows.length - first {
+                                                        match count != 0u64 && first <= bf_arg_rows.length && count <= bf_arg_rows.length - first {
                                                             true -> {
                                                                 out_prog.arguments.count = first + count;
                                                             },
@@ -3494,9 +3564,9 @@ public machine allocate_with_state(
                                                             first as u16,
                                                             count as u16,
                                                             bound_trap,
-                                                            @mutable out_prog.instructions[islot]
+                                                            @mutable bf_instructions[islot]
                                                         );
-                                                        allocate_block_instructions(src, istart, ioffset + 1u64, ilen, state, b_domain_of, b_vregs, b_homes, b_defined, b_assigned_preg, b_assigned_spill, b_domain_masks, b_copy_peer, b_copies, b_edges, b_occupants, b_blocked, b_offsets, b_targets, b_sub_offsets, b_uses, b_kills, b_entries, b_exits, b_conflicts, b_crossing, b_parameters, out_prog)
+                                                        allocate_block_instructions(src, istart, ioffset + 1u64, ilen, state, b_domain_of, b_vregs, b_homes, b_defined, b_assigned_preg, b_assigned_spill, b_domain_masks, b_copy_peer, b_copies, b_edges, b_occupants, b_blocked, b_offsets, b_targets, b_sub_offsets, b_uses, b_kills, b_entries, b_exits, b_conflicts, b_crossing, b_parameters, out_prog, bf_functions, bf_parameter_moves, bf_blocks, bf_instructions, bf_terminators, bf_trapping, bf_arg_rows)
                                                     }
                                                 }
                                             }
@@ -3539,9 +3609,23 @@ public machine allocate_with_state(
     b_conflicts: @mutable [u64],
     b_crossing: @mutable [u64],
     b_parameters: @mutable [u64],
-        out_prog: @mutable |bound_ir|::BoundFramedMachineProgram
+        out_prog: @mutable |bound_ir|::BoundFramedMachineProgram,
+    bf_functions: @mutable [|bound_ir|::BoundFunctionEntry],
+    bf_parameter_moves: @mutable [|bound_ir|::ParameterMove],
+    bf_blocks: @mutable [|bound_ir|::BoundBlockEntry],
+    bf_instructions: @mutable [|bound_ir|::BoundInstructionEntry],
+    bf_terminators: @mutable [|bound_ir|::BoundTerminatorEntry],
+    bf_trapping: @mutable [|bound_ir|::TrappingInteger],
+    bf_arg_rows: @mutable [|bound_ir|::CallArgument]
     ) -> AllocStepResult
         requires b_domain_of.length >= MAX_TRACKED_VREGS && b_vregs.length >= MAX_DOMAINS && b_homes.length >= MAX_DOMAINS && b_defined.length >= MAX_TRACKED_VREGS && b_assigned_preg.length >= MAX_TRACKED_VREGS && b_assigned_spill.length >= MAX_TRACKED_VREGS && b_domain_masks.length >= MAX_DOMAINS && b_copy_peer.length >= MAX_DOMAINS && b_copies.length >= MAX_SOLVER_COPIES && b_edges.length >= MAX_SOLVER_EDGES && b_occupants.length >= SLOT_MATRIX_WORDS && b_blocked.length >= SLOT_MATRIX_WORDS && b_offsets.length >= |selected_ir|::MAX_SELECTED_BLOCKS + 1u64 && b_targets.length >= MAX_FLOW_EDGES && b_sub_offsets.length >= MAX_FLOW_EDGES + 1u64 && b_uses.length >= |selected_ir|::MAX_SELECTED_BLOCKS && b_kills.length >= |selected_ir|::MAX_SELECTED_BLOCKS && b_entries.length >= |selected_ir|::MAX_SELECTED_BLOCKS && b_exits.length >= |selected_ir|::MAX_SELECTED_BLOCKS && b_conflicts.length >= CONFLICT_MATRIX_WORDS && b_crossing.length >= DOMAIN_WORDS && b_parameters.length >= DOMAIN_WORDS && boffset <= blen && bstart <= |selected_ir|::MAX_SELECTED_BLOCKS && blen <= |selected_ir|::MAX_SELECTED_BLOCKS - bstart
+    requires bf_functions.length == |bound_ir|::MAX_BOUND_FUNCTIONS
+    requires bf_parameter_moves.length == |bound_ir|::MAX_BOUND_FUNCTIONS * |bound_ir|::MAX_PARAMETERS
+    requires bf_blocks.length == |bound_ir|::MAX_BOUND_BLOCKS
+    requires bf_instructions.length == |bound_ir|::MAX_BOUND_INSTRUCTIONS
+    requires bf_terminators.length == |bound_ir|::MAX_BOUND_BLOCKS
+    requires bf_trapping.length == |bound_ir|::MAX_BOUND_TRAPPING
+    requires bf_arg_rows.length == |bound_ir|::MAX_BOUND_INSTRUCTIONS
     terminates by blen - boffset {
         transition boffset < blen {
             false -> AllocStepResult { status: |bound_ir|::ALLOC_OK, site: 0u64 },
@@ -3553,7 +3637,7 @@ public machine allocate_with_state(
                 transition istart <= |selected_ir|::MAX_SELECTED_INSTRUCTIONS && ilen <= |selected_ir|::MAX_SELECTED_INSTRUCTIONS - istart {
                     false -> AllocStepResult { status: |bound_ir|::ALLOC_REFUSAL_INVALID_SPAN, site: bslot },
                     true -> {
-                        let ires: AllocStepResult = allocate_block_instructions(src, istart, 0u64, ilen, state, b_domain_of, b_vregs, b_homes, b_defined, b_assigned_preg, b_assigned_spill, b_domain_masks, b_copy_peer, b_copies, b_edges, b_occupants, b_blocked, b_offsets, b_targets, b_sub_offsets, b_uses, b_kills, b_entries, b_exits, b_conflicts, b_crossing, b_parameters, out_prog);
+                        let ires: AllocStepResult = allocate_block_instructions(src, istart, 0u64, ilen, state, b_domain_of, b_vregs, b_homes, b_defined, b_assigned_preg, b_assigned_spill, b_domain_masks, b_copy_peer, b_copies, b_edges, b_occupants, b_blocked, b_offsets, b_targets, b_sub_offsets, b_uses, b_kills, b_entries, b_exits, b_conflicts, b_crossing, b_parameters, out_prog, bf_functions, bf_parameter_moves, bf_blocks, bf_instructions, bf_terminators, bf_trapping, bf_arg_rows);
                         transition ires.status != |bound_ir|::ALLOC_OK {
                             true -> ires,
                             false -> {
@@ -3569,12 +3653,12 @@ public machine allocate_with_state(
                                     true -> AllocStepResult { status: |bound_ir|::ALLOC_REFUSAL_INVALID_VREG, site: bslot },
                                     false -> {
                                         let output_slot: u64 = bstart + entry_first_offset(blen, boffset, state.graph.entry);
-                                        out_prog.blocks[output_slot] = |bound_ir|::BoundBlockEntry {
+                                        bf_blocks[output_slot] = |bound_ir|::BoundBlockEntry {
                                             block_id: blk.block_id,
                                             instructions_start: blk.instructions_start,
                                             instructions_len: blk.instructions_len
                                         };
-                                        out_prog.terminators[output_slot] = |bound_ir|::BoundTerminatorEntry {
+                                        bf_terminators[output_slot] = |bound_ir|::BoundTerminatorEntry {
                                             terminator_kind: term.terminator_kind,
                                             condition_preg: home_register(state, @b_domain_of[..], @b_vregs[..], @b_homes[..], @b_defined[..], @b_assigned_preg[..], @b_assigned_spill[..], @b_domain_masks[..], @b_copy_peer[..], @b_copies[..], @b_edges[..], @b_occupants[..], @b_blocked[..], @b_offsets[..], @b_targets[..], @b_sub_offsets[..], @b_uses[..], @b_kills[..], @b_entries[..], @b_exits[..], @b_conflicts[..], @b_crossing[..], @b_parameters[..], condition),
                                             high_result: |bound_ir|::ResultHome {
@@ -3588,7 +3672,7 @@ public machine allocate_with_state(
                                             fallthrough_target_block: term.fallthrough_target_block,
                                             inverted_condition_code: term.inverted_condition_code
                                         };
-                                        allocate_function_blocks(src, bstart, boffset + 1u64, blen, state, b_domain_of, b_vregs, b_homes, b_defined, b_assigned_preg, b_assigned_spill, b_domain_masks, b_copy_peer, b_copies, b_edges, b_occupants, b_blocked, b_offsets, b_targets, b_sub_offsets, b_uses, b_kills, b_entries, b_exits, b_conflicts, b_crossing, b_parameters, out_prog)
+                                        allocate_function_blocks(src, bstart, boffset + 1u64, blen, state, b_domain_of, b_vregs, b_homes, b_defined, b_assigned_preg, b_assigned_spill, b_domain_masks, b_copy_peer, b_copies, b_edges, b_occupants, b_blocked, b_offsets, b_targets, b_sub_offsets, b_uses, b_kills, b_entries, b_exits, b_conflicts, b_crossing, b_parameters, out_prog, bf_functions, bf_parameter_moves, bf_blocks, bf_instructions, bf_terminators, bf_trapping, bf_arg_rows)
                                     }
                                 }
                             }
@@ -3633,9 +3717,23 @@ public machine allocate_with_state(
     b_sources: @mutable [u32],
     b_pending: @mutable [bool8],
     b_stack: @mutable [u32],
-        out_prog: @mutable |bound_ir|::BoundFramedMachineProgram
+        out_prog: @mutable |bound_ir|::BoundFramedMachineProgram,
+    bf_functions: @mutable [|bound_ir|::BoundFunctionEntry],
+    bf_parameter_moves: @mutable [|bound_ir|::ParameterMove],
+    bf_blocks: @mutable [|bound_ir|::BoundBlockEntry],
+    bf_instructions: @mutable [|bound_ir|::BoundInstructionEntry],
+    bf_terminators: @mutable [|bound_ir|::BoundTerminatorEntry],
+    bf_trapping: @mutable [|bound_ir|::TrappingInteger],
+    bf_arg_rows: @mutable [|bound_ir|::CallArgument]
     ) -> AllocStepResult
         requires b_domain_of.length >= MAX_TRACKED_VREGS && b_vregs.length >= MAX_DOMAINS && b_homes.length >= MAX_DOMAINS && b_defined.length >= MAX_TRACKED_VREGS && b_assigned_preg.length >= MAX_TRACKED_VREGS && b_assigned_spill.length >= MAX_TRACKED_VREGS && b_domain_masks.length >= MAX_DOMAINS && b_copy_peer.length >= MAX_DOMAINS && b_copies.length >= MAX_SOLVER_COPIES && b_edges.length >= MAX_SOLVER_EDGES && b_occupants.length >= SLOT_MATRIX_WORDS && b_blocked.length >= SLOT_MATRIX_WORDS && b_offsets.length >= |selected_ir|::MAX_SELECTED_BLOCKS + 1u64 && b_targets.length >= MAX_FLOW_EDGES && b_sub_offsets.length >= MAX_FLOW_EDGES + 1u64 && b_uses.length >= |selected_ir|::MAX_SELECTED_BLOCKS && b_kills.length >= |selected_ir|::MAX_SELECTED_BLOCKS && b_entries.length >= |selected_ir|::MAX_SELECTED_BLOCKS && b_exits.length >= |selected_ir|::MAX_SELECTED_BLOCKS && b_conflicts.length >= CONFLICT_MATRIX_WORDS && b_crossing.length >= DOMAIN_WORDS && b_parameters.length >= DOMAIN_WORDS && func_index <= limit && limit <= |bound_ir|::MAX_BOUND_FUNCTIONS
+    requires bf_functions.length == |bound_ir|::MAX_BOUND_FUNCTIONS
+    requires bf_parameter_moves.length == |bound_ir|::MAX_BOUND_FUNCTIONS * |bound_ir|::MAX_PARAMETERS
+    requires bf_blocks.length == |bound_ir|::MAX_BOUND_BLOCKS
+    requires bf_instructions.length == |bound_ir|::MAX_BOUND_INSTRUCTIONS
+    requires bf_terminators.length == |bound_ir|::MAX_BOUND_BLOCKS
+    requires bf_trapping.length == |bound_ir|::MAX_BOUND_TRAPPING
+    requires bf_arg_rows.length == |bound_ir|::MAX_BOUND_INSTRUCTIONS
     terminates by limit - func_index {
         transition {
             func_index == limit -> AllocStepResult { status: |bound_ir|::ALLOC_OK, site: 0u64 },
@@ -3712,7 +3810,7 @@ public machine allocate_with_state(
                                                     status: |bound_ir|::ALLOC_REFUSAL_REGISTER_EXHAUSTED,
                                                     site: func_index
                                                 },
-                                            _ -> allocate_function_blocks(src, func.blocks_start, 0u64, func.blocks_len, state, b_domain_of, b_vregs, b_homes, b_defined, b_assigned_preg, b_assigned_spill, b_domain_masks, b_copy_peer, b_copies, b_edges, b_occupants, b_blocked, b_offsets, b_targets, b_sub_offsets, b_uses, b_kills, b_entries, b_exits, b_conflicts, b_crossing, b_parameters, out_prog)
+                                            _ -> allocate_function_blocks(src, func.blocks_start, 0u64, func.blocks_len, state, b_domain_of, b_vregs, b_homes, b_defined, b_assigned_preg, b_assigned_spill, b_domain_masks, b_copy_peer, b_copies, b_edges, b_occupants, b_blocked, b_offsets, b_targets, b_sub_offsets, b_uses, b_kills, b_entries, b_exits, b_conflicts, b_crossing, b_parameters, out_prog, bf_functions, bf_parameter_moves, bf_blocks, bf_instructions, bf_terminators, bf_trapping, bf_arg_rows)
                                         };
                                         transition {
                                             blk_res.status != |bound_ir|::ALLOC_OK -> blk_res,
@@ -3743,8 +3841,8 @@ public machine allocate_with_state(
                                                             state.has_calls -> |frame_proto|::CUSTODY_SAVED_LINK_SLOT,
                                                             _ -> |frame_proto|::CUSTODY_LIVE_LINK_REGISTER
                                                         };
-                                                        let moves: u64 = publish_parameter_moves(func, state, @b_domain_of[..], @b_vregs[..], @b_homes[..], @b_defined[..], @b_assigned_preg[..], @b_assigned_spill[..], @b_domain_masks[..], @b_copy_peer[..], @b_copies[..], @b_edges[..], @b_occupants[..], @b_blocked[..], @b_offsets[..], @b_targets[..], @b_sub_offsets[..], @b_uses[..], @b_kills[..], @b_entries[..], @b_exits[..], @b_conflicts[..], @b_crossing[..], @b_parameters[..], out_prog, func_index, 0, 0);
-                                                        out_prog.functions[func_index] = |bound_ir|::BoundFunctionEntry {
+                                                        let moves: u64 = publish_parameter_moves(func, state, @b_domain_of[..], @b_vregs[..], @b_homes[..], @b_defined[..], @b_assigned_preg[..], @b_assigned_spill[..], @b_domain_masks[..], @b_copy_peer[..], @b_copies[..], @b_edges[..], @b_occupants[..], @b_blocked[..], @b_offsets[..], @b_targets[..], @b_sub_offsets[..], @b_uses[..], @b_kills[..], @b_entries[..], @b_exits[..], @b_conflicts[..], @b_crossing[..], @b_parameters[..], out_prog, bf_functions, bf_parameter_moves, bf_blocks, bf_instructions, bf_terminators, bf_trapping, bf_arg_rows, func_index, 0, 0);
+                                                        bf_functions[func_index] = |bound_ir|::BoundFunctionEntry {
                                                             machine_id: func.machine_id,
                                                             indirect_result: func.indirect_result,
                                                             entry_block_id: func.entry_block_id,
@@ -3784,7 +3882,7 @@ public machine allocate_with_state(
                                                             },
                                                             false -> {}
                                                         };
-                                                        allocate_functions(src, selected_abi, codec, func_index + 1u64, limit, state, b_domain_of, b_vregs, b_homes, b_defined, b_assigned_preg, b_assigned_spill, b_domain_masks, b_copy_peer, b_copies, b_edges, b_occupants, b_blocked, b_offsets, b_targets, b_sub_offsets, b_uses, b_kills, b_entries, b_exits, b_conflicts, b_crossing, b_parameters, b_predecessors, b_cursors, b_sources, b_pending, b_stack, out_prog)
+                                                        allocate_functions(src, selected_abi, codec, func_index + 1u64, limit, state, b_domain_of, b_vregs, b_homes, b_defined, b_assigned_preg, b_assigned_spill, b_domain_masks, b_copy_peer, b_copies, b_edges, b_occupants, b_blocked, b_offsets, b_targets, b_sub_offsets, b_uses, b_kills, b_entries, b_exits, b_conflicts, b_crossing, b_parameters, b_predecessors, b_cursors, b_sources, b_pending, b_stack, out_prog, bf_functions, bf_parameter_moves, bf_blocks, bf_instructions, bf_terminators, bf_trapping, bf_arg_rows)
                                                     }
                                                 }
                                             }

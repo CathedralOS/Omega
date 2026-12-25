@@ -284,11 +284,25 @@ machine alloc_stage04_buffers_tail(
 
 public machine stage04_emit_and_verify_native_image(
     bound: @|bound_ir|::BoundFramedMachineProgram,
+    bf_functions: @[|bound_ir|::BoundFunctionEntry],
+    bf_parameter_moves: @[|bound_ir|::ParameterMove],
+    bf_blocks: @[|bound_ir|::BoundBlockEntry],
+    bf_instructions: @[|bound_ir|::BoundInstructionEntry],
+    bf_terminators: @[|bound_ir|::BoundTerminatorEntry],
+    bf_trapping: @[|bound_ir|::TrappingInteger],
+    bf_arg_rows: @[|bound_ir|::CallArgument],
     selected_profile: u8,
     workspace: @mutable |emit_pipe|::EmitPipelineWorkspace,
     image_output: @mutable [u8]
 ) -> Stage04VerifiedImage
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+    requires bf_functions.length == |bound_ir|::MAX_BOUND_FUNCTIONS
+    requires bf_parameter_moves.length == |bound_ir|::MAX_BOUND_FUNCTIONS * |bound_ir|::MAX_PARAMETERS
+    requires bf_blocks.length == |bound_ir|::MAX_BOUND_BLOCKS
+    requires bf_instructions.length == |bound_ir|::MAX_BOUND_INSTRUCTIONS
+    requires bf_terminators.length == |bound_ir|::MAX_BOUND_BLOCKS
+    requires bf_trapping.length == |bound_ir|::MAX_BOUND_TRAPPING
+    requires bf_arg_rows.length == |bound_ir|::MAX_BOUND_INSTRUCTIONS {
     match alloc_stage04_buffers() {
         Stage04AllocOutcome::Failed ->
             Stage04VerifiedImage {
@@ -300,7 +314,7 @@ public machine stage04_emit_and_verify_native_image(
             mutable bufs: Stage04DynamicBuffers = move raw_bufs;
             let emitted: |emit_pipe|::EmittedNativeImage = |emit_pipe|::emit_batch(
                 |dyn|::as_mut_slice::<u8>(@mutable bufs.text_bytes),
-                bound,
+                bound, bf_functions, bf_parameter_moves, bf_blocks, bf_instructions, bf_terminators, bf_trapping, bf_arg_rows,
                 selected_profile,
                 |selections|::opt_selections_empty(),
                 @mutable workspace.state,
@@ -378,6 +392,13 @@ public machine stage04_emit_and_verify_native_image(
 
 public machine stage04_emit_verify_and_publish_executable(
     bound: @|bound_ir|::BoundFramedMachineProgram,
+    bf_functions: @[|bound_ir|::BoundFunctionEntry],
+    bf_parameter_moves: @[|bound_ir|::ParameterMove],
+    bf_blocks: @[|bound_ir|::BoundBlockEntry],
+    bf_instructions: @[|bound_ir|::BoundInstructionEntry],
+    bf_terminators: @[|bound_ir|::BoundTerminatorEntry],
+    bf_trapping: @[|bound_ir|::TrappingInteger],
+    bf_arg_rows: @[|bound_ir|::CallArgument],
     selected_profile: u8,
     workspace: @mutable |emit_pipe|::EmitPipelineWorkspace,
     image_output: @mutable [u8],
@@ -401,8 +422,15 @@ public machine stage04_emit_verify_and_publish_executable(
     output_path_bytes: @[u8],
     semantic_bytes: @[u8]
 ) -> Stage04VerifiedPublication
-    reaches |vm|::OsPageMemory {
-    let checked: Stage04VerifiedImage = stage04_emit_and_verify_native_image(bound, selected_profile, workspace, image_output);
+    reaches |vm|::OsPageMemory
+    requires bf_functions.length == |bound_ir|::MAX_BOUND_FUNCTIONS
+    requires bf_parameter_moves.length == |bound_ir|::MAX_BOUND_FUNCTIONS * |bound_ir|::MAX_PARAMETERS
+    requires bf_blocks.length == |bound_ir|::MAX_BOUND_BLOCKS
+    requires bf_instructions.length == |bound_ir|::MAX_BOUND_INSTRUCTIONS
+    requires bf_terminators.length == |bound_ir|::MAX_BOUND_BLOCKS
+    requires bf_trapping.length == |bound_ir|::MAX_BOUND_TRAPPING
+    requires bf_arg_rows.length == |bound_ir|::MAX_BOUND_INSTRUCTIONS {
+    let checked: Stage04VerifiedImage = stage04_emit_and_verify_native_image(bound, bf_functions, bf_parameter_moves, bf_blocks, bf_instructions, bf_terminators, bf_trapping, bf_arg_rows, selected_profile, workspace, image_output);
     let emitted: |emit_pipe|::EmittedNativeImage = checked.emitted;
     transition {
         checked.status == STAGE04_VERIFY_ERR_EMIT_FAILED || emitted.image_byte_length > image_output.length ->
