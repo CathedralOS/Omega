@@ -913,7 +913,6 @@
 56 source/subsystems/compiler/psi/semantics/structural/substitution-clauses/terms.omg
 96 source/subsystems/compiler/psi/semantics/structural/substitution/substitution.omg
 112 source/subsystems/compiler/psi/semantics/supply/contracts/external_completions.omg
-112 source/subsystems/compiler/psi/semantics/supply/default-bindings/default_bindings.omg
 56 source/subsystems/compiler/psi/semantics/supply/module-analyses/machine_slots.omg
 60 source/subsystems/compiler/psi/semantics/supply/packages-and-issuance/package_requirements_and_owned.omg
 72 source/subsystems/compiler/psi/semantics/supply/packages/construction/owned.omg
