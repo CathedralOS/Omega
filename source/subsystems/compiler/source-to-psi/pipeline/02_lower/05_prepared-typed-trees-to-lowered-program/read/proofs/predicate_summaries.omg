@@ -31,14 +31,18 @@ public machine record_predicate_summary(
         stmt_first >(tables.statements.handle_count as u64) || stmt_first > tables.statements.handles.length -> {},
         program.predicate_summary_count >= |ir|::MAX_PREDICATE_SUMMARIES -> {},
         _ -> {
-            let stmt_handle: |rel|::PageHandle = tables.statements.handles[stmt_first - 1u64];
+            let stmt_handle: |rel|::PageHandle = |flow|::stmt_handles_get(@tables.statements, stmt_first - 1u64);
             let stmt_idx: u64 = stmt_handle.arena_index as u64;
             let param_sym: u32 = |rside|::find_child_by_decl_and_kind(resolved, machine_sym, param_first, |rside|::KIND_PARAMETER);
             transition param_sym != 0u32 && stmt_handle.generation == generation && stmt_idx > 0u64 && stmt_idx <= (tables.statements.count as u64)
                     && stmt_idx <= tables.statements.statements.length {
                 false -> {},
                 true -> {
-                    let expression: |rel|::PageHandle = predicate_expression(@tables.statements, tables.statements.statements[stmt_idx - 1], generation);
+                    let expression: |rel|::PageHandle = predicate_expression(
+                        @tables.statements,
+                        |flow|::stmt_statements_get(@tables.statements, stmt_idx - 1),
+                        generation
+                    );
                     let slot: u64 = |exprs|::expression_slot(@tables.expressions, expression, generation);
                     transition slot < tables.expressions.nodes.length && slot < typed.expr_types.length && slot < prepared.expr_const.length && slot < typed.call_targets.length
                             && |tside|::call_targets_get(typed, slot) == 0 && |tside|::is_boolean_type(@typed.pool, |tside|::expr_types_get(typed, slot)) {
@@ -81,14 +85,14 @@ public machine record_predicate_summary(
         transition node {
             |flow|::StatementNode::Expression { expression } -> expression,
             |flow|::StatementNode::Transition { slot as stmt_slot } if (stmt_slot as u64) < statements.transitions.length -> {
-                let value: @|flow|::TableTransition = @statements.transitions[stmt_slot as u64];
+                let value: |flow|::TableTransition = |flow|::stmt_transitions_get(statements, stmt_slot as u64);
                 let index: u64 = value.target.arena_index as u64;
                 transition value.ends_dispatch && value.subject_count == 0 && value.patterns.count == 0 && value.continuation.arena_index == 0
                         && value.proof_selectors.count == 0 && value.guard in |flow|::TransitionGuardNode::Always && value.exit in |flow|::TransitionExit::Ordinary
                         && value.target.generation == generation && index > 0 && index <= statements.target_count as u64 && index <= statements.targets.length {
                     false -> missing,
                     true ->
-                        match statements.targets[index - 1] {
+                        match |flow|::stmt_targets_get(statements, index - 1) {
                             |flow|::TransitionTargetNode::Value { expression } -> expression,
                             _ -> missing
                         }
@@ -231,8 +235,10 @@ machine match_elem_cmp(
                     let idx_idx: u64 = expression.index.arena_index as u64;
                     transition expression.collection.generation == generation && expression.index.generation == generation && col_idx > 0u64 && col_idx <= indexed_slot
                             && idx_idx > 0u64 && idx_idx <= indexed_slot && col_idx <= resolved.expr_syms.length && col_idx <= tables.expressions.nodes.length
-                            && idx_idx <= prepared.expr_const.length && |rside|::expr_syms_get(resolved, col_idx - 1u64) == param_sym && |exprs|::expr_nodes_get(@tables.expressions, col_idx - 1u64) in |exprs|::ExpressionNode::Name
-                            && |pside|::expr_const_get(prepared, idx_idx - 1u64).kind == |pside|::CONST_UINT {
+                            && idx_idx <= prepared.expr_const.length && |rside|::expr_syms_get(resolved, col_idx - 1u64) == param_sym && |exprs|::expr_nodes_get(
+                            @tables.expressions,
+                            col_idx - 1u64
+                        ) in |exprs|::ExpressionNode::Name && |pside|::expr_const_get(prepared, idx_idx - 1u64).kind == |pside|::CONST_UINT {
                         false -> false,
                         true -> {
                             let out_slot: u64 = program.predicate_conjunct_count;
@@ -273,7 +279,10 @@ machine collect_elem_conjuncts(
         _ -> {
             let slot: u64 = stack[byte_length - 1u64];
             let next_len: u64 = byte_length - 1u64;
-            transition slot >= tables.expressions.nodes.length || slot >= tables.expressions.count || slot >= typed.call_targets.length || |tside|::call_targets_get(typed, slot) != 0 {
+            transition slot >= tables.expressions.nodes.length || slot >= tables.expressions.count || slot >= typed.call_targets.length || |tside|::call_targets_get(
+                    typed,
+                    slot
+                ) != 0 {
                 true -> false,
                 false ->
                     match |exprs|::expr_nodes_get(@tables.expressions, slot) {
@@ -376,7 +385,7 @@ public machine lookup(
         call.arguments.start.generation != generation || first == 0 || first > tables.expressions.handle_count as u64 || first > tables.expressions.expression_handles.length ->
             missing,
         _ -> {
-            let arg: |rel|::PageHandle = tables.expressions.expression_handles[first - 1];
+            let arg: |rel|::PageHandle = |exprs|::expr_expression_handles_get(@tables.expressions, first - 1);
             let index: u64 = arg.arena_index as u64;
             transition arg.generation == generation && index > 0 && index <= call_slot && call_slot < tables.expressions.count && call_slot < tables.expressions.nodes.length {
                 true -> Application {
@@ -400,8 +409,11 @@ machine predicate_callee(
         false -> 0,
         true -> {
             let instance: u64 = |pside|::machine_spec(|pside|::calls_get(prepared, slot)) as u64;
-            match instance > 0 && instance <= prepared.specs.count as u64 && instance <= |pside|::MAX_SPECS && prepared.specs.arg_count[instance - 1] == 0 {
-                true -> prepared.specs.template_sym[instance - 1],
+            match instance > 0 && instance <= prepared.specs.count as u64 && instance <= |pside|::MAX_SPECS && |pside|::spec_arg_count_get(
+                    @prepared.specs,
+                    instance - 1
+                ) == 0 {
+                true -> |pside|::spec_template_sym_get(@prepared.specs, instance - 1),
                 false -> 0
             }
         }

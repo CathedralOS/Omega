@@ -39,7 +39,10 @@ public machine primitive_pair(
     typed: @|tside|::TypedSyntaxSideTable,
     slot: u64
 ) -> Pair {
-    transition slot < tables.expressions.count && slot < tables.expressions.nodes.length && slot < typed.call_targets.length && |tside|::call_targets_get(typed, slot) == 0 {
+    transition slot < tables.expressions.count && slot < tables.expressions.nodes.length && slot < typed.call_targets.length && |tside|::call_targets_get(
+            typed,
+            slot
+        ) == 0 {
         false -> Pair { .. },
         true ->
             match |exprs|::expr_nodes_get(@tables.expressions, slot) {
@@ -289,19 +292,25 @@ machine dyn_len_call_subject(
     slot: u64
 ) -> |ir|::GuardSubject {
     let cs: u64 = call_slot as u64;
-    transition cs >= tables.expressions.call_expressions.length || slot >= typed.call_targets.length || slot >= typed.expr_types.length || |tside|::expr_types_get(typed, slot) != |tside|::TYPE_U64 {
+    transition cs >= tables.expressions.call_expressions.length || slot >= typed.call_targets.length || slot >= typed.expr_types.length || |tside|::expr_types_get(
+            typed,
+            slot
+        ) != |tside|::TYPE_U64 {
         true -> |ir|::GuardSubject { .. },
         false -> {
-            let call: |exprs|::TableCallExpression = tables.expressions.call_expressions[cs];
+            let call: |exprs|::TableCallExpression = |exprs|::call_at(@tables.expressions, call_slot);
             let callee_sym: u32 = |tside|::call_targets_get(typed, slot);
             let len_name: u32 = |rside|::lookup_name_id(@resolved.names, "len");
-            let is_len_sym: bool8 = callee_sym > 0u32 && (callee_sym as u64) <= resolved.symbol_name.length && len_name != 0u32 && resolved.symbol_name[(callee_sym as u64) - 1u64] == len_name;
+            let is_len_sym: bool8 = callee_sym > 0u32 && (callee_sym as u64) <= resolved.symbol_name.length && len_name != 0u32 && |rside|::symbol_name_get(
+                resolved,
+                (callee_sym as u64) - 1u64
+            ) == len_name;
             let arg_start: u64 = call.arguments.start.arena_index as u64;
             let ok_call: bool8 = is_len_sym && call.arguments.count == 1u32 && call.receiver.arena_index == 0u32 && arg_start > 0u64 && arg_start <= tables.expressions.expression_handles.length;
             transition !ok_call {
                 true -> |ir|::GuardSubject { .. },
                 false -> {
-                    let arg_idx: u64 = tables.expressions.expression_handles[arg_start - 1u64].arena_index as u64;
+                    let arg_idx: u64 = |exprs|::expr_expression_handles_get(@tables.expressions, arg_start - 1u64).arena_index as u64;
                     transition arg_idx == 0u64 || arg_idx > tables.expressions.nodes.length || arg_idx > typed.expr_types.length {
                         true -> |ir|::GuardSubject { .. },
                         false -> {
@@ -314,7 +323,7 @@ machine dyn_len_call_subject(
                             let dyn_name: u32 = |rside|::lookup_name_id(@resolved.names, "DynamicBuffer");
                             let rec_sym: u32 = |tside|::type_data_a(@typed.pool, rec_ty);
                             let is_dyn: bool8 = is_dyn_ref && dyn_name != 0u32 && rec_sym > 0u32 && (rec_sym as u64) <= resolved.symbol_name.length
-                                && resolved.symbol_name[(rec_sym as u64) - 1u64] == dyn_name;
+                                && |rside|::symbol_name_get(resolved, (rec_sym as u64) - 1u64) == dyn_name;
                             transition !is_dyn {
                                 true -> |ir|::GuardSubject { .. },
                                 false -> dyn_len_borrow_subject(tables, resolved, typed, prepared, program, target, arg_idx - 1u64)
@@ -345,7 +354,7 @@ public machine scalar_or_length_subject(
         _ ->
             match |exprs|::expr_nodes_get(@tables.expressions, slot) {
                 |exprs|::ExpressionNode::Member { slot as member_slot } if (member_slot as u64) < tables.expressions.member_expressions.length -> {
-                    let value: @|exprs|::TableMemberExpression = @tables.expressions.member_expressions[member_slot as u64];
+                    let value: |exprs|::TableMemberExpression = |exprs|::member_at(@tables.expressions, member_slot);
                     let receiver: u64 = match value.receiver.generation == tables.text.sources[0].generation {
                         true -> value.receiver.arena_index as u64,
                         false -> 0
@@ -388,7 +397,7 @@ machine peel_address_cast_subject(
         true ->
             match |exprs|::expr_nodes_get(@tables.expressions, slot) {
                 |exprs|::ExpressionNode::Cast { slot as cast_slot } if (cast_slot as u64) < tables.expressions.cast_expressions.length -> {
-                    let cast: |exprs|::TableCastExpression = tables.expressions.cast_expressions[cast_slot as u64];
+                    let cast: |exprs|::TableCastExpression = |exprs|::cast_at(@tables.expressions, cast_slot);
                     let idx: u64 = cast.value.arena_index as u64;
                     transition cast.form.tag == |semantics|::CAST_FORM_VALUE && idx > 0u64 && idx <= slot && idx <= typed.expr_types.length {
                         false -> |ir|::GuardSubject { .. },
@@ -561,7 +570,7 @@ public machine retain_embedded_window(
             false ->
                 match |exprs|::expr_nodes_get(@tables.expressions, slot) {
                     |exprs|::ExpressionNode::Call { slot as call_slot } if (call_slot as u64) < tables.expressions.call_expressions.length -> {
-                        let call: |exprs|::TableCallExpression = tables.expressions.call_expressions[call_slot as u64];
+                        let call: |exprs|::TableCallExpression = |exprs|::call_at(@tables.expressions, call_slot);
                         let callee_idx: u64 = call.callee.arena_index as u64;
                         let first: u64 = call.arguments.start.arena_index as u64;
                         let ok_call: bool8 = call.receiver.arena_index == 0u32 && call.arguments.count == 1u32 && call.callee.generation == generation
@@ -570,7 +579,7 @@ public machine retain_embedded_window(
                         match ok_call {
                             false -> 0u64,
                             true -> {
-                                let arg: |rel|::PageHandle = tables.expressions.expression_handles[first - 1u64];
+                                let arg: |rel|::PageHandle = |exprs|::expr_expression_handles_get(@tables.expressions, first - 1u64);
                                 let aidx: u64 = arg.arena_index as u64;
                                 match arg.generation == generation && aidx > 0u64 && aidx <= slot {
                                     true -> aidx,
@@ -662,7 +671,8 @@ public machine alternative(
             false,
         first.left >= typed.expr_types.length || second.left >= typed.expr_types.length || first.right >= prepared.expr_const.length || second.right >= prepared.expr_const.length ->
             false,
-        |pside|::expr_const_get(prepared, first.right).kind != |pside|::CONST_UINT || |pside|::expr_const_get(prepared, second.right).kind != |pside|::CONST_UINT -> false,
+        |pside|::expr_const_get(prepared, first.right).kind != |pside|::CONST_UINT || |pside|::expr_const_get(prepared, second.right).kind != |pside|::CONST_UINT ->
+            false,
         _ -> {
             let carrier: u32 = |tside|::expr_types_get(typed, first.left);
             let left: |ir|::GuardSubject = subject(tables, resolved, typed, prepared, program, target, first.left);
@@ -697,7 +707,8 @@ public machine natural(
         slot >= prepared.expr_const.length -> -1,
         |pside|::expr_const_get(prepared, slot).kind == |pside|::CONST_UINT -> |pside|::expr_const_get(prepared, slot).u64_val as i128,
         |pside|::expr_const_get(prepared, slot).kind == |pside|::CONST_INT -> |pside|::expr_const_get(prepared, slot).i64_val as i128,
-        |pside|::expr_const_get(prepared, slot).kind == |pside|::CONST_INTEGER128 && |pside|::expr_const_get(prepared, slot).i64_val == 0i64 -> |pside|::expr_const_get(prepared, slot).u64_val as i128,
+        |pside|::expr_const_get(prepared, slot).kind == |pside|::CONST_INTEGER128 && |pside|::expr_const_get(prepared, slot).i64_val == 0i64 ->
+            |pside|::expr_const_get(prepared, slot).u64_val as i128,
         _ -> -1
     }
 }
@@ -948,11 +959,13 @@ public machine compound(
                 false -> test.right
             };
             let receiver: u64 = match |exprs|::expr_nodes_get(@tables.expressions, len_slot) {
-                |exprs|::ExpressionNode::Member { slot as member_slot } ->
-                    match (member_slot as u64) < tables.expressions.member_expressions.length && tables.expressions.member_expressions[member_slot as u64].receiver.generation == tables.text.sources[0].generation {
-                        true -> tables.expressions.member_expressions[member_slot as u64].receiver.arena_index as u64,
+                |exprs|::ExpressionNode::Member { slot as member_slot } -> {
+                    let member_expr: |exprs|::TableMemberExpression = |exprs|::member_at(@tables.expressions, member_slot);
+                    match (member_slot as u64) < tables.expressions.member_expressions.length && member_expr.receiver.generation == tables.text.sources[0].generation {
+                        true -> member_expr.receiver.arena_index as u64,
                         false -> 0
-                    },
+                    }
+                },
                 _ -> 0
             };
             let recv_k: u8 = match receiver > 0 && receiver <= len_slot && receiver <= typed.expr_types.length {
@@ -1055,7 +1068,12 @@ public machine compound(
                 diff.suffix == 0 && |tside|::expr_types_get(typed, test.left) == |tside|::TYPE_U64 && lower.field == 0 && lower.local != 0 && !lower.is_length && upper.local != 0 && upper.field == 0 && !upper.is_length && lhs_const > 0 && lhs_const <= 18446744073709551615i128 ->
                     retain_guard(program, target, |tside|::TYPE_U64, |ir|::ScalarGuard::SubConstUpper { value: lower, upper: upper, delta: lhs_const as u64 }),
                 max_const ->
-                    retain_guard(program, target, |tside|::expr_types_get(typed, test.left), |ir|::ScalarGuard::NoWrap { base: value, length: lower, strict_u64: true }),
+                    retain_guard(
+                        program,
+                        target,
+                        |tside|::expr_types_get(typed, test.left),
+                        |ir|::ScalarGuard::NoWrap { base: value, length: lower, strict_u64: true }
+                    ),
                 const_upper && left_const > 0 && left_const < 18446744073709551615i128 ->
                     retain_guard(
                         program,
@@ -1113,7 +1131,12 @@ public machine compound(
                 diff.suffix == 0 && |tside|::expr_types_get(typed, test.left) == |tside|::TYPE_U64 && lower.field == 0 && lower.local != 0 && !lower.is_length && upper.local != 0 && upper.field == 0 && !upper.is_length && rhs_const > 0 && rhs_const <= 18446744073709551615i128 ->
                     retain_guard(program, target, |tside|::TYPE_U64, |ir|::ScalarGuard::SubConstUpper { value: lower, upper: upper, delta: rhs_const as u64 }),
                 max_const ->
-                    retain_guard(program, target, |tside|::expr_types_get(typed, test.left), |ir|::ScalarGuard::NoWrap { base: value, length: lower, strict_u64: true }),
+                    retain_guard(
+                        program,
+                        target,
+                        |tside|::expr_types_get(typed, test.left),
+                        |ir|::ScalarGuard::NoWrap { base: value, length: lower, strict_u64: true }
+                    ),
                 const_upper && left_const > 0 && left_const < 18446744073709551615i128 ->
                     retain_guard(
                         program,
@@ -1153,10 +1176,11 @@ public machine compound(
                     let factor: |ir|::GuardSubject = subject(tables, resolved, typed, prepared, program, target, product.left);
                     let addend: |ir|::GuardSubject = subject(tables, resolved, typed, prepared, program, target, sum.right);
                     let policy: u8 = runtime.policy;
-                    factor.local != 0 && addend.local != 0 && policy <= 1 && |tside|::expr_types_get(typed, product.left) == |tside|::expr_types_get(typed, sum.right) && |tside|::type_kind(
-                        @typed.pool,
-                        carrier
-                    ) == |tside|::TY_KIND_INT && |tside|::type_data_b(@typed.pool, carrier) <= 64 && retain_guard(
+                    factor.local != 0 && addend.local != 0 && policy <= 1 && |tside|::expr_types_get(typed, product.left) == |tside|::expr_types_get(
+                        typed,
+                        sum.right
+                    ) && |tside|::type_kind(@typed.pool, carrier) == |tside|::TY_KIND_INT && |tside|::type_data_b(@typed.pool, carrier) <= 64
+                        && retain_guard(
                         program,
                         target,
                         carrier,
@@ -1415,7 +1439,7 @@ public machine retain_case_type_equations(
         program: @mutable |ir|::LoweredProgram
     ) {
         let slot: u64 = (param_sym as u64) -| 1u64;
-        match param_sym > 0u32 && slot < resolved.symbol_parent.length && slot < resolved.symbol_decl_index.length && resolved.symbol_parent[slot] == owner {
+        match param_sym > 0u32 && slot < resolved.symbol_parent.length && slot < resolved.symbol_decl_index.length && |rside|::symbol_parent_get(resolved, slot) == owner {
             true -> |ir|::record_case_type_equation(program, owner, case_symbol, |rside|::symbol_decl_index_get(resolved, slot), required_type),
             false -> {}
         }
@@ -1726,7 +1750,7 @@ public machine retain_ensures_parameters(
     ) -> u32 {
         let index: u64 = handle.arena_index as u64;
         transition {
-            handle.generation != generation || index == 0u64 || index > tables.expressions.count || index > tables.expressions.nodes.length || index > resolved.expr_syms.length || index > resolved.result_owner.length || index > typed.expr_types.length || |tside|::expr_types_get(typed, index - 1u64) != carrier || resolved.result_owner[index - 1u64] != 0u32 ->
+            handle.generation != generation || index == 0u64 || index > tables.expressions.count || index > tables.expressions.nodes.length || index > resolved.expr_syms.length || index > resolved.result_owner.length || index > typed.expr_types.length || |tside|::expr_types_get(typed, index - 1u64) != carrier || |rside|::result_owner_get(resolved, index - 1u64) != 0u32 ->
                 |ir|::LOCAL_NONE,
             _ -> {
                 let plain: bool8 = match |exprs|::expr_nodes_get(@tables.expressions, index - 1u64) {
@@ -1813,13 +1837,18 @@ machine extract_ensures_field_path(
                 match |exprs|::expr_nodes_get(@tables.expressions, slot) {
                     |exprs|::ExpressionNode::Name { .. } ->
                         match {
-                            machine_row.sym_id != 0u32 && resolved.result_owner[slot] == machine_row.sym_id -> {
+                            machine_row.sym_id != 0u32 && |rside|::result_owner_get(resolved, slot) == machine_row.sym_id -> {
                                 out.param_local = 0u32;
                                 out.prefix_depth = depth;
                                 true
                             },
                             _ -> {
-                                let local_id: u32 = |ir|::find_local_by_sym(program, machine_row.param_start, machine_row.param_count, |rside|::expr_syms_get(resolved, slot));
+                                let local_id: u32 = |ir|::find_local_by_sym(
+                                    program,
+                                    machine_row.param_start,
+                                    machine_row.param_count,
+                                    |rside|::expr_syms_get(resolved, slot)
+                                );
                                 let lid: u64 = local_id as u64;
                                 match lid > 0u64 && lid <= program.locals.length && program.locals[lid - 1u64].is_param && |tside|::type_kind(
                                         @typed.pool,
@@ -1852,12 +1881,12 @@ machine extract_ensures_field_path(
                         }
                     },
                     |exprs|::ExpressionNode::Member { slot as member_slot } if (member_slot as u64) < tables.expressions.member_expressions.length -> {
-                        let value: @|exprs|::TableMemberExpression = @tables.expressions.member_expressions[member_slot as u64];
+                        let value: |exprs|::TableMemberExpression = |exprs|::member_at(@tables.expressions, member_slot);
                         let recv: u64 = value.receiver.arena_index as u64;
                         let field_sym: u32 = |tside|::member_fields_get(typed, slot);
                         let fslot: u64 = (field_sym as u64) -| 1u64;
                         transition depth < 8u64 && recv > 0u64 && recv <= slot && value.receiver.generation == tables.text.sources[0].generation
-                                && field_sym > 0u32 && fslot < resolved.symbol_kind.length && resolved.symbol_kind[fslot] == |rside|::KIND_FIELD
+                                && field_sym > 0u32 && fslot < resolved.symbol_kind.length && |rside|::symbol_kind_get(resolved, fslot) == |rside|::KIND_FIELD
                                 && fslot < prepared.sym_field_offset.length {
                             false -> false,
                             true -> {
@@ -1934,7 +1963,7 @@ machine retain_ensures_field_bound_param_mode(
         |pb_root|::Target::Machine { machine_index, postcondition } -> {
             transition !postcondition || machine_index >= (program.machine_count as u64) || machine_index >= program.machines.length || variable >= typed.expr_types.length
                     || input >= tables.expressions.nodes.length || input >= resolved.expr_syms.length || input >= resolved.result_owner.length
-                    || resolved.result_owner[input] != 0u32 {
+                    || |rside|::result_owner_get(resolved, input) != 0u32 {
                 true -> false,
                 false -> {
                     let row: |ir|::LoweredMachine = program.machines[machine_index];
@@ -1970,8 +1999,10 @@ machine retain_ensures_field_bound_param_mode(
                             ) && |tside|::type_kind(@typed.pool, |tside|::expr_types_get(typed, variable)) == |tside|::TY_KIND_INT
                     };
                     mutable peer: |ir|::EnsuresFieldBound = |ir|::EnsuresFieldBound { owner: machine_index, .. };
-                    let sibling: bool8 = !valid_param && upper && !lower && !is_name && !is_length && input < typed.expr_types.length && |tside|::expr_types_get(typed, input) == |tside|::TYPE_U64
-                        && |tside|::expr_types_get(typed, variable) == |tside|::TYPE_U64 && extract_ensures_field_path(
+                    let sibling: bool8 = !valid_param && upper && !lower && !is_name && !is_length && input < typed.expr_types.length && |tside|::expr_types_get(
+                        typed,
+                        input
+                    ) == |tside|::TYPE_U64 && |tside|::expr_types_get(typed, variable) == |tside|::TYPE_U64 && extract_ensures_field_path(
                         tables,
                         resolved,
                         typed,
@@ -2115,12 +2146,15 @@ public machine retain_result_field_guard_disjunction(
                     |exprs|::ExpressionNode::Unary { expression } -> {
                         let op_idx: u64 = expression.operand.arena_index as u64;
                         transition expression.operator in |exprs|::UnaryOperator::LogicalNot && expression.operand.generation == generation && op_idx > 0u64
-                                && op_idx <= slot && op_idx <= typed.expr_types.length && |tside|::type_kind(@typed.pool, |tside|::expr_types_get(typed, op_idx - 1u64)) == |tside|::TY_KIND_BOOL {
+                                && op_idx <= slot && op_idx <= typed.expr_types.length && |tside|::type_kind(
+                                @typed.pool,
+                                |tside|::expr_types_get(typed, op_idx - 1u64)
+                            ) == |tside|::TY_KIND_BOOL {
                             false -> 0u32,
                             true -> {
                                 let bare_result: bool8 = (op_idx - 1u64) < tables.expressions.nodes.length && (op_idx - 1u64) < resolved.result_owner.length
                                     && target_row.sym_id != 0u32 && (|exprs|::expr_nodes_get(@tables.expressions, op_idx - 1u64) in |exprs|::ExpressionNode::Name)
-                                    && resolved.result_owner[op_idx - 1u64] == target_row.sym_id;
+                                    && |rside|::result_owner_get(resolved, op_idx - 1u64) == target_row.sym_id;
                                 match bare_result {
                                     true -> |ir|::GUARD_RESULT_BOOL,
                                     false -> {
@@ -2433,7 +2467,8 @@ public machine retain_embedded_arithmetic(
             let second: u64 = |pb_bool|::embedded_name(tables, resolved, typed, generation, symbol, pair.right);
             let row: |ir|::LoweredMachine = program.machines[owner];
             transition {
-                output == 0 || output > resolved.result_owner.length || row.sym_id == 0 || resolved.result_owner[output - 1] != row.sym_id -> false,
+                output == 0 || output > resolved.result_owner.length || row.sym_id == 0 || |rside|::result_owner_get(resolved, output - 1) != row.sym_id ->
+                    false,
                 first == 0 || second == 0 || first > resolved.expr_syms.length || second > resolved.expr_syms.length -> false,
                 _ -> {
                     let left: u32 = |ir|::find_local_by_sym(program, row.param_start, row.param_count, |rside|::expr_syms_get(resolved, first - 1));
@@ -2575,7 +2610,8 @@ public machine retain_shifted_param_field_bound(
         match slot < prepared.expr_const.length {
             false -> false,
             true ->
-                |pside|::expr_const_get(prepared, slot).kind == |pside|::CONST_UINT || (|pside|::expr_const_get(prepared, slot).kind == |pside|::CONST_INT && |pside|::expr_const_get(prepared, slot).i64_val >= 0i64)
+                |pside|::expr_const_get(prepared, slot).kind == |pside|::CONST_UINT || (|pside|::expr_const_get(prepared, slot).kind == |pside|::CONST_INT
+                    && |pside|::expr_const_get(prepared, slot).i64_val >= 0i64)
         }
     }
 
@@ -2585,11 +2621,13 @@ public machine retain_shifted_param_field_bound(
     ) -> u64 {
         match slot < prepared.expr_const.length {
             false -> 0u64,
-            true ->
-                match |pside|::expr_const_get(prepared, slot).kind == |pside|::CONST_INT && |pside|::expr_const_get(prepared, slot).i64_val >= 0i64 {
-                    true -> |pside|::expr_const_get(prepared, slot).i64_val as u64,
-                    false -> |pside|::expr_const_get(prepared, slot).u64_val
+            true -> {
+                let entry: |pside|::ConstValue = |pside|::expr_const_get(prepared, slot);
+                match entry.kind == |pside|::CONST_INT && entry.i64_val >= 0i64 {
+                    true -> entry.i64_val as u64,
+                    false -> entry.u64_val
                 }
+            }
         }
     }
 
@@ -2597,7 +2635,10 @@ public machine retain_shifted_param_field_bound(
         tables: @|trees|::SyntaxTreeTables,
         slot: u64
     ) -> bool8 {
-        slot < tables.expressions.nodes.length && (|exprs|::expr_nodes_get(@tables.expressions, slot) in |exprs|::ExpressionNode::Member || |exprs|::expr_nodes_get(@tables.expressions, slot) in |exprs|::ExpressionNode::Indexed)
+        slot < tables.expressions.nodes.length && (|exprs|::expr_nodes_get(@tables.expressions, slot) in |exprs|::ExpressionNode::Member || |exprs|::expr_nodes_get(
+            @tables.expressions,
+            slot
+        ) in |exprs|::ExpressionNode::Indexed)
     }
 
     machine extract_and_retain(
@@ -3429,7 +3470,7 @@ public machine retain_result_case_disjunction(
                             false -> |rside|::expr_syms_get(resolved, slot)
                         };
                         let is_result_subject: bool8 = expression.value.generation == generation && val_index > 0u64 && val_index <= resolved.result_owner.length
-                            && target_row.sym_id != 0u32 && resolved.result_owner[val_index - 1u64] == target_row.sym_id;
+                            && target_row.sym_id != 0u32 && |rside|::result_owner_get(resolved, val_index - 1u64) == target_row.sym_id;
                         match is_result_subject && variant_sym != 0u32 && |tside|::is_variant(typed, variant_sym) {
                             true -> variant_sym,
                             false -> 0u32
@@ -4071,7 +4112,10 @@ machine retain_policy_length_bound(
         false -> right_slot
     };
     let len_is_member: bool8 = len_slot < typed.member_fields.length && |tside|::member_fields_get(typed, len_slot) == 0u32 && len_slot < tables.expressions.nodes.length
-        && |exprs|::expr_nodes_get(@tables.expressions, len_slot) in |exprs|::ExpressionNode::Member && len_slot < typed.expr_types.length && |tside|::expr_types_get(typed, len_slot) == |tside|::TYPE_U64;
+        && |exprs|::expr_nodes_get(@tables.expressions, len_slot) in |exprs|::ExpressionNode::Member && len_slot < typed.expr_types.length && |tside|::expr_types_get(
+        typed,
+        len_slot
+    ) == |tside|::TYPE_U64;
     transition !len_is_member || val_raw >= typed.expr_types.length {
         true -> false,
         false -> {
@@ -4088,11 +4132,13 @@ machine retain_policy_length_bound(
                 true -> false,
                 false -> {
                     let receiver: u64 = match |exprs|::expr_nodes_get(@tables.expressions, len_slot) {
-                        |exprs|::ExpressionNode::Member { slot as member_slot } ->
-                            match (member_slot as u64) < tables.expressions.member_expressions.length && tables.expressions.member_expressions[member_slot as u64].receiver.generation == tables.text.sources[0].generation {
-                                true -> tables.expressions.member_expressions[member_slot as u64].receiver.arena_index as u64,
+                        |exprs|::ExpressionNode::Member { slot as member_slot } -> {
+                            let member_expr: |exprs|::TableMemberExpression = |exprs|::member_at(@tables.expressions, member_slot);
+                            match (member_slot as u64) < tables.expressions.member_expressions.length && member_expr.receiver.generation == tables.text.sources[0].generation {
+                                true -> member_expr.receiver.arena_index as u64,
                                 false -> 0u64
-                            },
+                            }
+                        },
                         _ -> 0u64
                     };
                     let recv_k: u8 = match receiver > 0u64 && receiver <= len_slot && receiver <= typed.expr_types.length {
