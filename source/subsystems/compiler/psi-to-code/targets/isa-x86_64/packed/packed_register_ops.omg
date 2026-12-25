@@ -856,50 +856,61 @@ public machine encode_packed_reduce_int_reg(
                                 }
                             }
                         },
-                        _ -> {
-                            let unsigned_32: bool8 = match kind {
-                                PackedIntReduceKind::MinU32x4 -> true,
-                                PackedIntReduceKind::MaxU32x4 -> true,
-                                _ -> false
-                            };
-                            let after_bias: |sfe|::AppendResult = match unsigned_32 {
-                                true -> {
-                                    let bias: [|ps|::VexSpec; 3] = [
-                                        |ps|::vex_reg_bin(false, |ps|::VEX_MAP_0F, |ps|::VEX_PP_66, false, 118u8, 3u8, 3u8, 3u8),
-                                        |ps|::vex_reg_bin_imm(false, |ps|::VEX_MAP_0F, |ps|::VEX_PP_66, false, 114u8, 6u8, 3u8, 3u8, 31u8),
-                                        |ps|::vex_reg_bin(false, |ps|::VEX_MAP_0F, |ps|::VEX_PP_66, false, 239u8, 0u8, 0u8, 3u8)
-                                    ];
-                                    append_vex_sequence(output, prefix.next_len, @bias[..], 0u64, 3u64)
-                                },
-                                false -> prefix
-                            };
-                            transition after_bias.ok {
-                                false -> after_bias,
-                                true -> {
-                                    let mid: |sfe|::AppendResult = append_reduce_i32x4_steps(output, after_bias.next_len, kind, 0u64);
-                                    transition mid.ok {
-                                        false -> mid,
-                                        true -> {
-                                            let after_unbias: |sfe|::AppendResult = match unsigned_32 {
-                                                true ->
-                                                    |ps|::append_vex_spec(
-                                                        output,
-                                                        mid.next_len,
-                                                        |ps|::vex_reg_bin(false, |ps|::VEX_MAP_0F, |ps|::VEX_PP_66, false, 239u8, 0u8, 0u8, 3u8)
-                                                    ),
-                                                false -> mid
-                                            };
-                                            transition after_unbias.ok {
-                                                false -> after_unbias,
-                                                true -> {
-                                                    let tail: [|ps|::VexSpec; 3] = [zero_xmm1, unpack_dq, movq_out];
-                                                    append_vex_sequence(output, after_unbias.next_len, @tail[..], 0u64, 3u64)
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
+                        _ -> append_reduce_i32x4_full(output, prefix, kind, zero_xmm1, unpack_dq, movq_out)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine append_reduce_i32x4_full(
+    output: @mutable [u8],
+    prefix: |sfe|::AppendResult,
+    kind: PackedIntReduceKind,
+    zero_xmm1: |ps|::VexSpec,
+    unpack_dq: |ps|::VexSpec,
+    movq_out: |ps|::VexSpec
+) -> |sfe|::AppendResult
+    requires prefix.next_len <= output.length
+    ensures result.next_len <= output.length {
+    let unsigned_32: bool8 = match kind {
+        PackedIntReduceKind::MinU32x4 -> true,
+        PackedIntReduceKind::MaxU32x4 -> true,
+        _ -> false
+    };
+    let after_bias: |sfe|::AppendResult = match unsigned_32 {
+        true -> {
+            let bias: [|ps|::VexSpec; 3] = [
+                |ps|::vex_reg_bin(false, |ps|::VEX_MAP_0F, |ps|::VEX_PP_66, false, 118u8, 3u8, 3u8, 3u8),
+                |ps|::vex_reg_bin_imm(false, |ps|::VEX_MAP_0F, |ps|::VEX_PP_66, false, 114u8, 6u8, 3u8, 3u8, 31u8),
+                |ps|::vex_reg_bin(false, |ps|::VEX_MAP_0F, |ps|::VEX_PP_66, false, 239u8, 0u8, 0u8, 3u8)
+            ];
+            append_vex_sequence(output, prefix.next_len, @bias[..], 0u64, 3u64)
+        },
+        false -> prefix
+    };
+    transition after_bias.ok {
+        false -> after_bias,
+        true -> {
+            let mid: |sfe|::AppendResult = append_reduce_i32x4_steps(output, after_bias.next_len, kind, 0u64);
+            transition mid.ok {
+                false -> mid,
+                true -> {
+                    let after_unbias: |sfe|::AppendResult = match unsigned_32 {
+                        true ->
+                            |ps|::append_vex_spec(
+                                output,
+                                mid.next_len,
+                                |ps|::vex_reg_bin(false, |ps|::VEX_MAP_0F, |ps|::VEX_PP_66, false, 239u8, 0u8, 0u8, 3u8)
+                            ),
+                        false -> mid
+                    };
+                    transition after_unbias.ok {
+                        false -> after_unbias,
+                        true -> {
+                            let tail: [|ps|::VexSpec; 3] = [zero_xmm1, unpack_dq, movq_out];
+                            append_vex_sequence(output, after_unbias.next_len, @tail[..], 0u64, 3u64)
                         }
                     }
                 }

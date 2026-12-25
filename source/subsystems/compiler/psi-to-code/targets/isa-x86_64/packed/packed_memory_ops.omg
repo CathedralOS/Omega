@@ -1107,26 +1107,7 @@ public machine encode_packed_mem_unary(
                     append_vex_sequence(output, 0u64, @specs[..], 0u64, 2u64)
                 },
                 _ -> {
-                    let body: |ps|::VexSpec = match operation_kind == MEM_UNARY_ABS_I16X8 {
-                        true -> |ps|::vex_reg_bin(false, |ps|::VEX_MAP_0F38, |ps|::VEX_PP_66, false, 29u8, 0u8, 0u8, 0u8),
-                        false ->
-                            match operation_kind == MEM_UNARY_ABS_I8X16 {
-                                true -> |ps|::vex_reg_bin(false, |ps|::VEX_MAP_0F38, |ps|::VEX_PP_66, false, 28u8, 0u8, 0u8, 0u8),
-                                false ->
-                                    match operation_kind == MEM_UNARY_ABS_I32X4 {
-                                        true -> |ps|::vex_reg_bin(false, |ps|::VEX_MAP_0F38, |ps|::VEX_PP_66, false, 30u8, 0u8, 0u8, 0u8),
-                                        false ->
-                                            match operation_kind == MEM_UNARY_SQRT_F32X4 {
-                                                true -> |ps|::vex_reg_bin(false, |ps|::VEX_MAP_0F, |ps|::VEX_PP_NONE, false, 81u8, 0u8, 0u8, 0u8),
-                                                false ->
-                                                    match operation_kind == MEM_UNARY_SQRT_F64X2 {
-                                                        true -> |ps|::vex_reg_bin(false, |ps|::VEX_MAP_0F, |ps|::VEX_PP_66, false, 81u8, 0u8, 0u8, 0u8),
-                                                        false -> |ps|::vex_reg_bin(false, |ps|::VEX_MAP_0F, |ps|::VEX_PP_NONE, false, 91u8, 0u8, 0u8, 0u8)
-                                                    }
-                                            }
-                                    }
-                            }
-                    };
+                    let body: |ps|::VexSpec = mem_unary_body_spec(operation_kind);
                     let specs: [|ps|::VexSpec; 3] = [
                         vex_vmovdqu_load(0u8, source_pointer),
                         body,
@@ -1136,5 +1117,18 @@ public machine encode_packed_mem_unary(
                 }
             }
         }
+    }
+}
+
+machine mem_unary_body_spec(
+    operation_kind: u8
+) -> |ps|::VexSpec {
+    transition {
+        operation_kind == MEM_UNARY_ABS_I16X8 -> |ps|::vex_reg_bin(false, |ps|::VEX_MAP_0F38, |ps|::VEX_PP_66, false, 29u8, 0u8, 0u8, 0u8),
+        operation_kind == MEM_UNARY_ABS_I8X16 -> |ps|::vex_reg_bin(false, |ps|::VEX_MAP_0F38, |ps|::VEX_PP_66, false, 28u8, 0u8, 0u8, 0u8),
+        operation_kind == MEM_UNARY_ABS_I32X4 -> |ps|::vex_reg_bin(false, |ps|::VEX_MAP_0F38, |ps|::VEX_PP_66, false, 30u8, 0u8, 0u8, 0u8),
+        operation_kind == MEM_UNARY_SQRT_F32X4 -> |ps|::vex_reg_bin(false, |ps|::VEX_MAP_0F, |ps|::VEX_PP_NONE, false, 81u8, 0u8, 0u8, 0u8),
+        operation_kind == MEM_UNARY_SQRT_F64X2 -> |ps|::vex_reg_bin(false, |ps|::VEX_MAP_0F, |ps|::VEX_PP_66, false, 81u8, 0u8, 0u8, 0u8),
+        _ -> |ps|::vex_reg_bin(false, |ps|::VEX_MAP_0F, |ps|::VEX_PP_NONE, false, 91u8, 0u8, 0u8, 0u8)
     }
 }
