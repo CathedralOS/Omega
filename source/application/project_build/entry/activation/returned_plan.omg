@@ -16,7 +16,7 @@ public machine apply(
 ) -> bool8
     reaches |os_vm|::OsPageMemory {
     transition result {
-        |receiver|::Invocation::Completed { receiver_type, root_id, destination, proof, tests_disabled } -> {
+        |receiver|::Invocation::Completed { receiver_type, root_id, destination, proof, tests_disabled, optimization_slots } -> {
             transition {
                 receiver_type == 0 || root_id == 0 || manifest.free_build_machine_count != 1 -> false,
                 manifest.product_count != 0 || manifest.has_malformed_statement || manifest.has_capacity_overflow -> false,
@@ -33,6 +33,7 @@ public machine apply(
                             manifest.has_proof_terms = terms != 0;
                             manifest.proof_index_expansion_terms = terms;
                             manifest.tests_disabled = tests_disabled;
+                            manifest.optimization_slots = optimization_slots;
                             manifest.product_count = 1;
                             true
                         }

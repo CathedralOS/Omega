@@ -1,3 +1,4 @@
+use {compiler_build_inputs_build_value}/optimization.omg as build_opt;
 use {system}/virtual_memory/virtual_memory.omg as os_vm;
 use host/bundled/leaf_application.omg as graph;
 use host/bundled/supplied_leaf.omg as supplied;
@@ -65,6 +66,7 @@ public machine test_bundled_leaf_requires_the_original_marker_member_and_profile
     let result: |receiver|::Invocation = |receiver|::Invocation::Completed {
         root_id: 2,
         receiver_type: 9,
+        optimization_slots: |build_opt|::initial_optimization_slots(),
         tests_disabled: false,
         proof: |receiver|::ProofLimit::Absent,
         destination: |product|::Destination::Named { variant: |project|::PRODUCT_VARIANT_PACKAGE, length: 6 }
@@ -246,6 +248,7 @@ public machine test_bundled_leaf_requires_the_original_marker_member_and_profile
             let parent: |receiver|::Invocation = |receiver|::Invocation::Completed {
                 root_id: 3,
                 receiver_type: 8,
+                optimization_slots: |build_opt|::initial_optimization_slots(),
                 tests_disabled: false,
                 proof: |receiver|::ProofLimit::Absent,
                 destination: |product|::Destination::Successor { length: 11 }

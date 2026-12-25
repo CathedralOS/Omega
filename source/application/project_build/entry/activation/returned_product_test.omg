@@ -1,3 +1,6 @@
+use {compiler_foundation}/optimization-selections/selections.omg;
+use {compiler_foundation}/optimization-selections/catalog.omg as rules;
+use {compiler_build_inputs_build_value}/optimization.omg as build_opt;
 use {system}/virtual_memory/virtual_memory.omg as os_vm;
 use host/queries/query_product.omg as named;
 use host/bindings/installed_requests.omg as installed;
@@ -264,7 +267,7 @@ public machine test_product_projects_the_active_case_on_the_returned_record(
                 @mutable b.product_text[..]
             );
             let root: u64 = match result {
-                |receiver|::Invocation::Completed { receiver_type, root_id, proof, destination, tests_disabled } -> {
+                |receiver|::Invocation::Completed { receiver_type, root_id, proof, destination, tests_disabled,.. } -> {
                     check(receiver_type == 3 && root_id > 0 && proof in |receiver|::ProofLimit::Absent);
                     check(!tests_disabled && destination in |product|::Destination::MissingProjectRole);
                     root_id
@@ -550,11 +553,15 @@ machine check_plan(
                         true -> |receiver|::ProofLimit::Absent,
                         false -> |receiver|::ProofLimit::Terms { value: 18446744073709551615u64 }
                     };
+                    mutable slots: |build_opt|::OptimizationSlots = |build_opt|::initial_optimization_slots();
+                    slots.selected[(|rules|::OPT_CONTROL_FLOW_CLEANUP as u64) - 1] = |build_opt|::OPT_DISABLE;
+                    slots.selected[(|rules|::OPT_SPARSE_CONDITIONAL_CONSTANT_PROPAGATION as u64) - 1] = |build_opt|::OPT_ENABLE;
                     let result: |receiver|::Invocation = |receiver|::Invocation::Completed {
                         receiver_type: 3,
                         root_id: root,
                         destination: destination,
                         proof: proof,
+                        optimization_slots: slots,
                         tests_disabled: !successor
                     };
                     check(!|plan|::apply(|receiver|::Invocation::InvalidReceiver, text, @mutable manifest, @mutable manifest_buffers));
@@ -573,6 +580,9 @@ machine check_plan(
                     );
                     check(validated.status == |planner|::PLAN_OK && !validated.default_main_slot.exists);
                     check(validated.evaluated_settings.tests_disabled == !successor);
+                    let selected: |selections|::OptimizationSelections = validated.evaluated_settings.optimizations;
+                    check(!|selections|::opt_selections_contains(selected, |rules|::OPT_CONTROL_FLOW_CLEANUP));
+                    check(|selections|::opt_selections_contains(selected, |rules|::OPT_SPARSE_CONDITIONAL_CONSTANT_PROPAGATION));
                     let plan_text: @[u8] = |planner|::plan_text_slice(@plan_buffers);
                     match successor {
                         true -> {
@@ -638,6 +648,7 @@ machine check_named_variant(
                         root_id: root,
                         destination: destination,
                         proof: |receiver|::ProofLimit::Absent,
+                        optimization_slots: |build_opt|::initial_optimization_slots(),
                         tests_disabled: false
                     };
                     check(|plan|::apply(result, name, @mutable manifest, @mutable manifest_buffers));

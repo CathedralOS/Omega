@@ -1,0 +1,105 @@
+// Resolve record fields and fixed arrays by their admitted identities.
+// Shared by Build receiver reads and Layout schema writes.
+use {omega_interpreter}/memory/storage.omg;
+use {psi_artifact_wire}/codecs/sections/structure/structural_catalog.omg as catalog;
+use {psi_declaration_encoding}/declarations/places.omg;
+use {psi_declaration_encoding}/error.omg as codec;
+use {psi_declaration_encoding}/wire.omg;
+use {psi_wire_structural_field_wire}/structural_field_wire.omg as fields;
+use {psi_wire_structural_type_wire}/structural_type_wire.omg as types;
+
+data Member [copy] {
+    identity: u64;
+    type_id: u64;
+}
+
+machine structural(
+    field: |catalog|::NamedField
+) -> Member {
+    match field {
+        |catalog|::NamedField::Found { value } ->
+            match value.field_type {
+                |fields|::FieldType::Structural { type_id } ->
+                    match value.header.relevance == |fields|::TAG_RELEVANCE_RELEVANT {
+                        true -> Member { identity: value.header.identity as u64, type_id: type_id },
+                        false -> Member { .. }
+                    },
+                _ -> Member { .. }
+            },
+        _ -> Member { .. }
+    }
+}
+
+machine unsigned(
+    width: u16,
+    field: |catalog|::NamedField
+) -> u64 {
+    match field {
+        |catalog|::NamedField::Found { value } ->
+            match value.field_type {
+                |fields|::FieldType::Scalar { value as carrier } ->
+                    match value.header.relevance == |fields|::TAG_RELEVANCE_RELEVANT && carrier.tag == |places|::SCALAR_INTEGER && carrier.sub_tag == |places|::INT_WIRE_UNSIGNED
+                            && carrier.width_bits == width {
+                        true -> value.header.identity as u64,
+                        false -> 0
+                    },
+                _ -> 0
+            },
+        _ -> 0
+    }
+}
+
+machine member(
+    parent: |storage|::PathKey,
+    identity: u64
+) -> |storage|::PathKey {
+    |storage|::path_append(parent, |storage|::SEG_KIND_FIELD, identity)
+}
+
+data Array [copy] {
+    identity: u64;
+    element: u64;
+}
+
+machine array_member(
+    vm: @|storage|::InterpreterState,
+    field: |catalog|::NamedField,
+    extent: u64
+) -> Array {
+    let slot: Member = structural(field);
+    let shape: |storage|::ArrayShape = |storage|::lookup_array_shape(vm, slot.type_id);
+    transition {
+        slot.identity == 0 || slot.type_id == 0 || shape.element == 0 || shape.extent != extent -> Array { .. },
+        _ -> Array { identity: slot.identity, element: shape.element }
+    }
+}
+
+// Array elements carry a structural type ID, unlike inline scalar fields.
+machine unsigned_array(
+    width: u16,
+    semantic: @[u8],
+    records: @[|catalog|::StructuralRow],
+    array: Array
+) -> u64 {
+    let index: u64 = |catalog|::structural_type_position(records, array.element);
+    transition {
+        index >= records.length -> 0,
+        records[index].header.shape.shape_tag != |types|::TAG_PRIMITIVE_SCALAR || records[index].header.shape.declares_requires || records[index].header.owns_linear_claim ->
+            0,
+        _ -> {
+            let end: u64 = records[index].payload_end;
+            mutable reader: |wire|::WireReader = |wire|::WireReader { offset: records[index].header.shape.offset };
+            transition {
+                end > semantic.length || reader.offset >= end -> 0,
+                _ -> {
+                    let item: |places|::ReadScalarTypeResult = |places|::decode_scalar_type_wire(@mutable reader, @semantic[..end]);
+                    transition item.status == |codec|::CODEC_OK && reader.offset == end && item.value.tag == |places|::SCALAR_INTEGER && item.value.sub_tag == |places|::INT_WIRE_UNSIGNED
+                            && item.value.width_bits == width {
+                        true -> array.identity,
+                        false -> 0
+                    }
+                }
+            }
+        }
+    }
+}

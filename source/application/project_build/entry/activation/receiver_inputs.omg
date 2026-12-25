@@ -1,3 +1,5 @@
+use {compiler_build_inputs_build_value}/optimization.omg as build_opt;
+use activation/returned_optimizations.omg as opts;
 // Application bridge for build/evaluation/activation/activation.rs::instantiate.
 // The caller selects and authorizes a compiled Build before supplying its
 // bound machine and fingerprint. The saved program path stays separate.
@@ -40,7 +42,14 @@ public data Invocation [copy] {
     case PackageRoot;
     case ChangedQueryProduct(returned: bool8);
     case Query(activation: u64, serial: u64, variant: u8, length: u64);
-    case Completed(receiver_type: u64, root_id: u64, proof: ProofLimit, destination: |product|::Destination, tests_disabled: bool8);
+    case Completed(
+        receiver_type: u64,
+        root_id: u64,
+        proof: ProofLimit,
+        destination: |product|::Destination,
+        tests_disabled: bool8,
+        optimization_slots: |build_opt|::OptimizationSlots
+    );
 }
 
 public data ProofLimit [copy] {
@@ -61,6 +70,7 @@ machine finish(
     result: |engine|::RecordInvocation,
     proof_path: |storage|::PathKey,
     selection: |tests|::Selection,
+    optimizations: |opts|::Selection,
     semantic: @[u8],
     identities: @[|prefix|::IdentitySlot],
     types: @[|records|::StructuralRow],
@@ -69,14 +79,26 @@ machine finish(
     transition {
         !(result.event in |engine|::RunEvent::CompleteUnit) -> Invocation::Stopped { event: result.event },
         result.root_id == 0 -> Invocation::InvalidReceiver,
-        proof_path.len == 0 -> completed(vm, receiver, result.root_id, ProofLimit::Absent, selection, semantic, identities, types, product_text),
+        proof_path.len == 0 -> completed(vm, receiver, result.root_id, ProofLimit::Absent, selection, optimizations, semantic, identities, types, product_text),
         _ -> {
             let terms: |storage|::ScalarLookupResult = |storage|::cell_get(vm, result.root_id, proof_path);
             transition {
                 !terms.found || terms.val.tag != |values|::VAL_INT || terms.val.sign != |places|::INT_WIRE_UNSIGNED || terms.val.width_bits != 64 || terms.val.hi != 0 ->
                     Invocation::InvalidReceiver,
                 terms.val.lo == 0 -> Invocation::ZeroProofLimit,
-                _ -> completed(vm, receiver, result.root_id, ProofLimit::Terms { value: terms.val.lo }, selection, semantic, identities, types, product_text)
+                _ ->
+                    completed(
+                        vm,
+                        receiver,
+                        result.root_id,
+                        ProofLimit::Terms { value: terms.val.lo },
+                        selection,
+                        optimizations,
+                        semantic,
+                        identities,
+                        types,
+                        product_text
+                    )
             }
         }
     }
@@ -88,19 +110,22 @@ machine completed(
     root: u64,
     proof: ProofLimit,
     selection: |tests|::Selection,
+    optimizations: |opts|::Selection,
     semantic: @[u8],
     identities: @[|prefix|::IdentitySlot],
     types: @[|records|::StructuralRow],
     product_text: @mutable [u8]
 ) -> Invocation {
     let setting: |tests|::Setting = |tests|::read(vm, root, selection);
-    transition setting in |tests|::Setting::Invalid {
+    mutable slots: |build_opt|::OptimizationSlots = |build_opt|::initial_optimization_slots();
+    transition setting in |tests|::Setting::Invalid || !|opts|::read(vm, root, optimizations, @mutable slots) {
         true -> Invocation::InvalidReceiver,
         false ->
             Invocation::Completed {
                 receiver_type: receiver,
                 root_id: root,
                 proof: proof,
+                optimization_slots: slots,
                 tests_disabled: setting in |tests|::Setting::Set,
                 destination: |product|::complete_closed(semantic, identities, types, vm, receiver, root, product_text)
             }
@@ -403,6 +428,7 @@ machine advance(
                         invocation,
                         session.proof_path,
                         |tests|::select(semantic, @identities[..names], @tables.structural_types[..types], receiver),
+                        |opts|::select(vm, semantic, @identities[..names], @tables.structural_types[..types], receiver),
                         semantic,
                         @identities[..names],
                         @tables.structural_types[..types],

@@ -1,3 +1,7 @@
+use activation/schema_publication_test.omg as fixture;
+use {compiler_foundation}/optimization-selections/catalog.omg as rules;
+use {compiler_build_inputs_build_value}/optimization.omg as build_opt;
+use activation/returned_optimizations.omg as opts;
 use {system}/virtual_memory/virtual_memory.omg as os_vm;
 use activation/receiver_inputs.omg as receiver;
 use activation/returned_tests.omg as tests;
@@ -568,7 +572,7 @@ public machine test_returned_receiver_has_default_policy_and_retained_arguments(
         |views|::FieldSpan { offset: 9, length: 9 }
     ];
     match invoke (buffers, published, 1, @spans[..], "--verbose--verbose") {
-        |receiver|::Invocation::Completed { receiver_type, root_id, proof, tests_disabled, destination } -> {
+        |receiver|::Invocation::Completed { receiver_type, root_id, proof, tests_disabled, destination,.. } -> {
             check(receiver_type == 4 && root_id != 0 && !tests_disabled);
             check(destination in |product|::Destination::InvalidPlan);
             match proof {
@@ -703,6 +707,7 @@ machine finish_without_product(
         returned,
         path,
         selection,
+        |opts|::Selection::Absent,
         "",
         @buffers.identities[..0],
         @buffers.tables.structural_types[..0],
@@ -801,4 +806,92 @@ public machine test_refuse_unbound_machines_invalid_arguments_and_wrong_loans(
             crash Trap;
         }
     }
+}
+
+public machine test_returned_optimizations_keep_sparse_overrides_and_report(
+    buffers: @mutable Buffers
+)
+    satisfies ReceiverInputTests::run
+    reaches |os_vm|::OsPageMemory
+    terminates?
+    crashes? Trap {
+    let home: |storage|::PathKey = |storage|::path_append(|storage|::empty_path(), |storage|::SEG_KIND_FIELD, 2);
+    let selected: |storage|::PathKey = |storage|::path_append(home, |storage|::SEG_KIND_FIELD, 3);
+    let report: |storage|::PathKey = |storage|::path_append(home, |storage|::SEG_KIND_FIELD, 4);
+    let shape: |opts|::Selection = |opts|::Selection::Declared { report: report, selected: selected };
+    mutable slots: |build_opt|::OptimizationSlots = |build_opt|::initial_optimization_slots();
+    let first: |storage|::PathKey = |storage|::path_append(selected, |storage|::SEG_KIND_INDEX, 0);
+    let last: |storage|::PathKey = |storage|::path_append(selected, |storage|::SEG_KIND_INDEX, slots.selected.length - 1);
+    buffers.vm.cell_count = 0;
+    check(!|opts|::read(@buffers.vm, 3, shape, @mutable slots));
+    check(|storage|::cell_set(@mutable buffers.vm, 3, report, |values|::u8_val(1)));
+    check(|storage|::cell_set(@mutable buffers.vm, 3, first, |values|::u8_val(2)));
+    check(|storage|::cell_set(@mutable buffers.vm, 3, last, |values|::u8_val(1)));
+    check(|storage|::cell_set(@mutable buffers.vm, 4, first, |values|::u8_val(1)));
+    check(|opts|::read(@buffers.vm, 3, shape, @mutable slots));
+    check(slots.human_report == 1 && slots.selected[0] == |build_opt|::OPT_DISABLE);
+    check(slots.selected[1] == |build_opt|::OPT_USE_DEFAULT && slots.selected[slots.selected.length - 1] == |build_opt|::OPT_ENABLE);
+    check(|storage|::cell_set(@mutable buffers.vm, 3, first, |values|::u64_val(1)));
+    check(!|opts|::read(@buffers.vm, 3, shape, @mutable slots));
+}
+
+public machine test_published_optimization_slots_require_the_catalog_extent(
+    buffers: @mutable Buffers
+)
+    satisfies ReceiverInputTests::run
+    reaches |os_vm|::OsPageMemory
+    terminates?
+    crashes? Trap {
+    _ = program(buffers, |tags|::ACCESS_MUTABLE_BORROW);
+    buffers.input.structural_types[3].field_count = 3;
+    |fixture|::member(@mutable buffers.input, 71, "optimizations", 7);
+    |fixture|::declare(
+        @mutable buffers.input,
+        "pkg::Byte",
+        |publish|::PublishedStructuralTypeSpec {
+            id: 5,
+            shape_tag: |types|::TAG_PRIMITIVE_SCALAR,
+            primitive_scalar: |publish|::publication_type(|scalar|::unsigned_type(8)),
+            ..
+        }
+    );
+    |fixture|::declare(
+        @mutable buffers.input,
+        "pkg::Slots",
+        |publish|::PublishedStructuralTypeSpec {
+            id: 6,
+            shape_tag: |types|::TAG_FIXED_ARRAY,
+            target_type: 5,
+            array_length: |rules|::OPT_COUNT,
+            ..
+        }
+    );
+    |fixture|::declare(
+        @mutable buffers.input,
+        "pkg::Optimizations",
+        |publish|::PublishedStructuralTypeSpec {
+            id: 7,
+            shape_tag: |types|::TAG_RECORD_PACKED,
+            field_count: 2,
+            ..
+        }
+    );
+    |fixture|::member(@mutable buffers.input, 83, "human_report", 0);
+    buffers.input.structural_fields[4].field_type = |publish|::field_type_scalar(|publish|::PublishedScalarSpec {
+        kind: |publish|::SCALAR_KIND_UNSIGNED,
+        width: 8
+    });
+    |fixture|::member(@mutable buffers.input, 94, "selected", 6);
+    mutable spans: [|views|::FieldSpan; 1];
+    let initial: |publish|::CanonicalPublishResult = publish_program(buffers);
+    match invoke (buffers, initial, 1, @spans[..0], "") {
+        |receiver|::Invocation::Completed { optimization_slots,.. } ->
+            check(optimization_slots.human_report == 0 && optimization_slots.selected[0] == |build_opt|::OPT_USE_DEFAULT),
+        _ -> {
+            crash Trap;
+        }
+    };
+    buffers.input.structural_types[5].array_length = |rules|::OPT_COUNT - 1;
+    let short: |publish|::CanonicalPublishResult = publish_program(buffers);
+    check(invoke (buffers, short, 1, @spans[..0], "") in |receiver|::Invocation::InvalidReceiver);
 }

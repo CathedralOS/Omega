@@ -1,3 +1,4 @@
+use activation/record_fields.omg as record;
 use activation/layout_policy.omg as policy;
 use activation/published_policy_test.omg as tagged_policy;
 use {omega_interpreter}/engine.omg;
@@ -1104,7 +1105,7 @@ machine word_input(
     owner: u64,
     value: @u64
 ) -> u64 {
-    let field: u64 = |inputs|::unsigned(|catalog|::find_field(semantic, identities, records, owner, "payload"));
+    let field: u64 = |record|::unsigned(64, |catalog|::find_field(semantic, identities, records, owner, "payload"));
     transition {
         field == 0 -> 0,
         _ -> {
