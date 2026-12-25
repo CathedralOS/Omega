@@ -95,7 +95,7 @@ machine exec_record_fields_loop(
                             }
                         },
                         2u8 -> {
-                            let sa: |paths|::StructArgRead = |paths|::eval_structural_argument(reader, semantic, stypes, vm);
+                            let sa: |paths|::StructArgRead = |paths|::eval_constructor_structural_argument(reader, semantic, stypes, vm);
                             match sa.status != |codec|::CODEC_OK {
                                 true -> false,
                                 false -> {
@@ -282,7 +282,7 @@ machine exec_struct_array_elements_loop(
     transition element_index >= total_elements {
         true -> true,
         false -> {
-            let elem_arg: |paths|::StructArgRead = |paths|::eval_structural_argument(r, semantic, stypes, vm);
+            let elem_arg: |paths|::StructArgRead = |paths|::eval_constructor_structural_argument(r, semantic, stypes, vm);
             match elem_arg.status != |codec|::CODEC_OK {
                 true -> false,
                 false -> {

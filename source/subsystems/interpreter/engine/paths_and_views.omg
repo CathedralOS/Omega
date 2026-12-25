@@ -295,6 +295,84 @@ machine eval_canonical_path(
     }
 }
 
+machine is_shared_byte_view_type(
+    stypes: @[|structural|::StructuralRow],
+    vm: @|st|::InterpreterState,
+    type_id: u64
+) -> bool8 {
+    let row: |st|::IndexLookupResult = |idx|::find_structural_row_loop(stypes, type_id, 0u64);
+    let shapes: @[|st|::ZeroShape] = |dyn|::as_slice::<|st|::ZeroShape>(@vm.zero_shapes);
+    row.found && row.index < shapes.length && shapes[row.index].shared_bytes
+}
+
+// Record, case, and structural-array constructors encode `Owned` access on a
+// shared readable byte-view field operand (copying the immutable descriptor,
+// never upgrading mutability). Keep `access = ACCESS_SHARED_BORROW` and
+// `layout.writable = false` so borrowed views stay strictly read-only.
+machine eval_constructor_structural_argument(
+    reader: @mutable |wire|::WireReader,
+    semantic: @[u8],
+    stypes: @[|structural|::StructuralRow],
+    vm: @|st|::InterpreterState
+) -> StructArgRead {
+    let pid: |wire|::ReadU64Result = |wire|::read_id(reader, semantic);
+    let acc: |wire|::ReadU8Result = match pid.status == |codec|::CODEC_OK {
+        true -> |wire|::read_u8(reader, semantic),
+        false -> |wire|::ReadU8Result { status: pid.status, value: 0u8 }
+    };
+    transition acc.status != |codec|::CODEC_OK {
+        true -> StructArgRead { status: acc.status, binding: |st|::empty_place() },
+        false -> {
+            let base: |st|::PlaceLookupResult = |st|::frame_get_place(vm, pid.value);
+            let direct_ok: bool8 = base.found && permits_argument(base.binding.access, acc.value);
+            let shared_carrier_copy: bool8 = base.found && !direct_ok && acc.value == |tags|::ACCESS_OWNED && base.binding.access == |tags|::ACCESS_SHARED_BORROW;
+            match !direct_ok && !shared_carrier_copy {
+                true -> StructArgRead {
+                        status: |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
+                        binding: |st|::empty_place()
+                    },
+                false -> {
+                    let pr: PathRead = eval_operand_path(reader, semantic, stypes, vm, base.binding.type_id, false);
+                    match pr.status != |codec|::CODEC_OK {
+                        true -> StructArgRead { status: pr.status, binding: |st|::empty_place() },
+                        false -> {
+                            let selected: |eng|::ViewProjection = |eng|::project_view(vm, stypes, base.binding, pr.path);
+                            match selected {
+                                |eng|::ViewProjection::Invalid -> StructArgRead { status: |codec|::CODEC_ERR_MALFORMED_STRUCTURAL, .. },
+                                |eng|::ViewProjection::Inline { path } ->
+                                    match direct_ok {
+                                        false -> StructArgRead { status: |codec|::CODEC_ERR_MALFORMED_STRUCTURAL, .. },
+                                        true -> {
+                                            mutable b: |st|::PlaceBinding = base.binding;
+                                            b.path = path;
+                                            b.type_id = pr.type_id;
+                                            borrow_argument(b, acc.value)
+                                        }
+                                    },
+                                |eng|::ViewProjection::Descriptor { binding } ->
+                                    match direct_ok && permits_argument(binding.access, acc.value) {
+                                        true -> borrow_argument(binding, acc.value),
+                                        false ->
+                                            match acc.value == |tags|::ACCESS_OWNED && (binding.kind == |st|::PLACE_BYTES_SEMANTIC || binding.kind == |st|::PLACE_BYTES_ARENA)
+                                                    && is_shared_byte_view_type(stypes, vm, binding.type_id) {
+                                                false -> StructArgRead { status: |codec|::CODEC_ERR_MALFORMED_STRUCTURAL, .. },
+                                                true -> {
+                                                    mutable copied: |st|::PlaceBinding = binding;
+                                                    copied.access = |tags|::ACCESS_SHARED_BORROW;
+                                                    copied.layout.writable = false;
+                                                    StructArgRead { status: |codec|::CODEC_OK, binding: copied }
+                                                }
+                                            }
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 machine eval_structural_argument(
     reader: @mutable |wire|::WireReader,
     semantic: @[u8],
@@ -515,7 +593,7 @@ machine declared_field_slot(
 ) -> u64 {
     let range: |st|::FieldRange = |st|::field_scan_range(vm, owner_type);
     transition range.start <= range.end {
-        false -> |st|::MAX_FIELD_MAP,
+        false -> |st|::MAX_U64,
         true -> lookup(vm, owner_type, case_id, field_id, range.start, range.end)
     }
 
@@ -533,8 +611,7 @@ machine declared_field_slot(
         let case_ids: @[u64] = |dyn|::as_slice::<u64>(@vm.field_case_ids);
         let field_ids: @[u64] = |dyn|::as_slice::<u64>(@vm.field_ids);
         transition {
-            index >= end || index >= vm.field_map_count || index >= owners.length || index >= case_ids.length || index >= field_ids.length ->
-                |st|::MAX_FIELD_MAP,
+            index >= end || index >= vm.field_map_count || index >= owners.length || index >= case_ids.length || index >= field_ids.length -> |st|::MAX_U64,
             owners[index] == owner_type && case_ids[index] == case_id && field_ids[index] == field_id -> index,
             _ -> lookup(vm, owner_type, case_id, field_id, index + 1, end)
         }
