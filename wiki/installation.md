@@ -260,9 +260,13 @@ points to the latest verified release.
    For a hotfix without pulling in newer `main` commits, cherry-pick onto
    `release`, verify, and tag the next patch version (`v0.1.1`).
 
-3. To build prebuilt archives, use a clean, dedicated checkout at that exact
-   commit on each host in the archive table with Git, tar (Windows ships
-   bsdtar with ZIP support), and the native Rust toolchain (`cargo`):
+3. Trigger the manual cross-platform [Release bundles](../.github/workflows/release.yml) workflow to build, verify, and upload archives for all six hosts:
+
+   ```sh
+   gh workflow run release.yml -f tag=v0.1.0
+   ```
+
+   Or build an archive locally on a clean checkout at that exact commit with Git, tar (Windows ships bsdtar with ZIP support), and the native Rust toolchain (`cargo`):
 
    ```sh
    omega build --build-dir target/release/omega-xtask-build tools/xtask/build.omg

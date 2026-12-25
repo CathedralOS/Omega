@@ -1,0 +1,130 @@
+name: Release bundles
+
+# Manual cross-platform release bundler. Runs only on workflow_dispatch (never
+# on pull requests or pushes to main) to build, smoke-test, and upload verified
+# native archives for a tagged release via `./target/release/xtask release-bundle`.
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Existing release tag to bundle (e.g. v0.1.0)
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ inputs.tag }}
+  cancel-in-progress: false
+
+jobs:
+  prepare:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      tag: ${{ steps.validate.outputs.tag }}
+      version: ${{ steps.validate.outputs.version }}
+    steps:
+      - name: Validate release tag and ensure GitHub Release exists
+        id: validate
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ inputs.tag }}
+        run: |
+          set -euo pipefail
+          if [[ ! "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[A-Za-z0-9.]+)?$ ]]; then
+            echo "::error::Tag '$TAG' must match vX.Y.Z (for example v0.1.0)."
+            exit 1
+          fi
+          VERSION="${TAG#v}"
+          gh api "repos/${GITHUB_REPOSITORY}/git/ref/tags/${TAG}" --silent
+          if ! gh release view "$TAG" >/dev/null 2>&1; then
+            gh release create "$TAG" --title "Omega $TAG" --latest --generate-notes
+          fi
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+
+  bundle:
+    needs: prepare
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: x86_64-unknown-linux-gnu
+            runner: ubuntu-24.04
+            os: unix
+          - target: aarch64-unknown-linux-gnu
+            runner: ubuntu-24.04-arm
+            os: unix
+          - target: aarch64-apple-darwin
+            runner: macos-15
+            os: unix
+          - target: x86_64-apple-darwin
+            runner: macos-15-intel
+            os: unix
+          - target: x86_64-pc-windows-msvc
+            runner: windows-latest
+            os: windows
+          - target: aarch64-pc-windows-msvc
+            runner: windows-11-arm
+            os: windows
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ needs.prepare.outputs.tag }}
+          fetch-depth: 1
+
+      - name: Build, verify, and upload release bundle (Unix)
+        if: matrix.os == 'unix'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ needs.prepare.outputs.tag }}
+          VERSION: ${{ needs.prepare.outputs.version }}
+        run: |
+          set -euo pipefail
+          rustup show active-toolchain
+          cargo build --locked --release -p omega < /dev/null
+          OMEGA_LIBRARY_ROOT="$PWD/source/library" ./target/release/omega build \
+            --build-dir target/release/omega-xtask-build tools/xtask/build.omg < /dev/null
+          cp target/release/omega-xtask-build/omega-program target/release/xtask
+          chmod +x target/release/xtask
+          output="$(./target/release/xtask release-bundle "$VERSION" < /dev/null)"
+          printf '%s\n' "$output"
+          archive="$(printf '%s\n' "$output" | awk '/^Verified /{sub(/^Verified /,""); print}' | tail -n 1)"
+          test -n "$archive"
+          test -f "$archive"
+          test -f "${archive}.sha256"
+          gh release upload "$TAG" "$archive" "${archive}.sha256" --clobber
+
+      - name: Build, verify, and upload release bundle (Windows)
+        if: matrix.os == 'windows'
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ needs.prepare.outputs.tag }}
+          VERSION: ${{ needs.prepare.outputs.version }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          rustup show active-toolchain
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo build --locked --release -p omega
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $env:OMEGA_LIBRARY_ROOT = "$PWD\source\library"
+          & "$PWD\target\release\omega.exe" build --build-dir target/release/omega-xtask-build tools/xtask/build.omg
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Remove-Item Env:OMEGA_LIBRARY_ROOT
+          Copy-Item -Force target\release\omega-xtask-build\omega-program.exe target\release\xtask.exe
+          $lines = & "$PWD\target\release\xtask.exe" release-bundle $env:VERSION
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $lines | ForEach-Object { Write-Host $_ }
+          $verified = ($lines | Where-Object { $_ -like 'Verified *' } | Select-Object -Last 1)
+          if (-not $verified) { throw 'release-bundle did not emit Verified archive path' }
+          $archive = $verified.Substring('Verified '.Length).Trim()
+          if (-not (Test-Path -LiteralPath $archive)) { throw "Missing archive: $archive" }
+          if (-not (Test-Path -LiteralPath "$archive.sha256")) { throw "Missing checksum: $archive.sha256" }
+          gh release upload $env:TAG $archive "$archive.sha256" --clobber
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
