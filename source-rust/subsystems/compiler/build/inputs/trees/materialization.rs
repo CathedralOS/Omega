@@ -437,7 +437,7 @@ fn materialization_diagnostics(
     materialization_error(diagnostics::join_messages(&diagnostics))
 }
 
-fn materialization_error(message: impl Into<String>) -> BuildStagedOutputMaterializationError {
+fn materialization_error(message: impl Into<Box<str>>) -> BuildStagedOutputMaterializationError {
     BuildStagedOutputMaterializationError {
         message: message.into(),
     }

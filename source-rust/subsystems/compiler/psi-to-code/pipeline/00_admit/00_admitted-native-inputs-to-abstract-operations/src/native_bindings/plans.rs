@@ -22,7 +22,7 @@ pub fn normalize_native_binding(
     service_declaration: &[u8; 32],
     identities: &mut terminal_psi::TerminalIdentityTableBuilder,
 ) -> Result<build_providers::plans::EvaluatedNativeBinding, String> {
-    if requirement.is_empty() || supply.requirement_identity != requirement {
+    if requirement.is_empty() || supply.requirement_identity.as_ref() != requirement {
         return Err("completed Build binding belongs to a different requirement".into());
     }
     if *service_declaration == [0; 32] || supply.service_declaration != *service_declaration {

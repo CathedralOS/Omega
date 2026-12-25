@@ -252,9 +252,9 @@ pub(in super::super) fn publish_side_table_behavior_exclusion(
             )
         }
         SideTableBehaviorExclusionKind::Service { display_name, .. } => {
-            build_model::behavior_exclusions::PublishedBehaviorExclusionKind::Service(
-                display_name.to_string(),
-            )
+            build_model::behavior_exclusions::PublishedBehaviorExclusionKind::Service(Box::from(
+                display_name.as_ref(),
+            ))
         }
     };
     build_model::behavior_exclusions::PublishedBehaviorExclusion {
@@ -540,7 +540,7 @@ impl CompletedProductSource {
                         ]
                     })?;
                 let mut materialized = row.supply.materialization();
-                materialized.requirement_identity = label.to_owned();
+                materialized.requirement_identity = Box::from(label);
                 if let Some((_, previous)) = emitted_boundaries
                     .iter()
                     .find(|(existing, _)| *existing == boundary)

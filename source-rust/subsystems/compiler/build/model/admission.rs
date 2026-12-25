@@ -18,7 +18,7 @@ use terminal_semantics::evaluation_scope::{
 pub struct AdmittedCompilerEvaluation {
     providers: AdmittedProviderSelections, // Bound to `artifact`; checked before admission.
     artifact: terminal_codec::TerminalExecutionIdentity, // Exact artifact custody identity.
-    target: Option<String>,
+    target: Option<Box<str>>,
     declaration: ProofDeclarationId, // Resolved target-scope root declaration.
     requester: DeclarationCustody,
 }
@@ -146,7 +146,7 @@ pub fn admit_compiler_evaluation_with_source_consent<'code, 'target>(
     Ok(AdmittedCompilerEvaluation {
         providers,
         artifact: artifact.custody_identity(),
-        target: target.map(str::to_owned),
+        target: target.map(Box::from),
         declaration: root,
         requester,
     })

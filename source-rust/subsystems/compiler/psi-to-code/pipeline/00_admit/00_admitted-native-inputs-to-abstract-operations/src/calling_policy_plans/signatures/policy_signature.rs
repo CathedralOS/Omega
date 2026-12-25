@@ -50,7 +50,7 @@ macro_rules! row {
 }
 
 fn zero_case(variant: &str, field: &str) -> BuildTimeValue {
-    case(variant, vec![(field.to_owned(), BuildTimeValue::Int(0))])
+    case(variant, vec![(field.into(), BuildTimeValue::Int(0))])
 }
 
 // Case values name members of the actual typed formal, not source paths.
@@ -145,14 +145,14 @@ pub fn encode_calling_policy_signature(
     for index in 0..CALLBACK_MATERIALIZATION_CAPACITY {
         let binder = binder_rows.get(index);
         callback_binders.push(BuildTimeValue::Struct {
-            type_name: "CallbackBinderIdentity".to_owned(),
+            type_name: "CallbackBinderIdentity".into(),
             fields: vec![
                 (
-                    "binder".to_owned(),
+                    "binder".into(),
                     BuildTimeValue::Int(binder.map_or(0, |row| row.binder.get()) as i64),
                 ),
                 (
-                    "requirement".to_owned(),
+                    "requirement".into(),
                     BuildTimeValue::Int(binder.map_or(0, |row| row.requirement.get()) as i64),
                 ),
             ],
@@ -162,20 +162,20 @@ pub fn encode_calling_policy_signature(
     for index in 0..PARAMETER_CAPACITY {
         let parameter = native_formals.get(index);
         native_parameters.push(BuildTimeValue::Struct {
-            type_name: "NativeParameterIdentity".to_owned(),
+            type_name: "NativeParameterIdentity".into(),
             fields: vec![
                 (
-                    "identity".to_owned(),
+                    "identity".into(),
                     BuildTimeValue::Int(parameter.map_or(0, |row| row.identity.get()) as i64),
                 ),
                 (
-                    "native_ordinal".to_owned(),
+                    "native_ordinal".into(),
                     BuildTimeValue::Int(
                         parameter.map_or(0, |row| u64::from(row.native_ordinal)) as i64
                     ),
                 ),
                 (
-                    "origin".to_owned(),
+                    "origin".into(),
                     parameter.map_or_else(
                         || zero_case("SemanticFormal", "formal_ordinal"),
                         |row| match row.origin {
@@ -183,7 +183,7 @@ pub fn encode_calling_policy_signature(
                                 case(
                                     "SemanticFormal",
                                     vec![(
-                                        "formal_ordinal".to_owned(),
+                                        "formal_ordinal".into(),
                                         BuildTimeValue::Int(i64::from(formal_ordinal)),
                                     )],
                                 )
@@ -194,12 +194,9 @@ pub fn encode_calling_policy_signature(
                             } => case(
                                 "PrivateCallback",
                                 vec![
+                                    ("binder".into(), BuildTimeValue::Int(binder.get() as i64)),
                                     (
-                                        "binder".to_owned(),
-                                        BuildTimeValue::Int(binder.get() as i64),
-                                    ),
-                                    (
-                                        "requirement".to_owned(),
+                                        "requirement".into(),
                                         BuildTimeValue::Int(requirement.get() as i64),
                                     ),
                                 ],
@@ -208,13 +205,13 @@ pub fn encode_calling_policy_signature(
                     ),
                 ),
                 (
-                    "shape".to_owned(),
+                    "shape".into(),
                     parameter.map_or_else(
                         || zero_case("Semantic", "root"),
                         |row| match row.shape {
                             BoundaryNativeParameterShape::Semantic(root) => case(
                                 "Semantic",
-                                vec![("root".to_owned(), BuildTimeValue::Int(i64::from(root)))],
+                                vec![("root".into(), BuildTimeValue::Int(i64::from(root)))],
                             ),
                             BoundaryNativeParameterShape::TargetFunctionPointer {
                                 byte_size,
@@ -223,11 +220,11 @@ pub fn encode_calling_policy_signature(
                                 "TargetFunctionPointer",
                                 vec![
                                     (
-                                        "byte_size".to_owned(),
+                                        "byte_size".into(),
                                         BuildTimeValue::Int(i64::from(byte_size)),
                                     ),
                                     (
-                                        "alignment".to_owned(),
+                                        "alignment".into(),
                                         BuildTimeValue::Int(i64::from(alignment)),
                                     ),
                                 ],
@@ -242,52 +239,52 @@ pub fn encode_calling_policy_signature(
     for index in 0..CALLBACK_MATERIALIZATION_CAPACITY {
         let demand = demands.get(index);
         callback_demands.push(BuildTimeValue::Struct {
-            type_name: "NativeCallbackDemandIdentity".to_owned(),
+            type_name: "NativeCallbackDemandIdentity".into(),
             fields: vec![
                 (
-                    "destination".to_owned(),
+                    "destination".into(),
                     demand.map_or_else(
                         || zero_case("Parameter", "parameter"),
                         |row| build_native_place(&row.destination),
                     ),
                 ),
                 (
-                    "requirement".to_owned(),
+                    "requirement".into(),
                     BuildTimeValue::Int(demand.map_or(0, |row| row.requirement.get()) as i64),
                 ),
             ],
         });
     }
     Ok(BuildTimeValue::Struct {
-        type_name: "BoundarySignature".to_owned(),
+        type_name: "BoundarySignature".into(),
         fields: vec![
-            ("shapes".to_owned(), BuildTimeValue::Array(shapes)),
-            row!("shape_count".to_owned() => BuildTimeValue::Int(signature.geometry.shapes.len() as i64)),
-            ("fields".to_owned(), BuildTimeValue::Array(fields)),
-            row!("field_count".to_owned() => BuildTimeValue::Int(signature.geometry.fields.len() as i64)),
-            ("parameters".to_owned(), BuildTimeValue::Array(parameters)),
+            ("shapes".into(), BuildTimeValue::Array(shapes)),
+            row!("shape_count".into() => BuildTimeValue::Int(signature.geometry.shapes.len() as i64)),
+            ("fields".into(), BuildTimeValue::Array(fields)),
+            row!("field_count".into() => BuildTimeValue::Int(signature.geometry.fields.len() as i64)),
+            ("parameters".into(), BuildTimeValue::Array(parameters)),
             (
-                "parameter_count".to_owned(),
+                "parameter_count".into(),
                 BuildTimeValue::Int(signature.geometry.parameters.len() as i64),
             ),
-            row!("native_parameters".to_owned() => BuildTimeValue::Array(native_parameters)),
+            row!("native_parameters".into() => BuildTimeValue::Array(native_parameters)),
             (
-                "native_parameter_count".to_owned(),
+                "native_parameter_count".into(),
                 BuildTimeValue::Int(native_formals.len() as i64),
             ),
-            row!("callback_binders".to_owned() => BuildTimeValue::Array(callback_binders)),
+            row!("callback_binders".into() => BuildTimeValue::Array(callback_binders)),
             (
-                "callback_binder_count".to_owned(),
+                "callback_binder_count".into(),
                 BuildTimeValue::Int(binder_rows.len() as i64),
             ),
-            row!("callback_demands".to_owned() => BuildTimeValue::Array(callback_demands)),
+            row!("callback_demands".into() => BuildTimeValue::Array(callback_demands)),
             (
-                "callback_demand_count".to_owned(),
+                "callback_demand_count".into(),
                 BuildTimeValue::Int(demands.len() as i64),
             ),
-            row!("has_result".to_owned() => BuildTimeValue::Bool(signature.geometry.result.is_some())),
+            row!("has_result".into() => BuildTimeValue::Bool(signature.geometry.result.is_some())),
             (
-                "result".to_owned(),
+                "result".into(),
                 BuildTimeValue::Int(i64::from(signature.geometry.result.unwrap_or(0))),
             ),
         ],
@@ -299,7 +296,7 @@ fn build_native_place(place: &NativePlace) -> BuildTimeValue {
         NativePlace::Parameter(parameter) => case(
             "Parameter",
             vec![(
-                "parameter".to_owned(),
+                "parameter".into(),
                 BuildTimeValue::Int(parameter.get() as i64),
             )],
         ),
@@ -317,11 +314,11 @@ fn build_native_place(place: &NativePlace) -> BuildTimeValue {
             case(
                 "Field",
                 vec![
-                    row!("parameter".to_owned() => BuildTimeValue::Int(parameter.get() as i64)),
-                    row!("layout".to_owned() => BuildTimeValue::Int(layout.get() as i64)),
-                    ("field_path".to_owned(), BuildTimeValue::Array(slots)),
+                    row!("parameter".into() => BuildTimeValue::Int(parameter.get() as i64)),
+                    row!("layout".into() => BuildTimeValue::Int(layout.get() as i64)),
+                    ("field_path".into(), BuildTimeValue::Array(slots)),
                     (
-                        "field_path_count".to_owned(),
+                        "field_path_count".into(),
                         BuildTimeValue::Int(field_path.len() as i64),
                     ),
                 ],
@@ -338,8 +335,8 @@ fn build_boundary_value_shape(shape: BoundaryValueShape) -> BuildTimeValue {
         BoundaryValueClass::FixedArray { element, length } => case(
             "FixedArray",
             vec![
-                row!("element".to_owned() => BuildTimeValue::Int(i64::from(element))),
-                ("length".to_owned(), BuildTimeValue::Int(i64::from(length))),
+                row!("element".into() => BuildTimeValue::Int(i64::from(element))),
+                ("length".into(), BuildTimeValue::Int(i64::from(length))),
             ],
         ),
         BoundaryValueClass::Record {
@@ -348,27 +345,27 @@ fn build_boundary_value_shape(shape: BoundaryValueShape) -> BuildTimeValue {
         } => case(
             "Record",
             vec![
-                row!("first_field".to_owned() => BuildTimeValue::Int(i64::from(first_field))),
-                row!("field_count".to_owned() => BuildTimeValue::Int(i64::from(field_count))),
+                row!("first_field".into() => BuildTimeValue::Int(i64::from(first_field))),
+                row!("field_count".into() => BuildTimeValue::Int(i64::from(field_count))),
             ],
         ),
     };
     BuildTimeValue::Struct {
-        type_name: "ValueShape".to_owned(),
+        type_name: "ValueShape".into(),
         fields: vec![
-            ("class".to_owned(), class),
-            row!("byte_size".to_owned() => BuildTimeValue::Int(i64::from(shape.byte_size))),
-            row!("alignment".to_owned() => BuildTimeValue::Int(i64::from(shape.alignment))),
+            ("class".into(), class),
+            row!("byte_size".into() => BuildTimeValue::Int(i64::from(shape.byte_size))),
+            row!("alignment".into() => BuildTimeValue::Int(i64::from(shape.alignment))),
         ],
     }
 }
 
 fn build_boundary_value_field(field: BoundaryValueField) -> BuildTimeValue {
     BuildTimeValue::Struct {
-        type_name: "ValueField".to_owned(),
+        type_name: "ValueField".into(),
         fields: vec![
-            row!("shape".to_owned() => BuildTimeValue::Int(i64::from(field.shape))),
-            row!("byte_offset".to_owned() => BuildTimeValue::Int(i64::from(field.byte_offset))),
+            row!("shape".into() => BuildTimeValue::Int(i64::from(field.shape))),
+            row!("byte_offset".into() => BuildTimeValue::Int(i64::from(field.byte_offset))),
         ],
     }
 }
@@ -637,7 +634,7 @@ mod tests {
         ] {
             assert!(
                 fields.iter().any(|(field, value)| {
-                    field == name
+                    field.as_ref() == name
                         && matches!(value, BuildTimeValue::Int(value) if *value == expected)
                 }),
                 "{name}"

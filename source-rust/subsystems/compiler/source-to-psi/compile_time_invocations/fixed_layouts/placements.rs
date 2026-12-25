@@ -24,12 +24,12 @@ fn field_plan(value: &Value) -> Result<FieldPlan, String> {
     let fields = |index: usize, name: &str| {
         let (_, value) = payload
             .get(index)
-            .filter(|(label, _)| label == name)
-            .or_else(|| payload.iter().find(|(label, _)| label == name))
+            .filter(|(label, _)| label.as_ref() == name)
+            .or_else(|| payload.iter().find(|(label, _)| label.as_ref() == name))
             .ok_or_else(|| format!("layout FieldPlan lacks {name}"))?;
         count(value, name)
     };
-    Ok(match (variant.as_str(), payload.len()) {
+    Ok(match (variant.as_ref(), payload.len()) {
         ("At", 1) => FieldPlan::Place(LayoutPlacementReport::At {
             offset: fields(0, "offset")?,
         }),

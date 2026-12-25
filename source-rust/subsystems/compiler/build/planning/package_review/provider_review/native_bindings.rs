@@ -176,7 +176,7 @@ fn producer_from_materialization(
     Ok(PackagePolicyEvaluatedBindingProducer {
         declaration: build_identity.clone(),
         package: Some(package),
-        callable_identity: materialization.producer_identity.clone(),
+        callable_identity: materialization.producer_identity.as_ref().to_owned(),
     })
 }
 
@@ -225,7 +225,7 @@ pub(in crate::planning::package_review) fn project(
                 row.materialization.requirement_identity
             ))
         };
-        if row.materialization.target != target.target_name() {
+        if row.materialization.target.as_ref() != target.target_name() {
             return Err(incomplete());
         }
         let boundary_row = module
@@ -1341,7 +1341,7 @@ fn project_unused_generic_import(
             materialization.requirement_identity
         ))
     };
-    if materialization.target != target.target_name()
+    if materialization.target.as_ref() != target.target_name()
         || materialization.source_occurrence_digest == [0; 32]
         || materialization.service_declaration == [0; 32]
     {
@@ -1358,7 +1358,7 @@ fn project_unused_generic_import(
         }
         let mut methods = schema.surface.methods.iter().filter(|method| {
             let candidate = schema.surface.identity_text(method.requirement_identity);
-            candidate == materialization.requirement_identity
+            candidate == materialization.requirement_identity.as_ref()
                 || materialization
                     .requirement_identity
                     .strip_prefix(candidate)

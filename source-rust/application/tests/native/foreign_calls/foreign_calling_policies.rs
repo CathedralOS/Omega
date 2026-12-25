@@ -321,9 +321,9 @@ struct RawBoundarySignature {
     callback_demand_count: usize,
 }
 
-fn bt_case(variant: &str, payload: Vec<(String, BuildTimeValue)>) -> BuildTimeValue {
+fn bt_case(variant: &str, payload: Vec<(Box<str>, BuildTimeValue)>) -> BuildTimeValue {
     BuildTimeValue::Case {
-        variant: variant.to_owned(),
+        variant: variant.into(),
         payload,
     }
 }
@@ -343,11 +343,8 @@ fn encode_raw_signature(sig: &RawBoundarySignature) -> BuildTimeValue {
             BoundaryValueClass::FixedArray { element, length } => bt_case(
                 "FixedArray",
                 vec![
-                    (
-                        "element".to_owned(),
-                        BuildTimeValue::Int(i64::from(element)),
-                    ),
-                    ("length".to_owned(), BuildTimeValue::Int(i64::from(length))),
+                    ("element".into(), BuildTimeValue::Int(i64::from(element))),
+                    ("length".into(), BuildTimeValue::Int(i64::from(length))),
                 ],
             ),
             BoundaryValueClass::Record {
@@ -357,26 +354,26 @@ fn encode_raw_signature(sig: &RawBoundarySignature) -> BuildTimeValue {
                 "Record",
                 vec![
                     (
-                        "first_field".to_owned(),
+                        "first_field".into(),
                         BuildTimeValue::Int(i64::from(first_field)),
                     ),
                     (
-                        "field_count".to_owned(),
+                        "field_count".into(),
                         BuildTimeValue::Int(i64::from(field_count)),
                     ),
                 ],
             ),
         };
         shapes.push(BuildTimeValue::Struct {
-            type_name: "ValueShape".to_owned(),
+            type_name: "ValueShape".into(),
             fields: vec![
-                ("class".to_owned(), class),
+                ("class".into(), class),
                 (
-                    "byte_size".to_owned(),
+                    "byte_size".into(),
                     BuildTimeValue::Int(i64::from(s.byte_size)),
                 ),
                 (
-                    "alignment".to_owned(),
+                    "alignment".into(),
                     BuildTimeValue::Int(i64::from(s.alignment)),
                 ),
             ],
@@ -389,11 +386,11 @@ fn encode_raw_signature(sig: &RawBoundarySignature) -> BuildTimeValue {
             byte_offset: 0,
         });
         fields.push(BuildTimeValue::Struct {
-            type_name: "ValueField".to_owned(),
+            type_name: "ValueField".into(),
             fields: vec![
-                ("shape".to_owned(), BuildTimeValue::Int(i64::from(f.shape))),
+                ("shape".into(), BuildTimeValue::Int(i64::from(f.shape))),
                 (
-                    "byte_offset".to_owned(),
+                    "byte_offset".into(),
                     BuildTimeValue::Int(i64::from(f.byte_offset)),
                 ),
             ],
@@ -405,22 +402,22 @@ fn encode_raw_signature(sig: &RawBoundarySignature) -> BuildTimeValue {
         let root = sig.parameters.get(i).copied().unwrap_or(0);
         parameters.push(BuildTimeValue::Int(i64::from(root)));
         native_parameters.push(BuildTimeValue::Struct {
-            type_name: "NativeParameterIdentity".to_owned(),
+            type_name: "NativeParameterIdentity".into(),
             fields: vec![
-                ("identity".to_owned(), BuildTimeValue::Int((i + 1) as i64)),
-                ("native_ordinal".to_owned(), BuildTimeValue::Int(i as i64)),
+                ("identity".into(), BuildTimeValue::Int((i + 1) as i64)),
+                ("native_ordinal".into(), BuildTimeValue::Int(i as i64)),
                 (
-                    "origin".to_owned(),
+                    "origin".into(),
                     bt_case(
                         "SemanticFormal",
-                        vec![("formal_ordinal".to_owned(), BuildTimeValue::Int(i as i64))],
+                        vec![("formal_ordinal".into(), BuildTimeValue::Int(i as i64))],
                     ),
                 ),
                 (
-                    "shape".to_owned(),
+                    "shape".into(),
                     bt_case(
                         "Semantic",
-                        vec![("root".to_owned(), BuildTimeValue::Int(i64::from(root)))],
+                        vec![("root".into(), BuildTimeValue::Int(i64::from(root)))],
                     ),
                 ),
             ],
@@ -428,25 +425,25 @@ fn encode_raw_signature(sig: &RawBoundarySignature) -> BuildTimeValue {
     }
     let callback_binders = (0..64)
         .map(|_| BuildTimeValue::Struct {
-            type_name: "CallbackBinderIdentity".to_owned(),
+            type_name: "CallbackBinderIdentity".into(),
             fields: vec![
-                ("binder".to_owned(), BuildTimeValue::Int(0)),
-                ("requirement".to_owned(), BuildTimeValue::Int(0)),
+                ("binder".into(), BuildTimeValue::Int(0)),
+                ("requirement".into(), BuildTimeValue::Int(0)),
             ],
         })
         .collect();
     let callback_demands = (0..64)
         .map(|_| BuildTimeValue::Struct {
-            type_name: "NativeCallbackDemandIdentity".to_owned(),
+            type_name: "NativeCallbackDemandIdentity".into(),
             fields: vec![
                 (
-                    "destination".to_owned(),
+                    "destination".into(),
                     bt_case(
                         "Parameter",
-                        vec![("parameter".to_owned(), BuildTimeValue::Int(0))],
+                        vec![("parameter".into(), BuildTimeValue::Int(0))],
                     ),
                 ),
-                ("requirement".to_owned(), BuildTimeValue::Int(0)),
+                ("requirement".into(), BuildTimeValue::Int(0)),
             ],
         })
         .collect();
@@ -454,53 +451,53 @@ fn encode_raw_signature(sig: &RawBoundarySignature) -> BuildTimeValue {
         .native_parameter_count_override
         .unwrap_or(sig.parameters.len());
     BuildTimeValue::Struct {
-        type_name: "BoundarySignature".to_owned(),
+        type_name: "BoundarySignature".into(),
         fields: vec![
-            ("shapes".to_owned(), BuildTimeValue::Array(shapes)),
+            ("shapes".into(), BuildTimeValue::Array(shapes)),
             (
-                "shape_count".to_owned(),
+                "shape_count".into(),
                 BuildTimeValue::Int(sig.shapes.len() as i64),
             ),
-            ("fields".to_owned(), BuildTimeValue::Array(fields)),
+            ("fields".into(), BuildTimeValue::Array(fields)),
             (
-                "field_count".to_owned(),
+                "field_count".into(),
                 BuildTimeValue::Int(sig.fields.len() as i64),
             ),
-            ("parameters".to_owned(), BuildTimeValue::Array(parameters)),
+            ("parameters".into(), BuildTimeValue::Array(parameters)),
             (
-                "parameter_count".to_owned(),
+                "parameter_count".into(),
                 BuildTimeValue::Int(sig.parameters.len() as i64),
             ),
             (
-                "native_parameters".to_owned(),
+                "native_parameters".into(),
                 BuildTimeValue::Array(native_parameters),
             ),
             (
-                "native_parameter_count".to_owned(),
+                "native_parameter_count".into(),
                 BuildTimeValue::Int(native_count as i64),
             ),
             (
-                "callback_binders".to_owned(),
+                "callback_binders".into(),
                 BuildTimeValue::Array(callback_binders),
             ),
             (
-                "callback_binder_count".to_owned(),
+                "callback_binder_count".into(),
                 BuildTimeValue::Int(sig.callback_binder_count as i64),
             ),
             (
-                "callback_demands".to_owned(),
+                "callback_demands".into(),
                 BuildTimeValue::Array(callback_demands),
             ),
             (
-                "callback_demand_count".to_owned(),
+                "callback_demand_count".into(),
                 BuildTimeValue::Int(sig.callback_demand_count as i64),
             ),
             (
-                "has_result".to_owned(),
+                "has_result".into(),
                 BuildTimeValue::Bool(sig.result.is_some()),
             ),
             (
-                "result".to_owned(),
+                "result".into(),
                 BuildTimeValue::Int(i64::from(sig.result.unwrap_or(0))),
             ),
         ],
@@ -508,26 +505,26 @@ fn encode_raw_signature(sig: &RawBoundarySignature) -> BuildTimeValue {
 }
 
 fn bt_field<'a>(
-    fields: &'a [(String, BuildTimeValue)],
+    fields: &'a [(Box<str>, BuildTimeValue)],
     name: &str,
 ) -> Result<&'a BuildTimeValue, String> {
     fields
         .iter()
-        .find(|(k, _)| k == name)
+        .find(|(k, _)| k.as_ref() == name)
         .map(|(_, v)| v)
         .ok_or_else(|| format!("missing field `{name}`"))
 }
 
-fn bt_struct(value: &BuildTimeValue) -> Result<&[(String, BuildTimeValue)], String> {
+fn bt_struct(value: &BuildTimeValue) -> Result<&[(Box<str>, BuildTimeValue)], String> {
     match value {
         BuildTimeValue::Struct { fields, .. } => Ok(fields),
         other => Err(format!("expected struct, got {other:?}")),
     }
 }
 
-fn bt_case_parts(value: &BuildTimeValue) -> Result<(&str, &[(String, BuildTimeValue)]), String> {
+fn bt_case_parts(value: &BuildTimeValue) -> Result<(&str, &[(Box<str>, BuildTimeValue)]), String> {
     match value {
-        BuildTimeValue::Case { variant, payload } => Ok((variant.as_str(), payload)),
+        BuildTimeValue::Case { variant, payload } => Ok((variant.as_ref(), payload)),
         other => Err(format!("expected case, got {other:?}")),
     }
 }

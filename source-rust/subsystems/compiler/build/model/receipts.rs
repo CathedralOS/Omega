@@ -128,11 +128,11 @@ impl Record for NativeBuildEvaluation {
 /// table handle, source span, or declaration lookup capability.
 #[derive(Debug, Clone, PartialEq, Eq, record_storage::Record)]
 pub struct NativeBindingMaterialization {
-    pub requirement_identity: String,
+    pub requirement_identity: Box<str>,
     pub service_declaration: [u8; 32],
-    pub target: String,
+    pub target: Box<str>,
     pub locator: semantic_vocabulary::NativeBindingLocator,
-    pub producer_identity: String,
+    pub producer_identity: Box<str>,
     pub supplier_package: semantic_vocabulary::PackageKeyIdentity,
     pub source_occurrence_digest: [u8; 32],
     pub evaluation: std::sync::Arc<NativeBuildEvaluation>,

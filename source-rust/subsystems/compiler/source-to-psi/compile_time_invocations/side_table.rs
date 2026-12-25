@@ -131,7 +131,7 @@ pub fn build_time_value_to_prepared_const(
         BuildTimeValue::Case { variant, payload } => {
             let fields = prepare_fields(prepared, payload)?;
             Some(prepared.push_payload(PreparedPayload::Case {
-                variant: Box::from(variant.as_str()),
+                variant: variant.clone(),
                 fields,
             }))
         }
@@ -140,7 +140,7 @@ pub fn build_time_value_to_prepared_const(
             Some(prepared.push_payload(PreparedPayload::Record {
                 owner: None,
                 application: None,
-                name: Box::from(type_name.as_str()),
+                name: type_name.clone(),
                 fields,
             }))
         }
@@ -165,7 +165,7 @@ pub fn build_time_value_to_prepared_const(
 
 fn prepare_fields(
     prepared: &mut PreparedSideTable,
-    fields: &[(String, BuildTimeValue)],
+    fields: &[(Box<str>, BuildTimeValue)],
 ) -> Option<Box<[(Box<str>, PreparedConstValue)]>> {
     fields
         .iter()
@@ -176,7 +176,7 @@ fn prepare_fields(
                 }
                 child => build_time_value_to_prepared_const(prepared, child)?,
             };
-            Some((Box::from(name.as_str()), prepared.const_value(id)?))
+            Some((name.clone(), prepared.const_value(id)?))
         })
         .collect()
 }
@@ -1018,7 +1018,7 @@ machine compute_extent() -> i64 {
         let case_id = build_time_value_to_prepared_const(
             &mut prepared,
             &BuildTimeValue::Case {
-                variant: "symbol:42".to_owned(),
+                variant: Box::from("symbol:42"),
                 payload: Vec::new(),
             },
         )
@@ -1032,10 +1032,10 @@ machine compute_extent() -> i64 {
         let record_id = build_time_value_to_prepared_const(
             &mut prepared,
             &BuildTimeValue::Struct {
-                type_name: "Pair".to_owned(),
+                type_name: Box::from("Pair"),
                 fields: vec![
-                    ("x".to_owned(), BuildTimeValue::Int(1)),
-                    ("y".to_owned(), BuildTimeValue::Bool(true)),
+                    (Box::from("x"), BuildTimeValue::Int(1)),
+                    (Box::from("y"), BuildTimeValue::Bool(true)),
                 ],
             },
         )

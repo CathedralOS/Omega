@@ -10,11 +10,11 @@ use optimization_selections::{Optimization, OptimizationSelections};
 
 pub(super) fn initial_value() -> BuildTimeValue {
     BuildTimeValue::Struct {
-        type_name: "Optimizations".to_owned(),
+        type_name: Box::from("Optimizations"),
         fields: vec![
-            ("human_report".to_owned(), BuildTimeValue::Int(0)),
+            (Box::from("human_report"), BuildTimeValue::Int(0)),
             (
-                "selected".to_owned(),
+                Box::from("selected"),
                 BuildTimeValue::Array(vec![BuildTimeValue::Int(0); Optimization::ALL.len()]),
             ),
         ],
@@ -33,12 +33,15 @@ pub(super) fn extract(
     let BuildTimeValue::Struct { type_name, fields } = value else {
         return Err("Build.optimizations is not an Optimizations value".to_owned());
     };
-    if type_name != "Optimizations" {
+    if type_name.as_ref() != "Optimizations" {
         return Err(format!(
             "Build.optimizations has type `{type_name}` instead of `Optimizations`"
         ));
     }
-    let Some((_, report_count)) = fields.iter().find(|(field, _)| field == "human_report") else {
+    let Some((_, report_count)) = fields
+        .iter()
+        .find(|(field, _)| field.as_ref() == "human_report")
+    else {
         return Err("Build.optimizations carries no `human_report` request counter".to_owned());
     };
     let BuildTimeValue::Int(report_count) = report_count else {
@@ -59,7 +62,10 @@ pub(super) fn extract(
             ));
         }
     };
-    let Some((_, slots)) = fields.iter().find(|(field, _)| field == "selected") else {
+    let Some((_, slots)) = fields
+        .iter()
+        .find(|(field, _)| field.as_ref() == "selected")
+    else {
         return Err("Build.optimizations carries no `selected` slot array".to_owned());
     };
     let BuildTimeValue::Array(slots) = slots else {

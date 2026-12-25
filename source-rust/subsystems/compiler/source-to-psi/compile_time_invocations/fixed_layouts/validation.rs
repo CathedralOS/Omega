@@ -6,7 +6,9 @@ pub(super) fn field<'a>(value: &'a Value, name: &str) -> Result<&'a Value, Strin
     let Value::Struct { fields, .. } = value else {
         return Err(format!("layout result `{name}` requires a record"));
     };
-    let mut found = fields.iter().filter(|(candidate, _)| candidate == name);
+    let mut found = fields
+        .iter()
+        .filter(|(candidate, _)| candidate.as_ref() == name);
     let (_, value) = found
         .next()
         .ok_or_else(|| format!("layout result omits `{name}`"))?;
@@ -25,19 +27,19 @@ pub(super) fn field_pair<'a>(
         return Err(format!("layout result `{first}` requires a record"));
     };
     if let [(a_name, a_val), (b_name, b_val)] = fields.as_slice()
-        && a_name == first
-        && b_name == second
+        && a_name.as_ref() == first
+        && b_name.as_ref() == second
     {
         return Ok((a_val, b_val));
     }
     let mut first_val = None;
     let mut second_val = None;
     for (candidate, candidate_val) in fields {
-        if candidate == first {
+        if candidate.as_ref() == first {
             if first_val.replace(candidate_val).is_some() {
                 return Err(format!("layout result repeats `{first}`"));
             }
-        } else if candidate == second && second_val.replace(candidate_val).is_some() {
+        } else if candidate.as_ref() == second && second_val.replace(candidate_val).is_some() {
             return Err(format!("layout result repeats `{second}`"));
         }
     }

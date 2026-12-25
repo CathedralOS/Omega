@@ -50,7 +50,7 @@ impl CanonicalBehaviorExclusionSet {
             match &row.kind {
                 PublishedBehaviorExclusionKind::CrashCause(cause) => crash_causes.push(*cause),
                 PublishedBehaviorExclusionKind::Service(identity) => {
-                    service_identities.push(std::sync::Arc::from(identity.as_str()));
+                    service_identities.push(std::sync::Arc::from(identity.as_ref()));
                 }
                 PublishedBehaviorExclusionKind::PhysicalAuthorityClass(class) => {
                     physical_authority_classes.push(*class);
