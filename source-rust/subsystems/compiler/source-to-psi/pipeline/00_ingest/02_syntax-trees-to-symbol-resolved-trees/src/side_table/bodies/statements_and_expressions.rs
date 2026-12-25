@@ -1276,29 +1276,6 @@ fn resolve_call_expression(
                     == Some(language_core::build_operations::BuildFacetMethod::Group))
             .then_some(BuildOperation::TestGroupRegistration)
         });
-    for (position, static_arg) in call.machine_arguments.iter().enumerate() {
-        // Designated Build product operands (e.g. `builder.tests.group::<|tests|::Suite::run>()`,
-        // `Build::select::<...>`, `Build::bind_native::<...>`) name Product declarations that are
-        // resolved against the Product stage after Build runs, not Build-stage values.
-        if designated_build_operation.is_some_and(|operation| {
-            operation == BuildOperation::TestGroupRegistration
-                // Readiness names a service in this Build invocation. Only
-                // its supplied backing belongs to the separate library.
-                || (operation.product_operand_role(position).is_some()
-                    && !(operation == BuildOperation::ProviderReadiness && position == 0))
-        }) {
-            continue;
-        }
-        resolve_static_machine_argument(
-            ast,
-            sink,
-            symbols,
-            scope,
-            source_id,
-            static_arg,
-            NS_TYPE | NS_VALUE,
-        );
-    }
     let arg_handles = ast.expressions.expression_handles(call.arguments);
     let argument_count = arg_handles.len();
     let is_root_binding_call = syntax_trees::root_bindings::is_root_binding_candidate(ast, call);
@@ -1349,25 +1326,14 @@ fn resolve_call_expression(
         }
     }
 
+    let mut callee_application = None;
     let resolved_callee = if call.callee.is_valid() {
         if let ExpressionNode::Name {
             members,
             application,
         } = ast.expressions.expression(call.callee)
         {
-            if let Some(app) = application {
-                for arg in &app.arguments {
-                    resolve_static_machine_argument(
-                        ast,
-                        sink,
-                        symbols,
-                        scope,
-                        source_id,
-                        arg,
-                        NS_TYPE | NS_VALUE,
-                    );
-                }
-            }
+            callee_application = application.as_deref();
             let member_idents = ast.expressions.identifier_path_members(*members);
             if member_idents.len() == 2 {
                 let owner_name = member_idents[0].as_str(ast);
@@ -1618,6 +1584,50 @@ fn resolve_call_expression(
             .and_then(language_core::data_layout_queries::DataLayoutQueryKind::from_target_name)
     {
         route.kind = CallRouteKind::DataLayout(query);
+    }
+    // Data layout queries (`size_of::<T>()`, `align_of::<T>()`) take a type
+    // operand, so value-only declarations (such as `const u13`) never shadow
+    // builtin integer types there.
+    let static_arg_namespaces = if matches!(route.kind, CallRouteKind::DataLayout(_)) {
+        NS_TYPE
+    } else {
+        NS_TYPE | NS_VALUE
+    };
+    for (position, static_arg) in call.machine_arguments.iter().enumerate() {
+        // Designated Build product operands (e.g. `builder.tests.group::<|tests|::Suite::run>()`,
+        // `Build::select::<...>`, `Build::bind_native::<...>`) name Product declarations that are
+        // resolved against the Product stage after Build runs, not Build-stage values.
+        if designated_build_operation.is_some_and(|operation| {
+            operation == BuildOperation::TestGroupRegistration
+                // Readiness names a service in this Build invocation. Only
+                // its supplied backing belongs to the separate library.
+                || (operation.product_operand_role(position).is_some()
+                    && !(operation == BuildOperation::ProviderReadiness && position == 0))
+        }) {
+            continue;
+        }
+        resolve_static_machine_argument(
+            ast,
+            sink,
+            symbols,
+            scope,
+            source_id,
+            static_arg,
+            static_arg_namespaces,
+        );
+    }
+    if let Some(app) = callee_application {
+        for arg in &app.arguments {
+            resolve_static_machine_argument(
+                ast,
+                sink,
+                symbols,
+                scope,
+                source_id,
+                arg,
+                static_arg_namespaces,
+            );
+        }
     }
     // Path callees and static receivers use the same declaration chosen at
     // prelude registration, even when the Build namespace has its own file.
