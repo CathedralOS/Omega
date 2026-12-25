@@ -191,6 +191,253 @@ fn dce_eliminates_dead_pure_alu_and_frame_address_chains_with_obligations() {
 }
 
 #[test]
+fn dce_keeps_obligations_off_conditional_branch_when_host_instruction_survives() {
+    let env =
+        register_environment::baseline_target_register_environment(NativeTarget::macos_arm64())
+            .unwrap();
+    let keys = env.selected_keys();
+    let gpr_class = env.constraint(keys.copy_i64).unwrap().operands[0].class;
+    let add_imm_row = env.constraint(keys.add_i64_immediate).unwrap();
+    let ext_row = env.constraint(keys.extend_integer_word).unwrap();
+    let cmp0_row = env.constraint(keys.compare_i64_zero).unwrap();
+    let br_zero_row = env.constraint(keys.conditional_branch).unwrap();
+    let mat_row = env.constraint(keys.materialize_i64).unwrap();
+    let ret_key = keys.return_unit;
+    let u64_type = ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 64).unwrap());
+
+    let entry_param = VirtualRegisterId(0);
+    let dead_exact = VirtualRegisterId(1);
+    let live_val = VirtualRegisterId(2);
+    let true_val = VirtualRegisterId(3);
+    let false_val = VirtualRegisterId(4);
+
+    let ob_inlined = semantic_vocabulary::ObligationId::new(1).unwrap();
+    let inlined_machine = semantic_vocabulary::MachineId::new(9).unwrap();
+    let ob_fact = optimization_core::AcceptedObligationFactIdentity::from_canonical_bytes(b"ct");
+    let mut dead_prov = SelectedInstructionProvenance::default();
+    dead_prov.push_inlined_obligation(inlined_machine, ob_inlined);
+
+    let block0 = SelectedBlock {
+        id: SelectedBlockId(0),
+        origin: SelectedBlockOrigin::Source(BlockId::new(1).unwrap()),
+        instructions: vec![
+            SelectedInstruction {
+                id: SelectedInstructionId(0),
+                kind: SelectedInstructionKind::ExactAddI64Immediate {
+                    immediate: IntegerValue::Unsigned(1),
+                    obligation: ob_inlined,
+                    accepted_fact: ob_fact,
+                },
+                constraint: keys.add_i64_immediate,
+                operands: vec![
+                    op_from(add_imm_row, 0, entry_param),
+                    op_from(add_imm_row, 1, dead_exact),
+                ]
+                .into(),
+                implicit_uses: Default::default(),
+                implicit_defs: Default::default(),
+                clobbers: Default::default(),
+                provenance: dead_prov,
+            },
+            SelectedInstruction {
+                id: SelectedInstructionId(1),
+                kind: SelectedInstructionKind::BitwiseAndI64Immediate { mask: 255 },
+                constraint: keys.extend_integer_word,
+                operands: vec![
+                    op_from(ext_row, 0, entry_param),
+                    op_from(ext_row, 1, live_val),
+                ]
+                .into(),
+                implicit_uses: Default::default(),
+                implicit_defs: Default::default(),
+                clobbers: Default::default(),
+                provenance: SelectedInstructionProvenance::default(),
+            },
+            SelectedInstruction {
+                id: SelectedInstructionId(2),
+                kind: SelectedInstructionKind::CompareI64Zero,
+                constraint: keys.compare_i64_zero,
+                operands: vec![op_from(cmp0_row, 0, live_val)].into(),
+                implicit_uses: cmp0_row.implicit_uses.clone().into(),
+                implicit_defs: cmp0_row.implicit_defs.clone().into(),
+                clobbers: cmp0_row.clobbers.clone().into(),
+                provenance: SelectedInstructionProvenance::default(),
+            },
+        ],
+        terminator: SelectedTerminator::ConditionalBranchZero {
+            instruction: SelectedInstruction {
+                id: SelectedInstructionId(3),
+                kind: SelectedInstructionKind::ConditionalBranchZero,
+                constraint: keys.conditional_branch,
+                operands: Default::default(),
+                implicit_uses: br_zero_row.implicit_uses.clone().into(),
+                implicit_defs: br_zero_row.implicit_defs.clone().into(),
+                clobbers: br_zero_row.clobbers.clone().into(),
+                provenance: SelectedInstructionProvenance::default(),
+            },
+            when_zero: selected_instructions::SelectedSuccessor {
+                role: SelectedSuccessorRole::Semantic,
+                psi_edge: Some(EdgeId::new(1).unwrap()),
+                block: SelectedBlockId(1),
+                source_target: BlockId::new(2).unwrap(),
+                bindings: Vec::new(),
+                structural_bindings: Vec::new(),
+                structural_case: None,
+                work: Vec::new(),
+            },
+            when_nonzero: selected_instructions::SelectedSuccessor {
+                role: SelectedSuccessorRole::Semantic,
+                psi_edge: Some(EdgeId::new(2).unwrap()),
+                block: SelectedBlockId(2),
+                source_target: BlockId::new(3).unwrap(),
+                bindings: Vec::new(),
+                structural_bindings: Vec::new(),
+                structural_case: None,
+                work: Vec::new(),
+            },
+        },
+    };
+    let make_ret_block =
+        |bid: u32, src_bid: u64, mat_id: u32, ret_id: u32, dst, val, edge| SelectedBlock {
+            id: SelectedBlockId(bid),
+            origin: SelectedBlockOrigin::Source(BlockId::new(src_bid).unwrap()),
+            instructions: vec![SelectedInstruction {
+                id: SelectedInstructionId(mat_id),
+                kind: SelectedInstructionKind::MaterializeI64 {
+                    value: IntegerValue::Unsigned(val),
+                },
+                constraint: keys.materialize_i64,
+                operands: vec![op_from(mat_row, 0, dst)].into(),
+                implicit_uses: Default::default(),
+                implicit_defs: Default::default(),
+                clobbers: Default::default(),
+                provenance: SelectedInstructionProvenance::default(),
+            }],
+            terminator: SelectedTerminator::Return {
+                instruction: SelectedInstruction {
+                    id: SelectedInstructionId(ret_id),
+                    kind: SelectedInstructionKind::ReturnUnit,
+                    constraint: ret_key,
+                    operands: Default::default(),
+                    implicit_uses: Default::default(),
+                    implicit_defs: Default::default(),
+                    clobbers: Default::default(),
+                    provenance: SelectedInstructionProvenance::default(),
+                },
+                psi_return_edge: EdgeId::new(edge).unwrap(),
+            },
+        };
+    let vregs = vec![
+        VirtualRegister {
+            id: entry_param,
+            class: gpr_class,
+            scalar_type: u64_type,
+            origin: VirtualRegisterOrigin::EntryParameter {
+                source_value: ValueId::new(1).unwrap(),
+                parameter_index: 0,
+            },
+            definition_site: None,
+            entry_fixed_view: None,
+        },
+        VirtualRegister {
+            id: dead_exact,
+            class: gpr_class,
+            scalar_type: u64_type,
+            origin: VirtualRegisterOrigin::InstructionScratch {
+                instruction: SelectedInstructionId(0),
+                operand: 1,
+            },
+            definition_site: None,
+            entry_fixed_view: None,
+        },
+        VirtualRegister {
+            id: live_val,
+            class: gpr_class,
+            scalar_type: u64_type,
+            origin: VirtualRegisterOrigin::InstructionScratch {
+                instruction: SelectedInstructionId(1),
+                operand: 1,
+            },
+            definition_site: None,
+            entry_fixed_view: None,
+        },
+        VirtualRegister {
+            id: true_val,
+            class: gpr_class,
+            scalar_type: u64_type,
+            origin: VirtualRegisterOrigin::InstructionScratch {
+                instruction: SelectedInstructionId(4),
+                operand: 0,
+            },
+            definition_site: None,
+            entry_fixed_view: None,
+        },
+        VirtualRegister {
+            id: false_val,
+            class: gpr_class,
+            scalar_type: u64_type,
+            origin: VirtualRegisterOrigin::InstructionScratch {
+                instruction: SelectedInstructionId(6),
+                operand: 0,
+            },
+            definition_site: None,
+            entry_fixed_view: None,
+        },
+    ];
+    let mut func = SelectedFunction {
+        contracts: std::sync::Arc::new(SelectedFunctionContracts {
+            machine: semantic_vocabulary::MachineId::new(1).unwrap(),
+            attachment: None,
+            provenance: TerminalPsiProvenance::default(),
+            structural: None,
+            local_storage_slots: Vec::new(),
+            outgoing_arguments: Vec::new(),
+            calls: Vec::new(),
+            normalized_foreign_calls: Vec::new(),
+            memory_accesses: Vec::new(),
+            boundary_settlements: Vec::new(),
+            structural_block_parameters: Vec::new(),
+            virtual_registers: vregs,
+        }),
+        entry_block: SelectedBlockId(0),
+        blocks: vec![
+            block0,
+            make_ret_block(1, 2, 4, 5, true_val, 255, 3),
+            make_ret_block(2, 3, 6, 7, false_val, 0, 4),
+        ]
+        .into(),
+    };
+
+    super::cleanup::dce_and_copy_prop(
+        &mut func,
+        &super::SlotMap::new(),
+        &super::FlatSet::new(),
+        &super::FlatMap::new(),
+        |_| false,
+        |_| false,
+    );
+
+    let term_prov =
+        &selected_instructions::terminator_instruction(&func.blocks[0].terminator).provenance;
+    assert!(
+        !term_prov.has_any_obligations(),
+        "DCE must keep dead-instruction obligations off conditional-branch terminators when a surviving host exists"
+    );
+    assert!(
+        func.blocks[0]
+            .instructions
+            .iter()
+            .any(|inst| !inst.kind.is_pure_flag_setter()
+                && inst.provenance.inlined_obligations() == [(inlined_machine, ob_inlined)]),
+        "dead-instruction obligation must be preserved on a surviving non-flag-setter host instruction"
+    );
+    assert!(
+        super::if_convert::if_convert_diamonds(&mut func, &env, &keys, gpr_class),
+        "downstream if_convert must remain enabled after DCE transfers dead obligations to a surviving host"
+    );
+}
+
+#[test]
 fn fuse_packed_reg_ops_fuses_sshr_i16x8_and_sqxtun_into_sqshrun() {
     let env =
         register_environment::baseline_target_register_environment(NativeTarget::macos_arm64())
