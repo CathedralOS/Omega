@@ -128,7 +128,7 @@ machine make_basic_node(
         callable_invalidates_contents: false,
         call_argument_offset: 0u64,
         call_argument_count: 0u64,
-        call_arguments_all_exact: true,
+        call_arguments_all_have_contents: true,
         has_claim_transfers: false,
         has_scalar_call_result: false,
         scalar_call_result_value_id: 0u64,
@@ -2056,4 +2056,32 @@ public machine test_successors_case_dispatch_returns_and_index_literals(
     let dup_literal_nodes: [|flow_ops|::UnitNodeInputRow; 5] = [const_20, const_5, dup_const_5, case_dispatch, ret_structural];
     let dup_literal_status: u8 = adapt_case_dispatch(test_buffers, dup_literal_nodes[0..5], binding, binding_indices[0..4]);
     require_true(dup_literal_status == |flow_ops|::ADAPT_STATUS_DUPLICATE_INDEX_LITERAL);
+}
+
+public machine test_module_call_contents_query_summary_vs_escape(
+    test_buffers: @mutable UnitFlowTestBuffers
+)
+    satisfies UnitFlowAdapterTests::run
+    crashes? Trap {
+    let callee: |flow_ops|::FunctionSummaryInputRow = make_basic_function(2u64, 1u64);
+    let cohort_fns: [|flow_ops|::FunctionSummaryInputRow; 1] = [callee];
+    let args: [|flow_ops|::CallArgumentInputRow; 1] = [|flow_ops|::CallArgumentInputRow { place_id: 1u64, access: |storage_access|::ACCESS_MUTABLE_BORROW, shared_mutation_kind: |flow_ops|::SHARED_MUTATION_NONE, tip_shape_kind: |flow_ops|::PAYLOAD_SHAPE_OTHER, tip_is_descriptor: false, storage_is_closed: true, may_write_indirect_contents: false, writable_slot_count: 1u64 }];
+    mutable call_with_contents: |flow_ops|::UnitNodeInputRow = make_basic_node(1u64, 0u32, |flow_ops|::OPERATION_CALL_MODULE);
+    call_with_contents.psi_operation_id = 41u64;
+    call_with_contents.callee_machine_id = 2u64;
+    call_with_contents.call_arguments_all_have_contents = true;
+
+    mutable out_ok: |flow_ops|::UnitGraphOutput = |flow_ops|::UnitGraphOutput { .. };
+    mutable step_ok: |flow_ops|::NodeFlowStepAccumulator = |flow_ops|::NodeFlowStepAccumulator { .. };
+    let st_ok: u8 = |flow_ops|::adapt_module_call_flow(@mutable out_ok, @cohort_fns[..], call_with_contents, @args[..0u64], @mutable step_ok);
+    require_true(st_ok == |flow_ops|::ADAPT_STATUS_OK && !step_ok.may_escape && out_ok.call_count == 1u64);
+
+    mutable call_missing_contents: |flow_ops|::UnitNodeInputRow = call_with_contents;
+    call_missing_contents.psi_operation_id = 42u64;
+    call_missing_contents.call_arguments_all_have_contents = false;
+    mutable out_esc: |flow_ops|::UnitGraphOutput = |flow_ops|::UnitGraphOutput { .. };
+    mutable step_esc: |flow_ops|::NodeFlowStepAccumulator = |flow_ops|::NodeFlowStepAccumulator { .. };
+    let st_esc: u8 = |flow_ops|::adapt_module_call_flow(@mutable out_esc, @cohort_fns[..], call_missing_contents, @args[..0u64], @mutable step_esc);
+    require_true(st_esc == |flow_ops|::ADAPT_STATUS_OK && step_esc.may_escape && out_esc.call_count == 1u64);
+    let _unused: @mutable UnitFlowTestBuffers = test_buffers;
 }

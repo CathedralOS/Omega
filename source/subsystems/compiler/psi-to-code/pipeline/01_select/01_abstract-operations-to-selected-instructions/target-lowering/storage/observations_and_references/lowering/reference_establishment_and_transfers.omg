@@ -1223,7 +1223,8 @@ machine elem_view_rel_match_slice_loop(
         true -> {
             let sel: RefPathSeg = prefix[index];
             let outcome: RefPathSeg = stored[index];
-            let ok: bool8 = rseg_eq(outcome, sel) || (sel.kind == RSEG_RUNTIME_INDEX && outcome.kind == RSEG_FIXED_INDEX);
+            let ok: bool8 = rseg_eq(outcome, sel) || ((sel.kind == RSEG_RUNTIME_INDEX || sel.kind == RSEG_ALL_ELEMENTS) && outcome.kind == RSEG_FIXED_INDEX)
+                || ((sel.kind == RSEG_FIXED_INDEX || sel.kind == RSEG_RUNTIME_INDEX) && outcome.kind == RSEG_ALL_ELEMENTS);
             match !ok {
                 true -> false,
                 false -> elem_view_rel_match_slice_loop(prefix, stored, index + 1u64)
@@ -1239,6 +1240,285 @@ public machine element_view_relative_path_matches(
     match prefix.length <= stored.length {
         false -> false,
         true -> elem_view_rel_match_slice_loop(prefix, stored, 0u64)
+    }
+}
+
+// Local element-view backing resolution (`25f255c0` / `#28473`).
+public const RSEG_FIXED_RANGE: u8 = 8u8;
+public const LOCAL_VIEW_OP_ESTABLISH_WHOLE: u8 = 1u8;
+public const LOCAL_VIEW_OP_SUBSLICE: u8 = 2u8;
+
+public data LocalViewOpRow [copy] {
+    kind: u8;
+    destination_place: u64;
+    source_place: u64;
+    path_start: u64;
+    path_count: u64;
+}
+
+data LocalViewHop [copy] {
+    seg_start: u64;
+    seg_count: u64;
+    step_shifted: bool8;
+}
+
+public data LocalViewBackingResult [copy] {
+    found: bool8;
+    backing_place: u64;
+    out_count: u64;
+}
+
+public data ShiftAppendOut [copy] {
+    ok: bool8;
+    out_len: u64;
+    pending_shift: bool8;
+}
+
+machine append_segs_shifted_loop(
+    src: @[RefPathSeg],
+    src_start: u64,
+    src_count: u64,
+    offset: u64,
+    out: @mutable [RefPathSeg],
+    out_len: u64,
+    pending_shift: bool8
+) -> ShiftAppendOut
+    requires src_start <= src.length && src_count <= src.length - src_start && offset <= src_count && out_len <= out.length
+    ensures result.out_len <= out.length
+    terminates by src_count - offset {
+    match offset >= src_count {
+        true -> ShiftAppendOut { ok: true, out_len: out_len, pending_shift: pending_shift },
+        false ->
+            match out_len >= out.length {
+                true -> ShiftAppendOut { ok: false, out_len: out_len, pending_shift: pending_shift },
+                false -> {
+                    let seg: RefPathSeg = src[src_start + offset];
+                    let shift_here: bool8 = pending_shift && seg.kind == RSEG_FIXED_INDEX;
+                    out[out_len] = match shift_here {
+                        true -> RefPathSeg { kind: RSEG_ALL_ELEMENTS, id: 0u64 },
+                        false -> seg
+                    };
+                    let next_shift: bool8 = match shift_here {
+                        true -> false,
+                        false -> pending_shift
+                    };
+                    append_segs_shifted_loop(src, src_start, src_count, offset + 1u64, out, out_len + 1u64, next_shift)
+                }
+            }
+    }
+}
+
+// Mirrors `copies.rs::resolve_local_element_view_backing_from` (`25f255c0` / `#28473`):
+// traces up to 16 `EstablishElementView(WholeCollection)` / `ElementViewSubslice` hops
+// back to the backing place, shifting the first `FixedIndex` after any subslice/range
+// hop to `AllElements`. Fails closed on ambiguity, self-cycles, or buffer overflow.
+public machine resolve_local_element_view_backing(
+    ops: @[LocalViewOpRow],
+    op_paths: @[RefPathSeg],
+    start_place: u64,
+    prefix: @[RefPathSeg],
+    hop_scratch: @mutable [LocalViewHop],
+    combined_out: @mutable [RefPathSeg]
+) -> LocalViewBackingResult {
+    let miss: LocalViewBackingResult = LocalViewBackingResult { found: false, backing_place: 0u64, out_count: 0u64 };
+    transition hop_scratch.length == 0u64 {
+        true -> miss,
+        false -> {
+            let max_hops: u64 = match hop_scratch.length <= 16u64 {
+                true -> hop_scratch.length,
+                false -> 16u64
+            };
+            trace_hops(ops, op_paths, start_place, hop_scratch, 0u64, max_hops, prefix, combined_out, miss)
+        }
+    }
+
+    machine find_unique_op(
+        ops: @[LocalViewOpRow],
+        op_paths: @[RefPathSeg],
+        current_place: u64,
+        idx: u64,
+        found_count: u64,
+        found_place: u64,
+        found_start: u64,
+        found_count_segs: u64,
+        found_shifted: bool8
+    ) -> LocalViewHop
+        requires idx <= ops.length
+        terminates by ops.length - idx {
+        transition idx >= ops.length {
+            true ->
+                match found_count == 1u64 {
+                    true -> LocalViewHop {
+                            seg_start: found_start,
+                            seg_count: found_count_segs,
+                            step_shifted: found_shifted
+                        },
+                    false -> LocalViewHop {
+                            seg_start: op_paths.length +| 1u64,
+                            seg_count: found_count,
+                            step_shifted: false
+                        }
+                },
+            false -> {
+                let row: LocalViewOpRow = ops[idx];
+                let matches_dst: bool8 = row.destination_place == current_place && (row.kind == LOCAL_VIEW_OP_ESTABLISH_WHOLE || row.kind == LOCAL_VIEW_OP_SUBSLICE);
+                match !matches_dst {
+                    true -> find_unique_op(ops, op_paths, current_place, idx + 1u64, found_count, found_place, found_start, found_count_segs, found_shifted),
+                    false -> {
+                        let path_start: u64 = row.path_start;
+                        let path_count: u64 = row.path_count;
+                        match found_count > 0u64 || path_start > op_paths.length || path_count > op_paths.length - path_start {
+                            true -> LocalViewHop {
+                                    seg_start: op_paths.length +| 1u64,
+                                    seg_count: 2u64,
+                                    step_shifted: false
+                                },
+                            false -> {
+                                let last_kind: u8 = resolve_last_kind(op_paths, row.kind, path_start, path_count);
+                                let trimmed_count: u64 = match path_count > 0u64 && (last_kind == RSEG_ALL_ELEMENTS || last_kind == RSEG_FIXED_RANGE) {
+                                    true -> path_count - 1u64,
+                                    false -> path_count
+                                };
+                                let shifted: bool8 = row.kind == LOCAL_VIEW_OP_SUBSLICE || last_kind == RSEG_FIXED_RANGE;
+                                find_unique_op(ops, op_paths, current_place, idx + 1u64, 1u64, row.source_place, path_start, trimmed_count, shifted)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine resolve_last_kind(
+        op_paths: @[RefPathSeg],
+        row_kind: u8,
+        path_start: u64,
+        path_count: u64
+    ) -> u8 {
+        match row_kind == LOCAL_VIEW_OP_ESTABLISH_WHOLE && path_count > 0u64 {
+            false -> 0u8,
+            true -> {
+                let last_idx: u64 = path_start +| (path_count - 1u64);
+                match last_idx < op_paths.length {
+                    true -> op_paths[last_idx].kind,
+                    false -> 0u8
+                }
+            }
+        }
+    }
+
+    machine find_unique_source_place(
+        ops: @[LocalViewOpRow],
+        current_place: u64,
+        idx: u64
+    ) -> u64
+        requires idx <= ops.length
+        terminates by ops.length - idx {
+        match idx >= ops.length {
+            true -> 0u64,
+            false -> {
+                let row: LocalViewOpRow = ops[idx];
+                let matches_dst: bool8 = row.destination_place == current_place && (row.kind == LOCAL_VIEW_OP_ESTABLISH_WHOLE || row.kind == LOCAL_VIEW_OP_SUBSLICE);
+                match matches_dst {
+                    true -> row.source_place,
+                    false -> find_unique_source_place(ops, current_place, idx + 1u64)
+                }
+            }
+        }
+    }
+
+    machine replay_hops_rev(
+        op_paths: @[RefPathSeg],
+        hops: @[LocalViewHop],
+        remaining: u64,
+        prefix: @[RefPathSeg],
+        out: @mutable [RefPathSeg],
+        out_len: u64,
+        pending_shift: bool8,
+        backing_place: u64,
+        miss: LocalViewBackingResult
+    ) -> LocalViewBackingResult
+        requires remaining <= hops.length && out_len <= out.length
+        terminates by remaining {
+        transition remaining == 0u64 {
+            true -> {
+                let final_res: ShiftAppendOut = append_segs_shifted_loop(prefix, 0u64, prefix.length, 0u64, out, out_len, pending_shift);
+                match final_res.ok {
+                    true -> LocalViewBackingResult {
+                            found: true,
+                            backing_place: backing_place,
+                            out_count: final_res.out_len
+                        },
+                    false -> miss
+                }
+            },
+            false -> {
+                let hop: LocalViewHop = hops[remaining - 1u64];
+                match hop.seg_start > op_paths.length || hop.seg_count > op_paths.length - hop.seg_start {
+                    true -> miss,
+                    false -> {
+                        let step_res: ShiftAppendOut = append_segs_shifted_loop(op_paths, hop.seg_start, hop.seg_count, 0u64, out, out_len, pending_shift);
+                        match !step_res.ok {
+                            true -> miss,
+                            false ->
+                                replay_hops_rev(
+                                    op_paths,
+                                    hops,
+                                    remaining - 1u64,
+                                    prefix,
+                                    out,
+                                    step_res.out_len,
+                                    step_res.pending_shift || hop.step_shifted,
+                                    backing_place,
+                                    miss
+                                )
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine trace_hops(
+        ops: @[LocalViewOpRow],
+        op_paths: @[RefPathSeg],
+        current_place: u64,
+        hops: @mutable [LocalViewHop],
+        hop_count: u64,
+        remaining: u64,
+        prefix: @[RefPathSeg],
+        out: @mutable [RefPathSeg],
+        miss: LocalViewBackingResult
+    ) -> LocalViewBackingResult
+        requires hop_count <= hops.length && remaining <= hops.length - hop_count
+        terminates by remaining {
+        transition remaining == 0u64 {
+            true ->
+                match hop_count == 0u64 {
+                    true -> miss,
+                    false -> replay_hops_rev(op_paths, @hops[..], hop_count, prefix, out, 0u64, false, current_place, miss)
+                },
+            false -> {
+                let hop: LocalViewHop = find_unique_op(ops, op_paths, current_place, 0u64, 0u64, 0u64, 0u64, 0u64, false);
+                match hop.seg_start > op_paths.length {
+                    true ->
+                        match hop.seg_count == 0u64 && hop_count > 0u64 {
+                            true -> replay_hops_rev(op_paths, @hops[..], hop_count, prefix, out, 0u64, false, current_place, miss),
+                            false -> miss
+                        },
+                    false -> {
+                        let next_place: u64 = find_unique_source_place(ops, current_place, 0u64);
+                        match next_place == current_place || hop_count >= hops.length {
+                            true -> miss,
+                            false -> {
+                                hops[hop_count] = hop;
+                                trace_hops(ops, op_paths, next_place, hops, hop_count + 1u64, remaining - 1u64, prefix, out, miss)
+                            }
+                        }
+                    }
+                }
+            }
+        }
     }
 }
 

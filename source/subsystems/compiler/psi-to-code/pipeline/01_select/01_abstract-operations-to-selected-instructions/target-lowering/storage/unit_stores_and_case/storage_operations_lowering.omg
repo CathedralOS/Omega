@@ -2096,6 +2096,17 @@ public data CopyExtentSpec [copy] {
     shared_descriptor_copy_ok: bool8;
 }
 
+// Mirrors `leaf_copy.rs::copy_extent` (`25f255c0` / `#28473`): only arrival
+// parameters use `formal_storage_shape` to distinguish borrowed `ElementView`
+// formals from owned inline sequences; operation results always keep their
+// own `structural_shape` home.
+public machine select_copy_extent_uses_formal_shape(
+    has_arrival_parameter: bool8,
+    is_view_descriptor: bool8
+) -> bool8 {
+    has_arrival_parameter && is_view_descriptor
+}
+
 public machine lower_copy_extent(
     counts: @mutable LiveStorageCounts,
     homes: @mutable [HomeRequirement],

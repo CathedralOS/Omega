@@ -1824,3 +1824,88 @@ public machine test_unbounded_ref_establishment_and_transfers()
         }
     }
 }
+
+public machine test_resolve_local_element_view_backing_and_ambiguity()
+    satisfies ObservationsAndReferencesTests::run
+    crashes? Trap
+    reaches none {
+    let op_paths: [|ret|::RefPathSeg; 1] = [|ret|::RefPathSeg { kind: |ret|::RSEG_ALL_ELEMENTS, id: 0u64 }];
+    let ops: [|ret|::LocalViewOpRow; 2] = [
+        |ret|::LocalViewOpRow {
+            kind: |ret|::LOCAL_VIEW_OP_ESTABLISH_WHOLE,
+            destination_place: 2u64,
+            source_place: 1u64,
+            path_start: 0u64,
+            path_count: 1u64
+        },
+        |ret|::LocalViewOpRow {
+            kind: |ret|::LOCAL_VIEW_OP_SUBSLICE,
+            destination_place: 3u64,
+            source_place: 2u64,
+            path_start: 0u64,
+            path_count: 0u64
+        }
+    ];
+    let leaf_prefix: [|ret|::RefPathSeg; 2] = [
+        |ret|::RefPathSeg { kind: |ret|::RSEG_FIXED_INDEX, id: 0u64 },
+        |ret|::RefPathSeg { kind: |ret|::RSEG_FIELD, id: 7u64 }
+    ];
+    mutable hops: [|ret|::LocalViewHop; 4];
+    mutable combined: [|ret|::RefPathSeg; 4];
+
+    // Unshifted EstablishElementView(WholeCollection): FixedIndex(0).Field(7) preserved.
+    let full_res: |ret|::LocalViewBackingResult = |ret|::resolve_local_element_view_backing(
+        @ops[..],
+        @op_paths[..],
+        2u64,
+        @leaf_prefix[..],
+        @mutable hops[..],
+        @mutable combined[..]
+    );
+    require_true(full_res.found && full_res.backing_place == 1u64 && full_res.out_count == 2u64);
+    require_true(combined[0u64].kind == |ret|::RSEG_FIXED_INDEX && combined[1u64].kind == |ret|::RSEG_FIELD && combined[1u64].id == 7u64);
+
+    // Subslice shifts first FixedIndex to AllElements, matching FixedIndex(1).Field(7).
+    let sub_res: |ret|::LocalViewBackingResult = |ret|::resolve_local_element_view_backing(
+        @ops[..],
+        @op_paths[..],
+        3u64,
+        @leaf_prefix[..],
+        @mutable hops[..],
+        @mutable combined[..]
+    );
+    require_true(sub_res.found && sub_res.backing_place == 1u64 && sub_res.out_count == 2u64);
+    require_true(combined[0u64].kind == |ret|::RSEG_ALL_ELEMENTS && combined[1u64].kind == |ret|::RSEG_FIELD && combined[1u64].id == 7u64);
+    let stored: [|ret|::RefPathSeg; 2] = [
+        |ret|::RefPathSeg { kind: |ret|::RSEG_FIXED_INDEX, id: 1u64 },
+        |ret|::RefPathSeg { kind: |ret|::RSEG_FIELD, id: 7u64 }
+    ];
+    require_true(|ret|::element_view_relative_path_matches(@combined[0u64..2u64], @stored[..]));
+
+    // Ambiguous defining ops fail closed.
+    let amb_ops: [|ret|::LocalViewOpRow; 2] = [
+        |ret|::LocalViewOpRow {
+            kind: |ret|::LOCAL_VIEW_OP_ESTABLISH_WHOLE,
+            destination_place: 2u64,
+            source_place: 1u64,
+            path_start: 0u64,
+            path_count: 1u64
+        },
+        |ret|::LocalViewOpRow {
+            kind: |ret|::LOCAL_VIEW_OP_ESTABLISH_WHOLE,
+            destination_place: 2u64,
+            source_place: 4u64,
+            path_start: 0u64,
+            path_count: 1u64
+        }
+    ];
+    let amb_res: |ret|::LocalViewBackingResult = |ret|::resolve_local_element_view_backing(
+        @amb_ops[..],
+        @op_paths[..],
+        2u64,
+        @leaf_prefix[..],
+        @mutable hops[..],
+        @mutable combined[..]
+    );
+    require_true(!amb_res.found);
+}

@@ -1589,3 +1589,19 @@ public machine test_atomic_cell_reference_source_leaf_resolution()
     require_true(!|rg|::canonical_leaf_type_tag(|rg|::FIELD_TYPE_ATOMIC_BOUNDED_INT).has);
     require_true(!|rg|::canonical_leaf_type_tag(99u8).has);
 }
+
+public machine test_contiguous_primitive_store_field_admissible()
+    satisfies LegalizedOperationsTests::run
+    crashes? Trap {
+    // Direct non-fragmented scalar with no stored_scalar override and matching width -> accepted.
+    require_true(|si|::contiguous_primitive_store_field_admissible(false, true, true, false, false, 8u32, 8u32));
+    // Matching stored_scalar override -> accepted.
+    require_true(|si|::contiguous_primitive_store_field_admissible(false, true, true, true, true, 8u32, 8u32));
+    // Fragmented, non-scalar, mismatched scalar, mismatched stored_scalar, zero/mismatched byte width -> rejected.
+    require_true(!|si|::contiguous_primitive_store_field_admissible(true, true, true, false, false, 8u32, 8u32));
+    require_true(!|si|::contiguous_primitive_store_field_admissible(false, false, true, false, false, 8u32, 8u32));
+    require_true(!|si|::contiguous_primitive_store_field_admissible(false, true, false, false, false, 8u32, 8u32));
+    require_true(!|si|::contiguous_primitive_store_field_admissible(false, true, true, true, false, 8u32, 8u32));
+    require_true(!|si|::contiguous_primitive_store_field_admissible(false, true, true, false, false, 8u32, 1u32));
+    require_true(!|si|::contiguous_primitive_store_field_admissible(false, true, true, false, false, 0u32, 0u32));
+}

@@ -2145,3 +2145,13 @@ public machine test_borrowed_arrivals_heapsort_and_steady_state_merge()
     require_true(cleared.ok && cleared.merged && cleared.merged_source_count == 0u64);
     require_true(!left_slots[0u64].has_sources && !left_slots[1u64].has_sources);
 }
+
+public machine test_select_copy_extent_uses_formal_shape()
+    satisfies UnitStoresAndCaseTests::run
+    crashes? Trap
+    reaches none {
+    require_true(|sol|::select_copy_extent_uses_formal_shape(true, true));
+    require_true(!|sol|::select_copy_extent_uses_formal_shape(false, true));
+    require_true(!|sol|::select_copy_extent_uses_formal_shape(true, false));
+    require_true(!|sol|::select_copy_extent_uses_formal_shape(false, false));
+}

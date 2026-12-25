@@ -103,22 +103,7 @@ public machine test_value_transport_and_required_closure()
     ];
     let bindings: [|tbp|::EdgeValueBinding; 1] = [|tbp|::EdgeValueBinding { parameter: 4u64, argument: 2u64 }];
     mutable pending_buf: [u64; 16] = [
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64
+        0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64
     ];
     let z_edge: |tbp|::ValueDepEdge = |tbp|::ValueDepEdge { dependent: 0u64, source: 0u64 };
     mutable edge_buf: [|tbp|::ValueDepEdge; 16] = [
@@ -348,6 +333,135 @@ public machine test_foreign_scalar_backing_closure()
         false,
         @growing_origins[..],
         @self_call[..],
+        @mutable coords[..],
+        @mutable rev_edges[..],
+        @mutable grounded[..],
+        @mutable worklist[..]
+    ));
+}
+
+public machine test_foreign_scalar_backing_reachable_callers()
+    satisfies TransportBackingsAndParamsTests::run
+    crashes? Trap {
+    // 0 = entry, 1 = reachable helper, 2 = unreachable dead wrapper.
+    let entries: [u64; 1] = [0u64];
+    let edges: [|tbp|::DirectCallEdge; 1] = [|tbp|::DirectCallEdge { caller_fn: 0u64, callee_fn: 1u64 }];
+    let origins: [|tbp|::BackingOriginRule; 2] = [
+        |tbp|::BackingOriginRule {
+            fn_id: 1u64,
+            slot_id: 1u64,
+            kind: |tbp|::BACKING_ORIGIN_PARAMETER_INGRESS,
+            width_or_param: 0u64,
+            extra_step: 0u64,
+            has_extra_step: false
+        },
+        |tbp|::BackingOriginRule {
+            fn_id: 0u64,
+            slot_id: 10u64,
+            kind: |tbp|::BACKING_ORIGIN_DIRECT_WIDTH,
+            width_or_param: 8u64,
+            extra_step: 0u64,
+            has_extra_step: false
+        }
+    ];
+    // Dead wrapper (fn 2) passes a mismatched backing to helper (fn 1), while reachable entry (fn 0) passes 8-byte backing.
+    let calls: [|tbp|::ForeignCallIngress; 2] = [
+        |tbp|::ForeignCallIngress {
+            callee_fn: 1u64,
+            caller_fn: 0u64,
+            param_position: 0u64,
+            actual_slot: 10u64,
+            actual_step_len: 0u64,
+            actual_step0: 0u64
+        },
+        |tbp|::ForeignCallIngress {
+            callee_fn: 1u64,
+            caller_fn: 2u64,
+            param_position: 0u64,
+            actual_slot: 99u64,
+            actual_step_len: 0u64,
+            actual_step0: 0u64
+        }
+    ];
+    mutable reachable: [bool8; 3];
+    mutable reach_work: [u64; 3];
+    mutable filtered: [|tbp|::ForeignCallIngress; 2];
+    mutable coords: [|tbp|::BackingCoord; 8];
+    mutable rev_edges: [|tbp|::ReverseDepEdge; 8];
+    mutable grounded: [bool8; 8];
+    mutable worklist: [u64; 8];
+
+    // Reachable helper ignores dead caller fn 2 and matches 8-byte backing from entry fn 0.
+    assert_true(|tbp|::matches_foreign_scalar_backing_reachable(
+        1u64,
+        1u64,
+        8u64,
+        3u64,
+        @entries[..],
+        @edges[..],
+        false,
+        @origins[..],
+        @calls[..],
+        @mutable reachable[..],
+        @mutable reach_work[..],
+        @mutable filtered[..],
+        @mutable coords[..],
+        @mutable rev_edges[..],
+        @mutable grounded[..],
+        @mutable worklist[..]
+    ));
+    // Unreachable wrapper fn 2 returns true when closed, false when unresolved_callable_ingress is true.
+    assert_true(|tbp|::matches_foreign_scalar_backing_reachable(
+        2u64,
+        1u64,
+        8u64,
+        3u64,
+        @entries[..],
+        @edges[..],
+        false,
+        @origins[..],
+        @calls[..],
+        @mutable reachable[..],
+        @mutable reach_work[..],
+        @mutable filtered[..],
+        @mutable coords[..],
+        @mutable rev_edges[..],
+        @mutable grounded[..],
+        @mutable worklist[..]
+    ));
+    assert_true(!|tbp|::matches_foreign_scalar_backing_reachable(
+        2u64,
+        1u64,
+        8u64,
+        3u64,
+        @entries[..],
+        @edges[..],
+        true,
+        @origins[..],
+        @calls[..],
+        @mutable reachable[..],
+        @mutable reach_work[..],
+        @mutable filtered[..],
+        @mutable coords[..],
+        @mutable rev_edges[..],
+        @mutable grounded[..],
+        @mutable worklist[..]
+    ));
+    // Extra external entry making fn 2 reachable turns fn 2's mismatched call into a failure.
+    let extra_entries: [u64; 2] = [0u64, 2u64];
+    assert_true(!|tbp|::matches_foreign_scalar_backing_reachable(
+        1u64,
+        1u64,
+        8u64,
+        3u64,
+        @extra_entries[..],
+        @edges[..],
+        false,
+        @origins[..],
+        @calls[..],
+        @mutable reachable[..],
+        @mutable reach_work[..],
+        @mutable filtered[..],
         @mutable coords[..],
         @mutable rev_edges[..],
         @mutable grounded[..],

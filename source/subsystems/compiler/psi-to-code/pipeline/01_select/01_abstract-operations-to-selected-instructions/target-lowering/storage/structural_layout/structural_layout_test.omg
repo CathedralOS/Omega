@@ -3164,3 +3164,139 @@ public machine test_wired_all_structural_layout_entrypoints(
     let empty_fields: [|layout_base|::StructuralFieldRow; 0] = [];
     require_true(!|sle|::sl_find_live_field_by_identifier(@empty_fields[..], 0u64, 0u64, 1u32).found);
 }
+
+public machine test_primitive_leaf_projection_sum_case_scalar_and_mismatched_stored_scalar(
+    test_buffers: @mutable StructuralLayoutTestBuffers
+)
+    satisfies StructuralLayoutTests::run
+    crashes? Trap {
+    let u64_scalar: |layout_base|::ScalarDescriptor = |layout_base|::ScalarDescriptor {
+        kind: |layout_base|::SCALAR_KIND_FIXED_INTEGER,
+        sign: |layout_base|::SCALAR_SIGN_UNSIGNED,
+        bit_width: 64u16,
+        is_compare_exchange_only: false,
+        is_atomic_supported: true
+    };
+    let u8_scalar: |layout_base|::ScalarDescriptor = |layout_base|::ScalarDescriptor {
+        kind: |layout_base|::SCALAR_KIND_FIXED_INTEGER,
+        sign: |layout_base|::SCALAR_SIGN_UNSIGNED,
+        bit_width: 8u16,
+        is_compare_exchange_only: false,
+        is_atomic_supported: true
+    };
+    let field_rows: [|layout_base|::StructuralFieldRow; 2] = [
+        |layout_base|::StructuralFieldRow {
+            field_identity: 3u32,
+            field_identifier: 3u32,
+            is_erased_relevance: false,
+            field_type_kind: |layout_base|::FIELD_TYPE_SCALAR,
+            scalar: u64_scalar,
+            structural_target: 0u64,
+            inline_carrier_type: 0u64,
+            byte_carrier_kind: 0u8,
+            byte_carrier_access: 0u8,
+            byte_capacity: 0u64,
+            storage_kind: |layout_base|::STORAGE_KIND_NONE,
+            storage_byte_offset: 0u64,
+            has_stored_scalar: false,
+            stored_scalar: |layout_base|::empty_scalar_descriptor(),
+            storage_element_stride: 0u64,
+            fragment_start: 0u64,
+            fragment_count: 0u64,
+            field_shape: |layout_base|::ValueShape { byte_size: 8u32, alignment: 8u16, is_valid: true },
+            field_shape_error: 0u8
+        },
+        |layout_base|::StructuralFieldRow {
+            field_identity: 4u32,
+            field_identifier: 4u32,
+            is_erased_relevance: false,
+            field_type_kind: |layout_base|::FIELD_TYPE_SCALAR,
+            scalar: u64_scalar,
+            structural_target: 0u64,
+            inline_carrier_type: 0u64,
+            byte_carrier_kind: 0u8,
+            byte_carrier_access: 0u8,
+            byte_capacity: 0u64,
+            storage_kind: |layout_base|::STORAGE_KIND_SCALAR,
+            storage_byte_offset: 16u64,
+            has_stored_scalar: true,
+            stored_scalar: u8_scalar,
+            storage_element_stride: 0u64,
+            fragment_start: 0u64,
+            fragment_count: 0u64,
+            field_shape: |layout_base|::ValueShape { byte_size: 1u32, alignment: 1u16, is_valid: true },
+            field_shape_error: 0u8
+        }
+    ];
+    let placed_layouts: [|layout_base|::PlacedFieldLayoutRow; 2] = [
+        |layout_base|::PlacedFieldLayoutRow {
+            byte_offset: 8u32,
+            shape: |layout_base|::ValueShape { byte_size: 8u32, alignment: 8u16, is_valid: true }
+        },
+        |layout_base|::PlacedFieldLayoutRow {
+            byte_offset: 16u32,
+            shape: |layout_base|::ValueShape { byte_size: 1u32, alignment: 1u16, is_valid: true }
+        }
+    ];
+    let sum_cases: [|layout_base|::SumCaseRow; 2] = [
+        |layout_base|::SumCaseRow {
+            case_identity: 1u32,
+            field_start: 0u64,
+            field_count: 2u64,
+            placed_offset_start: 0u64,
+            placed_offset_count: 2u64
+        },
+        |layout_base|::SumCaseRow {
+            case_identity: 2u32,
+            field_start: 0u64,
+            field_count: 0u64,
+            placed_offset_start: 0u64,
+            placed_offset_count: 0u64
+        }
+    ];
+    let type_rows: [|layout_base|::StructuralTypeRow; 1] = [|layout_base|::StructuralTypeRow { type_identity: 1u64, shape_kind: |layout_base|::SHAPE_KIND_SUM, shape: |layout_base|::ValueShape { byte_size: 24u32, alignment: 8u16, is_valid: true }, shape_layout_error: 0u8, has_scalar_storage: false, scalar: |layout_base|::empty_scalar_descriptor(), has_scalar_restriction: false, scalar_restriction_field_kind: 0u8, element_or_referent_type: 0u64, access_kind: 0u8, has_literal_length: false, literal_length: 0u64, byte_carrier_kind: 0u8, byte_capacity: 0u64, owned_elements_offset: 0u32, owned_sequence_error: 0u8, field_start: 0u64, field_count: 0u64, case_start: 0u64, case_count: 2u64, common_layout_start: 0u64, common_layout_count: 0u64, has_sum_layout: true, sum_layout_error: 0u8 }];
+    let empty_fragments: [|layout_base|::AuthoredBitFragmentRow; 0] = [];
+    let case_seg: |layout_base|::PathSegment = |layout_base|::PathSegment {
+        kind: |layout_base|::SEGMENT_KIND_CASE,
+        field_identity: 0u32,
+        case_identity: 1u32,
+        fixed_index: 0u64,
+        index_value: 0u64,
+        obligation_identity: 0u64,
+        range_start: 0u64,
+        range_end: 0u64
+    };
+    let direct_path: [|layout_base|::PathSegment; 2] = [case_seg, make_field_segment(3u32)];
+    let ok_res: |reference_projections|::PrimitiveProjectionResult = |reference_projections|::primitive_leaf_projection(
+        @type_rows[..],
+        1u64,
+        @field_rows[..],
+        @sum_cases[..],
+        @placed_layouts[..],
+        @empty_fragments[..],
+        1u64,
+        @direct_path[..],
+        2u64,
+        @mutable test_buffers.pointer_slots[..],
+        @mutable test_buffers.output_indices[..],
+        @mutable test_buffers.scratch_indices[..]
+    );
+    require_true(ok_res.valid && ok_res.leaf.byte_offset == 8u32 && ok_res.scalar.bit_width == 64u16);
+
+    let mismatched_path: [|layout_base|::PathSegment; 2] = [case_seg, make_field_segment(4u32)];
+    let bad_res: |reference_projections|::PrimitiveProjectionResult = |reference_projections|::primitive_leaf_projection(
+        @type_rows[..],
+        1u64,
+        @field_rows[..],
+        @sum_cases[..],
+        @placed_layouts[..],
+        @empty_fragments[..],
+        1u64,
+        @mismatched_path[..],
+        2u64,
+        @mutable test_buffers.pointer_slots[..],
+        @mutable test_buffers.output_indices[..],
+        @mutable test_buffers.scratch_indices[..]
+    );
+    require_true(!bad_res.valid);
+}

@@ -1813,3 +1813,98 @@ public machine test_csr_base_view_and_exit_jump_bfs_above_256_items()
     require_true(exits[0u64] && exits[150u64] && exits[298u64]);
     require_true(!exits[299u64]);
 }
+
+public machine test_edge_transported_registers_excluded_from_pure_cse()
+    satisfies ViewDescriptorLoadsTests::run
+    crashes? Trap {
+    mutable edge_marks: [bool8; 8];
+    let pairs: [|hpc|::EdgeTransportRegPair; 1] = [|hpc|::EdgeTransportRegPair { argument_register: 1u32, parameter_register: 2u32 }];
+    |hpc|::fill_edge_transported_registers(@pairs[..], @mutable edge_marks[..]);
+    require_true(edge_marks[1u64] && edge_marks[2u64] && !edge_marks[3u64]);
+
+    let insts: [|hpc|::PureCseInst; 3] = [
+        // r1 (edge arg) defines MaterializeI64 42 -> must NOT populate dom_exprs.
+        |hpc|::PureCseInst {
+            is_call_barrier: false,
+            is_ordinary_call: false,
+            is_pure_expr: true,
+            expr_kind: |vdl|::EXPR_MATERIALIZE_I64,
+            operand0: 0u32,
+            operand1: 0u32,
+            operand2: 0u32,
+            immediate: 42u64,
+            float_format_tag: 0u8,
+            destination_register: 1u32,
+            destination_type_tag: 1u8,
+            can_substitute_destination: true
+        },
+        // r3 (non-edge) defines MaterializeI64 42 -> must NOT reuse r1, records r3.
+        |hpc|::PureCseInst {
+            is_call_barrier: false,
+            is_ordinary_call: false,
+            is_pure_expr: true,
+            expr_kind: |vdl|::EXPR_MATERIALIZE_I64,
+            operand0: 0u32,
+            operand1: 0u32,
+            operand2: 0u32,
+            immediate: 42u64,
+            float_format_tag: 0u8,
+            destination_register: 3u32,
+            destination_type_tag: 1u8,
+            can_substitute_destination: true
+        },
+        // r4 defines MaterializeI64 42 -> reuses r3.
+        |hpc|::PureCseInst {
+            is_call_barrier: false,
+            is_ordinary_call: false,
+            is_pure_expr: true,
+            expr_kind: |vdl|::EXPR_MATERIALIZE_I64,
+            operand0: 0u32,
+            operand1: 0u32,
+            operand2: 0u32,
+            immediate: 42u64,
+            float_format_tag: 0u8,
+            destination_register: 4u32,
+            destination_type_tag: 1u8,
+            can_substitute_destination: true
+        }
+    ];
+    mutable dom_exprs: [|hpc|::PureCseBinding; 4];
+    mutable local_exprs: [|hpc|::PureCseBinding; 4];
+    mutable imm64_of_vreg: [|hpc|::Imm64Binding; 4];
+    mutable cross_call_fp: [|hpc|::CrossCallFpBinding; 4];
+    mutable ext_fp: [u32; 4];
+    mutable subs: [u32; 8];
+    init_subs(@mutable subs[..], 0u64);
+    let res: |hpc|::PureCseBlockResult = |hpc|::scan_block_pure_cse_with_edge_transport(
+        @insts[..],
+        false,
+        0u64,
+        @edge_marks[..],
+        @mutable dom_exprs[..],
+        0u64,
+        @mutable local_exprs[..],
+        @mutable imm64_of_vreg[..],
+        @mutable cross_call_fp[..],
+        @mutable ext_fp[..],
+        @mutable subs[..]
+    );
+    require_true(res.reused_count == 1u64 && res.dom_expr_count == 0u64);
+    require_true(local_exprs[0u64].register_id == 3u32);
+    require_true(subs[3u64] == 3u32 && subs[4u64] == 3u32);
+
+    machine init_subs(
+        s: @mutable [u32],
+        idx: u64
+    )
+        requires idx <= s.length && s.length <= 4294967295u64
+        terminates by s.length - idx {
+        match idx >= s.length {
+            true -> {},
+            false -> {
+                s[idx] = idx as u32;
+                init_subs(s, idx + 1u64)
+            }
+        }
+    }
+}

@@ -742,3 +742,18 @@ public machine test_is_range_covered_into_heapsort_128_intervals()
     // 4. Undersized scratch fails closed to false.
     require_true(!|lsf|::is_range_covered_into(@written[..], 7u32, 0u32, 512u32, @mutable scratch[0u64..64u64]));
 }
+
+public machine test_edge_transported_registers_excluded_from_forwarding()
+    satisfies LocalSlotForwardingTests::run
+    crashes? Trap {
+    let edge_marks: [bool8; 4] = [false, true, false, false];
+    // Non-transported SSA value is eligible; edge-transported or edge-only parameter is refused.
+    require_true(|lsf|::is_forwardable_local_value_source(true, false, false, false, @edge_marks[..], 0u32));
+    require_true(!|lsf|::is_forwardable_local_value_source(true, false, false, false, @edge_marks[..], 1u32));
+    require_true(!|lsf|::is_forwardable_local_value_source(false, false, false, false, @edge_marks[..], 2u32));
+    require_true(!|lsf|::is_forwardable_local_value_source(true, true, false, false, @edge_marks[..], 0u32));
+    require_true(!|lsf|::is_forwardable_local_value_source(true, false, true, false, @edge_marks[..], 0u32));
+    require_true(!|lsf|::is_forwardable_local_value_source(true, false, false, true, @edge_marks[..], 0u32));
+    // Out-of-bounds register id fails closed.
+    require_true(!|lsf|::is_forwardable_local_value_source(true, false, false, false, @edge_marks[..], 9u32));
+}

@@ -853,6 +853,50 @@ public machine resolve_substitution_chain(
     }
 }
 
+public data EdgeTransportRegPair [copy] {
+    argument_register: u32;
+    parameter_register: u32;
+}
+
+// Mirrors `fill_edge_transported_registers` (`8096446e` / `#28530`): marks both
+// edge-transfer `argument` and `parameter` registers so pure CSE and cross-call
+// float-constant reuse leave edge-transported registers untouched.
+public machine fill_edge_transported_registers(
+    pairs: @[EdgeTransportRegPair],
+    edge_transported: @mutable [bool8]
+) {
+    mark_loop(pairs, edge_transported, 0u64)
+
+    machine mark_loop(
+        pairs: @[EdgeTransportRegPair],
+        marks: @mutable [bool8],
+        pair_index: u64
+    )
+        requires pair_index <= pairs.length
+        terminates by pairs.length - pair_index {
+        transition pair_index < pairs.length {
+            false -> {},
+            true -> {
+                let arg_slot: u64 = pairs[pair_index].argument_register as u64;
+                let param_slot: u64 = pairs[pair_index].parameter_register as u64;
+                match arg_slot < marks.length {
+                    true -> {
+                        marks[arg_slot] = true;
+                    },
+                    false -> {}
+                };
+                match param_slot < marks.length {
+                    true -> {
+                        marks[param_slot] = true;
+                    },
+                    false -> {}
+                };
+                mark_loop(pairs, marks, pair_index + 1u64)
+            }
+        }
+    }
+}
+
 // 1:1 port of `reuse_pure_expressions::scan_block`, including call-barrier clearing,
 // same-block vs dominator-tree CSE, `MaterializeI64` -> `BitsToFloat32/64` constant
 // tracking, and bounded cross-call scalar-float constant reuse.
@@ -860,6 +904,40 @@ public machine scan_block_pure_cse(
     instructions: @[PureCseInst],
     block_has_call: bool8,
     max_cross_call_fp_consts: u64,
+    dom_exprs: @mutable [PureCseBinding],
+    initial_dom_expr_count: u64,
+    local_exprs: @mutable [PureCseBinding],
+    imm64_of_vreg: @mutable [Imm64Binding],
+    cross_call_fp_consts: @mutable [CrossCallFpBinding],
+    extended_fp_consts: @mutable [u32],
+    substitutions: @mutable [u32]
+) -> PureCseBlockResult
+    requires instructions.length <= 1048576u64
+    requires initial_dom_expr_count <= dom_exprs.length {
+    let empty_marks: [bool8; 0] = [];
+    scan_block_pure_cse_with_edge_transport(
+        instructions,
+        block_has_call,
+        max_cross_call_fp_consts,
+        @empty_marks[..],
+        dom_exprs,
+        initial_dom_expr_count,
+        local_exprs,
+        imm64_of_vreg,
+        cross_call_fp_consts,
+        extended_fp_consts,
+        substitutions
+    )
+}
+
+// Same as `scan_block_pure_cse`, additionally skipping `cross_call_fp_consts`,
+// `local_exprs`, and `dom_exprs` insertion for any destination register flagged in
+// `edge_transported` (when non-empty, out-of-range destinations also fail closed).
+public machine scan_block_pure_cse_with_edge_transport(
+    instructions: @[PureCseInst],
+    block_has_call: bool8,
+    max_cross_call_fp_consts: u64,
+    edge_transported: @[bool8],
     dom_exprs: @mutable [PureCseBinding],
     initial_dom_expr_count: u64,
     local_exprs: @mutable [PureCseBinding],
@@ -883,6 +961,7 @@ public machine scan_block_pure_cse(
         instructions,
         block_has_call,
         max_cross_call_fp_consts,
+        edge_transported,
         dom_exprs,
         local_exprs,
         imm64_of_vreg,
@@ -971,6 +1050,7 @@ public machine scan_block_pure_cse(
         instructions: @[PureCseInst],
         block_has_call: bool8,
         max_cross_call_fp_consts: u64,
+        edge_transported: @[bool8],
         dom_exprs: @mutable [PureCseBinding],
         local_exprs: @mutable [PureCseBinding],
         imm64_of_vreg: @mutable [Imm64Binding],
@@ -1017,6 +1097,7 @@ public machine scan_block_pure_cse(
                             instructions,
                             block_has_call,
                             max_cross_call_fp_consts,
+                            edge_transported,
                             dom_exprs,
                             local_exprs,
                             imm64_of_vreg,
@@ -1034,6 +1115,7 @@ public machine scan_block_pure_cse(
                                     instructions,
                                     block_has_call,
                                     max_cross_call_fp_consts,
+                                    edge_transported,
                                     dom_exprs,
                                     local_exprs,
                                     imm64_of_vreg,
@@ -1142,6 +1224,7 @@ public machine scan_block_pure_cse(
                                             instructions,
                                             block_has_call,
                                             max_cross_call_fp_consts,
+                                            edge_transported,
                                             dom_exprs,
                                             local_exprs,
                                             imm64_of_vreg,
@@ -1153,7 +1236,8 @@ public machine scan_block_pure_cse(
                                         )
                                     },
                                     false -> {
-                                        let existing_fp: FpLookupResult = match has_fp_key {
+                                        let allow_record: bool8 = edge_transported.length == 0u64 || (dest_slot < edge_transported.length && !edge_transported[dest_slot]);
+                                        let existing_fp: FpLookupResult = match allow_record && has_fp_key {
                                             true ->
                                                 find_cross_call_fp(
                                                     @cross_call_fp_consts[..],
@@ -1165,7 +1249,7 @@ public machine scan_block_pure_cse(
                                                 ),
                                             false -> FpLookupResult { found: true, register_id: 0u32, call_epoch: 0u64 }
                                         };
-                                        let next_fp_count: u64 = match has_fp_key && !existing_fp.found && counts.cross_call_fp_count < cross_call_fp_consts.length {
+                                        let next_fp_count: u64 = match allow_record && has_fp_key && !existing_fp.found && counts.cross_call_fp_count < cross_call_fp_consts.length {
                                             true -> {
                                                 cross_call_fp_consts[counts.cross_call_fp_count] = CrossCallFpBinding {
                                                     format_tag: fp_format,
@@ -1183,14 +1267,14 @@ public machine scan_block_pure_cse(
                                             register_id: inst.destination_register,
                                             type_tag: inst.destination_type_tag
                                         };
-                                        let next_local_count: u64 = match same_block_only && counts.local_expr_count < local_exprs.length {
+                                        let next_local_count: u64 = match allow_record && same_block_only && counts.local_expr_count < local_exprs.length {
                                             true -> {
                                                 local_exprs[counts.local_expr_count] = binding;
                                                 counts.local_expr_count + 1u64
                                             },
                                             false -> counts.local_expr_count
                                         };
-                                        let next_dom_count: u64 = match !same_block_only && counts.dom_expr_count < dom_exprs.length {
+                                        let next_dom_count: u64 = match allow_record && !same_block_only && counts.dom_expr_count < dom_exprs.length {
                                             true -> {
                                                 dom_exprs[counts.dom_expr_count] = binding;
                                                 counts.dom_expr_count + 1u64
@@ -1210,6 +1294,7 @@ public machine scan_block_pure_cse(
                                             instructions,
                                             block_has_call,
                                             max_cross_call_fp_consts,
+                                            edge_transported,
                                             dom_exprs,
                                             local_exprs,
                                             imm64_of_vreg,

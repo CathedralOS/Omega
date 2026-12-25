@@ -1017,3 +1017,33 @@ public machine test_wired_views_literals_and_writes_entrypoints()
     let len_bad: |bev|::BevVregResult = |bev|::emit_byte_sequence_length(@mutable bev_st, @mutable bev_insts[..], @mutable bev_fps[..], len_spec);
     assert_true(len_bad.status == |bev|::BEV_ERR_INVALID);
 }
+
+public machine test_wide_element_view_width_and_location()
+    satisfies StructuralViewsLiteralsAndWritesTests::run
+    crashes? Trap {
+    assert_true(|bev|::wide_element_view_mem_bytes(64u64) == 0u32);
+    assert_true(|bev|::wide_element_view_mem_bytes(65u64) == 9u32);
+    assert_true(|bev|::wide_element_view_mem_bytes(128u64) == 16u32);
+    assert_true(|bev|::wide_element_view_mem_bytes(4096u64) == 512u32);
+    assert_true(|bev|::wide_element_view_mem_bytes(4097u64) == 0u32);
+    assert_true(|bev|::validate_element_view_access_width(true, 128u64, 16u32) == |bev|::BEV_OK);
+    assert_true(|bev|::validate_element_view_access_width(true, 128u64, 8u32) == |bev|::BEV_ERR_CUSTODY);
+    assert_true(|bev|::validate_element_view_access_width(false, 0u64, 8u32) == |bev|::BEV_OK);
+    assert_true(|bev|::validate_element_view_access_width(false, 0u64, 16u32) == |bev|::BEV_ERR_INVALID);
+
+    mutable bev_st: |bev|::BevEmitState;
+    bev_st.next_vreg = 10u32;
+    mutable bev_insts: [|bev|::BevEmittedInst; 8];
+    mutable spec: |bev|::ElementViewReadSpec;
+    spec.has_result = true;
+    spec.index_is_u64 = true;
+    spec.runtime_indices_match = true;
+    spec.fallback_stride = 16u32;
+    spec.fallback_backing_vreg = 1u32;
+    spec.index_vreg = 2u32;
+    spec.byte_count = 16u32;
+    let wide_ok: |bev|::ElementViewReadLocationResult = |bev|::resolve_element_view_read_location(@mutable bev_st, @mutable bev_insts[..], spec, true, 128u64);
+    assert_true(wide_ok.status == |bev|::BEV_OK && wide_ok.stride == 16u32 && wide_ok.byte_count == 16u32);
+    let wide_bad: |bev|::ElementViewReadLocationResult = |bev|::resolve_element_view_read_location(@mutable bev_st, @mutable bev_insts[..], spec, true, 256u64);
+    assert_true(wide_bad.status == |bev|::BEV_ERR_CUSTODY);
+}

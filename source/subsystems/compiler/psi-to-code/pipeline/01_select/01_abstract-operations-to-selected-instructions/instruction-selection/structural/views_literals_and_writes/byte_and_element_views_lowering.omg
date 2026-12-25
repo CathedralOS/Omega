@@ -1302,105 +1302,225 @@ machine emit_normalize_load(
     }
 }
 
+public data ElementViewReadLocationResult [copy] {
+    status: u8;
+    pointer: u32;
+    addr_vreg: u32;
+    stride: u32;
+    byte_offset: u32;
+    byte_count: u32;
+    zero_offset_folded: bool8;
+}
+
+// Mirrors `wide_integer::mem_bytes` for `65..=4096`-bit wide integers (`a8502632` / `#28504`).
+public machine wide_element_view_mem_bytes(
+    bit_width: u64
+) -> u32 {
+    match bit_width > 64u64 && bit_width <= 4096u64 {
+        true -> ((bit_width + 7u64) / 8u64) as u32,
+        false -> 0u32
+    }
+}
+
+// Mirrors the wide-integer width check in `emit_wide_element_read` (`storage.rs`)
+// and `element_view_write::write` (`a8502632` / `#28504`): requires `byte_count`
+// to match `mem_bytes(bit_width)` for `65..=4096`-bit wide integers, or `{1,2,4,8}`
+// for narrow scalars.
+public machine validate_element_view_access_width(
+    is_wide: bool8,
+    wide_bit_width: u64,
+    byte_count: u32
+) -> u8 {
+    match is_wide {
+        true -> {
+            let expected: u32 = wide_element_view_mem_bytes(wide_bit_width);
+            match expected > 0u32 && byte_count == expected {
+                true -> BEV_OK,
+                false -> BEV_ERR_CUSTODY
+            }
+        },
+        false ->
+            match byte_count == 1u32 || byte_count == 2u32 || byte_count == 4u32 || byte_count == 8u32 {
+                true -> BEV_OK,
+                false -> BEV_ERR_INVALID
+            }
+    }
+}
+
+// Shared element-view read address/location resolver matching
+// `element_views.rs::element_view_read_location` (`a8502632` / `#28504`) so both
+// narrow scalar and `65..=4096`-bit wide-integer element reads share addressing.
+public machine resolve_element_view_read_location(
+    st: @mutable BevEmitState,
+    insts: @mutable [BevEmittedInst],
+    spec: ElementViewReadSpec,
+    is_wide: bool8,
+    wide_bit_width: u64
+) -> ElementViewReadLocationResult {
+    let err_out: ElementViewReadLocationResult = ElementViewReadLocationResult {
+        status: BEV_ERR_INVALID,
+        pointer: 0u32,
+        addr_vreg: 0u32,
+        stride: 0u32,
+        byte_offset: spec.byte_offset,
+        byte_count: spec.byte_count,
+        zero_offset_folded: false
+    };
+    let use_active: bool8 = spec.path_is_empty && spec.has_active_view;
+    let stride: u32 = match use_active {
+        true -> spec.active_view.element_stride,
+        false -> spec.fallback_stride
+    };
+    let width_status: u8 = validate_element_view_access_width(is_wide, wide_bit_width, spec.byte_count);
+    transition !spec.has_result || !spec.index_is_u64 || !spec.runtime_indices_match || stride == 0u32 {
+        true -> err_out,
+        false ->
+            match width_status != BEV_OK {
+                true ->
+                    ElementViewReadLocationResult {
+                        status: width_status,
+                        pointer: 0u32,
+                        addr_vreg: 0u32,
+                        stride: stride,
+                        byte_offset: spec.byte_offset,
+                        byte_count: spec.byte_count,
+                        zero_offset_folded: false
+                    },
+                false -> {
+                    let pointer: u32 = match use_active {
+                        true -> spec.active_view.backing_pointer,
+                        false -> spec.fallback_backing_vreg
+                    };
+                    let addr: BevVregResult = resolve_addr(st, insts, spec, use_active, pointer, stride);
+                    match addr.status != BEV_OK {
+                        true ->
+                            ElementViewReadLocationResult {
+                                status: addr.status,
+                                pointer: pointer,
+                                addr_vreg: 0u32,
+                                stride: stride,
+                                byte_offset: spec.byte_offset,
+                                byte_count: spec.byte_count,
+                                zero_offset_folded: false
+                            },
+                        false ->
+                            ElementViewReadLocationResult {
+                                status: BEV_OK,
+                                pointer: pointer,
+                                addr_vreg: addr.vreg,
+                                stride: stride,
+                                byte_offset: spec.byte_offset,
+                                byte_count: spec.byte_count,
+                                zero_offset_folded: addr.zero_offset_folded
+                            }
+                    }
+                }
+            }
+    }
+
+    machine resolve_addr(
+        st: @mutable BevEmitState,
+        insts: @mutable [BevEmittedInst],
+        spec: ElementViewReadSpec,
+        use_active: bool8,
+        pointer: u32,
+        stride: u32
+    ) -> BevVregResult {
+        match !use_active {
+            true -> emit_add_scaled_stride_bev(st, insts, pointer, spec.index_vreg, stride as u64),
+            false -> {
+                let sc: BevVregResult = emit_scale_by_stride(st, insts, spec.index_vreg, stride as u64);
+                match sc.status != BEV_OK {
+                    true -> sc,
+                    false -> {
+                        let phys: BevVregResult = match spec.active_view.has_byte_offset {
+                            true -> add_active_offset(st, insts, spec.active_view.byte_offset, sc.vreg),
+                            false -> sc
+                        };
+                        match phys.status != BEV_OK {
+                            true -> phys,
+                            false -> emit_bva(st, insts, pointer, phys.vreg)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine add_active_offset(
+        st: @mutable BevEmitState,
+        insts: @mutable [BevEmittedInst],
+        base_offset: u32,
+        scaled_vreg: u32
+    ) -> BevVregResult {
+        let keys: BevConstraintKeys = st.keys;
+        let sum: BevVregResult = alloc_vreg(st);
+        match sum.status != BEV_OK {
+            true -> sum,
+            false -> {
+                let ap: u8 = push_inst(st, insts, mk_inst2(BIK_EXACT_ADD_I64, keys.add_i64, 0u64, 0u32, 0u8, 3u8, base_offset, scaled_vreg, sum.vreg));
+                match ap != BEV_OK {
+                    true -> BevVregResult { status: ap, vreg: 0u32, zero_offset_folded: false },
+                    false -> sum
+                }
+            }
+        }
+    }
+}
+
 public machine emit_element_view_read(
     st: @mutable BevEmitState,
     insts: @mutable [BevEmittedInst],
     fps: @mutable [BevEmittedFootprint],
     spec: ElementViewReadSpec
 ) -> BevVregResult {
-    let use_active: bool8 = spec.path_is_empty && spec.has_active_view;
-    let stride: u32 = match use_active {
-        true -> spec.active_view.element_stride,
-        false -> spec.fallback_stride
-    };
-    let width_ok: bool8 = spec.byte_count == 1u32 || spec.byte_count == 2u32 || spec.byte_count == 4u32 || spec.byte_count == 8u32;
-    transition !spec.has_result || !spec.index_is_u64 || !spec.runtime_indices_match || stride == 0u32 || !width_ok {
+    let location: ElementViewReadLocationResult = resolve_element_view_read_location(st, insts, spec, false, 0u64);
+    transition location.status != BEV_OK {
         true -> BevVregResult {
-                status: BEV_ERR_INVALID,
+                status: location.status,
                 vreg: 0u32,
                 zero_offset_folded: false
             },
         false -> {
-            let pointer: u32 = match use_active {
-                true -> spec.active_view.backing_pointer,
-                false -> spec.fallback_backing_vreg
+            let direct_disp: bool8 = |vlw|::admits_memory_displacement(st.arch, location.byte_offset, location.byte_count);
+            let load_base: BevVregResult = match direct_disp {
+                true -> BevVregResult {
+                        status: BEV_OK,
+                        vreg: location.addr_vreg,
+                        zero_offset_folded: location.zero_offset_folded
+                    },
+                false -> emit_addr_off(st, insts, location.addr_vreg, location.byte_offset)
             };
-            let addr: BevVregResult = match !use_active {
-                true -> emit_add_scaled_stride_bev(st, insts, pointer, spec.index_vreg, stride as u64),
+            let disp: u32 = match direct_disp {
+                true -> location.byte_offset,
+                false -> 0u32
+            };
+            transition load_base.status != BEV_OK {
+                true -> load_base,
                 false -> {
-                    let sc: BevVregResult = emit_scale_by_stride(st, insts, spec.index_vreg, stride as u64);
-                    match sc.status != BEV_OK {
-                        true -> sc,
-                        false -> {
-                            let phys: BevVregResult = match spec.active_view.has_byte_offset {
-                                true -> {
-                                    let keys: BevConstraintKeys = st.keys;
-                                    let sum: BevVregResult = alloc_vreg(st);
-                                    match sum.status != BEV_OK {
-                                        true -> sum,
-                                        false -> {
-                                            let ap: u8 = push_inst(
-                                                st,
-                                                insts,
-                                                mk_inst2(BIK_EXACT_ADD_I64, keys.add_i64, 0u64, 0u32, 0u8, 3u8, spec.active_view.byte_offset, sc.vreg, sum.vreg)
-                                            );
-                                            match ap != BEV_OK {
-                                                true -> BevVregResult { status: ap, vreg: 0u32, zero_offset_folded: false },
-                                                false -> sum
-                                            }
-                                        }
-                                    }
-                                },
-                                false -> sc
-                            };
-                            match phys.status != BEV_OK {
-                                true -> phys,
-                                false -> emit_bva(st, insts, pointer, phys.vreg)
-                            }
+                    let fp_st: u8 = push_fp(
+                        st,
+                        fps,
+                        BevEmittedFootprint {
+                            role: BFP_READ_ELEMENT_VIEW,
+                            place: spec.place,
+                            byte_offset: location.byte_offset,
+                            byte_count: location.byte_count,
+                            dynamic_extent: false,
+                            index_value: spec.index_value,
+                            length_value: spec.length_value,
+                            obligation: spec.obligation,
+                            accepted_fact: spec.accepted_fact,
+                            inst_index: 0u64
                         }
-                    }
-                }
-            };
-            transition addr.status != BEV_OK {
-                true -> addr,
-                false -> {
-                    let direct_disp: bool8 = |vlw|::admits_memory_displacement(st.arch, spec.byte_offset, spec.byte_count);
-                    let load_base: BevVregResult = match direct_disp {
-                        true -> addr,
-                        false -> emit_addr_off(st, insts, addr.vreg, spec.byte_offset)
-                    };
-                    let disp: u32 = match direct_disp {
-                        true -> spec.byte_offset,
-                        false -> 0u32
-                    };
-                    transition load_base.status != BEV_OK {
-                        true -> load_base,
+                    );
+                    transition fp_st != BEV_OK {
+                        true -> BevVregResult { status: fp_st, vreg: 0u32, zero_offset_folded: false },
                         false -> {
-                            let fp_st: u8 = push_fp(
-                                st,
-                                fps,
-                                BevEmittedFootprint {
-                                    role: BFP_READ_ELEMENT_VIEW,
-                                    place: spec.place,
-                                    byte_offset: spec.byte_offset,
-                                    byte_count: spec.byte_count,
-                                    dynamic_extent: false,
-                                    index_value: spec.index_value,
-                                    length_value: spec.length_value,
-                                    obligation: spec.obligation,
-                                    accepted_fact: spec.accepted_fact,
-                                    inst_index: 0u64
-                                }
-                            );
-                            transition fp_st != BEV_OK {
-                                true -> BevVregResult { status: fp_st, vreg: 0u32, zero_offset_folded: false },
-                                false -> {
-                                    let ld: BevVregResult = emit_load_width(st, insts, load_base.vreg, disp, spec.byte_count);
-                                    transition ld.status != BEV_OK {
-                                        true -> ld,
-                                        false -> emit_normalize_load(st, insts, ld.vreg, spec.normalization)
-                                    }
-                                }
+                            let ld: BevVregResult = emit_load_width(st, insts, load_base.vreg, disp, location.byte_count);
+                            transition ld.status != BEV_OK {
+                                true -> ld,
+                                false -> emit_normalize_load(st, insts, ld.vreg, spec.normalization)
                             }
                         }
                     }
