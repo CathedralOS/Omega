@@ -3,6 +3,7 @@
 use arguments/arguments.omg;
 use arguments/platforms/linux/argument_reader.omg as reader;
 use {omega}/language/core/authority/process_authority.omg as process;
+use {omega}/language/core/collections/slice.omg as slice_ops;
 
 data Search {
     matched: u64;
@@ -13,16 +14,9 @@ data Search {
 }
 
 machine valid_name(
-    name: @[u8],
-    index: u64
-) -> bool8
-    requires index <= name.length
-    terminates by name.length - index {
-    transition {
-        index == name.length -> true,
-        name[index] == 0 || name[index] == 61 -> false,
-        _ -> valid_name(name, index + 1)
-    }
+    name: @[u8]
+) -> bool8 {
+    |slice_ops|::find_byte(name, 0u8, 0u64) == name.length && |slice_ops|::find_byte(name, 61u8, 0u64) == name.length
 }
 
 machine read_variable<const File: |reader|::ArgumentFile>(
@@ -30,31 +24,12 @@ machine read_variable<const File: |reader|::ArgumentFile>(
     output: @mutable [u8]
 ) -> |arguments|::EnvironmentRead
     reaches |process|::ProcessArguments {
-    transition name.length == 0 || !valid_name(name, 0) {
+    transition name.length == 0 || !valid_name(name) {
         true -> |arguments|::EnvironmentRead::InvalidEncoding,
         false -> {
             // /proc/self/environ
             let path: [u8; 20] = [
-                47,
-                112,
-                114,
-                111,
-                99,
-                47,
-                115,
-                101,
-                108,
-                102,
-                47,
-                101,
-                110,
-                118,
-                105,
-                114,
-                111,
-                110,
-                0,
-                0
+                47, 112, 114, 111, 99, 47, 115, 101, 108, 102, 47, 101, 110, 118, 105, 114, 111, 110, 0, 0
             ];
             let descriptor: i32 = File::open(@path);
             transition descriptor >= 0 {
@@ -129,26 +104,7 @@ machine read_executable_path<const File: |reader|::ArgumentFile>(
     mutable path: [u8; 4096];
     // /proc/self/exe
     let link: [u8; 20] = [
-        47,
-        112,
-        114,
-        111,
-        99,
-        47,
-        115,
-        101,
-        108,
-        102,
-        47,
-        101,
-        120,
-        101,
-        0,
-        0,
-        0,
-        0,
-        0,
-        0
+        47, 112, 114, 111, 99, 47, 115, 101, 108, 102, 47, 101, 120, 101, 0, 0, 0, 0, 0, 0
     ];
     let received: i64 = File::readlink(@link, @mutable path[..]);
     transition received > 0 && received < 4096 {
@@ -158,26 +114,10 @@ machine read_executable_path<const File: |reader|::ArgumentFile>(
             transition length <= output.length {
                 false -> |arguments|::EnvironmentRead::InsufficientStorage { required: length },
                 true -> {
-                    copy_path(@path[..length], output, 0, length);
+                    _ = |slice_ops|::copy_bytes_range(@path[..length], output, 0u64, 0u64, length);
                     |arguments|::EnvironmentRead::Ok { length: length }
                 }
             }
-        }
-    }
-
-    machine copy_path(
-        path: @[u8],
-        output: @mutable [u8],
-        index: u64,
-        remaining: u64
-    )
-        terminates by remaining {
-        transition index < path.length && index < output.length && remaining > 0 {
-            true -> {
-                output[index] = path[index];
-                copy_path(path, output, index + 1, remaining - 1)
-            },
-            false -> {}
         }
     }
 }

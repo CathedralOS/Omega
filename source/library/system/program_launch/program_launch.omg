@@ -6,6 +6,7 @@
 // guarantees `!(result in RunResult::NotRun)`.
 
 use {omega}/language/core/collections/byte_observation.omg as byte_obs;
+use {omega}/language/core/collections/slice.omg as slice_ops;
 use {omega}/language/core/process/program_launch.omg as authority;
 
 public const LAUNCH_MAX_GRANTS: u64 = 16;
@@ -147,32 +148,8 @@ public machine validate_executable_path(
     path: @[u8]
 ) -> bool8 {
     transition path.length > 0 && path.length <= LAUNCH_MAX_PATH {
-        true -> scan(path, 0),
+        true -> |slice_ops|::find_byte(path, 0u8, 0u64) == path.length,
         _ -> false
-    }
-
-    machine scan(
-        position: @[u8],
-        index: u64
-    ) -> bool8
-        requires position.length <= LAUNCH_MAX_PATH, index <= position.length
-        terminates by 2 * (position.length - index) + 1 {
-        transition index < position.length {
-            true -> step(position, index),
-            _ -> true
-        }
-    }
-
-    machine step(
-        position: @[u8],
-        index: u64
-    ) -> bool8
-        requires position.length <= LAUNCH_MAX_PATH, index < position.length
-        terminates by 2 * (position.length - index) {
-        transition position[index] == 0 {
-            true -> false,
-            _ -> scan(position, index + 1)
-        }
     }
 }
 
@@ -182,25 +159,8 @@ public machine validate_launch_arg(
     arg: @[u8]
 ) -> bool8 {
     transition |byte_obs|::valid_utf8(arg) {
-        true -> scan(arg, 0),
+        true -> |slice_ops|::find_byte(arg, 0u8, 0u64) == arg.length,
         false -> false
-    }
-
-    machine scan(
-        left_slice: @[u8],
-        index: u64
-    ) -> bool8
-        requires index <= left_slice.length
-        terminates by left_slice.length - index {
-        transition index < left_slice.length {
-            true -> {
-                transition left_slice[index] == 0 {
-                    true -> false,
-                    _ -> scan(left_slice, index + 1)
-                }
-            },
-            _ -> true
-        }
     }
 }
 
@@ -209,38 +169,12 @@ public machine validate_launch_arg(
 public machine validate_env_override(
     entry: @[u8]
 ) -> bool8 {
-    transition |byte_obs|::valid_utf8(entry) && entry.length >= 2 {
-        true -> scan(entry, 0, false),
+    transition |byte_obs|::valid_utf8(entry) && entry.length >= 2 && |slice_ops|::find_byte(entry, 0u8, 0u64) == entry.length {
+        true -> {
+            let equals_offset: u64 = |slice_ops|::find_byte(entry, 61u8, 0u64);
+            equals_offset > 0u64 && equals_offset < entry.length
+        },
         false -> false
-    }
-
-    machine scan(
-        bytes: @[u8],
-        index: u64,
-        saw_equals: bool8
-    ) -> bool8
-        requires index <= bytes.length
-        terminates by bytes.length - index {
-        transition index < bytes.length {
-            true -> {
-                let byte: u8 = bytes[index];
-                transition byte == 0 {
-                    true -> false,
-                    false -> {
-                        transition !saw_equals && byte == 61 {
-                            true -> {
-                                transition index == 0 {
-                                    true -> false,
-                                    false -> scan(bytes, index + 1, true)
-                                }
-                            },
-                            false -> scan(bytes, index + 1, saw_equals)
-                        }
-                    }
-                }
-            },
-            false -> saw_equals
-        }
     }
 }
 
@@ -249,42 +183,12 @@ machine copy_to_grant_path(
     destination: @mutable GrantPath
 ) -> bool8 {
     transition source.length <= LAUNCH_MAX_PATH {
-        true -> do_copy(source, destination, 0),
+        true -> {
+            _ = |slice_ops|::copy_bytes_range(source, @mutable destination.bytes[..], 0u64, 0u64, source.length);
+            destination.len = source.length;
+            true
+        },
         _ -> false
-    }
-
-    machine do_copy(
-        source: @[u8],
-        destination: @mutable GrantPath,
-        index: u64
-    ) -> bool8
-        requires source.length <= LAUNCH_MAX_PATH, index <= source.length
-        terminates by 2 * (source.length - index) + 1 {
-        transition index < source.length {
-            true -> step(source, destination, index),
-            _ -> finish(destination, source.length)
-        }
-    }
-
-    machine step(
-        source: @[u8],
-        destination: @mutable GrantPath,
-        index: u64
-    ) -> bool8
-        requires source.length <= LAUNCH_MAX_PATH, index < source.length
-        terminates by 2 * (source.length - index) {
-        destination.bytes[index] = source[index];
-        transition {
-            _ -> do_copy(source, destination, index + 1)
-        }
-    }
-
-    machine finish(
-        destination: @mutable GrantPath,
-        count: u64
-    ) -> bool8 {
-        destination.len = count;
-        true
     }
 }
 
@@ -293,34 +197,8 @@ machine grant_path_equals(
     slice: @[u8]
 ) -> bool8 {
     transition gp.len == slice.length && gp.len <= LAUNCH_MAX_PATH {
-        true -> walk(gp, slice, 0),
+        true -> |slice_ops|::bytes_equal(@gp.bytes[0..gp.len], slice),
         _ -> false
-    }
-
-    machine walk(
-        gp: @GrantPath,
-        slice: @[u8],
-        index: u64
-    ) -> bool8
-        requires gp.len == slice.length, gp.len <= LAUNCH_MAX_PATH, index <= gp.len
-        terminates by 2 * (gp.len - index) + 1 {
-        transition index < gp.len {
-            true -> step(gp, slice, index),
-            _ -> true
-        }
-    }
-
-    machine step(
-        gp: @GrantPath,
-        slice: @[u8],
-        index: u64
-    ) -> bool8
-        requires gp.len == slice.length, gp.len <= LAUNCH_MAX_PATH, index < gp.len
-        terminates by 2 * (gp.len - index) {
-        transition gp.bytes[index] == slice[index] {
-            true -> walk(gp, slice, index + 1),
-            _ -> false
-        }
     }
 }
 
@@ -486,26 +364,12 @@ public machine path_has_dir_prefix(
     pref: @[u8]
 ) -> bool8 {
     transition pref.length > 0 && pref.length <= path.length {
-        true -> walk(path, pref, 0),
-        _ -> false
-    }
-
-    machine walk(
-        path: @[u8],
-        pref: @[u8],
-        index: u64
-    ) -> bool8
-        requires pref.length <= path.length, index <= pref.length
-        terminates by pref.length - index {
-        transition index < pref.length {
-            true -> {
-                transition path[index] == pref[index] {
-                    true -> walk(path, pref, index + 1),
-                    _ -> false
-                }
+        true ->
+            match |slice_ops|::bytes_equal(@path[0..pref.length], pref) {
+                true -> check_boundary(path, pref.length),
+                false -> false
             },
-            _ -> check_boundary(path, pref.length)
-        }
+        _ -> false
     }
 
     machine check_boundary(
@@ -573,81 +437,14 @@ machine build_remapped_path(
         requires eff_from_len <= logical_path.length {
         let suffix_len: u64 = logical_path.length - eff_from_len;
         transition remap_to.length <= LAUNCH_MAX_PATH && suffix_len <= LAUNCH_MAX_PATH - remap_to.length {
-            true -> copy_to(logical_path, eff_from_len, remap_to, out, 0, suffix_len),
+            true -> {
+                _ = |slice_ops|::copy_bytes_range(remap_to, @mutable out.bytes[..], 0u64, 0u64, remap_to.length);
+                _ = |slice_ops|::copy_bytes_range(logical_path, @mutable out.bytes[..], eff_from_len, remap_to.length, suffix_len);
+                out.len = remap_to.length + suffix_len;
+                true
+            },
             _ -> false
         }
-    }
-
-    machine copy_to(
-        logical_path: @[u8],
-        from_len: u64,
-        remap_to: @[u8],
-        out: @mutable GrantPath,
-        index: u64,
-        suffix_len: u64
-    ) -> bool8
-        requires from_len <= logical_path.length, remap_to.length <= LAUNCH_MAX_PATH, suffix_len <= LAUNCH_MAX_PATH - remap_to.length, suffix_len <= logical_path.length - from_len, index <= remap_to.length
-        terminates by 2 * (remap_to.length - index) + 1 {
-        transition index < remap_to.length {
-            true -> step_to(logical_path, from_len, remap_to, out, index, suffix_len),
-            _ -> copy_suf(logical_path, from_len, remap_to.length, out, 0, suffix_len)
-        }
-    }
-
-    machine step_to(
-        logical_path: @[u8],
-        from_len: u64,
-        remap_to: @[u8],
-        out: @mutable GrantPath,
-        index: u64,
-        suffix_len: u64
-    ) -> bool8
-        requires from_len <= logical_path.length, remap_to.length <= LAUNCH_MAX_PATH, suffix_len <= LAUNCH_MAX_PATH - remap_to.length, suffix_len <= logical_path.length - from_len, index < remap_to.length
-        terminates by 2 * (remap_to.length - index) {
-        out.bytes[index] = remap_to[index];
-        transition {
-            _ -> copy_to(logical_path, from_len, remap_to, out, index + 1, suffix_len)
-        }
-    }
-
-    machine copy_suf(
-        logical_path: @[u8],
-        from_len: u64,
-        base: u64,
-        out: @mutable GrantPath,
-        inner_index: u64,
-        suffix_len: u64
-    ) -> bool8
-        requires from_len <= logical_path.length, base <= LAUNCH_MAX_PATH, suffix_len <= LAUNCH_MAX_PATH, suffix_len <= LAUNCH_MAX_PATH - base, suffix_len <= logical_path.length - from_len, inner_index <= suffix_len
-        terminates by 2 * (suffix_len - inner_index) + 1 {
-        transition inner_index < suffix_len {
-            true -> step_suf(logical_path, from_len, base, out, inner_index, suffix_len),
-            _ -> finish(out, base + suffix_len)
-        }
-    }
-
-    machine step_suf(
-        logical_path: @[u8],
-        from_len: u64,
-        base: u64,
-        out: @mutable GrantPath,
-        inner_index: u64,
-        suffix_len: u64
-    ) -> bool8
-        requires from_len <= logical_path.length, base <= LAUNCH_MAX_PATH, suffix_len <= LAUNCH_MAX_PATH, suffix_len <= LAUNCH_MAX_PATH - base, suffix_len <= logical_path.length - from_len, inner_index < suffix_len
-        terminates by 2 * (suffix_len - inner_index) {
-        out.bytes[base + inner_index] = logical_path[from_len + inner_index];
-        transition {
-            _ -> copy_suf(logical_path, from_len, base, out, inner_index + 1, suffix_len)
-        }
-    }
-
-    machine finish(
-        out: @mutable GrantPath,
-        total: u64
-    ) -> bool8 {
-        out.len = total;
-        true
     }
 }
 

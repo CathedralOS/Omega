@@ -1,7 +1,7 @@
 // Copy `input` into `out` and add a trailing NUL byte for a native call. Returns
 // false if `input` plus NUL does not fit, leaving an empty string in `out`
 // rather than a truncated name when the buffer has room for a terminator.
-use {omega}/language/core/collections/byte_observation.omg as byte_obs;
+use {omega}/language/core/collections/slice.omg as slice_ops;
 
 machine copy_terminated(
     input: @[u8],
@@ -9,7 +9,7 @@ machine copy_terminated(
 ) -> bool8 {
     transition input.length < out.length {
         true -> {
-            copy_bytes(out, input, 0u64, input.length);
+            _ = |slice_ops|::copy_bytes_range(input, out, 0u64, 0u64, input.length);
             out[input.length] = 0u8;
             true
         },
@@ -21,55 +21,6 @@ machine copy_terminated(
                 false -> {}
             };
             false
-        }
-    }
-}
-
-machine copy_bytes(
-    out: @mutable [u8],
-    input: @[u8],
-    offset: u64,
-    remaining: u64
-)
-    requires offset <= out.length, remaining <= out.length - offset, offset <= input.length, remaining <= input.length - offset
-    terminates by remaining {
-    transition remaining >= 32u64 && out.length >= 32u64 && offset <= out.length - 32u64 && input.length >= 32u64 && offset <= input.length - 32u64 {
-        true -> {
-            let word0: u64 = |byte_obs|::load_u64_le(input, offset);
-            let word1: u64 = |byte_obs|::load_u64_le(input, offset + 8u64);
-            let word2: u64 = |byte_obs|::load_u64_le(input, offset + 16u64);
-            let word3: u64 = |byte_obs|::load_u64_le(input, offset + 24u64);
-            |byte_obs|::store_u64_le(out, offset, word0);
-            |byte_obs|::store_u64_le(out, offset + 8u64, word1);
-            |byte_obs|::store_u64_le(out, offset + 16u64, word2);
-            |byte_obs|::store_u64_le(out, offset + 24u64, word3);
-            copy_bytes(out, input, offset + 32u64, remaining - 32u64)
-        },
-        false -> copy_tail(out, input, offset, remaining)
-    }
-
-    machine copy_tail(
-        out: @mutable [u8],
-        input: @[u8],
-        offset: u64,
-        remaining: u64
-    )
-        requires offset <= out.length, remaining <= out.length - offset, offset <= input.length, remaining <= input.length - offset
-        terminates by remaining {
-        transition {
-            remaining >= 8u64 && out.length >= 8u64 && offset <= out.length - 8u64 && input.length >= 8u64 && offset <= input.length - 8u64 -> {
-                |byte_obs|::store_u64_le(out, offset, |byte_obs|::load_u64_le(input, offset));
-                copy_tail(out, input, offset + 8u64, remaining - 8u64)
-            },
-            remaining >= 4u64 && out.length >= 4u64 && offset <= out.length - 4u64 && input.length >= 4u64 && offset <= input.length - 4u64 -> {
-                |byte_obs|::store_u32_le(out, offset, |byte_obs|::load_u32_le(input, offset));
-                copy_tail(out, input, offset + 4u64, remaining - 4u64)
-            },
-            remaining > 0u64 && offset < out.length && offset < input.length -> {
-                out[offset] = input[offset];
-                copy_tail(out, input, offset + 1u64, remaining - 1u64)
-            },
-            _ -> {}
         }
     }
 }
