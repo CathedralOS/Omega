@@ -1,6 +1,5 @@
 use {omega}/language/core/hardware/x86_64.omg as x86;
 use {omega}/language/core/hardware/aarch64.omg as arm;
-use {omega}/language/core/numeric/integer.omg;
 use {omega}/language/core/numeric/numeric_policy.omg;
 use simd/mask.omg;
 use simd/simd.omg;
@@ -15,14 +14,6 @@ machine bool_to_u64_mask(
         true -> (18446744073709551615u64),
         false -> (0u64)
     }
-}
-
-machine wrap_add_u64(
-    left: u64,
-    right: u64
-) -> u64 {
-    let range_value: u64 in |numeric_policy|::Wrapping = (left as + |numeric_policy|::Wrapping) + (right as + |numeric_policy|::Wrapping);
-    range_value as - |numeric_policy|::Wrapping
 }
 
 machine wrap_mul_u64(
@@ -120,12 +111,21 @@ public machine to_le_bytes(
 public machine swap_bytes(
     input: @|simd|::Lanes<u64, 2>
 ) -> |simd|::Lanes<u64, 2> {
-    |simd|::Lanes {
-        values: [
-            |integer|::swap_bytes_u64(input.values[0]),
-            |integer|::swap_bytes_u64(input.values[1])
-        ]
-    }
+    let s32_hi: |simd|::Lanes<u64, 2> = shift_left::<32u64>(input);
+    let s32_lo: |simd|::Lanes<u64, 2> = shift_right::<32u64>(input);
+    let s32: |simd|::Lanes<u64, 2> = bit_or(@s32_hi, @s32_lo);
+    let m16: |simd|::Lanes<u64, 2> = splat(0x0000FFFF0000FFFFu64);
+    let s16_masked: |simd|::Lanes<u64, 2> = bit_and(@s32, @m16);
+    let s16_hi: |simd|::Lanes<u64, 2> = shift_left::<16u64>(@s16_masked);
+    let s16_shr: |simd|::Lanes<u64, 2> = shift_right::<16u64>(@s32);
+    let s16_lo: |simd|::Lanes<u64, 2> = bit_and(@s16_shr, @m16);
+    let s16: |simd|::Lanes<u64, 2> = bit_or(@s16_hi, @s16_lo);
+    let m8: |simd|::Lanes<u64, 2> = splat(0x00FF00FF00FF00FFu64);
+    let s8_masked: |simd|::Lanes<u64, 2> = bit_and(@s16, @m8);
+    let s8_hi: |simd|::Lanes<u64, 2> = shift_left::<8u64>(@s8_masked);
+    let s8_shr: |simd|::Lanes<u64, 2> = shift_right::<8u64>(@s16);
+    let s8_lo: |simd|::Lanes<u64, 2> = bit_and(@s8_shr, @m8);
+    bit_or(@s8_hi, @s8_lo)
 }
 
 public machine wrapping_add(
@@ -420,10 +420,22 @@ public machine rotate_elements_right(
     rotate_elements_left(input, count)
 }
 
+machine high_lane_to_low(
+    input: @|simd|::Lanes<u64, 2>
+) -> |simd|::Lanes<u64, 2> {
+    let raw: |simd|::Lanes<u8, 16> = to_le_bytes(input);
+    let shifted: |simd|::Lanes<u8, 16> = |u8x16|::shift_elements_left_const::<8u64>(@raw);
+    mutable values: [u64; 2];
+    vcast_u8x16_to_u64x2(@write values, @shifted);
+    |simd|::Lanes { values: values }
+}
+
 public machine reduce_sum(
     input: @|simd|::Lanes<u64, 2>
 ) -> u64 {
-    wrap_add_u64(input.values[0], input.values[1])
+    let hi: |simd|::Lanes<u64, 2> = high_lane_to_low(input);
+    let total: |simd|::Lanes<u64, 2> = wrapping_add(input, @hi);
+    total.values[0]
 }
 
 public machine reduce_min(
@@ -441,19 +453,25 @@ public machine reduce_max(
 public machine reduce_and(
     input: @|simd|::Lanes<u64, 2>
 ) -> u64 {
-    input.values[0] & input.values[1]
+    let hi: |simd|::Lanes<u64, 2> = high_lane_to_low(input);
+    let combined: |simd|::Lanes<u64, 2> = bit_and(input, @hi);
+    combined.values[0]
 }
 
 public machine reduce_or(
     input: @|simd|::Lanes<u64, 2>
 ) -> u64 {
-    input.values[0] | input.values[1]
+    let hi: |simd|::Lanes<u64, 2> = high_lane_to_low(input);
+    let combined: |simd|::Lanes<u64, 2> = bit_or(input, @hi);
+    combined.values[0]
 }
 
 public machine reduce_xor(
     input: @|simd|::Lanes<u64, 2>
 ) -> u64 {
-    input.values[0] ^ input.values[1]
+    let hi: |simd|::Lanes<u64, 2> = high_lane_to_low(input);
+    let combined: |simd|::Lanes<u64, 2> = bit_xor(input, @hi);
+    combined.values[0]
 }
 
 // Multiply two 64-bit polynomials over GF(2), returning low and high words.

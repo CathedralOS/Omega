@@ -442,48 +442,12 @@ public machine swizzle_dyn(
     shuffle_bytes(table, indices)
 }
 
-machine shift_left_index(
-    lane: u64,
-    count: u64
-) -> u8
-    requires lane < 16u64 {
-    transition count >= 16u64 {
-        true -> (128u8),
-        false -> check_sum(lane, count)
-    }
-
-    machine check_sum(
-        lane: u64,
-        count: u64
-    ) -> u8
-        requires lane < 16u64 && count < 16u64 {
-        let sum: u64 = lane + count;
-        transition sum < 16u64 {
-            true -> (sum as u8),
-            false -> (128u8)
-        }
-    }
-}
-
-machine shift_right_index(
-    lane: u64,
-    count: u64
-) -> u8
-    requires lane < 16u64 {
-    transition count >= 16u64 {
-        true -> (128u8),
-        false -> check_diff(lane, count)
-    }
-
-    machine check_diff(
-        lane: u64,
-        count: u64
-    ) -> u8
-        requires lane < 16u64 && count < 16u64 {
-        transition lane >= count {
-            true -> ((lane - count) as u8),
-            false -> (128u8)
-        }
+machine lane_indices_u8x16(
+) -> |simd|::Lanes<u8, 16> {
+    |simd|::Lanes {
+        values: [
+            0u8, 1u8, 2u8, 3u8, 4u8, 5u8, 6u8, 7u8, 8u8, 9u8, 10u8, 11u8, 12u8, 13u8, 14u8, 15u8
+        ]
     }
 }
 
@@ -492,37 +456,18 @@ public machine shift_elements_left(
     count: u64
 ) -> |simd|::Lanes<u8, 16>
     crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Ssse3) {
-    let index: [u8; 16] = [
-        shift_left_index(0u64, count),
-        shift_left_index(1u64, count),
-        shift_left_index(2u64, count),
-        shift_left_index(3u64, count),
-        shift_left_index(4u64, count),
-        shift_left_index(5u64, count),
-        shift_left_index(6u64, count),
-        shift_left_index(7u64, count),
-        shift_left_index(8u64, count),
-        shift_left_index(9u64, count),
-        shift_left_index(10u64, count),
-        shift_left_index(11u64, count),
-        shift_left_index(12u64, count),
-        shift_left_index(13u64, count),
-        shift_left_index(14u64, count),
-        shift_left_index(15u64, count)
-    ];
-    mutable out: [u8; 16];
-    shift_elements_left_vpshufb(@write out, input, @index);
-    |simd|::Lanes { values: out }
-}
-
-asm machine shift_elements_left_vpshufb(
-    destination: @write [u8; 16],
-    left: @|simd|::Lanes<u8, 16>,
-    right: @[u8; 16]
-)
-    crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Ssse3) {
-    vpshufb $destination, left.values, right;
-    ret;
+    let clamped: u8 = match count >= 16u64 {
+        true -> 16u8,
+        false -> count as u8
+    };
+    let iota: |simd|::Lanes<u8, 16> = lane_indices_u8x16();
+    let offset: |simd|::Lanes<u8, 16> = splat(clamped);
+    let sum: |simd|::Lanes<u8, 16> = wrapping_add(@iota, @offset);
+    let max_lane: |simd|::Lanes<u8, 16> = splat(15u8);
+    let oob: |mask|::Mask<u8, 16> = cmp_gt(@sum, @max_lane);
+    let oob_lanes: |simd|::Lanes<u8, 16> = |simd|::Lanes { values: oob.lanes };
+    let index: |simd|::Lanes<u8, 16> = bit_or(@sum, @oob_lanes);
+    shuffle_bytes(input, @index)
 }
 
 public machine shift_elements_right(
@@ -530,27 +475,14 @@ public machine shift_elements_right(
     count: u64
 ) -> |simd|::Lanes<u8, 16>
     crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Ssse3) {
-    let index: [u8; 16] = [
-        shift_right_index(0u64, count),
-        shift_right_index(1u64, count),
-        shift_right_index(2u64, count),
-        shift_right_index(3u64, count),
-        shift_right_index(4u64, count),
-        shift_right_index(5u64, count),
-        shift_right_index(6u64, count),
-        shift_right_index(7u64, count),
-        shift_right_index(8u64, count),
-        shift_right_index(9u64, count),
-        shift_right_index(10u64, count),
-        shift_right_index(11u64, count),
-        shift_right_index(12u64, count),
-        shift_right_index(13u64, count),
-        shift_right_index(14u64, count),
-        shift_right_index(15u64, count)
-    ];
-    mutable out: [u8; 16];
-    shift_elements_left_vpshufb(@write out, input, @index);
-    |simd|::Lanes { values: out }
+    let clamped: u8 = match count >= 16u64 {
+        true -> 16u8,
+        false -> count as u8
+    };
+    let iota: |simd|::Lanes<u8, 16> = lane_indices_u8x16();
+    let offset: |simd|::Lanes<u8, 16> = splat(clamped);
+    let index: |simd|::Lanes<u8, 16> = wrapping_sub(@iota, @offset);
+    shuffle_bytes(input, @index)
 }
 
 // Shift lanes toward lower indices by a compile-time byte count, filling high lanes with zero.
@@ -691,28 +623,12 @@ public machine rotate_elements_left(
     count: u64
 ) -> |simd|::Lanes<u8, 16>
     crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Ssse3) {
-    let third: u64 = count & 15u64;
-    let index: [u8; 16] = [
-        ((0u64 + third) & 15u64) as u8,
-        ((1u64 + third) & 15u64) as u8,
-        ((2u64 + third) & 15u64) as u8,
-        ((3u64 + third) & 15u64) as u8,
-        ((4u64 + third) & 15u64) as u8,
-        ((5u64 + third) & 15u64) as u8,
-        ((6u64 + third) & 15u64) as u8,
-        ((7u64 + third) & 15u64) as u8,
-        ((8u64 + third) & 15u64) as u8,
-        ((9u64 + third) & 15u64) as u8,
-        ((10u64 + third) & 15u64) as u8,
-        ((11u64 + third) & 15u64) as u8,
-        ((12u64 + third) & 15u64) as u8,
-        ((13u64 + third) & 15u64) as u8,
-        ((14u64 + third) & 15u64) as u8,
-        ((15u64 + third) & 15u64) as u8
-    ];
-    mutable out: [u8; 16];
-    shift_elements_left_vpshufb(@write out, input, @index);
-    |simd|::Lanes { values: out }
+    let iota: |simd|::Lanes<u8, 16> = lane_indices_u8x16();
+    let offset: |simd|::Lanes<u8, 16> = splat((count & 15u64) as u8);
+    let sum: |simd|::Lanes<u8, 16> = wrapping_add(@iota, @offset);
+    let mask15: |simd|::Lanes<u8, 16> = splat(15u8);
+    let index: |simd|::Lanes<u8, 16> = bit_and(@sum, @mask15);
+    shuffle_bytes(input, @index)
 }
 
 public machine rotate_elements_right(
@@ -720,28 +636,12 @@ public machine rotate_elements_right(
     count: u64
 ) -> |simd|::Lanes<u8, 16>
     crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Ssse3) {
-    let third: u64 = 16u64 - (count & 15u64);
-    let index: [u8; 16] = [
-        ((0u64 + third) & 15u64) as u8,
-        ((1u64 + third) & 15u64) as u8,
-        ((2u64 + third) & 15u64) as u8,
-        ((3u64 + third) & 15u64) as u8,
-        ((4u64 + third) & 15u64) as u8,
-        ((5u64 + third) & 15u64) as u8,
-        ((6u64 + third) & 15u64) as u8,
-        ((7u64 + third) & 15u64) as u8,
-        ((8u64 + third) & 15u64) as u8,
-        ((9u64 + third) & 15u64) as u8,
-        ((10u64 + third) & 15u64) as u8,
-        ((11u64 + third) & 15u64) as u8,
-        ((12u64 + third) & 15u64) as u8,
-        ((13u64 + third) & 15u64) as u8,
-        ((14u64 + third) & 15u64) as u8,
-        ((15u64 + third) & 15u64) as u8
-    ];
-    mutable out: [u8; 16];
-    shift_elements_left_vpshufb(@write out, input, @index);
-    |simd|::Lanes { values: out }
+    let iota: |simd|::Lanes<u8, 16> = lane_indices_u8x16();
+    let offset: |simd|::Lanes<u8, 16> = splat((count & 15u64) as u8);
+    let diff: |simd|::Lanes<u8, 16> = wrapping_sub(@iota, @offset);
+    let mask15: |simd|::Lanes<u8, 16> = splat(15u8);
+    let index: |simd|::Lanes<u8, 16> = bit_and(@diff, @mask15);
+    shuffle_bytes(input, @index)
 }
 
 public machine reduce_sum(
@@ -795,55 +695,43 @@ asm machine vumaxv_u8x16(
 public machine reduce_and(
     input: @|simd|::Lanes<u8, 16>
 ) -> u8 {
-    let first_arg: u8 = input.values[0] & input.values[1];
-    let second_arg: u8 = input.values[2] & input.values[3];
-    let a2: u8 = input.values[4] & input.values[5];
-    let a3: u8 = input.values[6] & input.values[7];
-    let a4: u8 = input.values[8] & input.values[9];
-    let a5: u8 = input.values[10] & input.values[11];
-    let a6: u8 = input.values[12] & input.values[13];
-    let a7: u8 = input.values[14] & input.values[15];
-    let b0: u8 = first_arg & second_arg;
-    let b1: u8 = a2 & a3;
-    let b2: u8 = a4 & a5;
-    let b3: u8 = a6 & a7;
-    (b0 & b1) & (b2 & b3)
+    let s8: |simd|::Lanes<u8, 16> = shift_elements_left_const::<8u64>(input);
+    let p8: |simd|::Lanes<u8, 16> = bit_and(input, @s8);
+    let s4: |simd|::Lanes<u8, 16> = shift_elements_left_const::<4u64>(@p8);
+    let p4: |simd|::Lanes<u8, 16> = bit_and(@p8, @s4);
+    let s2: |simd|::Lanes<u8, 16> = shift_elements_left_const::<2u64>(@p4);
+    let p2: |simd|::Lanes<u8, 16> = bit_and(@p4, @s2);
+    let s1: |simd|::Lanes<u8, 16> = shift_elements_left_const::<1u64>(@p2);
+    let p1: |simd|::Lanes<u8, 16> = bit_and(@p2, @s1);
+    p1.values[0]
 }
 
 public machine reduce_or(
     input: @|simd|::Lanes<u8, 16>
 ) -> u8 {
-    let first_arg: u8 = input.values[0] | input.values[1];
-    let second_arg: u8 = input.values[2] | input.values[3];
-    let a2: u8 = input.values[4] | input.values[5];
-    let a3: u8 = input.values[6] | input.values[7];
-    let a4: u8 = input.values[8] | input.values[9];
-    let a5: u8 = input.values[10] | input.values[11];
-    let a6: u8 = input.values[12] | input.values[13];
-    let a7: u8 = input.values[14] | input.values[15];
-    let b0: u8 = first_arg | second_arg;
-    let b1: u8 = a2 | a3;
-    let b2: u8 = a4 | a5;
-    let b3: u8 = a6 | a7;
-    (b0 | b1) | (b2 | b3)
+    let s8: |simd|::Lanes<u8, 16> = shift_elements_left_const::<8u64>(input);
+    let p8: |simd|::Lanes<u8, 16> = bit_or(input, @s8);
+    let s4: |simd|::Lanes<u8, 16> = shift_elements_left_const::<4u64>(@p8);
+    let p4: |simd|::Lanes<u8, 16> = bit_or(@p8, @s4);
+    let s2: |simd|::Lanes<u8, 16> = shift_elements_left_const::<2u64>(@p4);
+    let p2: |simd|::Lanes<u8, 16> = bit_or(@p4, @s2);
+    let s1: |simd|::Lanes<u8, 16> = shift_elements_left_const::<1u64>(@p2);
+    let p1: |simd|::Lanes<u8, 16> = bit_or(@p2, @s1);
+    p1.values[0]
 }
 
 public machine reduce_xor(
     input: @|simd|::Lanes<u8, 16>
 ) -> u8 {
-    let first_arg: u8 = input.values[0] ^ input.values[1];
-    let second_arg: u8 = input.values[2] ^ input.values[3];
-    let a2: u8 = input.values[4] ^ input.values[5];
-    let a3: u8 = input.values[6] ^ input.values[7];
-    let a4: u8 = input.values[8] ^ input.values[9];
-    let a5: u8 = input.values[10] ^ input.values[11];
-    let a6: u8 = input.values[12] ^ input.values[13];
-    let a7: u8 = input.values[14] ^ input.values[15];
-    let b0: u8 = first_arg ^ second_arg;
-    let b1: u8 = a2 ^ a3;
-    let b2: u8 = a4 ^ a5;
-    let b3: u8 = a6 ^ a7;
-    (b0 ^ b1) ^ (b2 ^ b3)
+    let s8: |simd|::Lanes<u8, 16> = shift_elements_left_const::<8u64>(input);
+    let p8: |simd|::Lanes<u8, 16> = bit_xor(input, @s8);
+    let s4: |simd|::Lanes<u8, 16> = shift_elements_left_const::<4u64>(@p8);
+    let p4: |simd|::Lanes<u8, 16> = bit_xor(@p8, @s4);
+    let s2: |simd|::Lanes<u8, 16> = shift_elements_left_const::<2u64>(@p4);
+    let p2: |simd|::Lanes<u8, 16> = bit_xor(@p4, @s2);
+    let s1: |simd|::Lanes<u8, 16> = shift_elements_left_const::<1u64>(@p2);
+    let p1: |simd|::Lanes<u8, 16> = bit_xor(@p2, @s1);
+    p1.values[0]
 }
 
 public machine from_u64_pair(

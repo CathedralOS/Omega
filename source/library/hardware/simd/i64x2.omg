@@ -6,14 +6,6 @@ use simd/u64x2.omg;
 
 // Portable 2-lane signed 64-bit SIMD operations.
 
-machine wrap_add_i64(
-    left: i64,
-    right: i64
-) -> i64 {
-    let range_value: i64 in |numeric_policy|::Wrapping = (left as + |numeric_policy|::Wrapping) + (right as + |numeric_policy|::Wrapping);
-    range_value as - |numeric_policy|::Wrapping
-}
-
 machine wrap_mul_i64(
     left: i64,
     right: i64
@@ -371,7 +363,10 @@ public machine rotate_elements_right(
 public machine reduce_sum(
     input: @|simd|::Lanes<i64, 2>
 ) -> i64 {
-    wrap_add_i64(input.values[0], input.values[1])
+    let raw: |simd|::Lanes<u64, 2> = to_u64x2(input);
+    let total: u64 = |u64x2|::reduce_sum(@raw);
+    let signed_total: @i64 = @total as @i64;
+    $signed_total
 }
 
 public machine reduce_min(
