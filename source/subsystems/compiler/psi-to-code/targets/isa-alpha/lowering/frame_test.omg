@@ -10986,6 +10986,53 @@ public machine test_bulk_copy_zero_and_scan_byte_sequence()
     |tape|::byte(@mutable t, @mutable code[..], |tape|::TRAP);
     |tape|::resolve(@mutable t, @mutable code[..], ok_nonul_zero);
 
+    // 5. Fast paths: 16-byte overlapping OP_COPY_BYTES (src -> src + 4) and 16-byte OP_ZERO_BYTES.
+    |tape|::immediate(@mutable t, @mutable code[..], 16u8, base_src);
+    |tape|::immediate(@mutable t, @mutable code[..], 17u8, base_src + 4u64);
+    let copy_16: |bound|::BoundInstructionEntry = |bound|::BoundInstructionEntry {
+        opcode: |machine_forms|::OP_COPY_BYTES,
+        source_left_preg: 16u8,
+        source_right_preg: 17u8,
+        immediate_value: 16u64,
+        ..
+    };
+    require_true(emit_no_trap(@mutable t, @mutable code[..], @func, @copy_16));
+    // Byte 0 of original base_src ('h' = 104) is now at base_src + 4; byte 10 ('d' = 100) is at base_src + 14.
+    |tape|::immediate(@mutable t, @mutable code[..], 18u8, base_src + 4u64);
+    |tape|::pair(@mutable t, @mutable code[..], |tape|::LOADB, 19u8, 18u8);
+    |tape|::immediate(@mutable t, @mutable code[..], 20u8, 104u64);
+    |tape|::pair(@mutable t, @mutable code[..], |tape|::JEQ, 19u8, 20u8);
+    let copy16_ok0: u64 = |tape|::forward(@mutable t, @mutable code[..]);
+    |tape|::byte(@mutable t, @mutable code[..], |tape|::TRAP);
+    |tape|::resolve(@mutable t, @mutable code[..], copy16_ok0);
+    |tape|::immediate(@mutable t, @mutable code[..], 18u8, base_src + 14u64);
+    |tape|::pair(@mutable t, @mutable code[..], |tape|::LOADB, 19u8, 18u8);
+    |tape|::immediate(@mutable t, @mutable code[..], 20u8, 100u64);
+    |tape|::pair(@mutable t, @mutable code[..], |tape|::JEQ, 19u8, 20u8);
+    let copy16_ok1: u64 = |tape|::forward(@mutable t, @mutable code[..]);
+    |tape|::byte(@mutable t, @mutable code[..], |tape|::TRAP);
+    |tape|::resolve(@mutable t, @mutable code[..], copy16_ok1);
+
+    let zero_16: |bound|::BoundInstructionEntry = |bound|::BoundInstructionEntry {
+        opcode: |machine_forms|::OP_ZERO_BYTES,
+        destination_preg: 16u8,
+        immediate_value: 16u64,
+        ..
+    };
+    require_true(emit_no_trap(@mutable t, @mutable code[..], @func, @zero_16));
+    |tape|::immediate(@mutable t, @mutable code[..], 18u8, base_src + 15u64);
+    |tape|::pair(@mutable t, @mutable code[..], |tape|::LOADB, 19u8, 18u8);
+    |tape|::byte(@mutable t, @mutable code[..], |tape|::JZ);
+    |tape|::byte(@mutable t, @mutable code[..], 19u8);
+    let zero16_ok: u64 = |tape|::forward(@mutable t, @mutable code[..]);
+    |tape|::byte(@mutable t, @mutable code[..], |tape|::TRAP);
+    |tape|::resolve(@mutable t, @mutable code[..], zero16_ok);
+
+    // Self-MOV elision in `|tape|::pair`: `MOV R16, R16` emits 0 bytes.
+    let before_self_mov: u64 = t.length;
+    |tape|::pair(@mutable t, @mutable code[..], |tape|::MOV, 16u8, 16u8);
+    require_true(t.length == before_self_mov);
+
     |tape|::immediate(@mutable t, @mutable code[..], 0u8, 0u64);
     |tape|::byte(@mutable t, @mutable code[..], |tape|::HALT);
     |tape|::byte(@mutable t, @mutable code[..], 0u8);

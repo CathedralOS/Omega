@@ -1577,11 +1577,19 @@ machine emit_external_service(
                 op.call_target_id == ALPHA_SERVICE_CONSOLE_READ -> {
                     transition args.length == 0u64 {
                         false -> false,
-                        true -> {
-                            |tape|::byte(t, out, |tape|::READ);
-                            |tape|::byte(t, out, 0u8);
-                            unit || |frame|::write_home(t, out, func, op.destination_preg, op.destination_spill_slot, 0u8)
-                        }
+                        true ->
+                            match !unit && op.destination_spill_slot == 0u16 && op.destination_preg >= 16u8 && op.destination_preg < 32u8 {
+                                true -> {
+                                    |tape|::byte(t, out, |tape|::READ);
+                                    |tape|::byte(t, out, op.destination_preg);
+                                    true
+                                },
+                                false -> {
+                                    |tape|::byte(t, out, |tape|::READ);
+                                    |tape|::byte(t, out, 0u8);
+                                    unit || |frame|::write_home(t, out, func, op.destination_preg, op.destination_spill_slot, 0u8)
+                                }
+                            }
                     }
                 },
                 op.call_target_id == ALPHA_SERVICE_CONSOLE_WRITE_BYTE -> {
@@ -1589,12 +1597,21 @@ machine emit_external_service(
                         false -> false,
                         true -> {
                             let arg0: |bound|::CallArgument = args[0u64];
-                            transition |frame|::read_home(t, out, func, arg0.preg, arg0.spill_slot, 5u8) {
-                                false -> false,
+                            transition arg0.spill_slot == 0u16 && arg0.preg >= 16u8 && arg0.preg < 32u8 {
                                 true -> {
                                     |tape|::byte(t, out, |tape|::WRITE);
-                                    |tape|::byte(t, out, 5u8);
+                                    |tape|::byte(t, out, arg0.preg);
                                     true
+                                },
+                                false -> {
+                                    transition |frame|::read_home(t, out, func, arg0.preg, arg0.spill_slot, 5u8) {
+                                        false -> false,
+                                        true -> {
+                                            |tape|::byte(t, out, |tape|::WRITE);
+                                            |tape|::byte(t, out, 5u8);
+                                            true
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -1616,6 +1633,7 @@ machine emit_external_service(
                                 ) {
                                 false -> false,
                                 true -> {
+                                    |tape|::immediate(t, out, 3u8, 1u64);
                                     let loop_head: u64 = t.length;
                                     |tape|::byte(t, out, |tape|::JZ);
                                     |tape|::byte(t, out, 6u8);
@@ -1623,7 +1641,6 @@ machine emit_external_service(
                                     |tape|::pair(t, out, |tape|::LOADB, 7u8, 5u8);
                                     |tape|::byte(t, out, |tape|::WRITE);
                                     |tape|::byte(t, out, 7u8);
-                                    |tape|::immediate(t, out, 3u8, 1u64);
                                     |tape|::pair(t, out, |tape|::ADD, 5u8, 3u8);
                                     |tape|::pair(t, out, |tape|::SUB, 6u8, 3u8);
                                     |tape|::byte(t, out, |tape|::JMP);
@@ -1640,12 +1657,21 @@ machine emit_external_service(
                         false -> false,
                         true -> {
                             let arg0: |bound|::CallArgument = args[0u64];
-                            transition |frame|::read_home(t, out, func, arg0.preg, arg0.spill_slot, 0u8) {
-                                false -> false,
+                            transition arg0.spill_slot == 0u16 && arg0.preg >= 16u8 && arg0.preg < 32u8 {
                                 true -> {
                                     |tape|::byte(t, out, |tape|::HALT);
-                                    |tape|::byte(t, out, 0u8);
+                                    |tape|::byte(t, out, arg0.preg);
                                     true
+                                },
+                                false -> {
+                                    transition |frame|::read_home(t, out, func, arg0.preg, arg0.spill_slot, 0u8) {
+                                        false -> false,
+                                        true -> {
+                                            |tape|::byte(t, out, |tape|::HALT);
+                                            |tape|::byte(t, out, 0u8);
+                                            true
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -1684,9 +1710,15 @@ machine emit_external_service(
                                     // Round allocation up to 8-byte alignment.
                                     |tape|::immediate(t, out, 3u8, 7u64);
                                     |tape|::pair(t, out, |tape|::ADD, 5u8, 3u8);
-                                    |tape|::immediate(t, out, 3u8, 8u64);
-                                    |tape|::pair(t, out, |tape|::DIV, 5u8, 3u8);
-                                    |tape|::pair(t, out, |tape|::MUL, 5u8, 3u8);
+                                    let align_reg: u8 = match t.r2_is_eight {
+                                        true -> 2u8,
+                                        false -> {
+                                            |tape|::immediate(t, out, 3u8, 8u64);
+                                            3u8
+                                        }
+                                    };
+                                    |tape|::pair(t, out, |tape|::DIV, 5u8, align_reg);
+                                    |tape|::pair(t, out, |tape|::MUL, 5u8, align_reg);
                                     // Initialize heap bump cursor on first allocation, then advance.
                                     |tape|::immediate(t, out, 4u8, |tape|::HEAP_ORIGIN);
                                     |tape|::pair(t, out, |tape|::LOAD, 0u8, 4u8);
@@ -1722,19 +1754,20 @@ machine emit_external_service(
                                 false -> false,
                                 true -> {
                                     // R5 = dst_ptr, R6 = remaining, R0 = bytes_read (returned).
+                                    // R4 = 0 (EOF threshold), R3 = 1 (step).
                                     // Stops early on EOF (R7 < 0, since READ returns -1 at EOF).
                                     |tape|::immediate(t, out, 0u8, 0u64);
+                                    |tape|::immediate(t, out, 4u8, 0u64);
+                                    |tape|::immediate(t, out, 3u8, 1u64);
                                     let loop_head: u64 = t.length;
                                     |tape|::byte(t, out, |tape|::JZ);
                                     |tape|::byte(t, out, 6u8);
                                     let done_len_patch: u64 = |tape|::forward(t, out);
                                     |tape|::byte(t, out, |tape|::READ);
                                     |tape|::byte(t, out, 7u8);
-                                    |tape|::immediate(t, out, 3u8, 0u64);
-                                    |tape|::pair(t, out, |tape|::JLT, 7u8, 3u8);
+                                    |tape|::pair(t, out, |tape|::JLT, 7u8, 4u8);
                                     let done_eof_patch: u64 = |tape|::forward(t, out);
                                     |tape|::pair(t, out, |tape|::STOREB, 5u8, 7u8);
-                                    |tape|::immediate(t, out, 3u8, 1u64);
                                     |tape|::pair(t, out, |tape|::ADD, 5u8, 3u8);
                                     |tape|::pair(t, out, |tape|::SUB, 6u8, 3u8);
                                     |tape|::pair(t, out, |tape|::ADD, 0u8, 3u8);
