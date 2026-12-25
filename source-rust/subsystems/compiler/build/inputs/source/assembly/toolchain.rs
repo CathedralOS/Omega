@@ -250,6 +250,7 @@ pub(super) fn seed_core_vocabulary(
         "hardware/code_layout.omg",
         "collections/indexing.omg",
         "float/float_operations.omg",
+        "memory/layout.omg",
     ] {
         imports.seed(core_root.join(file), scope);
     }

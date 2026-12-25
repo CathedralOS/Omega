@@ -305,7 +305,7 @@ impl<'input> SideTableTyper<'input> {
             return TypeId::new(args[0]);
         }
         match name {
-            "AtomicBool" => Some(TypeId::BOOL),
+            "AtomicBool" => self.typed.type_pool.intern_boolean(8),
             "AtomicU8" => Some(TypeId::U8),
             "AtomicU16" => Some(TypeId::U16),
             "AtomicU32" => Some(TypeId::U32),
@@ -335,10 +335,10 @@ impl<'input> SideTableTyper<'input> {
                     .type_pool
                     .arguments_slice(row.data_second, row.data_third);
                 let elem = TypeId::new(args[0])?;
-                if elem == TypeId::BOOL {
-                    return Some((0, 0, 1));
-                }
                 let elem_row = self.typed.type_pool.row(elem)?;
+                if elem_row.kind == TypeKind::Bool && elem_row.boolean_width() == Some(8) {
+                    return Some((0, 0, 8));
+                }
                 if elem_row.kind == TypeKind::Int
                     && elem_row.data_third == 0
                     && elem_row.data_second > 0
@@ -348,7 +348,7 @@ impl<'input> SideTableTyper<'input> {
                 return None;
             }
             match name {
-                "AtomicBool" => Some((0, 0, 1)),
+                "AtomicBool" => Some((0, 0, 8)),
                 "AtomicU8" => Some((1, 0, 8)),
                 "AtomicU16" => Some((1, 0, 16)),
                 "AtomicU32" => Some((1, 0, 32)),

@@ -7356,3 +7356,34 @@ fn multi_lifetime_pinned_referent_matches_slots_positionally() {
         typed.typing_diagnostics()
     );
 }
+
+#[test]
+fn atomic_bool_resident_carrier_is_bool8_and_matches_atomic_bool8() {
+    let source = "
+        machine take_generic(cell: @Atomic<bool8>) -> bool8 {
+            cell.load(Receive)
+        }
+        machine take_shorthand(cell: @AtomicBool) -> bool8 {
+            cell.store(true, Publish);
+            let prev: bool8 = cell.swap(false, ReceivePublish);
+            prev && take_generic(cell)
+        }
+    ";
+    let typed = parse_resolve_and_type(source);
+    assert!(
+        typed.is_ok(),
+        "AtomicBool must have bool8 resident carrier and match Atomic<bool8>: {:?}",
+        typed.typing_diagnostics()
+    );
+
+    let wrong_width = "
+        machine wrong(cell: @AtomicBool) -> bool16 {
+            cell.load(Receive)
+        }
+    ";
+    let refused = parse_resolve_and_type(wrong_width);
+    assert!(
+        !refused.is_ok(),
+        "AtomicBool::load must not implicitly convert bool8 to bool16"
+    );
+}

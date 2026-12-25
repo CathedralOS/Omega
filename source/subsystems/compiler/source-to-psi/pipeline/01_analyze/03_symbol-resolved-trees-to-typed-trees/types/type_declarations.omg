@@ -249,8 +249,10 @@ machine builtin_type_id_for_name(
                             checked_carrier_type(|tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_ATOMIC, |tside|::TYPE_I32, 0u32, 0u32), typed),
                         first == 65u8 && slen == 9u64 && bytes_eq_lit(spelling, "AtomicI64") ->
                             checked_carrier_type(|tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_ATOMIC, |tside|::TYPE_I64, 0u32, 0u32), typed),
-                        first == 65u8 && slen == 10u64 && bytes_eq_lit(spelling, "AtomicBool") ->
-                            checked_carrier_type(|tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_ATOMIC, |tside|::TYPE_BOOL, 0u32, 0u32), typed),
+                        first == 65u8 && slen == 10u64 && bytes_eq_lit(spelling, "AtomicBool") -> {
+                            let bool8_ty: u32 = fixed_boolean_type(8u64, typed);
+                            checked_carrier_type(|tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_ATOMIC, bool8_ty, 0u32, 0u32), typed)
+                        },
                         first == 65u8 && slen == 10u64 && bytes_eq_lit(spelling, "AtomicU128") -> {
                             let u128_ty: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_INT, 0u32, 128u32, 0u32);
                             checked_carrier_type(|tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_ATOMIC, u128_ty, 0u32, 0u32), typed)
