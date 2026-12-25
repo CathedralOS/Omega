@@ -47,14 +47,6 @@ machine OmegaScalarCompiler::is_const_pattern_expr(@mutable self, expr: i32) -> 
     }
 }
 
-machine OmegaScalarCompiler::interval_literal(@mutable self, expression: i32) -> i32 {
-    let value: i32 = self.immutable_value_source(expression);
-    transition self.value_kinds[value] {
-        OmegaCheckedValueKind::Literal -> self.value_payloads[value]
-        _ -> -1
-    }
-}
-
 // Inputs are a in r0 and b in r2. Zero and one always fit. Once those
 // cases are excluded, a set sign bit on either unsigned factor means overflow.
 machine OmegaScalarCompiler::emit_checked_u64_product(@mutable self, trap: i32) -> i32 {
@@ -1618,26 +1610,6 @@ machine OmegaScalarCompiler::emit_zero_value(@mutable self, expression: i32) -> 
     transition self.emit_zero_cell(294912 + expression) {
         1 -> self.emit_cell_address(0, self.cell_address(294912 + expression))
         _ -> 0
-    }
-}
-
-
-
-
-machine omega_max_i32(a: i32, b: i32) -> i32 {
-    transition a >= b { true -> a _ -> b }
-}
-
-machine omega_min_i32(a: i32, b: i32) -> i32 {
-    transition a <= b { true -> a _ -> b }
-}
-
-machine omega_wide128_cmp(
-    kind: i32, a0: i32, a1: i32, a2: i32, a3: i32, c0: i32, c1: i32, c2: i32, c3: i32
-) -> i32 {
-    transition kind == 129 {
-        true -> omega_i128_cmp(a0, a1, a2, a3, c0, c1, c2, c3)
-        _ -> omega_u128_cmp(a0, a1, a2, a3, c0, c1, c2, c3)
     }
 }
 

@@ -158,56 +158,6 @@ machine omega_natural_magnitude_128(source: @[u8], start: i32, end: i32) -> Omeg
     machine overflow() { return OmegaWideMagnitude::OutOfRange; }
 }
 
-machine omega_u32_cmp(left: i32, right: i32) -> i32 {
-    transition left == right {
-        true -> 0
-        _ -> sign_diff()
-    }
-    machine sign_diff() {
-        transition (left < 0) == (right < 0) {
-            true -> same_sign()
-            _ -> diff_sign()
-        }
-    }
-    machine same_sign() {
-        transition left < right { true -> -1 _ -> 1 }
-    }
-    machine diff_sign() {
-        transition left < 0 { true -> 1 _ -> -1 }
-    }
-}
-
-machine omega_u128_cmp(a0: i32, a1: i32, a2: i32, a3: i32, b0: i32, b1: i32, b2: i32, b3: i32) -> i32 {
-    let c3: i32 = omega_u32_cmp(a3, b3);
-    transition c3 != 0 { true -> c3 _ -> w2() }
-    machine w2() {
-        let c2: i32 = omega_u32_cmp(a2, b2);
-        transition c2 != 0 { true -> c2 _ -> w1() }
-    }
-    machine w1() {
-        let c1: i32 = omega_u32_cmp(a1, b1);
-        transition c1 != 0 { true -> c1 _ -> omega_u32_cmp(a0, b0) }
-    }
-}
-
-machine omega_i128_cmp(a0: i32, a1: i32, a2: i32, a3: i32, b0: i32, b1: i32, b2: i32, b3: i32) -> i32 {
-    transition a3 == b3 {
-        true -> w2()
-        _ -> hi()
-    }
-    machine hi() {
-        transition a3 < b3 { true -> -1 _ -> 1 }
-    }
-    machine w2() {
-        let c2: i32 = omega_u32_cmp(a2, b2);
-        transition c2 != 0 { true -> c2 _ -> w1() }
-    }
-    machine w1() {
-        let c1: i32 = omega_u32_cmp(a1, b1);
-        transition c1 != 0 { true -> c1 _ -> omega_u32_cmp(a0, b0) }
-    }
-}
-
 machine omega_neg_i32_word(word: i32) -> i32 {
     transition word == -2147483648 { true -> word _ -> 0 - word }
 }
@@ -227,31 +177,5 @@ machine omega_unsigned_word_bits(value: i32) -> i32 {
     transition value < 0 { true -> 32 _ -> positive(value, 0) }
     machine positive(rest: i32, bits: i32) {
         transition rest == 0 { true -> bits _ -> positive(rest >> 1, bits + 1) }
-    }
-}
-
-machine omega_u128_bits(w0: i32, w1: i32, w2: i32, w3: i32) -> i32 {
-    transition w3 != 0 {
-        true -> 96 + omega_unsigned_word_bits(w3)
-        _ -> check_w2()
-    }
-    machine check_w2() {
-        transition w2 != 0 {
-            true -> 64 + omega_unsigned_word_bits(w2)
-            _ -> check_w1()
-        }
-    }
-    machine check_w1() {
-        transition w1 != 0 {
-            true -> 32 + omega_unsigned_word_bits(w1)
-            _ -> omega_unsigned_word_bits(w0)
-        }
-    }
-}
-
-machine omega_i128_sbits(w0: i32, w1: i32, w2: i32, w3: i32) -> i32 {
-    transition w3 < 0 {
-        true -> 1 + omega_u128_bits(w0 ^ -1, w1 ^ -1, w2 ^ -1, w3 ^ -1)
-        _ -> 1 + omega_u128_bits(w0, w1, w2, w3)
     }
 }

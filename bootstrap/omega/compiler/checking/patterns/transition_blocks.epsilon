@@ -397,19 +397,6 @@ machine OmegaScalarCompiler::check_transition_statements(@mutable self, source: 
     }
 }
 
-// Direct boolean transfers use the first pattern's truth for dispatch and
-// require the remaining outcome to select the other target.
-machine OmegaScalarCompiler::exhaustive_boolean_guards(@mutable self, left: OmegaPatternSyntax, right: OmegaPatternSyntax) -> i32 {
-    transition left.kind { OmegaTransitionGuardKind::Boolean -> remaining() _ -> 0 }
-    machine remaining() {
-        transition right.kind {
-            OmegaTransitionGuardKind::Boolean -> left.boolean != right.boolean
-            OmegaTransitionGuardKind::Always -> 1
-            _ -> 0
-        }
-    }
-}
-
 // Check a dynamic subjectful transition run inside a braced transition arm.
 // Supports boolean, signed/unsigned integer, and sum-case subjects with
 // arbitrary arm counts and nested braced bodies, while keeping sibling arm

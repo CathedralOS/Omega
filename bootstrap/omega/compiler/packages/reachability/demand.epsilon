@@ -380,7 +380,6 @@ machine OmegaScalarCompiler::discover_product_demand(@mutable self, source: @[u8
         self.enqueue_demanded_span(self.build.slot_definition, count);
         self.enqueue_demanded_span(self.build.provider_definition, count);
         self.enqueue_demanded_span(self.build.primitive_definition, count);
-        self.enqueue_product_service_files(count);
         transition true { true -> providers(count, 0) }
     }
     machine providers(count: i32, index: i32) {

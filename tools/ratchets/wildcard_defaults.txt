@@ -6,10 +6,9 @@
 1 bootstrap/omega/compiler/checking/consts/const_eval_and_io.epsilon
 2 bootstrap/omega/compiler/checking/contracts/fixture_signatures.epsilon
 2 bootstrap/omega/compiler/checking/contracts/ordinary_traits.epsilon
-8 bootstrap/omega/compiler/checking/patterns/transition_blocks.epsilon
 1 bootstrap/omega/compiler/checking/storage/constant_arrays.epsilon
 2 bootstrap/omega/compiler/checking/storage/terminal_loans.epsilon
-43 bootstrap/omega/compiler/compilation/compile_units.epsilon
+42 bootstrap/omega/compiler/compilation/compile_units.epsilon
 1 bootstrap/omega/compiler/packages/build/build.epsilon
 1 bootstrap/omega/compiler/packages/build/optimizations.epsilon
 8 bootstrap/omega/compiler/packages/lineage.epsilon
@@ -17,7 +16,7 @@
 11 bootstrap/omega/compiler/packages/reachability/declaration_demand.epsilon
 8 bootstrap/omega/compiler/packages/reachability/demand.epsilon
 1 bootstrap/omega/compiler/packages/source_set.epsilon
-19 bootstrap/omega/compiler/packages/units.epsilon
+18 bootstrap/omega/compiler/packages/units.epsilon
 4 bootstrap/omega/compiler/parser/ast_helpers.epsilon
 1 bootstrap/omega/compiler/parser/type_operands.epsilon
 6 bootstrap/omega/compiler/parser/unit_set.epsilon

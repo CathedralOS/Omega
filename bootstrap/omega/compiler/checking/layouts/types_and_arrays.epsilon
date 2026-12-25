@@ -958,41 +958,6 @@ machine OmegaScalarCompiler::is_concrete_record_template(@mutable self, index: i
     }
 }
 
-machine OmegaScalarCompiler::record_has_qualified_linear_field(
-    @mutable self, index: i32
-) -> i32 {
-    let row: OmegaDataSyntax = self.parser.data_items[index];
-    transition row.multiplicity {
-        OmegaDataMultiplicity::Linear -> scan(row.first_field, row.first_field + row.field_count)
-        OmegaDataMultiplicity::Affine -> supplier(row)
-        _ -> 0
-    }
-    machine supplier(row: OmegaDataSyntax) {
-        transition (self.data_is_lifetime_only(index) == 1) && (self.is_subject_unit(self.declaration_unit(OmegaDeclarationKind::Data, index)) == 0) {
-            true -> loan(row)
-            _ -> 0
-        }
-    }
-    machine loan(row: OmegaDataSyntax) {
-        transition self.data_layouts[index] {
-            OmegaDataLayoutStatus::VisitingBorrowOnly -> scan(row.first_field, row.first_field + row.field_count)
-            _ -> 0
-        }
-    }
-    machine scan(slot: i32, limit: i32) {
-        transition slot < limit {
-            true -> check_slot(slot, limit)
-            _ -> 0
-        }
-    }
-    machine check_slot(slot: i32, limit: i32) {
-        transition self.field_types[slot] == 0 {
-            true -> 1
-            _ -> scan(slot + 1, limit)
-        }
-    }
-}
-
 // Static data requires invariants are accepted without re-proving in
 // Omega-in-Epsilon; Omega-in-Omega enforces full invariant checking.
 machine OmegaScalarCompiler::qualified_linear_field_extent(

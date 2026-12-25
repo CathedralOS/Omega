@@ -84,7 +84,7 @@ machine OmegaScalarCompiler::expression_type(
         }
     }
     machine path(row: OmegaExpressionSyntax) {
-        transition self.resolve_path_fixed_array_length(source, state_index, before, expression, 0) >= 0 {
+        transition self.resolve_path_fixed_array_length(source, state_index, before, expression) >= 0 {
             true -> 64
             _ -> path_ordinary(row)
         }
@@ -464,9 +464,7 @@ machine OmegaScalarCompiler::check_value(
         }
     }
     machine membership_available(row: OmegaExpressionSyntax, kind: i32, subject: i32) {
-        transition (self.check_backing(self.place_roots[subject], self.place_offsets[subject],
-            self.place_extent[subject], 0, 1) == 1) &&
-            (self.require_cell(source, state_index, 294912 + subject, kind) == 1) {
+        transition self.require_cell(source, state_index, 294912 + subject, kind) == 1 {
             true -> membership_retain(row, kind, subject)
             _ -> 0
         }
@@ -627,25 +625,19 @@ machine OmegaScalarCompiler::check_value(
     machine path() {
         transition true {
             true -> path_fixed_len(self.parser.expressions[expression],
-                self.resolve_path_fixed_array_length(source, state_index, before, expression, 1))
+                self.resolve_path_fixed_array_length(source, state_index, before, expression))
         }
     }
     machine path_fixed_len(row: OmegaExpressionSyntax, count: i32) {
         transition count >= 0 {
             true -> path_fixed_len_type(row, count)
-            _ -> path_fixed_len_miss(row, count)
+            _ -> path_ordinary(row)
         }
     }
     machine path_fixed_len_type(row: OmegaExpressionSyntax, count: i32) {
         transition expected == 64 {
             true -> retain(OmegaCheckedValueKind::Literal, count)
             _ -> rejected(self.parser.members[row.payload0 + row.payload1 - 1].start)
-        }
-    }
-    machine path_fixed_len_miss(row: OmegaExpressionSyntax, count: i32) {
-        transition count == -2 {
-            true -> 0
-            _ -> path_ordinary(row)
         }
     }
     machine path_ordinary(row: OmegaExpressionSyntax) {
@@ -890,8 +882,7 @@ machine OmegaScalarCompiler::check_value(
         }
     }
     machine member_array_len_place(row: OmegaExpressionSyntax, count: i32) {
-        transition (self.check_place(source, state_index, before, row.payload0, 0) == 1) &&
-            (self.place_available(source, row.payload0, 0) == 1) {
+        transition self.check_place(source, state_index, before, row.payload0, 0) == 1 {
             true -> retain(OmegaCheckedValueKind::Literal, count)
             _ -> 0
         }
@@ -2115,108 +2106,6 @@ machine OmegaScalarCompiler::check_value(
     }
     machine unsupported(coordinate: i32) { self.record_incomplete(4, coordinate); return 0; }
     machine rejected(coordinate: i32) { self.record_reject(-1, 4, coordinate); return 0; }
-}
-
-// Each set bit may occur in a checked unsigned value. Unknown words use all
-// bits; only immutable scalar locals retain facts about their initializers.
-machine OmegaScalarCompiler::possible_word_bits(@mutable self, expression: i32) -> i32 {
-    transition self.value_kinds[expression] {
-        OmegaCheckedValueKind::Literal -> self.value_payloads[expression]
-        OmegaCheckedValueKind::ExactWordArithmetic -> self.value_payloads[expression]
-        OmegaCheckedValueKind::WidthBoundArithmetic -> width_arithmetic(self.value_payloads[expression])
-        OmegaCheckedValueKind::ExactAddition -> exact_addition(self.parser.binary_expressions[self.value_payloads[expression]])
-        OmegaCheckedValueKind::LowBits -> self.low_mask(expression)
-        OmegaCheckedValueKind::RepresentationCast -> cast_bits(self.value_payloads[expression])
-        OmegaCheckedValueKind::WordOperation -> word(self.parser.binary_expressions[self.parser.expressions[expression].payload0])
-        OmegaCheckedValueKind::Place -> place(self.place_roots[expression])
-        _ -> carrier()
-    }
-    machine cast_bits(inner: i32) {
-        transition omega_unsigned_width(self.cell_types[294912 + expression]) > 0 {
-            true -> cast_source_bits(inner, self.cell_types[294912 + inner])
-            _ -> self.possible_word_bits(inner)
-        }
-    }
-    machine cast_source_bits(inner: i32, inner_kind: i32) {
-        transition inner_kind {
-            1 -> 1
-            33 -> 2147483647
-            17 -> 32767
-            9 -> 127
-            _ -> self.possible_word_bits(inner)
-        }
-    }
-    machine width_arithmetic(bits: i32) {
-        let width: i32 = omega_unsigned_width(self.cell_types[294912 + expression]);
-        transition (width > 0) && (width <= 32) {
-            true -> width_operator(bits, self.parser.binary_expressions[self.parser.expressions[expression].payload0])
-            _ -> -1
-        }
-    }
-    machine width_operator(bits: i32, row: OmegaBinaryExpressionSyntax) {
-        transition row.operator {
-            OmegaBinaryOperatorKind::Add -> disjoint_sum(row, bits)
-            _ -> width_fallback(bits)
-        }
-    }
-    machine exact_addition(row: OmegaBinaryExpressionSyntax) {
-        let width: i32 = omega_unsigned_width(self.cell_types[294912 + expression]);
-        transition (width > 0) && (width <= 32) {
-            true -> disjoint_sum(row, width)
-            _ -> -1
-        }
-    }
-    machine disjoint_sum(row: OmegaBinaryExpressionSyntax, bits: i32) {
-        let left: i32 = self.possible_word_bits(row.left);
-        let right: i32 = self.possible_word_bits(row.right);
-        transition (left & right) == 0 {
-            true -> left | right
-            _ -> width_fallback(bits)
-        }
-    }
-    machine width_fallback(bits: i32) {
-        transition bits == 0 {
-            true -> 0
-            _ -> subword_fallback(bits)
-        }
-    }
-    machine subword_fallback(bits: i32) {
-        transition (bits > 0) && (bits < 32) {
-            true -> omega_subword_ceiling(bits)
-            _ -> -1
-        }
-    }
-    machine word(row: OmegaBinaryExpressionSyntax) {
-        transition row.operator {
-            OmegaBinaryOperatorKind::BitwiseAnd -> self.possible_word_bits(row.left) & self.possible_word_bits(row.right)
-            OmegaBinaryOperatorKind::BitwiseOr -> union(row)
-            OmegaBinaryOperatorKind::BitwiseXor -> union(row)
-            _ -> carrier()
-        }
-    }
-    machine union(row: OmegaBinaryExpressionSyntax) {
-        return self.possible_word_bits(row.left) | self.possible_word_bits(row.right);
-    }
-    machine place(root: i32) {
-        transition (root >= 262144) && (root < 278528) &&
-            (self.place_offsets[expression] == 0) && (self.place_fields[expression] < 0) {
-            true -> local(self.parser.local_data_statements[root - 262144])
-            _ -> carrier()
-        }
-    }
-    machine local(row: OmegaLocalDataStatementSyntax) {
-        transition (row.is_mutable == 0) && (row.has_initial_value == 1) {
-            true -> self.possible_word_bits(row.initial_value)
-            _ -> carrier()
-        }
-    }
-    machine carrier() {
-        let width: i32 = omega_unsigned_width(self.cell_types[294912 + expression]);
-        transition (width > 0) && (width < 32) {
-            true -> omega_subword_ceiling(width)
-            _ -> -1
-        }
-    }
 }
 
 // A nonnegative mask contains only a contiguous run of low ones exactly

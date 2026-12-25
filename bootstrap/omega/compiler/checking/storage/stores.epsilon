@@ -2,40 +2,20 @@
 // authority, lifetime, copy and field-invariant checks as a source assignment.
 machine OmegaScalarCompiler::check_store_value(@mutable self, source: @[u8], owner: i32, state: i32,
     before: i32, target: i32, value: i32, at: i32) -> i32 {
-    return self.check_store_operands(source, owner, state, before, target, value, at);
-}
-machine OmegaScalarCompiler::check_store_operands(@mutable self, source: @[u8], owner: i32, state: i32,
-    before: i32, target: i32, value: i32, at: i32) -> i32 {
     transition self.check_place(source, state, before, target, 2) { 1 -> access() _ -> 0 }
     machine access() {
         transition self.place_writable[target] >= 1 { true -> available() _ -> reject() }
     }
     machine available() {
-        transition (self.place_available(source, target, 2) == 1) &&
-            (self.require_cell(source, state, 294912 + target, 32) == 1) { true -> copy() _ -> 0 }
+        transition self.require_cell(source, state, 294912 + target, 32) == 1 { true -> copy() _ -> 0 }
     }
     machine copy() {
         let kind: i32 = self.place_types[target];
         transition (kind == omega_copy_element()) || (self.type_copy(source, kind) == 1) || (self.affine_record(kind) == 1) ||
             (self.affine_discardable_sum(kind) == 1) {
-            true -> loan()
+            true -> operand()
             _ -> incomplete()
         }
-    }
-    machine loan() {
-        transition self.parser.expressions[target].kind {
-            OmegaExpressionKind::Indexed -> indexed()
-            OmegaExpressionKind::Projection -> projected()
-            _ -> operand()
-        }
-    }
-    machine indexed() {
-        // The address is captured. Shared reads can finish before the store;
-        // a mutable loan of this backing could invalidate the captured place.
-        transition self.retain_index_loan(target, 0) { 1 -> operand() _ -> 0 }
-    }
-    machine projected() {
-        transition self.retain_place_loan(target, 0) { 1 -> operand() _ -> 0 }
     }
     machine operand() {
         let kind: i32 = self.place_types[target];

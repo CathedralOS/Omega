@@ -92,7 +92,7 @@ machine OmegaScalarCompiler::check_abstract_requirement(@mutable self, source: @
     }
     machine effect(index: i32, flags: i32, row: OmegaMachineClauseSyntax) {
         transition row.kind {
-            OmegaMachineClauseKind::Reaches -> reach(index, flags)
+            OmegaMachineClauseKind::Reaches -> clause(index + 1, flags | 1)
             OmegaMachineClauseKind::MayCrash -> crash(index, flags, row)
             OmegaMachineClauseKind::Blocks -> block(index, flags, row.start)
             OmegaMachineClauseKind::BlocksFalse -> block(index, flags, row.start)
@@ -110,12 +110,6 @@ machine OmegaScalarCompiler::check_abstract_requirement(@mutable self, source: @
         transition ((flags & 4) == 0) && (self.optional_effect(source, row) == 1) {
             true -> clause(index + 1, flags | 4)
             _ -> rejected(row.start)
-        }
-    }
-    machine reach(index: i32, flags: i32) {
-        transition self.check_reach_clause(source, -1, exposed, req.first_clause + index) {
-            1 -> clause(index + 1, flags | 1)
-            _ -> 0
         }
     }
     machine block(index: i32, flags: i32, site: i32) {

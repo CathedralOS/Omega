@@ -368,7 +368,7 @@ machine OmegaScalarCompiler::check_service_member(@mutable self, source: @[u8],
     machine check(offset: i32, effects: i32, row: OmegaMachineClauseSyntax) {
         transition row.kind {
             OmegaMachineClauseKind::EventualTermination -> clause(offset + 1, effects | 2)
-            OmegaMachineClauseKind::Reaches -> reach(offset, effects)
+            OmegaMachineClauseKind::Reaches -> clause(offset + 1, effects)
             OmegaMachineClauseKind::MayCrash -> crash(offset, effects, row.start, self.crash_effect(source, row))
             OmegaMachineClauseKind::Blocks -> blocking(offset, effects, row.start, 1, self.optional_effect(source, row))
             OmegaMachineClauseKind::BlocksFalse -> blocking(offset, effects, row.start, 0, 1)
@@ -392,12 +392,6 @@ machine OmegaScalarCompiler::check_service_member(@mutable self, source: @[u8],
     machine publish(offset: i32, effects: i32, bound: i32) {
         self.provider_effects[item.first_state] = self.provider_effects[item.first_state] | bound;
         transition true { true -> clause(offset + 1, effects) }
-    }
-    machine reach(offset: i32, effects: i32) {
-        transition self.check_reach_clause(source, item.first_state, 0, required.first_clause + offset) {
-            1 -> clause(offset + 1, effects)
-            _ -> 0
-        }
     }
     machine finish(state: i32, effects: i32) {
         transition true { true -> restore(effects, self.signature_result(source, required)) }
@@ -558,10 +552,7 @@ machine OmegaScalarCompiler::read_requirement_effects(@mutable self, source: @[u
         }
     }
     machine service_row(index: i32, flags: i32) {
-        transition self.check_reach_clause(source, -1, 1, index) {
-            1 -> add(index, flags, 16)
-            _ -> -1
-        }
+        transition true { true -> add(index, flags, 16) }
     }
     machine scalar_reach(index: i32, flags: i32, row: OmegaMachineClauseSyntax) {
         transition self.parser.single_named_reach(row) == 1 {
