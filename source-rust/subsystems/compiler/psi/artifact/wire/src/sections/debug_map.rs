@@ -94,7 +94,7 @@ fn decode_section(
             origin: decode_source_origin(&mut reader)?,
             byte_len: reader.u64()?,
             digest: DebugSourceDigest::from_bytes(reader.array()?),
-            path: reader.string("debug source path")?,
+            path: reader.string("debug source path")?.into(),
         });
     }
     // Minimum DebugSite: 1 (subject tag) + 8 (id) + 4 (file) + 8 (start) + 8 (end) = 29 bytes.

@@ -173,10 +173,13 @@ pub fn derive_observation_profile_for_validated_module(
                         let semantics =
                             terminal_semantics::trapping_integer_semantics(operation, values)
                                 .map_err(|error| {
-                                    ObservationProfileError::MalformedModule(format!(
-                                        "invalid trapping integer at operation {}: {error:?}",
-                                        operation.id.get()
-                                    ))
+                                    ObservationProfileError::MalformedModule(
+                                        format!(
+                                            "invalid trapping integer at operation {}: {error:?}",
+                                            operation.id.get()
+                                        )
+                                        .into(),
+                                    )
                                 })?
                                 .ok_or_else(|| {
                                     ObservationProfileError::MalformedModule(
@@ -531,12 +534,12 @@ fn public_identity(
     module: &TerminalModule,
     index: TerminalIdentityIndex,
     label: &'static str,
-) -> Result<String, ObservationProfileError> {
+) -> Result<std::sync::Arc<str>, ObservationProfileError> {
     module
         .identities
         .text(index)
         .filter(|text| !text.is_empty())
-        .map(str::to_owned)
+        .map(std::sync::Arc::from)
         .ok_or(ObservationProfileError::EmptyPublicIdentity(label))
 }
 

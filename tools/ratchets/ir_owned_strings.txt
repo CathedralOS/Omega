@@ -56,10 +56,6 @@
 1 source-rust/subsystems/compiler/psi/artifact/publication/checked_program_entry.rs
 1 source-rust/subsystems/compiler/psi/artifact/publication/machine_provenance.rs
 6 source-rust/subsystems/compiler/psi/artifact/publication/published_entry.rs
-5 source-rust/subsystems/compiler/psi/artifact/wire/src/observation_profile/model.rs
-1 source-rust/subsystems/compiler/psi/artifact/wire/src/sections/debug_map_records.rs
-1 source-rust/subsystems/compiler/psi/artifact/wire/src/sections/interface_summary.rs
-3 source-rust/subsystems/compiler/psi/artifact/wire/src/verification/identity_formations.rs
 1 source-rust/subsystems/compiler/psi/execution-inputs/providers/dependency_reach/call_paths.rs
 2 source-rust/subsystems/compiler/psi/execution-inputs/providers/providers.rs
 9 source-rust/subsystems/compiler/psi/identities/applications/src/callback_declarations.rs

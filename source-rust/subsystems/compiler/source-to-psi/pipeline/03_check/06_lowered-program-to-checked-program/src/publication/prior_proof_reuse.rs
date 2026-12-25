@@ -143,7 +143,7 @@ impl PendingPriorProof {
             table_content_hasher.update(digest);
         }
         let table_content_sha256 = *table_content_hasher.finalize().as_bytes();
-        let identities = vec![String::new()];
+        let identities: Vec<std::sync::Arc<str>> = vec!["".into()];
         let table_abi_hash =
             compute_interface_abi_hash(&identities, &[], &[], &[], &self.summaries);
 

@@ -112,9 +112,9 @@ fn receive_catalog(
 /// before untrusted publication. They describe formation, never Id truth.
 #[derive(Clone, Debug)]
 pub struct ExpectedIdentityFormation {
-    pub source_owner: String,
-    pub source_carrier: String,
-    pub subject_carriers: Vec<String>,
+    pub source_owner: std::sync::Arc<str>,
+    pub source_carrier: std::sync::Arc<str>,
+    pub subject_carriers: Vec<std::sync::Arc<str>>,
     pub subject_origins: Vec<(u32, u32)>, // Inclusive `(start, end)` byte spans; 1:1 with `subject_carriers`.
     pub judgment: Vec<u8>, // Canonical encoded kernel judgment for the stripped `Id` body.
 }
@@ -170,8 +170,8 @@ pub fn verify_identity_formations(
     };
     for (position, (row, trusted)) in rows.iter().zip(&expected.rows).enumerate() {
         if row.declaration as usize != prefix + position
-            || module.identities.text(row.source_owner) != Some(trusted.source_owner.as_str())
-            || module.identities.text(row.source_carrier) != Some(trusted.source_carrier.as_str())
+            || module.identities.text(row.source_owner) != Some(trusted.source_owner.as_ref())
+            || module.identities.text(row.source_carrier) != Some(trusted.source_carrier.as_ref())
             || row.subject_origins != trusted.subject_origins
             || row.subject_carriers.len() != trusted.subject_carriers.len()
             || !row
@@ -179,7 +179,7 @@ pub fn verify_identity_formations(
                 .iter()
                 .zip(&trusted.subject_carriers)
                 .all(|(actual, expected)| {
-                    module.identities.text(*actual) == Some(expected.as_str())
+                    module.identities.text(*actual) == Some(expected.as_ref())
                 })
         {
             return Err(fail(
@@ -301,8 +301,8 @@ mod tests {
         let expected = ExpectedIdentityFormations {
             signature,
             rows: vec![ExpectedIdentityFormation {
-                source_owner: "sample::Owner".to_owned(),
-                source_carrier: "sample::Carrier".to_owned(),
+                source_owner: "sample::Owner".into(),
+                source_carrier: "sample::Carrier".into(),
                 subject_carriers: Vec::new(),
                 subject_origins: Vec::new(),
                 judgment,
@@ -461,8 +461,8 @@ mod tests {
         let expected = ExpectedIdentityFormations {
             signature: shared_signature,
             rows: vec![ExpectedIdentityFormation {
-                source_owner: "sample::Owner".to_owned(),
-                source_carrier: "sample::Carrier".to_owned(),
+                source_owner: "sample::Owner".into(),
+                source_carrier: "sample::Carrier".into(),
                 subject_carriers: Vec::new(),
                 subject_origins: Vec::new(),
                 judgment,

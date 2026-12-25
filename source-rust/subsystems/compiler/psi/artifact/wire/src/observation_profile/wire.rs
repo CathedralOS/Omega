@@ -851,10 +851,10 @@ fn expect_row_group(
 fn decode_public_identity(
     reader: &mut Reader<'_>,
     label: &'static str,
-) -> Result<String, ObservationProfileError> {
+) -> Result<std::sync::Arc<str>, ObservationProfileError> {
     let text = reader.string("public observation identity")?;
     if text.is_empty() {
         return Err(ObservationProfileError::EmptyPublicIdentity(label));
     }
-    Ok(text)
+    Ok(text.into())
 }

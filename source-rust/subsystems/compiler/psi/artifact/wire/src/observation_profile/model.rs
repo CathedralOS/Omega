@@ -104,7 +104,7 @@ pub struct ObservationCrashSite {
 pub struct ObservationBoundaryCrashSite {
     pub site: ObservationOperationSite,
     pub boundary: BoundaryMachineId,
-    pub identity: String,
+    pub identity: std::sync::Arc<str>,
     pub route: CrashRouteBucket,
 }
 
@@ -132,11 +132,11 @@ pub struct ObservationOperationCrashSite {
 pub enum ObservationExternalEventKind {
     BoundaryCall {
         boundary: BoundaryMachineId,
-        identity: String,
+        identity: std::sync::Arc<str>,
     },
     PortWrite {
         service: ServiceId,
-        identity: String,
+        identity: std::sync::Arc<str>,
     },
 }
 
@@ -154,7 +154,7 @@ pub struct ObservationExternalEventSite {
 pub struct ObservationTerminalExternalSite {
     pub site: ObservationEdgeSite,
     pub requirement: BoundaryMachineId,
-    pub identity: String, // Must be non-empty.
+    pub identity: std::sync::Arc<str>, // Must be non-empty.
     pub completion: ExternalCompletionKind,
     pub arguments: Vec<ObservationInputSchema>, // For `ProcessExit`, must be exactly `[Exact i32]`.
 }
@@ -207,7 +207,7 @@ pub enum ObservationProfileError {
         block: BlockId,
         operation: OperationId,
     },
-    MalformedModule(String),
+    MalformedModule(std::sync::Arc<str>),
     ExpectedCommitmentMismatch {
         expected: SemanticFingerprint,
         actual: SemanticFingerprint,
