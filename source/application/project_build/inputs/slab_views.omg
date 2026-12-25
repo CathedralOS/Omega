@@ -41,85 +41,116 @@ public data ScratchOutcome {
     case Failed;
 }
 
-public machine create_scratch(
-) -> ScratchOutcome
-    reaches |vm|::OsPageMemory {
-    transition |syntax|::parsed_text_create() {
-        |syntax|::ParsedTextCreateOutcome::Failed -> ScratchOutcome::Failed,
-        |syntax|::ParsedTextCreateOutcome::Ok { parsed } -> create_scratch_types(move parsed)
-    }
+data ScratchBuffers [linear] {
+    types: |vm_pages|::PageBuffer<|typing|::TypedPage>;
+    facts: |vm_pages|::PageBuffer<|preparation|::PreparedPage>;
+    saved_types: |vm_pages|::PageBuffer<|typing|::TypedPage>;
+    saved_facts: |vm_pages|::PageBuffer<|preparation|::PreparedPage>;
 }
 
-machine create_scratch_types(
-    parsed: |syntax|::ParsedText
-) -> ScratchOutcome
+data ScratchBuffersOutcome {
+    case Ok(buffers: ScratchBuffers);
+    case Failed;
+}
+
+machine create_scratch_buffers(
+) -> ScratchBuffersOutcome
     reaches |vm|::OsPageMemory {
     transition |vm_pages|::allocate_zeroed::<|typing|::TypedPage>(1u64) {
-        |vm_pages|::ZeroedAllocation::Failed -> {
-            |syntax|::parsed_text_release(move parsed);
-            ScratchOutcome::Failed
-        },
-        |vm_pages|::ZeroedAllocation::Ready { storage as types } -> create_scratch_facts(move parsed, move types)
+        |vm_pages|::ZeroedAllocation::Failed -> ScratchBuffersOutcome::Failed,
+        |vm_pages|::ZeroedAllocation::Ready { storage as types } -> create_scratch_facts(move types)
     }
 }
 
 machine create_scratch_facts(
-    parsed: |syntax|::ParsedText,
     types: |vm_pages|::PageBuffer<|typing|::TypedPage>
-) -> ScratchOutcome
+) -> ScratchBuffersOutcome
     reaches |vm|::OsPageMemory {
     transition |vm_pages|::allocate_zeroed::<|preparation|::PreparedPage>(1u64) {
         |vm_pages|::ZeroedAllocation::Failed -> {
             |vm_pages|::release_plain::<|typing|::TypedPage>(move types);
-            |syntax|::parsed_text_release(move parsed);
-            ScratchOutcome::Failed
+            ScratchBuffersOutcome::Failed
         },
-        |vm_pages|::ZeroedAllocation::Ready { storage as facts } -> create_scratch_saved_types(move parsed, move types, move facts)
+        |vm_pages|::ZeroedAllocation::Ready { storage as facts } -> create_scratch_saved_types(move types, move facts)
     }
 }
 
 machine create_scratch_saved_types(
-    parsed: |syntax|::ParsedText,
     types: |vm_pages|::PageBuffer<|typing|::TypedPage>,
     facts: |vm_pages|::PageBuffer<|preparation|::PreparedPage>
-) -> ScratchOutcome
+) -> ScratchBuffersOutcome
     reaches |vm|::OsPageMemory {
     transition |vm_pages|::allocate_zeroed::<|typing|::TypedPage>(1u64) {
         |vm_pages|::ZeroedAllocation::Failed -> {
             |vm_pages|::release_plain::<|preparation|::PreparedPage>(move facts);
             |vm_pages|::release_plain::<|typing|::TypedPage>(move types);
-            |syntax|::parsed_text_release(move parsed);
-            ScratchOutcome::Failed
+            ScratchBuffersOutcome::Failed
         },
-        |vm_pages|::ZeroedAllocation::Ready { storage as saved_types } -> create_scratch_saved_facts(move parsed, move types, move facts, move saved_types)
+        |vm_pages|::ZeroedAllocation::Ready { storage as saved_types } -> create_scratch_saved_facts(move types, move facts, move saved_types)
     }
 }
 
 machine create_scratch_saved_facts(
-    parsed: |syntax|::ParsedText,
     types: |vm_pages|::PageBuffer<|typing|::TypedPage>,
     facts: |vm_pages|::PageBuffer<|preparation|::PreparedPage>,
     saved_types: |vm_pages|::PageBuffer<|typing|::TypedPage>
-) -> ScratchOutcome
+) -> ScratchBuffersOutcome
     reaches |vm|::OsPageMemory {
     transition |vm_pages|::allocate_zeroed::<|preparation|::PreparedPage>(1u64) {
         |vm_pages|::ZeroedAllocation::Failed -> {
             |vm_pages|::release_plain::<|typing|::TypedPage>(move saved_types);
             |vm_pages|::release_plain::<|preparation|::PreparedPage>(move facts);
             |vm_pages|::release_plain::<|typing|::TypedPage>(move types);
-            |syntax|::parsed_text_release(move parsed);
-            ScratchOutcome::Failed
+            ScratchBuffersOutcome::Failed
         },
         |vm_pages|::ZeroedAllocation::Ready { storage as saved_facts } ->
-            ScratchOutcome::Ok {
-                scratch: Scratch {
-                    parsed: move parsed,
+            ScratchBuffersOutcome::Ok {
+                buffers: ScratchBuffers {
                     types: move types,
                     facts: move facts,
                     saved_types: move saved_types,
                     saved_facts: move saved_facts
                 }
             }
+    }
+}
+
+machine release_scratch_buffers(
+    buffers: ScratchBuffers
+)
+    reaches |vm|::OsPageMemory {
+    let { types, facts, saved_types, saved_facts } = move buffers;
+    |vm_pages|::release_plain::<|preparation|::PreparedPage>(move saved_facts);
+    |vm_pages|::release_plain::<|typing|::TypedPage>(move saved_types);
+    |vm_pages|::release_plain::<|preparation|::PreparedPage>(move facts);
+    |vm_pages|::release_plain::<|typing|::TypedPage>(move types);
+}
+
+public machine create_scratch(
+) -> ScratchOutcome
+    reaches |vm|::OsPageMemory {
+    transition create_scratch_buffers() {
+        ScratchBuffersOutcome::Failed -> ScratchOutcome::Failed,
+        ScratchBuffersOutcome::Ok { buffers } -> {
+            transition |syntax|::parsed_text_create() {
+                |syntax|::ParsedTextCreateOutcome::Failed -> {
+                    release_scratch_buffers(move buffers);
+                    ScratchOutcome::Failed
+                },
+                |syntax|::ParsedTextCreateOutcome::Ok { parsed } -> {
+                    let { types, facts, saved_types, saved_facts } = move buffers;
+                    ScratchOutcome::Ok {
+                        scratch: Scratch {
+                            parsed: move parsed,
+                            types: move types,
+                            facts: move facts,
+                            saved_types: move saved_types,
+                            saved_facts: move saved_facts
+                        }
+                    }
+                }
+            }
+        }
     }
 }
 

@@ -153,6 +153,48 @@ public machine release_project(
     |frontend|::stage06_workspace_release(move bound_checked);
 }
 
+data PageBuffers [linear] {
+    additional_bindings: |pages|::PageBuffer<|resolver|::ResolvedPage>;
+    typed_pages: |pages|::PageBuffer<|typing|::TypedPage>;
+    prepared_pages: |pages|::PageBuffer<|preparation|::PreparedPage>;
+    product_pool: |pages|::PageBuffer<u8>;
+    successor_pool: |pages|::PageBuffer<u8>;
+    original_pool: |pages|::PageBuffer<u8>;
+    bound_pool: |pages|::PageBuffer<u8>;
+    dec_scratch: |pages|::PageBuffer<u8>;
+}
+
+data PageBuffersOutcome {
+    case Ready(buffers: PageBuffers);
+    case Failed;
+}
+
+machine release_page_buffers(
+    buffers: PageBuffers
+)
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    let {
+        additional_bindings,
+        typed_pages,
+        prepared_pages,
+        product_pool,
+        successor_pool,
+        original_pool,
+        bound_pool,
+        dec_scratch
+    } = move buffers;
+    release_resolved(move additional_bindings);
+    release_typed(move typed_pages);
+    release_prepared(move prepared_pages);
+    release_bytes(move product_pool);
+    release_bytes(move successor_pool);
+    release_bytes(move original_pool);
+    release_bytes(move bound_pool);
+    release_bytes(move dec_scratch);
+}
+
 public machine allocate(
     page_count: u64
 ) -> Allocation
@@ -161,96 +203,101 @@ public machine allocate(
     crashes? Abort {
     transition page_count == 0 {
         true -> Allocation::Failed,
-        false -> allocate_with_parsed(page_count)
+        false -> {
+            transition allocate_page_buffers(page_count) {
+                PageBuffersOutcome::Failed -> Allocation::Failed,
+                PageBuffersOutcome::Ready { buffers } -> {
+                    transition |packed|::block_create() {
+                        |packed|::BlockCreateOutcome::Failed -> {
+                            release_page_buffers(move buffers);
+                            Allocation::Failed
+                        },
+                        |packed|::BlockCreateOutcome::Ok { block as additional } -> {
+                            transition |views|::create_scratch() {
+                                |views|::ScratchOutcome::Failed -> {
+                                    release_parsed(move additional);
+                                    release_page_buffers(move buffers);
+                                    Allocation::Failed
+                                },
+                                |views|::ScratchOutcome::Ok { scratch } -> {
+                                    let {
+                                        additional_bindings,
+                                        typed_pages,
+                                        prepared_pages,
+                                        product_pool,
+                                        successor_pool,
+                                        original_pool,
+                                        bound_pool,
+                                        dec_scratch
+                                    } = move buffers;
+                                    Allocation::Ready {
+                                        slabs: PageStorage {
+                                            additional: move additional,
+                                            additional_bindings: move additional_bindings,
+                                            typed_pages: move typed_pages,
+                                            prepared_pages: move prepared_pages,
+                                            scratch: move scratch,
+                                            product_pool: move product_pool,
+                                            successor_pool: move successor_pool,
+                                            original_pool: move original_pool,
+                                            bound_pool: move bound_pool,
+                                            dec_scratch: move dec_scratch
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
     }
 }
 
-machine allocate_with_parsed(
+machine allocate_page_buffers(
     page_count: u64
-) -> Allocation
-    reaches |vm|::OsPageMemory
-    crashes? Trap
-    crashes? Abort {
-    transition |packed|::block_create() {
-        |packed|::BlockCreateOutcome::Failed -> Allocation::Failed,
-        |packed|::BlockCreateOutcome::Ok { block as additional } -> allocate_with_resolved(page_count, move additional)
-    }
-}
-
-machine allocate_with_resolved(
-    page_count: u64,
-    additional: |packed|::Block
-) -> Allocation
+) -> PageBuffersOutcome
     reaches |vm|::OsPageMemory
     crashes? Trap
     crashes? Abort {
     transition allocate_resolved(page_count) {
-        ResolvedAllocation::Failed -> {
-            release_parsed(move additional);
-            Allocation::Failed
-        },
-        ResolvedAllocation::Ready { storage as additional_bindings } -> allocate_with_typed(page_count, move additional, move additional_bindings)
+        ResolvedAllocation::Failed -> PageBuffersOutcome::Failed,
+        ResolvedAllocation::Ready { storage as additional_bindings } -> allocate_buffers_typed(page_count, move additional_bindings)
     }
 }
 
-machine allocate_with_typed(
+machine allocate_buffers_typed(
     page_count: u64,
-    additional: |packed|::Block,
     additional_bindings: |pages|::PageBuffer<|resolver|::ResolvedPage>
-) -> Allocation
+) -> PageBuffersOutcome
     reaches |vm|::OsPageMemory
     crashes? Trap
     crashes? Abort {
     transition allocate_typed(|batch|::block_count(page_count)) {
         TypedAllocation::Failed -> {
-            release_parsed(move additional);
             release_resolved(move additional_bindings);
-            Allocation::Failed
+            PageBuffersOutcome::Failed
         },
-        TypedAllocation::Ready { storage as typed_pages } -> allocate_with_prepared(page_count, move additional, move additional_bindings, move typed_pages)
+        TypedAllocation::Ready { storage as typed_pages } -> allocate_buffers_prepared(page_count, move additional_bindings, move typed_pages)
     }
 }
 
-machine allocate_with_prepared(
+machine allocate_buffers_prepared(
     page_count: u64,
-    additional: |packed|::Block,
     additional_bindings: |pages|::PageBuffer<|resolver|::ResolvedPage>,
     typed_pages: |pages|::PageBuffer<|typing|::TypedPage>
-) -> Allocation
+) -> PageBuffersOutcome
     reaches |vm|::OsPageMemory
     crashes? Trap
     crashes? Abort {
     transition allocate_prepared(|batch|::block_count(page_count)) {
         PreparedAllocation::Failed -> {
-            release_parsed(move additional);
             release_resolved(move additional_bindings);
             release_typed(move typed_pages);
-            Allocation::Failed
+            PageBuffersOutcome::Failed
         },
         PreparedAllocation::Ready { storage as prepared_pages } ->
-            allocate_with_scratch(move additional, move additional_bindings, move typed_pages, move prepared_pages)
-    }
-}
-
-machine allocate_with_scratch(
-    additional: |packed|::Block,
-    additional_bindings: |pages|::PageBuffer<|resolver|::ResolvedPage>,
-    typed_pages: |pages|::PageBuffer<|typing|::TypedPage>,
-    prepared_pages: |pages|::PageBuffer<|preparation|::PreparedPage>
-) -> Allocation
-    reaches |vm|::OsPageMemory
-    crashes? Trap
-    crashes? Abort {
-    transition |views|::create_scratch() {
-        |views|::ScratchOutcome::Failed -> {
-            release_parsed(move additional);
-            release_resolved(move additional_bindings);
-            release_typed(move typed_pages);
-            release_prepared(move prepared_pages);
-            Allocation::Failed
-        },
-        |views|::ScratchOutcome::Ok { scratch } ->
-            allocate_with_product_pool(move additional, move additional_bindings, move typed_pages, move prepared_pages, move scratch)
+            allocate_buffers_product_pool(move additional_bindings, move typed_pages, move prepared_pages)
     }
 }
 
@@ -280,94 +327,72 @@ machine allocate_bytes_pool(
     }
 }
 
-machine allocate_with_product_pool(
-    additional: |packed|::Block,
+machine allocate_buffers_product_pool(
     additional_bindings: |pages|::PageBuffer<|resolver|::ResolvedPage>,
     typed_pages: |pages|::PageBuffer<|typing|::TypedPage>,
-    prepared_pages: |pages|::PageBuffer<|preparation|::PreparedPage>,
-    scratch: |views|::Scratch
-) -> Allocation
+    prepared_pages: |pages|::PageBuffer<|preparation|::PreparedPage>
+) -> PageBuffersOutcome
     reaches |vm|::OsPageMemory
     crashes? Trap
     crashes? Abort {
     transition allocate_bytes_pool(|views|::PRODUCT_POOL_BYTES) {
         BytesAllocation::Failed -> {
-            release_parsed(move additional);
             release_resolved(move additional_bindings);
             release_typed(move typed_pages);
             release_prepared(move prepared_pages);
-            release_scratch(move scratch);
-            Allocation::Failed
+            PageBuffersOutcome::Failed
         },
         BytesAllocation::Ready { storage as product_pool } ->
-            allocate_with_successor_pool(move additional, move additional_bindings, move typed_pages, move prepared_pages, move scratch, move product_pool)
+            allocate_buffers_successor_pool(move additional_bindings, move typed_pages, move prepared_pages, move product_pool)
     }
 }
 
-machine allocate_with_successor_pool(
-    additional: |packed|::Block,
+machine allocate_buffers_successor_pool(
     additional_bindings: |pages|::PageBuffer<|resolver|::ResolvedPage>,
     typed_pages: |pages|::PageBuffer<|typing|::TypedPage>,
     prepared_pages: |pages|::PageBuffer<|preparation|::PreparedPage>,
-    scratch: |views|::Scratch,
     product_pool: |pages|::PageBuffer<u8>
-) -> Allocation
+) -> PageBuffersOutcome
     reaches |vm|::OsPageMemory
     crashes? Trap
     crashes? Abort {
     transition allocate_bytes_pool(|views|::SUCCESSOR_POOL_BYTES) {
         BytesAllocation::Failed -> {
-            release_parsed(move additional);
             release_resolved(move additional_bindings);
             release_typed(move typed_pages);
             release_prepared(move prepared_pages);
-            release_scratch(move scratch);
             release_bytes(move product_pool);
-            Allocation::Failed
+            PageBuffersOutcome::Failed
         },
         BytesAllocation::Ready { storage as successor_pool } ->
-            allocate_with_original_pool(
-                move additional,
-                move additional_bindings,
-                move typed_pages,
-                move prepared_pages,
-                move scratch,
-                move product_pool,
-                move successor_pool
-            )
+            allocate_buffers_original_pool(move additional_bindings, move typed_pages, move prepared_pages, move product_pool, move successor_pool)
     }
 }
 
-machine allocate_with_original_pool(
-    additional: |packed|::Block,
+machine allocate_buffers_original_pool(
     additional_bindings: |pages|::PageBuffer<|resolver|::ResolvedPage>,
     typed_pages: |pages|::PageBuffer<|typing|::TypedPage>,
     prepared_pages: |pages|::PageBuffer<|preparation|::PreparedPage>,
-    scratch: |views|::Scratch,
     product_pool: |pages|::PageBuffer<u8>,
     successor_pool: |pages|::PageBuffer<u8>
-) -> Allocation
+) -> PageBuffersOutcome
     reaches |vm|::OsPageMemory
     crashes? Trap
     crashes? Abort {
     transition allocate_bytes_pool(|views|::ORIGINAL_POOL_BYTES) {
         BytesAllocation::Failed -> {
-            release_parsed(move additional);
             release_resolved(move additional_bindings);
             release_typed(move typed_pages);
             release_prepared(move prepared_pages);
-            release_scratch(move scratch);
             release_bytes(move product_pool);
             release_bytes(move successor_pool);
-            Allocation::Failed
+            PageBuffersOutcome::Failed
         },
         BytesAllocation::Ready { storage as original_pool } ->
-            allocate_with_bound_pool(
-                move additional,
+            allocate_buffers_bound_pool(
                 move additional_bindings,
                 move typed_pages,
                 move prepared_pages,
-                move scratch,
                 move product_pool,
                 move successor_pool,
                 move original_pool
@@ -375,38 +400,32 @@ machine allocate_with_original_pool(
     }
 }
 
-machine allocate_with_bound_pool(
-    additional: |packed|::Block,
+machine allocate_buffers_bound_pool(
     additional_bindings: |pages|::PageBuffer<|resolver|::ResolvedPage>,
     typed_pages: |pages|::PageBuffer<|typing|::TypedPage>,
     prepared_pages: |pages|::PageBuffer<|preparation|::PreparedPage>,
-    scratch: |views|::Scratch,
     product_pool: |pages|::PageBuffer<u8>,
     successor_pool: |pages|::PageBuffer<u8>,
     original_pool: |pages|::PageBuffer<u8>
-) -> Allocation
+) -> PageBuffersOutcome
     reaches |vm|::OsPageMemory
     crashes? Trap
     crashes? Abort {
     transition allocate_bytes_pool(|views|::BOUND_POOL_BYTES) {
         BytesAllocation::Failed -> {
-            release_parsed(move additional);
             release_resolved(move additional_bindings);
             release_typed(move typed_pages);
             release_prepared(move prepared_pages);
-            release_scratch(move scratch);
             release_bytes(move product_pool);
             release_bytes(move successor_pool);
             release_bytes(move original_pool);
-            Allocation::Failed
+            PageBuffersOutcome::Failed
         },
         BytesAllocation::Ready { storage as bound_pool } ->
-            allocate_with_dec_scratch(
-                move additional,
+            allocate_buffers_dec_scratch(
                 move additional_bindings,
                 move typed_pages,
                 move prepared_pages,
-                move scratch,
                 move product_pool,
                 move successor_pool,
                 move original_pool,
@@ -415,41 +434,35 @@ machine allocate_with_bound_pool(
     }
 }
 
-machine allocate_with_dec_scratch(
-    additional: |packed|::Block,
+machine allocate_buffers_dec_scratch(
     additional_bindings: |pages|::PageBuffer<|resolver|::ResolvedPage>,
     typed_pages: |pages|::PageBuffer<|typing|::TypedPage>,
     prepared_pages: |pages|::PageBuffer<|preparation|::PreparedPage>,
-    scratch: |views|::Scratch,
     product_pool: |pages|::PageBuffer<u8>,
     successor_pool: |pages|::PageBuffer<u8>,
     original_pool: |pages|::PageBuffer<u8>,
     bound_pool: |pages|::PageBuffer<u8>
-) -> Allocation
+) -> PageBuffersOutcome
     reaches |vm|::OsPageMemory
     crashes? Trap
     crashes? Abort {
     transition allocate_bytes_pool(|views|::DEC_SCRATCH_BYTES) {
         BytesAllocation::Failed -> {
-            release_parsed(move additional);
             release_resolved(move additional_bindings);
             release_typed(move typed_pages);
             release_prepared(move prepared_pages);
-            release_scratch(move scratch);
             release_bytes(move product_pool);
             release_bytes(move successor_pool);
             release_bytes(move original_pool);
             release_bytes(move bound_pool);
-            Allocation::Failed
+            PageBuffersOutcome::Failed
         },
         BytesAllocation::Ready { storage as dec_scratch } ->
-            Allocation::Ready {
-                slabs: PageStorage {
-                    additional: move additional,
+            PageBuffersOutcome::Ready {
+                buffers: PageBuffers {
                     additional_bindings: move additional_bindings,
                     typed_pages: move typed_pages,
                     prepared_pages: move prepared_pages,
-                    scratch: move scratch,
                     product_pool: move product_pool,
                     successor_pool: move successor_pool,
                     original_pool: move original_pool,
@@ -470,56 +483,41 @@ public machine allocate_project(
     crashes? Abort {
     transition allocate(|views|::DEFAULT_PAGE_CAPACITY) {
         Allocation::Failed -> ProjectAllocation::Failed,
-        Allocation::Ready { slabs as root } -> allocate_project_with_root(move root)
-    }
-}
-
-machine allocate_project_with_root(
-    root: PageStorage
-) -> ProjectAllocation
-    reaches |vm|::OsPageMemory
-    crashes? Trap
-    crashes? Abort {
-    transition allocate(|views|::CHILD_PAGE_CAPACITY) {
-        Allocation::Failed -> {
-            release(move root);
-            ProjectAllocation::Failed
-        },
-        Allocation::Ready { slabs as child } -> allocate_project_with_child(move root, move child)
-    }
-}
-
-machine allocate_project_with_child(
-    root: PageStorage,
-    child: PageStorage
-) -> ProjectAllocation
-    reaches |vm|::OsPageMemory
-    crashes? Trap
-    crashes? Abort {
-    transition allocate(|views|::HOSTED_PAGE_CAPACITY) {
-        Allocation::Failed -> {
-            release(move root);
-            release(move child);
-            ProjectAllocation::Failed
-        },
-        Allocation::Ready { slabs as query } ->
-            match |frontend|::stage06_workspace_create() {
-                |frontend|::Stage06WorkspaceCreateOutcome::Failed -> {
+        Allocation::Ready { slabs as root } -> {
+            transition allocate(|views|::CHILD_PAGE_CAPACITY) {
+                Allocation::Failed -> {
                     release(move root);
-                    release(move child);
-                    release(move query);
                     ProjectAllocation::Failed
                 },
-                |frontend|::Stage06WorkspaceCreateOutcome::Ok { workspace as bound_checked } ->
-                    ProjectAllocation::Ready {
-                        slabs: ProjectStorage {
-                            root: move root,
-                            child: move child,
-                            query: move query,
-                            bound_checked: move bound_checked
-                        }
+                Allocation::Ready { slabs as child } -> {
+                    transition allocate(|views|::HOSTED_PAGE_CAPACITY) {
+                        Allocation::Failed -> {
+                            release(move root);
+                            release(move child);
+                            ProjectAllocation::Failed
+                        },
+                        Allocation::Ready { slabs as query } ->
+                            match |frontend|::stage06_workspace_create() {
+                                |frontend|::Stage06WorkspaceCreateOutcome::Failed -> {
+                                    release(move root);
+                                    release(move child);
+                                    release(move query);
+                                    ProjectAllocation::Failed
+                                },
+                                |frontend|::Stage06WorkspaceCreateOutcome::Ok { workspace as bound_checked } ->
+                                    ProjectAllocation::Ready {
+                                        slabs: ProjectStorage {
+                                            root: move root,
+                                            child: move child,
+                                            query: move query,
+                                            bound_checked: move bound_checked
+                                        }
+                                    }
+                            }
                     }
+                }
             }
+        }
     }
 }
 

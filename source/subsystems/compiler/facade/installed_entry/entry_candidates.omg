@@ -126,36 +126,43 @@ public data InstalledProjectionCreateOutcome {
     case Failed;
 }
 
-public machine installed_projection_create(
-) -> InstalledProjectionCreateOutcome
+data SmallProjectionFields [linear] {
+    surface: |projection|::LocalSurface;
+    names: |identity|::Names;
+    calling_page: |syntax|::ParsedText;
+}
+
+data SmallProjectionFieldsOutcome {
+    case Ok(fields: SmallProjectionFields);
+    case Failed;
+}
+
+machine small_projection_fields_create(
+) -> SmallProjectionFieldsOutcome
     reaches |vm|::OsPageMemory {
-    transition |frontend|::workspace_create() {
-        |frontend|::WorkspaceCreateOutcome::Failed -> InstalledProjectionCreateOutcome::Failed,
-        |frontend|::WorkspaceCreateOutcome::Ok { workspace as candidates } -> {
-            transition |projection|::local_surface_create() {
-                |projection|::LocalSurfaceCreateOutcome::Failed -> {
-                    |frontend|::workspace_release(move candidates);
-                    InstalledProjectionCreateOutcome::Failed
+    transition |projection|::local_surface_create() {
+        |projection|::LocalSurfaceCreateOutcome::Failed -> SmallProjectionFieldsOutcome::Failed,
+        |projection|::LocalSurfaceCreateOutcome::Ok { surface } -> {
+            transition |identity|::names_create() {
+                |identity|::NamesCreateOutcome::Failed -> {
+                    |projection|::local_surface_release(move surface);
+                    SmallProjectionFieldsOutcome::Failed
                 },
-                |projection|::LocalSurfaceCreateOutcome::Ok { surface } -> {
-                    transition |storage_parent|::page_create() {
-                        |storage_parent|::PageCreateOutcome::Failed -> {
+                |identity|::NamesCreateOutcome::Ok { names } -> {
+                    transition |syntax|::parsed_text_create() {
+                        |syntax|::ParsedTextCreateOutcome::Failed -> {
+                            |identity|::names_release(move names);
                             |projection|::local_surface_release(move surface);
-                            |frontend|::workspace_release(move candidates);
-                            InstalledProjectionCreateOutcome::Failed
+                            SmallProjectionFieldsOutcome::Failed
                         },
-                        |storage_parent|::PageCreateOutcome::Ok { page as storage } -> {
-                            transition |syntax|::parsed_text_create() {
-                                |syntax|::ParsedTextCreateOutcome::Failed -> {
-                                    |storage_parent|::page_release(move storage);
-                                    |projection|::local_surface_release(move surface);
-                                    |frontend|::workspace_release(move candidates);
-                                    InstalledProjectionCreateOutcome::Failed
-                                },
-                                |syntax|::ParsedTextCreateOutcome::Ok { parsed as calling_page } ->
-                                    installed_projection_create_tail(move candidates, move surface, move storage, move calling_page)
+                        |syntax|::ParsedTextCreateOutcome::Ok { parsed as calling_page } ->
+                            SmallProjectionFieldsOutcome::Ok {
+                                fields: SmallProjectionFields {
+                                    surface: move surface,
+                                    names: move names,
+                                    calling_page: move calling_page
+                                }
                             }
-                        }
                     }
                 }
             }
@@ -163,43 +170,55 @@ public machine installed_projection_create(
     }
 }
 
-machine installed_projection_create_tail(
-    candidates: |frontend|::Workspace,
-    surface: |projection|::LocalSurface,
-    storage: |storage_parent|::Page,
-    calling_page: |syntax|::ParsedText
+public machine installed_projection_create(
 ) -> InstalledProjectionCreateOutcome
     reaches |vm|::OsPageMemory {
-    transition |plans|::shapes_create() {
-        |plans|::ShapesCreateOutcome::Failed -> {
-            |syntax|::parsed_text_release(move calling_page);
-            |storage_parent|::page_release(move storage);
-            |projection|::local_surface_release(move surface);
-            |frontend|::workspace_release(move candidates);
-            InstalledProjectionCreateOutcome::Failed
-        },
-        |plans|::ShapesCreateOutcome::Ok { shapes as helpers } -> {
-            transition |identity|::names_create() {
-                |identity|::NamesCreateOutcome::Failed -> {
-                    |plans|::shapes_release(move helpers);
+    transition small_projection_fields_create() {
+        SmallProjectionFieldsOutcome::Failed -> InstalledProjectionCreateOutcome::Failed,
+        SmallProjectionFieldsOutcome::Ok { fields } -> {
+            let { surface, names, calling_page } = move fields;
+            transition |frontend|::workspace_create() {
+                |frontend|::WorkspaceCreateOutcome::Failed -> {
                     |syntax|::parsed_text_release(move calling_page);
-                    |storage_parent|::page_release(move storage);
+                    |identity|::names_release(move names);
                     |projection|::local_surface_release(move surface);
-                    |frontend|::workspace_release(move candidates);
                     InstalledProjectionCreateOutcome::Failed
                 },
-                |identity|::NamesCreateOutcome::Ok { names } ->
-                    InstalledProjectionCreateOutcome::Ok {
-                        projection: InstalledProjection {
-                            candidates: move candidates,
-                            surface: move surface,
-                            helpers: move helpers,
-                            storage: move storage,
-                            calling_page: move calling_page,
-                            names: move names,
-                            initialized: false
+                |frontend|::WorkspaceCreateOutcome::Ok { workspace as candidates } -> {
+                    transition |storage_parent|::page_create() {
+                        |storage_parent|::PageCreateOutcome::Failed -> {
+                            |frontend|::workspace_release(move candidates);
+                            |syntax|::parsed_text_release(move calling_page);
+                            |identity|::names_release(move names);
+                            |projection|::local_surface_release(move surface);
+                            InstalledProjectionCreateOutcome::Failed
+                        },
+                        |storage_parent|::PageCreateOutcome::Ok { page as storage } -> {
+                            transition |plans|::shapes_create() {
+                                |plans|::ShapesCreateOutcome::Failed -> {
+                                    |storage_parent|::page_release(move storage);
+                                    |frontend|::workspace_release(move candidates);
+                                    |syntax|::parsed_text_release(move calling_page);
+                                    |identity|::names_release(move names);
+                                    |projection|::local_surface_release(move surface);
+                                    InstalledProjectionCreateOutcome::Failed
+                                },
+                                |plans|::ShapesCreateOutcome::Ok { shapes as helpers } ->
+                                    InstalledProjectionCreateOutcome::Ok {
+                                        projection: InstalledProjection {
+                                            candidates: move candidates,
+                                            surface: move surface,
+                                            helpers: move helpers,
+                                            storage: move storage,
+                                            calling_page: move calling_page,
+                                            names: move names,
+                                            initialized: false
+                                        }
+                                    }
+                            }
                         }
                     }
+                }
             }
         }
     }
@@ -476,16 +495,15 @@ machine project_installed_entry_with_scratch(
                             generation,
                             names,
                             scratch
-                        ) || (slot.owner != |targets|::PROFILE_UEFI_X64 && (workspace.file_index >= sources.files.length || !|plans|::bind_shapes_in(
-                            @names.records_page,
+                        ) || (slot.owner != |targets|::PROFILE_UEFI_X64 && (workspace.file_index >= sources.files.length || !bind_installed_shapes_in(
+                            names,
                             input,
                             sources.files[workspace.file_index],
                             shapes,
                             file,
-                            @calling_page.roots,
+                            calling_page,
                             generation,
-                            names.plan,
-                            @mutable surface.types,
+                            surface,
                             workspace,
                             helpers,
                             scratch
@@ -502,6 +520,76 @@ machine project_installed_entry_with_scratch(
                 }
             }
         }
+    }
+}
+
+machine bind_installed_shapes_in(
+    names: @|identity|::Names,
+    input: @[u8],
+    entry: |driver|::EntryContractSourceFile,
+    shapes: |driver|::EntryContractSourceFile,
+    calling_file: |driver|::EntryContractSourceFile,
+    calling_page: @|syntax|::ParsedText,
+    generation: u32,
+    surface: @mutable |projection|::LocalSurface,
+    workspace: @mutable |frontend|::Workspace,
+    helpers: @mutable |plans|::Shapes,
+    scratch: @mutable |plans|::EntryPlanScratch
+) -> bool8
+    reaches |vm|::OsPageMemory
+    crashes? Trap {
+    let records_slots: @[|plans|::RecordPage] = |vm_pages|::as_slice::<|plans|::RecordPage>(@names.records_page);
+    transition records_slots.length > 0u64 {
+        true ->
+            |plans|::bind_shapes_in(
+                @records_slots[0u64],
+                input,
+                entry,
+                shapes,
+                calling_file,
+                @calling_page.roots,
+                generation,
+                names.plan,
+                @mutable surface.types,
+                workspace,
+                helpers,
+                scratch
+            ),
+        false -> false
+    }
+}
+
+machine bind_installed_shapes(
+    names: @|identity|::Names,
+    input: @[u8],
+    entry: |driver|::EntryContractSourceFile,
+    shapes: |driver|::EntryContractSourceFile,
+    calling_file: |driver|::EntryContractSourceFile,
+    calling_page: @|syntax|::ParsedText,
+    generation: u32,
+    surface: @mutable |projection|::LocalSurface,
+    workspace: @mutable |frontend|::Workspace,
+    helpers: @mutable |plans|::Shapes
+) -> bool8
+    reaches |vm|::OsPageMemory
+    crashes? Trap {
+    let records_slots: @[|plans|::RecordPage] = |vm_pages|::as_slice::<|plans|::RecordPage>(@names.records_page);
+    transition records_slots.length > 0u64 {
+        true ->
+            |plans|::bind_shapes(
+                @records_slots[0u64],
+                input,
+                entry,
+                shapes,
+                calling_file,
+                @calling_page.roots,
+                generation,
+                names.plan,
+                @mutable surface.types,
+                workspace,
+                helpers
+            ),
+        false -> false
     }
 }
 
@@ -643,16 +731,15 @@ machine project_installed_entry_in(
                             storage,
                             generation,
                             names
-                        ) || (slot.owner != |targets|::PROFILE_UEFI_X64 && (workspace.file_index >= sources.files.length || !|plans|::bind_shapes(
-                            @names.records_page,
+                        ) || (slot.owner != |targets|::PROFILE_UEFI_X64 && (workspace.file_index >= sources.files.length || !bind_installed_shapes(
+                            names,
                             input,
                             sources.files[workspace.file_index],
                             shapes,
                             file,
-                            @calling_page.roots,
+                            calling_page,
                             generation,
-                            names.plan,
-                            @mutable surface.types,
+                            surface,
                             workspace,
                             helpers
                         ) || !|provenance|::retain_source(workspace, |plans|::binding_module_scope(helpers), input, shapes).ok)) {
