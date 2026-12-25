@@ -348,6 +348,7 @@ impl CompiledProgram {
                         OperationKind::StructuralLeafCopy { path, .. } if path.len() <= 1
                     )
                     || matches!(&op.kind, OperationKind::StoreStructuralField { .. })
+                    || matches!(&op.kind, OperationKind::MoveStructuralValue { .. })
             })
         });
         let package_sites = if needs_package_sites {
@@ -441,6 +442,12 @@ impl CompiledProgram {
             machine.blocks.iter().position(|b| b.id == id)
         };
 
+        let return_type_is_claim_free = match &machine.result {
+            TerminalMachineResult::Structural(signature) => {
+                program_structural_type_is_claim_free(program, &types, signature.structural_type)
+            }
+            TerminalMachineResult::Unit | TerminalMachineResult::Scalar(_) => false,
+        };
         let mut compiled_blocks = Vec::with_capacity(machine.blocks.len());
         for block in &machine.blocks {
             let ops = block
@@ -460,16 +467,6 @@ impl CompiledProgram {
                 })
                 .collect();
 
-            let return_type_is_claim_free = match &machine.result {
-                TerminalMachineResult::Structural(signature) => {
-                    program_structural_type_is_claim_free(
-                        program,
-                        &types,
-                        signature.structural_type,
-                    )
-                }
-                TerminalMachineResult::Unit | TerminalMachineResult::Scalar(_) => false,
-            };
             let terminator = if block.assembly_exit.is_some() {
                 CompiledTerminator::Generic
             } else {
@@ -1065,6 +1062,30 @@ pub(super) fn compile_op(
                             fields: compiled_fields.into_boxed_slice(),
                         };
                     }
+                    if !decl.owns_linear_claim
+                        && !decl.shape.is_access_record()
+                        && let Some(plain_fields) = compile_plain_aggregate_fields(
+                            machine,
+                            types,
+                            live_decls.iter().map(|&field| {
+                                (
+                                    field,
+                                    crate::boundary::values::StructuralFieldNamespace::Member,
+                                    None,
+                                )
+                            }),
+                            fields,
+                            Some((sites, operation.id)),
+                            dense,
+                        )
+                    {
+                        return CompiledOp::FastEstablishPlainRecord {
+                            place: result.place,
+                            structural_type: result.structural_type,
+                            is_affine: result.multiplicity == StructuralMultiplicity::Affine,
+                            fields: plain_fields,
+                        };
+                    }
                 }
             }
         }
@@ -1152,6 +1173,18 @@ pub(super) fn compile_op(
                             result_type: result.structural_type,
                             is_affine: result.multiplicity == StructuralMultiplicity::Affine,
                             fields,
+                        };
+                    }
+                    if result.multiplicity == StructuralMultiplicity::Unrestricted
+                        && result.qualifications.is_empty()
+                        && is_plain_inline_value_type(types, result.structural_type, 0)
+                    {
+                        return CompiledOp::FastCopyPlainInline {
+                            source: *source,
+                            expected_source_type,
+                            parent_field,
+                            result_place: result.place,
+                            result_type: result.structural_type,
                         };
                     }
                 }
@@ -1271,9 +1304,7 @@ pub(super) fn compile_op(
                             fields,
                         };
                     }
-                } else if *disposition
-                    == terminal_psi::StructuralStoreDisposition::ReplaceDiscardable
-                    && *destination != value.place
+                } else if *destination != value.place
                     && machine.content_entry_claims.is_empty()
                     && !machine
                         .result
@@ -1302,6 +1333,7 @@ pub(super) fn compile_op(
                         steps,
                         source: value.place,
                         expected_source_type,
+                        is_vacant: *disposition == terminal_psi::StructuralStoreDisposition::Vacant,
                         source_is_affine: source_mult == StructuralMultiplicity::Affine,
                     };
                 }
@@ -1857,6 +1889,119 @@ pub(super) fn compile_op(
                 }
             }
         }
+        OperationKind::EstablishZeroedStructural {} => {
+            if let Some(result) = operation.result.structural()
+                && matches!(
+                    result.multiplicity,
+                    StructuralMultiplicity::Unrestricted | StructuralMultiplicity::Affine
+                )
+                && result.qualifications.is_empty()
+                && result.projected_qualifications.is_empty()
+                && result.claims.is_empty()
+                && !program
+                    .target_layouts
+                    .as_ref()
+                    .is_some_and(|layouts| !layouts.overlay_fields.is_empty())
+                && let Some(plan) = compile_zeroed_plan(types, result.structural_type)
+            {
+                return CompiledOp::FastEstablishZeroed {
+                    place: result.place,
+                    structural_type: result.structural_type,
+                    is_affine: result.multiplicity == StructuralMultiplicity::Affine,
+                    plan,
+                };
+            }
+        }
+        OperationKind::EstablishStructuralCase {
+            result_case,
+            fields,
+        } => {
+            if let Some(result) = operation.result.structural()
+                && matches!(
+                    result.multiplicity,
+                    StructuralMultiplicity::Unrestricted | StructuralMultiplicity::Affine
+                )
+                && result.qualifications.is_empty()
+                && result.projected_qualifications.is_empty()
+                && result.claims.is_empty()
+                && let Some(decl) = types.get(&result.structural_type)
+                && decl.quotient_carrier.is_none()
+                && !decl.owns_linear_claim
+                && let Some((common, cases)) = decl.shape.sum_members()
+                && let Some(selected) = cases.iter().find(|case| case.id == *result_case)
+            {
+                let roster = common
+                    .iter()
+                    .filter(|field| {
+                        !matches!(
+                            field.field_type,
+                            terminal_psi::StructuralFieldType::Erased { .. }
+                        )
+                    })
+                    .map(|field| {
+                        (
+                            field,
+                            crate::boundary::values::StructuralFieldNamespace::Member,
+                            None,
+                        )
+                    })
+                    .chain(
+                        selected
+                            .fields
+                            .iter()
+                            .filter(|field| {
+                                !(field.relevance.is_erased()
+                                    && matches!(
+                                        field.field_type,
+                                        terminal_psi::StructuralFieldType::Erased { .. }
+                                    ))
+                            })
+                            .map(|field| {
+                                (
+                                    field,
+                                    crate::boundary::values::StructuralFieldNamespace::CasePayload,
+                                    Some(*result_case),
+                                )
+                            }),
+                    );
+                if let Some(plain_fields) =
+                    compile_plain_aggregate_fields(machine, types, roster, fields, None, dense)
+                {
+                    return CompiledOp::FastEstablishPlainCase {
+                        place: result.place,
+                        structural_type: result.structural_type,
+                        result_case: *result_case,
+                        is_affine: result.multiplicity == StructuralMultiplicity::Affine,
+                        fields: plain_fields,
+                    };
+                }
+            }
+        }
+        OperationKind::MoveStructuralValue { source } => {
+            if source.access == StructuralAccess::Owned
+                && source.path.is_empty()
+                && let Some(result) = operation.result.structural()
+                && result.multiplicity == StructuralMultiplicity::Affine
+                && result.qualifications.is_empty()
+                && result.projected_qualifications.is_empty()
+                && result.qualification_establishments.is_empty()
+                && result.claims.is_empty()
+                && machine.structural_place_type(source.place) == Some(result.structural_type)
+                && place_multiplicity(machine, source.place) == Some(StructuralMultiplicity::Affine)
+                && !machine
+                    .structural_parameter(source.place)
+                    .is_some_and(|parameter| parameter.access != StructuralAccess::Owned)
+                && package_sites
+                    .is_some_and(|sites| sites.projected_field(machine.id, operation.id).is_none())
+                && is_plain_inline_value_type(types, result.structural_type, 0)
+            {
+                return CompiledOp::FastMovePlainValue {
+                    source: source.place,
+                    result_place: result.place,
+                    structural_type: result.structural_type,
+                };
+            }
+        }
         OperationKind::CpuSupports { .. }
         | OperationKind::ActivateTaskRegister { .. }
         | OperationKind::PackedIntegerUnary { .. }
@@ -1886,7 +2031,6 @@ pub(super) fn compile_op(
         | OperationKind::SplitActivationClaim { .. }
         | OperationKind::MergeActivationClaim { .. }
         | OperationKind::EstablishStructuralArray { .. }
-        | OperationKind::EstablishZeroedStructural { .. }
         | OperationKind::EstablishPrimitiveLocal { .. }
         | OperationKind::StructuralByteSequenceFieldLength { .. }
         | OperationKind::StructuralByteSequenceFieldByteStore { .. }
@@ -1895,9 +2039,7 @@ pub(super) fn compile_op(
         | OperationKind::StructuralByteViewFieldStore { .. }
         | OperationKind::StructuralByteSequenceFieldRead { .. }
         | OperationKind::MoveStructuralField { .. }
-        | OperationKind::EstablishStructuralCase { .. }
         | OperationKind::StructuralCaseMembership { .. }
-        | OperationKind::MoveStructuralValue { .. }
         | OperationKind::DecomposeStructuralValue { .. }
         | OperationKind::TransformContent { .. }
         | OperationKind::StructuralCaseLeafCopy { .. }
@@ -2250,6 +2392,226 @@ fn is_plain_inline_value_type(
         | StructuralTypeShape::AtomicCell(_)
         | StructuralTypeShape::TypeParameter => false,
     }
+}
+
+fn place_multiplicity(
+    machine: &terminal_psi::TerminalMachine,
+    place: PlaceId,
+) -> Option<StructuralMultiplicity> {
+    machine
+        .structural_parameter(place)
+        .map(|parameter| parameter.multiplicity)
+        .or_else(|| {
+            machine
+                .producing_operation(place)
+                .and_then(|(producer, _)| {
+                    producer
+                        .result
+                        .structural()
+                        .map(|result| result.multiplicity)
+                })
+        })
+}
+
+fn compile_zeroed_plan(
+    types: &crate::embedding::program::ProgramDeclarations<
+        '_,
+        terminal_psi::StructuralTypeDeclaration,
+    >,
+    structural_type: StructuralTypeId,
+) -> Option<std::sync::Arc<PrecomputedZeroedPlan>> {
+    let mut reachable = Vec::new();
+    let mut seen = Vec::new();
+    let mut pending = vec![structural_type];
+    while let Some(type_id) = pending.pop() {
+        if seen.contains(&type_id) {
+            continue;
+        }
+        seen.push(type_id);
+        let Some(declaration) = types.get(&type_id) else {
+            continue;
+        };
+        reachable.push(declaration);
+        match &declaration.shape {
+            StructuralTypeShape::FixedArray { element, .. }
+            | StructuralTypeShape::ElementView { element, .. }
+            | StructuralTypeShape::Reference {
+                referent: element, ..
+            } => pending.push(*element),
+            StructuralTypeShape::Record { .. }
+            | StructuralTypeShape::Sum { .. }
+            | StructuralTypeShape::Mixed { .. }
+            | StructuralTypeShape::TargetSum { .. } => {
+                for field in declaration.shape.fields() {
+                    if let Some(child) = field.field_type.as_structural().or(field.inline_carrier) {
+                        pending.push(child);
+                    }
+                }
+            }
+            StructuralTypeShape::Opaque
+            | StructuralTypeShape::BorrowingOpaque { .. }
+            | StructuralTypeShape::PrimitiveScalar(_)
+            | StructuralTypeShape::ByteSequence(_)
+            | StructuralTypeShape::AtomicCell(_)
+            | StructuralTypeShape::TypeParameter => {}
+        }
+    }
+    let storage =
+        terminal_semantics::zeroed_structural_storage(reachable.into_iter(), structural_type, &[])?;
+    let mut scalar_fields = Vec::new();
+    let mut cases = Vec::new();
+    for leaf in &storage.leaves {
+        let storage_path: std::sync::Arc<[StructuralPathSegment]> = std::sync::Arc::from(
+            crate::boundary::values::structural_storage_path(leaf.path()),
+        );
+        match leaf {
+            terminal_semantics::ZeroedStructuralLeaf::RecordField {
+                field, scalar_type, ..
+            } => {
+                let zero = TerminalScalarValue::zero(*scalar_type)?;
+                scalar_fields.push((
+                    storage_path,
+                    crate::boundary::values::StructuralFieldNamespace::Member,
+                    *field,
+                    zero,
+                ));
+            }
+            terminal_semantics::ZeroedStructuralLeaf::CaseField {
+                field, scalar_type, ..
+            } => {
+                let zero = TerminalScalarValue::zero(*scalar_type)?;
+                scalar_fields.push((
+                    storage_path,
+                    crate::boundary::values::StructuralFieldNamespace::CasePayload,
+                    *field,
+                    zero,
+                ));
+            }
+            terminal_semantics::ZeroedStructuralLeaf::SumSelection {
+                structural_type,
+                case,
+                ..
+            } => {
+                cases.push((storage_path, *structural_type, *case));
+            }
+            terminal_semantics::ZeroedStructuralLeaf::EmptyView { .. }
+            | terminal_semantics::ZeroedStructuralLeaf::EmptyScalarArray { .. }
+            | terminal_semantics::ZeroedStructuralLeaf::ByteArray { .. }
+            | terminal_semantics::ZeroedStructuralLeaf::ArrayScalar { .. } => return None,
+        }
+    }
+    let arrays: Vec<(std::sync::Arc<[StructuralPathSegment]>, StructuralTypeId)> = storage
+        .arrays
+        .into_iter()
+        .map(|array| (std::sync::Arc::from(array.path), array.array_type))
+        .collect();
+    Some(std::sync::Arc::new(PrecomputedZeroedPlan {
+        scalar_fields: std::sync::Arc::from(scalar_fields),
+        cases: std::sync::Arc::from(cases),
+        arrays: std::sync::Arc::from(arrays),
+    }))
+}
+
+fn compile_plain_aggregate_fields<'a>(
+    machine: &terminal_psi::TerminalMachine,
+    types: &crate::embedding::program::ProgramDeclarations<
+        '_,
+        terminal_psi::StructuralTypeDeclaration,
+    >,
+    roster: impl Iterator<
+        Item = (
+            &'a terminal_psi::StructuralFieldDeclaration,
+            crate::boundary::values::StructuralFieldNamespace,
+            Option<semantic_vocabulary::StructuralCaseId>,
+        ),
+    >,
+    fields: &[terminal_psi::RecordFieldInitializer],
+    package_site_check: Option<(
+        &terminal_semantics::packages::CheckedPackageSites,
+        semantic_vocabulary::OperationId,
+    )>,
+    dense: fn(ValueId) -> Option<usize>,
+) -> Option<std::sync::Arc<[FastPlainFieldInit]>> {
+    let mut compiled = Vec::with_capacity(fields.len());
+    let mut structural_sources: Vec<(PlaceId, bool)> = Vec::new();
+    let mut field_iter = fields.iter();
+    for (declaration, namespace, case_id) in roster {
+        let binding = field_iter.next()?;
+        if binding.field != declaration.id || declaration.relevance.is_erased() {
+            return None;
+        }
+        if let Some((sites, operation_id)) = package_site_check
+            && (sites
+                .field_type(machine.id, operation_id, binding.field)
+                .is_some()
+                || sites
+                    .repacked_field(machine.id, operation_id, binding.field)
+                    .is_some())
+        {
+            return None;
+        }
+        match &binding.value {
+            terminal_psi::RecordFieldValue::Uninitialized => return None,
+            terminal_psi::RecordFieldValue::Scalar { value: operand, .. }
+            | terminal_psi::RecordFieldValue::PendingScalar { value: operand } => {
+                let terminal_psi::StructuralFieldType::Scalar(scalar_type) = declaration.field_type
+                else {
+                    return None;
+                };
+                if matches!(scalar_type, ScalarType::Callable(_)) {
+                    return None;
+                }
+                let value_slot = dense(*operand)?;
+                compiled.push(FastPlainFieldInit::Scalar {
+                    namespace,
+                    field: binding.field,
+                    value_slot,
+                    scalar_type,
+                });
+            }
+            terminal_psi::RecordFieldValue::Structural(argument) => {
+                if argument.access != StructuralAccess::Owned || !argument.path.is_empty() {
+                    return None;
+                }
+                let terminal_psi::StructuralFieldType::Structural(child_type) =
+                    declaration.field_type
+                else {
+                    return None;
+                };
+                if machine.structural_place_type(argument.place) != Some(child_type)
+                    || !is_plain_inline_value_type(types, child_type, 0)
+                {
+                    return None;
+                }
+                let source_mult = place_multiplicity(machine, argument.place)?;
+                if source_mult == StructuralMultiplicity::Linear {
+                    return None;
+                }
+                let source_is_affine = source_mult == StructuralMultiplicity::Affine;
+                if structural_sources.iter().any(|&(prev_place, prev_affine)| {
+                    prev_place == argument.place && (source_is_affine || prev_affine)
+                }) {
+                    return None;
+                }
+                structural_sources.push((argument.place, source_is_affine));
+                let mut path = Vec::with_capacity(if case_id.is_some() { 2 } else { 1 });
+                if let Some(case) = case_id {
+                    path.push(StructuralPathSegment::Case(case));
+                }
+                path.push(StructuralPathSegment::Field(declaration.identity));
+                compiled.push(FastPlainFieldInit::Structural {
+                    path: std::sync::Arc::from(path),
+                    source: argument.place,
+                    expected_type: child_type,
+                    source_is_affine,
+                });
+            }
+        }
+    }
+    if field_iter.next().is_some() {
+        return None;
+    }
+    Some(std::sync::Arc::from(compiled))
 }
 
 fn resolve_inline_store_steps(

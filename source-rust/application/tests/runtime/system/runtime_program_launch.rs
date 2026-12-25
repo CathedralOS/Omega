@@ -850,3 +850,189 @@ machine build(builder: @mutable BuildPlan) {
         show(&denied)
     );
 }
+
+#[test]
+fn runtime_program_launch_captured_with_env_applies_overrides_clears_ambient_and_sets_cwd() {
+    let dir = TemporaryDirectory::create("runtime-launch-env-cwd", false).unwrap();
+    let root = dir.path();
+    let bin_dir = root.join("bin");
+    let sub_dir = root.join("sub");
+    fs::create_dir(&bin_dir).unwrap();
+    fs::create_dir(&sub_dir).unwrap();
+    fs::write(sub_dir.join("sub_marker.txt"), b"inside-sub").unwrap();
+
+    let probe_src = bin_dir.join("env_cwd_probe.rs");
+    let probe_exe = bin_dir.join(if cfg!(windows) {
+        "env_cwd_probe.exe"
+    } else {
+        "env_cwd_probe"
+    });
+    fs::write(
+        &probe_src,
+        r#"use std::{env, fs, io::{self, Write}, process};
+fn main() {
+    let mode = env::args().nth(1).unwrap_or_default();
+    let no_replace = env::var("GIT_NO_REPLACE_OBJECTS").unwrap_or_default();
+    let nosystem = env::var("GIT_CONFIG_NOSYSTEM").unwrap_or_default();
+    let global = env::var("GIT_CONFIG_GLOBAL").unwrap_or_default();
+    let system = env::var("GIT_CONFIG_SYSTEM").unwrap_or_default();
+    let ambient = env::var("AUD3_10_AMBIENT_SECRET").ok();
+    let marker = fs::read_to_string("sub_marker.txt").unwrap_or_default();
+    if mode == "cleared" {
+        if no_replace == "1"
+            && nosystem == "1"
+            && global == "/dev/null"
+            && system == "/dev/null"
+            && ambient.is_none()
+            && marker == "inside-sub"
+        {
+            io::stdout().write_all(b"OK_CLEARED").unwrap();
+            process::exit(0);
+        }
+        eprintln!("cleared mismatch: {no_replace:?} {nosystem:?} {global:?} {system:?} {ambient:?} {marker:?}");
+        process::exit(2);
+    } else if mode == "inherited" {
+        if no_replace == "1" && ambient.as_deref() == Some("keep-me") && marker == "inside-sub" {
+            io::stdout().write_all(b"OK_INHERITED").unwrap();
+            process::exit(0);
+        }
+        eprintln!("inherited mismatch: {no_replace:?} {ambient:?} {marker:?}");
+        process::exit(3);
+    }
+    process::exit(4);
+}
+"#,
+    )
+    .unwrap();
+    let status = Command::new("rustc")
+        .arg("--edition=2021")
+        .arg("-O")
+        .arg(&probe_src)
+        .arg("-o")
+        .arg(&probe_exe)
+        .status()
+        .expect("rustc must compile env_cwd_probe");
+    assert!(status.success(), "rustc failed building env_cwd_probe");
+    let probe_name = probe_exe.file_name().unwrap().to_str().unwrap();
+
+    let main_src = format!(
+        r#"use {{omega}}/language/core/process/program_launch.omg as authority;
+use {{omega}}/language/core/authority/process_authority.omg as proc_auth;
+use {{system}}/console/console.omg as console;
+use {{system}}/program_launch/program_launch.omg as plaunch;
+
+machine main()
+reaches |authority|::ProgramLaunch, |proc_auth|::StandardOutput
+blocks?
+terminates? {{
+    mutable out_buf: [u8; 64];
+    mutable err_buf: [u8; 64];
+    let git_env: [@[u8]; 4] = [
+        "GIT_NO_REPLACE_OBJECTS=1",
+        "GIT_CONFIG_NOSYSTEM=1",
+        "GIT_CONFIG_GLOBAL=/dev/null",
+        "GIT_CONFIG_SYSTEM=/dev/null"
+    ];
+    let cleared_args: [@[u8]; 1] = ["cleared"];
+    let cap_cleared: |plaunch|::CapturedRunResult = blocks? |plaunch|::ProgramLauncher::launch_captured_with_env(
+        "/bin/{probe_name}",
+        @cleared_args[..],
+        @git_env[..],
+        "/sub",
+        true,
+        0,
+        @mutable out_buf[..],
+        @mutable err_buf[..]
+    );
+    let ok_cleared: bool8 = match cap_cleared.outcome {{
+        |plaunch|::RunResult::Exited {{ status }} -> status == 0 && cap_cleared.stdout_len == 10,
+        _ -> false
+    }};
+
+    let inherited_args: [@[u8]; 1] = ["inherited"];
+    let cap_inherited: |plaunch|::CapturedRunResult = blocks? |plaunch|::ProgramLauncher::launch_captured_with_env(
+        "/bin/{probe_name}",
+        @inherited_args[..],
+        @git_env[..],
+        "/sub",
+        false,
+        0,
+        @mutable out_buf[..],
+        @mutable err_buf[..]
+    );
+    let ok_inherited: bool8 = match cap_inherited.outcome {{
+        |plaunch|::RunResult::Exited {{ status }} -> status == 0 && cap_inherited.stdout_len == 12,
+        _ -> false
+    }};
+
+    let pass: [u8; 4] = "PASS";
+    let fail: [u8; 4] = "FAIL";
+    match ok_cleared && ok_inherited {{
+        true -> {{ _ = |console|::Console::write(@pass[..]); }},
+        false -> {{ _ = |console|::Console::write(@fail[..]); }}
+    }};
+}}
+"#
+    );
+    fs::write(root.join("main.omg"), main_src).unwrap();
+    fs::write(root.join("build.omg"), LAUNCH_BUILD).unwrap();
+
+    let ok = Command::new(omega_bin())
+        .current_dir(root)
+        .env("OMEGA_LIBRARY_ROOT", library_root())
+        .env_remove("OMEGA_ARTIFACT_STORE_BASE")
+        .env("AUD3_10_AMBIENT_SECRET", "keep-me")
+        .args(["run", "--run-allow", "ProgramLaunch", "build.omg"])
+        .output()
+        .unwrap();
+    assert!(ok.status.success(), "{}", show(&ok));
+    assert_eq!(String::from_utf8_lossy(&ok.stdout), "PASS", "{}", show(&ok));
+
+    // Negative twin: escaping working_directory must be refused fail-closed.
+    let escape_src = format!(
+        r#"use {{omega}}/language/core/process/program_launch.omg as authority;
+use {{system}}/program_launch/program_launch.omg as plaunch;
+
+machine main()
+reaches |authority|::ProgramLaunch
+blocks?
+terminates? {{
+    mutable out_buf: [u8; 32];
+    mutable err_buf: [u8; 32];
+    let args: [@[u8]; 1] = ["cleared"];
+    let envs: [@[u8]; 1] = ["GIT_NO_REPLACE_OBJECTS=1"];
+    _ = blocks? |plaunch|::ProgramLauncher::launch_captured_with_env(
+        "/bin/{probe_name}",
+        @args[..],
+        @envs[..],
+        "/../outside",
+        true,
+        0,
+        @mutable out_buf[..],
+        @mutable err_buf[..]
+    );
+}}
+"#
+    );
+    let neg_dir = root.join("neg");
+    fs::create_dir(&neg_dir).unwrap();
+    fs::write(neg_dir.join("main.omg"), escape_src).unwrap();
+    fs::write(neg_dir.join("build.omg"), LAUNCH_BUILD).unwrap();
+    let mount_root = format!("{}::/", root.display());
+    let escaped = run_omega(
+        &neg_dir,
+        &[
+            "run",
+            "--run-allow",
+            "ProgramLaunch",
+            "--run-directories-readwrite",
+            &mount_root,
+            "build.omg",
+        ],
+    );
+    assert!(
+        !escaped.status.success(),
+        "working_directory traversal escape must be refused: {}",
+        show(&escaped)
+    );
+}

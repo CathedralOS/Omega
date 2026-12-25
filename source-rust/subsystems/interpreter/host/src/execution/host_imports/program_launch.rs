@@ -42,6 +42,8 @@ const MAX_STAGED_DEPTH: usize = 32;
 const MAX_CAPTURE_DRAIN_BYTES: u64 = 64 << 20;
 const MAX_ARGUMENTS: usize = 4096;
 const MAX_ARGUMENT_BYTES: usize = 4 << 20;
+const MAX_ENV_OVERRIDES: usize = 256;
+const MAX_ENV_BYTES: usize = 256 << 10;
 
 #[derive(Clone, Debug, Default)]
 pub enum TerminalProgramLaunchDelegation {
@@ -1058,9 +1060,100 @@ fn expose_mapped_directories_in_work_dir(
     Ok(())
 }
 
+struct LaunchEnvironmentOptions<'a> {
+    env_overrides: &'a [&'a [u8]],
+    working_directory: Option<&'a str>,
+    clear_ambient_env: bool,
+}
+
+impl Default for LaunchEnvironmentOptions<'_> {
+    fn default() -> Self {
+        Self {
+            env_overrides: &[],
+            working_directory: None,
+            clear_ambient_env: true,
+        }
+    }
+}
+
+fn parse_env_overrides<'a>(
+    raw_overrides: &'a [&'a [u8]],
+) -> Result<Option<Vec<(&'a str, &'a str)>>, String> {
+    if raw_overrides.len() > MAX_ENV_OVERRIDES {
+        return Ok(None);
+    }
+    let mut parsed = Vec::with_capacity(raw_overrides.len());
+    let mut bytes_left = MAX_ENV_BYTES;
+    for entry in raw_overrides {
+        let Some(remaining) = bytes_left.checked_sub(entry.len()) else {
+            return Ok(None);
+        };
+        bytes_left = remaining;
+        let Ok(text) = std::str::from_utf8(entry) else {
+            return Ok(None);
+        };
+        if text.contains('\0') {
+            return Ok(None);
+        }
+        let Some((key, value)) = text.split_once('=') else {
+            return Ok(None);
+        };
+        if key.is_empty() {
+            return Ok(None);
+        }
+        if key.eq_ignore_ascii_case("OMEGA_ARTIFACT_STORE_BASE") {
+            return Err(
+                "ProgramLauncher env_overrides cannot override host-controlled OMEGA_ARTIFACT_STORE_BASE"
+                    .to_owned(),
+            );
+        }
+        parsed.push((key, value));
+    }
+    Ok(Some(parsed))
+}
+
+fn resolve_mapped_working_directory(
+    logical_cwd: &str,
+    mappings: &DirectoryMappings,
+) -> Result<Option<PathBuf>, String> {
+    if !logical_cwd.starts_with('/') || logical_cwd.contains('\0') || logical_cwd.contains('\\') {
+        return Err(format!(
+            "ProgramLauncher working_directory `{logical_cwd}` must be a canonical logical path"
+        ));
+    }
+    let (mapping, relative) = mappings
+        .resolve_entry(logical_cwd.as_bytes())
+        .map_err(|_| {
+            format!("Product has no mapped directory grant for working_directory `{logical_cwd}`")
+        })?;
+    let host_root = fs::canonicalize(mapping.backing().host_root()).map_err(|error| {
+        format!("cannot resolve mapped directory root for `{logical_cwd}`: {error}")
+    })?;
+    let candidate = if relative.is_empty() {
+        host_root.clone()
+    } else {
+        let rel_str = std::str::from_utf8(relative)
+            .map_err(|_| format!("working_directory `{logical_cwd}` is not valid UTF-8"))?;
+        host_root.join(relative_scratch_path(rel_str))
+    };
+    let Ok(canonical_cwd) = fs::canonicalize(&candidate) else {
+        return Ok(None);
+    };
+    if !canonical_cwd.starts_with(&host_root) {
+        return Err(format!(
+            "working_directory `{logical_cwd}` escapes its mapped Product directory"
+        ));
+    }
+    if !canonical_cwd.is_dir() {
+        return Ok(None);
+    }
+    Ok(Some(canonical_cwd))
+}
+
 fn execute_grant(
     grant: &RuntimeProgramGrant,
     arguments: &[&[u8]],
+    environment: LaunchEnvironmentOptions<'_>,
     call_timeout_ms: u64,
     stdout_cap: usize,
     stderr_cap: usize,
@@ -1076,6 +1169,9 @@ fn execute_grant(
         }
         arg_strings.push(text);
     }
+    let Some(env_pairs) = parse_env_overrides(environment.env_overrides)? else {
+        return Ok(start_failed());
+    };
 
     grant.verify_pinned_before_launch()?;
 
@@ -1087,6 +1183,7 @@ fn execute_grant(
     let timeout = Duration::from_millis(effective_ms);
 
     let has_explicit_file_grants = !grant.read_paths.is_empty() || !grant.write_paths.is_empty();
+    let requested_cwd = environment.working_directory.filter(|cwd| !cwd.is_empty());
     let direct_root_dir = if !has_explicit_file_grants {
         mapped_directories.and_then(single_root_mapping)
     } else {
@@ -1098,7 +1195,19 @@ fn execute_grant(
     let mut mounted_links = MountedLinksCleanup(Vec::new());
     let child_working_dir: PathBuf;
 
-    if let Some(root_host_path) = direct_root_dir {
+    if let Some(logical_cwd) = requested_cwd
+        && !has_explicit_file_grants
+    {
+        let mappings = mapped_directories.ok_or_else(|| {
+            format!("Product has no mapped directory grant for working_directory `{logical_cwd}`")
+        })?;
+        let Some(resolved) = resolve_mapped_working_directory(logical_cwd, mappings)? else {
+            return Ok(start_failed());
+        };
+        _scratch = None;
+        work = None;
+        child_working_dir = resolved;
+    } else if let Some(root_host_path) = direct_root_dir {
         _scratch = None;
         work = None;
         child_working_dir = root_host_path.to_path_buf();
@@ -1147,16 +1256,61 @@ fn execute_grant(
             expose_mapped_directories_in_work_dir(mappings, &work_dir, &mut mounted_links)?;
         }
 
-        child_working_dir = work_dir;
+        if let Some(logical_cwd) = requested_cwd {
+            if !logical_cwd.starts_with('/')
+                || logical_cwd.contains('\0')
+                || logical_cwd.contains('\\')
+            {
+                return Err(format!(
+                    "ProgramLauncher working_directory `{logical_cwd}` must be a canonical logical path"
+                ));
+            }
+            let relative = logical_cwd.trim_start_matches('/');
+            if relative
+                .split('/')
+                .any(|part| part == ".." || part == "." || part.is_empty())
+                && !relative.is_empty()
+            {
+                return Err(format!(
+                    "ProgramLauncher working_directory `{logical_cwd}` contains an invalid path segment"
+                ));
+            }
+            let canonical_work = fs::canonicalize(&work_dir)
+                .map_err(|e| format!("cannot canonicalize private scratch directory: {e}"))?;
+            let candidate = if relative.is_empty() {
+                canonical_work.clone()
+            } else {
+                canonical_work.join(relative_scratch_path(relative))
+            };
+            let Ok(canonical_cwd) = fs::canonicalize(&candidate) else {
+                return Ok(start_failed());
+            };
+            if !canonical_cwd.starts_with(&canonical_work) {
+                return Err(format!(
+                    "working_directory `{logical_cwd}` escapes private scratch directory"
+                ));
+            }
+            if !canonical_cwd.is_dir() {
+                return Ok(start_failed());
+            }
+            child_working_dir = canonical_cwd;
+        } else {
+            child_working_dir = work_dir;
+        }
         work = Some(work_cleanup);
         _scratch = Some(scratch);
     }
 
     let mut command = Command::new(&*grant.canonical_path);
-    command
-        .args(&arg_strings)
-        .current_dir(&child_working_dir)
-        .env_clear();
+    command.args(&arg_strings).current_dir(&child_working_dir);
+    if environment.clear_ambient_env {
+        command.env_clear();
+    } else {
+        command.env_remove("OMEGA_ARTIFACT_STORE_BASE");
+    }
+    for (key, value) in env_pairs {
+        command.env(key, value);
+    }
     if let Some(store_base) = &grant.artifact_store_base {
         command.env("OMEGA_ARTIFACT_STORE_BASE", store_base.as_ref());
     } else if let Some(host_store_base) = std::env::var_os("OMEGA_ARTIFACT_STORE_BASE")
@@ -1278,14 +1432,22 @@ fn read_borrowed_byte_views(
     storage: &[TerminalBoundaryStorageBuffer],
     expected_argument_index: usize,
 ) -> Result<Option<Vec<&[u8]>>, TerminalEffectRejection> {
-    let [TerminalBoundaryStorageBuffer::Structural(argument)] = storage else {
+    let mut matching = storage.iter().filter_map(|buffer| match buffer {
+        TerminalBoundaryStorageBuffer::Structural(argument)
+            if argument.argument_index() == expected_argument_index =>
+        {
+            Some(argument)
+        }
+        TerminalBoundaryStorageBuffer::Structural(_)
+        | TerminalBoundaryStorageBuffer::Scalar(_)
+        | TerminalBoundaryStorageBuffer::ByteView(_) => None,
+    });
+    let (Some(argument), None) = (matching.next(), matching.next()) else {
         return Err(TerminalEffectRejection::new(
             "launcher argument requires one shared byte-view array",
         ));
     };
-    if argument.argument_index() != expected_argument_index
-        || argument.access() != StructuralAccess::SharedBorrow
-    {
+    if argument.access() != StructuralAccess::SharedBorrow {
         return Err(TerminalEffectRejection::new(
             "launcher argument array lost its borrowed access",
         ));
@@ -1474,10 +1636,30 @@ impl ProgramLauncherImport {
             TerminalRuntimeError::InvalidProvision("ProgramLauncher lost its u64 scalar carrier")
         })?;
         let signature = TerminalImportSignature::from(declaration);
-        if signature.scalar_parameters != [ScalarType::Integer(u64_type)] {
-            return Err(TerminalRuntimeError::InvalidProvision(
-                "ProgramLauncher timeout parameter must be u64",
-            ));
+        match shape {
+            HostedProgramLauncherShape::LaunchProgram(_)
+            | HostedProgramLauncherShape::LaunchCaptured(_) => {
+                if signature.scalar_parameters != [ScalarType::Integer(u64_type)] {
+                    return Err(TerminalRuntimeError::InvalidProvision(
+                        "ProgramLauncher timeout parameter must be u64",
+                    ));
+                }
+            }
+            HostedProgramLauncherShape::LaunchCapturedWithEnv(_) => {
+                let valid = matches!(
+                    signature.scalar_parameters.as_slice(),
+                    [
+                        ScalarType::Boolean
+                            | ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
+                        timeout
+                    ] if *timeout == ScalarType::Integer(u64_type)
+                );
+                if !valid {
+                    return Err(TerminalRuntimeError::InvalidProvision(
+                        "ProgramLauncher launch_captured_with_env scalar parameters must be (bool8, u64)",
+                    ));
+                }
+            }
         }
         Ok(Some(Self {
             signature,
@@ -1498,9 +1680,18 @@ impl TerminalEffectHandler for ProgramLauncherImport {
         boundary: BoundaryMachineId,
         _arguments: &[TerminalScalarValue],
     ) -> TerminalCallStorageRequirements<'_> {
+        let arguments: &'static [usize] = if boundary != self.boundary {
+            &[]
+        } else {
+            match self.shape {
+                HostedProgramLauncherShape::LaunchProgram(_)
+                | HostedProgramLauncherShape::LaunchCaptured(_) => &[1],
+                HostedProgramLauncherShape::LaunchCapturedWithEnv(_) => &[1, 2],
+            }
+        };
         TerminalCallStorageRequirements {
             original: false,
-            arguments: if boundary == self.boundary { &[1] } else { &[] },
+            arguments,
         }
     }
 
@@ -1520,19 +1711,56 @@ impl TerminalEffectHandler for ProgramLauncherImport {
         {
             return Err(invalid());
         }
-        let [
-            TerminalScalarValue::Integer {
-                scalar_type,
-                value: IntegerValue::Unsigned(raw_timeout),
-            },
-        ] = call.arguments
-        else {
-            return Err(invalid());
+        let (clear_ambient_env, call_timeout_ms) = match self.shape {
+            HostedProgramLauncherShape::LaunchProgram(_)
+            | HostedProgramLauncherShape::LaunchCaptured(_) => {
+                let [
+                    TerminalScalarValue::Integer {
+                        scalar_type,
+                        value: IntegerValue::Unsigned(raw_timeout),
+                    },
+                ] = call.arguments
+                else {
+                    return Err(invalid());
+                };
+                if *scalar_type != self.u64_type {
+                    return Err(invalid());
+                }
+                (true, u64::try_from(*raw_timeout).map_err(|_| invalid())?)
+            }
+            HostedProgramLauncherShape::LaunchCapturedWithEnv(_) => {
+                let [
+                    clear_val,
+                    TerminalScalarValue::Integer {
+                        scalar_type,
+                        value: IntegerValue::Unsigned(raw_timeout),
+                    },
+                ] = call.arguments
+                else {
+                    return Err(invalid());
+                };
+                let clear_env = match *clear_val {
+                    TerminalScalarValue::BooleanBits(
+                        value,
+                        semantic_vocabulary::BooleanWidth::BYTE,
+                    ) => value,
+                    TerminalScalarValue::BooleanBits(_, _)
+                    | TerminalScalarValue::Integer { .. }
+                    | TerminalScalarValue::WideInteger { .. }
+                    | TerminalScalarValue::HostAddress { .. }
+                    | TerminalScalarValue::IeeeFloat { .. }
+                    | TerminalScalarValue::UndeterminedNaN(_)
+                    | TerminalScalarValue::Callable { .. } => return Err(invalid()),
+                };
+                if *scalar_type != self.u64_type {
+                    return Err(invalid());
+                }
+                (
+                    clear_env,
+                    u64::try_from(*raw_timeout).map_err(|_| invalid())?,
+                )
+            }
         };
-        if *scalar_type != self.u64_type {
-            return Err(invalid());
-        }
-        let call_timeout_ms = u64::try_from(*raw_timeout).map_err(|_| invalid())?;
         let Some(Some(path_bytes)) = call.byte_sequence_arguments.first() else {
             return Err(invalid());
         };
@@ -1564,6 +1792,7 @@ impl TerminalEffectHandler for ProgramLauncherImport {
                 let observation = execute_grant(
                     grant,
                     &arguments,
+                    LaunchEnvironmentOptions::default(),
                     call_timeout_ms,
                     0,
                     0,
@@ -1603,6 +1832,70 @@ impl TerminalEffectHandler for ProgramLauncherImport {
                 let observation = execute_grant(
                     grant,
                     &arguments,
+                    LaunchEnvironmentOptions::default(),
+                    call_timeout_ms,
+                    stdout_cap,
+                    stderr_cap,
+                    self.mapped_directories.as_ref(),
+                )
+                .map_err(TerminalEffectRejection::new)?;
+                if observation.stdout.len() > stdout_cap || observation.stderr.len() > stderr_cap {
+                    return Err(TerminalEffectRejection::new(
+                        "captured program output exceeded guest buffer capacity",
+                    ));
+                }
+                byte_buffers[stdout_idx].bytes_mut()[..observation.stdout.len()]
+                    .copy_from_slice(&observation.stdout);
+                byte_buffers[stderr_idx].bytes_mut()[..observation.stderr.len()]
+                    .copy_from_slice(&observation.stderr);
+                encode_captured_result(captured_shape, &observation)
+            }
+            HostedProgramLauncherShape::LaunchCapturedWithEnv(captured_shape) => {
+                if byte_buffers.len() != 2 {
+                    return Err(invalid());
+                }
+                let env_overrides = read_borrowed_byte_views(storage_buffers, 2)?;
+                let Some(Some(cwd_bytes)) = call.byte_sequence_arguments.get(3) else {
+                    return Err(invalid());
+                };
+                let working_directory = std::str::from_utf8(cwd_bytes).map_err(|_| {
+                    TerminalEffectRejection::new(
+                        "ProgramLauncher working_directory must be valid UTF-8",
+                    )
+                })?;
+                let (mut stdout_slot, mut stderr_slot) = (None, None);
+                for (idx, buffer) in byte_buffers.iter().enumerate() {
+                    match buffer.argument_index() {
+                        4 => {
+                            if stdout_slot.replace(idx).is_some() {
+                                return Err(invalid());
+                            }
+                        }
+                        5 => {
+                            if stderr_slot.replace(idx).is_some() {
+                                return Err(invalid());
+                            }
+                        }
+                        _ => return Err(invalid()),
+                    }
+                }
+                let (Some(stdout_idx), Some(stderr_idx)) = (stdout_slot, stderr_slot) else {
+                    return Err(invalid());
+                };
+                let stdout_cap = byte_buffers[stdout_idx].bytes().len();
+                let stderr_cap = byte_buffers[stderr_idx].bytes().len();
+                let (Some(arguments), Some(env_overrides)) = (arguments, env_overrides) else {
+                    return encode_captured_result(captured_shape, &start_failed());
+                };
+                let observation = execute_grant(
+                    grant,
+                    &arguments,
+                    LaunchEnvironmentOptions {
+                        env_overrides: &env_overrides,
+                        working_directory: (!working_directory.is_empty())
+                            .then_some(working_directory),
+                        clear_ambient_env,
+                    },
                     call_timeout_ms,
                     stdout_cap,
                     stderr_cap,
@@ -1832,5 +2125,98 @@ mod tests {
             );
             assert!(!output_root.join("pipe.bin").exists());
         }
+    }
+
+    #[test]
+    fn parse_env_overrides_accepts_git_hardening_and_rejects_malformed_or_reserved_keys() {
+        let valid: &[&[u8]] = &[
+            b"GIT_NO_REPLACE_OBJECTS=1",
+            b"GIT_CONFIG_NOSYSTEM=1",
+            b"GIT_CONFIG_GLOBAL=/dev/null",
+            b"GIT_CONFIG_SYSTEM=/dev/null",
+            b"EMPTY_VALUE=",
+        ];
+        let parsed = parse_env_overrides(valid)
+            .expect("valid KEY=VALUE entries must not error")
+            .expect("valid KEY=VALUE entries must parse");
+        assert_eq!(parsed.len(), 5);
+        assert_eq!(parsed[0], ("GIT_NO_REPLACE_OBJECTS", "1"));
+        assert_eq!(parsed[2], ("GIT_CONFIG_GLOBAL", "/dev/null"));
+        assert_eq!(parsed[4], ("EMPTY_VALUE", ""));
+
+        assert_eq!(
+            parse_env_overrides(&[b"MISSING_EQUALS"]).unwrap(),
+            None,
+            "entry without '=' must fail closed"
+        );
+        assert_eq!(
+            parse_env_overrides(&[b"=empty_key"]).unwrap(),
+            None,
+            "entry with empty key must fail closed"
+        );
+        assert_eq!(
+            parse_env_overrides(&[b"BAD\0KEY=1"]).unwrap(),
+            None,
+            "entry with NUL in key must fail closed"
+        );
+        assert_eq!(
+            parse_env_overrides(&[b"KEY=bad\0val"]).unwrap(),
+            None,
+            "entry with NUL in value must fail closed"
+        );
+        assert!(
+            parse_env_overrides(&[b"OMEGA_ARTIFACT_STORE_BASE=/tmp/spoof"]).is_err(),
+            "reserved OMEGA_ARTIFACT_STORE_BASE override must be refused"
+        );
+    }
+
+    #[test]
+    fn resolve_mapped_working_directory_confines_to_mapped_directories() {
+        let dir = TemporaryDirectory::create("mapped-cwd", false).unwrap();
+        let mount_root = dir.path().join("mount");
+        let sub_dir = mount_root.join("repo");
+        let outside = dir.path().join("outside");
+        fs::create_dir(&mount_root).unwrap();
+        fs::create_dir(&sub_dir).unwrap();
+        fs::create_dir(&outside).unwrap();
+        fs::write(mount_root.join("regular.txt"), b"not-a-dir").unwrap();
+
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(&outside, mount_root.join("escaped")).unwrap();
+
+        let mut mappings = DirectoryMappings::default();
+        mappings
+            .grant(&mount_root, "/", DirectoryAccess::ReadWrite)
+            .unwrap();
+
+        let resolved_sub = resolve_mapped_working_directory("/repo", &mappings)
+            .expect("mapped subdirectory must resolve");
+        assert!(resolved_sub.is_some());
+
+        let resolved_root =
+            resolve_mapped_working_directory("/", &mappings).expect("mapped root must resolve");
+        assert!(resolved_root.is_some());
+
+        let missing = resolve_mapped_working_directory("/does_not_exist", &mappings)
+            .expect("missing directory yields None");
+        assert!(missing.is_none());
+
+        let non_dir = resolve_mapped_working_directory("/regular.txt", &mappings)
+            .expect("regular file yields None");
+        assert!(non_dir.is_none());
+
+        assert!(
+            resolve_mapped_working_directory("/../outside", &mappings).is_err(),
+            "parent traversal must be refused"
+        );
+        assert!(
+            resolve_mapped_working_directory("relative/path", &mappings).is_err(),
+            "relative working_directory must be refused"
+        );
+        #[cfg(unix)]
+        assert!(
+            resolve_mapped_working_directory("/escaped", &mappings).is_err(),
+            "symlink escaping mapped directory must be refused"
+        );
     }
 }

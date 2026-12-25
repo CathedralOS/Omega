@@ -275,6 +275,18 @@ fn operation(
                     if dst == destination && value.place == *source
             ) && matches!(op.result, OperationResult::Unit)
         }
+        F::FastEstablishZeroed {
+            place,
+            structural_type,
+            ..
+        } => {
+            matches!(op.kind, K::EstablishZeroedStructural {})
+                && matches!(
+                    &op.result,
+                    OperationResult::Structural(res)
+                        if res.place == *place && res.structural_type == *structural_type
+                )
+        }
         F::FastEstablishScalarCase {
             place,
             structural_type,
@@ -289,6 +301,72 @@ fn operation(
                 OperationResult::Structural(res)
                     if res.place == *place && res.structural_type == *structural_type
             )
+        }
+        F::FastEstablishPlainCase {
+            place,
+            structural_type,
+            result_case,
+            ..
+        } => {
+            matches!(
+                &op.kind,
+                K::EstablishStructuralCase { result_case: case, .. } if case == result_case
+            ) && matches!(
+                &op.result,
+                OperationResult::Structural(res)
+                    if res.place == *place && res.structural_type == *structural_type
+            )
+        }
+        F::FastEstablishPlainRecord {
+            place,
+            structural_type,
+            ..
+        } => {
+            matches!(op.kind, K::EstablishRecord { .. })
+                && matches!(
+                    &op.result,
+                    OperationResult::Structural(res)
+                        if res.place == *place && res.structural_type == *structural_type
+                )
+        }
+        F::FastMovePlainValue {
+            source,
+            result_place,
+            structural_type,
+        } => {
+            matches!(
+                &op.kind,
+                K::MoveStructuralValue { source: src } if src.place == *source && src.path.is_empty()
+            ) && matches!(
+                &op.result,
+                OperationResult::Structural(res)
+                    if res.place == *result_place && res.structural_type == *structural_type
+            )
+        }
+        F::FastCopyPlainInline {
+            source,
+            parent_field,
+            result_place,
+            result_type,
+            ..
+        } => {
+            let path_ok = match (&op.kind, parent_field) {
+                (K::StructuralLeafCopy { source: src, path }, None) => {
+                    src == source && path.is_empty()
+                }
+                (K::StructuralLeafCopy { source: src, path }, Some(field_id)) => {
+                    src == source
+                        && path.as_slice()
+                            == [terminal_psi::StructuralPathSegment::Field(*field_id)]
+                }
+                _ => false,
+            };
+            path_ok
+                && matches!(
+                    &op.result,
+                    OperationResult::Structural(res)
+                        if res.place == *result_place && res.structural_type == *result_type
+                )
         }
         F::FastByteSequenceSubslice {
             source,
@@ -534,7 +612,12 @@ impl crate::embedding::program::TerminalProgram<'_> {
                         | F::FastCopyScalarRecord { .. }
                         | F::FastStoreScalarRecord { .. }
                         | F::FastStorePlainInline { .. }
+                        | F::FastEstablishZeroed { .. }
                         | F::FastEstablishScalarCase { .. }
+                        | F::FastEstablishPlainCase { .. }
+                        | F::FastEstablishPlainRecord { .. }
+                        | F::FastMovePlainValue { .. }
+                        | F::FastCopyPlainInline { .. }
                         | F::FastByteSequenceSubslice { .. }
                         | F::FastEstablishStructuralLocal { .. }
                         | F::FastReleaseDescriptor { .. }

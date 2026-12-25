@@ -83,6 +83,354 @@ impl ScalarDemand<'_> {
                 sorted_declarations.get(&id).copied()
             }
         };
+        // Fast O(1) projection walker over `dense_declarations` for the common
+        // `Field`/`FixedIndex`/`RuntimeIndex`/`Case`/`Referent` paths. Returns
+        // `Some(tip)` on complete resolution (`Some(id)` for a declared tip,
+        // `None` for a scalar/byte tip) and `None` to fall back to the general
+        // `storage_operand_dependencies` checker without side effects.
+        let walk_projection_fast =
+            |root_id: semantic_vocabulary::StructuralTypeId,
+             path: &[terminal_psi::StructuralPathSegment],
+             include_root: bool,
+             roots: &mut UniqueTypeCollector<'_, Vec<semantic_vocabulary::StructuralTypeId>>|
+             -> Option<Option<semantic_vocabulary::StructuralTypeId>> {
+                let path = match path.split_last() {
+                    Some((terminal_psi::StructuralPathSegment::FixedRange { .. }, backing)) => {
+                        backing
+                    }
+                    _ => path,
+                };
+                if path.len() >= 15 {
+                    return None;
+                }
+                let mut pending = [root_id; 16];
+                let mut pending_len = 0usize;
+                let mut current = root_id;
+                let mut payload_fields: Option<&[terminal_psi::StructuralFieldDeclaration]> = None;
+                let mut at_leaf = false;
+                for (ordinal, segment) in path.iter().enumerate() {
+                    if at_leaf {
+                        return None;
+                    }
+                    if include_root || ordinal > 0 {
+                        pending[pending_len] = current;
+                        pending_len += 1;
+                    }
+                    let declaration = lookup_declaration(current)?;
+                    match segment {
+                        terminal_psi::StructuralPathSegment::Case(case) => {
+                            if payload_fields.is_some() {
+                                return None;
+                            }
+                            let cases = declaration.shape.sum_cases()?;
+                            let mut matched = None;
+                            for candidate in cases {
+                                if candidate.id == *case {
+                                    if matched.is_some() {
+                                        return None;
+                                    }
+                                    matched = Some(candidate);
+                                }
+                            }
+                            payload_fields = Some(matched?.fields.as_slice());
+                        }
+                        terminal_psi::StructuralPathSegment::Referent => {
+                            if payload_fields.is_some() {
+                                return None;
+                            }
+                            let StructuralTypeShape::Reference { referent, .. } =
+                                &declaration.shape
+                            else {
+                                return None;
+                            };
+                            current = *referent;
+                        }
+                        terminal_psi::StructuralPathSegment::Field(identity) => {
+                            let fields = match payload_fields.take() {
+                                Some(fields) => fields,
+                                None => match &declaration.shape {
+                                    terminal_psi::record_or_mixed_shape_pattern!(fields) => {
+                                        fields.as_slice()
+                                    }
+                                    StructuralTypeShape::Opaque
+                                    | StructuralTypeShape::BorrowingOpaque { .. }
+                                    | StructuralTypeShape::PrimitiveScalar(_)
+                                    | StructuralTypeShape::FixedArray { .. }
+                                    | StructuralTypeShape::Sum { .. }
+                                    | StructuralTypeShape::ByteSequence(_)
+                                    | StructuralTypeShape::ElementView { .. }
+                                    | StructuralTypeShape::Reference { .. }
+                                    | StructuralTypeShape::AtomicCell(_)
+                                    | StructuralTypeShape::TypeParameter => return None,
+                                },
+                            };
+                            let field = terminal_psi::live_field(fields, *identity)?;
+                            match &field.field_type {
+                                terminal_psi::StructuralFieldType::Structural(child) => {
+                                    current = *child;
+                                }
+                                terminal_psi::StructuralFieldType::Scalar(_)
+                                | terminal_psi::StructuralFieldType::BoundedInteger(_)
+                                | terminal_psi::StructuralFieldType::RefinedScalar(_)
+                                | terminal_psi::StructuralFieldType::IeeeFloat(_) => {
+                                    at_leaf = true;
+                                }
+                                terminal_psi::StructuralFieldType::ByteSequence(_)
+                                | terminal_psi::StructuralFieldType::PredicateByteSequence {
+                                    ..
+                                }
+                                | terminal_psi::StructuralFieldType::Atomic(_)
+                                | terminal_psi::StructuralFieldType::AtomicBoundedInteger(_) => {
+                                    let carrier_id = field.inline_carrier?;
+                                    let carrier_decl = lookup_declaration(carrier_id)?;
+                                    terminal_semantics::inline_carrier_declaration(
+                                        std::iter::once(carrier_decl),
+                                        field,
+                                    )?;
+                                    current = carrier_id;
+                                }
+                                terminal_psi::StructuralFieldType::Erased { .. } => return None,
+                            }
+                        }
+                        terminal_psi::StructuralPathSegment::FixedIndex(index) => {
+                            if payload_fields.is_some() {
+                                return None;
+                            }
+                            match &declaration.shape {
+                                StructuralTypeShape::FixedArray { element, length } => {
+                                    if matches!(
+                                        length,
+                                        terminal_psi::ArrayExtent::Parameter { .. }
+                                            | terminal_psi::ArrayExtent::Application(_)
+                                    ) || length.literal().is_some_and(|len| !(*index < len))
+                                    {
+                                        return None;
+                                    }
+                                    current = *element;
+                                }
+                                StructuralTypeShape::ElementView { element, .. } => {
+                                    current = *element;
+                                }
+                                StructuralTypeShape::ByteSequence(carrier) => {
+                                    let capacity = match carrier {
+                                        terminal_psi::ByteSequenceCarrier::BoundedOwned {
+                                            capacity,
+                                        }
+                                        | terminal_psi::ByteSequenceCarrier::BoundedView {
+                                            capacity,
+                                            ..
+                                        } => Some(*capacity),
+                                        terminal_psi::ByteSequenceCarrier::BorrowedView {
+                                            ..
+                                        } => None,
+                                    };
+                                    if capacity.is_some_and(|cap| *index >= cap) {
+                                        return None;
+                                    }
+                                    at_leaf = true;
+                                }
+                                StructuralTypeShape::Opaque
+                                | StructuralTypeShape::BorrowingOpaque { .. }
+                                | StructuralTypeShape::PrimitiveScalar(_)
+                                | StructuralTypeShape::Record { .. }
+                                | StructuralTypeShape::Sum { .. }
+                                | StructuralTypeShape::Mixed { .. }
+                                | StructuralTypeShape::TargetSum { .. }
+                                | StructuralTypeShape::Reference { .. }
+                                | StructuralTypeShape::AtomicCell(_)
+                                | StructuralTypeShape::TypeParameter => return None,
+                            }
+                        }
+                        terminal_psi::StructuralPathSegment::RuntimeIndex { .. } => {
+                            if payload_fields.is_some() {
+                                return None;
+                            }
+                            match &declaration.shape {
+                                StructuralTypeShape::FixedArray { element, .. }
+                                | StructuralTypeShape::ElementView { element, .. } => {
+                                    current = *element;
+                                }
+                                StructuralTypeShape::ByteSequence(_) => {
+                                    at_leaf = true;
+                                }
+                                StructuralTypeShape::Opaque
+                                | StructuralTypeShape::BorrowingOpaque { .. }
+                                | StructuralTypeShape::PrimitiveScalar(_)
+                                | StructuralTypeShape::Record { .. }
+                                | StructuralTypeShape::Sum { .. }
+                                | StructuralTypeShape::Mixed { .. }
+                                | StructuralTypeShape::TargetSum { .. }
+                                | StructuralTypeShape::Reference { .. }
+                                | StructuralTypeShape::AtomicCell(_)
+                                | StructuralTypeShape::TypeParameter => return None,
+                            }
+                        }
+                        terminal_psi::StructuralPathSegment::AllElements
+                        | terminal_psi::StructuralPathSegment::FixedRange { .. }
+                        | terminal_psi::StructuralPathSegment::RepresentationView { .. } => {
+                            return None;
+                        }
+                    }
+                }
+                let tip = if at_leaf {
+                    None
+                } else {
+                    lookup_declaration(current)?;
+                    if include_root || !path.is_empty() {
+                        pending[pending_len] = current;
+                        pending_len += 1;
+                    }
+                    Some(current)
+                };
+                for &id in &pending[..pending_len] {
+                    roots.push(id);
+                }
+                Some(tip)
+            };
+        let walk_canonical_fast =
+            |root_id: semantic_vocabulary::StructuralTypeId,
+             path: &[semantic_vocabulary::CanonicalStructuralPathSegment],
+             include_root: bool,
+             roots: &mut UniqueTypeCollector<'_, Vec<semantic_vocabulary::StructuralTypeId>>|
+             -> bool {
+                if path.len() >= 15 {
+                    return false;
+                }
+                let mut pending = [root_id; 16];
+                let mut pending_len = 0usize;
+                let mut current = root_id;
+                let mut payload_fields: Option<&[terminal_psi::StructuralFieldDeclaration]> = None;
+                for (ordinal, segment) in path.iter().enumerate() {
+                    if include_root || ordinal > 0 {
+                        pending[pending_len] = current;
+                        pending_len += 1;
+                    }
+                    let Some(declaration) = lookup_declaration(current) else {
+                        return false;
+                    };
+                    match segment {
+                        semantic_vocabulary::CanonicalStructuralPathSegment::Case(case) => {
+                            if payload_fields.is_some() {
+                                return false;
+                            }
+                            let Some(cases) = declaration.shape.sum_cases() else {
+                                return false;
+                            };
+                            let mut matched = None;
+                            for candidate in cases {
+                                if candidate.id == *case {
+                                    if matched.is_some() {
+                                        return false;
+                                    }
+                                    matched = Some(candidate);
+                                }
+                            }
+                            let Some(selected) = matched else {
+                                return false;
+                            };
+                            payload_fields = Some(selected.fields.as_slice());
+                        }
+                        semantic_vocabulary::CanonicalStructuralPathSegment::Field(field_id) => {
+                            let fields = match payload_fields.take() {
+                                Some(fields) => fields,
+                                None => match &declaration.shape {
+                                    terminal_psi::record_or_mixed_shape_pattern!(fields) => {
+                                        fields.as_slice()
+                                    }
+                                    StructuralTypeShape::Opaque
+                                    | StructuralTypeShape::BorrowingOpaque { .. }
+                                    | StructuralTypeShape::PrimitiveScalar(_)
+                                    | StructuralTypeShape::FixedArray { .. }
+                                    | StructuralTypeShape::Sum { .. }
+                                    | StructuralTypeShape::ByteSequence(_)
+                                    | StructuralTypeShape::ElementView { .. }
+                                    | StructuralTypeShape::Reference { .. }
+                                    | StructuralTypeShape::AtomicCell(_)
+                                    | StructuralTypeShape::TypeParameter => return false,
+                                },
+                            };
+                            let mut matched = None;
+                            for candidate in fields {
+                                if candidate.id == *field_id {
+                                    if matched.is_some() {
+                                        return false;
+                                    }
+                                    matched = Some(candidate);
+                                }
+                            }
+                            let Some(field) = matched else {
+                                return false;
+                            };
+                            if field.relevance.is_erased() {
+                                return false;
+                            }
+                            match &field.field_type {
+                                terminal_psi::StructuralFieldType::Structural(child) => {
+                                    current = *child;
+                                }
+                                terminal_psi::StructuralFieldType::Scalar(_)
+                                | terminal_psi::StructuralFieldType::BoundedInteger(_)
+                                | terminal_psi::StructuralFieldType::RefinedScalar(_)
+                                | terminal_psi::StructuralFieldType::IeeeFloat(_)
+                                | terminal_psi::StructuralFieldType::ByteSequence(_)
+                                | terminal_psi::StructuralFieldType::PredicateByteSequence {
+                                    ..
+                                }
+                                | terminal_psi::StructuralFieldType::Atomic(_)
+                                | terminal_psi::StructuralFieldType::AtomicBoundedInteger(_)
+                                | terminal_psi::StructuralFieldType::Erased { .. } => return false,
+                            }
+                        }
+                        semantic_vocabulary::CanonicalStructuralPathSegment::Referent => {
+                            if payload_fields.is_some() {
+                                return false;
+                            }
+                            let StructuralTypeShape::Reference { referent, .. } =
+                                &declaration.shape
+                            else {
+                                return false;
+                            };
+                            current = *referent;
+                        }
+                        semantic_vocabulary::CanonicalStructuralPathSegment::FixedIndex(index) => {
+                            if payload_fields.is_some() {
+                                return false;
+                            }
+                            match &declaration.shape {
+                                StructuralTypeShape::FixedArray { element, length } => {
+                                    if !length.literal().is_some_and(|len| *index < len) {
+                                        return false;
+                                    }
+                                    current = *element;
+                                }
+                                StructuralTypeShape::Opaque
+                                | StructuralTypeShape::BorrowingOpaque { .. }
+                                | StructuralTypeShape::PrimitiveScalar(_)
+                                | StructuralTypeShape::Record { .. }
+                                | StructuralTypeShape::Sum { .. }
+                                | StructuralTypeShape::Mixed { .. }
+                                | StructuralTypeShape::TargetSum { .. }
+                                | StructuralTypeShape::ByteSequence(_)
+                                | StructuralTypeShape::ElementView { .. }
+                                | StructuralTypeShape::Reference { .. }
+                                | StructuralTypeShape::AtomicCell(_)
+                                | StructuralTypeShape::TypeParameter => return false,
+                            }
+                        }
+                    }
+                }
+                if payload_fields.is_some() || lookup_declaration(current).is_none() {
+                    return false;
+                }
+                if include_root || !path.is_empty() {
+                    pending[pending_len] = current;
+                    pending_len += 1;
+                }
+                for &id in &pending[..pending_len] {
+                    roots.push(id);
+                }
+                true
+            };
         // Opaque borrows transport an address and direct slices transport a
         // descriptor. Neither requires inline storage for the formal.
         let parameter_storage = |formal: &terminal_psi::StructuralParameterDeclaration| {
@@ -140,19 +488,22 @@ impl ScalarDemand<'_> {
         };
         let mut dense_place_types: Vec<Option<semantic_vocabulary::StructuralTypeId>> = Vec::new();
         let mut dense_param_fixed_transport: Vec<bool> = Vec::new();
+        let mut dense_place_dirty: Vec<usize> = Vec::new();
         let mut borrowed_slices: Vec<semantic_vocabulary::PlaceId> = Vec::new();
         for machine in module
             .machines
             .iter()
             .filter(|machine| self.contains_machine(machine.id))
         {
-            dense_place_types.clear();
-            dense_param_fixed_transport.clear();
+            for slot in dense_place_dirty.drain(..) {
+                dense_place_types[slot] = None;
+                dense_param_fixed_transport[slot] = false;
+            }
             borrowed_slices.clear();
             let mut max_place_id = 0usize;
             for place in &machine.structural_places {
                 let raw = place.id.get() as usize;
-                if raw <= 4096 && raw > max_place_id {
+                if raw <= 65_536 && raw > max_place_id {
                     max_place_id = raw;
                 }
             }
@@ -162,11 +513,11 @@ impl ScalarDemand<'_> {
                 .chain(machine.block_structural_parameters())
             {
                 let raw = formal.place.get() as usize;
-                if raw <= 4096 && raw > max_place_id {
+                if raw <= 65_536 && raw > max_place_id {
                     max_place_id = raw;
                 }
             }
-            if max_place_id > 0 {
+            if max_place_id >= dense_place_types.len() {
                 dense_place_types.resize(max_place_id + 1, None);
                 dense_param_fixed_transport.resize(max_place_id + 1, false);
             }
@@ -183,6 +534,9 @@ impl ScalarDemand<'_> {
                 if let Some(ty) = ty {
                     let raw = place.id.get() as usize;
                     if raw < dense_place_types.len() {
+                        if dense_place_types[raw].is_none() {
+                            dense_place_dirty.push(raw);
+                        }
                         dense_place_types[raw] = Some(ty);
                     }
                     if !matches!(place.kind, semantic_vocabulary::StructuralPlaceKind::Result) {
@@ -201,6 +555,9 @@ impl ScalarDemand<'_> {
                 }
                 let raw = formal.place.get() as usize;
                 if raw < dense_place_types.len() {
+                    if dense_place_types[raw].is_none() {
+                        dense_place_dirty.push(raw);
+                    }
                     dense_place_types[raw] = Some(formal.structural_type);
                     dense_param_fixed_transport[raw] = !needs_inline;
                 }
@@ -257,50 +614,15 @@ impl ScalarDemand<'_> {
                     if let Some(result) = operation.result.structural() {
                         roots.push(result.structural_type);
                     }
+                    if !operation_has_storage_uses(&operation.kind) {
+                        continue;
+                    }
                     let mut op_error: Option<String> = None;
                     operation.kind.visit_storage_uses_with_arguments(
                         needs_argument_storage,
                         |storage, _| {
                             if op_error.is_some() {
                                 return;
-                            }
-                            match storage {
-                                terminal_psi::StructuralStorageUse::Place(place) => {
-                                    let Some(root) = place_type_fast(place) else {
-                                        op_error = Some(format!(
-                                            "native storage demand for {:?}: storage operand {place:?} has no declared carrier",
-                                            operation.id
-                                        ));
-                                        return;
-                                    };
-                                    if include_root(place) {
-                                        roots.push(root);
-                                    }
-                                    return;
-                                }
-                                terminal_psi::StructuralStorageUse::Type(structural_type) => {
-                                    roots.push(structural_type);
-                                    return;
-                                }
-                                terminal_psi::StructuralStorageUse::Projection(projection)
-                                    if projection.path.is_empty() =>
-                                {
-                                    let Some(root) = place_type_fast(projection.root) else {
-                                        op_error = Some(format!(
-                                            "native storage demand for {:?}: storage operand {:?} has no declared carrier",
-                                            operation.id, projection.root
-                                        ));
-                                        return;
-                                    };
-                                    if include_root(projection.root) {
-                                        roots.push(root);
-                                    }
-                                    return;
-                                }
-                                terminal_psi::StructuralStorageUse::Projection(_)
-                                | terminal_psi::StructuralStorageUse::Canonical { .. }
-                                | terminal_psi::StructuralStorageUse::ObservedField { .. }
-                                | terminal_psi::StructuralStorageUse::Element { .. } => {}
                             }
                             let storage = if let terminal_psi::OperationKind::CallMachine {
                                 structural_arguments,
@@ -330,6 +652,107 @@ impl ScalarDemand<'_> {
                             } else {
                                 storage
                             };
+                            match storage {
+                                terminal_psi::StructuralStorageUse::Place(place) => {
+                                    let Some(root) = place_type_fast(place) else {
+                                        op_error = Some(format!(
+                                            "native storage demand for {:?}: storage operand {place:?} has no declared carrier",
+                                            operation.id
+                                        ));
+                                        return;
+                                    };
+                                    if include_root(place) {
+                                        roots.push(root);
+                                    }
+                                    return;
+                                }
+                                terminal_psi::StructuralStorageUse::Type(structural_type) => {
+                                    roots.push(structural_type);
+                                    return;
+                                }
+                                terminal_psi::StructuralStorageUse::Projection(projection) => {
+                                    if let Some(root) = place_type_fast(projection.root) {
+                                        if projection.path.is_empty() {
+                                            if include_root(projection.root) {
+                                                roots.push(root);
+                                            }
+                                            return;
+                                        }
+                                        if walk_projection_fast(
+                                            root,
+                                            projection.path,
+                                            include_root(projection.root),
+                                            &mut roots,
+                                        )
+                                        .is_some()
+                                        {
+                                            return;
+                                        }
+                                    }
+                                }
+                                terminal_psi::StructuralStorageUse::Element {
+                                    descriptor,
+                                    path,
+                                } => {
+                                    if let Some(root) = place_type_fast(descriptor.root)
+                                        && let Some(Some(descriptor_type)) = walk_projection_fast(
+                                            root,
+                                            descriptor.path,
+                                            include_root(descriptor.root),
+                                            &mut roots,
+                                        )
+                                        && let Some(StructuralTypeShape::ElementView {
+                                            element,
+                                            ..
+                                        }) = lookup_declaration(descriptor_type)
+                                            .map(|row| &row.shape)
+                                        && walk_projection_fast(*element, path, true, &mut roots)
+                                            .is_some()
+                                    {
+                                        return;
+                                    }
+                                }
+                                terminal_psi::StructuralStorageUse::ObservedField {
+                                    root,
+                                    path,
+                                    ..
+                                } => {
+                                    if let Some(carrier) = place_type_fast(root) {
+                                        let observed = match lookup_declaration(carrier)
+                                            .map(|row| &row.shape)
+                                        {
+                                            Some(StructuralTypeShape::Reference {
+                                                referent,
+                                                ..
+                                            }) => *referent,
+                                            _ => carrier,
+                                        };
+                                        if walk_canonical_fast(
+                                            observed,
+                                            path,
+                                            observed != carrier || include_root(root),
+                                            &mut roots,
+                                        ) {
+                                            if include_root(root) {
+                                                roots.push(carrier);
+                                            }
+                                            return;
+                                        }
+                                    }
+                                }
+                                terminal_psi::StructuralStorageUse::Canonical { root, path } => {
+                                    if let Some(root_ty) = place_type_fast(root)
+                                        && walk_canonical_fast(
+                                            root_ty,
+                                            path,
+                                            include_root(root),
+                                            &mut roots,
+                                        )
+                                    {
+                                        return;
+                                    }
+                                }
+                            }
                             if let Err(reason) = terminal_semantics::storage_operand_dependencies(
                                 machine,
                                 &sorted_declarations,
@@ -352,17 +775,23 @@ impl ScalarDemand<'_> {
                     .terminator
                     .storage_uses_with_arguments(needs_argument_storage)
                 {
-                    if projection.path.is_empty() {
-                        let Some(root) = place_type_fast(projection.root) else {
-                            return Err(format!(
-                                "native terminator storage demand for {:?}: storage operand {:?} has no declared carrier",
-                                machine.id, projection.root
-                            ));
-                        };
-                        if include_root(projection.root) {
-                            roots.push(root);
+                    if let Some(root) = place_type_fast(projection.root) {
+                        if projection.path.is_empty() {
+                            if include_root(projection.root) {
+                                roots.push(root);
+                            }
+                            continue;
                         }
-                        continue;
+                        if walk_projection_fast(
+                            root,
+                            projection.path,
+                            include_root(projection.root),
+                            &mut roots,
+                        )
+                        .is_some()
+                        {
+                            continue;
+                        }
                     }
                     terminal_semantics::storage_operand_dependencies(
                         machine,
@@ -422,6 +851,135 @@ impl ScalarDemand<'_> {
             })?;
         demanded.extend(required);
         Ok(())
+    }
+}
+
+#[inline]
+fn operation_has_storage_uses(kind: &terminal_psi::OperationKind) -> bool {
+    use terminal_psi::OperationKind;
+    match kind {
+        OperationKind::CpuSupports { .. }
+        | OperationKind::ReadTaskRegister { .. }
+        | OperationKind::ReadSegmentSelector { .. }
+        | OperationKind::ReadScalarApplication { .. }
+        | OperationKind::EstablishNativeCodeLayout { .. }
+        | OperationKind::MachineAddress { .. }
+        | OperationKind::EstablishZeroedStructural { .. }
+        | OperationKind::EstablishStructuralLocal { .. }
+        | OperationKind::EstablishPrimitiveLocal { .. }
+        | OperationKind::EstablishByteSequenceLiteral { .. }
+        | OperationKind::EstablishTrivialAffineLocal { .. }
+        | OperationKind::EstablishScalarCase { .. }
+        | OperationKind::EstablishScalarArray { .. }
+        | OperationKind::Call { .. }
+        | OperationKind::PortWrite { .. }
+        | OperationKind::RegisterAccess { .. }
+        | OperationKind::IntegerConstant { .. }
+        | OperationKind::BooleanConstant { .. }
+        | OperationKind::IeeeFloatConstant { .. }
+        | OperationKind::FloatResultPolicy { .. }
+        | OperationKind::IeeeFloatCompare { .. }
+        | OperationKind::ScalarRepresentationView { .. }
+        | OperationKind::NearestIeeeFloatFusedMultiplyAdd { .. }
+        | OperationKind::BooleanNot { .. }
+        | OperationKind::BooleanEqual { .. }
+        | OperationKind::IntegerEqual { .. }
+        | OperationKind::IntegerLessThan { .. }
+        | OperationKind::IntegerLessOrEqual { .. }
+        | OperationKind::IntegerBitwiseNot { .. }
+        | OperationKind::IntegerBitOp { .. }
+        | OperationKind::IntegerWiden { .. }
+        | OperationKind::IntegerExactCast { .. }
+        | OperationKind::IntegerBitwiseAnd { .. }
+        | OperationKind::IntegerBitwiseOr { .. }
+        | OperationKind::IntegerBitwiseXor { .. }
+        | OperationKind::ExactIntegerShiftLeft { .. }
+        | OperationKind::ExactIntegerShiftRight { .. }
+        | OperationKind::WrappingIntegerShiftLeft { .. }
+        | OperationKind::WrappingIntegerShiftRight { .. }
+        | OperationKind::ExactIntegerAdd { .. }
+        | OperationKind::WrappingIntegerAdd { .. }
+        | OperationKind::SaturatingIntegerAdd { .. }
+        | OperationKind::ExactIntegerSubtract { .. }
+        | OperationKind::WrappingIntegerSubtract { .. }
+        | OperationKind::SaturatingIntegerSubtract { .. }
+        | OperationKind::ExactIntegerMultiply { .. }
+        | OperationKind::WrappingIntegerMultiply { .. }
+        | OperationKind::SaturatingIntegerMultiply { .. }
+        | OperationKind::ExactIntegerDivide { .. }
+        | OperationKind::ExactIntegerRemainder { .. }
+        | OperationKind::WrappingIntegerDivide { .. }
+        | OperationKind::WrappingIntegerRemainder { .. }
+        | OperationKind::SaturatingIntegerDivide { .. }
+        | OperationKind::SaturatingIntegerRemainder { .. }
+        | OperationKind::TrappingInteger { .. }
+        | OperationKind::AtomicFence { .. } => false,
+        OperationKind::ActivateTaskRegister { .. }
+        | OperationKind::ReloadSegmentDescriptors { .. }
+        | OperationKind::PackedIntegerUnary { .. }
+        | OperationKind::PackedIntegerBinary { .. }
+        | OperationKind::PackedIntegerTernary { .. }
+        | OperationKind::PackedFloatUnary { .. }
+        | OperationKind::PackedFloatBinary { .. }
+        | OperationKind::PackedFloatTernary { .. }
+        | OperationKind::EstablishActivationClaim { .. }
+        | OperationKind::BorrowAt { .. }
+        | OperationKind::UpgradeMutability { .. }
+        | OperationKind::StorageAddress { .. }
+        | OperationKind::StorageAlignment { .. }
+        | OperationKind::FixedArrayLength { .. }
+        | OperationKind::GlobalDescriptorTable { .. }
+        | OperationKind::FxState { .. }
+        | OperationKind::EstablishAccessReference { .. }
+        | OperationKind::EstablishReference { .. }
+        | OperationKind::ReleaseReference { .. }
+        | OperationKind::ReleaseActivationClaim { .. }
+        | OperationKind::SplitActivationClaim { .. }
+        | OperationKind::MergeActivationClaim { .. }
+        | OperationKind::EstablishStructuralArray { .. }
+        | OperationKind::PrimitiveScalarRead { .. }
+        | OperationKind::StructuralByteSequenceFieldLength { .. }
+        | OperationKind::StructuralByteSequenceFieldByteStore { .. }
+        | OperationKind::WriteOnlyPrimitiveStore { .. }
+        | OperationKind::ByteSequenceStore { .. }
+        | OperationKind::StructuralByteSequenceFieldStore { .. }
+        | OperationKind::StructuralByteViewFieldStore { .. }
+        | OperationKind::StructuralByteSequenceFieldRead { .. }
+        | OperationKind::StructuralScalarFieldStore { .. }
+        | OperationKind::MoveStructuralField { .. }
+        | OperationKind::StoreStructuralField { .. }
+        | OperationKind::EstablishStructuralCase { .. }
+        | OperationKind::StructuralCaseMembership { .. }
+        | OperationKind::MoveStructuralValue { .. }
+        | OperationKind::DecomposeStructuralValue { .. }
+        | OperationKind::TransformContent { .. }
+        | OperationKind::StructuralLeafCopy { .. }
+        | OperationKind::StructuralCaseLeafCopy { .. }
+        | OperationKind::EstablishByteSequenceConcatenation { .. }
+        | OperationKind::ByteSequenceLength { .. }
+        | OperationKind::ByteSequenceRead { .. }
+        | OperationKind::ByteSequenceWrite { .. }
+        | OperationKind::ByteSequenceSubslice { .. }
+        | OperationKind::ByteSequencePredicate { .. }
+        | OperationKind::ByteSequenceEqual { .. }
+        | OperationKind::EstablishElementView { .. }
+        | OperationKind::EstablishMutableElementView { .. }
+        | OperationKind::ElementViewLength { .. }
+        | OperationKind::ElementViewRead { .. }
+        | OperationKind::ElementViewSubslice { .. }
+        | OperationKind::ElementViewFixedArray { .. }
+        | OperationKind::ElementViewWrite { .. }
+        | OperationKind::EstablishRecord { .. }
+        | OperationKind::SelectMachine { .. }
+        | OperationKind::CallMachine { .. }
+        | OperationKind::CallUnit { .. }
+        | OperationKind::CallStructuralScalar { .. }
+        | OperationKind::CallStructural { .. }
+        | OperationKind::CallStructuralWithScalarArguments { .. }
+        | OperationKind::BoundaryCall { .. }
+        | OperationKind::BooleanStructuralField { .. }
+        | OperationKind::ScalarStructuralField { .. }
+        | OperationKind::AtomicAccess { .. } => true,
     }
 }
 
