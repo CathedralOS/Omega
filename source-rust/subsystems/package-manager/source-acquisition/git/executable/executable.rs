@@ -80,6 +80,29 @@ pub(crate) struct GitExecutor {
     pub(crate) execution_backend: ResolverExecutionBackend, // Frozen host `git` executable boundary.
 }
 
+#[cfg(all(test, unix))]
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct GitExecutorBudgets {
+    pub(crate) maximum_launches: usize,
+    pub(crate) timeout: Duration,
+    pub(crate) captured_output_ceiling: u64,
+    pub(crate) execution_transport: GitExecutionTransport,
+}
+
+#[cfg(all(test, unix))]
+impl Default for GitExecutorBudgets {
+    fn default() -> Self {
+        Self {
+            maximum_launches: GIT_FIXED_COMMAND_ALLOWANCE,
+            timeout: GIT_RESOLUTION_TIMEOUT,
+            captured_output_ceiling: git_resolution_captured_output_ceiling(
+                LocalSourceLimits::default(),
+            ),
+            execution_transport: GitExecutionTransport::File,
+        }
+    }
+}
+
 impl GitExecutor {
     pub(crate) fn selected(
         primary_git: &PrimaryGitSelection,
@@ -98,62 +121,17 @@ impl GitExecutor {
     }
 
     #[cfg(all(test, unix))]
-    pub(crate) fn open(path: &Path) -> Result<Self, SourceResolveError> {
-        Self::open_with_budget_for_transport(
-            path,
-            GIT_FIXED_COMMAND_ALLOWANCE,
-            GIT_RESOLUTION_TIMEOUT,
-            git_resolution_captured_output_ceiling(LocalSourceLimits::default()),
-            GitExecutionTransport::File,
-        )
-    }
-
-    #[cfg(all(test, unix))]
-    pub(crate) fn open_with_budget(
+    pub(crate) fn open(
         path: &Path,
-        maximum_launches: usize,
-        timeout: Duration,
-    ) -> Result<Self, SourceResolveError> {
-        Self::open_with_budget_for_transport(
-            path,
-            maximum_launches,
-            timeout,
-            git_resolution_captured_output_ceiling(LocalSourceLimits::default()),
-            GitExecutionTransport::File,
-        )
-    }
-
-    #[cfg(all(test, unix))]
-    pub(crate) fn open_with_resource_budgets(
-        path: &Path,
-        maximum_launches: usize,
-        timeout: Duration,
-        captured_output_ceiling: u64,
-    ) -> Result<Self, SourceResolveError> {
-        Self::open_with_budget_for_transport(
-            path,
-            maximum_launches,
-            timeout,
-            captured_output_ceiling,
-            GitExecutionTransport::File,
-        )
-    }
-
-    #[cfg(all(test, unix))]
-    pub(crate) fn open_with_budget_for_transport(
-        path: &Path,
-        maximum_launches: usize,
-        timeout: Duration,
-        captured_output_ceiling: u64,
-        execution_transport: GitExecutionTransport,
+        budgets: GitExecutorBudgets,
     ) -> Result<Self, SourceResolveError> {
         let primary_git = PrimaryGitSelection::capture(Some(path), &[])?;
         Self::from_primary_git(
             &primary_git,
-            maximum_launches,
-            timeout,
-            captured_output_ceiling,
-            execution_transport,
+            budgets.maximum_launches,
+            budgets.timeout,
+            budgets.captured_output_ceiling,
+            budgets.execution_transport,
             &[],
         )
     }

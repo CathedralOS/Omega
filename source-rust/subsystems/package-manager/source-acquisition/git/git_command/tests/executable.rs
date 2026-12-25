@@ -10,6 +10,7 @@ use super::{
     LocalSourceLimits, ResolverExecutionPhase, SOURCE_BYTE_ABSOLUTE_LIMIT, SourceResolveError,
     git_resolution_captured_output_ceiling, sealed_git_command, temp_root,
 };
+use crate::source_acquisition::git::executable::GitExecutorBudgets;
 use std::ffi::OsStr;
 use std::time::Duration;
 
@@ -33,20 +34,21 @@ fn git_executor_requires_launchability_but_does_not_invent_mode_trust() {
             std::fs::Permissions::from_mode(host_selected_mode),
         )
         .expect("set host-selected Git executable mode");
-        GitExecutor::open(&fake_git)
+        GitExecutor::open(&fake_git, GitExecutorBudgets::default())
             .expect("ownership, writable mode, and set-id state are not Git trust proofs");
     }
 
     std::fs::set_permissions(&fake_git, std::fs::Permissions::from_mode(0o600))
         .expect("remove executable mode bits");
     assert!(matches!(
-        GitExecutor::open(&fake_git),
+        GitExecutor::open(&fake_git, GitExecutorBudgets::default()),
         Err(SourceResolveError::GitExecutableInvalid { .. })
     ));
 
     std::fs::set_permissions(&fake_git, std::fs::Permissions::from_mode(0o700))
         .expect("restore launchable Git mode");
-    let executor = GitExecutor::open(&fake_git).expect("capture launchable Git executable");
+    let executor = GitExecutor::open(&fake_git, GitExecutorBudgets::default())
+        .expect("capture launchable Git executable");
     std::fs::set_permissions(&fake_git, std::fs::Permissions::from_mode(0o720))
         .expect("change irrelevant host mode bits");
     sealed_git_command(&executor, &working_directory, ResolverExecutionPhase::Fetch)
@@ -81,8 +83,15 @@ fn git_executor_enforces_whole_resolution_launch_and_time_budgets() {
     std::fs::write(&fast_git, b"#!/bin/sh\nexit 0\n").expect("write fast fake Git");
     std::fs::set_permissions(&fast_git, std::fs::Permissions::from_mode(0o700))
         .expect("make fast fake Git executable");
-    let launch_bounded = GitExecutor::open_with_budget(&fast_git, 1, Duration::from_secs(1))
-        .expect("capture launch-bounded Git");
+    let launch_bounded = GitExecutor::open(
+        &fast_git,
+        GitExecutorBudgets {
+            maximum_launches: 1,
+            timeout: Duration::from_secs(1),
+            ..Default::default()
+        },
+    )
+    .expect("capture launch-bounded Git");
     run_git_output(
         &launch_bounded,
         &working_directory,
@@ -106,8 +115,15 @@ fn git_executor_enforces_whole_resolution_launch_and_time_budgets() {
     std::fs::write(&slow_git, b"#!/bin/sh\nsleep 1\n").expect("write slow fake Git");
     std::fs::set_permissions(&slow_git, std::fs::Permissions::from_mode(0o700))
         .expect("make slow fake Git executable");
-    let time_bounded = GitExecutor::open_with_budget(&slow_git, 1, Duration::from_millis(30))
-        .expect("capture time-bounded Git");
+    let time_bounded = GitExecutor::open(
+        &slow_git,
+        GitExecutorBudgets {
+            maximum_launches: 1,
+            timeout: Duration::from_millis(30),
+            ..Default::default()
+        },
+    )
+    .expect("capture time-bounded Git");
     let time_error = run_git_output(
         &time_bounded,
         &working_directory,
@@ -133,9 +149,16 @@ fn git_executor_enforces_whole_resolution_launch_and_time_budgets() {
         .expect("write output fake Git");
     std::fs::set_permissions(&output_git, std::fs::Permissions::from_mode(0o700))
         .expect("make output fake Git executable");
-    let output_bounded =
-        GitExecutor::open_with_resource_budgets(&output_git, 2, Duration::from_secs(1), 12)
-            .expect("capture output-bounded Git");
+    let output_bounded = GitExecutor::open(
+        &output_git,
+        GitExecutorBudgets {
+            maximum_launches: 2,
+            timeout: Duration::from_secs(1),
+            captured_output_ceiling: 12,
+            ..Default::default()
+        },
+    )
+    .expect("capture output-bounded Git");
     run_git_output(
         &output_bounded,
         &working_directory,
