@@ -136,6 +136,7 @@ mod dce_and_gpr_pairs;
 mod licm_tests;
 mod origin_preservation;
 mod slp_tests;
+mod structure_transpose;
 mod x86_forms;
 mod zmm;
 

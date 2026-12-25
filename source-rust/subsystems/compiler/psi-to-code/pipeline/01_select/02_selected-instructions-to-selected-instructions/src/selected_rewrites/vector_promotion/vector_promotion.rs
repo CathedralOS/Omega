@@ -654,6 +654,8 @@ mod vec256_promotion {
         })
     }
 }
+#[path = "vectors/structure_transpose.rs"]
+mod structure_transpose;
 #[path = "vectors/zmm.rs"]
 mod zmm;
 

@@ -1267,9 +1267,8 @@ public machine vld3q_u8(
 ) -> Uint8x16x3
     requires source.length >= 48u64 && offset <= source.length - 48u64 {
     let slice_array: @[u8; 48] = @source[offset..(offset + 48u64)] as @[u8; 48];
-    let packed: [u8; 48] = $slice_array;
     mutable planes: [u8; 48];
-    vdeinterleave3_u8x16(@write planes, @packed);
+    vdeinterleave3_u8x16(@write planes, slice_array);
     let plane0_slice: @[u8; 16] = @planes[0u64..16u64] as @[u8; 16];
     let plane1_slice: @[u8; 16] = @planes[16u64..32u64] as @[u8; 16];
     let plane2_slice: @[u8; 16] = @planes[32u64..48u64] as @[u8; 16];
@@ -1295,54 +1294,8 @@ public machine vst3q_u8(
 )
     requires destination.length >= 48u64 && offset <= destination.length - 48u64 {
     mutable planes: [u8; 48] = [
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8
+        0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8,
+        0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8
     ];
     let plane0_slice: @mutable [u8; 16] = @mutable planes[0u64..16u64] as @mutable [u8; 16];
     $plane0_slice = value.plane0.lanes;
@@ -1370,9 +1323,8 @@ public machine vld4q_u8(
 ) -> Uint8x16x4
     requires source.length >= 64u64 && offset <= source.length - 64u64 {
     let slice_array: @[u8; 64] = @source[offset..(offset + 64u64)] as @[u8; 64];
-    let packed: [u8; 64] = $slice_array;
     mutable planes: [u8; 64];
-    vdeinterleave4_u8x16(@write planes, @packed);
+    vdeinterleave4_u8x16(@write planes, slice_array);
     let plane0_slice: @[u8; 16] = @planes[0u64..16u64] as @[u8; 16];
     let plane1_slice: @[u8; 16] = @planes[16u64..32u64] as @[u8; 16];
     let plane2_slice: @[u8; 16] = @planes[32u64..48u64] as @[u8; 16];
@@ -1400,70 +1352,9 @@ public machine vst4q_u8(
 )
     requires destination.length >= 64u64 && offset <= destination.length - 64u64 {
     mutable planes: [u8; 64] = [
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8
+        0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8,
+        0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8,
+        0u8, 0u8, 0u8, 0u8
     ];
     let plane0_slice: @mutable [u8; 16] = @mutable planes[0u64..16u64] as @mutable [u8; 16];
     $plane0_slice = value.plane0.lanes;
@@ -1494,38 +1385,8 @@ public machine vst4_u8(
 )
     requires destination.length >= 32u64 && offset <= destination.length - 32u64 {
     mutable planes: [u8; 32] = [
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8
+        0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8,
+        0u8, 0u8
     ];
     let plane0_slice: @mutable [u8; 8] = @mutable planes[0u64..8u64] as @mutable [u8; 8];
     $plane0_slice = value.plane0.lanes;
@@ -1592,8 +1453,16 @@ public machine vst4q_u8_lanes(
     v2: @Uint8x16,
     v3: @Uint8x16
 ) {
-    let planes: Uint8x16x4 = Uint8x16x4 { plane0: $v0, plane1: $v1, plane2: $v2, plane3: $v3 };
-    vst4q_u8(@mutable destination[..], 0u64, @planes);
+    mutable planes: [u8; 64];
+    let plane0_slice: @mutable [u8; 16] = @mutable planes[0u64..16u64] as @mutable [u8; 16];
+    $plane0_slice = v0.lanes;
+    let plane1_slice: @mutable [u8; 16] = @mutable planes[16u64..32u64] as @mutable [u8; 16];
+    $plane1_slice = v1.lanes;
+    let plane2_slice: @mutable [u8; 16] = @mutable planes[32u64..48u64] as @mutable [u8; 16];
+    $plane2_slice = v2.lanes;
+    let plane3_slice: @mutable [u8; 16] = @mutable planes[48u64..64u64] as @mutable [u8; 16];
+    $plane3_slice = v3.lanes;
+    vinterleave4_u8x16(destination, @planes);
 }
 
 public machine vst4_u8_lanes(

@@ -2658,6 +2658,144 @@ fn packed_memory_offsets_match_aarch64_scaled_and_unscaled_boundaries() {
     }
 }
 
+/// Replay the `orr vD.16b, vN.16b, vN.16b` moves of an encoded structure
+/// transpose on symbolic register contents and return the final register file
+/// plus the trailing structure load/store word.
+fn replay_vector_moves(bytes: &[u8]) -> ([u32; 32], u32) {
+    let mut contents: [u32; 32] = std::array::from_fn(|register| register as u32);
+    let words: Vec<u32> = bytes
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .map(|chunk| u32::from_le_bytes(*chunk))
+        .collect();
+    let (structure_word, moves) = words.split_last().unwrap();
+    for &word in moves {
+        assert_eq!(
+            word & 0xffe0_fc00,
+            0x4ea0_1c00,
+            "only vector moves precede st3/st4"
+        );
+        let destination = (word & 0x1f) as usize;
+        let source = ((word >> 5) & 0x1f) as usize;
+        assert_eq!(
+            source,
+            ((word >> 16) & 0x1f) as usize,
+            "orr reads one source twice"
+        );
+        contents[destination] = contents[source];
+    }
+    (contents, *structure_word)
+}
+
+#[test]
+fn structure_transposes_encode_direct_ld3_ld4_st3_st4_and_stage_safely() {
+    let p = phys();
+    // Consecutive registers: one `ld3`/`ld4`/`st3`/`st4` word, no moves.
+    for (kind, family, names, word) in [
+        (
+            Kind::PackedDeinterleave3U8x16MemToRegs,
+            Fam::PackedDeinterleave3U8x16MemToRegs,
+            &["x1", "q0", "q1", "q2"][..],
+            0x4c40_4020_u32,
+        ),
+        (
+            Kind::PackedDeinterleave4U8x16MemToRegs,
+            Fam::PackedDeinterleave4U8x16MemToRegs,
+            &["x2", "q4", "q5", "q6", "q7"],
+            0x4c40_0044,
+        ),
+        (
+            Kind::PackedInterleave3U8x16RegsToMem,
+            Fam::PackedInterleave3U8x16RegsToMem,
+            &["x3", "q5", "q6", "q7"],
+            0x4c00_4065,
+        ),
+        (
+            Kind::PackedInterleave4U8x16RegsToMem,
+            Fam::PackedInterleave4U8x16RegsToMem,
+            &["x0", "q0", "q1", "q2", "q3"],
+            0x4c00_0000,
+        ),
+        (
+            Kind::PackedInterleave4U8x8RegsToMem,
+            Fam::PackedInterleave4U8x8RegsToMem,
+            &["x0", "q0", "q1", "q2", "q3"],
+            0x0c00_0000,
+        ),
+    ] {
+        let operands = vs(p, names);
+        let encoded = encode_aarch64_selected_form(p, kind, key(family), &operands).unwrap();
+        assert_eq!(encoded.bytes(), le(&[word]), "{kind:?}");
+        validate_aarch64_selected_form_encoding(p, kind, key(family), &operands, encoded.bytes())
+            .unwrap();
+        rejects_every_bit_flip(p, kind, key(family), &operands, encoded.bytes());
+    }
+
+    // `st4` from registers that form a cycle inside the staging window
+    // `v28..v31` must break the cycle through the `v27` scratch, never
+    // overwrite a plane before it is moved.
+    for names in [
+        &["x0", "q29", "q30", "q31", "q28"][..],
+        &["x0", "q31", "q28", "q29", "q30"],
+        &["x0", "q30", "q31", "q28", "q29"],
+        &["x0", "q1", "q0", "q3", "q2"],
+        &["x0", "q28", "q0", "q31", "q29"],
+    ] {
+        let operands = vs(p, names);
+        let encoded = encode_aarch64_selected_form(
+            p,
+            Kind::PackedInterleave4U8x16RegsToMem,
+            key(Fam::PackedInterleave4U8x16RegsToMem),
+            &operands,
+        )
+        .unwrap();
+        let (contents, structure_word) = replay_vector_moves(encoded.bytes());
+        assert_eq!(structure_word, 0x4c00_001c, "st4 {{v28-v31}}, [x0]");
+        for (plane, name) in names[1..].iter().enumerate() {
+            let original: u32 = name[1..].parse().unwrap();
+            assert_eq!(contents[28 + plane], original, "plane {plane} of {names:?}");
+        }
+    }
+
+    // `ld3`/`ld4` outputs must be distinct and outside the `v28..v31` staging
+    // window the non-consecutive form clobbers.
+    for names in [
+        &["x1", "q0", "q0", "q2"][..],
+        &["x1", "q28", "q1", "q2"],
+        &["x1", "q0", "q1", "q30"],
+    ] {
+        assert_eq!(
+            encode_aarch64_selected_form(
+                p,
+                Kind::PackedDeinterleave3U8x16MemToRegs,
+                key(Fam::PackedDeinterleave3U8x16MemToRegs),
+                &vs(p, names),
+            ),
+            Err(Aarch64SelectedFormEncodingError::EncodedFormMismatch),
+            "{names:?}"
+        );
+    }
+    assert_eq!(
+        encode_aarch64_selected_form(
+            p,
+            Kind::PackedInterleave4U8x16RegsToMem,
+            key(Fam::PackedInterleave4U8x16RegsToMem),
+            &vs(p, &["x0", "q0", "q1", "q2"]),
+        ),
+        Err(Aarch64SelectedFormEncodingError::OperandCountMismatch)
+    );
+    assert_eq!(
+        encode_aarch64_selected_form(
+            p,
+            Kind::PackedInterleave4U8x16RegsToMem,
+            key(Fam::PackedInterleave3U8x16RegsToMem),
+            &vs(p, &["x0", "q0", "q1", "q2", "q3"]),
+        ),
+        Err(Aarch64SelectedFormEncodingError::AlternativeMismatch)
+    );
+}
+
 #[test]
 fn packed_to_gpr64_encodes_fmov_x_from_d_and_rejects_bad_operands() {
     let p = phys();
