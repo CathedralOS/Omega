@@ -22,9 +22,6 @@
 5 source/application/project_build/planning/child_selections.omg
 2 source/application/project_build/planning/product_usage.omg
 3 source/application/project_build/queries/bundled_input.omg
-1 source/subsystems/compiler/build/inputs/build_execution/build-value/cpu_features.omg
-1 source/subsystems/compiler/build/inputs/source/anonymous-owner/anonymous_owner.omg
-1 source/subsystems/compiler/facade/installed_entry/entry_surface.omg
 1 source/subsystems/compiler/psi-to-code/pipeline/02_allocate/03_selected-instructions-to-bound-framed-machine/frame_planning/frame-protocol/frame_protocol.omg
 1 source/subsystems/compiler/psi-to-code/pipeline/03_emit/04_bound-framed-machine-to-image/image-elf/linked_executable.omg
 1 source/subsystems/compiler/psi-to-code/targets/wasm/components/component_interface.omg

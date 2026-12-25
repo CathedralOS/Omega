@@ -15,6 +15,7 @@
 //     `{pm_lockfile_decisions}/text_codec.omg` for end-to-end zero-copy
 //     verification of all four recovered child sections.
 
+use {omega}/language/core/collections/byte_observation.omg as byte_obs;
 use {package_manager_subject_text_framing}/source_closure_wire.omg as scw;
 use {pm_lockfile_compilation_text}/compilation_text.omg as ct;
 use {pm_lockfile_compilation_text}/compilation_wire.omg as cw;
@@ -271,9 +272,19 @@ machine bytes_equal_loop(
     requires left.length == right.length
     requires byte_index <= left.length
     terminates by left.length - byte_index {
-    transition byte_index < left.length {
-        false -> true,
-        true ->
+    transition {
+        byte_index >= left.length -> true,
+        left.length >= 8u64 && byte_index <= left.length - 8u64 ->
+            match |byte_obs|::load_u64_le(left, byte_index) == |byte_obs|::load_u64_le(right, byte_index) {
+                true -> bytes_equal_loop(left, right, byte_index + 8u64),
+                false -> false
+            },
+        left.length >= 4u64 && byte_index <= left.length - 4u64 ->
+            match |byte_obs|::load_u32_le(left, byte_index) == |byte_obs|::load_u32_le(right, byte_index) {
+                true -> bytes_equal_loop(left, right, byte_index + 4u64),
+                false -> false
+            },
+        _ ->
             match left[byte_index] == right[byte_index] {
                 true -> bytes_equal_loop(left, right, byte_index + 1u64),
                 false -> false
@@ -299,13 +310,34 @@ machine copy_bytes_at(
 )
     requires offset <= output.length
     requires source.length <= output.length - offset
-    requires source_index <= source.length
-    terminates by source.length - source_index {
-    transition source_index < source.length {
-        false -> {},
-        true -> {
-            output[offset + source_index] = source[source_index];
-            copy_bytes_at(output, offset, source, source_index + 1u64)
+    requires source_index <= source.length {
+    walk(@mutable output[offset..offset + source.length], source, source_index)
+
+    machine walk(
+        destination: @mutable [u8],
+        src: @[u8],
+        byte_index: u64
+    )
+        requires destination.length == src.length
+        requires byte_index <= src.length
+        terminates by src.length - byte_index {
+        transition {
+            src.length >= 32u64 && byte_index <= src.length - 32u64 -> {
+                |byte_obs|::store_u64_le(destination, byte_index, |byte_obs|::load_u64_le(src, byte_index));
+                |byte_obs|::store_u64_le(destination, byte_index + 8u64, |byte_obs|::load_u64_le(src, byte_index + 8u64));
+                |byte_obs|::store_u64_le(destination, byte_index + 16u64, |byte_obs|::load_u64_le(src, byte_index + 16u64));
+                |byte_obs|::store_u64_le(destination, byte_index + 24u64, |byte_obs|::load_u64_le(src, byte_index + 24u64));
+                walk(destination, src, byte_index + 32u64)
+            },
+            src.length >= 8u64 && byte_index <= src.length - 8u64 -> {
+                |byte_obs|::store_u64_le(destination, byte_index, |byte_obs|::load_u64_le(src, byte_index));
+                walk(destination, src, byte_index + 8u64)
+            },
+            byte_index < src.length -> {
+                destination[byte_index] = src[byte_index];
+                walk(destination, src, byte_index + 1u64)
+            },
+            _ -> {}
         }
     }
 }

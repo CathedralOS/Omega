@@ -2,6 +2,7 @@
 // Mirrors `source-rust/subsystems/compiler/build/inputs/trees/staged_output_tree/staged_output_tree.rs`
 // and `materialization.rs` (`checked_retained_commitment`) 1:1.
 
+use {omega}/language/core/collections/byte_observation.omg as byte_obs;
 use {wire}/hashes/digest_encoder.omg as de;
 use portable_paths.omg as pp;
 
@@ -91,27 +92,33 @@ public machine cmp_bytes(
     left_slice: @[u8],
     bytes: @[u8]
 ) -> i8 {
-    scan(left_slice, bytes, 0)
+    let min_length: u64 = match left_slice.length <= bytes.length {
+        true -> left_slice.length,
+        false -> bytes.length
+    };
+    scan(left_slice, bytes, min_length, 0u64)
 
     machine scan(
         first_value: @[u8],
         second_value: @[u8],
+        limit: u64,
         byte_index: u64
     ) -> i8
-        requires byte_index <= first_value.length
-        requires byte_index <= second_value.length
-        terminates by first_value.length - byte_index {
-        transition byte_index < first_value.length && byte_index < second_value.length {
-            true ->
+        requires limit <= first_value.length && limit <= second_value.length && byte_index <= limit
+        terminates by limit - byte_index {
+        transition {
+            limit >= 8u64 && byte_index <= limit - 8u64 && |byte_obs|::load_u64_le(first_value, byte_index) == |byte_obs|::load_u64_le(second_value, byte_index) ->
+                scan(first_value, second_value, limit, byte_index + 8u64),
+            byte_index < limit ->
                 match first_value[byte_index] < second_value[byte_index] {
                     true -> -1i8,
                     false ->
                         match first_value[byte_index] > second_value[byte_index] {
                             true -> 1i8,
-                            false -> scan(first_value, second_value, byte_index + 1)
+                            false -> scan(first_value, second_value, limit, byte_index + 1u64)
                         }
                 },
-            false ->
+            _ ->
                 match first_value.length < second_value.length {
                     true -> -1i8,
                     false ->
@@ -128,24 +135,15 @@ machine digest_eq(
     left_slice: @[u8; 32],
     bytes: @[u8; 32]
 ) -> bool8 {
-    scan(left_slice, bytes, 0)
-
-    machine scan(
-        first_value: @[u8; 32],
-        second_value: @[u8; 32],
-        byte_index: u64
-    ) -> bool8
-        requires byte_index <= 32
-        terminates by 32u64 - byte_index {
-        transition byte_index < 32 {
-            true ->
-                match first_value[byte_index] == second_value[byte_index] {
-                    true -> scan(first_value, second_value, byte_index + 1),
-                    false -> false
-                },
-            false -> true
-        }
-    }
+    let left_bytes: [u8; 32] = $left_slice;
+    let right_bytes: [u8; 32] = $bytes;
+    |byte_obs|::load_u64_le(@left_bytes[..], 0u64) == |byte_obs|::load_u64_le(@right_bytes[..], 0u64) && |byte_obs|::load_u64_le(@left_bytes[..], 8u64) == |byte_obs|::load_u64_le(
+        @right_bytes[..],
+        8u64
+    ) && |byte_obs|::load_u64_le(@left_bytes[..], 16u64) == |byte_obs|::load_u64_le(@right_bytes[..], 16u64) && |byte_obs|::load_u64_le(@left_bytes[..], 24u64) == |byte_obs|::load_u64_le(
+        @right_bytes[..],
+        24u64
+    )
 }
 
 machine rfind_slash(

@@ -35,7 +35,7 @@ public data ExtractedCpuFeatureRow [copy] {
     profile: u8;
     has_overrides: bool8;
     override_count: u64;
-    overrides: [|cfp|::CpuFeatureOverride; MAX_CPU_FEATURE_OVERRIDES];
+    overrides: [|cfp|::CpuFeatureOverride; |xf|::X86_FEATURE_COUNT];
     policies: |cfp|::TargetCpuFeaturePolicies;
     conflict_feature: |cfp|::CpuFeature;
 }
