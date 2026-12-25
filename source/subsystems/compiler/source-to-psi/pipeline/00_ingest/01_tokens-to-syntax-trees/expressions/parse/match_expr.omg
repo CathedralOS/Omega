@@ -135,11 +135,24 @@ public machine match_arms(
             }
         },
         _ -> {
-            match |st|::ensure_match_slot(stack, depth) {
+            match depth < stack.match_decompositions.length {
                 true -> {
-                    _ = |st|::set_decomp(@mutable stack.match_decompositions, depth, |values|::TableDestructurePattern { .. });
+                    let dec_view: @mutable [|values|::TableDestructurePattern] = |dyn|::as_mut_slice::<|values|::TableDestructurePattern>(@mutable stack.match_decompositions);
+                    match depth < dec_view.length {
+                        true -> {
+                            dec_view[depth] = |values|::TableDestructurePattern { .. };
+                        },
+                        false -> {}
+                    };
                 },
-                false -> {}
+                false -> {
+                    match |st|::ensure_match_slot(stack, depth) {
+                        true -> {
+                            _ = |st|::set_decomp(@mutable stack.match_decompositions, depth, |values|::TableDestructurePattern { .. });
+                        },
+                        false -> {}
+                    };
+                }
             };
             let span: |tokens|::TokenSpan = match cur_pos < limit && cur_pos + 1u64 < starts.length {
                 true -> |tokens|::TokenSpan { start: starts[cur_pos], end: starts[cur_pos + 1u64] },

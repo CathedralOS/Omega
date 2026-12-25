@@ -1479,30 +1479,78 @@ machine fast_value(
                         }
                     },
                 code == |input|::PUNCT_COLON_COLON && position < limit && fast_has_generic_arguments(stream, kinds, starts, position, limit) -> {
-                    mutable rest_cursor: |input|::ParserCursor = stack.fast_cursor;
-                    rest_cursor.pos = (position) as u32;
-                    let parsed: |generic|::Result = |generic|::try_parse_static_machine_arguments(
+                    let g_status: u8 = |fop|::fast_single_type_arg_call_leaf(
                         source,
-                        stream,
-                        rest_cursor,
-                        generation,
-                        @mutable stack.static_lists,
-                        table,
-                        handle
-                    );
-                    stack.handoff = |suf|::finish_static_arguments(
-                        source,
-                        stream,
+                        kinds,
+                        starts,
+                        limit,
+                        source_id,
                         generation,
                         table,
                         types,
                         stack,
-                        depth,
-                        |st|::StaticHead::Published { purpose: |st|::ArgumentsPurpose::Call { callee: handle } },
-                        rest_cursor,
-                        parsed
+                        handle,
+                        position,
+                        depth
                     );
-                    fast_dispatch_step(source, stream, kinds, starts, limit, source_id, constant_position, generation, table, types, stack, remaining - 1u64)
+                    transition g_status == |st|::FAST_LEAF_OPERAND && stack.fast_pos <= limit && depth < stack.frames.length {
+                        true ->
+                            fast_operand(
+                                source,
+                                stream,
+                                kinds,
+                                starts,
+                                limit,
+                                source_id,
+                                constant_position,
+                                generation,
+                                table,
+                                types,
+                                stack,
+                                stack.fast_pos,
+                                depth + 1u64,
+                                remaining - 1u64
+                            ),
+                        false -> {
+                            mutable rest_cursor: |input|::ParserCursor = stack.fast_cursor;
+                            rest_cursor.pos = (position) as u32;
+                            let parsed: |generic|::Result = |generic|::try_parse_static_machine_arguments(
+                                source,
+                                stream,
+                                rest_cursor,
+                                generation,
+                                @mutable stack.static_lists,
+                                table,
+                                handle
+                            );
+                            stack.handoff = |suf|::finish_static_arguments(
+                                source,
+                                stream,
+                                generation,
+                                table,
+                                types,
+                                stack,
+                                depth,
+                                |st|::StaticHead::Published { purpose: |st|::ArgumentsPurpose::Call { callee: handle } },
+                                rest_cursor,
+                                parsed
+                            );
+                            fast_dispatch_step(
+                                source,
+                                stream,
+                                kinds,
+                                starts,
+                                limit,
+                                source_id,
+                                constant_position,
+                                generation,
+                                table,
+                                types,
+                                stack,
+                                remaining - 1u64
+                            )
+                        }
+                    }
                 },
                 // Inline unified Pratt reduction/shift and frame completion without `Step` copies.
                 _ -> {

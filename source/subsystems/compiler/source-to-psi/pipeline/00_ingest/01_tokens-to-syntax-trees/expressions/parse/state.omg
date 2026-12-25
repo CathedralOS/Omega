@@ -553,9 +553,10 @@ public machine ensure_start_slot(
 ) -> bool8
     reaches |vm|::OsPageMemory
     ensures !result || stack.starts.length > depth {
-    transition depth == 18446744073709551615u64 {
-        true -> false,
-        false -> |dyn|::ensure_len_zeroed_in_place::<u32>(@mutable stack.starts, depth + 1u64)
+    transition {
+        depth < stack.starts.length -> true,
+        depth == 18446744073709551615u64 -> false,
+        _ -> |dyn|::ensure_len_zeroed_in_place::<u32>(@mutable stack.starts, depth + 1u64)
     }
 }
 
@@ -709,9 +710,10 @@ public machine ensure_frame_slot(
 ) -> bool8
     reaches |vm|::OsPageMemory
     ensures !result || stack.frames.length > depth {
-    transition depth == 18446744073709551615u64 {
-        true -> false,
-        false -> |dyn|::ensure_len_zeroed_in_place::<Frame>(@mutable stack.frames, depth + 1u64)
+    transition {
+        depth < stack.frames.length -> true,
+        depth == 18446744073709551615u64 -> false,
+        _ -> |dyn|::ensure_len_zeroed_in_place::<Frame>(@mutable stack.frames, depth + 1u64)
     }
 }
 
@@ -720,14 +722,13 @@ public machine ensure_prefix_slot(
     depth: u64
 ) -> bool8
     reaches |vm|::OsPageMemory {
-    transition depth == 18446744073709551615u64 {
-        true -> false,
-        false -> {
+    transition {
+        depth < stack.frames.length && depth < stack.prefix_frames.length -> true,
+        depth == 18446744073709551615u64 -> false,
+        _ -> {
             let needed: u64 = depth + 1u64;
-            |dyn|::ensure_len_zeroed_in_place::<Frame>(@mutable stack.frames, needed) && |dyn|::ensure_len_zeroed_in_place::<PrefixFrame>(
-                @mutable stack.prefix_frames,
-                needed
-            )
+            (depth < stack.frames.length || |dyn|::ensure_len_zeroed_in_place::<Frame>(@mutable stack.frames, needed)) && (depth < stack.prefix_frames.length
+                || |dyn|::ensure_len_zeroed_in_place::<PrefixFrame>(@mutable stack.prefix_frames, needed))
         }
     }
 }
@@ -737,14 +738,14 @@ public machine ensure_match_slot(
     depth: u64
 ) -> bool8
     reaches |vm|::OsPageMemory {
-    transition depth == 18446744073709551615u64 {
-        true -> false,
-        false -> {
+    transition {
+        depth < stack.frames.length && depth < stack.match_frames.length && depth < stack.match_decompositions.length -> true,
+        depth == 18446744073709551615u64 -> false,
+        _ -> {
             let needed: u64 = depth + 1u64;
-            |dyn|::ensure_len_zeroed_in_place::<Frame>(@mutable stack.frames, needed) && |dyn|::ensure_len_zeroed_in_place::<|arms|::Frame>(
-                @mutable stack.match_frames,
-                needed
-            ) && |dyn|::ensure_len_zeroed_in_place::<|values|::TableDestructurePattern>(@mutable stack.match_decompositions, needed)
+            (depth < stack.frames.length || |dyn|::ensure_len_zeroed_in_place::<Frame>(@mutable stack.frames, needed)) && (depth < stack.match_frames.length
+                || |dyn|::ensure_len_zeroed_in_place::<|arms|::Frame>(@mutable stack.match_frames, needed)) && (depth < stack.match_decompositions.length
+                || |dyn|::ensure_len_zeroed_in_place::<|values|::TableDestructurePattern>(@mutable stack.match_decompositions, needed))
         }
     }
 }
@@ -754,14 +755,14 @@ public machine ensure_field_value_slot(
     depth: u64
 ) -> bool8
     reaches |vm|::OsPageMemory {
-    transition depth == 18446744073709551615u64 {
-        true -> false,
-        false -> {
+    transition {
+        depth < stack.frames.length && depth < stack.match_frames.length && depth < stack.field_value_frames.length -> true,
+        depth == 18446744073709551615u64 -> false,
+        _ -> {
             let needed: u64 = depth + 1u64;
-            |dyn|::ensure_len_zeroed_in_place::<Frame>(@mutable stack.frames, needed) && |dyn|::ensure_len_zeroed_in_place::<|arms|::Frame>(
-                @mutable stack.match_frames,
-                needed
-            ) && |dyn|::ensure_len_zeroed_in_place::<|named_fields|::TestField>(@mutable stack.field_value_frames, needed)
+            (depth < stack.frames.length || |dyn|::ensure_len_zeroed_in_place::<Frame>(@mutable stack.frames, needed)) && (depth < stack.match_frames.length
+                || |dyn|::ensure_len_zeroed_in_place::<|arms|::Frame>(@mutable stack.match_frames, needed)) && (depth < stack.field_value_frames.length
+                || |dyn|::ensure_len_zeroed_in_place::<|named_fields|::TestField>(@mutable stack.field_value_frames, needed))
         }
     }
 }
@@ -771,14 +772,13 @@ public machine ensure_call_slot(
     depth: u64
 ) -> bool8
     reaches |vm|::OsPageMemory {
-    transition depth == 18446744073709551615u64 {
-        true -> false,
-        false -> {
+    transition {
+        depth < stack.frames.length && depth < stack.call_frames.length -> true,
+        depth == 18446744073709551615u64 -> false,
+        _ -> {
             let needed: u64 = depth + 1u64;
-            |dyn|::ensure_len_zeroed_in_place::<Frame>(@mutable stack.frames, needed) && |dyn|::ensure_len_zeroed_in_place::<CallFrame>(
-                @mutable stack.call_frames,
-                needed
-            )
+            (depth < stack.frames.length || |dyn|::ensure_len_zeroed_in_place::<Frame>(@mutable stack.frames, needed)) && (depth < stack.call_frames.length
+                || |dyn|::ensure_len_zeroed_in_place::<CallFrame>(@mutable stack.call_frames, needed))
         }
     }
 }
@@ -788,14 +788,13 @@ public machine ensure_struct_slot(
     depth: u64
 ) -> bool8
     reaches |vm|::OsPageMemory {
-    transition depth == 18446744073709551615u64 {
-        true -> false,
-        false -> {
+    transition {
+        depth < stack.frames.length && depth < stack.struct_frames.length -> true,
+        depth == 18446744073709551615u64 -> false,
+        _ -> {
             let needed: u64 = depth + 1u64;
-            |dyn|::ensure_len_zeroed_in_place::<Frame>(@mutable stack.frames, needed) && |dyn|::ensure_len_zeroed_in_place::<|constructors|::StructLiteralFrame>(
-                @mutable stack.struct_frames,
-                needed
-            )
+            (depth < stack.frames.length || |dyn|::ensure_len_zeroed_in_place::<Frame>(@mutable stack.frames, needed)) && (depth < stack.struct_frames.length
+                || |dyn|::ensure_len_zeroed_in_place::<|constructors|::StructLiteralFrame>(@mutable stack.struct_frames, needed))
         }
     }
 }
@@ -806,9 +805,10 @@ public machine ensure_pending_slot(
 ) -> bool8
     reaches |vm|::OsPageMemory
     ensures !result || stack.pending.length > index {
-    transition index == 18446744073709551615u64 {
-        true -> false,
-        false -> |dyn|::ensure_len_zeroed_in_place::<|rel|::PageHandle>(@mutable stack.pending, index + 1u64)
+    transition {
+        index < stack.pending.length -> true,
+        index == 18446744073709551615u64 -> false,
+        _ -> |dyn|::ensure_len_zeroed_in_place::<|rel|::PageHandle>(@mutable stack.pending, index + 1u64)
     }
 }
 
@@ -1095,8 +1095,12 @@ public machine fast_emit_plain_call(
         true -> {
             transition |dyn|::as_slice::<|values|::ExpressionNode>(@table.nodes)[callee_index - 1u64] {
                 |values|::ExpressionNode::Name { members, extra } -> {
-                    let name: |identifiers|::Identifier = |values|::name_identifier(table, members, extra);
-                    transition members.count == 1u32 && extra == 0u32 && name.kind != |identifiers|::IDENT_KIND_MISSING {
+                    let is_single_name: bool8 = members.count == 1u32 && extra == 0u32 && members.start.arena_index > 0u32 && ((members.start.arena_index - 1u32) as u64) < table.path_members.length;
+                    let name: |identifiers|::Identifier = match is_single_name {
+                        true -> |dyn|::as_slice::<|identifiers|::Identifier>(@table.path_members)[(members.start.arena_index - 1u32) as u64],
+                        false -> |identifiers|::ident_missing()
+                    };
+                    transition is_single_name && name.kind != |identifiers|::IDENT_KIND_MISSING {
                         false ->
                             |calls|::build_call_expression_handle(
                                 source,
