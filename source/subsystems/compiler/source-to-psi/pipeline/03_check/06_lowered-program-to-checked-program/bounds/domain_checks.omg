@@ -341,7 +341,8 @@ machine establishes_domain(
     let domain: u64 = inst.arg_b as u64;
     let source: u64 = inst.arg_a as u64;
     transition {
-        domain == 0 || domain > |lpir|::MAX_RECORD_SYMBOLS || inst.imm_u64 != 0 || source == 0 || source > |cverdict|::MAX_CHECKED_VALUES -> false,
+        domain == 0 || domain > |lpir|::MAX_RECORD_SYMBOLS || inst.imm_u64 != 0 || source == 0 || source > |cverdict|::MAX_CHECKED_VALUES || block_local_slot >= |check_workspace|::MAX_MACHINE_BLOCKS ->
+            false,
         _ -> {
             let predicate: |lpir|::DomainBounds = |lpir|::domain_bounds(program, domain);
             let raw_actual: |cverdict|::Interval = |cverdict|::value_range_at(verdict, source - 1);
@@ -367,7 +368,7 @@ machine establishes_domain(
                         0u64,
                         carrier_seed
                     );
-                    narrow_by_positive_disjunctions(
+                    let refined_b: |cverdict|::Interval = narrow_by_positive_disjunctions(
                         program,
                         facts,
                         @workspace.history,
@@ -379,7 +380,8 @@ machine establishes_domain(
                         inst.arg_a,
                         0u64,
                         refined_a
-                    )
+                    );
+                    refine_cast_with_peers(program, facts, workspace, verdict, block_local_slot, src_local, inst.arg_a, refined_b)
                 }
             };
             let interval_ok: bool8 = predicate.complete && predicate.carrier == inst.type_id && match predicate.interval {
@@ -752,8 +754,15 @@ machine check_integer_cast(
                 },
                 _ -> {
                     let raw_input: |cverdict|::Interval = |branch_bounds|::operand(program, facts, verdict, source).range;
+                    let peeled_src: u32 = peel_same_carrier_policy_cast(program, facts, source, 4u64);
+                    let src_local: u32 = |branch_bounds|::stable_local(program, peeled_src);
+                    let u128_seed: |cverdict|::Interval = match !raw_input.known && from_width == 128u32 && !signed {
+                        true -> seed_u128_cast_interval(program, facts, workspace, verdict, block_local_slot, src_local, source, peeled_src),
+                        false -> |cverdict|::Interval { .. }
+                    };
                     let seed_input: |cverdict|::Interval = match {
                         raw_input.known -> raw_input,
+                        u128_seed.known -> u128_seed,
                         from_width == 128u32 && signed ->
                             |cverdict|::Interval {
                                 known: true,
@@ -762,9 +771,8 @@ machine check_integer_cast(
                             },
                         _ -> |branch_bounds|::carrier(from_width, signed)
                     };
-                    let peeled_src: u32 = peel_same_carrier_policy_cast(program, facts, source, 4u64);
-                    let src_local: u32 = |branch_bounds|::stable_local(program, peeled_src);
                     let sub_lin_seed: |cverdict|::Interval = tighten_sub_cast_by_linear_guard(program, machine_idx, original, peeled_src, seed_input);
+                    let kb_seed: |cverdict|::Interval = intersect_cast_with_known_bits(workspace, source, from_width, signed, sub_lin_seed);
                     let input: |cverdict|::Interval = refine_cast_operand_interval(
                         program,
                         facts,
@@ -774,7 +782,7 @@ machine check_integer_cast(
                         src_local,
                         source,
                         peeled_src,
-                        sub_lin_seed
+                        kb_seed
                     );
                     let target: |cverdict|::Interval = |branch_bounds|::carrier(to_width, target_signed);
                     let fits: bool8 = match {
@@ -1392,6 +1400,370 @@ machine scan_peer_branches_d1(
                 }
             };
             scan_peer_branches_d1(program, facts, workspace, verdict, branches, positive, negative, src_local, src_val, slot + 1u64, next)
+        }
+    }
+}
+
+// Intersect a cast input interval with exact KnownBits bounds when the source
+// fits within 64 bits and either is unsigned or has its sign bit known zero.
+machine intersect_cast_with_known_bits(
+    workspace: @|check_workspace|::MachineCheckWorkspace,
+    source: u32,
+    from_width: u32,
+    is_signed: bool8,
+    prior: |cverdict|::Interval
+) -> |cverdict|::Interval {
+    transition from_width == 0u32 || from_width > 64u32 {
+        true -> prior,
+        false -> {
+            let bits: |s6_kb|::KnownBits = |scalar_facts|::get_value_kb(workspace, source, from_width);
+            let width_mask: u64 = |s6_kb|::all_bits_u64(from_width);
+            let sign_bit: u64 = 1u64 <<% ((from_width - 1u32) as u64);
+            let nonneg_bits: bool8 = bits.width == from_width && (!is_signed || ((bits.mask & sign_bit) != 0u64 && (bits.value & sign_bit) == 0u64));
+            transition !nonneg_bits {
+                true -> prior,
+                false -> {
+                    let kb_min: i128 = (bits.value & width_mask) as i128;
+                    let kb_max: i128 = ((bits.value | (18446744073709551615u64 ^ bits.mask)) & width_mask) as i128;
+                    match !prior.known {
+                        true -> |cverdict|::Interval { known: true, minimum: kb_min, maximum: kb_max },
+                        false -> {
+                            let merged_min: i128 = match kb_min > prior.minimum {
+                                true -> kb_min,
+                                false -> prior.minimum
+                            };
+                            let merged_max: i128 = match kb_max < prior.maximum {
+                                true -> kb_max,
+                                false -> prior.maximum
+                            };
+                            match merged_min <= merged_max {
+                                true -> |cverdict|::Interval { known: true, minimum: merged_min, maximum: merged_max },
+                                false -> prior
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Seed a sound non-negative `i128` interval for an unsigned `u128` cast source
+// when an operation (`OP_BIT_AND` / `OP_MOD` by a bounded operand) or a dominating
+// branch (`source <= C` / `source < C` / `source == C` with `C <= i128::MAX`)
+// proves an upper bound within `i128`.
+machine seed_u128_cast_interval(
+    program: @|lpir|::LoweredProgram,
+    facts: @|lowered_types|::LoweredTypes,
+    workspace: @|check_workspace|::MachineCheckWorkspace,
+    verdict: @|cverdict|::CheckedProgramVerdict,
+    block_local_slot: u64,
+    src_local: u32,
+    source: u32,
+    peeled_source: u32
+) -> |cverdict|::Interval
+    requires block_local_slot < |check_workspace|::MAX_MACHINE_BLOCKS {
+    let op_seed: |cverdict|::Interval = u128_op_upper_seed(program, facts, verdict, peeled_source);
+    transition {
+        op_seed.known -> op_seed,
+        block_local_slot >= workspace.dominators.length -> |cverdict|::Interval { .. },
+        _ -> {
+            let doms: @[|check_workspace|::Dominators] = |check_workspace|::dominators_slice(workspace);
+            scan_u128_upper_branches(
+                program,
+                facts,
+                workspace,
+                verdict,
+                |check_workspace|::branches_slice(workspace),
+                @doms[block_local_slot].positive,
+                @doms[block_local_slot].negative,
+                src_local,
+                source,
+                peeled_source,
+                0u64,
+                |cverdict|::Interval { .. }
+            )
+        }
+    }
+
+    machine u128_op_upper_seed(
+        program: @|lpir|::LoweredProgram,
+        facts: @|lowered_types|::LoweredTypes,
+        verdict: @|cverdict|::CheckedProgramVerdict,
+        val_id: u32
+    ) -> |cverdict|::Interval {
+        let unwrapped: u32 = |branch_bounds|::unique_immutable_init(program, val_id);
+        let uid: u64 = unwrapped as u64;
+        transition uid == 0u64 || uid > program.insts.length {
+            true -> |cverdict|::Interval { .. },
+            false -> {
+                let row: |lpir|::LoweredInst = |lpir|::insts_at(program, uid - 1u64);
+                transition {
+                    row.op == |lpir|::OP_BIT_AND -> {
+                        let a_iv: |cverdict|::Interval = |branch_bounds|::operand(program, facts, verdict, row.arg_a).range;
+                        let b_iv: |cverdict|::Interval = |branch_bounds|::operand(program, facts, verdict, row.arg_b).range;
+                        match {
+                            a_iv.known && a_iv.minimum >= 0i128 && b_iv.known && b_iv.minimum >= 0i128 -> {
+                                let upper: i128 = match a_iv.maximum <= b_iv.maximum {
+                                    true -> a_iv.maximum,
+                                    false -> b_iv.maximum
+                                };
+                                |cverdict|::Interval { known: true, minimum: 0i128, maximum: upper }
+                            },
+                            a_iv.known && a_iv.minimum >= 0i128 -> |cverdict|::Interval { known: true, minimum: 0i128, maximum: a_iv.maximum },
+                            b_iv.known && b_iv.minimum >= 0i128 -> |cverdict|::Interval { known: true, minimum: 0i128, maximum: b_iv.maximum },
+                            _ -> |cverdict|::Interval { .. }
+                        }
+                    },
+                    row.op == |lpir|::OP_MOD -> {
+                        let mod_iv: |cverdict|::Interval = |branch_bounds|::operand(program, facts, verdict, row.arg_b).range;
+                        match mod_iv.known && mod_iv.maximum >= 1i128 {
+                            true -> |cverdict|::Interval { known: true, minimum: 0i128, maximum: mod_iv.maximum - 1i128 },
+                            false -> |cverdict|::Interval { .. }
+                        }
+                    },
+                    _ -> |cverdict|::Interval { .. }
+                }
+            }
+        }
+    }
+
+    machine u128_atom_upper(
+        program: @|lpir|::LoweredProgram,
+        facts: @|lowered_types|::LoweredTypes,
+        workspace: @|check_workspace|::MachineCheckWorkspace,
+        verdict: @|cverdict|::CheckedProgramVerdict,
+        src_local: u32,
+        source: u32,
+        peeled_source: u32,
+        op: u8,
+        lv: u32,
+        rv: u32,
+        want_true: bool8,
+        acc: |cverdict|::Interval
+    ) -> |cverdict|::Interval {
+        let match_l: bool8 = same_cast_subject(program, workspace, src_local, source, lv) || (peeled_source != source && same_cast_subject(
+            program,
+            workspace,
+            src_local,
+            peeled_source,
+            lv
+        ));
+        let match_r: bool8 = same_cast_subject(program, workspace, src_local, source, rv) || (peeled_source != source && same_cast_subject(
+            program,
+            workspace,
+            src_local,
+            peeled_source,
+            rv
+        ));
+        transition match_l == match_r {
+            true -> acc,
+            false -> {
+                let peer_val: u32 = match match_l {
+                    true -> rv,
+                    false -> lv
+                };
+                let peer_iv: |cverdict|::Interval = cast_val_interval(program, facts, workspace, verdict, peer_val);
+                let upper_le: bool8 = (match_l && ((want_true && (op == |lpir|::OP_LE || op == |lpir|::OP_EQ)) || (!want_true && op == |lpir|::OP_GT)))
+                    || (match_r && ((want_true && (op == |lpir|::OP_GE || op == |lpir|::OP_EQ)) || (!want_true && op == |lpir|::OP_LT)));
+                let upper_lt: bool8 = (match_l && ((want_true && op == |lpir|::OP_LT) || (!want_true && op == |lpir|::OP_GE))) || (match_r && ((want_true
+                    && op == |lpir|::OP_GT) || (!want_true && op == |lpir|::OP_LE)));
+                let cand: |cverdict|::Interval = match {
+                    !peer_iv.known -> |cverdict|::Interval { .. },
+                    upper_le && peer_iv.maximum >= 0i128 -> |cverdict|::Interval { known: true, minimum: 0i128, maximum: peer_iv.maximum },
+                    upper_lt && peer_iv.maximum >= 1i128 -> |cverdict|::Interval {
+                            known: true,
+                            minimum: 0i128,
+                            maximum: peer_iv.maximum - 1i128
+                        },
+                    _ -> |cverdict|::Interval { .. }
+                };
+                match {
+                    !cand.known -> acc,
+                    !acc.known -> cand,
+                    cand.maximum < acc.maximum -> cand,
+                    _ -> acc
+                }
+            }
+        }
+    }
+
+    machine u128_upper_worklist(
+        program: @|lpir|::LoweredProgram,
+        facts: @|lowered_types|::LoweredTypes,
+        workspace: @|check_workspace|::MachineCheckWorkspace,
+        verdict: @|cverdict|::CheckedProgramVerdict,
+        src_local: u32,
+        source: u32,
+        peeled_source: u32,
+        ids: @mutable [u32],
+        want_true: bool8,
+        count: u64,
+        acc: |cverdict|::Interval,
+        remaining: u64
+    ) -> |cverdict|::Interval
+        terminates by remaining {
+        transition count == 0u64 || count > ids.length || remaining == 0u64 {
+            true -> acc,
+            false -> {
+                let next_count: u64 = count - 1u64;
+                let vid: u32 = ids[next_count];
+                let pid: u64 = |branch_bounds|::unique_immutable_init(program, vid) as u64;
+                transition pid == 0u64 || pid > program.insts.length {
+                    true ->
+                        u128_upper_worklist(
+                            program,
+                            facts,
+                            workspace,
+                            verdict,
+                            src_local,
+                            source,
+                            peeled_source,
+                            ids,
+                            want_true,
+                            next_count,
+                            acc,
+                            remaining - 1u64
+                        ),
+                    false -> {
+                        let row: |lpir|::LoweredInst = |lpir|::insts_at(program, pid - 1u64);
+                        transition {
+                            ((row.op == |lpir|::OP_LOG_AND && want_true) || (row.op == |lpir|::OP_LOG_OR && !want_true)) && ids.length >= 2u64 && next_count <= ids.length - 2u64 -> {
+                                ids[next_count] = row.arg_a;
+                                ids[next_count + 1u64] = row.arg_b;
+                                u128_upper_worklist(
+                                    program,
+                                    facts,
+                                    workspace,
+                                    verdict,
+                                    src_local,
+                                    source,
+                                    peeled_source,
+                                    ids,
+                                    want_true,
+                                    next_count + 2u64,
+                                    acc,
+                                    remaining - 1u64
+                                )
+                            },
+                            row.op == |lpir|::OP_LT || row.op == |lpir|::OP_LE || row.op == |lpir|::OP_GT || row.op == |lpir|::OP_GE || row.op == |lpir|::OP_EQ -> {
+                                let upd: |cverdict|::Interval = u128_atom_upper(
+                                    program,
+                                    facts,
+                                    workspace,
+                                    verdict,
+                                    src_local,
+                                    source,
+                                    peeled_source,
+                                    row.op,
+                                    row.arg_a,
+                                    row.arg_b,
+                                    want_true,
+                                    acc
+                                );
+                                u128_upper_worklist(
+                                    program,
+                                    facts,
+                                    workspace,
+                                    verdict,
+                                    src_local,
+                                    source,
+                                    peeled_source,
+                                    ids,
+                                    want_true,
+                                    next_count,
+                                    upd,
+                                    remaining - 1u64
+                                )
+                            },
+                            _ ->
+                                u128_upper_worklist(
+                                    program,
+                                    facts,
+                                    workspace,
+                                    verdict,
+                                    src_local,
+                                    source,
+                                    peeled_source,
+                                    ids,
+                                    want_true,
+                                    next_count,
+                                    acc,
+                                    remaining - 1u64
+                                )
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine scan_u128_upper_branches(
+        program: @|lpir|::LoweredProgram,
+        facts: @|lowered_types|::LoweredTypes,
+        workspace: @|check_workspace|::MachineCheckWorkspace,
+        verdict: @|cverdict|::CheckedProgramVerdict,
+        branches: @[|branch_bounds|::Branch],
+        positive: @|branch_bounds|::BlockSet,
+        negative: @|branch_bounds|::BlockSet,
+        src_local: u32,
+        source: u32,
+        peeled_source: u32,
+        slot: u64,
+        acc: |cverdict|::Interval
+    ) -> |cverdict|::Interval
+        requires slot <= branches.length
+        terminates by branches.length - slot {
+        transition slot >= branches.length || (slot >= positive.limit && slot >= negative.limit) {
+            true -> acc,
+            false -> {
+                let yes: bool8 = |branch_bounds|::has_block(positive, slot);
+                let no: bool8 = |branch_bounds|::has_block(negative, slot);
+                let next: |cverdict|::Interval = match yes != no {
+                    false -> acc,
+                    true -> {
+                        let br: |branch_bounds|::Branch = branches[slot];
+                        match {
+                            (br.op == |lpir|::OP_LOG_AND && yes) || (br.op == |lpir|::OP_LOG_OR && !yes) -> {
+                                mutable ids: [u32; 16];
+                                ids[0] = br.left_value;
+                                ids[1] = br.right_value;
+                                u128_upper_worklist(
+                                    program,
+                                    facts,
+                                    workspace,
+                                    verdict,
+                                    src_local,
+                                    source,
+                                    peeled_source,
+                                    @mutable ids[..],
+                                    yes,
+                                    2u64,
+                                    acc,
+                                    32u64
+                                )
+                            },
+                            br.op == |lpir|::OP_LT || br.op == |lpir|::OP_LE || br.op == |lpir|::OP_GT || br.op == |lpir|::OP_GE || br.op == |lpir|::OP_EQ ->
+                                u128_atom_upper(
+                                    program,
+                                    facts,
+                                    workspace,
+                                    verdict,
+                                    src_local,
+                                    source,
+                                    peeled_source,
+                                    br.op,
+                                    br.left_value,
+                                    br.right_value,
+                                    yes,
+                                    acc
+                                ),
+                            _ -> acc
+                        }
+                    }
+                };
+                scan_u128_upper_branches(program, facts, workspace, verdict, branches, positive, negative, src_local, source, peeled_source, slot + 1u64, next)
+            }
         }
     }
 }

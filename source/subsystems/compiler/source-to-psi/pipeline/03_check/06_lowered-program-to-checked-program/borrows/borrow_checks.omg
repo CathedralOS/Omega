@@ -40,7 +40,8 @@ machine derived_from_loan(
                 peeled == 0u32 || (peeled as u64) > program.insts.length -> false,
                 _ -> {
                     let row: |lpir|::LoweredInst = |lpir|::insts_at(program, (peeled - 1u32) as u64);
-                    match row.op == |lpir|::OP_COLLECTION_WINDOW || row.op == |lpir|::OP_BORROW || row.op == |lpir|::OP_FIELD_READ || row.op == |lpir|::OP_CAST {
+                    match row.op == |lpir|::OP_COLLECTION_WINDOW || row.op == |lpir|::OP_BORROW || row.op == |lpir|::OP_FIELD_READ || row.op == |lpir|::OP_CAST
+                            || row.op == |lpir|::OP_DEREF {
                         true -> derived_from_loan(program, row.arg_a, loan_inst, remaining - 1u64),
                         false -> false
                     }
@@ -1130,7 +1131,7 @@ machine loan_dead_before(
             transition b_start > b_end || loan_slot < b_start || loan_slot >= b_end || loan_slot + 1u64 > b_end || b_end > program.insts.length
                     || b_end >(program.inst_count as u64) {
                 true ->
-                    loan_inst.op == |lpir|::OP_BORROW && multi_block_call_loan_dead_before(
+                    (loan_inst.op == |lpir|::OP_BORROW || loan_inst.op == |lpir|::OP_COLLECTION_WINDOW) && multi_block_call_loan_dead_before(
                         program,
                         workspace,
                         machine_entry,
@@ -1161,7 +1162,7 @@ machine loan_dead_before(
                                 b_end,
                                 loan_id,
                                 inst_id
-                            ) || (loan_inst.op == |lpir|::OP_BORROW && multi_block_call_loan_dead_before(
+                            ) || ((loan_inst.op == |lpir|::OP_BORROW || loan_inst.op == |lpir|::OP_COLLECTION_WINDOW) && multi_block_call_loan_dead_before(
                                 program,
                                 workspace,
                                 machine_entry,
@@ -1250,13 +1251,19 @@ machine active_match(
             let previous: u64 = loan.previous as u64;
             let writing_through_self: bool8 = through_inst != 0u32 && |instruction_shapes|::reference_access(loan.access) == |s6_loans|::REF_MUTABLE
                 && derived_from_loan(program, through_inst, loan.instruction, 8u64);
-            let disjoint_windows: bool8 = (query in LoanQuery::Borrow) && windows_provably_disjoint(
+            let query_win_inst: u32 = match query {
+                LoanQuery::Borrow { .. } -> inst_id,
+                LoanQuery::WriteThrough { receiver } -> |bounds|::unique_immutable_init(program, receiver),
+                LoanQuery::Write -> 0u32,
+                LoanQuery::Inherited { .. } -> 0u32
+            };
+            let disjoint_windows: bool8 = query_win_inst != 0u32 && windows_provably_disjoint(
                 program,
                 workspace,
                 machine_idx,
                 block_idx,
                 loan.instruction,
-                inst_id
+                query_win_inst
             );
             let deferred_call_non_overlap: bool8 = (query in LoanQuery::Borrow) && deferred_call_arg_non_overlapping(
                 program,
