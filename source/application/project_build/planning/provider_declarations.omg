@@ -76,7 +76,7 @@ public machine collect_missing_root_providers(
                 transition !|providers|::applies(row, policy.target) {
                     true -> collect_missing_rows(source, build_id, items, members, policy, pages, pages_pool, extras, index + 1),
                     false -> {
-                        let path: @[u8] = |imports|::spelling(source, row.request.provider, @policy.requests.names);
+                        let path: @[u8] = |imports|::text(source, |imports|::spelling(source, row.request.provider, @policy.requests.names));
                         mutable selected: |authored|::EntryImports;
                         let ok: bool8 = path.length != 0 && |imports|::request_operand(source, build_id, 1, items, members, path, true, @mutable selected);
                         transition !ok {
@@ -573,7 +573,7 @@ machine resolve_operand_mode(
     allow_headers_only: bool8
 ) -> OperandSymbol {
     let none: OperandSymbol = OperandSymbol { page: limit, symbol: 0 };
-    let path: @[u8] = |imports|::spelling(source, operand, names);
+    let path: @[u8] = |imports|::text(source, |imports|::spelling(source, operand, names));
     let ordinal: u64 = |imports|::operand_import(source, build_id, 1, items, members, path);
     transition {
         path.length == 0 || ordinal >= items.length -> none,
@@ -583,7 +583,7 @@ machine resolve_operand_mode(
                 true -> @source[route.alias_start..route.alias_end],
                 false -> @source[..0]
             };
-            let member: @[u8] = |imports|::member(path, alias);
+            let member: @[u8] = |imports|::text(path, |imports|::member(path, alias));
             transition member.length == 0 {
                 true -> none,
                 false -> {

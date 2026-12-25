@@ -80,7 +80,7 @@ machine capture_file(
         index >= table.services.length || begin >= end || end > table.names.length || alias >= limit || limit > source.length -> false,
         first >= last || last > members.length || root > stop || stop > source.length || (!local && root == stop) -> false,
         _ -> {
-            let length: u64 = |operands|::member(@table.names[begin..end], @source[alias..limit]).length;
+            let length: u64 = |operands|::member(@table.names[begin..end], @source[alias..limit]).len;
             mutable arena: |ids|::IdentifierTextArena;
             let path: |ids|::Identifier = |ids|::ident_join_path_with(source, @mutable arena, @members[first..last], "/");
             transition {

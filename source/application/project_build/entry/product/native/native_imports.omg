@@ -93,7 +93,7 @@ public machine select(
             let row: |returned|::Binding = session.native.rows[index];
             let author: |syntax|::SyntaxSourceSpan = row.declaration.selecting_machine;
             let call: |syntax|::SyntaxSourceSpan = row.declaration.operand.source_span;
-            let path: @[u8] = |deferred|::spelling(source, row.declaration.operand.subject, @session.native.names);
+            let path: @[u8] = |deferred|::text(source, |deferred|::spelling(source, row.declaration.operand.subject, @session.native.names));
             transition {
                 !current(session, act_bufs, index, row, path) -> |deferred|::Selection::Refused,
                 file.source_id.index != author.source_id || author.source_id != call.source_id || author.span.end > call.span.start ->

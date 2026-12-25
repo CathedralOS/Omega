@@ -32,7 +32,6 @@ use {build_entry}/activation/returned_product.omg as returned;
 use {build_entry}/activation/receiver_inputs.omg as initial;
 use {build_entry}/host/bindings/installed_requests.omg as installed;
 use {build_inputs_build_execution_inputs}/successor_sources.omg as successor;
-use project_build/inputs/host_target.omg as hosted;
 use {checked_program}/checked_program_verdict.omg as verdict;
 use {lowered_program_names}/lowered_program_ir.omg as ir;
 use {compiler_source_to_psi}/driver/source_batch/stages/lower_source_batch.omg as lowering;
@@ -565,7 +564,23 @@ machine evaluate_captured<'library, 'entries, 'plan, 'plan_bufs, 'candidates>(
             let stage: |planner|::SelectedStage = |facade|::select_target_stage(roots, path, target, request);
             transition stage.status == |planner|::PLAN_OK && stage.stage_selection.has_build_root {
                 false -> BuildInputResult::InvalidSelection,
-                true -> evaluate_stage(@stage, path, supply, arguments, inputs, slabs, frontend_workspace, publication, artifact, runtime, vm, session_buffers)
+                // This path executes a captured standalone Build on its own target.
+                true ->
+                    evaluate_stage(
+                        @stage,
+                        path,
+                        selected_publication_host(target),
+                        supply,
+                        arguments,
+                        inputs,
+                        slabs,
+                        frontend_workspace,
+                        publication,
+                        artifact,
+                        runtime,
+                        vm,
+                        session_buffers
+                    )
             }
         }
     }
@@ -574,6 +589,7 @@ machine evaluate_captured<'library, 'entries, 'plan, 'plan_bufs, 'candidates>(
 machine evaluate_stage<'library, 'entries, 'plan, 'plan_bufs, 'candidates>(
     plan: @|planner|::SelectedStage,
     logical_path: @[u8],
+    host: u8,
     supply: Supply<'library, 'entries, 'plan, 'plan_bufs, 'candidates>,
     arguments: @|capture|::BuildArguments,
     inputs: @mutable |build_sources|::Workspace,
@@ -601,7 +617,7 @@ machine evaluate_stage<'library, 'entries, 'plan, 'plan_bufs, 'candidates>(
                         Analysis::Resolution { result } -> BuildInputResult::Resolution { result: result },
                         Analysis::Typing { result } -> BuildInputResult::Typing { result: result },
                         Analysis::Selection { entry } -> {
-                            transition prepare_selected(entry, inputs, slabs, frontend_workspace, publication, artifact) {
+                            transition prepare_selected(host, entry, inputs, slabs, frontend_workspace, publication, artifact) {
                                 BuildCompilation::Refused { reason } -> reason,
                                 BuildCompilation::Published { machine_id, written, fingerprint } -> {
                                     let nested: bool8 = inputs.child || inputs.successor_name.len != 0;
@@ -678,6 +694,7 @@ public data BuildCompilation [copy] {
 }
 
 machine prepare_selected(
+    host: u8,
     entry: |execution|::BuildMachineSelectResult,
     inputs: @mutable |build_sources|::Workspace,
     slabs: @mutable |slab_views|::PageSlabs,
@@ -691,7 +708,7 @@ machine prepare_selected(
         true -> BuildCompilation::Refused { reason: BuildInputResult::Selection { entry: entry } },
         false -> {
             transition lower_batch(inputs, slabs, frontend_workspace) {
-                BatchStep::Ready -> check_selected(entry.symbol_id, @inputs.entry_binding, frontend_workspace, publication, artifact),
+                BatchStep::Ready -> check_selected(host, entry.symbol_id, @inputs.entry_binding, frontend_workspace, publication, artifact),
                 BatchStep::Failed { reason } -> BuildCompilation::Refused { reason: reason }
             }
         }
@@ -819,8 +836,8 @@ machine lower_pages(
 }
 
 public machine selected_publication_host(
+    profile: u8
 ) -> u8 {
-    let profile: u8 = |hosted|::HostTarget::profile();
     match |facade|::admit_checked_publication_target(profile) {
         true -> profile,
         false -> 0
@@ -828,6 +845,7 @@ public machine selected_publication_host(
 }
 
 machine check_selected(
+    host: u8,
     symbol: u64,
     entry: @|resolver|::ResolvedPage,
     workspace: @mutable |frontend|::Stage06Workspace,
@@ -836,7 +854,6 @@ machine check_selected(
 ) -> BuildCompilation
     terminates?
     crashes? Trap {
-    let host: u8 = selected_publication_host();
     let result: |frontend|::BuildPublication = |frontend|::publish_selected_build(symbol, entry, host, workspace, publication, artifact);
     selected_compilation_result(workspace, result)
 }
@@ -910,17 +927,39 @@ public machine child_reason(
     }
 }
 
-public data ChildStep<'stage> [copy] {
-    case Joined(count: u64);
-    case Refused(reason: @'stage [u8]);
+public data ChildRefusal [copy] {
+    case Admission(result: |local|::Admission);
+    case Children(result: |children|::Result);
+    case InvalidEntry;
+    case InvalidReturn;
+    case InvalidPlan(status: u8);
+    case InvalidPath;
 }
 
-public machine plan_children<'stage>(
+public machine child_message(
+    reason: ChildRefusal
+) -> @[u8] {
+    match reason {
+        ChildRefusal::Admission { result } -> |local|::admission_message(result),
+        ChildRefusal::Children { result } -> child_reason(result),
+        ChildRefusal::InvalidEntry -> "invalid retained Build entry",
+        ChildRefusal::InvalidReturn -> "successor Build does not belong to the completed receiver",
+        ChildRefusal::InvalidPlan { status } -> |planner|::plan_status_message(status),
+        ChildRefusal::InvalidPath -> "invalid planned successor path"
+    }
+}
+
+public data ChildStep [copy] {
+    case Joined(count: u64);
+    case Refused(reason: ChildRefusal);
+}
+
+public machine plan_children(
     outcome: BuildInputResult,
     admission: |local|::Admission,
     target: u8,
     base_directory_depth: u64,
-    inputs: @'stage |build_sources|::Workspace,
+    inputs: @|build_sources|::Workspace,
     inputs_pool: @[u8],
     parsed: @|syntax|::ParsedText,
     text: @[u8],
@@ -930,7 +969,7 @@ public machine plan_children<'stage>(
     manifest_buffers: @mutable |planner|::DynamicManifestBuffers,
     plan: @mutable |planner|::ValidatedBuildPlan,
     plan_buffers: @mutable |planner|::DynamicPlanBuffers
-) -> ChildStep<'stage>
+) -> ChildStep
     terminates?
     crashes? Trap {
     let stage: |custody|::TextSpan = inputs.files[0].path;
@@ -951,14 +990,14 @@ public machine plan_children<'stage>(
     transition {
         next == 0 -> {
             let checked: |children|::Result = |children|::check(host, candidates);
-            let reason: @[u8] = match checked {
-                |children|::Result::Checked { .. } -> |local|::admission_message(admission),
-                _ -> child_reason(checked)
+            let reason: ChildRefusal = match checked {
+                |children|::Result::Checked { .. } -> ChildRefusal::Admission { result: admission },
+                _ -> ChildRefusal::Children { result: checked }
             };
             ChildStep::Refused { reason: reason }
         },
         size == 0 || size > used || used > inputs_pool.length || stage.len == 0 || stage.start > used || stage.len > used - stage.start ->
-            ChildStep::Refused { reason: "invalid retained Build entry" },
+            ChildStep::Refused { reason: ChildRefusal::InvalidEntry },
         _ -> {
             let roots: |planner|::EntryDeclarations = entered_declarations(@inputs_pool[..size], parsed, inputs.entered_machine);
             mutable request: |planner|::BuildPlanRequest = |planner|::default_plan_request();
@@ -979,20 +1018,18 @@ public machine plan_children<'stage>(
                 plan_buffers
             );
             transition planned {
-                |joined|::Result::InvalidReturn -> ChildStep::Refused {
-                        reason: "successor Build does not belong to the completed receiver"
-                    },
-                |joined|::Result::Children { reason } -> ChildStep::Refused { reason: child_reason(reason) },
-                |joined|::Result::InvalidPlan { status } -> ChildStep::Refused { reason: |planner|::plan_status_message(status) },
+                |joined|::Result::InvalidReturn -> ChildStep::Refused { reason: ChildRefusal::InvalidReturn },
+                |joined|::Result::Children { reason } -> ChildStep::Refused { reason: ChildRefusal::Children { result: reason } },
+                |joined|::Result::InvalidPlan { status } -> ChildStep::Refused { reason: ChildRefusal::InvalidPlan { status: status } },
                 |joined|::Result::Ready { count } -> {
                     let entry: |planner|::ManifestTextSpan = plan.entry_path;
                     let limit: u64 = plan.normalized_pool_len;
                     let pool: @[u8] = |planner|::plan_text_slice(plan_buffers);
                     transition {
                         entry.length == 0 || limit > pool.length || entry.offset > limit || entry.length > limit - entry.offset ->
-                            ChildStep::Refused { reason: "invalid planned successor path" },
+                            ChildStep::Refused { reason: ChildRefusal::InvalidPath },
                         entry.length != next || entry.length > text.length || !|targets|::bytes_eq(@pool[entry.offset..entry.offset + entry.length], @text[..entry.length]) ->
-                            ChildStep::Refused { reason: "invalid planned successor path" },
+                            ChildStep::Refused { reason: ChildRefusal::InvalidPath },
                         _ -> ChildStep::Joined { count: count }
                     }
                 }

@@ -47,6 +47,7 @@ use {build_entry}/host/dependencies/package_closure.omg as packages;
 use {build_entry}/product/dependency_reach.omg as reach;
 use {psi_artifact_wire}/codecs/values/semantic_prefix.omg as semantic;
 use project_build/planning/bound_product.omg as bound;
+use {build_entry}/product/product_imports.omg as product_paths;
 use project_build/planning/child_selections.omg;
 use {build_entry}/product/local_product.omg as local;
 use commands/packages/toolchain_snapshot.omg as toolchain;
@@ -2335,7 +2336,7 @@ machine check_selected_in_scratch(
     terminates?
     crashes? Trap
     crashes? Abort {
-    let host: u8 = |plan_core|::selected_publication_host();
+    let host: u8 = |plan_core|::selected_publication_host(|hosted|::HostTarget::profile());
     transition |page_slabs|::allocate_check_scratch() {
         |page_slabs|::CheckScratchAllocation::Failed -> |plan_core|::BuildCompilation::Refused { reason: |plan_core|::BuildInputResult::PageAllocationFailed },
         |page_slabs|::CheckScratchAllocation::Ready { storage as owned_scratch } -> {
@@ -4502,7 +4503,7 @@ machine continue_build(
                     @mutable buffers.child_plan
                 ) {
                 |plan_core|::ChildStep::Refused { reason } -> {
-                    source_error(command, "", path, "", ": ", reason);
+                    source_error(command, "", path, "", ": ", |plan_core|::child_message(reason));
                     Continuation::Reported
                 },
                 |plan_core|::ChildStep::Joined { count } -> {
@@ -5078,7 +5079,11 @@ machine prepare_after_admission(
         false -> {}
     };
     let logical_path: @[u8] = match accepted {
-        true -> |bound|::author(inputs, @root_slabs.product_pool[..], @root_slabs.successor_pool[..], root_path),
+        true ->
+            |product_paths|::text(
+                @root_slabs.product_pool[..],
+                |bound|::author(inputs, @root_slabs.product_pool[..], @root_slabs.successor_pool[..], root_path)
+            ),
         false -> ""
     };
     let length: u64 = inputs.source_length;
@@ -7169,7 +7174,7 @@ machine build_returned_product(
                     };
                     let accepted_app: bool8 = admission in |local|::Admission::Accepted;
                     let has_author: bool8 = match accepted_app {
-                        true -> |bound|::author(@project.build_inputs, @slabs.root.product_pool[..], @slabs.root.successor_pool[..], logical_path).length != 0,
+                        true -> |bound|::author(@project.build_inputs, @slabs.root.product_pool[..], @slabs.root.successor_pool[..], logical_path).len != 0,
                         false -> false
                     };
                     let should_acquire: bool8 = accepted_app && !(outcome in |plan_core|::BuildInputResult::ChildFailure) && has_author && project.build_inputs.source_length != 0

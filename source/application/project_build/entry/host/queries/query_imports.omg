@@ -75,7 +75,7 @@ public machine owner_name(
                     none,
                 start >= end || end > source.length || first >= limit || limit > source.length -> none,
                 _ -> {
-                    let path: @[u8] = |deferred|::member(@source[start..end], @source[first..limit]);
+                    let path: @[u8] = |deferred|::text(@source[start..end], |deferred|::member(@source[start..end], @source[first..limit]));
                     let count: u64 = separator(path, 0);
                     transition {
                         count == 0 || count >= path.length || path.length > end -> none,

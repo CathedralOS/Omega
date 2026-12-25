@@ -32,6 +32,7 @@ use project_build/planning/activation.omg;
 use project_build/queries/standalone_query.omg as queries;
 use project_build/queries/query_pages.omg;
 use project_build/planning/bound_product.omg as bound;
+use {build_entry}/product/product_imports.omg as product_paths;
 use project_build/inputs/build_sources.omg;
 use project_build/inputs/slab_views.omg as page_slabs;
 use project_build/planning/project_plan.omg as project;
@@ -831,7 +832,10 @@ machine plan(
                 @checked.parsed,
                 inputs.entered_machine
             );
-            let author: @[u8] = |bound|::author(inputs, @slabs.product_pool[..], @slabs.successor_pool[..], "build.omg");
+            let author: @[u8] = |product_paths|::text(
+                @slabs.product_pool[..],
+                |bound|::author(inputs, @slabs.product_pool[..], @slabs.successor_pool[..], "build.omg")
+            );
             mutable request: |planner|::BuildPlanRequest = |planner|::default_plan_request();
             request.is_successor = inputs.successor_name.len != 0;
             request.base_directory_depth = issuer_depth(bytes, owner);

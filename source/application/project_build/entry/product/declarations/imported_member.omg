@@ -116,7 +116,8 @@ machine prepare(
                     let alias: @[u8] = @source[span.start..span.start + span.len];
                     let row: |tickets|::Request = roots.rows[entry_index];
                     let slot: |targets|::ResolvedEntrySlot = |targets|::resolve_program_entry_slot(|executed|::path(@roots.names, row.slot));
-                    let member: @[u8] = |deferred|::member(|executed|::path(@roots.names, row.implementation), alias);
+                    let qualified: @[u8] = |executed|::path(@roots.names, row.implementation);
+                    let member: @[u8] = |deferred|::text(qualified, |deferred|::member(qualified, alias));
                     let name: u32 = |symbols|::lookup_name_id(@product.names, member);
                     transition {
                         !|source_text|::source_id_eq(|source_text|::source_id_new(row.source_id), build_file.source_id) || row.start >= row.end || row.end > build_file.source.len ->

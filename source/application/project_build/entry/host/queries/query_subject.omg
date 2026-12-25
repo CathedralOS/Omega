@@ -59,15 +59,18 @@ public machine select_in_scope(
                 !build.has_package_identity || !member.has_package_identity || !|provenance|::package_key_is_valid(build.package_identity) || !|provenance|::package_key_eq(build.package_identity, member.package_identity) ->
                     Subject::Refused,
                 _ -> {
-                    let alias: @[u8] = |imports|::query_alias(
+                    let alias: @[u8] = |imports|::text(
                         pool,
-                        build,
-                        member,
-                        generation,
-                        items,
-                        members,
-                        |retained_inputs|::operands(query.operand),
-                        |facts|::path(@publication.service_names, query.operand.subject.name)
+                        |imports|::query_alias(
+                            pool,
+                            build,
+                            member,
+                            generation,
+                            items,
+                            members,
+                            |retained_inputs|::operands(query.operand),
+                            |facts|::path(@publication.service_names, query.operand.subject.name)
+                        )
                     );
                     let symbol: u32 = |answers|::selected_in_scope(@query, @publication.service_names, alias, product, module_scope);
                     let slot: u64 = (symbol as u64) -| 1;

@@ -192,7 +192,7 @@ machine resolve_operand_in_roots(
                 import_count > roots.imports.length || member_count > roots.members.length -> false,
                 _ -> {
                     let source: @[u8] = @inputs_pool[start..start + size];
-                    let written: @[u8] = |deferred|::requirement_path(source, operand, names);
+                    let written: @[u8] = |deferred|::text(source, |deferred|::requirement_path(source, operand, names));
                     mutable selected: |authored|::EntryImports;
                     let resolved: bool8 = |deferred|::request_operand(
                         source,
@@ -218,7 +218,7 @@ machine resolve_operand_in_roots(
                             transition {
                                 begin >= end || end > source.length -> false,
                                 _ -> {
-                                    let suffix: @[u8] = |deferred|::member(written, @source[begin..end]);
+                                    let suffix: @[u8] = |deferred|::text(written, |deferred|::member(written, @source[begin..end]));
                                     let operand_start: u64 = operand.written.start as u64;
                                     let operand_end: u64 = operand.written.end as u64;
                                     let written_len: u64 = written.length;
@@ -643,7 +643,10 @@ machine capture_type_argument_list(
                                                         match alias_begin >= alias_end || alias_end > source.length {
                                                             true -> fail_tail,
                                                             false -> {
-                                                                let suffix: @[u8] = |deferred|::member(head, @source[alias_begin..alias_end]);
+                                                                let suffix: @[u8] = |deferred|::text(
+                                                                    head,
+                                                                    |deferred|::member(head, @source[alias_begin..alias_end])
+                                                                );
                                                                 let saved_member: |views|::FieldSpan = store_text(retained, suffix);
                                                                 mutable file: File;
                                                                 match suffix.length == 0u64 || !span_ok(retained, saved_member) || !retain_file(
