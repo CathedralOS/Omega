@@ -337,6 +337,7 @@ public data Place [copy] {
     selected_case: u64;
     first_case: u64;
     case_count: u64;
+    nested_case_mask: u64;
     order: u64;
     producer: u64;
     block: u64;
@@ -430,6 +431,9 @@ public data Member [copy] {
     nested: bool8;
     array_rank: u8;
     array_dims: [u16; 4];
+    byte_view: bool8;
+    first_case: u64;
+    case_count: u64;
 }
 
 // Flattening a record preserves each nested declaration's own domain.
@@ -1089,8 +1093,14 @@ machine read_parameter_layout(
             fixed_array_parameter_access(parameter.access, parameter.multiplicity) && read_storage(bytes, records, home, locals, row) && home.element.tag != 0
                 && home.extent != 0,
         _ -> {
+            let case_start: u64 = locals.case_count;
             home.primitive = records[row].header.shape.shape_tag == |types|::TAG_PRIMITIVE_SCALAR;
-            read_slots(bytes, records, @records[row], locals, true, array_access(parameter.access, parameter.multiplicity))
+            let ok: bool8 = read_slots(bytes, records, @records[row], locals, true, array_access(parameter.access, parameter.multiplicity));
+            home.nested_case_mask = match ok && home.case_count == 0 {
+                true -> case_range_mask(case_start, locals.case_count),
+                false -> 0
+            };
+            ok
         }
     }
 }
@@ -1278,6 +1288,7 @@ machine record_layout(
                         element: prior.element,
                         first_case: prior.first_case,
                         case_count: prior.case_count,
+                        nested_case_mask: prior.nested_case_mask,
                         count: prior.count,
                         ..
                     },
@@ -1349,10 +1360,16 @@ machine read_places(
         storage: u64,
         place: @mutable Place
     ) -> bool8 {
+        let case_start: u64 = locals.case_count;
         place.storage = storage;
         place.first = locals.total;
         place.multiplicity = |tags|::MULTIPLICITY_UNRESTRICTED;
-        transition !read_storage(bytes, records, place, locals, 0) || locals.total < place.first {
+        let ok_storage: bool8 = read_storage(bytes, records, place, locals, 0);
+        place.nested_case_mask = match ok_storage && place.case_count == 0 {
+            true -> case_range_mask(case_start, locals.case_count),
+            false -> 0
+        };
+        transition !ok_storage || locals.total < place.first {
             true -> false,
             false -> {
                 place.count = match place.record_element == 0 || place.rank > 1 {
@@ -1834,65 +1851,92 @@ machine read_flat_sum_body(
             }
         }
     }
+}
 
-    machine flat_fields(
-        module_bytes: @[u8],
-        records: @[|catalog|::StructuralRow],
-        input: @[u8],
-        reader: @mutable |wire|::WireReader,
-        locals: @mutable Locals,
-        key: FieldKey,
-        remaining: u64,
-        previous: u64
-    ) -> bool8
-        terminates by remaining {
-        let first: u64 = locals.total;
-        let slot: u64 = locals.member_count;
-        mutable field: |fields|::FieldDeclaration;
-        transition {
-            remaining == 0 -> true,
-            reader.offset > input.length || slot >= locals.members.length || first >= locals.scalars.length || first >= locals.keys.length -> false,
-            |fields|::decode_field(input, reader.offset, @mutable field) != |codec|::CODEC_OK -> false,
-            field.header.field_id <= previous -> false,
-            field.header.relevance == |fields|::TAG_RELEVANCE_ERASED -> {
-                reader.offset = field.end;
-                flat_fields(module_bytes, records, input, reader, locals, key, remaining - 1, field.header.field_id)
-            },
-            field.header.relevance != |fields|::TAG_RELEVANCE_RELEVANT -> false,
-            _ -> {
-                reader.offset = field.end;
-                locals.members[slot] = Member {
-                    id: field.header.field_id,
-                    identity: field.header.identity as u64,
-                    first: first,
-                    next: slot + 1,
-                    child: slot + 1,
-                    ..
-                };
-                locals.member_count = slot + 1;
-                let ok: bool8 = match field.field_type {
-                    |fields|::FieldType::Scalar { value } -> {
-                        let carrier: |places|::ScalarTypeWire = match field.header.has_inline_carrier {
-                            true -> scalar_carrier(module_bytes, records, field.header.inline_carrier, true),
-                            false -> value
-                        };
-                        locals.scalars[first] = value;
-                        locals.total = first + 1;
-                        locals.keys[first] = key;
-                        local_scalar(value) && carrier.tag == value.tag && carrier.sub_tag == value.sub_tag && carrier.width_bits == value.width_bits
-                    },
-                    |fields|::FieldType::ByteSequence { carrier } ->
-                        valid_byte_view_field(module_bytes, records, @field, carrier) && reserve_byte_view_field(locals, @field, key, first, slot),
-                    |fields|::FieldType::PredicateByteSequence { value } ->
-                        |fields|::is_valid_nonempty_predicate_bits(value.predicate_bits) && valid_byte_view_field(module_bytes, records, @field, value.carrier)
-                            && reserve_byte_view_field(locals, @field, key, first, slot),
-                    _ -> false
-                };
-                locals.members[slot].width = locals.total -| first;
-                transition ok {
-                    false -> false,
-                    true -> flat_fields(module_bytes, records, input, reader, locals, key, remaining - 1, field.header.field_id)
-                }
+machine read_flat_record_body(
+    bytes: @[u8],
+    row: @|catalog|::StructuralRow,
+    records: @[|catalog|::StructuralRow],
+    locals: @mutable Locals,
+    key: FieldKey
+) -> bool8 {
+    transition {
+        row.payload_end > bytes.length || row.header.shape.offset > row.payload_end -> false,
+        _ -> {
+            let input: @[u8] = @bytes[..row.payload_end];
+            mutable reader: |wire|::WireReader = |wire|::WireReader { offset: row.header.shape.offset };
+            let count: |wire|::ReadU32Result = |wire|::read_u32(@mutable reader, input);
+            count.status == |codec|::CODEC_OK && (count.value as u64) == row.field_count && flat_fields(
+                bytes,
+                records,
+                input,
+                @mutable reader,
+                locals,
+                key,
+                row.field_count,
+                0u64
+            ) && reader.offset == input.length
+        }
+    }
+}
+
+machine flat_fields(
+    module_bytes: @[u8],
+    records: @[|catalog|::StructuralRow],
+    input: @[u8],
+    reader: @mutable |wire|::WireReader,
+    locals: @mutable Locals,
+    key: FieldKey,
+    remaining: u64,
+    previous: u64
+) -> bool8
+    terminates by remaining {
+    let first: u64 = locals.total;
+    let slot: u64 = locals.member_count;
+    mutable field: |fields|::FieldDeclaration;
+    transition {
+        remaining == 0 -> true,
+        reader.offset > input.length || slot >= locals.members.length || first >= locals.scalars.length || first >= locals.keys.length -> false,
+        |fields|::decode_field(input, reader.offset, @mutable field) != |codec|::CODEC_OK -> false,
+        field.header.field_id <= previous -> false,
+        field.header.relevance == |fields|::TAG_RELEVANCE_ERASED -> {
+            reader.offset = field.end;
+            flat_fields(module_bytes, records, input, reader, locals, key, remaining - 1, field.header.field_id)
+        },
+        field.header.relevance != |fields|::TAG_RELEVANCE_RELEVANT -> false,
+        _ -> {
+            reader.offset = field.end;
+            locals.members[slot] = Member {
+                id: field.header.field_id,
+                identity: field.header.identity as u64,
+                first: first,
+                next: slot + 1,
+                child: slot + 1,
+                ..
+            };
+            locals.member_count = slot + 1;
+            let ok: bool8 = match field.field_type {
+                |fields|::FieldType::Scalar { value } -> {
+                    let carrier: |places|::ScalarTypeWire = match field.header.has_inline_carrier {
+                        true -> scalar_carrier(module_bytes, records, field.header.inline_carrier, true),
+                        false -> value
+                    };
+                    locals.scalars[first] = value;
+                    locals.total = first + 1;
+                    locals.keys[first] = key;
+                    local_scalar(value) && carrier.tag == value.tag && carrier.sub_tag == value.sub_tag && carrier.width_bits == value.width_bits
+                },
+                |fields|::FieldType::ByteSequence { carrier } ->
+                    valid_byte_view_field(module_bytes, records, @field, carrier) && reserve_byte_view_field(locals, @field, key, first, slot),
+                |fields|::FieldType::PredicateByteSequence { value } ->
+                    |fields|::is_valid_nonempty_predicate_bits(value.predicate_bits) && valid_byte_view_field(module_bytes, records, @field, value.carrier)
+                        && reserve_byte_view_field(locals, @field, key, first, slot),
+                _ -> false
+            };
+            locals.members[slot].width = locals.total -| first;
+            transition ok {
+                false -> false,
+                true -> flat_fields(module_bytes, records, input, reader, locals, key, remaining - 1, field.header.field_id)
             }
         }
     }
@@ -2059,12 +2103,31 @@ public machine live_sum(
         && (owns_root(locals, place) || |sets|::contains (locals.copies, place) || |sets|::contains (locals.readable_parameters, place))
 }
 
+machine case_range_mask(
+    first: u64,
+    end: u64
+) -> u64 {
+    transition {
+        end <= first || end - first > 64 || first > 64 - (end - first) -> 0,
+        _ -> (18446744073709551615u64 >>% (64 -| (end - first))) <<% first
+    }
+}
+
 machine case_mask(
     home: Place
 ) -> u64 {
     transition {
         home.case_count == 0 || home.case_count > 64 || home.first_case > 64 - home.case_count -> 0,
         _ -> (18446744073709551615u64 >>% (64 -| home.case_count)) <<% home.first_case
+    }
+}
+
+public machine member_case_mask(
+    member: Member
+) -> u64 {
+    transition {
+        member.case_count == 0 || member.case_count > 64 || member.first_case > 64 - member.case_count -> 0,
+        _ -> (18446744073709551615u64 >>% (64 -| member.case_count)) <<% member.first_case
     }
 }
 
@@ -2096,6 +2159,58 @@ public machine refine_cases(
     };
 }
 
+// A field-projected case observation narrows only the nested sum member
+// whose discriminant sits at the recorded offset within the owning place.
+public machine refine_nested_cases(
+    locals: @mutable Locals,
+    place: u64,
+    disc_offset: u64,
+    tag: u64,
+    present: bool8
+) {
+    match place > 0 && place <= locals.slots.length && locals.slots[place - 1].live && locals.slots[place - 1].nested_case_mask != 0 {
+        true -> {
+            let home: Place = locals.slots[place - 1];
+            let target_first: u64 = home.first +| disc_offset;
+            let member: Member = find_nested_sum(locals, member_start(locals, home.first), locals.member_count, target_first, home.first +| home.count);
+            let mask: u64 = member_case_mask(member);
+            let bit: u64 = member_case_fields(locals, member, tag).bit;
+            match member.case_count != 0 && bit != 0 && (mask & bit) != 0 && (home.nested_case_mask & mask) == mask {
+                true -> {
+                    let excluded: u64 = match present {
+                        true -> mask ^ bit,
+                        false -> bit
+                    };
+                    locals.excluded = locals.excluded | excluded;
+                },
+                false -> {}
+            };
+        },
+        false -> {}
+    };
+
+    machine find_nested_sum(
+        locals: @Locals,
+        slot: u64,
+        end_slot: u64,
+        target_first: u64,
+        end_first: u64
+    ) -> Member
+        terminates by end_slot -| slot {
+        transition {
+            slot >= end_slot || slot >= locals.members.length -> Member { .. },
+            _ -> {
+                let row: Member = locals.members[slot];
+                transition {
+                    row.first >= end_first -> Member { .. },
+                    row.case_count != 0 && row.first == target_first -> row,
+                    _ -> find_nested_sum(locals, slot + 1, end_slot, target_first, end_first)
+                }
+            }
+        }
+    }
+}
+
 // A whole replacement or a writable call can change the discriminant.
 // Copies carry separate case rows and retain their own facts.
 machine forget_case(
@@ -2103,9 +2218,10 @@ machine forget_case(
     place: u64,
     home: Place
 ) {
-    match home.case_count != 0 && place > 0 && place <= locals.slots.length {
+    let mask: u64 = case_mask(home) | home.nested_case_mask;
+    match mask != 0 && place > 0 && place <= locals.slots.length {
         true -> {
-            locals.excluded = locals.excluded ^ (locals.excluded & case_mask(home));
+            locals.excluded = locals.excluded ^ (locals.excluded & mask);
             locals.slots[place - 1].selected_case = 0;
         },
         false -> {}
@@ -2119,6 +2235,28 @@ public machine active_case(
     transition {
         !live_sum(locals, place) || place == 0 || place > locals.slots.length -> 0,
         _ -> locals.slots[place - 1].selected_case
+    }
+}
+
+public machine member_case_fields(
+    locals: @Locals,
+    member: Member,
+    tag: u64
+) -> CaseFields {
+    scan(locals, member.first_case, member.case_count, tag)
+
+    machine scan(
+        locals: @Locals,
+        at: u64,
+        remaining: u64,
+        tag: u64
+    ) -> CaseFields
+        terminates by remaining {
+        transition {
+            remaining == 0 || at >= locals.cases.length -> CaseFields { .. },
+            locals.cases[at].case_id == tag -> locals.cases[at],
+            _ -> scan(locals, at + 1, remaining - 1, tag)
+        }
     }
 }
 
@@ -2161,6 +2299,7 @@ machine reserve_array_field(
             let anonymous: bool8 = row.header.declaration_identity == 0;
             let extent: u64 = array_extent(bytes, @row, anonymous).length;
             let inner: u64 = storage_index(records, row.target_type, 0);
+            let record_target: u64 = record_index(records, row.target_type, true);
             let sum_target: u64 = sum_index(records, row.target_type, true);
             transition {
                 extent == 0 || extent > locals.scalars.length - first -> false,
@@ -2168,9 +2307,30 @@ machine reserve_array_field(
                     locals.members[member_slot].array_dims[0] = extent as u16;
                     reserve_nested_array_field(bytes, records, locals, inner, key, member_slot, first, extent, 1)
                 },
+                record_target < records.length -> {
+                    let start_cases: u64 = locals.case_count;
+                    let start_domains: u64 = locals.domains.count;
+                    let ok_elem: bool8 = !records[record_target].header.shape.declares_requires && records[record_target].clause_count == 0 && read_flat_record_body(
+                        bytes,
+                        @records[record_target],
+                        records,
+                        locals,
+                        key
+                    );
+                    let width: u64 = locals.total -| first;
+                    let total: u64 = extent *| width;
+                    locals.members[member_slot].array_rank = 1u8;
+                    locals.members[member_slot].array_dims[0] = extent as u16;
+                    locals.members[member_slot].storage = row.header.type_id;
+                    locals.members[member_slot].nested = true;
+                    ok_elem && locals.case_count == start_cases && locals.domains.count == start_domains && width > 0 && extent <= locals.scalars.length / width
+                        && total <= locals.scalars.length -| first && repeat_fields(locals, width, total -| width)
+                },
                 sum_target < records.length -> {
+                    let start_cases: u64 = locals.case_count;
                     let start_domains: u64 = locals.domains.count;
                     let ok_sum: bool8 = read_flat_sum_body(bytes, @records[sum_target], records, locals, key);
+                    locals.case_count = start_cases;
                     let width: u64 = locals.total -| first;
                     let total: u64 = extent *| width;
                     locals.members[member_slot].array_rank = 1u8;
@@ -2264,6 +2424,7 @@ machine reserve_elements(
 data FieldCursor [copy] {
     clauses: |inputs|::RequirementSpan;
     cases: u64;
+    active_case_slot: u64;
     payload: bool8;
     offset: u64;
     end: u64;
@@ -2358,15 +2519,28 @@ machine read_fields(
             budget == 0 || depth >= parents.length -> false,
             current.remaining == 0 && current.cases != 0 -> {
                 mutable next_case: |wire|::WireReader = |wire|::WireReader { offset: current.offset };
-                let row: CaseFields = case_header(@mutable next_case, @bytes[..current.end]);
-                transition row.case_id == 0 {
+                mutable row: CaseFields = case_header(@mutable next_case, @bytes[..current.end]);
+                let cidx: u64 = locals.case_count;
+                transition row.case_id == 0 || cidx >= locals.cases.length {
                     true -> false,
                     false -> {
+                        match current.active_case_slot != 0 && current.active_case_slot <= locals.cases.length {
+                            true -> {
+                                locals.cases[current.active_case_slot - 1].width = first -| locals.cases[current.active_case_slot - 1].place_start;
+                            },
+                            false -> {}
+                        };
+                        row.bit = 1u64 <<% cidx;
+                        row.place_start = locals.total;
+                        locals.cases[cidx] = row;
+                        locals.case_count = cidx + 1;
                         let cursor: FieldCursor = FieldCursor {
+                            clauses: current.clauses,
                             offset: next_case.offset,
                             end: current.end,
                             remaining: row.count,
                             cases: current.cases - 1,
+                            active_case_slot: cidx + 1,
                             parent: current.parent,
                             payload: true,
                             ..
@@ -2380,6 +2554,12 @@ machine read_fields(
                 transition {
                     current.offset != current.end || depth == 0 || parent >= locals.members.length || first < locals.members[parent].first -> false,
                     _ -> {
+                        match current.active_case_slot != 0 && current.active_case_slot <= locals.cases.length {
+                            true -> {
+                                locals.cases[current.active_case_slot - 1].width = first -| locals.cases[current.active_case_slot - 1].place_start;
+                            },
+                            false -> {}
+                        };
                         let saved: FieldCursor = parents[depth - 1];
                         let start: u64 = locals.members[parent].first;
                         let padded: bool8 = first > start || reserve_unit_leaf(locals, false);
@@ -2400,6 +2580,7 @@ machine read_fields(
                 let skipped: FieldCursor = FieldCursor {
                     clauses: current.clauses,
                     cases: current.cases,
+                    active_case_slot: current.active_case_slot,
                     payload: current.payload,
                     offset: field.end,
                     end: current.end,
@@ -2419,11 +2600,12 @@ machine read_fields(
                     true -> storage_index(records, storage, 0),
                     false -> records.length
                 };
-                let sum: bool8 = target < records.length && !current.payload && plain_sum(@records[target]);
+                let sum: bool8 = target < records.length && !current.payload && sum_storage(@records[target]);
                 let nested: bool8 = target < records.length && (sum || (allow_records && packed_record(@records[target])));
                 let next: FieldCursor = FieldCursor {
                     clauses: current.clauses,
                     cases: current.cases,
+                    active_case_slot: current.active_case_slot,
                     payload: current.payload,
                     offset: field.end,
                     end: current.end,
@@ -2431,7 +2613,7 @@ machine read_fields(
                     previous: field.header.field_id,
                     parent: current.parent
                 };
-                match depth == 0 {
+                match depth == 0 || current.payload {
                     true -> {
                         locals.first_member[first] = slot;
                     },
@@ -2460,7 +2642,7 @@ machine read_fields(
                         transition {
                             row.clause_count != 0 && (row.payload_end >= row.end || row.end > bytes.length) -> false,
                             row.payload_end > bytes.length || child.offset > row.payload_end || (sum && size == 0) -> false,
-                            sum && (row.header.multiplicity != |tags|::MULTIPLICITY_UNRESTRICTED || size > locals.cases.length || !reserve_discriminant(locals, false)) ->
+                            sum && ((row.header.multiplicity != |tags|::MULTIPLICITY_UNRESTRICTED && row.header.multiplicity != |tags|::MULTIPLICITY_AFFINE) || size > locals.cases.length || !reserve_discriminant(locals, false)) ->
                                 false,
                             _ -> {
                                 let count: |wire|::ReadU32Result = |wire|::read_u32(@mutable child, @bytes[..row.payload_end]);
@@ -2474,9 +2656,11 @@ machine read_fields(
                                 };
                                 match sum {
                                     true -> {
-                                        // A copy includes the tag and every alternative.
-                                        // No path through the field proves an active case.
+                                        // Record the nested sum's declared cases so field-projected
+                                        // membership checks verify case IDs against the owner.
                                         locals.members[slot].child = locals.members.length;
+                                        locals.members[slot].first_case = locals.case_count;
+                                        locals.members[slot].case_count = size;
                                         cursor.cases = size;
                                     },
                                     false -> {
@@ -2584,6 +2768,7 @@ machine reserve_byte_view_field(
             locals.keys[first] = key;
             locals.keys[second] = key;
             locals.total = second + 1;
+            locals.members[member_slot].byte_view = true;
             match field.header.has_inline_carrier {
                 true -> {
                     locals.members[member_slot].storage = field.header.inline_carrier;
@@ -2875,7 +3060,7 @@ public machine copy_member(
             _ -> {
                 mutable row: Member = find_member(locals, slot, end, path.segments[index].field_index as u64, true);
                 transition {
-                    row.storage == 0 || row.first < base -> Member { .. },
+                    (row.storage == 0 && !row.byte_view) || row.first < base -> Member { .. },
                     index + 1 == path.len -> {
                         row.first = row.first -| base;
                         row
@@ -3806,9 +3991,34 @@ machine locate(
         depth >= path.segments.length || path.segments[depth].tag != |paths|::SEG_FIELD -> Member { .. },
         _ -> {
             let row: Member = find_member(locals, slot, end, path.segments[depth].value, path.identities);
-            transition row.nested && row.first < locals.first_member.length {
-                false -> Member { .. },
-                true -> locate(locals, path, field, identity, base, row.child, row.first +| row.width, depth + 1)
+            transition {
+                row.case_count != 0 -> {
+                    transition depth + 1 < path.len && depth + 1 < path.segments.length && path.segments[depth + 1].tag == |paths|::SEG_CASE {
+                        false -> Member { .. },
+                        true -> {
+                            let payload: CaseFields = member_case_fields(locals, row, path.segments[depth + 1].value);
+                            let mask: u64 = member_case_mask(row);
+                            let possible: u64 = mask ^ (mask & locals.excluded);
+                            transition payload.count != 0 && payload.bit != 0 && payload.place_start < locals.first_member.length && possible == payload.bit {
+                                false -> Member { .. },
+                                true ->
+                                    locate(
+                                        locals,
+                                        path,
+                                        field,
+                                        identity,
+                                        base,
+                                        member_start(locals, payload.place_start),
+                                        payload.place_start +| payload.width,
+                                        depth + 2
+                                    )
+                            }
+                        }
+                    }
+                },
+                row.nested && row.first < locals.first_member.length ->
+                    locate(locals, path, field, identity, base, row.child, row.first +| row.width, depth + 1),
+                _ -> Member { .. }
             }
         }
     }
@@ -4008,8 +4218,14 @@ public machine replace_record_field(
             let value: Place = locals.slots[source - 1];
             transition target.live && (target.case_count == 0 || target.requirements.end == 0) && !target.primitive && !target.byte_view && target.referent == 0
                     && member.storage != 0 && member.width > 0 && member.first <= target.count && member.width <= target.count - member.first
-                    && value.live && !value.primitive && !value.byte_view && value.referent == 0 && value.storage == member.storage && value.multiplicity == |tags|::MULTIPLICITY_UNRESTRICTED
-                    && pass_record_or_array(locals, source, argument.access, @value) && mark_range(locals, dest, member.first, member.width) {
+                    && value.live && !value.primitive && !value.byte_view && value.referent == 0 && value.storage == member.storage && ((value.element.tag != 0
+                    && value.extent == member.width) || value.count == member.width) && (value.multiplicity == |tags|::MULTIPLICITY_UNRESTRICTED
+                    || value.multiplicity == |tags|::MULTIPLICITY_AFFINE) && pass_record_or_array(locals, source, argument.access, @value) && mark_range(
+                    locals,
+                    dest,
+                    member.first,
+                    member.width
+                ) {
                 false -> false,
                 true -> {
                     forget_case(locals, dest, target);

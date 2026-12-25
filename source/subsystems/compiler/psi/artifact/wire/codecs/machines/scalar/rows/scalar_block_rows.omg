@@ -678,14 +678,20 @@ machine read_ordinary_exit(
                 |scalar|::BooleanGuard { value: head.primary_id, expected: true }
             );
             let producer_slot: u64 = |crash_guards|::producer(ops, ops.length, test.value);
-            let subject: u64 = match producer_slot < ops.length && ops[producer_slot].kind == |structural|::OP_STRUCTURAL_CASE_MEMBERSHIP && fresh_case_test(
-                    ops,
-                    records,
-                    producer_slot,
-                    row.first_op,
-                    ops.length
-                ) {
+            let is_case_test: bool8 = producer_slot < ops.length && ops[producer_slot].kind == |structural|::OP_STRUCTURAL_CASE_MEMBERSHIP && fresh_case_test(
+                ops,
+                records,
+                producer_slot,
+                row.first_op,
+                ops.length
+            );
+            let subject: u64 = match is_case_test {
                 true -> ops[producer_slot].left,
+                false -> 0
+            };
+            let nested_case_test: bool8 = is_case_test && ops[producer_slot].constant_high != 0u64;
+            let nested_disc_offset: u64 = match nested_case_test {
+                true -> ops[producer_slot].constant,
                 false -> 0
             };
             let tag: u64 = match producer_slot < ops.length {
@@ -693,13 +699,19 @@ machine read_ordinary_exit(
                 false -> 0
             };
             locals.closed = true;
-            |local_records|::refine_cases(locals, subject, tag, test.expected);
+            match nested_case_test {
+                true -> |local_records|::refine_nested_cases(locals, subject, nested_disc_offset, tag, test.expected),
+                false -> |local_records|::refine_cases(locals, subject, tag, test.expected)
+            };
             let yes: |scalar|::ScalarSuccessor = read_successor(bytes, pos, arguments, body, locals, records, @mutable transfers.taken);
             let ok: bool8 = edge_cleanup(bytes, pos, locals, yes, false);
             locals.roots = incoming;
             locals.retire = retire;
             locals.excluded = excluded;
-            |local_records|::refine_cases(locals, subject, tag, !test.expected);
+            match nested_case_test {
+                true -> |local_records|::refine_nested_cases(locals, subject, nested_disc_offset, tag, !test.expected),
+                false -> |local_records|::refine_cases(locals, subject, tag, !test.expected)
+            };
             let no: |scalar|::ScalarSuccessor = read_successor(bytes, pos, arguments, body, locals, records, @mutable transfers.other);
             row.exit = |scalar|::ScalarExit::Conditional { condition: head.primary_id, when_true: yes, when_false: no };
             ok && yes.edge != no.edge && edge_cleanup(bytes, pos, locals, no, false) && |row_fields|::byte_is(bytes, pos, 0)
