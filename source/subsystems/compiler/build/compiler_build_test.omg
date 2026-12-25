@@ -4,10 +4,12 @@ use {source_admission}/custody.omg;
 use {compiler_facade_build_inputs}/selection.omg as sources;
 use {build_inputs_build_execution_inputs}/prelude_sources.omg as prelude;
 use {compiler_build_manifest_planner}/manifest_planner.omg;
+use {system}/virtual_memory/virtual_memory.omg as vm;
 use compiler_build.omg as root_build;
 
 public trait CompilerBuildRootTests {
     machine run()
+        reaches |vm|::OsPageMemory
         crashes? Trap;
 }
 
@@ -25,6 +27,7 @@ machine require_true(
 
 public machine test_selected_build_prepares_its_prelude()
     satisfies CompilerBuildRootTests::run
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     mutable manifest: |manifest_planner|::ParsedBuildManifest;
     let request: |manifest_planner|::BuildPlanRequest = |manifest_planner|::default_plan_request();

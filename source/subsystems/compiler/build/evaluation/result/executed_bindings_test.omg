@@ -2,10 +2,12 @@ use {build_evaluation_host_results}/service_catalog.omg as reflection;
 use {psi_artifact_wire}/codecs/sections/contracts/service_reach_catalog.omg as wire;
 use {build_evaluation_host_results}/binding_tickets.omg as tickets;
 use {compiler_facade_build_inputs}/binding_names.omg as symbols;
+use {system}/virtual_memory/virtual_memory.omg as vm;
 use executed_bindings.omg as bindings;
 
 public trait ExecutedBindingTests {
     machine run()
+        reaches |vm|::OsPageMemory
         crashes? Trap;
 }
 
@@ -24,14 +26,16 @@ machine check(
 
 machine execute(
     host: @mutable |tickets|::Activation,
+    buffers: @mutable |tickets|::ActivationBuffers,
     binding: |tickets|::Binding
 )
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     let owner: |tickets|::Owner = host.owner;
     let original: |tickets|::Arguments = |tickets|::Arguments::Original { receiver: host.original };
-    match |tickets|::dispatch(host, owner, binding.prepare, original) {
+    match |tickets|::dispatch(host, buffers, owner, binding.prepare, original) {
         |tickets|::Result::Ticket { value } ->
-            check(|tickets|::dispatch(host, owner, binding.bind, |tickets|::Arguments::Unsigned { ticket: value }) in |tickets|::Result::Unit),
+            check(|tickets|::dispatch(host, buffers, owner, binding.bind, |tickets|::Arguments::Unsigned { ticket: value }) in |tickets|::Result::Unit),
         _ -> {
             crash Trap;
         }
@@ -40,79 +44,89 @@ machine execute(
 
 public machine test_paths_follow_execution_and_outlive_the_build_name_pool()
     satisfies ExecutedBindingTests::run
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     mutable host: |tickets|::Activation;
     mutable names: |symbols|::NamePool;
     mutable result: |bindings|::Executed;
-    let owner: |tickets|::Owner = |tickets|::Owner { invocation: 7, .. };
-    let original: |tickets|::Receiver = |tickets|::Receiver { root: 3, record_type: 8 };
-    |tickets|::begin(@mutable host, owner, original);
-    _ = |symbols|::intern_name(@mutable names, "unused");
-    let linux: u32 = |symbols|::intern_name(@mutable names, "linux_x86_64::ProgramEntry");
-    let mac: u32 = |symbols|::intern_name(@mutable names, "macos_arm64::ProgramEntry");
-    let member: u32 = |symbols|::intern_name(@mutable names, "|app|::main");
-    let first: |tickets|::Binding = |tickets|::Binding {
-        root_index: 0,
-        request: |tickets|::Request {
-            source_id: 0,
-            start: 12,
-            end: 16,
-            slot: linux,
-            implementation: member
+    transition |tickets|::allocate_activation_buffers() {
+        |tickets|::ActivationBuffersOutcome::Failed -> {
+            crash Trap;
         },
-        prepare: |tickets|::Site { machine_id: 1, operation_id: 1, boundary_id: 1 },
-        bind: |tickets|::Site { machine_id: 1, operation_id: 2, boundary_id: 2 }
-    };
-    let second: |tickets|::Binding = |tickets|::Binding {
-        root_index: 1,
-        request: |tickets|::Request {
-            source_id: 5,
-            start: 37,
-            end: 41,
-            slot: mac,
-            implementation: member
-        },
-        prepare: |tickets|::Site { machine_id: 1, operation_id: 3, boundary_id: 3 },
-        bind: |tickets|::Site { machine_id: 1, operation_id: 4, boundary_id: 4 }
-    };
-    check(|tickets|::install(@mutable host, first));
-    let prepare: |tickets|::Site = |tickets|::Site { machine_id: 1, operation_id: 5, boundary_id: 5 };
-    let describe: |tickets|::Site = |tickets|::Site { machine_id: 1, operation_id: 6, boundary_id: 6 };
-    let declarations: [|wire|::ServiceDeclarationRow; 1] = [|wire|::ServiceDeclarationRow { service_id: 7, identity: 2,.. }];
-    let parents: [u64; 0] = [];
-    check(|reflection|::load(@mutable host.catalog, @declarations[..], @parents[..], 3));
-    check(|tickets|::install_service(@mutable host, prepare, describe, 1, 7));
-    check(|tickets|::install(@mutable host, second));
-    check(|tickets|::dispatch(@mutable host, owner, prepare, |tickets|::Arguments::Original { receiver: original }) in |tickets|::Result::Ticket);
-    let service: |tickets|::Arguments = |tickets|::Arguments::Describe { ticket: 0, structural_type: 19 };
-    check(|tickets|::dispatch(@mutable host, owner, second.bind, service) in |tickets|::Result::Refused);
-    check(|tickets|::dispatch(@mutable host, owner, second.bind, |tickets|::Arguments::Unsigned { ticket: 0 }) in |tickets|::Result::Refused);
-    execute(@mutable host, second);
-    check(|tickets|::dispatch(@mutable host, owner, describe, service) in |tickets|::Result::Service);
-    execute(@mutable host, first);
-    execute(@mutable host, second);
-    check(!retain(@host, owner, @names, @mutable result));
-    check(|tickets|::finish(@mutable host, owner, true) in |tickets|::Completion::Returned);
-    mutable other: |tickets|::Owner = owner;
-    other.fingerprint[31] = 1;
-    check(!retain(@host, other, @names, @mutable result));
-    other = owner;
-    other.invocation = 9;
-    check(!retain(@host, other, @names, @mutable result));
-    check(retain(@host, owner, @names, @mutable result));
-    |symbols|::clear(@mutable names);
-    _ = |symbols|::intern_name(@mutable names, "overwritten path");
-    check(result.count == 3 && |symbols|::count(@result.names) == 3);
-    check(result.rows[0].source_id == 5 && result.rows[0].start == 37 && result.rows[0].end == 41);
-    check(|symbols|::name_equals(@result.names, result.rows[0].slot, "macos_arm64::ProgramEntry") == true);
-    check(|symbols|::name_equals(@result.names, result.rows[1].slot, "linux_x86_64::ProgramEntry") == true);
-    check(|symbols|::name_equals(@result.names, result.rows[2].implementation, "|app|::main") == true);
-    check(result.rows[2].slot == result.rows[0].slot && result.rows[1].source_id == 0);
-    check(!retain(@host, owner, @names, @mutable result));
-    check(result.count == 0 && |symbols|::empty(@result.names));
-    |tickets|::begin(@mutable host, owner, original);
-    check(|tickets|::finish(@mutable host, owner, false) in |tickets|::Completion::Refused);
-    check(!retain(@host, owner, @names, @mutable result));
+        |tickets|::ActivationBuffersOutcome::Ok { buffers as allocated_buffers } -> {
+            mutable buffers: |tickets|::ActivationBuffers = move allocated_buffers;
+            let owner: |tickets|::Owner = |tickets|::Owner { invocation: 7, .. };
+            let original: |tickets|::Receiver = |tickets|::Receiver { root: 3, record_type: 8 };
+            |tickets|::begin(@mutable host, @mutable buffers, owner, original);
+            _ = |symbols|::intern_name(@mutable names, "unused");
+            let linux: u32 = |symbols|::intern_name(@mutable names, "linux_x86_64::ProgramEntry");
+            let mac: u32 = |symbols|::intern_name(@mutable names, "macos_arm64::ProgramEntry");
+            let member: u32 = |symbols|::intern_name(@mutable names, "|app|::main");
+            let first: |tickets|::Binding = |tickets|::Binding {
+                root_index: 0,
+                request: |tickets|::Request {
+                    source_id: 0,
+                    start: 12,
+                    end: 16,
+                    slot: linux,
+                    implementation: member
+                },
+                prepare: |tickets|::Site { machine_id: 1, operation_id: 1, boundary_id: 1 },
+                bind: |tickets|::Site { machine_id: 1, operation_id: 2, boundary_id: 2 }
+            };
+            let second: |tickets|::Binding = |tickets|::Binding {
+                root_index: 1,
+                request: |tickets|::Request {
+                    source_id: 5,
+                    start: 37,
+                    end: 41,
+                    slot: mac,
+                    implementation: member
+                },
+                prepare: |tickets|::Site { machine_id: 1, operation_id: 3, boundary_id: 3 },
+                bind: |tickets|::Site { machine_id: 1, operation_id: 4, boundary_id: 4 }
+            };
+            check(|tickets|::install(@mutable host, @mutable buffers, first));
+            let prepare: |tickets|::Site = |tickets|::Site { machine_id: 1, operation_id: 5, boundary_id: 5 };
+            let describe: |tickets|::Site = |tickets|::Site { machine_id: 1, operation_id: 6, boundary_id: 6 };
+            let declarations: [|wire|::ServiceDeclarationRow; 1] = [|wire|::ServiceDeclarationRow { service_id: 7, identity: 2,.. }];
+            let parents: [u64; 0] = [];
+            check(|reflection|::load(@mutable host.catalog, @declarations[..], @parents[..], 3));
+            check(|tickets|::install_service(@mutable host, @mutable buffers, prepare, describe, 1, 7));
+            check(|tickets|::install(@mutable host, @mutable buffers, second));
+            check(|tickets|::dispatch(@mutable host, @mutable buffers, owner, prepare, |tickets|::Arguments::Original { receiver: original }) in |tickets|::Result::Ticket);
+            let service: |tickets|::Arguments = |tickets|::Arguments::Describe { ticket: 0, structural_type: 19 };
+            check(|tickets|::dispatch(@mutable host, @mutable buffers, owner, second.bind, service) in |tickets|::Result::Refused);
+            check(|tickets|::dispatch(@mutable host, @mutable buffers, owner, second.bind, |tickets|::Arguments::Unsigned { ticket: 0 }) in |tickets|::Result::Refused);
+            execute(@mutable host, @mutable buffers, second);
+            check(|tickets|::dispatch(@mutable host, @mutable buffers, owner, describe, service) in |tickets|::Result::Service);
+            execute(@mutable host, @mutable buffers, first);
+            execute(@mutable host, @mutable buffers, second);
+            check(!retain(@host, owner, @names, @mutable result));
+            check(|tickets|::finish(@mutable host, @mutable buffers, owner, true) in |tickets|::Completion::Returned);
+            mutable other: |tickets|::Owner = owner;
+            other.fingerprint[31] = 1;
+            check(!retain(@host, other, @names, @mutable result));
+            other = owner;
+            other.invocation = 9;
+            check(!retain(@host, other, @names, @mutable result));
+            check(retain(@host, owner, @names, @mutable result));
+            |symbols|::clear(@mutable names);
+            _ = |symbols|::intern_name(@mutable names, "overwritten path");
+            check(result.count == 3 && |symbols|::count(@result.names) == 3);
+            check(result.rows[0].source_id == 5 && result.rows[0].start == 37 && result.rows[0].end == 41);
+            check(|symbols|::name_equals(@result.names, result.rows[0].slot, "macos_arm64::ProgramEntry") == true);
+            check(|symbols|::name_equals(@result.names, result.rows[1].slot, "linux_x86_64::ProgramEntry") == true);
+            check(|symbols|::name_equals(@result.names, result.rows[2].implementation, "|app|::main") == true);
+            check(result.rows[2].slot == result.rows[0].slot && result.rows[1].source_id == 0);
+            check(!retain(@host, owner, @names, @mutable result));
+            check(result.count == 0 && |symbols|::empty(@result.names));
+            |tickets|::begin(@mutable host, @mutable buffers, owner, original);
+            check(|tickets|::finish(@mutable host, @mutable buffers, owner, false) in |tickets|::Completion::Refused);
+            check(!retain(@host, owner, @names, @mutable result));
+            |tickets|::release_activation_buffers(move buffers);
+        }
+    }
 }
 
 machine retain(
