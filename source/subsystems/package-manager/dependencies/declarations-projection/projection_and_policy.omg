@@ -895,6 +895,12 @@ data RegCheckResult {
     expression: u64;
 }
 
+machine reg_check_none(
+    err: u8
+) -> RegCheckResult {
+    RegCheckResult { found: false, err: err, operand: 0, expression: 0 }
+}
+
 // `direct_build_call_operands` + `registration`
 machine check_registration_stmt(
     pool: @[u8],
@@ -909,92 +915,30 @@ machine check_registration_stmt(
     let is_call_stmt: bool8 = stmt.kind == STMT_CALL;
     let expr_id: u64 = stmt.expr;
     transition has_expr && expr_id < expr_count {
+        false -> reg_check_none(PROJ_OK),
         true -> {
             let call: ExprNode = exprs[expr_id];
-            match call.kind == EXPR_CALL && span_eq_lit(pool, call.target, "dependency") {
-                false -> RegCheckResult { found: false, err: PROJ_OK, operand: 0, expression: 0 },
-                true -> {
-                    let owner_is_build: bool8 = expr_owner_matches_lit(pool, exprs, expr_count, call.receiver_valid, call.receiver_expr, "Build");
-                    let has_some_owner: bool8 = expr_has_single_owner(exprs, expr_count, call.receiver_valid, call.receiver_expr);
-                    match !owner_is_build && (has_some_owner || !is_call_stmt) {
-                        true -> RegCheckResult { found: false, err: PROJ_OK, operand: 0, expression: 0 },
-                        false -> {
-                            match (is_call_stmt && !stmt.discards_result) || (!is_call_stmt && !call.target_is_static) {
-                                true -> RegCheckResult {
-                                        found: false,
-                                        err: ERR_WRONG_DEPENDENCY_ARGUMENTS,
-                                        operand: 0,
-                                        expression: 0
-                                    },
-                                false -> {
-                                    match !call.target_is_static || !owner_is_build {
-                                        true -> RegCheckResult {
-                                                found: false,
-                                                err: ERR_WRONG_DEPENDENCY_RECEIVER,
-                                                operand: 0,
-                                                expression: 0
-                                            },
-                                        false -> {
-                                            match call.has_machine_args || call.has_evidence_args || call.has_op_ack {
-                                                true -> RegCheckResult {
-                                                        found: false,
-                                                        err: ERR_WRONG_DEPENDENCY_ARGUMENTS,
-                                                        operand: 0,
-                                                        expression: 0
-                                                    },
-                                                false -> {
-                                                    let astart: u64 = call.arg_start;
-                                                    let alen: u64 = call.arg_len;
-                                                    transition alen >= 1u64 && astart < args.length && alen <= args.length - astart {
-                                                        false -> RegCheckResult {
-                                                                found: false,
-                                                                err: ERR_WRONG_DEPENDENCY_ARGUMENTS,
-                                                                operand: 0,
-                                                                expression: 0
-                                                            },
-                                                        true -> {
-                                                            let builder_arg: u64 = args[astart];
-                                                            transition expr_owner_matches_span(pool, exprs, expr_count, true, builder_arg, receiver_name) {
-                                                                false ->
-                                                                    RegCheckResult {
-                                                                        found: false,
-                                                                        err: ERR_WRONG_DEPENDENCY_RECEIVER,
-                                                                        operand: 0,
-                                                                        expression: 0
-                                                                    },
-                                                                true -> {
-                                                                    transition alen == 2u64 && astart + 1u64 < args.length {
-                                                                        true ->
-                                                                            RegCheckResult {
-                                                                                found: true,
-                                                                                err: PROJ_OK,
-                                                                                operand: args[astart + 1u64],
-                                                                                expression: expr_id
-                                                                            },
-                                                                        false ->
-                                                                            RegCheckResult {
-                                                                                found: false,
-                                                                                err: ERR_WRONG_DEPENDENCY_ARGUMENTS,
-                                                                                operand: 0,
-                                                                                expression: 0
-                                                                            }
-                                                                    }
-                                                                }
-                                                            }
-                                                        }
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
+            let owner_is_build: bool8 = expr_owner_matches_lit(pool, exprs, expr_count, call.receiver_valid, call.receiver_expr, "Build");
+            let has_some_owner: bool8 = expr_has_single_owner(exprs, expr_count, call.receiver_valid, call.receiver_expr);
+            let astart: u64 = call.arg_start;
+            let alen: u64 = call.arg_len;
+            match {
+                call.kind != EXPR_CALL || !span_eq_lit(pool, call.target, "dependency") -> reg_check_none(PROJ_OK),
+                !owner_is_build && (has_some_owner || !is_call_stmt) -> reg_check_none(PROJ_OK),
+                (is_call_stmt && !stmt.discards_result) || (!is_call_stmt && !call.target_is_static) -> reg_check_none(ERR_WRONG_DEPENDENCY_ARGUMENTS),
+                !call.target_is_static || !owner_is_build -> reg_check_none(ERR_WRONG_DEPENDENCY_RECEIVER),
+                call.has_machine_args || call.has_evidence_args || call.has_op_ack -> reg_check_none(ERR_WRONG_DEPENDENCY_ARGUMENTS),
+                alen < 1u64 || astart >= args.length || alen > args.length - astart -> reg_check_none(ERR_WRONG_DEPENDENCY_ARGUMENTS),
+                !expr_owner_matches_span(pool, exprs, expr_count, true, args[astart], receiver_name) -> reg_check_none(ERR_WRONG_DEPENDENCY_RECEIVER),
+                alen != 2u64 || astart + 1u64 >= args.length -> reg_check_none(ERR_WRONG_DEPENDENCY_ARGUMENTS),
+                _ -> RegCheckResult {
+                        found: true,
+                        err: PROJ_OK,
+                        operand: args[astart + 1u64],
+                        expression: expr_id
                     }
-                }
             }
-        },
-        false -> RegCheckResult { found: false, err: PROJ_OK, operand: 0, expression: 0 }
+        }
     }
 }
 
@@ -1034,6 +978,12 @@ data AliasedRowResult {
     row: DependencyRow;
 }
 
+machine aliased_row_err(
+    err: u8
+) -> AliasedRowResult {
+    AliasedRowResult { err: err, row: empty_row() }
+}
+
 machine check_aliased_row(
     pool: @[u8],
     items: @[RootItem],
@@ -1050,19 +1000,19 @@ machine check_aliased_row(
     requires item_count <= items.length, expr_count <= exprs.length {
     let config_expr_id: u64 = config_stmt.expr;
     transition local_stmt.local_is_mutable && config_stmt.kind == STMT_CALL && config_stmt.expr_valid && !config_stmt.discards_result && config_expr_id < expr_count {
-        false -> AliasedRowResult { err: ERR_WRONG_DEPENDENCY_ARGUMENTS, row: empty_row() },
+        false -> aliased_row_err(ERR_WRONG_DEPENDENCY_ARGUMENTS),
         true -> {
             let cfg: ExprNode = exprs[config_expr_id];
             let ok_cfg: bool8 = cfg.kind == EXPR_CALL && imported_dependency_helper(pool, items, item_count, cfg.target) == HELPER_WITH_ALIAS
                 && !cfg.receiver_valid && cfg.target_is_static && !cfg.has_machine_args && !cfg.has_evidence_args && !cfg.has_op_ack && cfg.arg_len == 2u64;
             let astart: u64 = cfg.arg_start;
             transition ok_cfg && args.length >= 2u64 && astart <= args.length - 2u64 {
-                false -> AliasedRowResult { err: ERR_WRONG_DEPENDENCY_ARGUMENTS, row: empty_row() },
+                false -> aliased_row_err(ERR_WRONG_DEPENDENCY_ARGUMENTS),
                 true -> {
                     let borrowed_id: u64 = args[astart];
                     let alias_id: u64 = args[astart + 1u64];
                     transition borrowed_id < expr_count && borrowed_id < exprs.length {
-                        false -> AliasedRowResult { err: ERR_WRONG_DEPENDENCY_ARGUMENTS, row: empty_row() },
+                        false -> aliased_row_err(ERR_WRONG_DEPENDENCY_ARGUMENTS),
                         true -> {
                             let bnode: ExprNode = exprs[borrowed_id];
                             let ok_borrow: bool8 = bnode.kind == EXPR_BORROW && bnode.borrow_is_exclusive && expr_owner_matches_span(
@@ -1073,30 +1023,23 @@ machine check_aliased_row(
                                 bnode.borrow_target,
                                 local_stmt.local_name
                             );
-                            match ok_borrow {
-                                false -> AliasedRowResult { err: ERR_WRONG_DEPENDENCY_ARGUMENTS, row: empty_row() },
-                                true -> {
-                                    let reg: RegCheckResult = check_registration_stmt(pool, exprs, expr_count, args, reg_stmt, receiver_name);
-                                    match reg.err != PROJ_OK {
-                                        true -> AliasedRowResult { err: reg.err, row: empty_row() },
-                                        false -> {
-                                            match reg.found && expr_owner_matches_span(pool, exprs, expr_count, true, reg.operand, local_stmt.local_name) {
-                                                false -> AliasedRowResult { err: ERR_WRONG_DEPENDENCY_ARGUMENTS, row: empty_row() },
-                                                true ->
-                                                    AliasedRowResult {
-                                                        err: PROJ_OK,
-                                                        row: DependencyRow {
-                                                            has_alias: true,
-                                                            alias_expr: alias_id,
-                                                            source_expr: source_expr,
-                                                            calls: [local_stmt.expr, config_expr_id, reg.expression],
-                                                            call_count: 3
-                                                        }
-                                                    }
-                                            }
+                            let reg: RegCheckResult = check_registration_stmt(pool, exprs, expr_count, args, reg_stmt, receiver_name);
+                            match {
+                                !ok_borrow -> aliased_row_err(ERR_WRONG_DEPENDENCY_ARGUMENTS),
+                                reg.err != PROJ_OK -> aliased_row_err(reg.err),
+                                !reg.found || !expr_owner_matches_span(pool, exprs, expr_count, true, reg.operand, local_stmt.local_name) ->
+                                    aliased_row_err(ERR_WRONG_DEPENDENCY_ARGUMENTS),
+                                _ ->
+                                    AliasedRowResult {
+                                        err: PROJ_OK,
+                                        row: DependencyRow {
+                                            has_alias: true,
+                                            alias_expr: alias_id,
+                                            source_expr: source_expr,
+                                            calls: [local_stmt.expr, config_expr_id, reg.expression],
+                                            call_count: 3
                                         }
                                     }
-                                }
                             }
                         }
                     }
@@ -1109,6 +1052,168 @@ machine check_aliased_row(
 public data RowsResult {
     err: u8;
     count: u64;
+}
+
+data RowStepResult {
+    err: u8;
+    emitted: bool8;
+    next_pos: u64;
+    row: DependencyRow;
+}
+
+machine project_direct_registration_row(
+    pool: @[u8],
+    items: @[RootItem],
+    item_count: u64,
+    exprs: @[ExprNode],
+    expr_count: u64,
+    args: @[u64],
+    reg: RegCheckResult
+) -> AliasedRowResult
+    requires item_count <= items.length, expr_count <= exprs.length {
+    let fd: FreshDescResult = check_fresh_description(pool, items, item_count, exprs, expr_count, args, reg.operand);
+    let valid_direct: bool8 = !fd.matched && reg.operand < expr_count && exprs[reg.operand].kind == EXPR_STRUCT;
+    match !fd.matched && !valid_direct {
+        true -> aliased_row_err(ERR_WRONG_DEPENDENCY_ARGUMENTS),
+        false -> {
+            let src_expr: u64 = match fd.matched {
+                true -> fd.source_expr,
+                false -> reg.operand
+            };
+            let ccount: u8 = match fd.matched {
+                true -> 2u8,
+                false -> 1u8
+            };
+            let c1: u64 = match fd.matched {
+                true -> reg.operand,
+                false -> reg.expression
+            };
+            AliasedRowResult {
+                err: PROJ_OK,
+                row: DependencyRow {
+                    has_alias: false,
+                    alias_expr: 0,
+                    source_expr: src_expr,
+                    calls: [reg.expression, c1, reg.expression],
+                    call_count: ccount
+                }
+            }
+        }
+    }
+}
+
+machine project_row_at_stmt(
+    pool: @[u8],
+    items: @[RootItem],
+    item_count: u64,
+    exprs: @[ExprNode],
+    expr_count: u64,
+    args: @[u64],
+    stmts: @[StmtNode],
+    stmt_start: u64,
+    stmt_len: u64,
+    receiver_name: TextSpan,
+    pos: u64
+) -> RowStepResult
+    requires item_count <= items.length, expr_count <= exprs.length, stmt_start <= stmts.length, stmt_len <= stmts.length - stmt_start, pos < stmt_len
+    ensures result.next_pos > pos && result.next_pos <= stmt_len {
+    let next1: u64 = pos + 1u64;
+    let st: StmtNode = stmts[stmt_start + pos];
+    let reg: RegCheckResult = check_registration_stmt(pool, exprs, expr_count, args, st, receiver_name);
+    match {
+        reg.err != PROJ_OK -> RowStepResult {
+                err: reg.err,
+                emitted: false,
+                next_pos: next1,
+                row: empty_row()
+            },
+        reg.found -> {
+            let direct: AliasedRowResult = project_direct_registration_row(pool, items, item_count, exprs, expr_count, args, reg);
+            RowStepResult {
+                err: direct.err,
+                emitted: direct.err == PROJ_OK,
+                next_pos: next1,
+                row: direct.row
+            }
+        },
+        _ -> {
+            let is_local_fresh: bool8 = st.kind == STMT_LOCAL && st.expr_valid;
+            let fd2: FreshDescResult = match is_local_fresh {
+                true -> check_fresh_description(pool, items, item_count, exprs, expr_count, args, st.expr),
+                false -> FreshDescResult { matched: false, source_expr: 0 }
+            };
+            match {
+                !fd2.matched -> RowStepResult {
+                        err: PROJ_OK,
+                        emitted: false,
+                        next_pos: next1,
+                        row: empty_row()
+                    },
+                stmt_len < 3u64 || pos > stmt_len - 3u64 ->
+                    RowStepResult {
+                        err: ERR_WRONG_DEPENDENCY_ARGUMENTS,
+                        emitted: false,
+                        next_pos: next1,
+                        row: empty_row()
+                    },
+                pos + 1u64 >= stmt_len || pos + 2u64 >= stmt_len ->
+                    RowStepResult {
+                        err: ERR_WRONG_DEPENDENCY_ARGUMENTS,
+                        emitted: false,
+                        next_pos: next1,
+                        row: empty_row()
+                    },
+                pos + 1u64 >= stmts.length - stmt_start || pos + 2u64 >= stmts.length - stmt_start ->
+                    RowStepResult {
+                        err: ERR_WRONG_DEPENDENCY_ARGUMENTS,
+                        emitted: false,
+                        next_pos: next1,
+                        row: empty_row()
+                    },
+                _ -> {
+                    let p1: u64 = stmt_start + (pos + 1u64);
+                    let p2: u64 = stmt_start + (pos + 2u64);
+                    match p1 < stmts.length && p2 < stmts.length {
+                        false -> RowStepResult {
+                                err: ERR_WRONG_DEPENDENCY_ARGUMENTS,
+                                emitted: false,
+                                next_pos: next1,
+                                row: empty_row()
+                            },
+                        true -> {
+                            let ares: AliasedRowResult = check_aliased_row(
+                                pool,
+                                items,
+                                item_count,
+                                exprs,
+                                expr_count,
+                                args,
+                                st,
+                                stmts[p1],
+                                stmts[p2],
+                                fd2.source_expr,
+                                receiver_name
+                            );
+                            match ares.err != PROJ_OK {
+                                true -> RowStepResult {
+                                        err: ares.err,
+                                        emitted: false,
+                                        next_pos: next1,
+                                        row: empty_row()
+                                    },
+                                false -> RowStepResult {
+                                        err: PROJ_OK,
+                                        emitted: true,
+                                        next_pos: pos + 3u64,
+                                        row: ares.row
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
 }
 
 machine project_rows_loop(
@@ -1131,146 +1236,43 @@ machine project_rows_loop(
     transition pos < stmt_len {
         false -> RowsResult { err: PROJ_OK, count: row_count },
         true -> {
-            let st: StmtNode = stmts[stmt_start + pos];
-            let reg: RegCheckResult = check_registration_stmt(pool, exprs, expr_count, args, st, receiver_name);
-            match reg.err != PROJ_OK {
-                true -> RowsResult { err: reg.err, count: row_count },
-                false -> {
-                    match reg.found {
-                        true -> {
-                            let fd: FreshDescResult = check_fresh_description(pool, items, item_count, exprs, expr_count, args, reg.operand);
-                            let valid_direct: bool8 = !fd.matched && reg.operand < expr_count && exprs[reg.operand].kind == EXPR_STRUCT;
-                            match !fd.matched && !valid_direct {
-                                true -> RowsResult { err: ERR_WRONG_DEPENDENCY_ARGUMENTS, count: row_count },
-                                false -> {
-                                    match row_count >= rows_out.length {
-                                        true -> RowsResult { err: ERR_CAPACITY_EXCEEDED, count: row_count },
-                                        false -> {
-                                            let src_expr: u64 = match fd.matched {
-                                                true -> fd.source_expr,
-                                                false -> reg.operand
-                                            };
-                                            let ccount: u8 = match fd.matched {
-                                                true -> 2u8,
-                                                false -> 1u8
-                                            };
-                                            let c1: u64 = match fd.matched {
-                                                true -> reg.operand,
-                                                false -> reg.expression
-                                            };
-                                            rows_out[row_count] = DependencyRow {
-                                                has_alias: false,
-                                                alias_expr: 0,
-                                                source_expr: src_expr,
-                                                calls: [reg.expression, c1, reg.expression],
-                                                call_count: ccount
-                                            };
-                                            project_rows_loop(
-                                                pool,
-                                                items,
-                                                item_count,
-                                                exprs,
-                                                expr_count,
-                                                args,
-                                                stmts,
-                                                stmt_start,
-                                                stmt_len,
-                                                receiver_name,
-                                                pos + 1u64,
-                                                row_count + 1u64,
-                                                rows_out
-                                            )
-                                        }
-                                    }
-                                }
-                            }
-                        },
-                        false -> {
-                            let is_local_fresh: bool8 = st.kind == STMT_LOCAL && st.expr_valid;
-                            let fd2: FreshDescResult = match is_local_fresh {
-                                true -> check_fresh_description(pool, items, item_count, exprs, expr_count, args, st.expr),
-                                false -> FreshDescResult { matched: false, source_expr: 0 }
-                            };
-                            match fd2.matched {
-                                true -> {
-                                    transition stmt_len >= 3u64 && pos <= stmt_len - 3u64 {
-                                        false -> RowsResult { err: ERR_WRONG_DEPENDENCY_ARGUMENTS, count: row_count },
-                                        true -> {
-                                            let pos1: u64 = pos + 1u64;
-                                            let pos2: u64 = pos + 2u64;
-                                            transition pos1 < stmt_len && pos2 < stmt_len {
-                                                false -> RowsResult { err: ERR_WRONG_DEPENDENCY_ARGUMENTS, count: row_count },
-                                                true -> {
-                                                    let p1: u64 = stmt_start + pos1;
-                                                    let p2: u64 = stmt_start + pos2;
-                                                    transition p1 < stmts.length && p2 < stmts.length {
-                                                        false -> RowsResult { err: ERR_WRONG_DEPENDENCY_ARGUMENTS, count: row_count },
-                                                        true -> {
-                                                            let ares: AliasedRowResult = check_aliased_row(
-                                                                pool,
-                                                                items,
-                                                                item_count,
-                                                                exprs,
-                                                                expr_count,
-                                                                args,
-                                                                st,
-                                                                stmts[p1],
-                                                                stmts[p2],
-                                                                fd2.source_expr,
-                                                                receiver_name
-                                                            );
-                                                            match ares.err != PROJ_OK {
-                                                                true -> RowsResult { err: ares.err, count: row_count },
-                                                                false -> {
-                                                                    match row_count >= rows_out.length {
-                                                                        true -> RowsResult { err: ERR_CAPACITY_EXCEEDED, count: row_count },
-                                                                        false -> {
-                                                                            rows_out[row_count] = ares.row;
-                                                                            project_rows_loop(
-                                                                                pool,
-                                                                                items,
-                                                                                item_count,
-                                                                                exprs,
-                                                                                expr_count,
-                                                                                args,
-                                                                                stmts,
-                                                                                stmt_start,
-                                                                                stmt_len,
-                                                                                receiver_name,
-                                                                                pos + 3u64,
-                                                                                row_count + 1u64,
-                                                                                rows_out
-                                                                            )
-                                                                        }
-                                                                    }
-                                                                }
-                                                            }
-                                                        }
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-                                },
-                                false ->
-                                    project_rows_loop(
-                                        pool,
-                                        items,
-                                        item_count,
-                                        exprs,
-                                        expr_count,
-                                        args,
-                                        stmts,
-                                        stmt_start,
-                                        stmt_len,
-                                        receiver_name,
-                                        pos + 1u64,
-                                        row_count,
-                                        rows_out
-                                    )
-                            }
-                        }
-                    }
+            let step: RowStepResult = project_row_at_stmt(pool, items, item_count, exprs, expr_count, args, stmts, stmt_start, stmt_len, receiver_name, pos);
+            match {
+                step.err != PROJ_OK -> RowsResult { err: step.err, count: row_count },
+                !step.emitted ->
+                    project_rows_loop(
+                        pool,
+                        items,
+                        item_count,
+                        exprs,
+                        expr_count,
+                        args,
+                        stmts,
+                        stmt_start,
+                        stmt_len,
+                        receiver_name,
+                        step.next_pos,
+                        row_count,
+                        rows_out
+                    ),
+                row_count >= rows_out.length -> RowsResult { err: ERR_CAPACITY_EXCEEDED, count: row_count },
+                _ -> {
+                    rows_out[row_count] = step.row;
+                    project_rows_loop(
+                        pool,
+                        items,
+                        item_count,
+                        exprs,
+                        expr_count,
+                        args,
+                        stmts,
+                        stmt_start,
+                        stmt_len,
+                        receiver_name,
+                        step.next_pos,
+                        row_count + 1u64,
+                        rows_out
+                    )
                 }
             }
         }
@@ -1337,6 +1339,12 @@ public data SelectionResult {
     package_span: TextSpan;
 }
 
+machine selection_err(
+    err: u8
+) -> SelectionResult {
+    SelectionResult { err: err, kind: SELECTION_ROOT, package_span: empty_span() }
+}
+
 public machine project_package_selection(
     pool: @[u8],
     exprs: @[ExprNode],
@@ -1346,132 +1354,45 @@ public machine project_package_selection(
 ) -> SelectionResult
     requires expr_count <= exprs.length {
     transition sel_expr < expr_count {
-        false -> SelectionResult {
-                err: ERR_SELECTION_NOT_LITERAL,
-                kind: SELECTION_ROOT,
-                package_span: empty_span()
-            },
+        false -> selection_err(ERR_SELECTION_NOT_LITERAL),
         true -> {
             let e: ExprNode = exprs[sel_expr];
-            match e.kind == EXPR_STRUCT {
-                false -> SelectionResult {
-                        err: ERR_SELECTION_NOT_LITERAL,
-                        kind: SELECTION_ROOT,
-                        package_span: empty_span()
-                    },
-                true -> {
-                    let parts: CtorParts = constructor_parts(pool, e.ctor_name);
-                    match span_eq_lit(pool, parts.owner, "PackageSelection") {
-                        false -> SelectionResult {
-                                err: ERR_WRONG_SELECTION_TYPE,
+            let parts: CtorParts = constructor_parts(pool, e.ctor_name);
+            let fstart: u64 = e.field_start;
+            let flen: u64 = e.field_len;
+            match {
+                e.kind != EXPR_STRUCT -> selection_err(ERR_SELECTION_NOT_LITERAL),
+                !span_eq_lit(pool, parts.owner, "PackageSelection") -> selection_err(ERR_WRONG_SELECTION_TYPE),
+                !parts.has_case -> selection_err(ERR_MISSING_SELECTION_CASE),
+                fstart > fields.length || flen > fields.length - fstart -> selection_err(ERR_WRONG_SELECTION_FIELDS),
+                span_eq_lit(pool, parts.case_name, "Root") ->
+                    match flen == 0u64 {
+                        true -> SelectionResult {
+                                err: PROJ_OK,
                                 kind: SELECTION_ROOT,
                                 package_span: empty_span()
                             },
+                        false -> selection_err(ERR_WRONG_SELECTION_FIELDS)
+                    },
+                span_eq_lit(pool, parts.case_name, "Named") ->
+                    match flen == 1u64 && fstart < fields.length && span_eq_lit(pool, fields[fstart].name, "package") {
+                        false -> selection_err(ERR_WRONG_SELECTION_FIELDS),
                         true -> {
-                            match parts.has_case {
-                                false -> SelectionResult {
-                                        err: ERR_MISSING_SELECTION_CASE,
-                                        kind: SELECTION_ROOT,
-                                        package_span: empty_span()
-                                    },
-                                true -> {
-                                    let fstart: u64 = e.field_start;
-                                    let flen: u64 = e.field_len;
-                                    match fstart <= fields.length && flen <= fields.length - fstart {
-                                        false -> SelectionResult {
-                                                err: ERR_WRONG_SELECTION_FIELDS,
-                                                kind: SELECTION_ROOT,
-                                                package_span: empty_span()
-                                            },
-                                        true -> {
-                                            match span_eq_lit(pool, parts.case_name, "Root") {
-                                                true -> {
-                                                    match flen == 0u64 {
-                                                        true -> SelectionResult {
-                                                                err: PROJ_OK,
-                                                                kind: SELECTION_ROOT,
-                                                                package_span: empty_span()
-                                                            },
-                                                        false ->
-                                                            SelectionResult {
-                                                                err: ERR_WRONG_SELECTION_FIELDS,
-                                                                kind: SELECTION_ROOT,
-                                                                package_span: empty_span()
-                                                            }
-                                                    }
-                                                },
-                                                false -> {
-                                                    match span_eq_lit(pool, parts.case_name, "Named") {
-                                                        true -> {
-                                                            transition flen == 1u64 && fstart < fields.length {
-                                                                false ->
-                                                                    SelectionResult {
-                                                                        err: ERR_WRONG_SELECTION_FIELDS,
-                                                                        kind: SELECTION_ROOT,
-                                                                        package_span: empty_span()
-                                                                    },
-                                                                true -> {
-                                                                    let f0: StructFieldNode = fields[fstart];
-                                                                    match span_eq_lit(pool, f0.name, "package") {
-                                                                        false ->
-                                                                            SelectionResult {
-                                                                                err: ERR_WRONG_SELECTION_FIELDS,
-                                                                                kind: SELECTION_ROOT,
-                                                                                package_span: empty_span()
-                                                                            },
-                                                                        true -> {
-                                                                            let sf: StringFieldResult = read_string_field(
-                                                                                exprs,
-                                                                                expr_count,
-                                                                                f0.value_expr,
-                                                                                ERR_SOURCE_FIELD_NOT_STRING,
-                                                                                ERR_SOURCE_FIELD_NOT_UTF8
-                                                                            );
-                                                                            match sf.err != PROJ_OK {
-                                                                                true ->
-                                                                                    SelectionResult {
-                                                                                        err: sf.err,
-                                                                                        kind: SELECTION_ROOT,
-                                                                                        package_span: empty_span()
-                                                                                    },
-                                                                                false -> {
-                                                                                    match is_valid_package_name(pool, sf.val) {
-                                                                                        true ->
-                                                                                            SelectionResult {
-                                                                                                err: PROJ_OK,
-                                                                                                kind: SELECTION_NAMED,
-                                                                                                package_span: sf.val
-                                                                                            },
-                                                                                        false ->
-                                                                                            SelectionResult {
-                                                                                                err: ERR_INVALID_SELECTED_PACKAGE,
-                                                                                                kind: SELECTION_ROOT,
-                                                                                                package_span: empty_span()
-                                                                                            }
-                                                                                    }
-                                                                                }
-                                                                            }
-                                                                        }
-                                                                    }
-                                                                }
-                                                            }
-                                                        },
-                                                        false ->
-                                                            SelectionResult {
-                                                                err: ERR_UNSUPPORTED_SELECTION_CASE,
-                                                                kind: SELECTION_ROOT,
-                                                                package_span: empty_span()
-                                                            }
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
+                            let sf: StringFieldResult = read_string_field(
+                                exprs,
+                                expr_count,
+                                fields[fstart].value_expr,
+                                ERR_SOURCE_FIELD_NOT_STRING,
+                                ERR_SOURCE_FIELD_NOT_UTF8
+                            );
+                            match {
+                                sf.err != PROJ_OK -> selection_err(sf.err),
+                                !is_valid_package_name(pool, sf.val) -> selection_err(ERR_INVALID_SELECTED_PACKAGE),
+                                _ -> SelectionResult { err: PROJ_OK, kind: SELECTION_NAMED, package_span: sf.val }
                             }
                         }
-                    }
-                }
+                    },
+                _ -> selection_err(ERR_UNSUPPORTED_SELECTION_CASE)
             }
         }
     }
@@ -1529,28 +1450,22 @@ machine scan_git_fields_loop(
         },
         true -> {
             let f: StructFieldNode = fields[fstart + idx];
-            match !has_repo && span_eq_lit(pool, f.name, "repository") {
-                true -> scan_git_fields_loop(pool, fields, fstart, flen, idx + 1u64, true, f.value_expr, has_rev, rev_expr, has_sel, sel_expr),
-                false -> {
-                    match !has_rev && span_eq_lit(pool, f.name, "revision") {
-                        true -> scan_git_fields_loop(pool, fields, fstart, flen, idx + 1u64, has_repo, repo_expr, true, f.value_expr, has_sel, sel_expr),
-                        false -> {
-                            match !has_sel && span_eq_lit(pool, f.name, "selection") {
-                                true -> scan_git_fields_loop(pool, fields, fstart, flen, idx + 1u64, has_repo, repo_expr, has_rev, rev_expr, true, f.value_expr),
-                                false ->
-                                    GitFieldsScan {
-                                        err: ERR_WRONG_SOURCE_FIELDS,
-                                        has_repo: false,
-                                        repo_expr: 0,
-                                        has_rev: false,
-                                        rev_expr: 0,
-                                        has_sel: false,
-                                        sel_expr: 0
-                                    }
-                            }
-                        }
+            match {
+                !has_repo && span_eq_lit(pool, f.name, "repository") ->
+                    scan_git_fields_loop(pool, fields, fstart, flen, idx + 1u64, true, f.value_expr, has_rev, rev_expr, has_sel, sel_expr),
+                !has_rev && span_eq_lit(pool, f.name, "revision") ->
+                    scan_git_fields_loop(pool, fields, fstart, flen, idx + 1u64, has_repo, repo_expr, true, f.value_expr, has_sel, sel_expr),
+                !has_sel && span_eq_lit(pool, f.name, "selection") ->
+                    scan_git_fields_loop(pool, fields, fstart, flen, idx + 1u64, has_repo, repo_expr, has_rev, rev_expr, true, f.value_expr),
+                _ -> GitFieldsScan {
+                        err: ERR_WRONG_SOURCE_FIELDS,
+                        has_repo: false,
+                        repo_expr: 0,
+                        has_rev: false,
+                        rev_expr: 0,
+                        has_sel: false,
+                        sel_expr: 0
                     }
-                }
             }
         }
     }
@@ -1559,6 +1474,102 @@ machine scan_git_fields_loop(
 public data SourceLiteralResult {
     err: u8;
     projected: ProjectedRow;
+}
+
+machine source_literal_err(
+    err: u8
+) -> SourceLiteralResult {
+    SourceLiteralResult { err: err, projected: empty_projected_row() }
+}
+
+machine project_single_field_source(
+    pool: @[u8],
+    exprs: @[ExprNode],
+    expr_count: u64,
+    fields: @[StructFieldNode],
+    fstart: u64,
+    flen: u64,
+    source_expr: u64,
+    source_kind: u8,
+    expected_field: @[u8],
+    validate_package_name: bool8,
+    has_alias: bool8,
+    alias_span: TextSpan
+) -> SourceLiteralResult
+    requires expr_count <= exprs.length {
+    match flen == 1u64 && fstart < fields.length && span_eq_lit(pool, fields[fstart].name, expected_field) {
+        false -> source_literal_err(ERR_WRONG_SOURCE_FIELDS),
+        true -> {
+            let sf: StringFieldResult = read_string_field(exprs, expr_count, fields[fstart].value_expr, ERR_SOURCE_FIELD_NOT_STRING, ERR_SOURCE_FIELD_NOT_UTF8);
+            match {
+                sf.err != PROJ_OK -> source_literal_err(sf.err),
+                validate_package_name && !is_valid_package_name(pool, sf.val) -> source_literal_err(ERR_INVALID_SELECTED_PACKAGE),
+                _ ->
+                    SourceLiteralResult {
+                        err: PROJ_OK,
+                        projected: ProjectedRow {
+                            source_expr: source_expr,
+                            source_kind: source_kind,
+                            has_alias: has_alias,
+                            alias_span: alias_span,
+                            primary_span: sf.val,
+                            revision_span: empty_span(),
+                            selection_kind: SELECTION_ROOT,
+                            selection_package: empty_span()
+                        }
+                    }
+            }
+        }
+    }
+}
+
+machine project_git_source(
+    pool: @[u8],
+    exprs: @[ExprNode],
+    expr_count: u64,
+    fields: @[StructFieldNode],
+    fstart: u64,
+    flen: u64,
+    source_expr: u64,
+    has_alias: bool8,
+    alias_span: TextSpan
+) -> SourceLiteralResult
+    requires expr_count <= exprs.length, fstart <= fields.length, flen <= fields.length - fstart {
+    let gf: GitFieldsScan = scan_git_fields_loop(pool, fields, fstart, flen, 0u64, false, 0u64, false, 0u64, false, 0u64);
+    match gf.err != PROJ_OK {
+        true -> source_literal_err(gf.err),
+        false -> {
+            let sel: SelectionResult = match gf.has_sel {
+                true -> project_package_selection(pool, exprs, expr_count, fields, gf.sel_expr),
+                false -> SelectionResult {
+                        err: PROJ_OK,
+                        kind: SELECTION_ROOT,
+                        package_span: empty_span()
+                    }
+            };
+            let repo_sf: StringFieldResult = read_string_field(exprs, expr_count, gf.repo_expr, ERR_SOURCE_FIELD_NOT_STRING, ERR_SOURCE_FIELD_NOT_UTF8);
+            let rev_sf: StringFieldResult = read_string_field(exprs, expr_count, gf.rev_expr, ERR_SOURCE_FIELD_NOT_STRING, ERR_SOURCE_FIELD_NOT_UTF8);
+            match {
+                sel.err != PROJ_OK -> source_literal_err(sel.err),
+                repo_sf.err != PROJ_OK -> source_literal_err(repo_sf.err),
+                rev_sf.err != PROJ_OK -> source_literal_err(rev_sf.err),
+                _ ->
+                    SourceLiteralResult {
+                        err: PROJ_OK,
+                        projected: ProjectedRow {
+                            source_expr: source_expr,
+                            source_kind: SOURCE_KIND_GIT,
+                            has_alias: has_alias,
+                            alias_span: alias_span,
+                            primary_span: repo_sf.val,
+                            revision_span: rev_sf.val,
+                            selection_kind: sel.kind,
+                            selection_package: sel.package_span
+                        }
+                    }
+            }
+        }
+    }
 }
 
 public machine project_source_literal(
@@ -1572,232 +1583,50 @@ public machine project_source_literal(
 ) -> SourceLiteralResult
     requires expr_count <= exprs.length {
     transition source_expr < expr_count {
-        false -> SourceLiteralResult {
-                err: ERR_SOURCE_NOT_LITERAL,
-                projected: empty_projected_row()
-            },
+        false -> source_literal_err(ERR_SOURCE_NOT_LITERAL),
         true -> {
             let e: ExprNode = exprs[source_expr];
-            match e.kind == EXPR_STRUCT {
-                false -> SourceLiteralResult {
-                        err: ERR_SOURCE_NOT_LITERAL,
-                        projected: empty_projected_row()
-                    },
-                true -> {
-                    let parts: CtorParts = constructor_parts(pool, e.ctor_name);
-                    match span_eq_lit(pool, parts.owner, "Source") {
-                        false -> SourceLiteralResult { err: ERR_WRONG_SOURCE_TYPE, projected: empty_projected_row() },
-                        true -> {
-                            match parts.has_case {
-                                false -> SourceLiteralResult {
-                                        err: ERR_MISSING_SOURCE_CASE,
-                                        projected: empty_projected_row()
-                                    },
-                                true -> {
-                                    let fstart: u64 = e.field_start;
-                                    let flen: u64 = e.field_len;
-                                    match fstart <= fields.length && flen <= fields.length - fstart {
-                                        false -> SourceLiteralResult {
-                                                err: ERR_WRONG_SOURCE_FIELDS,
-                                                projected: empty_projected_row()
-                                            },
-                                        true -> {
-                                            match span_eq_lit(pool, parts.case_name, "Bundled") {
-                                                true -> {
-                                                    transition flen == 1u64 && fstart < fields.length {
-                                                        false -> SourceLiteralResult {
-                                                                err: ERR_WRONG_SOURCE_FIELDS,
-                                                                projected: empty_projected_row()
-                                                            },
-                                                        true -> {
-                                                            let f0: StructFieldNode = fields[fstart];
-                                                            match span_eq_lit(pool, f0.name, "name") {
-                                                                false -> SourceLiteralResult {
-                                                                        err: ERR_WRONG_SOURCE_FIELDS,
-                                                                        projected: empty_projected_row()
-                                                                    },
-                                                                true -> {
-                                                                    let sf: StringFieldResult = read_string_field(
-                                                                        exprs,
-                                                                        expr_count,
-                                                                        f0.value_expr,
-                                                                        ERR_SOURCE_FIELD_NOT_STRING,
-                                                                        ERR_SOURCE_FIELD_NOT_UTF8
-                                                                    );
-                                                                    match sf.err != PROJ_OK {
-                                                                        true -> SourceLiteralResult { err: sf.err, projected: empty_projected_row() },
-                                                                        false -> {
-                                                                            match is_valid_package_name(pool, sf.val) {
-                                                                                false ->
-                                                                                    SourceLiteralResult {
-                                                                                        err: ERR_INVALID_SELECTED_PACKAGE,
-                                                                                        projected: empty_projected_row()
-                                                                                    },
-                                                                                true ->
-                                                                                    SourceLiteralResult {
-                                                                                        err: PROJ_OK,
-                                                                                        projected: ProjectedRow {
-                                                                                            source_expr: source_expr,
-                                                                                            source_kind: SOURCE_KIND_BUNDLED,
-                                                                                            has_alias: has_alias,
-                                                                                            alias_span: alias_span,
-                                                                                            primary_span: sf.val,
-                                                                                            revision_span: empty_span(),
-                                                                                            selection_kind: SELECTION_ROOT,
-                                                                                            selection_package: empty_span()
-                                                                                        }
-                                                                                    }
-                                                                            }
-                                                                        }
-                                                                    }
-                                                                }
-                                                            }
-                                                        }
-                                                    }
-                                                },
-                                                false -> {
-                                                    match span_eq_lit(pool, parts.case_name, "Path") {
-                                                        true -> {
-                                                            transition flen == 1u64 && fstart < fields.length {
-                                                                false -> SourceLiteralResult {
-                                                                        err: ERR_WRONG_SOURCE_FIELDS,
-                                                                        projected: empty_projected_row()
-                                                                    },
-                                                                true -> {
-                                                                    let f0: StructFieldNode = fields[fstart];
-                                                                    match span_eq_lit(pool, f0.name, "location") {
-                                                                        false ->
-                                                                            SourceLiteralResult {
-                                                                                err: ERR_WRONG_SOURCE_FIELDS,
-                                                                                projected: empty_projected_row()
-                                                                            },
-                                                                        true -> {
-                                                                            let sf: StringFieldResult = read_string_field(
-                                                                                exprs,
-                                                                                expr_count,
-                                                                                f0.value_expr,
-                                                                                ERR_SOURCE_FIELD_NOT_STRING,
-                                                                                ERR_SOURCE_FIELD_NOT_UTF8
-                                                                            );
-                                                                            match sf.err != PROJ_OK {
-                                                                                true -> SourceLiteralResult { err: sf.err, projected: empty_projected_row() },
-                                                                                false ->
-                                                                                    SourceLiteralResult {
-                                                                                        err: PROJ_OK,
-                                                                                        projected: ProjectedRow {
-                                                                                            source_expr: source_expr,
-                                                                                            source_kind: SOURCE_KIND_PATH,
-                                                                                            has_alias: has_alias,
-                                                                                            alias_span: alias_span,
-                                                                                            primary_span: sf.val,
-                                                                                            revision_span: empty_span(),
-                                                                                            selection_kind: SELECTION_ROOT,
-                                                                                            selection_package: empty_span()
-                                                                                        }
-                                                                                    }
-                                                                            }
-                                                                        }
-                                                                    }
-                                                                }
-                                                            }
-                                                        },
-                                                        false -> {
-                                                            match span_eq_lit(pool, parts.case_name, "Git") {
-                                                                true -> {
-                                                                    let gf: GitFieldsScan = scan_git_fields_loop(
-                                                                        pool,
-                                                                        fields,
-                                                                        fstart,
-                                                                        flen,
-                                                                        0u64,
-                                                                        false,
-                                                                        0u64,
-                                                                        false,
-                                                                        0u64,
-                                                                        false,
-                                                                        0u64
-                                                                    );
-                                                                    match gf.err != PROJ_OK {
-                                                                        true -> SourceLiteralResult { err: gf.err, projected: empty_projected_row() },
-                                                                        false -> {
-                                                                            let sel: SelectionResult = match gf.has_sel {
-                                                                                true -> project_package_selection(pool, exprs, expr_count, fields, gf.sel_expr),
-                                                                                false ->
-                                                                                    SelectionResult {
-                                                                                        err: PROJ_OK,
-                                                                                        kind: SELECTION_ROOT,
-                                                                                        package_span: empty_span()
-                                                                                    }
-                                                                            };
-                                                                            match sel.err != PROJ_OK {
-                                                                                true -> SourceLiteralResult { err: sel.err, projected: empty_projected_row() },
-                                                                                false -> {
-                                                                                    let repo_sf: StringFieldResult = read_string_field(
-                                                                                        exprs,
-                                                                                        expr_count,
-                                                                                        gf.repo_expr,
-                                                                                        ERR_SOURCE_FIELD_NOT_STRING,
-                                                                                        ERR_SOURCE_FIELD_NOT_UTF8
-                                                                                    );
-                                                                                    match repo_sf.err != PROJ_OK {
-                                                                                        true ->
-                                                                                            SourceLiteralResult {
-                                                                                                err: repo_sf.err,
-                                                                                                projected: empty_projected_row()
-                                                                                            },
-                                                                                        false -> {
-                                                                                            let rev_sf: StringFieldResult = read_string_field(
-                                                                                                exprs,
-                                                                                                expr_count,
-                                                                                                gf.rev_expr,
-                                                                                                ERR_SOURCE_FIELD_NOT_STRING,
-                                                                                                ERR_SOURCE_FIELD_NOT_UTF8
-                                                                                            );
-                                                                                            match rev_sf.err != PROJ_OK {
-                                                                                                true ->
-                                                                                                    SourceLiteralResult {
-                                                                                                        err: rev_sf.err,
-                                                                                                        projected: empty_projected_row()
-                                                                                                    },
-                                                                                                false ->
-                                                                                                    SourceLiteralResult {
-                                                                                                        err: PROJ_OK,
-                                                                                                        projected: ProjectedRow {
-                                                                                                            source_expr: source_expr,
-                                                                                                            source_kind: SOURCE_KIND_GIT,
-                                                                                                            has_alias: has_alias,
-                                                                                                            alias_span: alias_span,
-                                                                                                            primary_span: repo_sf.val,
-                                                                                                            revision_span: rev_sf.val,
-                                                                                                            selection_kind: sel.kind,
-                                                                                                            selection_package: sel.package_span
-                                                                                                        }
-                                                                                                    }
-                                                                                            }
-                                                                                        }
-                                                                                    }
-                                                                                }
-                                                                            }
-                                                                        }
-                                                                    }
-                                                                },
-                                                                false ->
-                                                                    SourceLiteralResult {
-                                                                        err: ERR_UNSUPPORTED_SOURCE_CASE,
-                                                                        projected: empty_projected_row()
-                                                                    }
-                                                            }
-                                                        }
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
+            let parts: CtorParts = constructor_parts(pool, e.ctor_name);
+            let fstart: u64 = e.field_start;
+            let flen: u64 = e.field_len;
+            match {
+                e.kind != EXPR_STRUCT -> source_literal_err(ERR_SOURCE_NOT_LITERAL),
+                !span_eq_lit(pool, parts.owner, "Source") -> source_literal_err(ERR_WRONG_SOURCE_TYPE),
+                !parts.has_case -> source_literal_err(ERR_MISSING_SOURCE_CASE),
+                fstart > fields.length || flen > fields.length - fstart -> source_literal_err(ERR_WRONG_SOURCE_FIELDS),
+                span_eq_lit(pool, parts.case_name, "Bundled") ->
+                    project_single_field_source(
+                        pool,
+                        exprs,
+                        expr_count,
+                        fields,
+                        fstart,
+                        flen,
+                        source_expr,
+                        SOURCE_KIND_BUNDLED,
+                        "name",
+                        true,
+                        has_alias,
+                        alias_span
+                    ),
+                span_eq_lit(pool, parts.case_name, "Path") ->
+                    project_single_field_source(
+                        pool,
+                        exprs,
+                        expr_count,
+                        fields,
+                        fstart,
+                        flen,
+                        source_expr,
+                        SOURCE_KIND_PATH,
+                        "location",
+                        false,
+                        has_alias,
+                        alias_span
+                    ),
+                span_eq_lit(pool, parts.case_name, "Git") ->
+                    project_git_source(pool, exprs, expr_count, fields, fstart, flen, source_expr, has_alias, alias_span),
+                _ -> source_literal_err(ERR_UNSUPPORTED_SOURCE_CASE)
             }
         }
     }
@@ -2277,6 +2106,18 @@ machine project_rows_to_requests_loop(
     }
 }
 
+machine projection_summary_err(
+    err: u8,
+    duplicate_count: u64
+) -> ProjectionSummary {
+    ProjectionSummary {
+        err: err,
+        row_count: 0,
+        accepted_call_count: 0,
+        duplicate_count: duplicate_count
+    }
+}
+
 /// Unbounded scratch-slice counterpart of `project_editable_build_dependencies`:
 /// lifts the fixed 16-row and 48-accepted-call limits while preserving atomic
 /// staging so `projected_out` is untouched on any projection or policy failure.
@@ -2298,121 +2139,76 @@ public machine project_editable_build_dependencies_with_scratch(
 ) -> ProjectionSummary
     requires item_count <= items.length, expr_count <= exprs.length {
     let entry: BuildEntryProjection = project_build_entry_syntax(pool, items, item_count);
-    transition entry.err != PROJ_OK {
-        true -> {
-            match entry.err == ERR_MISSING_BUILD_MACHINE {
-                true -> {
-                    let unproj: u8 = reject_unprojected_dependency_syntax_with_scratch(
+    transition {
+        entry.err == ERR_MISSING_BUILD_MACHINE -> {
+            let unproj: u8 = reject_unprojected_dependency_syntax_with_scratch(
+                pool,
+                items,
+                item_count,
+                exprs,
+                expr_count,
+                fields,
+                @accepted_sources_scratch[..],
+                0u64,
+                @accepted_calls_scratch[..],
+                0u64,
+                accepted_sels_scratch
+            );
+            let final_err: u8 = match unproj != PROJ_OK {
+                true -> unproj,
+                false -> ERR_MISSING_BUILD_MACHINE
+            };
+            projection_summary_err(final_err, 0)
+        },
+        entry.err != PROJ_OK -> projection_summary_err(entry.err, entry.duplicate_count),
+        _ -> {
+            let rows_res: RowsResult = project_dependency_rows_into(pool, items, item_count, exprs, expr_count, args, stmts, entry, raw_rows_scratch);
+            match {
+                rows_res.err != PROJ_OK -> projection_summary_err(rows_res.err, 1),
+                rows_res.count > raw_rows_scratch.length || rows_res.count > staged_rows_scratch.length || rows_res.count > accepted_sources_scratch.length || rows_res.count > projected_out.length ->
+                    projection_summary_err(ERR_CAPACITY_EXCEEDED, 1),
+                _ -> {
+                    let reqs: ProjectionSummary = project_rows_to_requests_loop(
                         pool,
-                        items,
-                        item_count,
                         exprs,
                         expr_count,
                         fields,
-                        @accepted_sources_scratch[..],
+                        @raw_rows_scratch[..],
+                        rows_res.count,
                         0u64,
-                        @accepted_calls_scratch[..],
                         0u64,
-                        accepted_sels_scratch
+                        staged_rows_scratch,
+                        accepted_sources_scratch,
+                        accepted_calls_scratch
                     );
-                    let final_err: u8 = match unproj != PROJ_OK {
-                        true -> unproj,
-                        false -> ERR_MISSING_BUILD_MACHINE
-                    };
-                    ProjectionSummary {
-                        err: final_err,
-                        row_count: 0,
-                        accepted_call_count: 0,
-                        duplicate_count: 0
-                    }
-                },
-                false -> ProjectionSummary {
-                        err: entry.err,
-                        row_count: 0,
-                        accepted_call_count: 0,
-                        duplicate_count: entry.duplicate_count
-                    }
-            }
-        },
-        false -> {
-            let rows_res: RowsResult = project_dependency_rows_into(pool, items, item_count, exprs, expr_count, args, stmts, entry, raw_rows_scratch);
-            match rows_res.err != PROJ_OK {
-                true -> ProjectionSummary {
-                        err: rows_res.err,
-                        row_count: 0,
-                        accepted_call_count: 0,
-                        duplicate_count: 1
-                    },
-                false ->
-                    match rows_res.count > raw_rows_scratch.length || rows_res.count > staged_rows_scratch.length || rows_res.count > accepted_sources_scratch.length
-                            || rows_res.count > projected_out.length {
-                        true -> ProjectionSummary {
-                                err: ERR_CAPACITY_EXCEEDED,
-                                row_count: 0,
-                                accepted_call_count: 0,
-                                duplicate_count: 1
-                            },
-                        false -> {
-                            let reqs: ProjectionSummary = project_rows_to_requests_loop(
+                    match {
+                        reqs.err != PROJ_OK -> projection_summary_err(reqs.err, 1),
+                        reqs.row_count > accepted_sources_scratch.length || reqs.row_count > staged_rows_scratch.length || reqs.row_count > projected_out.length || reqs.accepted_call_count > accepted_calls_scratch.length ->
+                            projection_summary_err(ERR_CAPACITY_EXCEEDED, 1),
+                        _ -> {
+                            let policy_err: u8 = reject_unprojected_dependency_syntax_with_scratch(
                                 pool,
+                                items,
+                                item_count,
                                 exprs,
                                 expr_count,
                                 fields,
-                                @raw_rows_scratch[..],
-                                rows_res.count,
-                                0u64,
-                                0u64,
-                                staged_rows_scratch,
-                                accepted_sources_scratch,
-                                accepted_calls_scratch
+                                @accepted_sources_scratch[..],
+                                reqs.row_count,
+                                @accepted_calls_scratch[..],
+                                reqs.accepted_call_count,
+                                accepted_sels_scratch
                             );
-                            match reqs.err != PROJ_OK {
-                                true -> ProjectionSummary {
-                                        err: reqs.err,
-                                        row_count: 0,
-                                        accepted_call_count: 0,
-                                        duplicate_count: 1
-                                    },
-                                false ->
-                                    match reqs.row_count > accepted_sources_scratch.length || reqs.row_count > staged_rows_scratch.length || reqs.row_count > projected_out.length
-                                            || reqs.accepted_call_count > accepted_calls_scratch.length {
-                                        true -> ProjectionSummary {
-                                                err: ERR_CAPACITY_EXCEEDED,
-                                                row_count: 0,
-                                                accepted_call_count: 0,
-                                                duplicate_count: 1
-                                            },
-                                        false -> {
-                                            let policy_err: u8 = reject_unprojected_dependency_syntax_with_scratch(
-                                                pool,
-                                                items,
-                                                item_count,
-                                                exprs,
-                                                expr_count,
-                                                fields,
-                                                @accepted_sources_scratch[..],
-                                                reqs.row_count,
-                                                @accepted_calls_scratch[..],
-                                                reqs.accepted_call_count,
-                                                accepted_sels_scratch
-                                            );
-                                            match policy_err != PROJ_OK {
-                                                true -> ProjectionSummary {
-                                                        err: policy_err,
-                                                        row_count: 0,
-                                                        accepted_call_count: 0,
-                                                        duplicate_count: 1
-                                                    },
-                                                false -> {
-                                                    copy_projected_rows_loop(@staged_rows_scratch[..], projected_out, 0u64, reqs.row_count);
-                                                    reqs
-                                                }
-                                            }
-                                        }
-                                    }
+                            match policy_err != PROJ_OK {
+                                true -> projection_summary_err(policy_err, 1),
+                                false -> {
+                                    copy_projected_rows_loop(@staged_rows_scratch[..], projected_out, 0u64, reqs.row_count);
+                                    reqs
+                                }
                             }
                         }
                     }
+                }
             }
         }
     }
