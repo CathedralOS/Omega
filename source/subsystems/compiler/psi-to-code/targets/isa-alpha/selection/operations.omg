@@ -1112,6 +1112,17 @@ public machine bitwise_64(
     out: @mutable [u8],
     kind: u8
 ) {
+    // O(1) short-circuits for zero and equal operands before the 64-bit loop.
+    // R5 = left, R6 = right, output in R7.
+    |tape|::byte(t, out, |tape|::JZ);
+    |tape|::byte(t, out, 5u8);
+    let left_zero: u64 = |tape|::forward(t, out);
+    |tape|::byte(t, out, |tape|::JZ);
+    |tape|::byte(t, out, 6u8);
+    let right_zero: u64 = |tape|::forward(t, out);
+    |tape|::pair(t, out, |tape|::JEQ, 5u8, 6u8);
+    let both_equal: u64 = |tape|::forward(t, out);
+
     match kind != 0u8 {
         true -> {
             |tape|::pair(t, out, |tape|::MOV, 9, 5);
@@ -1149,6 +1160,34 @@ public machine bitwise_64(
         },
         false -> {}
     };
+    |tape|::byte(t, out, |tape|::JMP);
+    let done_loop: u64 = |tape|::forward(t, out);
+
+    |tape|::resolve(t, out, left_zero);
+    match kind == 0u8 {
+        true -> |tape|::immediate(t, out, 7u8, 0u64),
+        false -> |tape|::pair(t, out, |tape|::MOV, 7u8, 6u8)
+    };
+    |tape|::byte(t, out, |tape|::JMP);
+    let done_lz: u64 = |tape|::forward(t, out);
+
+    |tape|::resolve(t, out, right_zero);
+    match kind == 0u8 {
+        true -> |tape|::immediate(t, out, 7u8, 0u64),
+        false -> |tape|::pair(t, out, |tape|::MOV, 7u8, 5u8)
+    };
+    |tape|::byte(t, out, |tape|::JMP);
+    let done_rz: u64 = |tape|::forward(t, out);
+
+    |tape|::resolve(t, out, both_equal);
+    match kind == 2u8 {
+        true -> |tape|::immediate(t, out, 7u8, 0u64),
+        false -> |tape|::pair(t, out, |tape|::MOV, 7u8, 5u8)
+    };
+
+    |tape|::resolve(t, out, done_loop);
+    |tape|::resolve(t, out, done_lz);
+    |tape|::resolve(t, out, done_rz);
 }
 
 // O(1) constant 64-bit left shift in place on `dst` (`amount < 64`).
