@@ -36,8 +36,9 @@ fn is_byte_copy(kind: selected_instructions::SelectedInstructionKind) -> bool {
     )
 }
 
-pub(crate) use call_boundary::HoistedLoopReload;
+pub(crate) use call_boundary::{CallBoundarySnapshot, HoistedLoopReload};
 pub(crate) use constraints::{SpillAccessConstraints, SpillTransferKind, verify_spill_constraints};
+pub(crate) use reload_spans::ReloadSpanSnapshot;
 pub(crate) use uses::is_foreign_call_return_transport;
 
 /// Sparse flat CSR storing per-block item slices only for blocks that have at least one item.
@@ -430,13 +431,21 @@ pub(crate) fn derive_runtime_spill_with_scratch<'env>(
     let first_instruction =
         next_instruction_id(function).ok_or(RuntimeSpillError::IdentityOverflow)?;
     let first_register = next_register_id(function).ok_or(RuntimeSpillError::IdentityOverflow)?;
-    let spans = reload_spans::plan_reload_spans(
+    let function_arc = plan.functions.shared_at(function_index);
+    let mut slot_scratch = slot_scratch;
+    if let Some(reuse) = slot_scratch.as_deref_mut() {
+        reuse.prepare_snapshot_caches(function_arc.as_ref());
+    }
+    let spans = reload_spans::plan_reload_spans_with_snapshot(
         function,
         environment,
         span_policy,
         &checked,
         &scanned,
         ranges,
+        slot_scratch
+            .as_deref_mut()
+            .map(|reuse| &mut reuse.reload_span_snapshot),
     );
     structural_uses::resolve_structural_uses(
         function,
@@ -551,7 +560,7 @@ pub(crate) fn derive_runtime_spill_with_scratch<'env>(
         && scanned.structural_uses.is_empty()
         && scanned.resident_bindings.is_empty()
     {
-        call_boundary::plan_call_boundary_and_loop_hoists(
+        call_boundary::plan_call_boundary_and_loop_hoists_with_snapshot(
             function,
             register,
             scanned.victim,
@@ -562,6 +571,9 @@ pub(crate) fn derive_runtime_spill_with_scratch<'env>(
             &mut scanned.use_positions,
             &mut scanned.retained_uses,
             pressure_block,
+            slot_scratch
+                .as_deref_mut()
+                .map(|reuse| &mut reuse.call_boundary_snapshot),
         )
     } else {
         call_boundary::CallBoundaryPlan::empty()
@@ -591,7 +603,6 @@ pub(crate) fn derive_runtime_spill_with_scratch<'env>(
         && call_boundary.retained_end_of_block.is_empty()
         && scanned.resident_bindings.is_empty()
         && scanned.self_pass_edges.is_empty();
-    let function_arc = plan.functions.shared_at(function_index);
     let assignment = slot::assign(slot::SlotAssignmentRequest {
         function,
         function_arc: function_arc.as_ref(),

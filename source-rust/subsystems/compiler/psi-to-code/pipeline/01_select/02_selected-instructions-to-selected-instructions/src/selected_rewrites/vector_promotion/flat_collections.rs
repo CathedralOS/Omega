@@ -14,6 +14,15 @@ impl VregSet {
         Self::default()
     }
 
+    pub(super) fn clear(&mut self) {
+        for id in self.ids.drain(..) {
+            let word_index = (id.0 as usize) >> 6;
+            if let Some(word) = self.words.get_mut(word_index) {
+                *word = 0;
+            }
+        }
+    }
+
     pub(super) fn contains(&self, key: &VirtualRegisterId) -> bool {
         let vreg_index = key.0 as usize;
         let word_index = vreg_index >> 6;
@@ -104,6 +113,10 @@ pub(super) struct InstSet {
 impl InstSet {
     pub(super) fn new() -> Self {
         Self::default()
+    }
+
+    pub(super) fn clear(&mut self) {
+        self.words.fill(0);
     }
 
     pub(super) fn is_empty(&self) -> bool {

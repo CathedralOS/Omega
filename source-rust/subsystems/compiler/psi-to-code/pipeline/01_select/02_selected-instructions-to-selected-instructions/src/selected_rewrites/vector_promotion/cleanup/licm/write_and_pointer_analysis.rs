@@ -487,12 +487,14 @@ pub(super) struct LoopWriteSummary {
     pub(super) written_descriptor_places: Vec<PlaceId>,
 }
 
+#[derive(Default)]
 pub(super) struct LoopWriteScratch {
     loop_inst_ids: StampSet,
     rostered_write_insts: StampSet,
 }
 
 impl LoopWriteScratch {
+    #[cfg(test)]
     pub(super) fn new() -> Self {
         Self {
             loop_inst_ids: StampSet::new(),

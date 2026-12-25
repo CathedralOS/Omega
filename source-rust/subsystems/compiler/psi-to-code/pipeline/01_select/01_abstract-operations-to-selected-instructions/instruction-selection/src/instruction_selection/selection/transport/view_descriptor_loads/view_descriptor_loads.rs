@@ -9,7 +9,7 @@ mod local_slot_forwarding;
 
 use float_constant_hoist::{delete_dead_pure_materializations, hoist_loop_float_constants};
 use local_slot_forwarding::{
-    eliminate_dead_local_slot_stores_with_indexes, forward_local_slot_loads_with_indexes,
+    eliminate_dead_local_slot_stores_with_indexes, forward_local_slot_loads_with_cfg_scratch,
 };
 use register_model::RegisterOperandAccess;
 use selected_instructions::{
@@ -168,6 +168,8 @@ pub(crate) fn cleanup_for_target(function: &mut SelectedFunction, target: target
 #[derive(Default)]
 pub(crate) struct CleanupScratch {
     shared_indexes: Option<SharedCleanupIndexes>,
+    reusable_cfg: Option<CfgDominators>,
+    cfg_scratch: dominators_and_mutability::CfgDomScratch,
     view_places: Vec<PlaceId>,
     borrowed_descriptor_types: Vec<semantic_vocabulary::StructuralTypeId>,
     foreign_call_ops: Vec<semantic_vocabulary::OperationId>,
@@ -178,6 +180,15 @@ pub(crate) struct CleanupScratch {
     pub(crate) scoped_ranges:
         crate::instruction_selection::selection::scalar_graph::arithmetic::scoped_ranges::ScopedRangesScratch,
     desc_settlement_rows: Vec<(selected_instructions::SelectedBlockId, usize)>,
+    visited: Vec<bool>,
+    substitutions: Vec<Option<VirtualRegisterId>>,
+    is_hoisted_vreg: Vec<bool>,
+    deleted: Vec<bool>,
+    merged_term_prov: Vec<Option<SelectedInstructionProvenance>>,
+    available_words: Vec<(DescriptorWordKey, VirtualRegisterId)>,
+    dom_pool: Vec<(DescriptorWordKey, VirtualRegisterId)>,
+    block_settlement_indices: Vec<usize>,
+    pure_cse: pure_cse::PureCseScratch,
 }
 
 impl CleanupScratch {
@@ -350,7 +361,7 @@ fn cleanup_inner(
     callee_saved_fp_regs: usize,
     enable_loop_float_hoist: bool,
     register_flags: Option<&mut Vec<bool>>,
-    mut scratch: Option<&mut CleanupScratch>,
+    scratch: Option<&mut CleanupScratch>,
     structural_override: Option<&legalized_operations::LegalizedStructuralContract>,
 ) {
     if function.blocks.is_empty()
@@ -358,33 +369,22 @@ fn cleanup_inner(
     {
         return;
     }
+    let mut local_scratch;
+    let scratch = match scratch {
+        Some(entry) => entry,
+        None => {
+            local_scratch = CleanupScratch::default();
+            &mut local_scratch
+        }
+    };
     let mut shared_cfg: Option<CfgDominators> = None;
-    let mut index_pool = CleanupIndexPool::from_reusable(
-        scratch
-            .as_deref_mut()
-            .and_then(|entry| entry.shared_indexes.take()),
-    );
-    let mut local_view_places = Vec::new();
-    let mut local_borrowed_types = Vec::new();
-    let mut local_foreign_ops = Vec::new();
-    let mut local_settlement_rows: Vec<(selected_instructions::SelectedBlockId, usize)> =
-        Vec::new();
-    let (view_places, borrowed_descriptor_types, foreign_call_ops, settlement_rows) =
-        if let Some(entry) = scratch.as_deref_mut() {
-            (
-                &mut entry.view_places,
-                &mut entry.borrowed_descriptor_types,
-                &mut entry.foreign_call_ops,
-                &mut entry.desc_settlement_rows,
-            )
-        } else {
-            (
-                &mut local_view_places,
-                &mut local_borrowed_types,
-                &mut local_foreign_ops,
-                &mut local_settlement_rows,
-            )
-        };
+    let mut index_pool = CleanupIndexPool::from_reusable(scratch.shared_indexes.take());
+    let view_places = &mut scratch.view_places;
+    let borrowed_descriptor_types = &mut scratch.borrowed_descriptor_types;
+    let foreign_call_ops = &mut scratch.foreign_call_ops;
+    let settlement_rows = &mut scratch.desc_settlement_rows;
+    let reusable_cfg = &mut scratch.reusable_cfg;
+    let cfg_scratch = &mut scratch.cfg_scratch;
     let structural = structural_override.or(function.structural.as_ref());
     let has_load_or_copy_inst = structural.is_some()
         && function.blocks.iter().any(|block| {
@@ -404,7 +404,6 @@ fn cleanup_inner(
     let has_descriptor_load_or_copy = has_load_or_copy_inst && !view_places.is_empty();
     fill_sorted_foreign_call_operations(function, foreign_call_ops);
     let mut any_changed = false;
-
     if has_descriptor_load_or_copy {
         let mut indexes = index_pool.take_or_rebuild(function);
         let mut base_view = compute_base_views(
@@ -413,7 +412,9 @@ fn cleanup_inner(
             &indexes.usage,
             view_places,
         );
-        let cfg = shared_cfg.get_or_insert_with(|| CfgDominators::compute(function));
+        let cfg = shared_cfg.get_or_insert_with(|| {
+            CfgDominators::compute_with_scratch(function, reusable_cfg.take(), cfg_scratch)
+        });
         let view_aliases =
             collect_view_aliases(function, &indexes.inst_accesses, &base_view, view_places);
         let mutability =
@@ -443,25 +444,30 @@ fn cleanup_inner(
         // 2. Reuse loaded descriptor words across the dominator tree (for
         //    function-wide immutable descriptors) and within each basic block.
         let vreg_count = function.virtual_registers.len();
-        let is_hoisted_vreg = if hoisted_vregs.is_empty() {
-            Vec::new()
-        } else {
-            let mut flags = vec![false; vreg_count];
+        let is_hoisted_vreg = &mut scratch.is_hoisted_vreg;
+        is_hoisted_vreg.clear();
+        if !hoisted_vregs.is_empty() {
+            is_hoisted_vreg.resize(vreg_count, false);
             for &reg in &hoisted_vregs {
-                if let Some(slot) = flags.get_mut(reg.0 as usize) {
+                if let Some(slot) = is_hoisted_vreg.get_mut(reg.0 as usize) {
                     *slot = true;
                 }
             }
-            flags
-        };
+        }
 
         let _ = indexes.exact_arithmetic_operands(function);
         let exact_arithmetic_operands = indexes.exact_arithmetic_operands_slice();
-        let mut substitutions: Vec<Option<VirtualRegisterId>> = Vec::new();
+        let substitutions = &mut scratch.substitutions;
+        substitutions.clear();
         let mut any_substituted = false;
-        let mut visited = vec![false; function.blocks.len()];
+        let visited = &mut scratch.visited;
+        visited.clear();
+        visited.resize(function.blocks.len(), false);
+        let available_words = &mut scratch.available_words;
+        let dom_pool = &mut scratch.dom_pool;
+        dom_pool.clear();
         if let Some(entry_idx) = cfg.entry_idx {
-            let mut available_words: Vec<(DescriptorWordKey, VirtualRegisterId)> = Vec::new();
+            available_words.clear();
             reuse_in_dom_tree(
                 entry_idx,
                 function,
@@ -472,11 +478,12 @@ fn cleanup_inner(
                 cfg,
                 &mutability,
                 foreign_call_ops,
-                &is_hoisted_vreg,
+                is_hoisted_vreg,
                 exact_arithmetic_operands,
-                &mut available_words,
-                &mut visited,
-                &mut substitutions,
+                available_words,
+                dom_pool,
+                visited,
+                substitutions,
                 &mut any_substituted,
             );
         }
@@ -484,7 +491,7 @@ fn cleanup_inner(
             if was_visited {
                 continue;
             }
-            let mut available_words: Vec<(DescriptorWordKey, VirtualRegisterId)> = Vec::new();
+            available_words.clear();
             reuse_in_block(
                 block_idx,
                 function,
@@ -494,16 +501,16 @@ fn cleanup_inner(
                 view_places,
                 &mutability,
                 foreign_call_ops,
-                &is_hoisted_vreg,
+                is_hoisted_vreg,
                 exact_arithmetic_operands,
-                &mut available_words,
-                &mut substitutions,
+                available_words,
+                substitutions,
                 &mut any_substituted,
             );
         }
 
         if any_substituted {
-            apply_substitutions(function, &substitutions);
+            apply_substitutions(function, substitutions);
             indexes.usage.rebuild(function);
             indexes.edge_transported_ready = false;
             indexes.exact_arithmetic_ready = false;
@@ -513,8 +520,10 @@ fn cleanup_inner(
         //    dead pure `CopyI64` (such as unused subslice length copies or copies
         //    freed when a view-descriptor load is deleted).
         let has_settlements = !function.boundary_settlements.is_empty();
-        let mut deleted: Vec<bool> = Vec::new();
-        let mut merged_term_prov: Vec<Option<SelectedInstructionProvenance>> = Vec::new();
+        let deleted = &mut scratch.deleted;
+        deleted.clear();
+        let merged_term_prov = &mut scratch.merged_term_prov;
+        merged_term_prov.clear();
         let mut any_deleted = false;
 
         if has_settlements {
@@ -529,7 +538,8 @@ fn cleanup_inner(
                 settlement_rows.sort_unstable();
             }
         }
-        let mut block_settlement_indices: Vec<usize> = Vec::new();
+        let block_settlement_indices = &mut scratch.block_settlement_indices;
+        block_settlement_indices.clear();
         for (block_idx, block) in function.blocks.iter().enumerate() {
             let term_accepts_prov = terminator_accepts_merged_provenance(&block.terminator);
             let mut saw_barrier_after = false;
@@ -639,7 +649,7 @@ fn cleanup_inner(
 
         if any_deleted {
             flush_merged_terminator_provenance(function, merged_term_prov);
-            remove_deleted_instructions(function, &deleted);
+            remove_deleted_instructions(function, deleted);
             index_pool.store_reusable(indexes);
             any_changed = true;
         } else {
@@ -647,9 +657,11 @@ fn cleanup_inner(
         }
     }
 
-    if forward_local_slot_loads_with_indexes(
+    if forward_local_slot_loads_with_cfg_scratch(
         function,
         &mut shared_cfg,
+        reusable_cfg,
+        cfg_scratch,
         &mut index_pool,
         foreign_call_ops,
     ) {
@@ -663,12 +675,15 @@ fn cleanup_inner(
     ) {
         any_changed = true;
     }
-    if reuse_pure_expressions(
+    if reuse_pure_expressions_with_scratch(
         function,
         callee_saved_fp_regs,
         &mut shared_cfg,
+        reusable_cfg,
+        cfg_scratch,
         &mut index_pool,
         foreign_call_ops,
+        &mut scratch.pure_cse,
     ) {
         any_changed = true;
     }
@@ -677,21 +692,18 @@ fn cleanup_inner(
             function,
             callee_saved_fp_regs,
             &mut shared_cfg,
+            reusable_cfg,
+            cfg_scratch,
             foreign_call_ops,
         )
     {
         any_changed = true;
     }
 
-    let _ = (
-        view_places,
-        borrowed_descriptor_types,
-        foreign_call_ops,
-        settlement_rows,
-    );
-    if let Some(scratch) = scratch {
-        scratch.shared_indexes = index_pool.into_reusable();
+    if shared_cfg.is_some() {
+        scratch.reusable_cfg = shared_cfg;
     }
+    scratch.shared_indexes = index_pool.into_reusable();
     if !any_changed {
         return;
     }
@@ -767,6 +779,7 @@ pub(super) fn entry_block_without_predecessors(function: &SelectedFunction) -> O
 
 const NONE_BLOCK_IDX: u32 = u32::MAX;
 
+#[derive(Default)]
 struct CfgDominators {
     entry_idx: Option<usize>,
     entry_has_preds: bool,
@@ -2003,10 +2016,10 @@ fn can_move_provenance_between(
 
 fn flush_merged_terminator_provenance(
     function: &mut SelectedFunction,
-    merged_term_prov: Vec<Option<SelectedInstructionProvenance>>,
+    merged_term_prov: &mut [Option<SelectedInstructionProvenance>],
 ) {
-    for (block_idx, prov_opt) in merged_term_prov.into_iter().enumerate() {
-        if let Some(prov) = prov_opt {
+    for (block_idx, prov_opt) in merged_term_prov.iter_mut().enumerate() {
+        if let Some(prov) = prov_opt.take() {
             terminator_instruction_mut(&mut function.blocks[block_idx].terminator).provenance =
                 prov;
         }
@@ -2056,23 +2069,23 @@ struct CseContext<'a> {
 
     any_reused: &'a mut bool,
 
-    reach_marks: Vec<u32>,
+    reach_marks: &'a mut Vec<u32>,
 
-    reach_epoch: u32,
+    reach_epoch: &'a mut u32,
 
-    reach_stack: Vec<u32>,
+    reach_stack: &'a mut Vec<u32>,
 
-    local_exprs: ScopedPureExprMap,
+    local_exprs: &'a mut ScopedPureExprMap,
 
-    imm64_stamp: Vec<u32>,
+    imm64_stamp: &'a mut Vec<u32>,
 
-    imm64_val: Vec<u64>,
+    imm64_val: &'a mut Vec<u64>,
 
-    imm64_epoch: u32,
+    imm64_epoch: &'a mut u32,
 
-    cross_call_fp_consts: Vec<((u8, u64), VirtualRegisterId, usize)>,
+    cross_call_fp_consts: &'a mut Vec<((u8, u64), VirtualRegisterId, usize)>,
 
-    extended_fp_consts: Vec<VirtualRegisterId>,
+    extended_fp_consts: &'a mut Vec<VirtualRegisterId>,
 }
 
 mod dominators_and_mutability;
@@ -2089,8 +2102,8 @@ use dominators_and_mutability::{
 use pure_cse::{
     PureExpr, collect_edge_transported_registers, fill_edge_transported_registers,
     fill_exact_arithmetic_operand_registers, integer_value_u64_bits, is_cse_call_barrier,
-    preserves_exact_arithmetic_provenance, resolve_substitution, reuse_pure_expressions,
-    same_register_class_and_type,
+    preserves_exact_arithmetic_provenance, resolve_substitution,
+    reuse_pure_expressions_with_scratch, same_register_class_and_type,
 };
 
 #[cfg(test)]

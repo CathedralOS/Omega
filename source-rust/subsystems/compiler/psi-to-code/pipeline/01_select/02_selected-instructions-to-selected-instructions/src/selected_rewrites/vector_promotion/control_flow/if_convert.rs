@@ -6,7 +6,9 @@
 // and rewrite single-predecessor join `BlockParameter`s so chained selections
 // like `clip3` collapse into straight-line `cmp` + `csel` sequences.
 
-pub(super) use super::flag_reuse::fold_select_flag_reuse;
+pub(super) use super::flag_reuse::{
+    FlagReuseScratch, fold_select_flag_reuse, fold_select_flag_reuse_with_scratch,
+};
 use super::*;
 use selected_instructions::scratch::{StampMap, StampSet};
 

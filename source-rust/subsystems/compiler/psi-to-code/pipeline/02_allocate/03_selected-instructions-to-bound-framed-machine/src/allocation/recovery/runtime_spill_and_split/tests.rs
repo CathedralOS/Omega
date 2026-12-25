@@ -9898,7 +9898,9 @@ fn runtime_spill_and_rematerialization_refuse_borrowed_case_dispatch_pointer() {
         "control constant v0 without Borrowed case pointer should spill"
     );
 
-    // Negative twin with Borrowed { pointer: v0 }: both rematerialization and spill must fail closed.
+    // With Borrowed { pointer: v0 }: rematerialization still fails closed, while
+    // runtime spill admits v0 by emitting an end-of-block reload and rewriting
+    // `structural_case.source.pointer` to the reloaded register.
     let with_case = build_program(true);
     assert!(matches!(
         rematerialize_selected_runtime_value(
@@ -9911,17 +9913,45 @@ fn runtime_spill_and_rematerialization_refuse_borrowed_case_dispatch_pointer() {
         ),
         Err(RuntimeRematerializationError::UnsupportedUse)
     ));
-    assert!(matches!(
-        spill_selected_runtime_value(
-            &with_case,
-            0,
-            VirtualRegisterId(0),
-            &env,
-            budget(),
-            &dominance(&with_case),
-        ),
-        Err(RuntimeSpillError::UnsupportedUse)
-    ));
+    let spilled = spill_selected_runtime_value(
+        &with_case,
+        0,
+        VirtualRegisterId(0),
+        &env,
+        budget(),
+        &dominance(&with_case),
+    )
+    .expect("runtime spill should reload and rewrite Borrowed case dispatch pointer");
+    let rewritten_fn = &spilled.transformed().functions[0];
+    let SelectedTerminator::Jump { successor, .. } = &rewritten_fn.blocks[0].terminator else {
+        panic!("expected Jump terminator");
+    };
+    let case = successor
+        .structural_case
+        .as_ref()
+        .expect("expected preserved structural_case");
+    let selected_instructions::SelectedCaseDispatchSource::Borrowed {
+        pointer: rewritten_pointer,
+        ..
+    } = case.source
+    else {
+        panic!("expected Borrowed case dispatch source");
+    };
+    assert_ne!(
+        rewritten_pointer,
+        VirtualRegisterId(0),
+        "Borrowed case dispatch pointer must be rewritten to the reloaded register"
+    );
+    assert!(
+        rewritten_fn.blocks[0]
+            .instructions
+            .iter()
+            .any(|inst| inst.operands.iter().any(|op| {
+                op.virtual_register == rewritten_pointer
+                    && op.access == register_model::RegisterOperandAccess::Def
+            })),
+        "reloaded Borrowed case dispatch pointer must be defined in the block"
+    );
 }
 
 #[test]

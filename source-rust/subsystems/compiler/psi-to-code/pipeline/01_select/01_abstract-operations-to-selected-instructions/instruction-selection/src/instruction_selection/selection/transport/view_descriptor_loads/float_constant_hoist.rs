@@ -194,6 +194,8 @@ pub(super) fn hoist_loop_float_constants(
     function: &mut SelectedFunction,
     callee_saved_fp_regs: usize,
     shared_cfg: &mut Option<CfgDominators>,
+    reusable_cfg: &mut Option<CfgDominators>,
+    cfg_scratch: &mut super::dominators_and_mutability::CfgDomScratch,
     foreign_call_ops: &[semantic_vocabulary::OperationId],
 ) -> bool {
     let block_count = function.blocks.len();
@@ -218,7 +220,9 @@ pub(super) fn hoist_loop_float_constants(
         return false;
     }
 
-    let cfg = shared_cfg.get_or_insert_with(|| CfgDominators::compute(function));
+    let cfg = shared_cfg.get_or_insert_with(|| {
+        CfgDominators::compute_with_scratch(function, reusable_cfg.take(), cfg_scratch)
+    });
     if !cfg.has_any_loop {
         return false;
     }
@@ -1542,7 +1546,16 @@ mod tests {
             .provenance
             .push_inlined_obligation(MachineId::new(5).unwrap(), ObligationId::new(9).unwrap());
         let mut cfg = None;
-        assert!(!hoist_loop_float_constants(&mut obl_fn, 8, &mut cfg, &[]));
+        let mut reusable_cfg = None;
+        let mut cfg_scratch = super::super::dominators_and_mutability::CfgDomScratch::default();
+        assert!(!hoist_loop_float_constants(
+            &mut obl_fn,
+            8,
+            &mut cfg,
+            &mut reusable_cfg,
+            &mut cfg_scratch,
+            &[]
+        ));
         assert!(obl_fn.blocks[0].instructions.is_empty());
 
         // Negative 2: work-bearing float constant must NOT hoist past CallUnit in same block.
@@ -1559,6 +1572,8 @@ mod tests {
             &mut call_work_fn,
             8,
             &mut cfg,
+            &mut reusable_cfg,
+            &mut cfg_scratch,
             &[]
         ));
         assert!(call_work_fn.blocks[0].instructions.is_empty());
@@ -1573,6 +1588,8 @@ mod tests {
             &mut settled_loop_fn,
             8,
             &mut cfg,
+            &mut reusable_cfg,
+            &mut cfg_scratch,
             &[]
         ));
         assert!(settled_loop_fn.blocks[0].instructions.is_empty());
@@ -1586,6 +1603,8 @@ mod tests {
             &mut settled_pre_fn,
             8,
             &mut cfg,
+            &mut reusable_cfg,
+            &mut cfg_scratch,
             &[]
         ));
         assert!(settled_pre_fn.blocks[0].instructions.is_empty());
@@ -1602,7 +1621,14 @@ mod tests {
             .provenance
             .push_inlined_obligation(MachineId::new(7).unwrap(), ObligationId::new(11).unwrap());
         let mut cfg = None;
-        assert!(hoist_loop_float_constants(&mut ok_fn, 8, &mut cfg, &[]));
+        assert!(hoist_loop_float_constants(
+            &mut ok_fn,
+            8,
+            &mut cfg,
+            &mut reusable_cfg,
+            &mut cfg_scratch,
+            &[]
+        ));
         assert_eq!(ok_fn.blocks[0].instructions.len(), 1);
         let loop_term = terminator_instruction(&ok_fn.blocks[1].terminator);
         assert_eq!(
@@ -1616,7 +1642,14 @@ mod tests {
         let mut ec_fn = build_loop_float_fn(false);
         ec_fn.blocks[1].instructions[0].operands[0].early_clobber = true;
         let mut cfg = None;
-        assert!(!hoist_loop_float_constants(&mut ec_fn, 8, &mut cfg, &[]));
+        assert!(!hoist_loop_float_constants(
+            &mut ec_fn,
+            8,
+            &mut cfg,
+            &mut reusable_cfg,
+            &mut cfg_scratch,
+            &[]
+        ));
         assert!(ec_fn.blocks[0].instructions.is_empty());
 
         // Negative 5: EdgeTransfer preheader or non-Semantic preheader Jump must NOT receive hoisted constants.
@@ -1630,6 +1663,8 @@ mod tests {
             &mut edge_pre_fn,
             8,
             &mut cfg,
+            &mut reusable_cfg,
+            &mut cfg_scratch,
             &[]
         ));
         assert!(edge_pre_fn.blocks[0].instructions.is_empty());
@@ -1645,6 +1680,8 @@ mod tests {
             &mut cont_pre_fn,
             8,
             &mut cfg,
+            &mut reusable_cfg,
+            &mut cfg_scratch,
             &[]
         ));
         assert!(cont_pre_fn.blocks[0].instructions.is_empty());

@@ -48,12 +48,38 @@ pub(super) fn lookup_block_pos(
     None
 }
 
+#[derive(Default)]
+pub(super) struct PressureScratch {
+    exit_seen: Vec<bool>,
+    active_blocks: Vec<usize>,
+    worklist: Vec<usize>,
+    block_to_local: Vec<usize>,
+    local_vreg_ord: StampMap<usize>,
+    block_params: Vec<u64>,
+    use_sets: Vec<u64>,
+    def_sets: Vec<u64>,
+    edge_out_uses: Vec<u64>,
+    live_in: Vec<u64>,
+    live_out: Vec<u64>,
+    live: Vec<u64>,
+    local_succ_offsets: Vec<usize>,
+    local_succ_targets: Vec<usize>,
+    local_pred_counts: Vec<usize>,
+    local_pred_offsets: Vec<usize>,
+    local_pred_targets: Vec<usize>,
+    write_cursors: Vec<usize>,
+    scratch_out: Vec<u64>,
+    liveness_worklist: Vec<usize>,
+    in_worklist: Vec<bool>,
+}
+
 /// Computes the exact peak number of simultaneously live `class_vregs` virtual
 /// registers across all instructions in `ordered` using flat dense bitsets.
 /// Backward liveness is solved over `ordered` together with all blocks
 /// reachable from loop exits so each exit edge carries only the registers
 /// actually live along that exit path (never unioning disjoint exits).
-pub(super) fn compute_loop_peak_class_live(
+#[allow(clippy::too_many_arguments)]
+pub(super) fn compute_loop_peak_class_live_with_scratch(
     function: &SelectedFunction,
     _header: usize,
     in_loop: &[bool],
@@ -64,21 +90,31 @@ pub(super) fn compute_loop_peak_class_live(
     block_index_by_id: &StampMap<usize>,
     class_vreg_ordinal: &StampMap<usize>,
     num_class_vregs: usize,
+    // Optional CSR of `BlockParameter` vregs per block index (avoids scanning all
+    // function virtual registers for every loop).
+    block_params_csr: Option<(&[usize], &[VirtualRegisterId])>,
+    scratch: &mut PressureScratch,
 ) -> usize {
     if num_class_vregs == 0 || ordered.is_empty() {
         return 0;
     }
 
     let num_blocks = function.blocks.len();
-    let loop_count = ordered.len();
-    let words = num_class_vregs.div_ceil(64);
 
     // Collect every outside-loop block reachable from loop exits, then solve
     // backward liveness over `active_blocks = ordered ++ exit_reachable`.
-    let mut exit_seen = vec![false; num_blocks];
-    let mut active_blocks: Vec<usize> = Vec::with_capacity(loop_count + 8);
+    if scratch.exit_seen.len() < num_blocks {
+        scratch.exit_seen.resize(num_blocks, false);
+    }
+    if scratch.block_to_local.len() < num_blocks {
+        scratch.block_to_local.resize(num_blocks, usize::MAX);
+    }
+    let exit_seen = &mut scratch.exit_seen;
+    let active_blocks = &mut scratch.active_blocks;
+    active_blocks.clear();
     active_blocks.extend_from_slice(ordered);
-    let mut worklist: Vec<usize> = Vec::new();
+    let worklist = &mut scratch.worklist;
+    worklist.clear();
     for &b in ordered {
         for &s in succs.neighbors(b) {
             if !in_loop[s] && !exit_seen[s] {
@@ -99,28 +135,91 @@ pub(super) fn compute_loop_peak_class_live(
     }
 
     let active_count = active_blocks.len();
-    let mut block_to_local = vec![usize::MAX; num_blocks];
+    let block_to_local = &mut scratch.block_to_local;
     for (loc, &b) in active_blocks.iter().enumerate() {
         block_to_local[b] = loc;
     }
 
-    let table_words = active_count * words;
-    let mut block_params = vec![0u64; table_words];
-    for r in &function.virtual_registers {
-        if let Some(&ord) = class_vreg_ordinal.get(r.id.0)
-            && let VirtualRegisterOrigin::BlockParameter { block, .. } = r.origin
-            && let Some(b_idx) =
-                lookup_block_pos(&function.blocks, blocks_sorted, block_index_by_id, block)
-            && block_to_local[b_idx] != usize::MAX
-        {
-            let loc = block_to_local[b_idx];
-            bit_set(&mut block_params[loc * words..(loc + 1) * words], ord);
+    // Assign compact local ordinals only to class vregs actually referenced in
+    // `active_blocks` (instructions, terminators, or outgoing edge args). Any
+    // vreg absent from `active_blocks` cannot be live or defined in `ordered`.
+    let local_vreg_ord = &mut scratch.local_vreg_ord;
+    local_vreg_ord.clear();
+    let mut num_local_vregs = 0usize;
+    let mut intern_local = |vreg: VirtualRegisterId| {
+        if class_vreg_ordinal.contains_key(vreg.0) && !local_vreg_ord.contains_key(vreg.0) {
+            local_vreg_ord.insert(vreg.0, num_local_vregs);
+            num_local_vregs += 1;
+        }
+    };
+    for &b in active_blocks.iter() {
+        let block = &function.blocks[b];
+        for inst in &block.instructions {
+            for op in &inst.operands {
+                intern_local(op.virtual_register);
+            }
+        }
+        for op in &terminator_instruction(&block.terminator).operands {
+            intern_local(op.virtual_register);
+        }
+        for succ in terminator_successors(&block.terminator) {
+            successor_registers(succ, |role, reg| {
+                if matches!(
+                    role,
+                    EdgeRegister::Argument | EdgeRegister::Structural | EdgeRegister::Case
+                ) {
+                    intern_local(reg);
+                }
+            });
         }
     }
 
-    let mut use_sets = vec![0u64; table_words];
-    let mut def_sets = vec![0u64; table_words];
-    let mut edge_out_uses = vec![0u64; table_words];
+    if num_local_vregs == 0 {
+        for &b in active_blocks.iter() {
+            exit_seen[b] = false;
+            block_to_local[b] = usize::MAX;
+        }
+        return 0;
+    }
+
+    let words = num_local_vregs.div_ceil(64);
+    let table_words = active_count * words;
+    let block_params = &mut scratch.block_params;
+    block_params.clear();
+    block_params.resize(table_words, 0u64);
+    if let Some((offsets, params)) = block_params_csr {
+        for (loc, &b) in active_blocks.iter().enumerate() {
+            let start = offsets[b];
+            let end = offsets[b + 1];
+            for &param_vreg in &params[start..end] {
+                if let Some(&ord) = local_vreg_ord.get(param_vreg.0) {
+                    bit_set(&mut block_params[loc * words..(loc + 1) * words], ord);
+                }
+            }
+        }
+    } else {
+        for r in &function.virtual_registers {
+            if let Some(&ord) = local_vreg_ord.get(r.id.0)
+                && let VirtualRegisterOrigin::BlockParameter { block, .. } = r.origin
+                && let Some(b_idx) =
+                    lookup_block_pos(&function.blocks, blocks_sorted, block_index_by_id, block)
+                && block_to_local[b_idx] != usize::MAX
+            {
+                let loc = block_to_local[b_idx];
+                bit_set(&mut block_params[loc * words..(loc + 1) * words], ord);
+            }
+        }
+    }
+
+    let use_sets = &mut scratch.use_sets;
+    let def_sets = &mut scratch.def_sets;
+    let edge_out_uses = &mut scratch.edge_out_uses;
+    use_sets.clear();
+    use_sets.resize(table_words, 0u64);
+    def_sets.clear();
+    def_sets.resize(table_words, 0u64);
+    edge_out_uses.clear();
+    edge_out_uses.resize(table_words, 0u64);
 
     for (loc, &b) in active_blocks.iter().enumerate() {
         let block = &function.blocks[b];
@@ -132,7 +231,7 @@ pub(super) fn compute_loop_peak_class_live(
         for inst in &block.instructions {
             for op in &inst.operands {
                 if !matches!(op.access, RegisterOperandAccess::Def)
-                    && let Some(&ord) = class_vreg_ordinal.get(op.virtual_register.0)
+                    && let Some(&ord) = local_vreg_ord.get(op.virtual_register.0)
                     && !bit_test(def_row, ord)
                 {
                     bit_set(use_row, ord);
@@ -142,7 +241,7 @@ pub(super) fn compute_loop_peak_class_live(
                 if matches!(
                     op.access,
                     RegisterOperandAccess::Def | RegisterOperandAccess::UseDef
-                ) && let Some(&ord) = class_vreg_ordinal.get(op.virtual_register.0)
+                ) && let Some(&ord) = local_vreg_ord.get(op.virtual_register.0)
                 {
                     bit_set(def_row, ord);
                 }
@@ -150,7 +249,7 @@ pub(super) fn compute_loop_peak_class_live(
         }
         for op in &terminator_instruction(&block.terminator).operands {
             if !matches!(op.access, RegisterOperandAccess::Def)
-                && let Some(&ord) = class_vreg_ordinal.get(op.virtual_register.0)
+                && let Some(&ord) = local_vreg_ord.get(op.virtual_register.0)
                 && !bit_test(def_row, ord)
             {
                 bit_set(use_row, ord);
@@ -161,7 +260,7 @@ pub(super) fn compute_loop_peak_class_live(
                 if matches!(
                     role,
                     EdgeRegister::Argument | EdgeRegister::Structural | EdgeRegister::Case
-                ) && let Some(&ord) = class_vreg_ordinal.get(reg.0)
+                ) && let Some(&ord) = local_vreg_ord.get(reg.0)
                 {
                     bit_set(edge_row, ord);
                     if !bit_test(def_row, ord) {
@@ -172,60 +271,79 @@ pub(super) fn compute_loop_peak_class_live(
         }
     }
 
-    let mut live_in = vec![0u64; table_words];
-    let mut live_out = vec![0u64; table_words];
-    solve_loop_pressure_liveness_worklist(
+    let live_in = &mut scratch.live_in;
+    let live_out = &mut scratch.live_out;
+    live_in.clear();
+    live_in.resize(table_words, 0u64);
+    live_out.clear();
+    live_out.resize(table_words, 0u64);
+    solve_loop_pressure_liveness_worklist_with_scratch(
         active_count,
         words,
-        &active_blocks,
-        &block_to_local,
+        active_blocks,
+        block_to_local,
         succs,
-        &block_params,
-        &edge_out_uses,
-        &use_sets,
-        &def_sets,
-        &mut live_in,
-        &mut live_out,
+        block_params,
+        edge_out_uses,
+        use_sets,
+        def_sets,
+        live_in,
+        live_out,
+        &mut scratch.local_succ_offsets,
+        &mut scratch.local_succ_targets,
+        &mut scratch.local_pred_counts,
+        &mut scratch.local_pred_offsets,
+        &mut scratch.local_pred_targets,
+        &mut scratch.write_cursors,
+        &mut scratch.scratch_out,
+        &mut scratch.liveness_worklist,
+        &mut scratch.in_worklist,
     );
 
     let mut peak = 0usize;
-    let mut live = vec![0u64; words];
+    let live = &mut scratch.live;
+    live.clear();
+    live.resize(words, 0u64);
     for (loc, &b) in ordered.iter().enumerate() {
         let block = &function.blocks[b];
         live.copy_from_slice(&live_out[loc * words..(loc + 1) * words]);
         for op in &terminator_instruction(&block.terminator).operands {
             if !matches!(op.access, RegisterOperandAccess::Def)
-                && let Some(&ord) = class_vreg_ordinal.get(op.virtual_register.0)
+                && let Some(&ord) = local_vreg_ord.get(op.virtual_register.0)
             {
-                bit_set(&mut live, ord);
+                bit_set(live, ord);
             }
         }
-        peak = peak.max(bit_count(&live));
+        peak = peak.max(bit_count(live));
         for inst in block.instructions.iter().rev() {
             for op in &inst.operands {
                 if matches!(op.access, RegisterOperandAccess::Def)
-                    && let Some(&ord) = class_vreg_ordinal.get(op.virtual_register.0)
+                    && let Some(&ord) = local_vreg_ord.get(op.virtual_register.0)
                 {
-                    bit_set(&mut live, ord);
+                    bit_set(live, ord);
                 }
             }
-            peak = peak.max(bit_count(&live));
+            peak = peak.max(bit_count(live));
             for op in &inst.operands {
                 if matches!(op.access, RegisterOperandAccess::Def)
-                    && let Some(&ord) = class_vreg_ordinal.get(op.virtual_register.0)
+                    && let Some(&ord) = local_vreg_ord.get(op.virtual_register.0)
                 {
-                    bit_clear(&mut live, ord);
+                    bit_clear(live, ord);
                 }
             }
             for op in &inst.operands {
                 if !matches!(op.access, RegisterOperandAccess::Def)
-                    && let Some(&ord) = class_vreg_ordinal.get(op.virtual_register.0)
+                    && let Some(&ord) = local_vreg_ord.get(op.virtual_register.0)
                 {
-                    bit_set(&mut live, ord);
+                    bit_set(live, ord);
                 }
             }
-            peak = peak.max(bit_count(&live));
+            peak = peak.max(bit_count(live));
         }
+    }
+    for &b in active_blocks.iter() {
+        exit_seen[b] = false;
+        block_to_local[b] = usize::MAX;
     }
     peak
 }
@@ -268,24 +386,58 @@ impl FlatBlockGraph {
     }
 }
 
-/// Computes O(B)-space Cooper-Harvey-Kennedy immediate dominators and Euler-tour
-/// `(dom_tin, dom_tout)` intervals, returning `None` immediately when DFS reverse
-/// postorder proves the reachable CFG is acyclic (no backedge `u -> v` with
-/// `rpo_pos[v] <= rpo_pos[u]`).
+#[derive(Default)]
+pub(super) struct DominatorScratch {
+    visited: Vec<bool>,
+    pub(super) rpo: Vec<usize>,
+    stack: Vec<(usize, bool)>,
+    pub(super) rpo_pos: Vec<usize>,
+}
+
 pub(super) fn compute_dominators_if_cyclic(
     num_blocks: usize,
     entry_idx: usize,
     preds: &FlatBlockGraph,
     succs: &FlatBlockGraph,
 ) -> Option<Dominators> {
-    if num_blocks == 0 || entry_idx >= num_blocks {
+    let mut scratch = DominatorScratch::default();
+    compute_dominators_if_cyclic_with_scratch(num_blocks, entry_idx, preds, succs, &mut scratch)
+}
+
+/// Computes O(B)-space Cooper-Harvey-Kennedy immediate dominators and Euler-tour
+/// `(dom_tin, dom_tout)` intervals, returning `None` immediately when DFS reverse
+/// postorder proves the reachable CFG is acyclic (no backedge `u -> v` with
+/// `rpo_pos[v] <= rpo_pos[u]`).
+pub(super) fn compute_dominators_if_cyclic_with_scratch(
+    num_blocks: usize,
+    entry_idx: usize,
+    preds: &FlatBlockGraph,
+    succs: &FlatBlockGraph,
+    scratch: &mut DominatorScratch,
+) -> Option<Dominators> {
+    if !has_backedge_rpo_with_scratch(num_blocks, entry_idx, succs, scratch) {
         return None;
     }
+    compute_dominators_from_rpo(num_blocks, entry_idx, preds, &scratch.rpo, &scratch.rpo_pos)
+}
 
-    // Reverse postorder from entry_idx for fast convergence and DAG check.
-    let mut visited = vec![false; num_blocks];
-    let mut rpo = Vec::with_capacity(num_blocks);
-    let mut stack: Vec<(usize, bool)> = vec![(entry_idx, false)];
+pub(super) fn has_backedge_rpo_with_scratch(
+    num_blocks: usize,
+    entry_idx: usize,
+    succs: &FlatBlockGraph,
+    scratch: &mut DominatorScratch,
+) -> bool {
+    if num_blocks == 0 || entry_idx >= num_blocks {
+        return false;
+    }
+    let visited = &mut scratch.visited;
+    visited.clear();
+    visited.resize(num_blocks, false);
+    let rpo = &mut scratch.rpo;
+    rpo.clear();
+    let stack = &mut scratch.stack;
+    stack.clear();
+    stack.push((entry_idx, false));
     while let Some((u, expanded)) = stack.pop() {
         if expanded {
             rpo.push(u);
@@ -304,21 +456,28 @@ pub(super) fn compute_dominators_if_cyclic(
     }
     rpo.reverse();
 
-    let mut rpo_pos = vec![usize::MAX; num_blocks];
+    let rpo_pos = &mut scratch.rpo_pos;
+    rpo_pos.clear();
+    rpo_pos.resize(num_blocks, usize::MAX);
     for (pos, &block) in rpo.iter().enumerate() {
         rpo_pos[block] = pos;
     }
-    let has_backedge = rpo.iter().any(|&u| {
+    rpo.iter().any(|&u| {
         let u_pos = rpo_pos[u];
         succs
             .neighbors(u)
             .iter()
             .any(|&v| visited[v] && rpo_pos[v] <= u_pos)
-    });
-    if !has_backedge {
-        return None;
-    }
+    })
+}
 
+pub(super) fn compute_dominators_from_rpo(
+    num_blocks: usize,
+    entry_idx: usize,
+    preds: &FlatBlockGraph,
+    rpo: &[usize],
+    rpo_pos: &[usize],
+) -> Option<Dominators> {
     if rpo.len() <= 1 {
         let mut dom_tin = vec![0u32; num_blocks];
         let mut dom_tout = vec![0u32; num_blocks];
@@ -410,6 +569,8 @@ pub(super) fn dominates(doms: &Dominators, a: usize, b: usize) -> bool {
     doms.dominates(a, b)
 }
 
+#[cfg(test)]
+#[allow(clippy::too_many_arguments)]
 pub(super) fn solve_loop_pressure_liveness_worklist(
     local_count: usize,
     words_per_block: usize,
@@ -423,12 +584,70 @@ pub(super) fn solve_loop_pressure_liveness_worklist(
     live_in: &mut [u64],
     live_out: &mut [u64],
 ) {
+    let mut local_succ_offsets = Vec::new();
+    let mut local_succ_targets = Vec::new();
+    let mut local_pred_counts = Vec::new();
+    let mut local_pred_offsets = Vec::new();
+    let mut local_pred_targets = Vec::new();
+    let mut write_cursors = Vec::new();
+    let mut scratch_out = Vec::new();
+    let mut worklist = Vec::new();
+    let mut in_worklist = Vec::new();
+    solve_loop_pressure_liveness_worklist_with_scratch(
+        local_count,
+        words_per_block,
+        ordered,
+        block_to_local,
+        succs,
+        block_params,
+        edge_out_uses,
+        use_sets,
+        def_sets,
+        live_in,
+        live_out,
+        &mut local_succ_offsets,
+        &mut local_succ_targets,
+        &mut local_pred_counts,
+        &mut local_pred_offsets,
+        &mut local_pred_targets,
+        &mut write_cursors,
+        &mut scratch_out,
+        &mut worklist,
+        &mut in_worklist,
+    );
+}
+
+#[allow(clippy::too_many_arguments)]
+fn solve_loop_pressure_liveness_worklist_with_scratch(
+    local_count: usize,
+    words_per_block: usize,
+    ordered: &[usize],
+    block_to_local: &[usize],
+    succs: &FlatBlockGraph,
+    block_params: &[u64],
+    edge_out_uses: &[u64],
+    use_sets: &[u64],
+    def_sets: &[u64],
+    live_in: &mut [u64],
+    live_out: &mut [u64],
+    local_succ_offsets: &mut Vec<usize>,
+    local_succ_targets: &mut Vec<usize>,
+    local_pred_counts: &mut Vec<usize>,
+    local_pred_offsets: &mut Vec<usize>,
+    local_pred_targets: &mut Vec<usize>,
+    write_cursors: &mut Vec<usize>,
+    scratch_out: &mut Vec<u64>,
+    worklist: &mut Vec<usize>,
+    in_worklist: &mut Vec<bool>,
+) {
     if local_count == 0 || words_per_block == 0 {
         return;
     }
-    let mut local_succ_offsets = Vec::with_capacity(local_count + 1);
-    let mut local_succ_targets = Vec::with_capacity(local_count.saturating_mul(2));
-    let mut local_pred_counts = vec![0usize; local_count];
+    local_succ_offsets.clear();
+    local_succ_offsets.reserve(local_count + 1);
+    local_succ_targets.clear();
+    local_pred_counts.clear();
+    local_pred_counts.resize(local_count, 0usize);
     for &block_index in ordered {
         local_succ_offsets.push(local_succ_targets.len());
         for &succ_block in succs.neighbors(block_index) {
@@ -441,15 +660,18 @@ pub(super) fn solve_loop_pressure_liveness_worklist(
     }
     local_succ_offsets.push(local_succ_targets.len());
 
-    let mut local_pred_offsets = Vec::with_capacity(local_count + 1);
+    local_pred_offsets.clear();
+    local_pred_offsets.reserve(local_count + 1);
     let mut running_offset = 0usize;
-    for &count in &local_pred_counts {
+    for &count in local_pred_counts.iter() {
         local_pred_offsets.push(running_offset);
         running_offset += count;
     }
     local_pred_offsets.push(running_offset);
-    let mut local_pred_targets = vec![0usize; running_offset];
-    let mut write_cursors = local_pred_offsets[..local_count].to_vec();
+    local_pred_targets.clear();
+    local_pred_targets.resize(running_offset, 0usize);
+    write_cursors.clear();
+    write_cursors.extend_from_slice(&local_pred_offsets[..local_count]);
     for local_block in 0..local_count {
         for &succ_local in &local_succ_targets
             [local_succ_offsets[local_block]..local_succ_offsets[local_block + 1]]
@@ -460,10 +682,13 @@ pub(super) fn solve_loop_pressure_liveness_worklist(
         }
     }
 
-    let mut scratch_out = vec![0u64; words_per_block];
+    scratch_out.clear();
+    scratch_out.resize(words_per_block, 0u64);
     // Seed 0..local_count so LIFO pops visit reverse order first.
-    let mut worklist: Vec<usize> = (0..local_count).collect();
-    let mut in_worklist = vec![true; local_count];
+    worklist.clear();
+    worklist.extend(0..local_count);
+    in_worklist.clear();
+    in_worklist.resize(local_count, true);
     while let Some(local_block) = worklist.pop() {
         in_worklist[local_block] = false;
         scratch_out.fill(0);
@@ -480,7 +705,7 @@ pub(super) fn solve_loop_pressure_liveness_worklist(
         for word_index in 0..words_per_block {
             scratch_out[word_index] |= edge_out_uses[local_base + word_index];
         }
-        live_out[local_base..local_base + words_per_block].copy_from_slice(&scratch_out);
+        live_out[local_base..local_base + words_per_block].copy_from_slice(scratch_out);
 
         let mut live_in_changed = false;
         for word_index in 0..words_per_block {

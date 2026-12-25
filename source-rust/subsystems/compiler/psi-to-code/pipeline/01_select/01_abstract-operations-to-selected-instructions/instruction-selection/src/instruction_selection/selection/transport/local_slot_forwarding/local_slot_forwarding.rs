@@ -316,12 +316,23 @@ pub(super) fn forward_local_slot_loads(
 ) -> bool {
     let foreign_ops = super::collect_sorted_foreign_call_operations(function);
     let mut index_pool = CleanupIndexPool::default();
-    forward_local_slot_loads_with_indexes(function, shared_cfg, &mut index_pool, &foreign_ops)
+    let mut reusable_cfg = None;
+    let mut cfg_scratch = super::dominators_and_mutability::CfgDomScratch::default();
+    forward_local_slot_loads_with_cfg_scratch(
+        function,
+        shared_cfg,
+        &mut reusable_cfg,
+        &mut cfg_scratch,
+        &mut index_pool,
+        &foreign_ops,
+    )
 }
 
-pub(super) fn forward_local_slot_loads_with_indexes(
+pub(super) fn forward_local_slot_loads_with_cfg_scratch(
     function: &mut SelectedFunction,
     shared_cfg: &mut Option<CfgDominators>,
+    reusable_cfg: &mut Option<CfgDominators>,
+    cfg_scratch: &mut super::dominators_and_mutability::CfgDomScratch,
     index_pool: &mut CleanupIndexPool,
     sorted_foreign_ops: &[semantic_vocabulary::OperationId],
 ) -> bool {
@@ -380,10 +391,15 @@ pub(super) fn forward_local_slot_loads_with_indexes(
     let mut indexes = index_pool.take_or_rebuild(function);
     let _ = indexes.edge_transported(function);
     let _ = indexes.exact_arithmetic_operands(function);
+    let _ = indexes.origin_index(function);
     let inst_accesses = &indexes.inst_accesses;
     let usage = &indexes.usage;
     let edge_transported = indexes.edge_transported_slice();
     let exact_arithmetic_operands = indexes.exact_arithmetic_operands_slice();
+    let origin_index = indexes
+        .origin_index
+        .as_ref()
+        .expect("origin index initialized above");
     let known_zero_ext_bytes = if has_narrow_load {
         compute_known_zero_extended_bytes(function, usage)
     } else {
@@ -597,11 +613,11 @@ pub(super) fn forward_local_slot_loads_with_indexes(
         }
     }
 
-    let cfg = shared_cfg.get_or_insert_with(|| CfgDominators::compute(function));
+    let cfg = shared_cfg.get_or_insert_with(|| {
+        CfgDominators::compute_with_scratch(function, reusable_cfg.take(), cfg_scratch)
+    });
     let edge_pred_counts = &cfg.edge_pred_counts;
 
-    let origin_index =
-        selected_instructions::compaction::OriginInstructionIndex::from_function(function);
     let mut substitutions: Vec<Option<VirtualRegisterId>> = Vec::new();
     let mut deleted: Vec<bool> = Vec::new();
     let mut merged_term_prov: Vec<Option<selected_instructions::SelectedInstructionProvenance>> =
@@ -1043,7 +1059,7 @@ pub(super) fn forward_local_slot_loads_with_indexes(
         usage,
         edge_transported,
         exact_arithmetic_operands,
-        origin_index: &origin_index,
+        origin_index,
         known_zero_ext_bytes: &known_zero_ext_bytes,
         non_return_fixed: &non_return_fixed,
         return_fixed_uses: &return_fixed_uses,
@@ -1082,7 +1098,7 @@ pub(super) fn forward_local_slot_loads_with_indexes(
         }
     }
     apply_substitutions(function, &substitutions);
-    flush_merged_terminator_provenance(function, merged_term_prov);
+    flush_merged_terminator_provenance(function, &mut merged_term_prov);
     remove_deleted_instructions(function, &deleted);
     index_pool.store_reusable(indexes);
     true

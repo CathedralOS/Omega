@@ -150,78 +150,87 @@ fn is_multi_def_vreg(is_multi_def: &[bool], vreg: VirtualRegisterId) -> bool {
     is_multi_def.get(vreg.0 as usize) != Some(&false)
 }
 
-fn count_function_vreg_uses_and_multi_def(function: &SelectedFunction) -> (Vec<usize>, Vec<bool>) {
+fn count_function_vreg_uses_and_multi_def_into(
+    function: &SelectedFunction,
+    uses: &mut Vec<usize>,
+    def_counts: &mut Vec<u8>,
+    block_entry_param_seen: &mut StampSet,
+    is_multi_def: &mut Vec<bool>,
+) {
     let cap = function
         .virtual_registers
         .iter()
         .map(|r| r.id.0 as usize + 1)
         .max()
         .unwrap_or(0);
-    let mut uses = vec![0usize; cap];
-    let mut def_counts = vec![0u8; cap];
-    let mut block_entry_param_seen = StampSet::new();
+    uses.clear();
+    uses.resize(cap, 0usize);
+    def_counts.clear();
+    def_counts.resize(cap, 0u8);
+    block_entry_param_seen.clear();
     for reg in &function.virtual_registers {
         if reg.origin.is_entry_defined()
             || reg.entry_fixed_view.is_some()
             || (matches!(reg.origin, VirtualRegisterOrigin::BlockParameter { .. })
                 && block_entry_param_seen.insert(reg.id.0))
         {
-            bump_vreg_def(&mut def_counts, reg.id);
+            bump_vreg_def(def_counts, reg.id);
         }
         if let VirtualRegisterOrigin::SpillAddress { register, .. } = reg.origin {
-            bump_vreg_use(&mut uses, register);
+            bump_vreg_use(uses, register);
         }
     }
     for slot in &function.local_storage_slots {
         if let LocalStorageSlotId::Spill { register } = slot.id {
-            bump_vreg_use(&mut uses, register);
+            bump_vreg_use(uses, register);
         }
     }
     for access in &function.memory_accesses {
         if let Some(register) = spill_register_of_memory_access(access.role) {
-            bump_vreg_use(&mut uses, register);
+            bump_vreg_use(uses, register);
         }
     }
     for block in function.blocks.iter() {
         for inst in &block.instructions {
             for op in &inst.operands {
                 if !matches!(op.access, RegisterOperandAccess::Def) {
-                    bump_vreg_use(&mut uses, op.virtual_register);
+                    bump_vreg_use(uses, op.virtual_register);
                 }
                 if matches!(
                     op.access,
                     RegisterOperandAccess::Def | RegisterOperandAccess::UseDef
                 ) {
-                    bump_vreg_def(&mut def_counts, op.virtual_register);
+                    bump_vreg_def(def_counts, op.virtual_register);
                 }
             }
         }
         for op in &terminator_instruction(&block.terminator).operands {
             if !matches!(op.access, RegisterOperandAccess::Def) {
-                bump_vreg_use(&mut uses, op.virtual_register);
+                bump_vreg_use(uses, op.virtual_register);
             }
             if matches!(
                 op.access,
                 RegisterOperandAccess::Def | RegisterOperandAccess::UseDef
             ) {
-                bump_vreg_def(&mut def_counts, op.virtual_register);
+                bump_vreg_def(def_counts, op.virtual_register);
             }
         }
         for succ in terminator_successors(&block.terminator) {
             successor_registers(succ, |role, register| match role {
                 EdgeRegister::Argument | EdgeRegister::Structural | EdgeRegister::Case => {
-                    bump_vreg_use(&mut uses, register);
+                    bump_vreg_use(uses, register);
                 }
                 EdgeRegister::Parameter | EdgeRegister::CaseParameter => {
                     if block_entry_param_seen.insert(register.0) {
-                        bump_vreg_def(&mut def_counts, register);
+                        bump_vreg_def(def_counts, register);
                     }
                 }
             });
         }
     }
-    let is_multi_def = def_counts.into_iter().map(|c| c > 1).collect();
-    (uses, is_multi_def)
+    is_multi_def.clear();
+    is_multi_def.reserve(def_counts.len());
+    is_multi_def.extend(def_counts.iter().map(|&c| c > 1));
 }
 
 use selected_instructions::compaction::OriginInstructionIndex;
@@ -299,10 +308,38 @@ fn can_swap_live_compare_for_branch(
 /// For example, two selects on `off_s >= rng1` collapse from
 /// `cmp; cset b, hs; sub; cmp b, #0; csel; cmp b, #0; csel`
 /// into `cmp; sub; csel hs; csel hs`.
+#[derive(Default)]
+pub(in crate::selected_rewrites::vector_promotion) struct FlagReuseScratch {
+    mem_access_insts: StampSet,
+    settled_blocks: StampSet,
+    use_counts: Vec<usize>,
+    def_counts: Vec<u8>,
+    block_entry_param_seen: StampSet,
+    is_multi_def: Vec<bool>,
+    global_const_01: StampMap<u8>,
+    rehomed_origins: Vec<(VirtualRegisterId, SelectedInstructionId, u16)>,
+    const_01: StampMap<u8>,
+    bool_producers: StampMap<SelectI64Condition>,
+    saved_bool_compares: StampMap<SavedBoolCompare>,
+    saved_bool_keys: Vec<VirtualRegisterId>,
+    delete: Vec<bool>,
+    consumer_rewrites: Vec<(usize, SelectedInstructionKind)>,
+}
+
 pub(super) fn fold_select_flag_reuse(
     function: &mut SelectedFunction,
     environment: &ValidatedTargetRegisterEnvironment,
     keys: &SelectedConstraintKeys,
+) -> bool {
+    let mut scratch = FlagReuseScratch::default();
+    fold_select_flag_reuse_with_scratch(function, environment, keys, &mut scratch)
+}
+
+pub(super) fn fold_select_flag_reuse_with_scratch(
+    function: &mut SelectedFunction,
+    environment: &ValidatedTargetRegisterEnvironment,
+    keys: &SelectedConstraintKeys,
+    scratch: &mut FlagReuseScratch,
 ) -> bool {
     let Some(select_key) = keys.select_i64 else {
         return false;
@@ -356,22 +393,39 @@ pub(super) fn fold_select_flag_reuse(
             && row.clobbers.is_empty()
     });
 
-    let mut mem_access_insts = StampSet::new();
+    let mem_access_insts = &mut scratch.mem_access_insts;
+    mem_access_insts.clear();
     for access in &function.memory_accesses {
         mem_access_insts.insert(access.instruction.0);
     }
     let has_mem_accesses = !function.memory_accesses.is_empty();
     let origin_index = OriginInstructionIndex::from_function(function);
-    let (has_settlements, settled_blocks) = super::cleanup::collect_settled_blocks(function);
-    let (mut use_counts, is_multi_def) = count_function_vreg_uses_and_multi_def(function);
+    let has_settlements = !function.boundary_settlements.is_empty();
+    let settled_blocks = &mut scratch.settled_blocks;
+    settled_blocks.clear();
+    if has_settlements {
+        for settlement in &function.boundary_settlements {
+            settled_blocks.insert(settlement.block.0);
+        }
+    }
+    count_function_vreg_uses_and_multi_def_into(
+        function,
+        &mut scratch.use_counts,
+        &mut scratch.def_counts,
+        &mut scratch.block_entry_param_seen,
+        &mut scratch.is_multi_def,
+    );
+    let use_counts = &mut scratch.use_counts;
+    let is_multi_def = &scratch.is_multi_def;
     let flags_live_on_entry = compute_flags_live_on_entry(&function.blocks, nzcv_units);
-    let mut global_const_01: StampMap<u8> = StampMap::new();
+    let global_const_01 = &mut scratch.global_const_01;
+    global_const_01.clear();
     for block in &function.blocks {
         for inst in &block.instructions {
             if let SelectedInstructionKind::MaterializeI64 { value } = inst.kind
                 && inst.operands.len() == 1
                 && inst.operands[0].access == RegisterOperandAccess::Def
-                && !is_multi_def_vreg(&is_multi_def, inst.operands[0].virtual_register)
+                && !is_multi_def_vreg(is_multi_def, inst.operands[0].virtual_register)
             {
                 match value {
                     IntegerValue::Unsigned(0) | IntegerValue::Signed(0) => {
@@ -385,16 +439,18 @@ pub(super) fn fold_select_flag_reuse(
             }
         }
     }
-    let mut rehomed_origins: Vec<(VirtualRegisterId, SelectedInstructionId, u16)> = Vec::new();
+    let rehomed_origins = &mut scratch.rehomed_origins;
+    rehomed_origins.clear();
     let mut changed = false;
 
     // Reusable per-block O(1) scratch maps/buffers hoisted out of the block loop.
-    let mut const_01: StampMap<u8> = StampMap::new();
-    let mut bool_producers: StampMap<SelectI64Condition> = StampMap::new();
-    let mut saved_bool_compares: StampMap<SavedBoolCompare> = StampMap::new();
-    let mut saved_bool_keys: Vec<VirtualRegisterId> = Vec::new();
-    let mut delete: Vec<bool> = Vec::new();
-    let mut consumer_rewrites: Vec<(usize, SelectedInstructionKind)> = Vec::new();
+    let const_01 = &mut scratch.const_01;
+    let bool_producers = &mut scratch.bool_producers;
+    let saved_bool_compares = &mut scratch.saved_bool_compares;
+    let saved_bool_keys = &mut scratch.saved_bool_keys;
+    let delete = &mut scratch.delete;
+    let consumer_rewrites = &mut scratch.consumer_rewrites;
+    consumer_rewrites.clear();
 
     for block in function.blocks.iter_mut() {
         let len = block.instructions.len();
@@ -442,7 +498,7 @@ pub(super) fn fold_select_flag_reuse(
                                 .clobbers
                                 .iter()
                                 .all(|u| cur_inst.clobbers.contains(u));
-                        let uses = vreg_use_count(&use_counts, cond_vreg);
+                        let uses = vreg_use_count(use_counts, cond_vreg);
                         let worth_resinking =
                             uses <= 2 || !matches!(saved.cmp, LiveCompare::Pair(..));
                         (cmp_ok && worth_resinking).then_some((saved.cond, Some(saved)))
@@ -643,8 +699,8 @@ pub(super) fn fold_select_flag_reuse(
                                     cmp_idx,
                                     i,
                                     cond_vreg,
-                                    &use_counts,
-                                    &is_multi_def,
+                                    use_counts,
+                                    is_multi_def,
                                     nzcv_units,
                                 )
                             {
@@ -704,7 +760,7 @@ pub(super) fn fold_select_flag_reuse(
                     && (!deletes_current_compare || !origin_index.has_any(block.instructions[i].id))
                     && delete_provenance_ok
                 {
-                    for &(j, new_kind) in &consumer_rewrites {
+                    for &(j, new_kind) in consumer_rewrites.iter() {
                         block.instructions[j].kind = new_kind;
                     }
                     if let Some(saved) = resink_cmp {
@@ -720,9 +776,9 @@ pub(super) fn fold_select_flag_reuse(
                         if swap_cmp_for_term == Some(i) {
                             swap_compare_pair_operands(dst_inst);
                         }
-                        dec_vreg_use(&mut use_counts, cond_vreg);
+                        dec_vreg_use(use_counts, cond_vreg);
                         for op in &dst_inst.operands {
-                            bump_vreg_use(&mut use_counts, op.virtual_register);
+                            bump_vreg_use(use_counts, op.virtual_register);
                         }
                         bool_producers.clear();
                         live_negated_bool = None;
@@ -760,7 +816,7 @@ pub(super) fn fold_select_flag_reuse(
                             );
                         }
                         delete[i] = true;
-                        dec_vreg_use(&mut use_counts, cond_vreg);
+                        dec_vreg_use(use_counts, cond_vreg);
                     }
                     if let Some(new_cond) = term_new_cond {
                         let (mut term_inst, taken, fallthrough) = match block.terminator.clone() {
@@ -904,7 +960,7 @@ pub(super) fn fold_select_flag_reuse(
                     merge_provenance_data(&mut block.instructions[prev_idx].provenance, dup_prov);
                     delete[i] = true;
                     for op in &block.instructions[i].operands {
-                        dec_vreg_use(&mut use_counts, op.virtual_register);
+                        dec_vreg_use(use_counts, op.virtual_register);
                     }
                     block_changed = true;
                     continue;
@@ -1005,7 +1061,7 @@ pub(super) fn fold_select_flag_reuse(
                         );
                         delete[i] = true;
                         for op in &block.instructions[i].operands {
-                            dec_vreg_use(&mut use_counts, op.virtual_register);
+                            dec_vreg_use(use_counts, op.virtual_register);
                         }
                         block_changed = true;
                         continue;
@@ -1102,18 +1158,13 @@ pub(super) fn fold_select_flag_reuse(
                             if kind == SelectedInstructionKind::MaterializeBooleanEqual
                                 && let Some(neg_saved) = live_negated_bool
                             {
-                                record_saved(
-                                    dst,
-                                    neg_saved,
-                                    &mut saved_bool_compares,
-                                    &mut saved_bool_keys,
-                                );
+                                record_saved(dst, neg_saved, saved_bool_compares, saved_bool_keys);
                             } else if let Some((cmp_idx, cmp)) = live_cmp {
                                 record_saved(
                                     dst,
                                     SavedBoolCompare { cmp_idx, cmp, cond },
-                                    &mut saved_bool_compares,
-                                    &mut saved_bool_keys,
+                                    saved_bool_compares,
+                                    saved_bool_keys,
                                 );
                             }
                         }
@@ -1146,7 +1197,7 @@ pub(super) fn fold_select_flag_reuse(
                             inst_mut.implicit_uses = (crow.implicit_uses.as_slice()).into();
                             inst_mut.implicit_defs = (crow.implicit_defs.as_slice()).into();
                             inst_mut.clobbers = (crow.clobbers.as_slice()).into();
-                            dec_vreg_use(&mut use_counts, true_vreg);
+                            dec_vreg_use(use_counts, true_vreg);
                             rehomed_origins.push((dst, inst_id, 1));
                             block_changed = true;
                         } else {
@@ -1227,8 +1278,8 @@ pub(super) fn fold_select_flag_reuse(
                                         inst_mut.implicit_defs =
                                             (mrow.implicit_defs.as_slice()).into();
                                         inst_mut.clobbers = (mrow.clobbers.as_slice()).into();
-                                        dec_vreg_use(&mut use_counts, true_vreg);
-                                        dec_vreg_use(&mut use_counts, false_vreg);
+                                        dec_vreg_use(use_counts, true_vreg);
+                                        dec_vreg_use(use_counts, false_vreg);
                                         rehomed_origins.push((dst, inst_id, 0));
                                         block_changed = true;
                                     }
@@ -1242,8 +1293,8 @@ pub(super) fn fold_select_flag_reuse(
                                             cmp,
                                             cond: eff_cond,
                                         },
-                                        &mut saved_bool_compares,
-                                        &mut saved_bool_keys,
+                                        saved_bool_compares,
+                                        saved_bool_keys,
                                     );
                                 }
                             }
@@ -1260,12 +1311,7 @@ pub(super) fn fold_select_flag_reuse(
                             bool_producers.insert(dst.0, cond);
                         }
                         if let Some(&saved) = saved_bool_compares.get(src.0) {
-                            record_saved(
-                                dst,
-                                saved,
-                                &mut saved_bool_compares,
-                                &mut saved_bool_keys,
-                            );
+                            record_saved(dst, saved, saved_bool_compares, saved_bool_keys);
                         }
                         if let Some(&c) = const_01.get(src.0) {
                             const_01.insert(dst.0, c);
@@ -1314,8 +1360,8 @@ pub(super) fn fold_select_flag_reuse(
                 };
                 if defs.next().is_some()
                     || origin_index.has_other(inst.id, def_op.virtual_register)
-                    || is_multi_def_vreg(&is_multi_def, def_op.virtual_register)
-                    || vreg_use_count(&use_counts, def_op.virtual_register) != 0
+                    || is_multi_def_vreg(is_multi_def, def_op.virtual_register)
+                    || vreg_use_count(use_counts, def_op.virtual_register) != 0
                 {
                     continue;
                 }
@@ -1357,7 +1403,7 @@ pub(super) fn fold_select_flag_reuse(
                 }
                 for op in &inst.operands {
                     if op.access == RegisterOperandAccess::Use {
-                        dec_vreg_use(&mut use_counts, op.virtual_register);
+                        dec_vreg_use(use_counts, op.virtual_register);
                     }
                 }
                 let dead_prov = std::mem::take(&mut block.instructions[i].provenance);
@@ -1408,7 +1454,7 @@ pub(super) fn fold_select_flag_reuse(
                     };
                     if can_transfer {
                         for op in &inst.operands {
-                            dec_vreg_use(&mut use_counts, op.virtual_register);
+                            dec_vreg_use(use_counts, op.virtual_register);
                         }
                         let dead_prov = std::mem::take(&mut block.instructions[i].provenance);
                         if let Some(host_idx) = later_host {
@@ -1595,7 +1641,17 @@ mod tests {
             }],
             Vec::new().into(),
         );
-        let (counted_uses, _) = count_function_vreg_uses_and_multi_def(&func);
+        let mut counted_uses = Vec::new();
+        let mut def_counts = Vec::new();
+        let mut block_entry_param_seen = StampSet::default();
+        let mut is_multi_def = Vec::new();
+        count_function_vreg_uses_and_multi_def_into(
+            &func,
+            &mut counted_uses,
+            &mut def_counts,
+            &mut block_entry_param_seen,
+            &mut is_multi_def,
+        );
         assert_eq!(vreg_use_count(&counted_uses, VirtualRegisterId(0)), 1);
         assert_eq!(vreg_use_count(&counted_uses, VirtualRegisterId(1)), 1);
         assert_eq!(vreg_use_count(&counted_uses, VirtualRegisterId(2)), 1);

@@ -371,6 +371,10 @@ fn restore_case_source(
         (
             legalized_operations::LegalizedStructuralCaseSource::BlockParameter {
                 declaration, ..
+            }
+            | legalized_operations::LegalizedStructuralCaseSource::BorrowedParameter {
+                declaration,
+                ..
             },
             StolenTerminatorVectors::Parameter(vectors),
         ) => {
@@ -457,5 +461,64 @@ pub(super) fn restore_terminator_vectors(
         | Terminator::Conditional { .. } => {
             unreachable!("stolen terminator vectors require Return or StructuralCase");
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use semantic_vocabulary::{PlaceId, StructuralDomainId, StructuralTypeId};
+    use terminal_psi::{StructuralAccess, StructuralMultiplicity, StructuralParameterDeclaration};
+
+    fn sample_parameter_declaration(place: u64, domain: u64) -> StructuralParameterDeclaration {
+        StructuralParameterDeclaration {
+            position: 0,
+            place: PlaceId::new(place).unwrap(),
+            structural_type: StructuralTypeId::new(1).unwrap(),
+            multiplicity: StructuralMultiplicity::Affine,
+            access: StructuralAccess::SharedBorrow,
+            qualifications: vec![StructuralDomainId::new(domain).unwrap()],
+            projected_qualifications: Vec::new(),
+            additional_input_qualifications: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn restore_case_source_restores_borrowed_parameter_qualifications() {
+        let mut parameter = sample_parameter_declaration(7, 42);
+        let stolen = StolenParameterVectors::take_from(&mut parameter)
+            .expect("non-empty qualifications must be stolen");
+        assert!(parameter.qualifications.is_empty());
+        let mut source = legalized_operations::LegalizedStructuralCaseSource::BorrowedParameter {
+            declaration: parameter,
+        };
+        restore_case_source(&mut source, StolenTerminatorVectors::Parameter(stolen));
+        let legalized_operations::LegalizedStructuralCaseSource::BorrowedParameter {
+            declaration,
+            ..
+        } = source
+        else {
+            panic!("expected BorrowedParameter");
+        };
+        assert_eq!(
+            declaration.qualifications,
+            vec![StructuralDomainId::new(42).unwrap()]
+        );
+    }
+
+    #[test]
+    #[should_panic(expected = "terminator metadata transfer kind must match projected case source")]
+    fn restore_case_source_rejects_mismatched_result_vectors_for_borrowed_parameter() {
+        let mut source = legalized_operations::LegalizedStructuralCaseSource::BorrowedParameter {
+            declaration: sample_parameter_declaration(7, 42),
+        };
+        let mismatched = StolenResultVectors {
+            qualifications: vec![StructuralDomainId::new(99).unwrap()],
+            projected_qualifications: Vec::new(),
+            additional_input_qualifications: Vec::new(),
+            qualification_establishments: Vec::new(),
+            claims: Vec::new(),
+        };
+        restore_case_source(&mut source, StolenTerminatorVectors::Result(mismatched));
     }
 }

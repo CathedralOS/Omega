@@ -245,7 +245,6 @@ pub(crate) fn inline_acyclic_calls(
             }
         }
     }
-
     // Build direct call graph and per-callee call-site counts.
     let mut edges: Vec<Vec<usize>> = vec![Vec::new(); machine_count];
     let mut call_site_counts: Vec<usize> = vec![0; machine_count];
@@ -255,15 +254,19 @@ pub(crate) fn inline_acyclic_calls(
                 if let Some(callee_machine) = direct_callee_machine(operation)
                     && let Some(&callee_idx) = machine_index.get(&callee_machine)
                 {
-                    if !edges[caller_idx].contains(&callee_idx) {
-                        edges[caller_idx].push(callee_idx);
-                    }
+                    edges[caller_idx].push(callee_idx);
                     call_site_counts[callee_idx] += 1;
                 }
             }
         }
+        let caller_edges = &mut edges[caller_idx];
+        if caller_edges.len() > 1 {
+            if !caller_edges.is_sorted() {
+                caller_edges.sort_unstable();
+            }
+            caller_edges.dedup();
+        }
     }
-
     // Tarjan SCC: emits components in reverse topological order (callees before callers!).
     let (sccs, is_cyclic) = tarjan_sccs(machine_count, &edges);
     let mut scc_of = vec![0usize; machine_count];

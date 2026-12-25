@@ -15,43 +15,22 @@ pub(super) struct ReloadSpanPlan {
     pub crossed_unit_write: bool, // True when `UnitWriteCrossing` extended at least one span across a class-unit write.
 }
 
-pub(super) fn plan_reload_spans(
-    function: &SelectedFunction,
-    environment: &ValidatedTargetRegisterEnvironment,
-    span_policy: RuntimeSpillSpanPolicy,
-    constraints: &SpillAccessConstraints<'_>,
-    scanned: &VictimUses<'_>,
-    ranges: Option<&FunctionLiveRanges>,
-) -> ReloadSpanPlan {
-    let victim = scanned.victim;
-    let flexible_uses = &scanned.flexible_uses;
-    let use_blocks = &scanned.use_blocks;
-    let structural_uses = &scanned.structural_uses;
-    let use_positions = &scanned.use_positions;
-    let redefinitions = &scanned.redefinitions;
-    let address = constraints.address;
-    let load = constraints.load;
-    let store = constraints.store;
-    let bits_conversion = &constraints.bits_conversion;
-    let allow_shared = span_policy != RuntimeSpillSpanPolicy::PerUse;
-    let any_flexible = allow_shared && flexible_uses.iter().any(|&flexible| flexible);
-    if !any_flexible && redefinitions.is_empty() && structural_uses.is_empty() {
-        return ReloadSpanPlan {
-            shared_reload: vec![false; function.blocks.len()],
-            span_closes: SparseBlockLists::empty(),
-            crossed_unit_write: false,
-        };
-    }
-    let mut implicit_use_units: Vec<RegisterUnitId> = Vec::new();
-    let mut pinned_units: Vec<RegisterUnitId> = Vec::new();
-    let mut base_excluded_mask = RegisterMask::EMPTY;
-    let mut can_use_unit_mask = false;
-    if any_flexible {
-        // When every physical register unit ID fits in 0..256 (all x86-64 and
-        // AArch64 targets), track excluded and class units in a single inline
-        // bitmask instead of sorting and binary-searching unit `Vec`s.
+pub(crate) struct ReloadSpanSnapshot {
+    units_mask: RegisterMask,
+    views_mask: RegisterMask,
+    seen_units: Vec<bool>,
+    seen_views: Vec<bool>,
+    reserved_mask: RegisterMask,
+    model_units_fit_mask: bool,
+}
+
+impl ReloadSpanSnapshot {
+    fn build(
+        function: &SelectedFunction,
+        environment: &ValidatedTargetRegisterEnvironment,
+    ) -> Self {
         let model = environment.physical().model();
-        can_use_unit_mask = model.views.iter().all(|view| {
+        let model_units_fit_mask = model.views.iter().all(|view| {
             view.units
                 .iter()
                 .chain(&view.write_units)
@@ -110,6 +89,99 @@ pub(super) fn plan_reload_spans(
                 }
             }
         }
+        units_mask |= block_units_mask;
+        views_mask |= block_views_mask;
+        let mut reserved_mask = RegisterMask::EMPTY;
+        for &unit in environment.reservations().reserved_units() {
+            if (unit.0 as usize) < RegisterMask::CAPACITY {
+                reserved_mask.set(usize::from(unit.0));
+            }
+        }
+        Self {
+            units_mask,
+            views_mask,
+            seen_units,
+            seen_views,
+            reserved_mask,
+            model_units_fit_mask,
+        }
+    }
+}
+
+#[cfg(test)]
+pub(super) fn plan_reload_spans(
+    function: &SelectedFunction,
+    environment: &ValidatedTargetRegisterEnvironment,
+    span_policy: RuntimeSpillSpanPolicy,
+    constraints: &SpillAccessConstraints<'_>,
+    scanned: &VictimUses<'_>,
+    ranges: Option<&FunctionLiveRanges>,
+) -> ReloadSpanPlan {
+    plan_reload_spans_with_snapshot(
+        function,
+        environment,
+        span_policy,
+        constraints,
+        scanned,
+        ranges,
+        None,
+    )
+}
+
+pub(super) fn plan_reload_spans_with_snapshot(
+    function: &SelectedFunction,
+    environment: &ValidatedTargetRegisterEnvironment,
+    span_policy: RuntimeSpillSpanPolicy,
+    constraints: &SpillAccessConstraints<'_>,
+    scanned: &VictimUses<'_>,
+    ranges: Option<&FunctionLiveRanges>,
+    snapshot_slot: Option<&mut Option<ReloadSpanSnapshot>>,
+) -> ReloadSpanPlan {
+    let victim = scanned.victim;
+    let flexible_uses = &scanned.flexible_uses;
+    let use_blocks = &scanned.use_blocks;
+    let structural_uses = &scanned.structural_uses;
+    let use_positions = &scanned.use_positions;
+    let redefinitions = &scanned.redefinitions;
+    let address = constraints.address;
+    let load = constraints.load;
+    let store = constraints.store;
+    let bits_conversion = &constraints.bits_conversion;
+    let allow_shared = span_policy != RuntimeSpillSpanPolicy::PerUse;
+    let any_flexible = allow_shared && flexible_uses.iter().any(|&flexible| flexible);
+    if !any_flexible && redefinitions.is_empty() && structural_uses.is_empty() {
+        return ReloadSpanPlan {
+            shared_reload: vec![false; function.blocks.len()],
+            span_closes: SparseBlockLists::empty(),
+            crossed_unit_write: false,
+        };
+    }
+    let mut implicit_use_units: Vec<RegisterUnitId> = Vec::new();
+    let mut pinned_units: Vec<RegisterUnitId> = Vec::new();
+    let mut base_excluded_mask = RegisterMask::EMPTY;
+    let mut can_use_unit_mask = false;
+    if any_flexible {
+        // When every physical register unit ID fits in 0..256 (all x86-64 and
+        // AArch64 targets), track excluded and class units in a single inline
+        // bitmask instead of sorting and binary-searching unit `Vec`s.
+        let model = environment.physical().model();
+        let mut local_snapshot = None;
+        let snapshot = snapshot_slot
+            .unwrap_or(&mut local_snapshot)
+            .get_or_insert_with(|| ReloadSpanSnapshot::build(function, environment));
+        let mut units_mask = snapshot.units_mask;
+        let views_mask = snapshot.views_mask;
+        let mut extra_high_units = false;
+        let mut high_units_buf: Vec<RegisterUnitId> = Vec::new();
+        let mut mark_unit = |unit: RegisterUnitId| {
+            let idx = usize::from(unit.0);
+            if idx < RegisterMask::CAPACITY {
+                units_mask.set(idx);
+            } else {
+                extra_high_units = true;
+                high_units_buf.push(unit);
+            }
+        };
         for &unit in address
             .implicit_uses
             .iter()
@@ -128,9 +200,8 @@ pub(super) fn plan_reload_spans(
                 mark_unit(unit);
             }
         }
-        units_mask |= block_units_mask;
-        views_mask |= block_views_mask;
-        can_use_unit_mask &= seen_units.is_empty();
+        can_use_unit_mask =
+            snapshot.model_units_fit_mask && snapshot.seen_units.is_empty() && !extra_high_units;
         if can_use_unit_mask {
             let mut pinned_mask = RegisterMask::EMPTY;
             for bit in views_mask.iter_ones().map(usize::from) {
@@ -140,28 +211,27 @@ pub(super) fn plan_reload_spans(
                     }
                 }
             }
-            for (idx, &seen) in seen_views.iter().enumerate() {
+            for (idx, &seen) in snapshot.seen_views.iter().enumerate() {
                 if seen && let Some(view) = model.views.get(idx) {
                     for &unit in view.units.iter().chain(&view.write_units) {
                         pinned_mask.set(usize::from(unit.0));
                     }
                 }
             }
-            let mut reserved_mask = RegisterMask::EMPTY;
-            for &unit in environment.reservations().reserved_units() {
-                if (unit.0 as usize) < RegisterMask::CAPACITY {
-                    reserved_mask.set(usize::from(unit.0));
-                }
-            }
-            base_excluded_mask = units_mask | pinned_mask | reserved_mask;
+            base_excluded_mask = units_mask | pinned_mask | snapshot.reserved_mask;
         } else {
             for bit in units_mask.iter_ones() {
                 implicit_use_units.push(RegisterUnitId(bit));
             }
-            for (idx, &seen) in seen_units.iter().enumerate() {
+            for (idx, &seen) in snapshot.seen_units.iter().enumerate() {
                 if seen && let Ok(id) = u16::try_from(idx) {
                     implicit_use_units.push(RegisterUnitId(id));
                 }
+            }
+            if !high_units_buf.is_empty() {
+                implicit_use_units.extend_from_slice(&high_units_buf);
+                implicit_use_units.sort_unstable();
+                implicit_use_units.dedup();
             }
             let mut pinned_mask = RegisterMask::EMPTY;
             for bit in views_mask.iter_ones().map(usize::from) {
@@ -178,7 +248,7 @@ pub(super) fn plan_reload_spans(
             for bit in pinned_mask.iter_ones() {
                 pinned_units.push(RegisterUnitId(bit));
             }
-            for (idx, &seen) in seen_views.iter().enumerate() {
+            for (idx, &seen) in snapshot.seen_views.iter().enumerate() {
                 if seen && let Some(view) = model.views.get(idx) {
                     for &unit in view.units.iter().chain(&view.write_units) {
                         pinned_units.push(unit);

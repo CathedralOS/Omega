@@ -1431,7 +1431,7 @@ pub(in super::super) fn eliminate_dead_local_slot_stores_with_indexes(
         }
     }
 
-    flush_merged_terminator_provenance(function, merged_term_prov);
+    flush_merged_terminator_provenance(function, &mut merged_term_prov);
     for (block_idx, host_opt) in merged_host_prov.into_iter().enumerate() {
         if let Some((h_pos, prov)) = host_opt {
             function.blocks[block_idx].instructions[h_pos].provenance = prov;

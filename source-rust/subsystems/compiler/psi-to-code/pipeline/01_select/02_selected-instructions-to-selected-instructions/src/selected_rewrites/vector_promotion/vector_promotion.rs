@@ -195,18 +195,12 @@ pub(crate) fn promote_and_simplify_tracking_changes_with_policy(
     let contexts = || {
         (
             contracts.map(|program| MachineContexts::new(program, environment)),
-            cleanup::DceScratch::default(),
-            crate::aegraph::AeGraphBodyScratch::default(),
-            if_convert::IfConvertScratch::default(),
-            cleanup::ScalarImmScratch::default(),
+            block_promotion::PromoteScratch::default(),
         )
     };
-    let run = |(machines, dce_scratch, aegraph_scratch, if_convert_scratch, scalar_imm_scratch): &mut (
+    let run = |(machines, promote_scratch): &mut (
         Option<MachineContexts<'_>>,
-        cleanup::DceScratch,
-        crate::aegraph::AeGraphBodyScratch,
-        if_convert::IfConvertScratch,
-        cleanup::ScalarImmScratch,
+        block_promotion::PromoteScratch,
     ),
                (index, function): (usize, &mut SelectedFunction)| {
         let mut facts = PromotionFacts::default();
@@ -249,10 +243,7 @@ pub(crate) fn promote_and_simplify_tracking_changes_with_policy(
             gpr64_class,
             PromotionMode::Explicit(ranges, admitted),
             search_policy,
-            dce_scratch,
-            aegraph_scratch,
-            if_convert_scratch,
-            scalar_imm_scratch,
+            promote_scratch,
         )?;
         // Inlining and packed promotion can expose a sign extension that
         // selection saw as a conversion helper. The original scalar path
@@ -446,6 +437,10 @@ pub(crate) fn normalize_baseline_addressing(
     let contracts = std::sync::Arc::clone(&program.plan.contracts);
     let mut functions: Vec<SelectedFunction> = program.plan.functions.iter().cloned().collect();
     let mut if_convert_scratch = if_convert::IfConvertScratch::default();
+    let mut cfg_cleanup_scratch =
+        crate::selected_rewrites::cfg_cleanup::CfgCleanupScratch::default();
+    let mut address_fold_scratch = address_mode_fold::AddressFoldScratch::default();
+    let mut address_cse_scratch = address_cse::AddressCseScratch::default();
     let mut any_changed = false;
     for function in &mut functions {
         if is_checked_assembly_function(Some(&contracts), function.machine) {
@@ -455,13 +450,14 @@ pub(crate) fn normalize_baseline_addressing(
             crate::aegraph::EntryRanges::for_machine(&contracts, function.machine);
         let mut changed = false;
         let multi_def = collect_multi_def_vregs(function);
-        if address_mode_fold::fold_load_store_addressing_modes_with_policy(
+        if address_mode_fold::fold_load_store_addressing_modes_with_policy_and_scratch(
             function,
             environment,
             &keys,
             gpr64_class,
             |v| multi_def.contains(&v),
             allow_address_offset_fold,
+            &mut address_fold_scratch,
         ) {
             changed = true;
         }
@@ -522,8 +518,14 @@ pub(crate) fn normalize_baseline_addressing(
                 }
                 if_converted = true;
                 prune_dead_metadata(function);
-                crate::selected_rewrites::cfg_cleanup::thread_trivial_jump_blocks(function);
-                crate::selected_rewrites::cfg_cleanup::merge_single_predecessor_blocks(function);
+                crate::selected_rewrites::cfg_cleanup::thread_trivial_jump_blocks_with_scratch(
+                    function,
+                    &mut cfg_cleanup_scratch,
+                );
+                crate::selected_rewrites::cfg_cleanup::merge_single_predecessor_blocks_with_scratch(
+                    function,
+                    &mut cfg_cleanup_scratch,
+                );
             }
             if if_converted {
                 if_convert::fold_select_flag_reuse(function, environment, &keys);
@@ -563,7 +565,10 @@ pub(crate) fn normalize_baseline_addressing(
                 renumber_function(function);
                 any_changed = true;
             }
-            if address_cse::cse_same_block_address_offsets_and_immediates(function) {
+            if address_cse::cse_same_block_address_offsets_and_immediates_with_scratch(
+                function,
+                &mut address_cse_scratch,
+            ) {
                 prune_dead_metadata(function);
                 renumber_function(function);
                 any_changed = true;

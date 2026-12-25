@@ -127,14 +127,37 @@ pub(crate) struct EdgeCopyRows<'a> {
     )>,
 }
 
+#[derive(Default)]
+pub(crate) struct CfgCleanupScratch {
+    index_by_id: StampMap<usize>,
+    pred_counts: Vec<usize>,
+    removed: Vec<bool>,
+    bound: StampSet,
+    settlement_blocks: StampSet,
+    settlement_term_blocks: Vec<(selected_instructions::SelectedBlockId, usize)>,
+    block_param_pairs: Vec<(u32, u32)>,
+    bypasses: Vec<(usize, usize)>,
+    block_param_blocks: StampSet,
+    trivial_next: StampMap<SelectedBlockId>,
+    trivial_keys: Vec<SelectedBlockId>,
+    resolved: StampMap<(SelectedBlockId, BlockId)>,
+    visited: StampSet,
+    fallthrough_pred_counts: StampMap<usize>,
+    fallthrough_next: StampMap<SelectedBlockId>,
+    reachable: Vec<bool>,
+    stack: Vec<usize>,
+    block_origin_memory_access_blocks: Vec<semantic_vocabulary::BlockId>,
+}
+
 /// Folds `A -> E -> B` into `A` when `A` jumps unconditionally to edge-transfer block `E`,
 /// `E` has single predecessor `A`, and `B` is entered only from `E`. Turns `B`'s block
 /// parameters into explicit copies (usually coalesced during allocation) and moves edge work
 /// onto those copies. Also bypasses `E` directly to `B` when `B` has multiple predecessors
 /// and `E` holds only register bindings with no instructions or work.
-pub(crate) fn fold_edge_transfer_chains(
+pub(crate) fn fold_edge_transfer_chains_with_scratch(
     function: &mut SelectedFunction,
     copy_rows: &EdgeCopyRows<'_>,
+    scratch: &mut CfgCleanupScratch,
 ) -> Result<(), StructuralRewriteError> {
     if !function
         .blocks
@@ -143,20 +166,22 @@ pub(crate) fn fold_edge_transfer_chains(
     {
         return Ok(());
     }
-    let mut index_by_id: StampMap<usize> = StampMap::new();
-    let mut pred_counts: Vec<usize> = Vec::new();
-    let mut removed: Vec<bool> = Vec::new();
-    let mut bound: StampSet = StampSet::new();
-    let mut settlement_blocks: StampSet = StampSet::new();
-    let mut settlement_term_blocks: Vec<(selected_instructions::SelectedBlockId, usize)> =
-        Vec::with_capacity(function.boundary_settlements.len());
+    let index_by_id = &mut scratch.index_by_id;
+    let pred_counts = &mut scratch.pred_counts;
+    let removed = &mut scratch.removed;
+    let bound = &mut scratch.bound;
+    let settlement_blocks = &mut scratch.settlement_blocks;
+    let settlement_term_blocks = &mut scratch.settlement_term_blocks;
+    settlement_blocks.clear();
+    settlement_term_blocks.clear();
     for settlement in &function.boundary_settlements {
         settlement_blocks.insert(settlement.block.0);
         settlement_term_blocks.push((settlement.block, settlement.instruction_index as usize));
     }
     // Pre-index `BlockParameter` vreg indices by target block once (this pass
     // never adds/removes `virtual_registers`), eliminating the O(B^2 * V) scan.
-    let mut block_param_pairs: Vec<(u32, u32)> = Vec::new();
+    let block_param_pairs = &mut scratch.block_param_pairs;
+    block_param_pairs.clear();
     for (index, reg) in function.virtual_registers.iter().enumerate() {
         if let VirtualRegisterOrigin::BlockParameter { block, .. } = reg.origin {
             block_param_pairs.push((block.0, index as u32));
@@ -165,7 +190,7 @@ pub(crate) fn fold_edge_transfer_chains(
     if block_param_pairs.len() > 1 {
         block_param_pairs.sort_unstable_by_key(|&(block_id, _)| block_id);
     }
-    let mut bypasses: Vec<(usize, usize)> = Vec::new();
+    let bypasses = &mut scratch.bypasses;
     let mut next_inst_id: Option<u32> = None;
     loop {
         index_by_id.clear();
@@ -377,7 +402,7 @@ pub(crate) fn fold_edge_transfer_chains(
         if !bypasses.is_empty() {
             removed.clear();
             removed.resize(function.blocks.len(), false);
-            for &(a_idx, e_idx) in &bypasses {
+            for &(a_idx, e_idx) in bypasses.iter() {
                 let (e_provenance, mut new_succ) =
                     let_else_jump(&function.blocks[e_idx].terminator);
                 new_succ.role = SelectedSuccessorRole::Semantic;
@@ -392,7 +417,7 @@ pub(crate) fn fold_edge_transfer_chains(
                 }
                 removed[e_idx] = true;
             }
-            remove_blocks(&mut function.blocks, &removed);
+            remove_blocks(&mut function.blocks, removed);
             continue;
         }
         let Some((a_idx, e_idx, b_idx)) = fold_action else {
@@ -541,7 +566,7 @@ pub(crate) fn fold_edge_transfer_chains(
                 .iter()
                 .map(|block| block.id == e_id || block.id == b_id),
         );
-        remove_blocks(&mut function.blocks, &removed);
+        remove_blocks(&mut function.blocks, removed);
     }
 }
 
@@ -625,27 +650,40 @@ fn conditional_fallthrough(terminator: &SelectedTerminator) -> Option<SelectedBl
 /// `SelectedBlockOrigin::Source` block, respecting Stage 12 `ordinary::derive_order`
 /// fallthrough constraints, and removes unreachable blocks.
 pub(crate) fn thread_trivial_jump_blocks(function: &mut SelectedFunction) -> bool {
+    let mut scratch = CfgCleanupScratch::default();
+    thread_trivial_jump_blocks_with_scratch(function, &mut scratch)
+}
+
+pub(crate) fn thread_trivial_jump_blocks_with_scratch(
+    function: &mut SelectedFunction,
+    scratch: &mut CfgCleanupScratch,
+) -> bool {
+    if function.blocks.len() <= 1 {
+        return false;
+    }
     let mut changed = false;
-    let mut block_param_blocks = StampSet::new();
+    let block_param_blocks = &mut scratch.block_param_blocks;
+    block_param_blocks.clear();
     for reg in &function.virtual_registers {
         if let VirtualRegisterOrigin::BlockParameter { block, .. } = reg.origin {
             block_param_blocks.insert(block.0);
         }
     }
-    let mut settlement_blocks = StampSet::new();
+    let settlement_blocks = &mut scratch.settlement_blocks;
+    settlement_blocks.clear();
     for settlement in &function.boundary_settlements {
         settlement_blocks.insert(settlement.block.0);
     }
-    let mut by_id: StampMap<usize> = StampMap::new();
-    let mut trivial_next: StampMap<SelectedBlockId> = StampMap::new();
-    let mut trivial_keys: Vec<SelectedBlockId> = Vec::new();
-    let mut resolved: StampMap<(SelectedBlockId, BlockId)> = StampMap::new();
-    let mut visited = StampSet::new();
-    let mut fallthrough_pred_counts: StampMap<usize> = StampMap::new();
-    let mut fallthrough_next: StampMap<SelectedBlockId> = StampMap::new();
-    let mut reachable: Vec<bool> = Vec::new();
-    let mut stack: Vec<usize> = Vec::new();
-    let mut removed: Vec<bool> = Vec::new();
+    let by_id = &mut scratch.index_by_id;
+    let trivial_next = &mut scratch.trivial_next;
+    let trivial_keys = &mut scratch.trivial_keys;
+    let resolved = &mut scratch.resolved;
+    let visited = &mut scratch.visited;
+    let fallthrough_pred_counts = &mut scratch.fallthrough_pred_counts;
+    let fallthrough_next = &mut scratch.fallthrough_next;
+    let reachable = &mut scratch.reachable;
+    let stack = &mut scratch.stack;
+    let removed = &mut scratch.removed;
     loop {
         by_id.clear();
         for (i, b) in function.blocks.iter().enumerate() {
@@ -696,7 +734,7 @@ pub(crate) fn thread_trivial_jump_blocks(function: &mut SelectedFunction) -> boo
         }
         resolved.clear();
         let mut resolved_any = false;
-        for &start in &trivial_keys {
+        for &start in trivial_keys.iter() {
             visited.clear();
             let cur = crate::follow_trivial_jumps(
                 start,
@@ -839,7 +877,7 @@ pub(crate) fn thread_trivial_jump_blocks(function: &mut SelectedFunction) -> boo
                 removed.push(is_dead);
             }
             if any_removed {
-                remove_blocks(&mut function.blocks, &removed);
+                remove_blocks(&mut function.blocks, removed);
             }
         }
         changed = true;
@@ -852,39 +890,49 @@ pub(crate) fn thread_trivial_jump_blocks(function: &mut SelectedFunction) -> boo
 /// predecessor counts and cannot unlock merges for earlier blocks, so re-checking `b1` in
 /// place reaches the same fixpoint.
 pub(crate) fn merge_single_predecessor_blocks(function: &mut SelectedFunction) {
+    let mut scratch = CfgCleanupScratch::default();
+    merge_single_predecessor_blocks_with_scratch(function, &mut scratch);
+}
+
+pub(crate) fn merge_single_predecessor_blocks_with_scratch(
+    function: &mut SelectedFunction,
+    scratch: &mut CfgCleanupScratch,
+) {
     if function.blocks.len() <= 1 {
         return;
     }
 
-    let mut block_param_blocks = StampSet::new();
+    let block_param_blocks = &mut scratch.block_param_blocks;
+    block_param_blocks.clear();
     for reg in &function.virtual_registers {
         if let VirtualRegisterOrigin::BlockParameter { block, .. } = reg.origin {
             block_param_blocks.insert(block.0);
         }
     }
-    let mut settlement_blocks = StampSet::new();
+    let settlement_blocks = &mut scratch.settlement_blocks;
+    settlement_blocks.clear();
     for settlement in &function.boundary_settlements {
         settlement_blocks.insert(settlement.block.0);
     }
     // Only Stage 09's `StructuralBlockParameter` view descriptors and `NormalizedForeignCall`
     // results match `SelectedMemoryAccessOrigin::Block(owner)` against `block.source_block()`.
-    let mut block_origin_memory_access_blocks: Vec<semantic_vocabulary::BlockId> = function
-        .memory_accesses
-        .iter()
-        .filter_map(|access| match (access.origin, access.role) {
-            (
-                selected_instructions::SelectedMemoryAccessOrigin::Block(owner),
-                selected_instructions::SelectedMemoryAccessRole::AddressLocal {
-                    slot:
-                        selected_instructions::LocalStorageSlotId::StructuralBlockParameter { .. }
-                        | selected_instructions::LocalStorageSlotId::StructuralParameter { .. }
-                        | selected_instructions::LocalStorageSlotId::Structural { .. }
-                        | selected_instructions::LocalStorageSlotId::Inlined { .. },
-                },
-            ) => Some(owner),
-            _ => None,
-        })
-        .collect();
+    let block_origin_memory_access_blocks = &mut scratch.block_origin_memory_access_blocks;
+    block_origin_memory_access_blocks.clear();
+    for access in &function.memory_accesses {
+        if let (
+            selected_instructions::SelectedMemoryAccessOrigin::Block(owner),
+            selected_instructions::SelectedMemoryAccessRole::AddressLocal {
+                slot:
+                    selected_instructions::LocalStorageSlotId::StructuralBlockParameter { .. }
+                    | selected_instructions::LocalStorageSlotId::StructuralParameter { .. }
+                    | selected_instructions::LocalStorageSlotId::Structural { .. }
+                    | selected_instructions::LocalStorageSlotId::Inlined { .. },
+            },
+        ) = (access.origin, access.role)
+        {
+            block_origin_memory_access_blocks.push(owner);
+        }
+    }
     if block_origin_memory_access_blocks.len() > 1 {
         if !block_origin_memory_access_blocks.is_sorted() {
             block_origin_memory_access_blocks.sort_unstable();
@@ -894,10 +942,10 @@ pub(crate) fn merge_single_predecessor_blocks(function: &mut SelectedFunction) {
 
     // Merge intra-source-block chains first so multi-block inlined `OperationContinuation`
     // regions collapse to their enclosing `Semantic` terminator before cross-source merging.
-    let mut index_by_id: StampMap<usize> = StampMap::new();
-    let mut fallthrough_next: StampMap<SelectedBlockId> = StampMap::new();
-    let mut removed: Vec<bool> = Vec::new();
-    let mut pred_counts: Vec<usize> = Vec::new();
+    let index_by_id = &mut scratch.index_by_id;
+    let fallthrough_next = &mut scratch.fallthrough_next;
+    let removed = &mut scratch.removed;
+    let pred_counts = &mut scratch.pred_counts;
     for same_source_only in [true, false] {
         removed.clear();
         removed.resize(function.blocks.len(), false);
@@ -1164,7 +1212,7 @@ pub(crate) fn merge_single_predecessor_blocks(function: &mut SelectedFunction) {
         }
 
         if removed.iter().any(|&r| r) {
-            remove_blocks(&mut function.blocks, &removed);
+            remove_blocks(&mut function.blocks, removed);
         }
     }
 }

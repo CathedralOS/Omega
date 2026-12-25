@@ -645,17 +645,62 @@ fn is_pure_expr_candidate_kind(kind: SelectedInstructionKind) -> bool {
     )
 }
 
+#[derive(Default)]
+pub(super) struct PureCseScratch {
+    block_has_call: Vec<bool>,
+    visited: Vec<bool>,
+    substitutions: Vec<Option<VirtualRegisterId>>,
+    deleted: Vec<bool>,
+    merged_term_prov: Vec<Option<SelectedInstructionProvenance>>,
+    reach_marks: Vec<u32>,
+    reach_epoch: u32,
+    reach_stack: Vec<u32>,
+    local_exprs: ScopedPureExprMap,
+    dom_exprs: ScopedPureExprMap,
+    imm64_stamp: Vec<u32>,
+    imm64_val: Vec<u64>,
+    imm64_epoch: u32,
+    cross_call_fp_consts: Vec<((u8, u64), VirtualRegisterId, usize)>,
+    extended_fp_consts: Vec<VirtualRegisterId>,
+}
+
 /// Reuse identical pure SSA expressions across call-free regions in the
 /// dominator tree (for arithmetic/addressing), within each call-free block
 /// segment (for constants and scalar-float conversions), and—when the target
 /// provides callee-saved FP registers—for repeated scalar-float constants
 /// across ordinary calls within the same block.
+#[cfg(test)]
 pub(super) fn reuse_pure_expressions(
     function: &mut SelectedFunction,
     callee_saved_fp_regs: usize,
     shared_cfg: &mut Option<CfgDominators>,
     index_pool: &mut CleanupIndexPool,
     foreign_call_ops: &[semantic_vocabulary::OperationId],
+) -> bool {
+    let mut reusable_cfg = None;
+    let mut cfg_scratch = dominators_and_mutability::CfgDomScratch::default();
+    let mut scratch = PureCseScratch::default();
+    reuse_pure_expressions_with_scratch(
+        function,
+        callee_saved_fp_regs,
+        shared_cfg,
+        &mut reusable_cfg,
+        &mut cfg_scratch,
+        index_pool,
+        foreign_call_ops,
+        &mut scratch,
+    )
+}
+
+pub(super) fn reuse_pure_expressions_with_scratch(
+    function: &mut SelectedFunction,
+    callee_saved_fp_regs: usize,
+    shared_cfg: &mut Option<CfgDominators>,
+    reusable_cfg: &mut Option<CfgDominators>,
+    cfg_scratch: &mut dominators_and_mutability::CfgDomScratch,
+    index_pool: &mut CleanupIndexPool,
+    foreign_call_ops: &[semantic_vocabulary::OperationId],
+    scratch: &mut PureCseScratch,
 ) -> bool {
     let vreg_count = function.virtual_registers.len();
     if vreg_count == 0 || function.blocks.is_empty() {
@@ -681,21 +726,28 @@ pub(super) fn reuse_pure_expressions(
     let _ = indexes.edge_transported(function);
     let _ = indexes.exact_arithmetic_operands(function);
     let _ = indexes.origin_index(function);
-    let cfg = shared_cfg.get_or_insert_with(|| CfgDominators::compute(function));
+    let cfg = shared_cfg.get_or_insert_with(|| {
+        CfgDominators::compute_with_scratch(function, reusable_cfg.take(), cfg_scratch)
+    });
 
     let block_count = function.blocks.len();
-    let block_has_call: Vec<bool> = function
-        .blocks
-        .iter()
-        .map(|block| block.instructions.iter().any(is_cse_call_barrier))
-        .collect();
-    let any_block_has_call = block_has_call.iter().any(|&has_call| has_call);
+    let block_has_call = &mut scratch.block_has_call;
+    block_has_call.clear();
+    block_has_call.reserve(block_count);
+    let mut any_block_has_call = false;
+    for block in &function.blocks {
+        let has_call = block.instructions.iter().any(is_cse_call_barrier);
+        any_block_has_call |= has_call;
+        block_has_call.push(has_call);
+    }
 
-    let mut substitutions: Vec<Option<VirtualRegisterId>> = Vec::new();
-    let mut deleted: Vec<bool> = Vec::new();
-    let mut merged_term_prov: Vec<Option<SelectedInstructionProvenance>> = Vec::new();
+    scratch.substitutions.clear();
+    scratch.deleted.clear();
+    scratch.merged_term_prov.clear();
     let mut any_reused = false;
-    let mut visited = vec![false; block_count];
+    let visited = &mut scratch.visited;
+    visited.clear();
+    visited.resize(block_count, false);
     let max_cross_call_fp_consts = if callee_saved_fp_regs >= 10 {
         3
     } else if callee_saved_fp_regs > 0 {
@@ -716,15 +768,15 @@ pub(super) fn reuse_pure_expressions(
         // intermediate block on any path from `parent` to `child` (including
         // loop backedges into `child`) contains a call, do not keep expressions
         // from `parent` live across that call into `child`.
-        if ctx.reach_marks.is_empty() {
+        if ctx.reach_marks.len() < ctx.cfg.block_count() {
             ctx.reach_marks.resize(ctx.cfg.block_count(), 0);
         }
-        ctx.reach_epoch = ctx.reach_epoch.wrapping_add(1);
-        if ctx.reach_epoch == 0 {
+        *ctx.reach_epoch = ctx.reach_epoch.wrapping_add(1);
+        if *ctx.reach_epoch == 0 {
             ctx.reach_marks.fill(0);
-            ctx.reach_epoch = 1;
+            *ctx.reach_epoch = 1;
         }
-        let epoch = ctx.reach_epoch;
+        let epoch = *ctx.reach_epoch;
         ctx.reach_marks[parent] = epoch;
         ctx.reach_stack.clear();
         for &p_u32 in child_preds {
@@ -753,10 +805,10 @@ pub(super) fn reuse_pure_expressions(
     fn scan_block(block_idx: usize, ctx: &mut CseContext<'_>, dom_exprs: &mut ScopedPureExprMap) {
         ctx.local_exprs.clear_all();
         if ctx.max_cross_call_fp_consts > 0 {
-            ctx.imm64_epoch = ctx.imm64_epoch.wrapping_add(1);
-            if ctx.imm64_epoch == 0 {
+            *ctx.imm64_epoch = ctx.imm64_epoch.wrapping_add(1);
+            if *ctx.imm64_epoch == 0 {
                 ctx.imm64_stamp.fill(0);
-                ctx.imm64_epoch = 1;
+                *ctx.imm64_epoch = 1;
             }
         }
         ctx.cross_call_fp_consts.clear();
@@ -795,7 +847,7 @@ pub(super) fn reuse_pure_expressions(
                         ctx.imm64_stamp.resize(new_len, 0);
                         ctx.imm64_val.resize(new_len, 0);
                     }
-                    ctx.imm64_stamp[dst_idx] = ctx.imm64_epoch;
+                    ctx.imm64_stamp[dst_idx] = *ctx.imm64_epoch;
                     ctx.imm64_val[dst_idx] = bits;
                 }
                 let fp_const_key = if ctx.max_cross_call_fp_consts > 0 {
@@ -803,12 +855,12 @@ pub(super) fn reuse_pure_expressions(
                         PureExpr::MaterializeScalarFloatImm(fmt, bits) => Some((fmt, bits)),
                         PureExpr::BitsToFloat64(src) => {
                             let src_idx = src.0 as usize;
-                            (ctx.imm64_stamp.get(src_idx).copied() == Some(ctx.imm64_epoch))
+                            (ctx.imm64_stamp.get(src_idx).copied() == Some(*ctx.imm64_epoch))
                                 .then(|| (1u8, ctx.imm64_val[src_idx]))
                         }
                         PureExpr::BitsToFloat32(src) => {
                             let src_idx = src.0 as usize;
-                            (ctx.imm64_stamp.get(src_idx).copied() == Some(ctx.imm64_epoch))
+                            (ctx.imm64_stamp.get(src_idx).copied() == Some(*ctx.imm64_epoch))
                                 .then(|| (0u8, ctx.imm64_val[src_idx]))
                         }
                         PureExpr::AddI64(..)
@@ -974,6 +1026,11 @@ pub(super) fn reuse_pure_expressions(
         dom_exprs.restore_scope(saved);
     }
 
+    scratch.local_exprs.clear_all();
+    scratch.dom_exprs.clear_all();
+    scratch.cross_call_fp_consts.clear();
+    scratch.extended_fp_consts.clear();
+    scratch.reach_stack.clear();
     let mut ctx = CseContext {
         function,
         foreign_call_ops,
@@ -986,32 +1043,31 @@ pub(super) fn reuse_pure_expressions(
             .as_ref()
             .expect("origin index initialized above"),
         cfg,
-        block_has_call: &block_has_call,
+        block_has_call: block_has_call.as_slice(),
         any_block_has_call,
         max_cross_call_fp_consts,
-        substitutions: &mut substitutions,
-        deleted: &mut deleted,
-        merged_term_prov: &mut merged_term_prov,
+        substitutions: &mut scratch.substitutions,
+        deleted: &mut scratch.deleted,
+        merged_term_prov: &mut scratch.merged_term_prov,
         any_reused: &mut any_reused,
-        reach_marks: Vec::new(),
-        reach_epoch: 0,
-        reach_stack: Vec::new(),
-        local_exprs: ScopedPureExprMap::default(),
-        imm64_stamp: Vec::new(),
-        imm64_val: Vec::new(),
-        imm64_epoch: 0,
-        cross_call_fp_consts: Vec::new(),
-        extended_fp_consts: Vec::new(),
+        reach_marks: &mut scratch.reach_marks,
+        reach_epoch: &mut scratch.reach_epoch,
+        reach_stack: &mut scratch.reach_stack,
+        local_exprs: &mut scratch.local_exprs,
+        imm64_stamp: &mut scratch.imm64_stamp,
+        imm64_val: &mut scratch.imm64_val,
+        imm64_epoch: &mut scratch.imm64_epoch,
+        cross_call_fp_consts: &mut scratch.cross_call_fp_consts,
+        extended_fp_consts: &mut scratch.extended_fp_consts,
     };
 
     if let Some(entry_idx) = cfg.entry_idx {
-        let mut dom_exprs = ScopedPureExprMap::default();
-        walk_dom_tree(entry_idx, &mut ctx, &mut dom_exprs, &mut visited);
+        walk_dom_tree(entry_idx, &mut ctx, &mut scratch.dom_exprs, visited);
     }
     for (block_idx, &was_visited) in visited.iter().enumerate() {
         if !was_visited {
-            let mut dom_exprs = ScopedPureExprMap::default();
-            scan_block(block_idx, &mut ctx, &mut dom_exprs);
+            scratch.dom_exprs.clear_all();
+            scan_block(block_idx, &mut ctx, &mut scratch.dom_exprs);
         }
     }
 
@@ -1021,13 +1077,13 @@ pub(super) fn reuse_pure_expressions(
     }
 
     for i in 0..vreg_count {
-        if let Some(target) = substitutions[i] {
-            substitutions[i] = Some(resolve_substitution(target, &substitutions));
+        if let Some(target) = scratch.substitutions[i] {
+            scratch.substitutions[i] = Some(resolve_substitution(target, &scratch.substitutions));
         }
     }
-    apply_substitutions(function, &substitutions);
-    flush_merged_terminator_provenance(function, merged_term_prov);
-    remove_deleted_instructions(function, &deleted);
+    apply_substitutions(function, &scratch.substitutions);
+    flush_merged_terminator_provenance(function, &mut scratch.merged_term_prov);
+    remove_deleted_instructions(function, &scratch.deleted);
 
     // Clean up any pure `MaterializeI64` instructions that became dead after
     // reusing downstream `BitsToFloat32`/`BitsToFloat64` constants.

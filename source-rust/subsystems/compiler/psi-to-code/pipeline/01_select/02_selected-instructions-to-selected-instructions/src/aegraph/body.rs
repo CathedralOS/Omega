@@ -82,7 +82,7 @@ pub(crate) struct AeGraphBodyScratch {
         Option<operation_evidence::value_ranges::ValueRange>,
         VectorLaneWidth,
     )>,
-    defining_inst: Vec<Option<(SelectedInstructionId, u16)>>,
+    defining_inst: Vec<Option<(SelectedInstructionId, Option<u16>)>>,
     surviving_insts: Vec<bool>,
 }
 
@@ -846,11 +846,19 @@ pub(super) fn optimize_graph_body_with_scratch(
                 if let Some(slot) = surviving_insts.get_mut(inst.id.0 as usize) {
                     *slot = true;
                 }
+                let sync_operand = !matches!(
+                    inst.kind,
+                    SelectedInstructionKind::CallAggregate { .. }
+                        | SelectedInstructionKind::CallScalar { .. }
+                        | SelectedInstructionKind::CallUnit { .. }
+                        | SelectedInstructionKind::NormalizedForeignCall { .. }
+                );
                 for op in &inst.operands {
                     if op.access.writes() {
                         let idx = op.virtual_register.0 as usize;
                         if idx < total_vregs {
-                            defining_inst[idx] = Some((inst.id, op.operand));
+                            defining_inst[idx] =
+                                Some((inst.id, sync_operand.then_some(op.operand)));
                         }
                     }
                 }
@@ -875,7 +883,7 @@ pub(super) fn optimize_graph_body_with_scratch(
             let idx = vr.id.0 as usize;
             let replacement =
                 if let Some((def_id, def_operand)) = defining_inst.get(idx).copied().flatten() {
-                    Some((def_id, Some(def_operand)))
+                    Some((def_id, def_operand))
                 } else if vr.entry_fixed_view.is_some()
                     && let Some(old_anchor) = vr.origin.origin_instruction()
                     && !surviving_insts
@@ -1267,6 +1275,258 @@ mod tests {
                 operand: 1,
             },
             "InstructionScratch operand index must track the rewritten instruction's Def operand"
+        );
+    }
+
+    #[test]
+    fn optimize_graph_body_preserves_call_aggregate_scratch_limb_operand_indices() {
+        let target = NativeTarget::linux_arm64();
+        let env = baseline_target_register_environment(target).unwrap();
+        let keys = env.selected_keys();
+        let mat_row = env.constraint(keys.materialize_i64).unwrap();
+        let add_row = env.constraint(keys.add_i64).unwrap();
+        let call_key = keys.call_aggregate[0];
+        let call_row = env.constraint(call_key).unwrap();
+        let ret_row = env.constraint(keys.return_unit).unwrap();
+        let gpr_class = mat_row.operands[0].class;
+        let u64_ty = ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 64).unwrap());
+        let model = TargetCostModel::for_architecture(target.architecture);
+
+        // CallAggregate carries wide-integer limb result scratches with canonical
+        // 1-based limb indices (`operand: 1, 2`) even when physical operands sit at
+        // positions 2 and 3 after two input operands.
+        let mut func = SelectedFunction {
+            contracts: Arc::new(SelectedFunctionContracts {
+                structural_block_parameters: Vec::new(),
+                machine: MachineId::new(1).unwrap(),
+                attachment: None,
+                provenance: TerminalPsiProvenance::default(),
+                structural: None,
+                local_storage_slots: Vec::new(),
+                outgoing_arguments: Vec::new(),
+                calls: Vec::new(),
+                normalized_foreign_calls: Vec::new(),
+                memory_accesses: Vec::new(),
+                boundary_settlements: Vec::new(),
+                virtual_registers: vec![
+                    VirtualRegister {
+                        id: VirtualRegisterId(0),
+                        class: gpr_class,
+                        scalar_type: u64_ty,
+                        origin: VirtualRegisterOrigin::EntryParameter {
+                            source_value: semantic_vocabulary::ValueId::new(1).unwrap(),
+                            parameter_index: 0,
+                        },
+                        definition_site: None,
+                        entry_fixed_view: None,
+                    },
+                    VirtualRegister {
+                        id: VirtualRegisterId(1),
+                        class: gpr_class,
+                        scalar_type: u64_ty,
+                        origin: VirtualRegisterOrigin::InstructionScratch {
+                            instruction: SelectedInstructionId(1),
+                            operand: 0,
+                        },
+                        definition_site: None,
+                        entry_fixed_view: None,
+                    },
+                    VirtualRegister {
+                        id: VirtualRegisterId(2),
+                        class: gpr_class,
+                        scalar_type: u64_ty,
+                        origin: VirtualRegisterOrigin::InstructionScratch {
+                            instruction: SelectedInstructionId(2),
+                            operand: 2,
+                        },
+                        definition_site: None,
+                        entry_fixed_view: None,
+                    },
+                    VirtualRegister {
+                        id: VirtualRegisterId(3),
+                        class: gpr_class,
+                        scalar_type: u64_ty,
+                        origin: VirtualRegisterOrigin::InstructionScratch {
+                            instruction: SelectedInstructionId(3),
+                            operand: 1,
+                        },
+                        definition_site: None,
+                        entry_fixed_view: None,
+                    },
+                    VirtualRegister {
+                        id: VirtualRegisterId(4),
+                        class: gpr_class,
+                        scalar_type: u64_ty,
+                        origin: VirtualRegisterOrigin::InstructionScratch {
+                            instruction: SelectedInstructionId(3),
+                            operand: 2,
+                        },
+                        definition_site: None,
+                        entry_fixed_view: None,
+                    },
+                ],
+            }),
+            entry_block: SelectedBlockId(0),
+            blocks: SelectedBlocks::from(vec![SelectedBlock {
+                id: SelectedBlockId(0),
+                origin: SelectedBlockOrigin::Source(BlockId::new(1).unwrap()),
+                instructions: vec![
+                    SelectedInstruction {
+                        id: SelectedInstructionId(1),
+                        kind: SelectedInstructionKind::MaterializeI64 {
+                            value: IntegerValue::Unsigned(7),
+                        },
+                        constraint: keys.materialize_i64,
+                        operands: (vec![SelectedOperand {
+                            operand: 0,
+                            virtual_register: VirtualRegisterId(1),
+                            access: RegisterOperandAccess::Def,
+                            class: gpr_class,
+                            fixed_view: None,
+                            tied_to: None,
+                            early_clobber: false,
+                        }])
+                        .into(),
+                        implicit_uses: (mat_row.implicit_uses.as_slice()).into(),
+                        implicit_defs: (mat_row.implicit_defs.as_slice()).into(),
+                        clobbers: (mat_row.clobbers.as_slice()).into(),
+                        provenance: SelectedInstructionProvenance::default(),
+                    },
+                    SelectedInstruction {
+                        id: SelectedInstructionId(2),
+                        kind: SelectedInstructionKind::WrappingAddI64,
+                        constraint: keys.add_i64,
+                        operands: (vec![
+                            SelectedOperand {
+                                operand: 0,
+                                virtual_register: VirtualRegisterId(0),
+                                access: RegisterOperandAccess::Use,
+                                class: gpr_class,
+                                fixed_view: None,
+                                tied_to: None,
+                                early_clobber: false,
+                            },
+                            SelectedOperand {
+                                operand: 1,
+                                virtual_register: VirtualRegisterId(1),
+                                access: RegisterOperandAccess::Use,
+                                class: gpr_class,
+                                fixed_view: None,
+                                tied_to: None,
+                                early_clobber: false,
+                            },
+                            SelectedOperand {
+                                operand: 2,
+                                virtual_register: VirtualRegisterId(2),
+                                access: RegisterOperandAccess::Def,
+                                class: gpr_class,
+                                fixed_view: None,
+                                tied_to: None,
+                                early_clobber: false,
+                            },
+                        ])
+                        .into(),
+                        implicit_uses: (add_row.implicit_uses.as_slice()).into(),
+                        implicit_defs: (add_row.implicit_defs.as_slice()).into(),
+                        clobbers: (add_row.clobbers.as_slice()).into(),
+                        provenance: SelectedInstructionProvenance::default(),
+                    },
+                    SelectedInstruction {
+                        id: SelectedInstructionId(3),
+                        kind: SelectedInstructionKind::CallAggregate {
+                            target: selected_instructions::SelectedCallTarget::Machine(
+                                MachineId::new(2).unwrap(),
+                            ),
+                        },
+                        constraint: call_key,
+                        operands: (vec![
+                            SelectedOperand {
+                                operand: 0,
+                                virtual_register: VirtualRegisterId(0),
+                                access: RegisterOperandAccess::Use,
+                                class: gpr_class,
+                                fixed_view: None,
+                                tied_to: None,
+                                early_clobber: false,
+                            },
+                            SelectedOperand {
+                                operand: 1,
+                                virtual_register: VirtualRegisterId(2),
+                                access: RegisterOperandAccess::Use,
+                                class: gpr_class,
+                                fixed_view: None,
+                                tied_to: None,
+                                early_clobber: false,
+                            },
+                            SelectedOperand {
+                                operand: 2,
+                                virtual_register: VirtualRegisterId(3),
+                                access: RegisterOperandAccess::Def,
+                                class: gpr_class,
+                                fixed_view: None,
+                                tied_to: None,
+                                early_clobber: false,
+                            },
+                            SelectedOperand {
+                                operand: 3,
+                                virtual_register: VirtualRegisterId(4),
+                                access: RegisterOperandAccess::Def,
+                                class: gpr_class,
+                                fixed_view: None,
+                                tied_to: None,
+                                early_clobber: false,
+                            },
+                        ])
+                        .into(),
+                        implicit_uses: (call_row.implicit_uses.as_slice()).into(),
+                        implicit_defs: (call_row.implicit_defs.as_slice()).into(),
+                        clobbers: (call_row.clobbers.as_slice()).into(),
+                        provenance: SelectedInstructionProvenance::default(),
+                    },
+                ],
+                terminator: SelectedTerminator::Return {
+                    instruction: SelectedInstruction {
+                        id: SelectedInstructionId(4),
+                        kind: SelectedInstructionKind::ReturnUnit,
+                        constraint: keys.return_unit,
+                        operands: Default::default(),
+                        implicit_uses: (ret_row.implicit_uses.as_slice()).into(),
+                        implicit_defs: (ret_row.implicit_defs.as_slice()).into(),
+                        clobbers: (ret_row.clobbers.as_slice()).into(),
+                        provenance: SelectedInstructionProvenance::default(),
+                    },
+                    psi_return_edge: EdgeId::new(1).unwrap(),
+                },
+            }]),
+        };
+
+        let machine = selected_instruction_analyses::FunctionMachineContext::baseline(&func, &env);
+        assert!(optimize_graph_body(
+            &mut func, &env, &keys, gpr_class, None, &model, &machine
+        ));
+        assert_eq!(
+            func.virtual_registers[2].origin,
+            VirtualRegisterOrigin::InstructionScratch {
+                instruction: SelectedInstructionId(2),
+                operand: 1,
+            },
+            "non-call InstructionScratch operand index must still sync"
+        );
+        assert_eq!(
+            func.virtual_registers[3].origin,
+            VirtualRegisterOrigin::InstructionScratch {
+                instruction: SelectedInstructionId(3),
+                operand: 1,
+            },
+            "CallAggregate first wide-limb scratch must retain canonical 1-based operand index 1"
+        );
+        assert_eq!(
+            func.virtual_registers[4].origin,
+            VirtualRegisterOrigin::InstructionScratch {
+                instruction: SelectedInstructionId(3),
+                operand: 2,
+            },
+            "CallAggregate second wide-limb scratch must retain canonical 1-based operand index 2"
         );
     }
 }
