@@ -21,7 +21,8 @@ machine emit_no_trap(
     op: @|bound|::BoundInstructionEntry
 ) -> bool8 {
     mutable empty_traps: |bound|::BoundTrappingTable;
-    |operations|::emit(t, out, func, @empty_traps, op)
+    mutable empty_bf_traps: [|bound|::TrappingInteger; 1];
+    |operations|::emit(t, out, func, @empty_traps, @empty_bf_traps[..], op)
 }
 
 public trait AlphaFrameTests {
@@ -51,11 +52,18 @@ machine require_true(
 machine test_frame_memory_bounds()
     crashes? Trap {
     mutable program: |bound|::BoundFramedMachineProgram;
+    mutable bf_fns: [|bound|::BoundFunctionEntry; |bound|::MAX_BOUND_FUNCTIONS];
+    mutable bf_pms: [|bound|::ParameterMove; |bound|::MAX_BOUND_FUNCTIONS * |bound|::MAX_PARAMETERS];
+    mutable bf_blks: [|bound|::BoundBlockEntry; |bound|::MAX_BOUND_BLOCKS];
+    mutable bf_insts: [|bound|::BoundInstructionEntry; |bound|::MAX_BOUND_INSTRUCTIONS];
+    mutable bf_terms: [|bound|::BoundTerminatorEntry; |bound|::MAX_BOUND_BLOCKS];
+    mutable bf_traps: [|bound|::TrappingInteger; |bound|::MAX_BOUND_TRAPPING];
+    mutable bf_args: [|bound|::CallArgument; |bound|::MAX_BOUND_INSTRUCTIONS];
     mutable t: |tape|::Tape;
     mutable code: [u8; 256];
     t.writing = true;
     let stdin: [u8; 1] = [0u8];
-    program.functions[0].frame_size_bytes = |tape|::HEAP_ORIGIN - |tape|::FRAME_STACK_ORIGIN;
+    bf_fns[0].frame_size_bytes = |tape|::HEAP_ORIGIN - |tape|::FRAME_STACK_ORIGIN;
     |tape|::immediate(@mutable t, @mutable code[..], 1u8, |tape|::FRAME_STACK_ORIGIN);
     require_true(|frame|::enter(@mutable t, @mutable code[..], @program, 0));
     // HALT observes only 32 bits. Check the full frame address on the tape.
@@ -77,7 +85,7 @@ machine test_frame_memory_bounds()
 
     // Even a valid small callee cannot advance a full stack.
     t.length = end;
-    program.functions[0].frame_size_bytes = 16u64;
+    bf_fns[0].frame_size_bytes = 16u64;
     require_true(|frame|::enter(@mutable t, @mutable code[..], @program, 0));
     |tape|::byte(@mutable t, @mutable code[..], |tape|::HALT);
     |tape|::byte(@mutable t, @mutable code[..], 0u8);
@@ -91,7 +99,7 @@ machine test_frame_memory_bounds()
     // Outgoing stores happen before the call and must also respect the boundary.
     t.length = end;
     let words: [|bound|::CallArgument; 1] = [|bound|::CallArgument { target: |bound|::ScalarInput { register: |bound|::PHYS_REG_NONE, bytes: 8u8,.. }, preg: 16u8,.. }];
-    require_true(|frame|::marshal(@mutable t, @mutable code[..], @program.functions[0], @words[..], 16u16));
+    require_true(|frame|::marshal(@mutable t, @mutable code[..], @bf_fns[0], @words[..], 16u16));
     |tape|::byte(@mutable t, @mutable code[..], |tape|::HALT);
     |tape|::byte(@mutable t, @mutable code[..], 0u8);
     match t.length <= code.length {
@@ -101,13 +109,20 @@ machine test_frame_memory_bounds()
         false -> require_true(false)
     };
 
-    program.functions[0].frame_size_bytes = 18446744073709551600u64;
+    bf_fns[0].frame_size_bytes = 18446744073709551600u64;
     require_true(!|frame|::enter(@mutable t, @mutable code[..], @program, 0));
 }
 
 public machine test_spills_do_not_overlap_saved_homes()
     crashes? Trap {
     mutable program: |bound|::BoundFramedMachineProgram;
+    mutable bf_fns: [|bound|::BoundFunctionEntry; |bound|::MAX_BOUND_FUNCTIONS];
+    mutable bf_pms: [|bound|::ParameterMove; |bound|::MAX_BOUND_FUNCTIONS * |bound|::MAX_PARAMETERS];
+    mutable bf_blks: [|bound|::BoundBlockEntry; |bound|::MAX_BOUND_BLOCKS];
+    mutable bf_insts: [|bound|::BoundInstructionEntry; |bound|::MAX_BOUND_INSTRUCTIONS];
+    mutable bf_terms: [|bound|::BoundTerminatorEntry; |bound|::MAX_BOUND_BLOCKS];
+    mutable bf_traps: [|bound|::TrappingInteger; |bound|::MAX_BOUND_TRAPPING];
+    mutable bf_args: [|bound|::CallArgument; |bound|::MAX_BOUND_INSTRUCTIONS];
     mutable func: |bound|::BoundFunctionEntry;
     func.frame_size_bytes = 16;
     func.spill_slot_count = 1;
@@ -115,8 +130,8 @@ public machine test_spills_do_not_overlap_saved_homes()
     func.callee_saved_count = 1;
     func.parameter_count = 8;
     func.parameter_move_mask = 128;
-    program.functions[0] = func;
-    program.parameter_moves[7] = |bound|::ParameterMove {
+    bf_fns[0] = func;
+    bf_pms[7] = |bound|::ParameterMove {
         source: 23,
         destination: |bound|::PHYS_REG_NONE,
         spill_slot: 1,
@@ -137,21 +152,28 @@ public machine test_spills_do_not_overlap_saved_homes()
     require_true(out[85] == 240 && out[96] == |tape|::LOAD && out[97] == 31 && out[98] == 4);
     require_true(t.length == 112 && out[101] == 16 && out[109] == |tape|::SUB && out[110] == 1);
     // The final function uses the same parameter stride as every other target.
-    program.functions[|bound|::MAX_BOUND_FUNCTIONS - 1] = func;
-    program.parameter_moves[(|bound|::MAX_BOUND_FUNCTIONS - 1) * |bound|::MAX_PARAMETERS + 7] = program.parameter_moves[7];
+    bf_fns[|bound|::MAX_BOUND_FUNCTIONS - 1] = func;
+    bf_pms[(|bound|::MAX_BOUND_FUNCTIONS - 1) * |bound|::MAX_PARAMETERS + 7] = bf_pms[7];
     t.length = 0;
     require_true(|frame|::enter(@mutable t, @mutable out[..], @program, |bound|::MAX_BOUND_FUNCTIONS - 1));
     require_true(t.length == 67 && out[64] == |tape|::STORE && out[66] == 23);
-    program.functions[0].frame_size_bytes = 24;
+    bf_fns[0].frame_size_bytes = 24;
     require_true(!|frame|::enter(@mutable t, @mutable out[..], @program, 0));
-    program.functions[0].frame_size_bytes = 16;
-    program.functions[0].parameter_count = |bound|::MAX_PARAMETERS + 1;
+    bf_fns[0].frame_size_bytes = 16;
+    bf_fns[0].parameter_count = |bound|::MAX_PARAMETERS + 1;
     require_true(!|frame|::enter(@mutable t, @mutable out[..], @program, 0));
 }
 
 public machine test_ninth_function_and_late_block_have_distinct_targets()
     crashes? Trap {
     mutable program: |bound|::BoundFramedMachineProgram;
+    mutable bf_fns: [|bound|::BoundFunctionEntry; |bound|::MAX_BOUND_FUNCTIONS];
+    mutable bf_pms: [|bound|::ParameterMove; |bound|::MAX_BOUND_FUNCTIONS * |bound|::MAX_PARAMETERS];
+    mutable bf_blks: [|bound|::BoundBlockEntry; |bound|::MAX_BOUND_BLOCKS];
+    mutable bf_insts: [|bound|::BoundInstructionEntry; |bound|::MAX_BOUND_INSTRUCTIONS];
+    mutable bf_terms: [|bound|::BoundTerminatorEntry; |bound|::MAX_BOUND_BLOCKS];
+    mutable bf_traps: [|bound|::TrappingInteger; |bound|::MAX_BOUND_TRAPPING];
+    mutable bf_args: [|bound|::CallArgument; |bound|::MAX_BOUND_INSTRUCTIONS];
     program.admitted = true;
     program.target_arch = |bound|::BOUND_ARCH_ALPHA;
     program.entry_machine_id = 1;
@@ -159,17 +181,17 @@ public machine test_ninth_function_and_late_block_have_distinct_targets()
     program.block_count = 513;
     program.instruction_count = 1;
     populate(@mutable program, 0);
-    program.functions[0].has_calls = true;
-    program.functions[8].blocks_len = 505;
-    program.blocks[0].instructions_len = 1;
-    program.instructions[0] = |bound|::BoundInstructionEntry {
+    bf_fns[0].has_calls = true;
+    bf_fns[8].blocks_len = 505;
+    bf_blks[0].instructions_len = 1;
+    bf_insts[0] = |bound|::BoundInstructionEntry {
         opcode: |machine_forms|::OP_CALL_DIRECT,
         call_target_id: 9,
         destination_preg: |bound|::PHYS_REG_NONE,
         ..
     };
-    program.terminators[8].terminator_kind = |machine_forms|::TERM_JUMP;
-    program.terminators[8].taken_target_block = 513;
+    bf_terms[8].terminator_kind = |machine_forms|::TERM_JUMP;
+    bf_terms[8].taken_target_block = 513;
     mutable out: [u8; 6144];
     out[0] = 77;
     require_true((|encoding|::encode(@program, @mutable out[..512]) in |encoding|::Outcome::BufferTooSmall) == true);
@@ -180,7 +202,7 @@ public machine test_ninth_function_and_late_block_have_distinct_targets()
     require_true(out[31] == |tape|::JMP && out[32] == 117);
     require_true(out[117] == |tape|::JMP && out[118] == 27 && out[119] == 22);
     require_true(out[5659] == |tape|::IMM && out[5669] == |tape|::RET);
-    program.instructions[0].call_target_id = 10;
+    bf_insts[0].call_target_id = 10;
     out[0] = 77;
     require_true((|encoding|::encode(@program, @mutable out[..]) in |encoding|::Outcome::Unsupported) == true);
     require_true(out[0] == 77);
@@ -974,6 +996,7 @@ public machine test_trapping_integer_executes_all_operations_and_traps()
     mutable func: |bound|::BoundFunctionEntry;
     mutable op: |bound|::BoundInstructionEntry;
     mutable traps: |bound|::BoundTrappingTable;
+    mutable bf_traps: [|bound|::TrappingInteger; |bound|::MAX_BOUND_TRAPPING];
     op.opcode = |machine_forms|::OP_TRAPPING_INTEGER;
     op.source_left_preg = 16;
     op.source_right_preg = 17;
@@ -983,53 +1006,53 @@ public machine test_trapping_integer_executes_all_operations_and_traps()
 
     // 1. Add & Subtract (`i8`, `u8`, `i64`, `u64`).
     traps.count = 0u64;
-    op.trapping_index = |bound|::record_trapping(@mutable traps, make_trap(|arithmetic|::TRAP_OP_ADD, |arithmetic|::SAT_I8, |arithmetic|::SAT_I8));
+    op.trapping_index = |bound|::record_trapping(@mutable traps, @mutable bf_traps[..], make_trap(|arithmetic|::TRAP_OP_ADD, |arithmetic|::SAT_I8, |arithmetic|::SAT_I8));
     let len_add_i8: u64 = emit_with_halt(@func, @traps, @op, @mutable code[..]);
     check_ok(@code[..], len_add_i8, 100u64, 27u64, 127u64);
     check_traps(@code[..], len_add_i8, 127u64, 1u64);
     check_traps(@code[..], len_add_i8, neg_128, neg_1);
 
     traps.count = 0u64;
-    op.trapping_index = |bound|::record_trapping(@mutable traps, make_trap(|arithmetic|::TRAP_OP_SUBTRACT, |arithmetic|::SAT_U8, |arithmetic|::SAT_U8));
+    op.trapping_index = |bound|::record_trapping(@mutable traps, @mutable bf_traps[..], make_trap(|arithmetic|::TRAP_OP_SUBTRACT, |arithmetic|::SAT_U8, |arithmetic|::SAT_U8));
     let len_sub_u8: u64 = emit_with_halt(@func, @traps, @op, @mutable code[..]);
     check_ok(@code[..], len_sub_u8, 255u64, 255u64, 0u64);
     check_traps(@code[..], len_sub_u8, 0u64, 1u64);
 
     traps.count = 0u64;
-    op.trapping_index = |bound|::record_trapping(@mutable traps, make_trap(|arithmetic|::TRAP_OP_ADD, |arithmetic|::SAT_I64, |arithmetic|::SAT_I64));
+    op.trapping_index = |bound|::record_trapping(@mutable traps, @mutable bf_traps[..], make_trap(|arithmetic|::TRAP_OP_ADD, |arithmetic|::SAT_I64, |arithmetic|::SAT_I64));
     let len_add_i64: u64 = emit_with_halt(@func, @traps, @op, @mutable code[..]);
     check_ok(@code[..], len_add_i64, i64_max, 0u64, i64_max);
     check_traps(@code[..], len_add_i64, i64_max, 1u64);
     check_traps(@code[..], len_add_i64, i64_min, neg_1);
 
     traps.count = 0u64;
-    op.trapping_index = |bound|::record_trapping(@mutable traps, make_trap(|arithmetic|::TRAP_OP_SUBTRACT, |arithmetic|::SAT_I64, |arithmetic|::SAT_I64));
+    op.trapping_index = |bound|::record_trapping(@mutable traps, @mutable bf_traps[..], make_trap(|arithmetic|::TRAP_OP_SUBTRACT, |arithmetic|::SAT_I64, |arithmetic|::SAT_I64));
     let len_sub_i64: u64 = emit_with_halt(@func, @traps, @op, @mutable code[..]);
     check_ok(@code[..], len_sub_i64, neg_1, i64_min, i64_max);
     check_traps(@code[..], len_sub_i64, 0u64, i64_min);
     check_traps(@code[..], len_sub_i64, i64_min, 1u64);
 
     traps.count = 0u64;
-    op.trapping_index = |bound|::record_trapping(@mutable traps, make_trap(|arithmetic|::TRAP_OP_ADD, |arithmetic|::SAT_U64, |arithmetic|::SAT_U64));
+    op.trapping_index = |bound|::record_trapping(@mutable traps, @mutable bf_traps[..], make_trap(|arithmetic|::TRAP_OP_ADD, |arithmetic|::SAT_U64, |arithmetic|::SAT_U64));
     let len_add_u64: u64 = emit_with_halt(@func, @traps, @op, @mutable code[..]);
     check_ok(@code[..], len_add_u64, u64_max - 1u64, 1u64, u64_max);
     check_traps(@code[..], len_add_u64, u64_max, 1u64);
 
     traps.count = 0u64;
-    op.trapping_index = |bound|::record_trapping(@mutable traps, make_trap(|arithmetic|::TRAP_OP_SUBTRACT, |arithmetic|::SAT_U64, |arithmetic|::SAT_U64));
+    op.trapping_index = |bound|::record_trapping(@mutable traps, @mutable bf_traps[..], make_trap(|arithmetic|::TRAP_OP_SUBTRACT, |arithmetic|::SAT_U64, |arithmetic|::SAT_U64));
     let len_sub_u64: u64 = emit_with_halt(@func, @traps, @op, @mutable code[..]);
     check_ok(@code[..], len_sub_u64, 10u64, 3u64, 7u64);
     check_traps(@code[..], len_sub_u64, 0u64, 1u64);
 
     // 2. Multiply (`u32` high-bit-set product, `i64`, `u64`).
     traps.count = 0u64;
-    op.trapping_index = |bound|::record_trapping(@mutable traps, make_trap(|arithmetic|::TRAP_OP_MULTIPLY, |arithmetic|::SAT_U32, |arithmetic|::SAT_U32));
+    op.trapping_index = |bound|::record_trapping(@mutable traps, @mutable bf_traps[..], make_trap(|arithmetic|::TRAP_OP_MULTIPLY, |arithmetic|::SAT_U32, |arithmetic|::SAT_U32));
     let len_mul_u32: u64 = emit_with_halt(@func, @traps, @op, @mutable code[..]);
     check_ok(@code[..], len_mul_u32, 65535u64, 65535u64, 4294836225u64);
     check_traps(@code[..], len_mul_u32, 4294967295u64, 4294967295u64);
 
     traps.count = 0u64;
-    op.trapping_index = |bound|::record_trapping(@mutable traps, make_trap(|arithmetic|::TRAP_OP_MULTIPLY, |arithmetic|::SAT_I64, |arithmetic|::SAT_I64));
+    op.trapping_index = |bound|::record_trapping(@mutable traps, @mutable bf_traps[..], make_trap(|arithmetic|::TRAP_OP_MULTIPLY, |arithmetic|::SAT_I64, |arithmetic|::SAT_I64));
     let len_mul_i64: u64 = emit_with_halt(@func, @traps, @op, @mutable code[..]);
     check_ok(@code[..], len_mul_i64, i64_min, 1u64, i64_min);
     check_ok(@code[..], len_mul_i64, i64_min, 0u64, 0u64);
@@ -1037,34 +1060,34 @@ public machine test_trapping_integer_executes_all_operations_and_traps()
     check_traps(@code[..], len_mul_i64, i64_max, 2u64);
 
     traps.count = 0u64;
-    op.trapping_index = |bound|::record_trapping(@mutable traps, make_trap(|arithmetic|::TRAP_OP_MULTIPLY, |arithmetic|::SAT_U64, |arithmetic|::SAT_U64));
+    op.trapping_index = |bound|::record_trapping(@mutable traps, @mutable bf_traps[..], make_trap(|arithmetic|::TRAP_OP_MULTIPLY, |arithmetic|::SAT_U64, |arithmetic|::SAT_U64));
     let len_mul_u64: u64 = emit_with_halt(@func, @traps, @op, @mutable code[..]);
     check_ok(@code[..], len_mul_u64, 4294967295u64, 4294967296u64, 18446744069414584320u64);
     check_traps(@code[..], len_mul_u64, 4294967296u64, 4294967296u64);
 
     // 3. Divide & Remainder (`i8` MIN/-1 traps for both div and rem, `u64` big dividend).
     traps.count = 0u64;
-    op.trapping_index = |bound|::record_trapping(@mutable traps, make_trap(|arithmetic|::TRAP_OP_DIVIDE, |arithmetic|::SAT_I8, |arithmetic|::SAT_I8));
+    op.trapping_index = |bound|::record_trapping(@mutable traps, @mutable bf_traps[..], make_trap(|arithmetic|::TRAP_OP_DIVIDE, |arithmetic|::SAT_I8, |arithmetic|::SAT_I8));
     let len_div_i8: u64 = emit_with_halt(@func, @traps, @op, @mutable code[..]);
     check_ok(@code[..], len_div_i8, neg_128, 2u64, 0u64 -% 64u64);
     check_traps(@code[..], len_div_i8, neg_128, neg_1);
     check_traps(@code[..], len_div_i8, 5u64, 0u64);
 
     traps.count = 0u64;
-    op.trapping_index = |bound|::record_trapping(@mutable traps, make_trap(|arithmetic|::TRAP_OP_REMAINDER, |arithmetic|::SAT_I8, |arithmetic|::SAT_I8));
+    op.trapping_index = |bound|::record_trapping(@mutable traps, @mutable bf_traps[..], make_trap(|arithmetic|::TRAP_OP_REMAINDER, |arithmetic|::SAT_I8, |arithmetic|::SAT_I8));
     let len_rem_i8: u64 = emit_with_halt(@func, @traps, @op, @mutable code[..]);
     check_ok(@code[..], len_rem_i8, 0u64 -% 7u64, 2u64, neg_1);
     check_traps(@code[..], len_rem_i8, neg_128, neg_1);
 
     traps.count = 0u64;
-    op.trapping_index = |bound|::record_trapping(@mutable traps, make_trap(|arithmetic|::TRAP_OP_DIVIDE, |arithmetic|::SAT_U64, |arithmetic|::SAT_U64));
+    op.trapping_index = |bound|::record_trapping(@mutable traps, @mutable bf_traps[..], make_trap(|arithmetic|::TRAP_OP_DIVIDE, |arithmetic|::SAT_U64, |arithmetic|::SAT_U64));
     let len_div_u64: u64 = emit_with_halt(@func, @traps, @op, @mutable code[..]);
     check_ok(@code[..], len_div_u64, u64_max, 2u64, i64_max);
     check_traps(@code[..], len_div_u64, u64_max, 0u64);
 
     // 4. Shifts (`SHL` checks both count and overflow; `SHR` checks count and preserves sign).
     traps.count = 0u64;
-    op.trapping_index = |bound|::record_trapping(@mutable traps, make_trap(|arithmetic|::TRAP_OP_SHIFT_LEFT, |arithmetic|::SAT_I8, |arithmetic|::SAT_I8));
+    op.trapping_index = |bound|::record_trapping(@mutable traps, @mutable bf_traps[..], make_trap(|arithmetic|::TRAP_OP_SHIFT_LEFT, |arithmetic|::SAT_I8, |arithmetic|::SAT_I8));
     let len_shl_i8: u64 = emit_with_halt(@func, @traps, @op, @mutable code[..]);
     check_ok(@code[..], len_shl_i8, 1u64, 6u64, 64u64);
     check_ok(@code[..], len_shl_i8, neg_1, 7u64, neg_128);
@@ -1073,7 +1096,7 @@ public machine test_trapping_integer_executes_all_operations_and_traps()
     check_traps(@code[..], len_shl_i8, 0u64, 8u64);
 
     traps.count = 0u64;
-    op.trapping_index = |bound|::record_trapping(@mutable traps, make_trap(|arithmetic|::TRAP_OP_SHIFT_LEFT, |arithmetic|::SAT_I64, |arithmetic|::SAT_U64));
+    op.trapping_index = |bound|::record_trapping(@mutable traps, @mutable bf_traps[..], make_trap(|arithmetic|::TRAP_OP_SHIFT_LEFT, |arithmetic|::SAT_I64, |arithmetic|::SAT_U64));
     let len_shl_i64: u64 = emit_with_halt(@func, @traps, @op, @mutable code[..]);
     check_ok(@code[..], len_shl_i64, neg_1, 63u64, i64_min);
     check_ok(@code[..], len_shl_i64, 1u64, 62u64, 4611686018427387904u64);
@@ -1083,20 +1106,20 @@ public machine test_trapping_integer_executes_all_operations_and_traps()
     check_traps(@code[..], len_shl_i64, 0u64, i64_min);
 
     traps.count = 0u64;
-    op.trapping_index = |bound|::record_trapping(@mutable traps, make_trap(|arithmetic|::TRAP_OP_SHIFT_LEFT, |arithmetic|::SAT_U64, |arithmetic|::SAT_U8));
+    op.trapping_index = |bound|::record_trapping(@mutable traps, @mutable bf_traps[..], make_trap(|arithmetic|::TRAP_OP_SHIFT_LEFT, |arithmetic|::SAT_U64, |arithmetic|::SAT_U8));
     let len_shl_u64: u64 = emit_with_halt(@func, @traps, @op, @mutable code[..]);
     check_ok(@code[..], len_shl_u64, 1u64, 63u64, i64_min);
     check_traps(@code[..], len_shl_u64, 2u64, 63u64);
 
     traps.count = 0u64;
-    op.trapping_index = |bound|::record_trapping(@mutable traps, make_trap(|arithmetic|::TRAP_OP_SHIFT_RIGHT, |arithmetic|::SAT_I8, |arithmetic|::SAT_I8));
+    op.trapping_index = |bound|::record_trapping(@mutable traps, @mutable bf_traps[..], make_trap(|arithmetic|::TRAP_OP_SHIFT_RIGHT, |arithmetic|::SAT_I8, |arithmetic|::SAT_I8));
     let len_shr_i8: u64 = emit_with_halt(@func, @traps, @op, @mutable code[..]);
     check_ok(@code[..], len_shr_i8, neg_3, 1u64, neg_2);
     check_traps(@code[..], len_shr_i8, neg_3, neg_1);
     check_traps(@code[..], len_shr_i8, neg_3, 8u64);
 
     traps.count = 0u64;
-    op.trapping_index = |bound|::record_trapping(@mutable traps, make_trap(|arithmetic|::TRAP_OP_SHIFT_RIGHT, |arithmetic|::SAT_U64, |arithmetic|::SAT_U64));
+    op.trapping_index = |bound|::record_trapping(@mutable traps, @mutable bf_traps[..], make_trap(|arithmetic|::TRAP_OP_SHIFT_RIGHT, |arithmetic|::SAT_U64, |arithmetic|::SAT_U64));
     let len_shr_u64: u64 = emit_with_halt(@func, @traps, @op, @mutable code[..]);
     check_ok(@code[..], len_shr_u64, u64_max, 63u64, 1u64);
     check_traps(@code[..], len_shr_u64, u64_max, 64u64);
@@ -1115,27 +1138,27 @@ public machine test_trapping_integer_executes_all_operations_and_traps()
     check_traps(@code[..], len_u64_i64, i64_min, 0u64);
 
     traps.count = 0u64;
-    op.trapping_index = |bound|::record_trapping(@mutable traps, make_trap(|arithmetic|::TRAP_OP_CONVERT_SIGNED, |arithmetic|::SAT_U64, |arithmetic|::SAT_I64));
+    op.trapping_index = |bound|::record_trapping(@mutable traps, @mutable bf_traps[..], make_trap(|arithmetic|::TRAP_OP_CONVERT_SIGNED, |arithmetic|::SAT_U64, |arithmetic|::SAT_I64));
     let len_i64_u64: u64 = emit_with_halt(@func, @traps, @op, @mutable code[..]);
     check_ok(@code[..], len_i64_u64, i64_max, 0u64, i64_max);
     check_traps(@code[..], len_i64_u64, neg_1, 0u64);
 
     traps.count = 0u64;
-    op.trapping_index = |bound|::record_trapping(@mutable traps, make_trap(|arithmetic|::TRAP_OP_CONVERT_UNSIGNED, |arithmetic|::SAT_I8, |arithmetic|::SAT_U64));
+    op.trapping_index = |bound|::record_trapping(@mutable traps, @mutable bf_traps[..], make_trap(|arithmetic|::TRAP_OP_CONVERT_UNSIGNED, |arithmetic|::SAT_I8, |arithmetic|::SAT_U64));
     let len_u64_i8: u64 = emit_with_halt(@func, @traps, @op, @mutable code[..]);
     check_ok(@code[..], len_u64_i8, 127u64, 0u64, 127u64);
     check_traps(@code[..], len_u64_i8, 128u64, 0u64);
     check_traps(@code[..], len_u64_i8, u64_max, 0u64);
 
     traps.count = 0u64;
-    op.trapping_index = |bound|::record_trapping(@mutable traps, make_trap(|arithmetic|::TRAP_OP_CONVERT_UNSIGNED, |arithmetic|::SAT_U8, |arithmetic|::SAT_U64));
+    op.trapping_index = |bound|::record_trapping(@mutable traps, @mutable bf_traps[..], make_trap(|arithmetic|::TRAP_OP_CONVERT_UNSIGNED, |arithmetic|::SAT_U8, |arithmetic|::SAT_U64));
     let len_u64_u8: u64 = emit_with_halt(@func, @traps, @op, @mutable code[..]);
     check_ok(@code[..], len_u64_u8, 255u64, 0u64, 255u64);
     check_traps(@code[..], len_u64_u8, 256u64, 0u64);
     check_traps(@code[..], len_u64_u8, u64_max, 0u64);
 
     traps.count = 0u64;
-    op.trapping_index = |bound|::record_trapping(@mutable traps, make_trap(|arithmetic|::TRAP_OP_CONVERT_SIGNED, |arithmetic|::SAT_I8, |arithmetic|::SAT_I64));
+    op.trapping_index = |bound|::record_trapping(@mutable traps, @mutable bf_traps[..], make_trap(|arithmetic|::TRAP_OP_CONVERT_SIGNED, |arithmetic|::SAT_I8, |arithmetic|::SAT_I64));
     let len_i64_i8: u64 = emit_with_halt(@func, @traps, @op, @mutable code[..]);
     check_ok(@code[..], len_i64_i8, neg_128, 0u64, neg_128);
     check_ok(@code[..], len_i64_i8, 127u64, 0u64, 127u64);
@@ -1143,7 +1166,7 @@ public machine test_trapping_integer_executes_all_operations_and_traps()
     check_traps(@code[..], len_i64_i8, 128u64, 0u64);
 
     traps.count = 0u64;
-    op.trapping_index = |bound|::record_trapping(@mutable traps, make_trap(|arithmetic|::TRAP_OP_CONVERT_SIGNED, |arithmetic|::SAT_U8, |arithmetic|::SAT_I64));
+    op.trapping_index = |bound|::record_trapping(@mutable traps, @mutable bf_traps[..], make_trap(|arithmetic|::TRAP_OP_CONVERT_SIGNED, |arithmetic|::SAT_U8, |arithmetic|::SAT_I64));
     let len_i64_u8: u64 = emit_with_halt(@func, @traps, @op, @mutable code[..]);
     check_ok(@code[..], len_i64_u8, 0u64, 0u64, 0u64);
     check_ok(@code[..], len_i64_u8, 255u64, 0u64, 255u64);
@@ -1164,20 +1187,20 @@ public machine test_trapping_integer_executes_all_operations_and_traps()
             operand_carrier: |arithmetic|::SAT_I64
         }
     );
-    require_true(!|operations|::emit(@mutable t_bad, @mutable code[..], @func, @traps, @op));
+    require_true(!|operations|::emit(@mutable t_bad, @mutable code[..], @func, @traps, @bf_traps[..], @op));
 
     traps.count = 0u64;
-    op.trapping_index = |bound|::record_trapping(@mutable traps, make_trap(|arithmetic|::TRAP_OP_CONVERT_SIGNED, |arithmetic|::SAT_I8, |arithmetic|::SAT_U64));
-    require_true(!|operations|::emit(@mutable t_bad, @mutable code[..], @func, @traps, @op));
+    op.trapping_index = |bound|::record_trapping(@mutable traps, @mutable bf_traps[..], make_trap(|arithmetic|::TRAP_OP_CONVERT_SIGNED, |arithmetic|::SAT_I8, |arithmetic|::SAT_U64));
+    require_true(!|operations|::emit(@mutable t_bad, @mutable code[..], @func, @traps, @bf_traps[..], @op));
 
     op.source_right_preg = 17;
     traps.count = 0u64;
-    op.trapping_index = |bound|::record_trapping(@mutable traps, make_trap(|arithmetic|::TRAP_OP_CONVERT_SIGNED, |arithmetic|::SAT_I8, |arithmetic|::SAT_I64));
-    require_true(!|operations|::emit(@mutable t_bad, @mutable code[..], @func, @traps, @op));
+    op.trapping_index = |bound|::record_trapping(@mutable traps, @mutable bf_traps[..], make_trap(|arithmetic|::TRAP_OP_CONVERT_SIGNED, |arithmetic|::SAT_I8, |arithmetic|::SAT_I64));
+    require_true(!|operations|::emit(@mutable t_bad, @mutable code[..], @func, @traps, @bf_traps[..], @op));
 
     traps.count = 0u64;
-    op.trapping_index = |bound|::record_trapping(@mutable traps, make_trap(|arithmetic|::TRAP_OP_ADD, |arithmetic|::SAT_I8, |arithmetic|::SAT_I16));
-    require_true(!|operations|::emit(@mutable t_bad, @mutable code[..], @func, @traps, @op));
+    op.trapping_index = |bound|::record_trapping(@mutable traps, @mutable bf_traps[..], make_trap(|arithmetic|::TRAP_OP_ADD, |arithmetic|::SAT_I8, |arithmetic|::SAT_I16));
+    require_true(!|operations|::emit(@mutable t_bad, @mutable code[..], @func, @traps, @bf_traps[..], @op));
 
     machine make_trap(
         operation: u8,
@@ -1754,6 +1777,13 @@ public machine test_test_bit_branch_encodes_and_executes_all_bits()
     crashes? Trap {
     let i64_min: u64 = 9223372036854775808u64;
     mutable program: |bound|::BoundFramedMachineProgram;
+    mutable bf_fns: [|bound|::BoundFunctionEntry; |bound|::MAX_BOUND_FUNCTIONS];
+    mutable bf_pms: [|bound|::ParameterMove; |bound|::MAX_BOUND_FUNCTIONS * |bound|::MAX_PARAMETERS];
+    mutable bf_blks: [|bound|::BoundBlockEntry; |bound|::MAX_BOUND_BLOCKS];
+    mutable bf_insts: [|bound|::BoundInstructionEntry; |bound|::MAX_BOUND_INSTRUCTIONS];
+    mutable bf_terms: [|bound|::BoundTerminatorEntry; |bound|::MAX_BOUND_BLOCKS];
+    mutable bf_traps: [|bound|::TrappingInteger; |bound|::MAX_BOUND_TRAPPING];
+    mutable bf_args: [|bound|::CallArgument; |bound|::MAX_BOUND_INSTRUCTIONS];
     mutable out: [u8; 512];
 
     // Bit 0 (TBZ cond=0, TBNZ cond=64).
@@ -7740,6 +7770,13 @@ machine test_returned_literal_addresses()
     // Both helpers spill their result in the same frame slot. The caller
     // waits until both calls have returned before reading either byte.
     mutable program: |bound|::BoundFramedMachineProgram;
+    mutable bf_fns: [|bound|::BoundFunctionEntry; |bound|::MAX_BOUND_FUNCTIONS];
+    mutable bf_pms: [|bound|::ParameterMove; |bound|::MAX_BOUND_FUNCTIONS * |bound|::MAX_PARAMETERS];
+    mutable bf_blks: [|bound|::BoundBlockEntry; |bound|::MAX_BOUND_BLOCKS];
+    mutable bf_insts: [|bound|::BoundInstructionEntry; |bound|::MAX_BOUND_INSTRUCTIONS];
+    mutable bf_terms: [|bound|::BoundTerminatorEntry; |bound|::MAX_BOUND_BLOCKS];
+    mutable bf_traps: [|bound|::TrappingInteger; |bound|::MAX_BOUND_TRAPPING];
+    mutable bf_args: [|bound|::CallArgument; |bound|::MAX_BOUND_INSTRUCTIONS];
     program.admitted = true;
     program.target_arch = |bound|::BOUND_ARCH_ALPHA;
     program.entry_machine_id = 1;
@@ -7750,7 +7787,7 @@ machine test_returned_literal_addresses()
     program.literals.bytes[0] = |tape|::TRAP;
     program.literals.bytes[1] = 35;
     program.literals.bytes[2] = 7;
-    program.functions[0] = |bound|::BoundFunctionEntry {
+    bf_fns[0] = |bound|::BoundFunctionEntry {
         machine_id: 1,
         entry_block_id: 1,
         blocks_len: 1,
@@ -7760,20 +7797,20 @@ machine test_returned_literal_addresses()
         callee_saved_count: 1,
         ..
     };
-    program.blocks[0] = |bound|::BoundBlockEntry { block_id: 1, instructions_len: 5, .. };
-    program.instructions[0] = |bound|::BoundInstructionEntry {
+    bf_blks[0] = |bound|::BoundBlockEntry { block_id: 1, instructions_len: 5, .. };
+    bf_insts[0] = |bound|::BoundInstructionEntry {
         opcode: |machine_forms|::OP_CALL_DIRECT,
         call_target_id: 2,
         destination_preg: 24,
         ..
     };
-    program.instructions[1] = |bound|::BoundInstructionEntry {
+    bf_insts[1] = |bound|::BoundInstructionEntry {
         opcode: |machine_forms|::OP_CALL_DIRECT,
         call_target_id: 3,
         destination_preg: 17,
         ..
     };
-    program.instructions[2] = |bound|::BoundInstructionEntry {
+    bf_insts[2] = |bound|::BoundInstructionEntry {
         opcode: |machine_forms|::OP_LOAD_MEM,
         source_left_preg: 24,
         source_right_preg: |bound|::PHYS_REG_NONE,
@@ -7781,7 +7818,7 @@ machine test_returned_literal_addresses()
         destination_preg: 18,
         ..
     };
-    program.instructions[3] = |bound|::BoundInstructionEntry {
+    bf_insts[3] = |bound|::BoundInstructionEntry {
         opcode: |machine_forms|::OP_LOAD_MEM,
         source_left_preg: 17,
         source_right_preg: |bound|::PHYS_REG_NONE,
@@ -7789,19 +7826,19 @@ machine test_returned_literal_addresses()
         destination_preg: 19,
         ..
     };
-    program.instructions[4] = |bound|::BoundInstructionEntry {
+    bf_insts[4] = |bound|::BoundInstructionEntry {
         opcode: |machine_forms|::OP_ADD_RR,
         source_left_preg: 18,
         source_right_preg: 19,
         destination_preg: 20,
         ..
     };
-    program.terminators[0] = |bound|::BoundTerminatorEntry {
+    bf_terms[0] = |bound|::BoundTerminatorEntry {
         terminator_kind: |machine_forms|::TERM_RETURN_VALUE,
         condition_preg: 20,
         ..
     };
-    program.functions[1] = |bound|::BoundFunctionEntry {
+    bf_fns[1] = |bound|::BoundFunctionEntry {
         machine_id: 2,
         entry_block_id: 1,
         blocks_start: 1,
@@ -7810,27 +7847,27 @@ machine test_returned_literal_addresses()
         spill_slot_count: 1,
         ..
     };
-    program.blocks[1] = |bound|::BoundBlockEntry { block_id: 1, instructions_start: 5, instructions_len: 1 };
-    program.instructions[5] = |bound|::BoundInstructionEntry {
+    bf_blks[1] = |bound|::BoundBlockEntry { block_id: 1, instructions_start: 5, instructions_len: 1 };
+    bf_insts[5] = |bound|::BoundInstructionEntry {
         opcode: |machine_forms|::OP_LITERAL_ADDRESS,
         literal: |literals|::Span { start: 1, length: 1 },
         destination_preg: |bound|::PHYS_REG_NONE,
         destination_spill_slot: 1,
         ..
     };
-    program.terminators[1] = |bound|::BoundTerminatorEntry {
+    bf_terms[1] = |bound|::BoundTerminatorEntry {
         terminator_kind: |machine_forms|::TERM_RETURN_VALUE,
         condition_preg: |bound|::PHYS_REG_NONE,
         condition_spill_slot: 1,
         ..
     };
-    program.functions[2] = program.functions[1];
-    program.functions[2].machine_id = 3;
-    program.functions[2].blocks_start = 2;
-    program.blocks[2] = |bound|::BoundBlockEntry { block_id: 1, instructions_start: 6, instructions_len: 1 };
-    program.instructions[6] = program.instructions[5];
-    program.instructions[6].literal.start = 2;
-    program.terminators[2] = program.terminators[1];
+    bf_fns[2] = bf_fns[1];
+    bf_fns[2].machine_id = 3;
+    bf_fns[2].blocks_start = 2;
+    bf_blks[2] = |bound|::BoundBlockEntry { block_id: 1, instructions_start: 6, instructions_len: 1 };
+    bf_insts[6] = bf_insts[5];
+    bf_insts[6].literal.start = 2;
+    bf_terms[2] = bf_terms[1];
 
     mutable output: [u8; 1024];
     let size: u64 = match |encoding|::encode(@program, @mutable output[..]) {
@@ -7853,14 +7890,14 @@ machine test_returned_literal_addresses()
 
     // An empty span can start at the pool end. A nonempty or wrapping
     // span there must be refused during sizing, before touching output.
-    program.instructions[6].literal = |literals|::Span { start: 3, length: 0 };
+    bf_insts[6].literal = |literals|::Span { start: 3, length: 0 };
     require_true((|encoding|::encode(@program, @mutable output[..]) in |encoding|::Outcome::Ready) == true);
-    program.instructions[6].literal.length = 1;
+    bf_insts[6].literal.length = 1;
     output[|tape|::ENTRY_STUB_BYTES] = 0;
     require_true((|encoding|::encode(@program, @mutable output[..]) in |encoding|::Outcome::Unsupported) == true);
-    program.instructions[6].literal.start = 65535u16;
+    bf_insts[6].literal.start = 65535u16;
     require_true((|encoding|::encode(@program, @mutable output[..]) in |encoding|::Outcome::Unsupported) == true);
-    program.instructions[6].literal.start = 2;
+    bf_insts[6].literal.start = 2;
     program.literals.count = program.literals.bytes.length + 1;
     require_true((|encoding|::encode(@program, @mutable output[..]) in |encoding|::Outcome::Unsupported) == true);
     require_true(output[|tape|::ENTRY_STUB_BYTES] == 0);
@@ -7874,7 +7911,7 @@ machine test_returned_literal_addresses()
     mutable symbols: [|encoding|::AlphaPackageSymbol; 3];
     mutable patches: [|encoding|::AlphaCallPatch; 1];
     let start: |link|::Progress = |link|::Progress { .. };
-    let prior: |link|::Progress = match |link|::append(@program, 0, 3, start, @mutable output[..], @mutable symbols[..], @mutable patches[..]) {
+    let prior: |link|::Progress = match |link|::append(@program, @bf_fns[..], @bf_pms[..], @bf_blks[..], @bf_insts[..], @bf_terms[..], @bf_traps[..], @bf_args[..], 0, 3, start, @mutable output[..], @mutable symbols[..], @mutable patches[..]) {
         |link|::Outcome::Pending { progress,.. } -> progress,
         _ -> {
             crash Trap;
@@ -7884,22 +7921,22 @@ machine test_returned_literal_addresses()
     program.function_count = 1;
     program.block_count = 1;
     program.instruction_count = 1;
-    program.functions[0] = program.functions[2];
-    program.functions[0].blocks_start = 0;
-    program.blocks[0] = |bound|::BoundBlockEntry { block_id: 1, instructions_len: 1, .. };
-    program.instructions[0] = |bound|::BoundInstructionEntry {
+    bf_fns[0] = bf_fns[2];
+    bf_fns[0].blocks_start = 0;
+    bf_blks[0] = |bound|::BoundBlockEntry { block_id: 1, instructions_len: 1, .. };
+    bf_insts[0] = |bound|::BoundInstructionEntry {
         opcode: |machine_forms|::OP_LITERAL_ADDRESS,
         literal: |literals|::Span { start: 1, length: 1 },
         destination_preg: 16,
         ..
     };
-    program.terminators[0] = |bound|::BoundTerminatorEntry {
+    bf_terms[0] = |bound|::BoundTerminatorEntry {
         terminator_kind: |machine_forms|::TERM_RETURN_VALUE,
         condition_preg: 16,
         ..
     };
     program.literals.bytes[1] = 7;
-    match |link|::append(@program, 2, 3, prior, @mutable output[..], @mutable symbols[..], @mutable patches[..]) {
+    match |link|::append(@program, @bf_fns[..], @bf_pms[..], @bf_blks[..], @bf_insts[..], @bf_terms[..], @bf_traps[..], @bf_args[..], 2, 3, prior, @mutable output[..], @mutable symbols[..], @mutable patches[..]) {
         |link|::Outcome::Ready { progress } -> {
             require_true(symbols[2].address == prior.length +| 2);
             match progress.length <= output.length {
