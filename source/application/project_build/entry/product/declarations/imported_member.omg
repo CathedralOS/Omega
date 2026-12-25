@@ -48,9 +48,50 @@ public machine collect_local(
     missing: @mutable MissingMember,
     output: @mutable |bindings|::AdmittedRootBindingTable
 ) -> u8 {
+    transition roots.count <= 2u64 {
+        true -> collect_local_small(roots, build_file, source, pages, product, missing, output),
+        false -> collect_local_large(roots, build_file, source, pages, product, missing, output)
+    }
+}
+
+machine collect_local_small(
+    roots: @|executed|::Executed,
+    build_file: @|custody|::SourceFile,
+    source: @[u8],
+    pages: @[Page],
+    product: @|symbols|::ResolvedSyntaxSideTable,
+    missing: @mutable MissingMember,
+    output: @mutable |bindings|::AdmittedRootBindingTable
+) -> u8 {
+    mutable requests: [|bindings|::RootBindingRequest; 2];
+    collect_local_in(roots, build_file, source, pages, product, missing, output, @mutable requests[..])
+}
+
+machine collect_local_large(
+    roots: @|executed|::Executed,
+    build_file: @|custody|::SourceFile,
+    source: @[u8],
+    pages: @[Page],
+    product: @|symbols|::ResolvedSyntaxSideTable,
+    missing: @mutable MissingMember,
+    output: @mutable |bindings|::AdmittedRootBindingTable
+) -> u8 {
+    mutable requests: [|bindings|::RootBindingRequest; |bindings|::MAX_ROOT_BINDINGS];
+    collect_local_in(roots, build_file, source, pages, product, missing, output, @mutable requests[..])
+}
+
+machine collect_local_in(
+    roots: @|executed|::Executed,
+    build_file: @|custody|::SourceFile,
+    source: @[u8],
+    pages: @[Page],
+    product: @|symbols|::ResolvedSyntaxSideTable,
+    missing: @mutable MissingMember,
+    output: @mutable |bindings|::AdmittedRootBindingTable,
+    requests: @mutable [|bindings|::RootBindingRequest]
+) -> u8 {
     output.count = 0;
     missing.index = roots.count;
-    mutable requests: [|bindings|::RootBindingRequest; |bindings|::MAX_ROOT_BINDINGS];
     mutable rows: [|bindings|::MachineBindingCandidate; 32];
     let count: u64 = roots.count;
     let status: u8 = match {
@@ -59,7 +100,7 @@ public machine collect_local(
         !|symbols|::is_ok(product) || (product.symbol_count as u64) > |symbols|::MAX_SYMBOLS -> |bindings|::ROOT_BIND_INVALID_RANGE,
         count > requests.length || count > roots.rows.length -> |bindings|::ROOT_BIND_CAPACITY_EXCEEDED,
         _ -> {
-            let prepared: u8 = prepare(roots, build_file, source, pages, product, missing, @mutable requests[..], @mutable rows[..], 0);
+            let prepared: u8 = prepare(roots, build_file, source, pages, product, missing, requests, @mutable rows[..], 0);
             match prepared == |bindings|::ROOT_BIND_OK {
                 true -> {
                     let outcome: |bindings|::RootBindingsOutcome = |bindings|::collect_root_bindings_into(

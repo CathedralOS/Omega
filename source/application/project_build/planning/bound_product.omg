@@ -462,8 +462,128 @@ public machine select_entry(
     checked: @|frontend|::Stage06Workspace
 ) -> Preparation
     crashes? Trap {
+    transition workspace.imports.count <= 2u64 {
+        true ->
+            select_entry_small(
+                inputs,
+                inputs_pool,
+                roots,
+                pages,
+                additional,
+                additional_bindings,
+                scratch,
+                target,
+                workspace,
+                bound_pool,
+                plan_buffers,
+                checked
+            ),
+        false ->
+            select_entry_large(
+                inputs,
+                inputs_pool,
+                roots,
+                pages,
+                additional,
+                additional_bindings,
+                scratch,
+                target,
+                workspace,
+                bound_pool,
+                plan_buffers,
+                checked
+            )
+    }
+}
+
+machine select_entry_small(
+    inputs: @|build|::Workspace,
+    inputs_pool: @[u8],
+    roots: @|parser|::ParsedRootItems,
+    pages: @|build|::Workspace,
+    additional: @|packed|::Block,
+    additional_bindings: @[|resolver|::ResolvedPage],
+    scratch: @mutable |page_slabs|::Scratch,
+    target: u8,
+    workspace: @mutable Workspace,
+    bound_pool: @[u8],
+    plan_buffers: @|planner|::DynamicPlanBuffers,
+    checked: @|frontend|::Stage06Workspace
+) -> Preparation
+    crashes? Trap {
+    mutable parameters: [|product|::Parameters; 2];
+    mutable rows: [|imported|::Page; 2];
+    select_entry_in(
+        inputs,
+        inputs_pool,
+        roots,
+        pages,
+        additional,
+        additional_bindings,
+        scratch,
+        target,
+        workspace,
+        bound_pool,
+        plan_buffers,
+        checked,
+        @mutable parameters[..],
+        @mutable rows[..]
+    )
+}
+
+machine select_entry_large(
+    inputs: @|build|::Workspace,
+    inputs_pool: @[u8],
+    roots: @|parser|::ParsedRootItems,
+    pages: @|build|::Workspace,
+    additional: @|packed|::Block,
+    additional_bindings: @[|resolver|::ResolvedPage],
+    scratch: @mutable |page_slabs|::Scratch,
+    target: u8,
+    workspace: @mutable Workspace,
+    bound_pool: @[u8],
+    plan_buffers: @|planner|::DynamicPlanBuffers,
+    checked: @|frontend|::Stage06Workspace
+) -> Preparation
+    crashes? Trap {
     mutable parameters: [|product|::Parameters; |product|::ENTRY_CAPACITY];
     mutable rows: [|imported|::Page; |product|::ENTRY_CAPACITY];
+    select_entry_in(
+        inputs,
+        inputs_pool,
+        roots,
+        pages,
+        additional,
+        additional_bindings,
+        scratch,
+        target,
+        workspace,
+        bound_pool,
+        plan_buffers,
+        checked,
+        @mutable parameters[..],
+        @mutable rows[..]
+    )
+}
+
+machine select_entry_in(
+    inputs: @|build|::Workspace,
+    inputs_pool: @[u8],
+    roots: @|parser|::ParsedRootItems,
+    pages: @|build|::Workspace,
+    additional: @|packed|::Block,
+    additional_bindings: @[|resolver|::ResolvedPage],
+    scratch: @mutable |page_slabs|::Scratch,
+    target: u8,
+    workspace: @mutable Workspace,
+    bound_pool: @[u8],
+    plan_buffers: @|planner|::DynamicPlanBuffers,
+    checked: @|frontend|::Stage06Workspace,
+    parameters: @mutable [|product|::Parameters],
+    rows: @mutable [|imported|::Page]
+) -> Preparation
+    requires parameters.length >= 1u64
+    crashes? Trap {
     let member: |custody|::SourceFile = captured_file(workspace, workspace.primary);
     mutable author: |custody|::SourceFile = inputs.files[0];
     author.has_package_identity = pages.files[0].has_package_identity;
@@ -476,7 +596,7 @@ public machine select_entry(
         inputs.source_length > inputs_pool.length || pages.retained == 0 || pages.retained - 1 > |packed|::length(|packed|::view(additional)) ->
             Preparation::InvalidSources,
         workspace.imports.count != workspace.selected.count || workspace.imports.count > rows.length -> Preparation::InvalidBinding,
-        !binding_pages(@workspace.imports, roots, workspace.primary, pages, additional, additional_bindings, scratch, @mutable parameters[..], @mutable rows[..], 0) ->
+        !binding_pages(@workspace.imports, roots, workspace.primary, pages, additional, additional_bindings, scratch, parameters, rows, 0) ->
             Preparation::InvalidImport,
         _ -> {
             let source: @[u8] = @bound_pool[start..start + length];
