@@ -4710,6 +4710,13 @@ machine seed_minimal_build_prelude_resolved(
     let plan_sym: u32 = |rside|::insert_symbol_raw(resolved, |rside|::KIND_DATA, |rside|::ROOT_SYMBOL, plan_name, true, |rside|::NO_ROOT_DECLARATION, 0, 0);
     resolved.build_plan = plan_sym;
     mark_prelude_data(resolved, plan_sym);
+    let plan_slot: u64 = (plan_sym -| 1u32) as u64;
+    match plan_sym > 0u32 && plan_slot < resolved.data_lifetime_count.length {
+        true -> {
+            |rside|::data_lifetime_count_set(resolved, plan_slot, 1u32);
+        },
+        false -> {}
+    };
     let product_field_name: u32 = |rside|::intern_name(@mutable resolved.names, "product");
     _ = |rside|::insert_symbol_raw(resolved, |rside|::KIND_FIELD, plan_sym, product_field_name, true, |rside|::NO_ROOT_DECLARATION, 0, 0);
 
@@ -4825,6 +4832,9 @@ public machine test_build_prelude_types_seeded_only_for_build_scope()
                     _ = |tside|::ensure_symbol_len(@mutable build_typed, 256u64);
                     _ = |tside|::ensure_type_args(@mutable build_typed.pool, 64u64);
                     require_ok(|tside|::is_ok(@build_typed));
+                    let plan_slot: u64 = (build_resolved.build_plan -| 1u32) as u64;
+                    require_ok(build_resolved.build_plan > 0u32 && plan_slot < build_typed.data_parameters.length);
+                    require_ok(|tside|::data_parameters_get(@build_typed, plan_slot).lifetimes == 1u32);
 
                     let product_sym: u32 = |rside|::find_direct_child_in_namespace(
                         @build_resolved,
@@ -4897,6 +4907,8 @@ public machine test_build_prelude_types_seeded_only_for_build_scope()
                                     _ = |tside|::ensure_symbol_len(@mutable ordinary_typed, 256u64);
                                     _ = |tside|::ensure_type_args(@mutable ordinary_typed.pool, 64u64);
                                     require_ok(|tside|::is_ok(@ordinary_typed));
+                                    require_ok(plan_slot < ordinary_typed.data_parameters.length);
+                                    require_ok(|tside|::data_parameters_get(@ordinary_typed, plan_slot).lifetimes == 0u32);
                                     require_ok(|type_declarations|::get_sym_type(@ordinary_typed, product_field) == |tside|::TYPE_NONE);
                                     require_ok(|type_declarations|::get_sym_type(@ordinary_typed, win_const) == |tside|::TYPE_NONE);
                                     require_ok(|type_declarations|::get_sym_type(@ordinary_typed, ordinary_resolved.selection_receiver) == |tside|::TYPE_NONE);

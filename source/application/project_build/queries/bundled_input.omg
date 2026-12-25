@@ -442,7 +442,7 @@ machine stage_verified_batch(
                         true -> workspace.retained_name_used,
                         false -> 0u64
                     };
-                    transition entries <= audit_records_view.length {
+                    match entries <= audit_records_view.length {
                         false -> Result::LibraryUnavailable,
                         true ->
                             stage(
