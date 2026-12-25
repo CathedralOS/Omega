@@ -1834,7 +1834,7 @@ machine OmegaScalarCompiler::locator_field_type(@mutable self, source: @[u8], it
 machine OmegaScalarCompiler::build_string(@mutable self, source: @[u8], row: OmegaExpressionSyntax, utf8: i32) -> i32 {
     transition row.kind { OmegaExpressionKind::String -> literal(self.constant_image.length) _ -> 0 }
     machine literal(start: i32) {
-        transition (row.payload2 > 0) && (row.payload2 <= 16777212 - start) &&
+        transition (row.payload2 > 0) && (row.payload2 <= 134217724 - start) &&
             (self.constant_image.decode_quoted(source, row, start) == 1) {
             true -> bytes(self.constant_image.bytes[start..start + row.payload2])
             _ -> 0
@@ -2243,7 +2243,7 @@ machine OmegaScalarCompiler::tag_group(@mutable self, source: @[u8], body: Omega
         }
     }
     machine literal(index: i32, row: OmegaExpressionSyntax, start: i32) {
-        transition row.payload2 <= 16777212 - start {
+        transition row.payload2 <= 134217724 - start {
             true -> checked(index, row, start, self.build_string(source, row, 1))
             _ -> 0
         }

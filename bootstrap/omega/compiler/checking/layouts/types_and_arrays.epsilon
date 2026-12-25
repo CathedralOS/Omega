@@ -642,6 +642,13 @@ machine OmegaScalarCompiler::scalar_type(
         }
     }
     machine record(row: OmegaTypeReferenceSyntax) {
+        let bound: i32 = self.lookup_active_mono_param(source, row.payload0, row.payload1);
+        transition bound > 0 {
+            true -> bound
+            _ -> named_record(row)
+        }
+    }
+    machine named_record(row: OmegaTypeReferenceSyntax) {
         let index: i32 = self.resolve_data(source, row.payload0, row.payload1);
         transition self.runtime_record(index) == 1 {
             true -> 1000000 + index
@@ -661,7 +668,10 @@ machine OmegaScalarCompiler::scalar_type(
         }
     }
     machine reference(row: OmegaTypeReferenceSyntax) {
-        transition row.payload2 == 0 { 1 -> self.reference_carrier(source, row) _ -> 0 }
+        transition (row.payload2 == 0) || (self.active_mono_id >= 0) {
+            true -> self.reference_carrier(source, row)
+            _ -> 0
+        }
     }
     machine qualified(row: OmegaTypeReferenceSyntax) {
         let domain_index: i32 = self.simple_type_domain(row);
@@ -731,6 +741,31 @@ machine OmegaScalarCompiler::reference_carrier(@mutable self, source: @[u8], vie
         }
     }
     machine reference_name(row: OmegaTypeReferenceSyntax, target: OmegaTypeReferenceSyntax) {
+        let bound: i32 = self.lookup_active_mono_param(source, target.payload0, target.payload1);
+        transition bound > 0 {
+            true -> bound_referent(row, bound)
+            _ -> unguarded_reference_name(row, target)
+        }
+    }
+    machine bound_referent(row: OmegaTypeReferenceSyntax, bound: i32) {
+        transition omega_plain_zero_scalar(bound) {
+            1 -> 4900000 + row.payload1 * 1000000 + bound
+            _ -> bound_compound(row, bound)
+        }
+    }
+    machine bound_compound(row: OmegaTypeReferenceSyntax, bound: i32) {
+        transition (bound >= 1000000) && (bound < 1016384) {
+            true -> record_name(row, bound - 1000000)
+            _ -> bound_array(row, self.fixed_array_row(bound))
+        }
+    }
+    machine bound_array(row: OmegaTypeReferenceSyntax, handle: i32) {
+        transition handle >= 0 {
+            true -> array_reference(row, handle)
+            _ -> 0
+        }
+    }
+    machine unguarded_reference_name(row: OmegaTypeReferenceSyntax, target: OmegaTypeReferenceSyntax) {
         let scalar: i32 = self.primitive_type(source, row.payload0);
         transition omega_plain_zero_scalar(scalar) {
             1 -> 4900000 + row.payload1 * 1000000 + scalar

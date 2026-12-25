@@ -1224,23 +1224,41 @@ machine OmegaScalarCompiler::program_state_count(@mutable self) -> i32 {
 }
 
 machine OmegaScalarCompiler::local_state_row(@mutable self, index: i32) -> i32 {
-    transition self.construction.active {
-        1 -> index - self.construction.state_first
-        _ -> index
+    transition index >= 57344 {
+        true -> self.mono_state_local_row[index - 57344]
+        _ -> ordinary()
+    }
+    machine ordinary() {
+        transition self.construction.active {
+            1 -> index - self.construction.state_first
+            _ -> index
+        }
     }
 }
 
 machine OmegaScalarCompiler::state_first_parameter(@mutable self, index: i32) -> i32 {
-    transition self.construction.active {
-        1 -> self.construction.states[index].first_parameter
-        _ -> self.parser.machine_states[index].first_parameter
+    transition index >= 57344 {
+        true -> self.mono_state_first_param[index - 57344]
+        _ -> ordinary()
+    }
+    machine ordinary() {
+        transition self.construction.active {
+            1 -> self.construction.states[index].first_parameter
+            _ -> self.parser.machine_states[index].first_parameter
+        }
     }
 }
 
 machine OmegaScalarCompiler::state_parameter_count(@mutable self, index: i32) -> i32 {
-    transition self.construction.active {
-        1 -> self.construction.states[index].parameter_count
-        _ -> self.parser.machine_states[index].parameter_count
+    transition index >= 57344 {
+        true -> self.mono_state_param_count[index - 57344]
+        _ -> ordinary()
+    }
+    machine ordinary() {
+        transition self.construction.active {
+            1 -> self.construction.states[index].parameter_count
+            _ -> self.parser.machine_states[index].parameter_count
+        }
     }
 }
 
@@ -1266,9 +1284,15 @@ machine OmegaScalarCompiler::state_has_terminates(@mutable self, index: i32) -> 
 }
 
 machine OmegaScalarCompiler::state_name_start(@mutable self, index: i32) -> i32 {
-    transition self.construction.active {
-        1 -> self.construction.states[index].name_start
-        _ -> self.parser.machine_states[index].name.start
+    transition index >= 57344 {
+        true -> self.mono_state_name_start[index - 57344]
+        _ -> ordinary()
+    }
+    machine ordinary() {
+        transition self.construction.active {
+            1 -> self.construction.states[index].name_start
+            _ -> self.parser.machine_states[index].name.start
+        }
     }
 }
 

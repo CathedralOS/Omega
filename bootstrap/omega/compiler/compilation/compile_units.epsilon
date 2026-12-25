@@ -31,9 +31,21 @@ machine OmegaScalarCompiler::check_signatures(@mutable self, source: @[u8], owne
         }
     }
     machine specialization(index: i32, row: OmegaMachineStateSyntax, param: OmegaStaticParameterSyntax) {
-        transition self.copy_slice_header(row) {
+        transition self.copy_slice_only_fits(source, owner, index, row) {
             1 -> specialized(index, row, self.check_copy_signature(source, owner, index, row, param.name))
+            _ -> generic_or_static(index, row, param)
+        }
+    }
+    machine generic_or_static(index: i32, row: OmegaMachineStateSyntax, param: OmegaStaticParameterSyntax) {
+        transition self.generic_machine_type_param_count(row) > 0 {
+            true -> captured_generic(index, row, self.capture_generic_machine_template(source, owner, index, row))
             _ -> specialized(index, row, self.check_static_body(source, owner, row, param))
+        }
+    }
+    machine captured_generic(index: i32, row: OmegaMachineStateSyntax, ok: i32) {
+        transition ok {
+            1 -> 1
+            _ -> unsupported(self.parser.machine_items[owner].start)
         }
     }
     machine specialized(index: i32, row: OmegaMachineStateSyntax, ok: i32) {
@@ -110,7 +122,7 @@ machine OmegaScalarCompiler::check_signatures(@mutable self, source: @[u8], owne
         transition true { true -> retain_result(index, omega_fixed_array_type(array, kind / 1000000 - 2)) }
     }
     machine slice_result(index: i32, kind: i32) {
-        transition omega_shared_slice_element(kind) > 0 {
+        transition omega_slice_element(kind) > 0 {
             true -> result_input(index, kind, self.view_input_offset(source, index))
             _ -> unsupported(self.parser.machine_items[owner].start)
         }
@@ -374,6 +386,8 @@ machine OmegaScalarCompiler::compile_closed_units(@mutable self, source: @[u8], 
     self.wide128_count = 0;
     self.state_invocation_count = 0;
     self.layout_depth = 0;
+    self.active_mono_id = -1;
+    self.reset_monomorphization();
     self.tape.initialize();
     self.prepare_construction(source, entry);
     transition self.construction_parse_succeeded() {
@@ -479,6 +493,7 @@ machine OmegaScalarCompiler::compile_closed_units(@mutable self, source: @[u8], 
     }
     machine classify(index: i32) {
         self.record_templates[index] = OmegaRecordTemplate::None;
+        self.mono_data_tmpl_of_decl[index] = 0;
         transition (self.demand.types[index] == 1) && (self.parser.data_items[index].static_parameter_count > 0) {
             true -> load_template(index)
             _ -> templates(index + 1)
@@ -497,13 +512,33 @@ machine OmegaScalarCompiler::compile_closed_units(@mutable self, source: @[u8], 
         }
     }
     machine classify_record(index: i32) {
-        self.record_templates[index] = self.fixed_record_template(source, self.parser.data_items[index]);
+        let kind: OmegaRecordTemplate = self.fixed_record_template(source, self.parser.data_items[index]);
+        self.record_templates[index] = kind;
+        transition kind {
+            OmegaRecordTemplate::None -> classify_generic_data(index)
+            _ -> templates(index + 1)
+        }
+    }
+    machine classify_generic_data(index: i32) {
+        transition self.is_generic_data_candidate(source, self.parser.data_items[index]) {
+            1 -> mark_generic_data(index)
+            _ -> templates(index + 1)
+        }
+    }
+    machine mark_generic_data(index: i32) {
+        self.record_templates[index] = OmegaRecordTemplate::GenericData;
         transition true { true -> templates(index + 1) }
     }
     machine aliases() {
         transition self.resolve_type_aliases(source) {
-            1 -> reset_storage(0)
+            1 -> capture_generic_templates()
             _ -> {}
+        }
+    }
+    machine capture_generic_templates() {
+        transition self.capture_all_generic_data_templates(source) == 1 {
+            true -> reset_storage(0)
+            false -> {}
         }
     }
     machine reset_storage(index: i32) {
@@ -546,6 +581,7 @@ machine OmegaScalarCompiler::compile_closed_units(@mutable self, source: @[u8], 
     }
     machine clear_data(index: i32) {
         self.data_layouts[index] = OmegaDataLayoutStatus::Unvisited;
+        self.mono_data_of_slot[index] = 0;
         transition true { true -> reset_data(index + 1) }
     }
     machine data_names(index: i32) {
@@ -614,6 +650,7 @@ machine OmegaScalarCompiler::compile_closed_units(@mutable self, source: @[u8], 
         transition self.record_templates[index] {
             OmegaRecordTemplate::Independent -> check_scoped_demanded_data(index + 1)
             OmegaRecordTemplate::ScalarArray -> check_scoped_demanded_data(index + 1)
+            OmegaRecordTemplate::GenericData -> check_scoped_demanded_data(index + 1)
             _ -> generic_template(index, row)
         }
     }
@@ -781,6 +818,7 @@ machine OmegaScalarCompiler::compile_closed_units(@mutable self, source: @[u8], 
         }
     }
     machine declaration_demanded(index: i32) {
+        self.mono_tmpl_of_machine[index] = 0;
         transition self.demand.machines[index] {
             1 -> declaration_unit(index)
             _ -> check_declarations(index + 1)
@@ -863,7 +901,7 @@ machine OmegaScalarCompiler::compile_closed_units(@mutable self, source: @[u8], 
         }
     }
     machine check_machine_demanded(index: i32) {
-        transition self.demand.machines[index] {
+        transition (self.demand.machines[index] == 1) && (self.concrete_machine(index) == 1) {
             1 -> begin_states(index)
             _ -> check_machine(index + 1)
         }
@@ -1045,6 +1083,23 @@ machine OmegaScalarCompiler::compile_closed_units(@mutable self, source: @[u8], 
     machine check_states(index: i32, state_index: i32) {
         self.active_stmt_state = -1;
         self.active_stmt_before = -1;
+        transition self.active_mono_id >= 0 {
+            true -> check_mono_state_bound(index, state_index, self.mono_machines[self.active_mono_id])
+            _ -> check_ordinary_state_bound(index, state_index)
+        }
+    }
+    machine check_mono_state_bound(index: i32, state_index: i32, mono: OmegaMonoMachine) {
+        transition state_index < mono.entry_state + mono.state_count {
+            true -> bind_and_check_mono_state(index, state_index, mono)
+            _ -> emit_mono_body(mono)
+        }
+    }
+    machine bind_and_check_mono_state(index: i32, state_index: i32, mono: OmegaMonoMachine) {
+        let entry_local: i32 = self.mono_state_local_row[mono.entry_state - 57344];
+        self.bind_mono_state_params(self.active_mono_id, entry_local, self.local_state_row(state_index));
+        transition true { true -> state_body(index, state_index) }
+    }
+    machine check_ordinary_state_bound(index: i32, state_index: i32) {
         let item: OmegaMachineSyntax = self.parser.machine_items[index];
         transition state_index < item.first_state + item.state_count {
             true -> state_body(index, state_index)
@@ -1054,6 +1109,12 @@ machine OmegaScalarCompiler::compile_closed_units(@mutable self, source: @[u8], 
 
     machine state_body(index: i32, state_index: i32) {
         self.clear_terminal_loan_uses(state_index);
+        transition self.is_vm_machine(source, index) {
+            1 -> check_states(index, state_index + 1)
+            _ -> state_body_non_vm(index, state_index)
+        }
+    }
+    machine state_body_non_vm(index: i32, state_index: i32) {
         transition self.byte_observations[index] {
             OmegaByteObservation::Absent -> authored_body(index, state_index)
             _ -> check_states(index, state_index + 1)
@@ -1746,7 +1807,7 @@ machine OmegaScalarCompiler::compile_closed_units(@mutable self, source: @[u8], 
     }
     machine authorized_graph() {
         transition self.construction.active {
-            1 -> finalize()
+            1 -> drain_mono(0)
             _ -> labels(0)
         }
     }
@@ -1891,7 +1952,14 @@ machine OmegaScalarCompiler::compile_closed_units(@mutable self, source: @[u8], 
         }
     }
     machine release_unit_cell(index: i32) {
-        self.cell_sizes[self.cell_ids[index]] = 0;
+        let id: i32 = self.cell_ids[index];
+        transition (id < 229376) || (id >= 262144) {
+            true -> release_unit_cell_clear(index, id)
+            _ -> release_unit_cells(index + 1)
+        }
+    }
+    machine release_unit_cell_clear(index: i32, id: i32) {
+        self.cell_sizes[id] = 0;
         transition true { true -> release_unit_cells(index + 1) }
     }
     machine released_unit() {
@@ -1901,11 +1969,12 @@ machine OmegaScalarCompiler::compile_closed_units(@mutable self, source: @[u8], 
     machine next_emitted_machine(index: i32) {
         transition index < self.parser.machine_count {
             true -> emit_machine_demanded(index)
-            _ -> finalize()
+            _ -> drain_mono(0)
         }
     }
     machine emit_machine_demanded(index: i32) {
-        transition (self.demand.machines[index] == 1) && (self.concrete_machine(index) == 1) {
+        transition (self.demand.machines[index] == 1) && (self.concrete_machine(index) == 1) &&
+            (self.is_vm_machine(source, index) == 0) {
             true -> emit_first_state(index)
             _ -> emit_machine(index + 1)
         }
@@ -1921,11 +1990,100 @@ machine OmegaScalarCompiler::compile_closed_units(@mutable self, source: @[u8], 
     // States emit in declared order: each defines its label, runs its
     // non-terminal calls, then its single terminal exit.
     machine emit_state(index: i32, state_index: i32) {
+        transition self.active_mono_id >= 0 {
+            true -> emit_mono_state_bound(index, state_index, self.mono_machines[self.active_mono_id])
+            _ -> emit_ordinary_state_bound(index, state_index)
+        }
+    }
+    machine emit_mono_state_bound(index: i32, state_index: i32, mono: OmegaMonoMachine) {
+        transition state_index < mono.entry_state + mono.state_count {
+            true -> emit_state_body(index, state_index)
+            _ -> finish_mono(self.active_mono_id)
+        }
+    }
+    machine emit_ordinary_state_bound(index: i32, state_index: i32) {
         let item: OmegaMachineSyntax = self.parser.machine_items[index];
         transition state_index < item.first_state + item.state_count {
             true -> emit_state_body(index, state_index)
             _ -> emit_machine(index + 1)
         }
+    }
+
+    // Drain every queued concrete generic machine instantiation (including
+    // transitive instantiations queued while checking earlier ones).
+    machine drain_mono(mono_id: i32) {
+        transition mono_id < self.mono_machine_count {
+            true -> load_mono_unit(mono_id, self.mono_machines[mono_id])
+            _ -> mono_done()
+        }
+    }
+    machine mono_done() {
+        self.active_mono_id = -1;
+        self.active_mono_count = 0;
+        transition true { true -> finalize() }
+    }
+    machine load_mono_unit(mono_id: i32, mono: OmegaMonoMachine) {
+        self.active_mono_id = mono_id;
+        self.diagnostic_offset = self.parser.machine_items[mono.owner].start;
+        transition self.construction.active {
+            1 -> load_mono_staged(mono_id, mono)
+            _ -> prepare_mono(mono_id, mono)
+        }
+    }
+    machine load_mono_staged(mono_id: i32, mono: OmegaMonoMachine) {
+        self.load_construction_unit(source, mono.unit, 1);
+        transition self.construction_parse_succeeded() == 1 {
+            true -> prepare_mono_staged(mono_id, mono)
+            false -> {}
+        }
+    }
+    machine prepare_mono_staged(mono_id: i32, mono: OmegaMonoMachine) {
+        self.clear_unit_checking_tables();
+        transition self.emit_quoted_image(source) {
+            1 -> prepare_mono(mono_id, mono)
+            _ -> emission_failure()
+        }
+    }
+    machine prepare_mono(mono_id: i32, mono: OmegaMonoMachine) {
+        transition self.prepare_mono_machine_states(source, mono_id) {
+            1 -> check_mono_begin(mono)
+            _ -> incomplete(4, self.diagnostic_offset)
+        }
+    }
+    machine check_mono_begin(mono: OmegaMonoMachine) {
+        self.terminal_loans.first_invocation = self.state_invocation_count;
+        transition true { true -> check_states(mono.owner, mono.entry_state) }
+    }
+    machine emit_mono_body(mono: OmegaMonoMachine) {
+        self.finish_local_transfers(self.terminal_loans.first_invocation);
+        transition true { true -> emit_state(mono.owner, mono.entry_state) }
+    }
+    machine finish_mono(mono_id: i32) {
+        self.active_mono_count = 0;
+        transition self.construction.active {
+            1 -> release_mono_cells(mono_id, self.construction.parameter_cells)
+            _ -> drain_mono(mono_id + 1)
+        }
+    }
+    machine release_mono_cells(mono_id: i32, idx: i32) {
+        transition idx < self.cell_count {
+            true -> release_mono_cell(mono_id, idx, self.cell_ids[idx])
+            _ -> released_mono(mono_id)
+        }
+    }
+    machine release_mono_cell(mono_id: i32, idx: i32, id: i32) {
+        transition (id < 229376) || (id >= 262144) {
+            true -> clear_mono_cell(mono_id, idx, id)
+            _ -> release_mono_cells(mono_id, idx + 1)
+        }
+    }
+    machine clear_mono_cell(mono_id: i32, idx: i32, id: i32) {
+        self.cell_sizes[id] = 0;
+        transition true { true -> release_mono_cells(mono_id, idx + 1) }
+    }
+    machine released_mono(mono_id: i32) {
+        self.cell_count = self.construction.parameter_cells;
+        transition true { true -> drain_mono(mono_id + 1) }
     }
 
     machine emit_state_body(index: i32, state_index: i32) {
@@ -2172,7 +2330,7 @@ machine OmegaScalarCompiler::compile_closed_units(@mutable self, source: @[u8], 
     }
 
     machine finalize() {
-        transition (self.emit_word_helpers() == 1) && (self.tape.finalize() == 1) {
+        transition (self.emit_word_helpers() == 1) && (self.emit_vm_helpers() == 1) && (self.tape.finalize() == 1) {
             1 -> complete()
             _ -> emission_failure()
         }

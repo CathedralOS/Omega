@@ -51,7 +51,7 @@ machine OmegaScalarCompiler::view_input_offset(@mutable self, source: @[u8], sta
         }
     }
     machine matching(offset: i32, selected: i32, kind: i32) {
-        transition (selected < 0) && (kind / 1000000 == 4) &&
+        transition (selected < 0) && ((kind / 1000000 == 4) || (kind / 1000000 == 5)) &&
             ((omega_slice_element(kind) > 0) || (self.reference_target(kind) > 0)) {
             true -> parameter(offset + 1, offset)
             _ -> -2
@@ -90,6 +90,13 @@ machine OmegaScalarCompiler::check_owned_value(@mutable self, source: @[u8], own
     machine operand(row: OmegaExpressionSyntax) {
         transition row.kind {
             OmegaExpressionKind::Path -> owned_move_place(row)
+            OmegaExpressionKind::Unary -> deref_move_candidate(row, self.parser.unary_expressions[row.payload0])
+            _ -> ordinary()
+        }
+    }
+    machine deref_move_candidate(row: OmegaExpressionSyntax, unary: OmegaUnaryExpressionSyntax) {
+        transition unary.operator {
+            OmegaUnaryOperatorKind::Dereference -> transfer(row)
             _ -> ordinary()
         }
     }
@@ -109,7 +116,8 @@ machine OmegaScalarCompiler::check_owned_value(@mutable self, source: @[u8], own
     machine owned_move_check() {
         let root: i32 = self.place_roots[expression];
         transition (self.place_types[expression] == expected) &&
-            (self.place_indirect[expression] == 0) && (root >= 0) &&
+            ((self.place_indirect[expression] == 0) || (self.place_writable[expression] == 1)) &&
+            (root >= 0) &&
             ((root < 278528) || (root >= 294912)) {
             true -> owned_path(root)
             _ -> ordinary()
@@ -164,6 +172,7 @@ machine OmegaScalarCompiler::check_result_value(@mutable self, source: @[u8], ow
 machine OmegaScalarCompiler::view_backed_by(@mutable self, expression: i32, permitted: OmegaViewOrigin) -> i32 {
     transition self.value_kinds[expression] {
         OmegaCheckedValueKind::Call -> application(self.parser.call_expressions[self.parser.expressions[expression].payload0])
+        OmegaCheckedValueKind::VmIntrinsic -> 1
         OmegaCheckedValueKind::MatchExpr -> choose(self.parser.expressions[expression])
         OmegaCheckedValueKind::CaseMatch -> case_choose(self.parser.expressions[expression])
         _ -> direct(self.direct_loan_backing(expression))

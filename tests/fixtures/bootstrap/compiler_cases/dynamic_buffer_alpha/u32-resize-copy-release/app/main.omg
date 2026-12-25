@@ -1,0 +1,44 @@
+use {system}/virtual_memory/dynamic_buffer.omg as dynamic_buffer;
+use {system}/virtual_memory/virtual_memory.omg as virtual_memory;
+use {omega}/language/core/collections/slice.omg as slice_ops;
+
+machine main() -> u8
+    reaches |virtual_memory|::OsPageMemory {
+    transition |dynamic_buffer|::allocate::<u32>(8u64) {
+        |dynamic_buffer|::CreateOutcome::Failed -> 1u8,
+        |dynamic_buffer|::CreateOutcome::Ok { buffer as source_buf } -> {
+            mutable source_working: |dynamic_buffer|::DynamicBuffer<u32> = move source_buf;
+            let resized_src: bool8 = |dynamic_buffer|::ensure_len_zeroed_in_place::<u32>(@mutable source_working, 4u64);
+            let src_mut: @mutable [u32] = |dynamic_buffer|::as_mut_slice::<u32>(@mutable source_working);
+            src_mut[0u64] = 10u32;
+            src_mut[1u64] = 12u32;
+            src_mut[2u64] = 20u32;
+            src_mut[3u64] = 99u32;
+            transition |dynamic_buffer|::allocate::<u32>(8u64) {
+                |dynamic_buffer|::CreateOutcome::Failed -> {
+                    |dynamic_buffer|::release::<u32>(move source_working);
+                    2u8
+                },
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as target_buf } -> {
+                    mutable target_working: |dynamic_buffer|::DynamicBuffer<u32> = move target_buf;
+                    let resized_dst: bool8 = |dynamic_buffer|::ensure_len_zeroed_in_place::<u32>(@mutable target_working, 4u64);
+                    let src_view: @[u32] = |dynamic_buffer|::as_slice::<u32>(@source_working);
+                    let dst_mut: @mutable [u32] = |dynamic_buffer|::as_mut_slice::<u32>(@mutable target_working);
+                    let copied: bool8 = |slice_ops|::copy_range::<u32>(src_view, dst_mut, 0u64, 0u64, 3u64);
+                    let sum: u32 = dst_mut[0u64] + dst_mut[1u64] + dst_mut[2u64];
+                    // Clear and re-grow source_working so dirty slot [3] must be re-zeroed.
+                    |dynamic_buffer|::clear::<u32>(@mutable source_working);
+                    let regrown: bool8 = |dynamic_buffer|::ensure_len_zeroed_in_place::<u32>(@mutable source_working, 4u64);
+                    let regrown_view: @[u32] = |dynamic_buffer|::as_slice::<u32>(@source_working);
+                    let dirty_cleared: bool8 = regrown_view[0u64] == 0u32 && regrown_view[3u64] == 0u32;
+                    |dynamic_buffer|::release::<u32>(move target_working);
+                    |dynamic_buffer|::release::<u32>(move source_working);
+                    match resized_src && resized_dst && copied && regrown && dirty_cleared {
+                        true -> sum as u8,
+                        false -> 3u8
+                    }
+                }
+            }
+        }
+    }
+}

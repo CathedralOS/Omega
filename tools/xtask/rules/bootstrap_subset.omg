@@ -636,18 +636,25 @@ public machine check_source_text(
                     false -> @tok[0..0]
                 };
                 let item_start: bool8 = is_statement_or_item_start(prev_tok, token_index);
-                // An application can instantiate a bundled generic without
-                // declaring one. These uses also block the Omega-in-Epsilon reader.
-                let storage: bool8 = |byte_helpers|::slice_equal(tok, "PageBuffer") || |byte_helpers|::slice_equal(tok, "DynamicBuffer");
-                let instantiation: bool8 = has_next1 && |byte_helpers|::slice_equal(next1, "<") && (storage || |byte_helpers|::slice_equal(tok, "::"));
-                let checked: |dyn|::StringList = match |byte_helpers|::starts_with(rel_path, "source/application/") && instantiation {
-                    true -> emit_subset_violation(move violations, rel_path, line, "generic use `", tok, "<...>` is outside the self-host subset"),
-                    false -> move violations
-                };
                 match depth == 0 && item_start {
                     true ->
-                        check_top_level(rel_path, tokens, token_index, tok, prev_tok, line, has_next1, has_next2, has_next3, next1, next2, next3, move checked),
-                    false -> check_any_depth(rel_path, tokens, token_index, tok, prev_tok, line, has_next1, has_next2, next1, next2, item_start, move checked)
+                        check_top_level(
+                            rel_path,
+                            tokens,
+                            token_index,
+                            tok,
+                            prev_tok,
+                            line,
+                            has_next1,
+                            has_next2,
+                            has_next3,
+                            next1,
+                            next2,
+                            next3,
+                            move violations
+                        ),
+                    false ->
+                        check_any_depth(rel_path, tokens, token_index, tok, prev_tok, line, has_next1, has_next2, next1, next2, item_start, move violations)
                 }
             }
         }
@@ -813,14 +820,8 @@ public machine check_source_text(
                                 "<"
                             ) {
                             true -> {
-                                let next_v: |dyn|::StringList = emit_subset_violation(
-                                    move violations,
-                                    rel_path,
-                                    line,
-                                    "generic/lifetime `data ",
-                                    next1,
-                                    "<...>` declaration is outside the self-host subset"
-                                );
+                                let reason_code: u8 = classify_generic_param_list(tokens, token_index +| 2, true);
+                                let next_v: |dyn|::StringList = emit_generic_decl_violation(move violations, rel_path, line, "data ", next1, reason_code);
                                 scan_tokens(rel_path, tokens, token_index +| 3, move next_v)
                             },
                             false ->
@@ -865,6 +866,95 @@ public machine check_source_text(
                                 }
                         }
                 }
+        }
+    }
+
+    machine emit_generic_decl_violation(
+        violations: |dyn|::StringList,
+        rel_path: @[u8],
+        line: u64,
+        decl_prefix: @[u8],
+        decl_name: @[u8],
+        reason_code: u8
+    ) -> |dyn|::StringList
+        crashes? Trap
+        crashes? Abort
+        reaches |vm_api|::OsPageMemory {
+        transition reason_code {
+            0u8 -> move violations,
+            1u8 -> emit_subset_violation(move violations, rel_path, line, "const generic `", decl_name, "<...>` is outside the self-host subset"),
+            2u8 -> emit_subset_violation(move violations, rel_path, line, "bounded generic `", decl_name, "<...>` is outside the self-host subset"),
+            _ -> emit_subset_violation(move violations, rel_path, line, "unsupported generic `", decl_name, "<...>` is outside the self-host subset")
+        }
+    }
+
+    // Validate `<...>` static parameter lists under the owner-approved
+    // check-light concrete monomorphization subset:
+    //   0 = allowed (pure concrete type params T / T [copy], or lifetime-only
+    //       Scoped params 'a, or leading lifetimes + type params on machine)
+    //   1 = forbidden const generic parameter
+    //   2 = forbidden trait-bounded generic parameter (`:` or `satisfies`)
+    //   3 = forbidden mixed lifetime+type parameter on `data` or malformed list
+    machine classify_generic_param_list(
+        tokens: @SubsetTokenList,
+        open_angle_index: u64,
+        is_data_decl: bool8
+    ) -> u8
+        terminates?
+        reaches none {
+        scan_param_list(tokens, open_angle_index +| 1, is_data_decl, 0u64, false, false)
+
+        machine scan_param_list(
+            tokens: @SubsetTokenList,
+            cursor: u64,
+            is_data_decl: bool8,
+            bracket_depth: u64,
+            saw_lifetime: bool8,
+            saw_type: bool8
+        ) -> u8
+            terminates?
+            reaches none {
+            transition cursor >= tokens.tokens.count {
+                true -> 3u8,
+                false -> {
+                    let text_view: @[u8] = |pages|::as_slice::<u8>(@tokens.tokens.text.run);
+                    let current_span: |byte_helpers|::ByteSpan = token_span(tokens, cursor, text_view.length);
+                    let current_tok: @[u8] = @text_view[current_span.start..current_span.end_offset];
+                    transition {
+                        bracket_depth == 0u64 && |byte_helpers|::slice_equal(current_tok, ">") ->
+                            match is_data_decl && saw_lifetime && saw_type {
+                                true -> 3u8,
+                                false ->
+                                    match saw_lifetime || saw_type {
+                                        true -> 0u8,
+                                        false -> 3u8
+                                    }
+                            },
+                        |byte_helpers|::slice_equal(current_tok, "[") ->
+                            scan_param_list(tokens, cursor +| 1, is_data_decl, bracket_depth +| 1, saw_lifetime, saw_type),
+                        |byte_helpers|::slice_equal(current_tok, "]") ->
+                            match bracket_depth > 0u64 {
+                                true -> scan_param_list(tokens, cursor +| 1, is_data_decl, bracket_depth - 1u64, saw_lifetime, saw_type),
+                                false -> 3u8
+                            },
+                        bracket_depth > 0u64 -> scan_param_list(tokens, cursor +| 1, is_data_decl, bracket_depth, saw_lifetime, saw_type),
+                        |byte_helpers|::slice_equal(current_tok, ",") -> scan_param_list(tokens, cursor +| 1, is_data_decl, 0u64, saw_lifetime, saw_type),
+                        |byte_helpers|::slice_equal(current_tok, "const") -> 1u8,
+                        |byte_helpers|::slice_equal(current_tok, ":") || |byte_helpers|::slice_equal(current_tok, "satisfies") -> 2u8,
+                        current_tok.length >= 1u64 && current_tok[0] == 39u8 ->
+                            match saw_type {
+                                true -> 3u8,
+                                false ->
+                                    match current_tok.length == 1u64 {
+                                        true -> scan_param_list(tokens, cursor +| 2, is_data_decl, 0u64, true, saw_type),
+                                        false -> scan_param_list(tokens, cursor +| 1, is_data_decl, 0u64, true, saw_type)
+                                    }
+                            },
+                        is_identifier(current_tok) -> scan_param_list(tokens, cursor +| 1, is_data_decl, 0u64, saw_lifetime, true),
+                        _ -> 3u8
+                    }
+                }
+            }
         }
     }
 
@@ -932,14 +1022,8 @@ public machine check_source_text(
                 "<"
             ) {
             true -> {
-                let next_v: |dyn|::StringList = emit_subset_violation(
-                    move violations,
-                    rel_path,
-                    line,
-                    "generic/lifetime `machine ",
-                    next1,
-                    "<...>` declaration is outside the self-host subset"
-                );
+                let reason_code: u8 = classify_generic_param_list(tokens, token_index +| 2, false);
+                let next_v: |dyn|::StringList = emit_generic_decl_violation(move violations, rel_path, line, "machine ", next1, reason_code);
                 scan_tokens(rel_path, tokens, token_index +| 3, move next_v)
             },
             false ->

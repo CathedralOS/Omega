@@ -1,0 +1,12 @@
+generic-record	exit	42
+generic-pair	exit	42
+generic-sum	exit	42
+generic-machine	exit	42
+generic-nested-state	exit	42
+generic-size-zero	exit	42
+neg-const-generic	refuse	2
+neg-wrong-arity	refuse	2
+neg-non-copy-arg	refuse	2
+neg-uninstantiated-call	refuse	2
+neg-wrong-call-arity	refuse	2
+neg-const-machine	refuse	2

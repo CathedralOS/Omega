@@ -1482,6 +1482,13 @@ machine OmegaScalarCompiler::static_operand_type(
         }
     }
     machine path_scalar(start: i32, end: i32) {
+        let bound: i32 = self.lookup_active_mono_param(source, start, end);
+        transition bound > 0 {
+            true -> bound
+            _ -> path_scalar_name(start, end)
+        }
+    }
+    machine path_scalar_name(start: i32, end: i32) {
         let scalar: i32 = self.scalar_name(source, start, end);
         transition scalar > 0 {
             true -> scalar
@@ -1552,7 +1559,7 @@ machine OmegaScalarCompiler::type_zeroable(
         }
     }
     machine data_decl(decl: i32) {
-        transition (decl >= 0) && (decl < self.parser.data_count) {
+        transition (decl >= 0) && (decl < self.parser.data_count + self.application_count) {
             true -> data_layout(decl)
             _ -> 0
         }
@@ -1582,6 +1589,12 @@ machine OmegaScalarCompiler::type_zeroable(
         }
     }
     machine record_field_check(slot: i32, limit: i32) {
+        transition self.parser.data_fields[slot].is_erased {
+            1 -> record_field(slot + 1, limit)
+            _ -> record_field_runtime(slot, limit)
+        }
+    }
+    machine record_field_runtime(slot: i32, limit: i32) {
         transition self.type_zeroable(source, self.field_types[slot], depth - 1) {
             1 -> record_field(slot + 1, limit)
             _ -> 0

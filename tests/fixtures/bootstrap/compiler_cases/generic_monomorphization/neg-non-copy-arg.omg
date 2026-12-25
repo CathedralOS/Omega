@@ -1,0 +1,13 @@
+data LinearToken [linear] {
+    tag: u64;
+}
+
+data Box<T [copy]> [copy] {
+    value: T;
+}
+
+machine main() -> u8 {
+    let token: LinearToken = LinearToken { tag: 1u64 };
+    let bad: Box<LinearToken> = Box::<LinearToken> { value: move token };
+    bad.value.tag as u8
+}

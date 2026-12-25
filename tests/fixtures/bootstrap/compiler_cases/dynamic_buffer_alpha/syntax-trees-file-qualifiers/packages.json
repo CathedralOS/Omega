@@ -1,0 +1,6 @@
+[
+  {"name": "app", "uses": ["system", "syntax_trees"], "files": ["main.omg"]},
+  {"name": "syntax_trees", "root": "source/subsystems/compiler/source-to-psi/representations/syntax-trees", "files": ["names/import_qualifiers.omg", "storage/relocation.omg"]},
+  {"name": "system", "root": "source/library/system", "files": ["virtual_memory/dynamic_buffer.omg", "virtual_memory/pages.omg", "virtual_memory/virtual_memory.omg"]},
+  {"name": "omega_language_core", "role": 1, "root": "source/library/core", "files": ["collections/byte_observation.omg", "collections/slice.omg", "math/nat.omg", "memory/access.omg", "memory/backing.omg", "memory/each.omg", "memory/layout.omg", "memory/measure.omg", "memory/region.omg", "memory/resident.omg", "numeric/integer.omg", "numeric/numeric_policy.omg", "proof/algebra.omg", "proof/foundation.omg", "types/option.omg", "types/reflect.omg"]}
+]

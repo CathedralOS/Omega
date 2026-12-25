@@ -21,14 +21,22 @@ machine OmegaScalarCompiler::pattern_binding(@mutable self, source: @[u8], name:
 
 machine OmegaScalarCompiler::check_named_case(@mutable self, source: @[u8], state: i32, before: i32,
     subject: i32, declaration: i32, pattern: OmegaPatternSyntax) -> i32 {
-    transition pattern.path_member_count == 2 {
-        true -> carrier(self.parser.members[pattern.first_path_member])
+    transition pattern.path_member_count >= 2 {
+        true -> carrier(self.parser.members[pattern.first_path_member].start,
+            self.parser.members[pattern.first_path_member + pattern.path_member_count - 2].end)
         _ -> unsupported()
     }
-    machine carrier(name: OmegaRelativeSpan) {
-        transition self.resolve_data(source, name.start, name.end) == declaration {
-            true -> member(self.parser.members[pattern.first_path_member + 1])
-            _ -> reject(name.start)
+    machine carrier(start: i32, end: i32) {
+        transition self.resolve_data(source, start, end) == declaration {
+            true -> member(self.parser.members[pattern.first_path_member + pattern.path_member_count - 1])
+            _ -> mono_carrier(start, end)
+        }
+    }
+    machine mono_carrier(start: i32, end: i32) {
+        let tmpl: i32 = self.mono_data_template_of(declaration);
+        transition (tmpl >= 0) && (self.resolve_declaration(source, start, end, OmegaDeclarationKind::Data) == tmpl) {
+            true -> member(self.parser.members[pattern.first_path_member + pattern.path_member_count - 1])
+            _ -> reject(start)
         }
     }
     machine member(name: OmegaRelativeSpan) {

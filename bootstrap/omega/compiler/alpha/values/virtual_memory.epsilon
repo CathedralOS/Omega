@@ -1,0 +1,549 @@
+// Alpha linear-memory provider for `|vm|::OsPageMemory` and sealed
+// `virtual_memory/{pages,dynamic_buffer,virtual_memory}.omg` allocation/view
+// operations.
+//
+// Uses Alpha's 128 GiB zero-initialized flat linear address space with a
+// single bump cursor word at 0x10_0000_0000 (64 GiB) allocating 4 KiB-aligned
+// zeroed regions in [64 GiB + 4 KiB .. 128 GiB). No OS syscalls are emitted.
+
+machine OmegaScalarCompiler::unit_path_ends_with(
+    @mutable self, source: @[u8], unit: i32, suffix: @[u8]
+) -> i32 {
+    transition (unit >= 0) && (unit < self.parser.sources.unit_count) {
+        true -> check_span(self.parser.sources.units[unit].path)
+        _ -> 0
+    }
+    machine check_span(path: OmegaRelativeSpan) {
+        transition path.end - path.start >= suffix.len {
+            true -> self.span_equals(source, path.end - suffix.len, path.end, suffix)
+            _ -> 0
+        }
+    }
+}
+
+// Classify a resolved machine index as one of the sealed Alpha linear-memory
+// virtual-memory boundary operations by checking both its declaring unit path
+// and its exact name.
+machine OmegaScalarCompiler::classify_vm_machine(
+    @mutable self, source: @[u8], callee: i32
+) -> OmegaVmCallKind {
+    transition callee >= 0 {
+        true -> check_unit(self.declaration_unit(OmegaDeclarationKind::Machine, callee),
+            self.declaration_name(OmegaDeclarationKind::Machine, callee))
+        _ -> OmegaVmCallKind::None
+    }
+    machine check_unit(unit: i32, name: OmegaRelativeSpan) {
+        transition self.unit_path_ends_with(source, unit, "virtual_memory/pages.omg") {
+            1 -> pages_name(name)
+            _ -> check_dynamic_buffer(unit, name)
+        }
+    }
+    machine pages_name(name: OmegaRelativeSpan) {
+        transition self.span_equals(source, name.start, name.end, "allocate_zeroed") {
+            1 -> OmegaVmCallKind::PagesAllocateZeroed
+            _ -> pages_bytes(name)
+        }
+    }
+    machine pages_bytes(name: OmegaRelativeSpan) {
+        transition self.span_equals(source, name.start, name.end, "allocate_bytes") {
+            1 -> OmegaVmCallKind::PagesAllocateBytes
+            _ -> pages_slice(name)
+        }
+    }
+    machine pages_slice(name: OmegaRelativeSpan) {
+        transition self.span_equals(source, name.start, name.end, "as_slice") {
+            1 -> OmegaVmCallKind::PagesAsSlice
+            _ -> pages_mut_slice(name)
+        }
+    }
+    machine pages_mut_slice(name: OmegaRelativeSpan) {
+        transition self.span_equals(source, name.start, name.end, "as_mut_slice") {
+            1 -> OmegaVmCallKind::PagesAsMutSlice
+            _ -> pages_release(name)
+        }
+    }
+    machine pages_release(name: OmegaRelativeSpan) {
+        transition self.span_equals(source, name.start, name.end, "release_plain") {
+            1 -> OmegaVmCallKind::PagesReleasePlain
+            _ -> OmegaVmCallKind::None
+        }
+    }
+    machine check_dynamic_buffer(unit: i32, name: OmegaRelativeSpan) {
+        transition (self.unit_path_ends_with(source, unit, "virtual_memory/dynamic_buffer.omg") == 1) &&
+            (self.span_equals(source, name.start, name.end, "zero_subrange") == 1) {
+            true -> OmegaVmCallKind::DynamicBufferZeroSubrange
+            _ -> OmegaVmCallKind::None
+        }
+    }
+}
+
+machine OmegaScalarCompiler::is_vm_machine(@mutable self, source: @[u8], callee: i32) -> i32 {
+    transition self.classify_vm_machine(source, callee) {
+        OmegaVmCallKind::None -> 0
+        _ -> 1
+    }
+}
+
+// Compute the concrete result type for a sealed VM expression call, or -1 if
+// the call is not a sealed VM operation (or fails argument checks).
+machine OmegaScalarCompiler::vm_expr_call_type(
+    @mutable self, source: @[u8], callee: i32, call: OmegaCallExpressionSyntax
+) -> i32 {
+    let kind: OmegaVmCallKind = self.classify_vm_machine(source, callee);
+    transition kind {
+        OmegaVmCallKind::None -> -1
+        OmegaVmCallKind::PagesAllocateZeroed -> alloc_zeroed()
+        OmegaVmCallKind::PagesAllocateBytes -> alloc_bytes()
+        OmegaVmCallKind::PagesAsSlice -> slice_type(0)
+        OmegaVmCallKind::PagesAsMutSlice -> slice_type(1)
+        OmegaVmCallKind::DynamicBufferZeroSubrange -> zero_subrange_type()
+        _ -> -1
+    }
+    machine alloc_zeroed() {
+        transition (call.machine_argument_count == 1) && (call.argument_count == 1) {
+            true -> alloc_zeroed_elem(self.static_operand_type(source, self.parser.static_machine_arguments[call.first_machine_argument]))
+            _ -> -1
+        }
+    }
+    machine alloc_zeroed_elem(elem: i32) {
+        let tmpl_slot: i32 = self.mono_tmpl_of_machine[callee];
+        transition (elem > 0) && (tmpl_slot > 0) {
+            true -> self.eval_mono_type_node(source, self.mono_machine_templates[tmpl_slot - 1].return_node, elem, 0, 0, 0, 1)
+            _ -> -1
+        }
+    }
+    machine alloc_bytes() {
+        transition (call.machine_argument_count == 0) && (call.argument_count == 1) {
+            true -> self.state_types[self.parser.machine_items[callee].first_state]
+            _ -> -1
+        }
+    }
+    machine slice_type(access: i32) {
+        transition (call.machine_argument_count == 1) && (call.argument_count == 1) {
+            true -> slice_elem(access, self.static_operand_type(source, self.parser.static_machine_arguments[call.first_machine_argument]))
+            _ -> -1
+        }
+    }
+    machine slice_elem(access: i32, elem: i32) {
+        transition elem > 0 {
+            true -> omega_slice_type(elem, access)
+            _ -> -1
+        }
+    }
+    machine zero_subrange_type() {
+        transition (call.machine_argument_count == 1) && (call.argument_count == 3) {
+            true -> zero_elem(self.static_operand_type(source, self.parser.static_machine_arguments[call.first_machine_argument]))
+            _ -> -1
+        }
+    }
+    machine zero_elem(elem: i32) {
+        let tmpl_slot: i32 = self.mono_tmpl_of_machine[callee];
+        transition (elem > 0) && (tmpl_slot > 0) {
+            true -> self.eval_mono_type_node(source, self.mono_machine_templates[tmpl_slot - 1].return_node, elem, 0, 0, 0, 1)
+            _ -> -1
+        }
+    }
+}
+
+// Type-check a sealed VM expression call and record its OmegaVmCallPlan.
+// Returns 1 on handled+ok, 0 on handled+error, -1 if not a VM call.
+machine OmegaScalarCompiler::check_vm_expr_call(
+    @mutable self, source: @[u8], owner: i32, state_index: i32, before: i32,
+    expression: i32, callee: i32, call: OmegaCallExpressionSyntax, expected: i32
+) -> i32 {
+    let kind: OmegaVmCallKind = self.classify_vm_machine(source, callee);
+    transition kind {
+        OmegaVmCallKind::None -> -1
+        OmegaVmCallKind::PagesAllocateZeroed -> check_alloc_zeroed()
+        OmegaVmCallKind::PagesAllocateBytes -> check_alloc_bytes()
+        OmegaVmCallKind::PagesAsSlice -> check_slice(0, OmegaVmCallKind::PagesAsSlice)
+        OmegaVmCallKind::PagesAsMutSlice -> check_slice(1, OmegaVmCallKind::PagesAsMutSlice)
+        OmegaVmCallKind::DynamicBufferZeroSubrange -> check_zero_subrange()
+        _ -> -1
+    }
+    machine check_alloc_zeroed() {
+        let result_ty: i32 = self.vm_expr_call_type(source, callee, call);
+        let elem: i32 = self.static_operand_type(source, self.parser.static_machine_arguments[call.first_machine_argument]);
+        let stride: i32 = self.array_element_stride(source, elem);
+        transition (result_ty > 0) && (result_ty == expected) && (stride > 0) {
+            true -> check_alloc_arg(OmegaVmCallKind::PagesAllocateZeroed, elem, stride, result_ty)
+            _ -> reject()
+        }
+    }
+    machine check_alloc_bytes() {
+        let result_ty: i32 = self.vm_expr_call_type(source, callee, call);
+        transition (result_ty > 0) && (result_ty == expected) {
+            true -> check_alloc_arg(OmegaVmCallKind::PagesAllocateBytes, 8, 1, result_ty)
+            _ -> reject()
+        }
+    }
+    machine check_alloc_arg(vm_kind: OmegaVmCallKind, elem: i32, stride: i32, result_ty: i32) {
+        transition (self.check_value(source, owner, state_index, before, self.parser.call_arguments[call.first_argument], 64) == 1) &&
+            (self.require_cell(source, state_index, 294912 + expression, expected) == 1) {
+            true -> retain(vm_kind, elem, stride, result_ty)
+            _ -> 0
+        }
+    }
+    machine check_slice(access: i32, vm_kind: OmegaVmCallKind) {
+        let elem: i32 = self.static_operand_type(source, self.parser.static_machine_arguments[call.first_machine_argument]);
+        let stride: i32 = self.array_element_stride(source, elem);
+        let result_ty: i32 = omega_slice_type(elem, access);
+        let tmpl_slot: i32 = self.mono_tmpl_of_machine[callee];
+        transition (elem > 0) && (stride > 0) && (result_ty == expected) && (tmpl_slot > 0) {
+            true -> check_slice_arg(vm_kind, elem, stride, result_ty,
+                self.eval_mono_type_node(source, self.mono_machine_param_nodes[self.mono_machine_templates[tmpl_slot - 1].first_param_node], elem, 0, 0, 0, 1))
+            _ -> reject()
+        }
+    }
+    machine check_slice_arg(vm_kind: OmegaVmCallKind, elem: i32, stride: i32, result_ty: i32, arg_ty: i32) {
+        transition (arg_ty > 0) &&
+            (self.check_value(source, owner, state_index, before, self.parser.call_arguments[call.first_argument], arg_ty) == 1) &&
+            (self.require_cell(source, state_index, 294912 + expression, expected) == 1) {
+            true -> retain(vm_kind, elem, stride, result_ty)
+            _ -> 0
+        }
+    }
+    machine check_zero_subrange() {
+        let elem: i32 = self.static_operand_type(source, self.parser.static_machine_arguments[call.first_machine_argument]);
+        let stride: i32 = self.array_element_stride(source, elem);
+        let result_ty: i32 = self.vm_expr_call_type(source, callee, call);
+        transition (elem > 0) && (stride > 0) && (result_ty > 0) && (result_ty == expected) {
+            true -> check_zero_args(elem, stride, result_ty)
+            _ -> reject()
+        }
+    }
+    machine check_zero_args(elem: i32, stride: i32, result_ty: i32) {
+        transition (self.check_owned_value(source, owner, state_index, before, self.parser.call_arguments[call.first_argument], result_ty, 0) == 1) &&
+            (self.check_value(source, owner, state_index, before, self.parser.call_arguments[call.first_argument + 1], 64) == 1) &&
+            (self.check_value(source, owner, state_index, before, self.parser.call_arguments[call.first_argument + 2], 64) == 1) &&
+            (self.require_cell(source, state_index, 294912 + expression, expected) == 1) {
+            true -> retain(OmegaVmCallKind::DynamicBufferZeroSubrange, elem, stride, result_ty)
+            _ -> 0
+        }
+    }
+    machine retain(vm_kind: OmegaVmCallKind, elem: i32, stride: i32, result_ty: i32) {
+        self.vm_expr_plans[expression].kind = vm_kind;
+        self.vm_expr_plans[expression].element_type = elem;
+        self.vm_expr_plans[expression].element_stride = stride;
+        self.vm_expr_plans[expression].result_type = result_ty;
+        self.value_kinds[expression] = OmegaCheckedValueKind::VmIntrinsic;
+        self.value_payloads[expression] = expression;
+        return 1;
+    }
+    machine reject() { self.record_reject(-1, 4, call.start); return 0; }
+}
+
+// Type-check a sealed VM statement call (`|pages|::release_plain::<T>`).
+// Returns 1 on handled+ok, 0 on handled+error, -1 if not a VM call.
+machine OmegaScalarCompiler::check_vm_stmt_call(
+    @mutable self, source: @[u8], owner: i32, state_index: i32, before: i32,
+    statement: i32, callee: i32, call: OmegaCallStatementSyntax
+) -> i32 {
+    let kind: OmegaVmCallKind = self.classify_vm_machine(source, callee);
+    transition kind {
+        OmegaVmCallKind::PagesReleasePlain -> check_release()
+        _ -> -1
+    }
+    machine check_release() {
+        let tmpl_slot: i32 = self.mono_tmpl_of_machine[callee];
+        transition (call.machine_argument_count == 1) && (call.argument_count == 1) && (tmpl_slot > 0) {
+            true -> check_release_arg(tmpl_slot - 1,
+                self.static_operand_type(source, self.parser.static_machine_arguments[call.first_machine_argument]))
+            _ -> reject()
+        }
+    }
+    machine check_release_arg(tmpl_id: i32, elem: i32) {
+        let arg_ty: i32 = self.eval_mono_type_node(source,
+            self.mono_machine_param_nodes[self.mono_machine_templates[tmpl_id].first_param_node], elem, 0, 0, 0, 1);
+        transition (elem > 0) && (arg_ty > 0) &&
+            (self.check_owned_value(source, owner, state_index, before, self.parser.call_arguments[call.first_argument], arg_ty, 0) == 1) {
+            true -> retain(elem)
+            _ -> 0
+        }
+    }
+    machine retain(elem: i32) {
+        self.vm_stmt_plans[statement].kind = OmegaVmCallKind::PagesReleasePlain;
+        self.vm_stmt_plans[statement].element_type = elem;
+        self.vm_stmt_plans[statement].element_stride = 0;
+        self.vm_stmt_plans[statement].result_type = 2;
+        self.call_targets[statement] = -200;
+        return 1;
+    }
+    machine reject() { self.record_reject(-1, 4, call.start); return 0; }
+}
+
+// ---------------------------------------------------------------------------
+// Alpha bytecode emission for linear-memory allocation and zeroing helpers.
+// ---------------------------------------------------------------------------
+
+machine OmegaScalarCompiler::emit_vm_call_alloc(@mutable self) -> i32 {
+    transition self.vm_alloc_label < 0 {
+        true -> alloc_label()
+        _ -> invoke()
+    }
+    machine alloc_label() {
+        self.emission_resource = 14;
+        self.vm_alloc_label = self.tape.new_label();
+        transition self.vm_alloc_label >= 0 { true -> invoke() _ -> 0 }
+    }
+    machine invoke() {
+        self.emission_resource = 12;
+        return self.tape.emit_jump_label(19, self.vm_alloc_label);
+    }
+}
+
+machine OmegaScalarCompiler::emit_vm_call_zero(@mutable self) -> i32 {
+    transition self.vm_zero_label < 0 {
+        true -> alloc_label()
+        _ -> invoke()
+    }
+    machine alloc_label() {
+        self.emission_resource = 14;
+        self.vm_zero_label = self.tape.new_label();
+        transition self.vm_zero_label >= 0 { true -> invoke() _ -> 0 }
+    }
+    machine invoke() {
+        self.emission_resource = 12;
+        return self.tape.emit_jump_label(19, self.vm_zero_label);
+    }
+}
+
+// Emit lazy Alpha linear-memory virtual-memory helpers at end of tape.
+machine OmegaScalarCompiler::emit_vm_helpers(@mutable self) -> i32 {
+    transition self.vm_alloc_label >= 0 {
+        true -> emit_alloc()
+        _ -> check_zero()
+    }
+    machine emit_alloc() {
+        transition self.emit_rt_vm_alloc(self.vm_alloc_label) {
+            1 -> check_zero()
+            _ -> 0
+        }
+    }
+    machine check_zero() {
+        transition self.vm_zero_label >= 0 {
+            true -> self.emit_rt_vm_zero_bytes(self.vm_zero_label)
+            _ -> 1
+        }
+    }
+}
+
+// Alpha linear-memory 4 KiB bump allocator.
+// Input:  r0 = byte_count (u64)
+// Output: r0 = 4 KiB-aligned base in [64 GiB + 4 KiB .. 128 GiB) (or 0 on fail),
+//         r2 = 4 KiB-rounded byte_length (or 0 on fail).
+// Cursor word lives at 0x10_0000_0000 (64 GiB; low=0, high=16).
+machine OmegaScalarCompiler::emit_rt_vm_alloc(@mutable self, entry: i32) -> i32 {
+    let have_cursor: i32 = self.tape.new_label();
+    let fail: i32 = self.tape.new_label();
+    return (have_cursor >= 0) && (fail >= 0) &&
+        (self.tape.define_label(entry) == 1) &&
+        // Reject zero or >= 2^63 or > 64 GiB (0x10_0000_0000).
+        (self.tape.emit_rx_label(13, 0, fail) == 1) &&
+        (self.tape.emit_imm(6, 0, 0) == 1) &&
+        (self.tape.emit_rrx_label(15, 0, 6, fail) == 1) &&
+        (self.tape.emit_imm(3, 0, 16) == 1) &&
+        (self.tape.emit_rrx_label(15, 3, 0, fail) == 1) &&
+        // r2 = ((r0 + 4095) / 4096) * 4096
+        (self.tape.emit_imm(6, 4095, 0) == 1) &&
+        (self.tape.emit_rr(2, 2, 0) == 1) &&
+        (self.tape.emit_rr(3, 2, 6) == 1) &&
+        (self.tape.emit_imm(6, 4096, 0) == 1) &&
+        (self.tape.emit_rr(2, 7, 2) == 1) &&
+        (self.tape.emit_rr(7, 7, 6) == 1) &&
+        (self.tape.emit_rr(4, 2, 7) == 1) &&
+        // r8 = M64[0x10_0000_0000]; if 0, initialize to 0x10_0000_1000.
+        (self.tape.emit_rr(10, 8, 3) == 1) &&
+        (self.tape.emit_rx_label(14, 8, have_cursor) == 1) &&
+        (self.tape.emit_imm(8, 4096, 16) == 1) &&
+        (self.tape.define_label(have_cursor) == 1) &&
+        // r9 = r8 + r2; check r9 <= 128 GiB (0x20_0000_0000, low=0, high=32).
+        (self.tape.emit_rr(2, 9, 8) == 1) &&
+        (self.tape.emit_rr(3, 9, 2) == 1) &&
+        (self.tape.emit_imm(4, 0, 32) == 1) &&
+        (self.tape.emit_rrx_label(15, 4, 9, fail) == 1) &&
+        // Commit cursor and return r0 = r8, r2 = rounded_bytes.
+        (self.tape.emit_rr(11, 3, 9) == 1) &&
+        (self.tape.emit_rr(2, 0, 8) == 1) &&
+        (self.tape.emit_ret() == 1) &&
+        (self.tape.define_label(fail) == 1) &&
+        (self.tape.emit_imm(0, 0, 0) == 1) &&
+        (self.tape.emit_imm(2, 0, 0) == 1) &&
+        (self.tape.emit_ret() == 1);
+}
+
+// Zero r2 bytes starting at address r0.
+machine OmegaScalarCompiler::emit_rt_vm_zero_bytes(@mutable self, entry: i32) -> i32 {
+    let word_loop: i32 = self.tape.new_label();
+    let byte_loop: i32 = self.tape.new_label();
+    let done: i32 = self.tape.new_label();
+    return (word_loop >= 0) && (byte_loop >= 0) && (done >= 0) &&
+        (self.tape.define_label(entry) == 1) &&
+        (self.tape.emit_rx_label(13, 2, done) == 1) &&
+        (self.tape.emit_rr(2, 3, 0) == 1) &&
+        (self.tape.emit_rr(2, 4, 2) == 1) &&
+        (self.tape.emit_imm(5, 8, 0) == 1) &&
+        (self.tape.emit_imm(6, 0, 0) == 1) &&
+        (self.tape.emit_imm(7, 1, 0) == 1) &&
+        (self.tape.define_label(word_loop) == 1) &&
+        (self.tape.emit_rrx_label(15, 4, 5, byte_loop) == 1) &&
+        (self.tape.emit_rr(11, 3, 6) == 1) &&
+        (self.tape.emit_rr(3, 3, 5) == 1) &&
+        (self.tape.emit_rr(4, 4, 5) == 1) &&
+        (self.tape.emit_rx_label(14, 4, word_loop) == 1) &&
+        (self.tape.emit_ret() == 1) &&
+        (self.tape.define_label(byte_loop) == 1) &&
+        (self.tape.emit_rx_label(13, 4, done) == 1) &&
+        (self.tape.emit_rr(9, 3, 6) == 1) &&
+        (self.tape.emit_rr(3, 3, 7) == 1) &&
+        (self.tape.emit_rr(4, 4, 7) == 1) &&
+        (self.tape.emit_rx_label(14, 4, byte_loop) == 1) &&
+        (self.tape.define_label(done) == 1) &&
+        (self.tape.emit_ret() == 1);
+}
+
+// Emit one checked sealed VM expression call.
+machine OmegaScalarCompiler::emit_vm_intrinsic(@mutable self, expression: i32) -> i32 {
+    let plan: OmegaVmCallPlan = self.vm_expr_plans[expression];
+    let call: OmegaCallExpressionSyntax = self.parser.call_expressions[self.parser.expressions[expression].payload0];
+    let cell: i32 = self.cell_address(294912 + expression);
+    transition plan.kind {
+        OmegaVmCallKind::PagesAllocateZeroed -> emit_alloc(call, cell, plan.element_stride, 0)
+        OmegaVmCallKind::PagesAllocateBytes -> emit_alloc(call, cell, 1, 1)
+        OmegaVmCallKind::PagesAsSlice -> emit_slice(call, cell)
+        OmegaVmCallKind::PagesAsMutSlice -> emit_slice(call, cell)
+        OmegaVmCallKind::DynamicBufferZeroSubrange -> emit_zero_subrange(call, cell, plan.element_stride)
+        _ -> 0
+    }
+    // ZeroedAllocation<T> layout: +0 tag (0=Ready, 1=Failed),
+    // +8 base, +16 count, +24 stride, +32 live_bytes, +40 byte_length,
+    // +48 tail_base, +56 tail_length, +64 ticket.
+    machine emit_alloc(call: OmegaCallExpressionSyntax, cell: i32, stride: i32, byte_mode: i32) {
+        let fail_lbl: i32 = self.tape.new_label();
+        let done_lbl: i32 = self.tape.new_label();
+        transition (fail_lbl >= 0) && (done_lbl >= 0) &&
+            (self.emit_value(self.parser.call_arguments[call.first_argument]) == 1) {
+            true -> alloc_body(cell, stride, byte_mode, fail_lbl, done_lbl)
+            _ -> 0
+        }
+    }
+    machine alloc_body(cell: i32, stride: i32, byte_mode: i32, fail_lbl: i32, done_lbl: i32) {
+        // r0 = requested count (or byte_count). Save requested count in r10.
+        transition (self.tape.emit_rr(2, 10, 0) == 1) &&
+            (self.tape.emit_rx_label(13, 10, fail_lbl) == 1) &&
+            (self.tape.emit_imm(11, stride, 0) == 1) &&
+            (self.tape.emit_imm(12, 0, 16) == 1) &&
+            // Guard overflow: check r10 <= 64 GiB / stride.
+            (self.tape.emit_rr(6, 12, 11) == 1) &&
+            (self.tape.emit_rrx_label(15, 12, 10, fail_lbl) == 1) &&
+            (self.tape.emit_rr(2, 13, 10) == 1) &&
+            (self.tape.emit_rr(5, 13, 11) == 1) &&
+            (self.tape.emit_rr(2, 0, 13) == 1) &&
+            (self.emit_vm_call_alloc() == 1) &&
+            (self.tape.emit_rx_label(13, 0, fail_lbl) == 1) {
+            true -> alloc_store(cell, stride, byte_mode, fail_lbl, done_lbl)
+            _ -> 0
+        }
+    }
+    machine alloc_store(cell: i32, stride: i32, byte_mode: i32, fail_lbl: i32, done_lbl: i32) {
+        // r0 = base, r2 = byte_length, r10 = requested, r11 = stride, r13 = live_bytes.
+        // In byte_mode (allocate_bytes): count = byte_length, live_bytes = byte_length, tail = (base, 0).
+        transition byte_mode {
+            1 -> store_bytes_mode(cell, fail_lbl, done_lbl)
+            _ -> store_typed_mode(cell, fail_lbl, done_lbl)
+        }
+    }
+    machine store_bytes_mode(cell: i32, fail_lbl: i32, done_lbl: i32) {
+        return (self.tape.emit_imm(14, 0, 0) == 1) &&
+            (self.emit_cell_address(1, cell) == 1) && (self.tape.emit_rr(11, 1, 14) == 1) &&
+            (self.emit_cell_address(1, cell + 8) == 1) && (self.tape.emit_rr(11, 1, 0) == 1) &&
+            (self.emit_cell_address(1, cell + 16) == 1) && (self.tape.emit_rr(11, 1, 2) == 1) &&
+            (self.emit_cell_address(1, cell + 24) == 1) && (self.tape.emit_rr(11, 1, 11) == 1) &&
+            (self.emit_cell_address(1, cell + 32) == 1) && (self.tape.emit_rr(11, 1, 2) == 1) &&
+            (self.emit_cell_address(1, cell + 40) == 1) && (self.tape.emit_rr(11, 1, 2) == 1) &&
+            (self.emit_cell_address(1, cell + 48) == 1) && (self.tape.emit_rr(11, 1, 0) == 1) &&
+            (self.emit_cell_address(1, cell + 56) == 1) && (self.tape.emit_rr(11, 1, 14) == 1) &&
+            (self.emit_cell_address(1, cell + 64) == 1) && (self.tape.emit_rr(11, 1, 14) == 1) &&
+            (self.tape.emit_jump_label(12, done_lbl) == 1) &&
+            (self.tape.define_label(fail_lbl) == 1) &&
+            (self.tape.emit_imm(14, 1, 0) == 1) &&
+            (self.emit_cell_address(1, cell) == 1) && (self.tape.emit_rr(11, 1, 14) == 1) &&
+            (self.tape.define_label(done_lbl) == 1) &&
+            (self.emit_cell_address(0, cell) == 1);
+    }
+    machine store_typed_mode(cell: i32, fail_lbl: i32, done_lbl: i32) {
+        // r14 = 0, r15 = tail_length = r2 - r13.
+        // After storing live_bytes (r13) at +32, reuse r13 = tail_base = r0 + r13
+        // so r16+ (reserved by Alpha const-pool init) are never clobbered.
+        return (self.tape.emit_imm(14, 0, 0) == 1) &&
+            (self.tape.emit_rr(2, 15, 2) == 1) &&
+            (self.tape.emit_rr(4, 15, 13) == 1) &&
+            (self.emit_cell_address(1, cell) == 1) && (self.tape.emit_rr(11, 1, 14) == 1) &&
+            (self.emit_cell_address(1, cell + 8) == 1) && (self.tape.emit_rr(11, 1, 0) == 1) &&
+            (self.emit_cell_address(1, cell + 16) == 1) && (self.tape.emit_rr(11, 1, 10) == 1) &&
+            (self.emit_cell_address(1, cell + 24) == 1) && (self.tape.emit_rr(11, 1, 11) == 1) &&
+            (self.emit_cell_address(1, cell + 32) == 1) && (self.tape.emit_rr(11, 1, 13) == 1) &&
+            (self.emit_cell_address(1, cell + 40) == 1) && (self.tape.emit_rr(11, 1, 2) == 1) &&
+            (self.tape.emit_rr(3, 13, 0) == 1) &&
+            (self.emit_cell_address(1, cell + 48) == 1) && (self.tape.emit_rr(11, 1, 13) == 1) &&
+            (self.emit_cell_address(1, cell + 56) == 1) && (self.tape.emit_rr(11, 1, 15) == 1) &&
+            (self.emit_cell_address(1, cell + 64) == 1) && (self.tape.emit_rr(11, 1, 14) == 1) &&
+            (self.tape.emit_jump_label(12, done_lbl) == 1) &&
+            (self.tape.define_label(fail_lbl) == 1) &&
+            (self.tape.emit_imm(14, 1, 0) == 1) &&
+            (self.emit_cell_address(1, cell) == 1) && (self.tape.emit_rr(11, 1, 14) == 1) &&
+            (self.tape.define_label(done_lbl) == 1) &&
+            (self.emit_cell_address(0, cell) == 1);
+    }
+    machine emit_slice(call: OmegaCallExpressionSyntax, cell: i32) {
+        // arg0 evaluates to @PageBuffer<T> address in r0.
+        // PageBuffer<T>: +0 base, +8 count.
+        // Slice descriptor in cell: +0 base, +8 count.
+        return (self.emit_value(self.parser.call_arguments[call.first_argument]) == 1) &&
+            (self.tape.emit_rr(10, 2, 0) == 1) &&
+            (self.tape.emit_imm(3, 8, 0) == 1) &&
+            (self.tape.emit_rr(3, 0, 3) == 1) &&
+            (self.tape.emit_rr(10, 4, 0) == 1) &&
+            (self.emit_cell_address(1, cell) == 1) && (self.tape.emit_rr(11, 1, 2) == 1) &&
+            (self.emit_cell_address(1, cell + 8) == 1) && (self.tape.emit_rr(11, 1, 4) == 1) &&
+            (self.emit_cell_address(0, cell) == 1);
+    }
+    machine emit_zero_subrange(call: OmegaCallExpressionSyntax, cell: i32, stride: i32) {
+        // Evaluate arg0 (PageBuffer<T>, 64 bytes) and copy into expr cell.
+        let skip_lbl: i32 = self.tape.new_label();
+        transition (skip_lbl >= 0) &&
+            (self.emit_value(self.parser.call_arguments[call.first_argument]) == 1) &&
+            (self.emit_value_store(294912 + expression) == 1) &&
+            // Evaluate start into r10, end into r11.
+            (self.emit_value(self.parser.call_arguments[call.first_argument + 1]) == 1) &&
+            (self.tape.emit_rr(2, 10, 0) == 1) &&
+            (self.emit_value(self.parser.call_arguments[call.first_argument + 2]) == 1) &&
+            (self.tape.emit_rr(2, 11, 0) == 1) &&
+            // If start >= end, skip zeroing.
+            (self.tape.emit_rrx_label(15, 11, 10, skip_lbl) == 1) &&
+            (self.tape.emit_rrx_label(16, 11, 10, skip_lbl) == 1) &&
+            // r2 = (end - start) * stride; r0 = base + start * stride.
+            (self.tape.emit_rr(2, 2, 11) == 1) &&
+            (self.tape.emit_rr(4, 2, 10) == 1) &&
+            (self.tape.emit_imm(12, stride, 0) == 1) &&
+            (self.tape.emit_rr(5, 2, 12) == 1) &&
+            (self.tape.emit_rr(5, 10, 12) == 1) &&
+            (self.emit_cell_address(0, cell) == 1) &&
+            (self.tape.emit_rr(10, 0, 0) == 1) &&
+            (self.tape.emit_rr(3, 0, 10) == 1) &&
+            (self.emit_vm_call_zero() == 1) &&
+            (self.tape.define_label(skip_lbl) == 1) &&
+            (self.emit_cell_address(0, cell) == 1) {
+            true -> 1
+            _ -> 0
+        }
+    }
+}
+
+machine OmegaScalarCompiler::emit_vm_statement_call(@mutable self, statement: i32) -> i32 {
+    let call: OmegaCallStatementSyntax = self.parser.call_statements[self.parser.statements[statement].item_index];
+    transition self.vm_stmt_plans[statement].kind {
+        OmegaVmCallKind::PagesReleasePlain -> self.emit_value(self.parser.call_arguments[call.first_argument])
+        _ -> 0
+    }
+}

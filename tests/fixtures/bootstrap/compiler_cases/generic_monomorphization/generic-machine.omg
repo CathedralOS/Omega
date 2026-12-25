@@ -1,0 +1,20 @@
+data Pair<A [copy], B [copy]> [copy] {
+    first: A;
+    second: B;
+}
+
+machine identity<T [copy]>(item: T) -> T {
+    item
+}
+
+machine make_pair<A [copy], B [copy]>(left: A, right: B) -> Pair<A, B> {
+    Pair::<A, B> { first: left, second: right }
+}
+
+machine main() -> u8 {
+    let a: u8 = identity::<u8>(12u8);
+    let b: u32 = identity::<u32>(20u32);
+    let p: Pair<u8, u32> = make_pair::<u8, u32>(a, b);
+    let c: u8 = identity::<u8>(10u8);
+    p.first + (p.second as u8) + c
+}

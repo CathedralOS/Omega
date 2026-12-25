@@ -1,0 +1,10 @@
+data Pair<A [copy], B [copy]> [copy] {
+    first: A;
+    second: B;
+}
+
+machine main() -> u8 {
+    let one: Pair<u8, u64> = Pair::<u8, u64> { first: 10u8, second: 20u64 };
+    let two: Pair<u32, u8> = Pair::<u32, u8> { first: 7u32, second: 5u8 };
+    one.first + (one.second as u8) + (two.first as u8) + two.second
+}

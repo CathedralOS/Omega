@@ -157,11 +157,13 @@ data OmegaStaticBody {
     case Template(signature: i32);
     case Specialized(target: i32);
     case Implementation(index: i32);
+    case GenericTemplate;
 }
 
 machine OmegaScalarCompiler::concrete_machine(@mutable self, owner: i32) -> i32 {
     transition self.static_bodies[owner] {
         OmegaStaticBody::Template{signature} -> 0
+        OmegaStaticBody::GenericTemplate -> 0
         _ -> 1
     }
 }

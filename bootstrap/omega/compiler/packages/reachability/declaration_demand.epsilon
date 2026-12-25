@@ -424,47 +424,55 @@ machine OmegaScalarCompiler::demand_drain_stacks(@mutable self, source: @[u8]) {
         }
     }
     machine static_type_check(call: OmegaCallExpressionSyntax, target: i32) {
-        transition (call.machine_argument_count == 1) && ((target >= 0) ||
+        transition (call.machine_argument_count >= 1) && ((target >= 0) ||
             ((call.has_receiver == 0) && (call.argument_count == 0) &&
-            (self.span_equals(source, call.target.start, call.target.end, "zero_value") == 1))) {
+            ((self.span_equals(source, call.target.start, call.target.end, "zero_value") == 1) ||
+             (self.span_equals(source, call.target.start, call.target.end, "size_of") == 1) ||
+             (self.span_equals(source, call.target.start, call.target.end, "align_of") == 1)))) {
             true -> selection_target(call, target)
             _ -> call_arguments(call)
         }
     }
     machine selection_target(call: OmegaCallExpressionSyntax, target: i32) {
-        transition target >= 0 {
+        transition (target >= 0) && (call.machine_argument_count == 1) {
             true -> select_operand(call, target)
-            _ -> static_type_arg(call, self.parser.static_machine_arguments[call.first_machine_argument])
+            _ -> static_type_args(call, 0)
         }
     }
     machine select_operand(call: OmegaCallExpressionSyntax, target: i32) {
         self.demand_static_operand(source, target, call.first_machine_argument);
         transition true {
-            true -> static_type_arg(call, self.parser.static_machine_arguments[call.first_machine_argument])
+            true -> static_type_args(call, 0)
         }
     }
-    machine static_type_arg(call: OmegaCallExpressionSyntax, arg: OmegaStaticMachineArgumentSyntax) {
+    machine static_type_args(call: OmegaCallExpressionSyntax, idx: i32) {
+        transition idx < call.machine_argument_count {
+            true -> static_type_arg(call, idx, self.parser.static_machine_arguments[call.first_machine_argument + idx])
+            _ -> call_arguments(call)
+        }
+    }
+    machine static_type_arg(call: OmegaCallExpressionSyntax, idx: i32, arg: OmegaStaticMachineArgumentSyntax) {
         transition arg.kind {
-            OmegaStaticMachineArgumentKind::Application{root} -> static_type_root(call, root)
-            OmegaStaticMachineArgumentKind::Path{first, count} -> static_type_path(call, first, count)
-            _ -> call_arguments(call)
+            OmegaStaticMachineArgumentKind::Application{root} -> static_type_root(call, idx, root)
+            OmegaStaticMachineArgumentKind::Path{first, count} -> static_type_path(call, idx, first, count)
+            _ -> static_type_args(call, idx + 1)
         }
     }
-    machine static_type_root(call: OmegaCallExpressionSyntax, root: i32) {
+    machine static_type_root(call: OmegaCallExpressionSyntax, idx: i32, root: i32) {
         self.demand_push_type(root);
-        transition true { true -> call_arguments(call) }
+        transition true { true -> static_type_args(call, idx + 1) }
     }
-    machine static_type_path(call: OmegaCallExpressionSyntax, first: i32, count: i32) {
+    machine static_type_path(call: OmegaCallExpressionSyntax, idx: i32, first: i32, count: i32) {
         transition count >= 1 {
-            true -> static_type_named(call, self.parser.members[first].start,
+            true -> static_type_named(call, idx, self.parser.members[first].start,
                 self.parser.members[first + count - 1].end)
-            _ -> call_arguments(call)
+            _ -> static_type_args(call, idx + 1)
         }
     }
-    machine static_type_named(call: OmegaCallExpressionSyntax, start: i32, end: i32) {
+    machine static_type_named(call: OmegaCallExpressionSyntax, idx: i32, start: i32, end: i32) {
         self.demand_data(self.resolve_data(source, start, end));
         self.demand_alias(self.resolve_declaration(source, start, end, OmegaDeclarationKind::Alias));
-        transition true { true -> call_arguments(call) }
+        transition true { true -> static_type_args(call, idx + 1) }
     }
     machine predicate_call(call: OmegaCallExpressionSyntax) {
         self.demand_const(self.resolve_declaration(source, call.target.start, call.target.end, OmegaDeclarationKind::Const));
@@ -679,14 +687,48 @@ machine OmegaScalarCompiler::demand_statement(@mutable self, source: @[u8], stmt
         let target: OmegaRelativeSpan = self.parser.members[row.target_member];
         let callee: i32 = self.resolve_named_call(source, self.demand.owner, row.first_receiver_member, row.receiver_member_count, target);
         self.demand_machine(callee);
-        transition (callee >= 0) && (row.machine_argument_count == 1) && (row.receiver_member_count == 0) {
-            true -> selection(row, callee)
+        transition (callee >= 0) && (row.machine_argument_count >= 1) {
+            true -> selection_or_type_args(row, callee)
             _ -> call_args(row.first_argument, row.argument_count)
+        }
+    }
+    machine selection_or_type_args(row: OmegaCallStatementSyntax, callee: i32) {
+        transition (row.machine_argument_count == 1) && (row.receiver_member_count == 0) {
+            true -> selection(row, callee)
+            _ -> stmt_type_args(row, 0)
         }
     }
     machine selection(row: OmegaCallStatementSyntax, callee: i32) {
         self.demand_static_operand(source, callee, row.first_machine_argument);
-        transition true { true -> call_args(row.first_argument, row.argument_count) }
+        transition true { true -> stmt_type_args(row, 0) }
+    }
+    machine stmt_type_args(row: OmegaCallStatementSyntax, idx: i32) {
+        transition idx < row.machine_argument_count {
+            true -> stmt_type_arg(row, idx, self.parser.static_machine_arguments[row.first_machine_argument + idx])
+            _ -> call_args(row.first_argument, row.argument_count)
+        }
+    }
+    machine stmt_type_arg(row: OmegaCallStatementSyntax, idx: i32, arg: OmegaStaticMachineArgumentSyntax) {
+        transition arg.kind {
+            OmegaStaticMachineArgumentKind::Application{root} -> stmt_type_root(row, idx, root)
+            OmegaStaticMachineArgumentKind::Path{first, count} -> stmt_type_path(row, idx, first, count)
+            _ -> stmt_type_args(row, idx + 1)
+        }
+    }
+    machine stmt_type_root(row: OmegaCallStatementSyntax, idx: i32, root: i32) {
+        self.demand_push_type(root);
+        transition true { true -> stmt_type_args(row, idx + 1) }
+    }
+    machine stmt_type_path(row: OmegaCallStatementSyntax, idx: i32, first: i32, count: i32) {
+        transition count >= 1 {
+            true -> stmt_type_named(row, idx, self.parser.members[first].start, self.parser.members[first + count - 1].end)
+            _ -> stmt_type_args(row, idx + 1)
+        }
+    }
+    machine stmt_type_named(row: OmegaCallStatementSyntax, idx: i32, start: i32, end: i32) {
+        self.demand_data(self.resolve_data(source, start, end));
+        self.demand_alias(self.resolve_declaration(source, start, end, OmegaDeclarationKind::Alias));
+        transition true { true -> stmt_type_args(row, idx + 1) }
     }
     machine call_args(first: i32, count: i32) {
         transition count > 0 {
@@ -1043,13 +1085,21 @@ machine OmegaScalarCompiler::discover_declaration_demand(@mutable self, source: 
     machine state_return(index: i32, state_idx: i32, limit: i32, st: OmegaMachineStateSyntax) {
         transition st.has_return_type {
             1 -> push_return(index, state_idx, limit, st)
-            _ -> state_reqs(index, state_idx, limit, st, 0)
+            _ -> state_body_check(index, state_idx, limit, st)
         }
     }
     machine push_return(index: i32, state_idx: i32, limit: i32, st: OmegaMachineStateSyntax) {
         self.demand_push_type(st.return_type);
         self.demand_drain_stacks(source);
-        transition true { true -> state_reqs(index, state_idx, limit, st, 0) }
+        transition true { true -> state_body_check(index, state_idx, limit, st) }
+    }
+    // Sealed Alpha linear-memory intrinsics are lowered directly by
+    // virtual_memory.epsilon; never demand their hosted OS/proof bodies.
+    machine state_body_check(index: i32, state_idx: i32, limit: i32, st: OmegaMachineStateSyntax) {
+        transition self.is_vm_machine(source, index) {
+            1 -> pop()
+            _ -> state_reqs(index, state_idx, limit, st, 0)
+        }
     }
     machine state_reqs(index: i32, state_idx: i32, limit: i32, st: OmegaMachineStateSyntax, offset: i32) {
         transition offset < st.requirement_count {

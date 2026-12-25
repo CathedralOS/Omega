@@ -841,7 +841,8 @@ machine OmegaScalarCompiler::affine_value(@mutable self, kind: i32) -> i32 {
     }
     machine layout(slot: i32) {
         transition (self.has_known_layout(slot) == 1) && (self.data_sizes[slot] > 0) &&
-            ((slot < self.parser.data_count) || (self.parser.data_items[slot].case_count == 0)) {
+            ((slot < self.parser.data_count) || (self.parser.data_items[slot].case_count == 0) ||
+                (self.mono_data_of_slot[slot] > 0)) {
             true -> property(slot)
             _ -> 0
         }
@@ -882,19 +883,51 @@ machine OmegaScalarCompiler::check_record_literal(
     }
     machine record_shape(row: OmegaStructLiteralSyntax) {
         transition self.parser.data_items[expected - 1000000].case_count == 0 {
-            true -> name(row, self.parser.members[row.first_type_member])
+            true -> record_owner(row)
             _ -> case_path(row)
         }
     }
+    machine record_owner(row: OmegaStructLiteralSyntax) {
+        transition row.owner_type >= 0 {
+            true -> applied_record_owner(row)
+            _ -> name(row, self.parser.members[row.first_type_member])
+        }
+    }
+    machine applied_record_owner(row: OmegaStructLiteralSyntax) {
+        transition self.scalar_type(source, row.owner_type) == expected {
+            true -> count(row)
+            _ -> rejected(row.start)
+        }
+    }
     machine case_path(row: OmegaStructLiteralSyntax) {
+        transition row.owner_type >= 0 {
+            true -> applied_case_owner(row)
+            _ -> plain_case_path(row)
+        }
+    }
+    machine applied_case_owner(row: OmegaStructLiteralSyntax) {
+        transition self.scalar_type(source, row.owner_type) == expected {
+            true -> case_name(row, self.parser.members[row.first_type_member + row.type_member_count - 1])
+            _ -> rejected(row.start)
+        }
+    }
+    machine plain_case_path(row: OmegaStructLiteralSyntax) {
         transition row.type_member_count > 1 {
             true -> case_owner(row)
             _ -> rejected(row.start)
         }
     }
     machine case_owner(row: OmegaStructLiteralSyntax) {
-        transition self.resolve_data(source, self.parser.members[row.first_type_member].start,
-            self.parser.members[row.first_type_member + row.type_member_count - 2].end) == expected - 1000000 {
+        let start: i32 = self.parser.members[row.first_type_member].start;
+        let end: i32 = self.parser.members[row.first_type_member + row.type_member_count - 2].end;
+        transition self.resolve_data(source, start, end) == expected - 1000000 {
+            true -> case_name(row, self.parser.members[row.first_type_member + row.type_member_count - 1])
+            _ -> inferred_case_owner(row, start, end)
+        }
+    }
+    machine inferred_case_owner(row: OmegaStructLiteralSyntax, start: i32, end: i32) {
+        let tmpl: i32 = self.mono_data_template_of(expected - 1000000);
+        transition (tmpl >= 0) && (self.resolve_declaration(source, start, end, OmegaDeclarationKind::Data) == tmpl) {
             true -> case_name(row, self.parser.members[row.first_type_member + row.type_member_count - 1])
             _ -> rejected(row.start)
         }
@@ -1838,8 +1871,9 @@ machine OmegaScalarCompiler::check_forward_reference(
         }
     }
     machine parameter(name: OmegaRelativeSpan, slot: i32) {
-        let entry: OmegaMachineStateSyntax = self.parser.machine_states[self.local_state_row(state_index)];
-        transition (slot >= entry.first_parameter) && (slot < entry.first_parameter + entry.parameter_count) {
+        let first_p: i32 = self.state_first_parameter(state_index);
+        let p_count: i32 = self.state_parameter_count(state_index);
+        transition (slot >= first_p) && (slot < first_p + p_count) {
             true -> type(slot, name.start, self.parameter_types[slot])
             _ -> local_view(slot, name.start)
         }
