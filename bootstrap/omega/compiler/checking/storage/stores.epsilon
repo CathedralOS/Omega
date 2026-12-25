@@ -125,8 +125,6 @@ machine OmegaScalarCompiler::check_match_subject_local(
         }
     }
     machine local_storage(kind: i32) {
-        self.local_befores[local_index] = statement_offset;
-        self.record_local_guard(local_index);
         return self.require_cell(source, state_index, 262144 + local_index, kind);
     }
     machine unsupported(at: i32) { self.record_incomplete(4, at); return 0; }
@@ -158,8 +156,6 @@ machine OmegaScalarCompiler::check_typed_local(
     }
 
     machine local_value() {
-        self.local_befores[local_index] = statement_offset;
-        self.record_local_guard(local_index);
         let kind: i32 = self.scalar_type(source, local.type_reference);
         transition (local.has_initial_value == 0) && (self.uninhabited_type(kind) == 1) {
             true -> rejected(-1, local.start)

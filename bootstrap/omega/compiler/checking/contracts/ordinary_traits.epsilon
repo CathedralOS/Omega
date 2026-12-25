@@ -711,21 +711,7 @@ machine OmegaScalarCompiler::check_ordinary_member(@mutable self, source: @[u8],
 // Boundary members (-3) also check their reach during service propagation.
 machine OmegaScalarCompiler::check_signature_implementation(@mutable self, source: @[u8],
     item: OmegaMachineSyntax, index: i32, required: OmegaCallableSignatureSyntax, ceiling: i32, required_result: i32) -> i32 {
-    transition (ceiling & 4) == 4 {
-        true -> empty_reach(item.first_state)
-        _ -> signature()
-    }
-    // Check the selected implementation with the same service propagation
-    // that enforces boundary member contracts. An empty interval excludes
-    // both authored services and inferred contributions from callees.
-    machine empty_reach(state: i32) {
-        self.provider_reach_first[state] = 0;
-        self.provider_reach_end[state] = 0;
-        transition true { true -> signature() }
-    }
-    machine signature() {
-        transition true { true -> shape(self.parser.machine_states[self.local_state_row(item.first_state)], required, ceiling) }
-    }
+    transition true { true -> shape(self.parser.machine_states[self.local_state_row(item.first_state)], required, ceiling) }
     machine shape(state: OmegaMachineStateSyntax, row: OmegaCallableSignatureSyntax, effects: i32) {
         transition state.parameter_count == row.parameter_count {
             true -> arguments(state, row, effects)

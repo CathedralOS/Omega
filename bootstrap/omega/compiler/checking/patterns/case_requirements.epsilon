@@ -1,8 +1,3 @@
-// Stage-0 check-light: skip static sum data requires invariants; Stage 1 proves them.
-machine OmegaScalarCompiler::check_case_requirement(@mutable self, source: @[u8], declaration: i32) -> i32 {
-    return 1;
-}
-
 machine OmegaScalarCompiler::inhabited_sum(@mutable self, kind: i32) -> i32 {
     transition (kind >= 1000000) && (kind - 1000000 < self.parser.data_count) {
         true -> sum(kind - 1000000)

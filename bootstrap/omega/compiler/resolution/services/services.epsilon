@@ -883,7 +883,7 @@ machine OmegaScalarCompiler::check_console_read(
     }
     machine domain() {
         transition (self.process_entry.end > 0) && (self.build.console_installed == 1) {
-            true -> self.use_alpha_stream(state_index, call.start, 1)
+            true -> 1
             _ -> unsupported(self.service_boundary_start(self.console_service))
         }
     }
@@ -917,7 +917,7 @@ machine OmegaScalarCompiler::check_console_read_stdin_bytes(
     }
     machine domain(arg: i32) {
         transition (self.process_entry.end > 0) && (self.build.console_installed == 1) {
-            true -> self.use_alpha_stream(state_index, call.start, 1)
+            true -> 1
             _ -> unsupported(self.service_boundary_start(self.console_service))
         }
     }
@@ -950,7 +950,7 @@ machine OmegaScalarCompiler::check_console_write_stdout_bytes(
     }
     machine domain() {
         transition (self.process_entry.end > 0) && (self.build.console_installed == 1) {
-            true -> self.use_alpha_stream(state_index, call.start, 2)
+            true -> 1
             _ -> unsupported(self.service_boundary_start(self.console_service))
         }
     }
@@ -979,7 +979,7 @@ machine OmegaScalarCompiler::check_console_write(
     }
     machine domain() {
         transition (self.process_entry.end > 0) && (self.build.console_installed == 1) {
-            true -> self.use_alpha_stream(state_index, call.start, 2)
+            true -> 1
             _ -> unsupported(self.service_boundary_start(self.console_service))
         }
     }
@@ -1095,7 +1095,7 @@ machine OmegaScalarCompiler::check_terminal_invocation(
     }
     machine granted_or_selected(service_name: OmegaRelativeSpan) {
         transition self.build.exit_service_granted {
-            1 -> reached()
+            1 -> 1
             _ -> selected(service_name)
         }
     }
@@ -1109,17 +1109,10 @@ machine OmegaScalarCompiler::check_terminal_invocation(
     }
     machine primitive(site: OmegaRelativeSpan) {
         transition (site.start == self.build.primitive_definition.start) && (site.end == self.build.primitive_definition.end) {
-            true -> reached()
+            true -> 1
             _ -> uninstalled()
         }
     }
-    machine reached() {
-        transition self.terminal_calls[state_index] < 0 {
-            true -> first_call()
-            _ -> 1
-        }
-    }
-    machine first_call() { self.terminal_calls[state_index] = call_start; return 1; }
     machine uninstalled() { self.record_incomplete(4, coordinate); return 0; }
     machine rejected(offset: i32) { self.record_reject(-1, 4, offset); return 0; }
 }

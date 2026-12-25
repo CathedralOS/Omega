@@ -107,7 +107,6 @@ machine OmegaScalarCompiler::emit_transition_body(@mutable self, first: i32, end
 }
 
 machine OmegaScalarCompiler::emit_declared_local(@mutable self, local: i32, before: i32) -> i32 {
-    self.local_befores[local] = before;
     transition self.parser.local_data_statements[local].role {
         OmegaLocalBindingRole::Field{subject, pattern_field} -> self.emit_pattern_local(local, subject, pattern_field)
         OmegaLocalBindingRole::MatchSubject{subject} -> self.emit_match_subject_local(local, subject)
