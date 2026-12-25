@@ -375,6 +375,65 @@ machine verify_dominated_uses_euler_step(
     }
 }
 
+machine split_scan_failure(
+    overflow: bool8
+) -> SplitAdmissionResult {
+    match overflow {
+        true -> split_err(ERR_BUDGET_EXCEEDED),
+        false -> split_err(ERR_UNSUPPORTED_USE)
+    }
+}
+
+machine scan_and_build_split_admission(
+    victim: VictimSpec,
+    copy_kind: u64,
+    def_operand: SplitOperandRow,
+    operands: @[SplitOperandRow],
+    edges: @[EdgeBindingRow],
+    max_use_budget: u64,
+    next_instr_id: u64,
+    next_vreg_id: u64,
+    out_use_blocks: @mutable [u64]
+) -> SplitAdmissionResult {
+    let op_scan: UseScanResult = scan_operand_uses_step(operands, 0u64, victim, def_operand.block_idx, def_operand.instr_idx, out_use_blocks, 0u64, 0u64);
+    match op_scan.ok {
+        false -> split_scan_failure(op_scan.overflow),
+        true -> {
+            let edge_scan: UseScanResult = scan_edge_uses_step(edges, 0u64, victim, out_use_blocks, op_scan.use_blocks_len, op_scan.uses);
+            match {
+                !edge_scan.ok -> split_scan_failure(edge_scan.overflow),
+                edge_scan.uses == 0u64 -> split_err(ERR_UNSUPPORTED_VALUE),
+                edge_scan.uses > max_use_budget -> split_err(ERR_BUDGET_EXCEEDED),
+                _ ->
+                    SplitAdmissionResult {
+                        status: SPLIT_OK,
+                        copy_kind: copy_kind,
+                        def_block_idx: def_operand.block_idx,
+                        def_instr_idx: def_operand.instr_idx,
+                        use_count: edge_scan.uses,
+                        use_blocks_len: edge_scan.use_blocks_len,
+                        fresh_instr_id: next_instr_id,
+                        fresh_vreg_id: next_vreg_id
+                    }
+            }
+        }
+    }
+}
+
+machine victim_payload_supported(
+    victim: VictimSpec,
+    copy_i64: CopyRowSpec,
+    copy_f64: CopyRowSpec
+) -> bool8 {
+    match {
+        victim.scalar_kind == SCALAR_CALLABLE || victim.scalar_kind == SCALAR_BOOL -> copy_row_supports_class(copy_i64, victim.reg_class),
+        victim.scalar_kind == SCALAR_FLOAT -> copy_row_supports_class(copy_f64, victim.reg_class),
+        victim.scalar_kind == SCALAR_INT ->
+            !victim.int_is_address && victim.int_bits >= 1u64 && victim.int_bits <= 64u64 && copy_row_supports_class(copy_i64, victim.reg_class),
+        _ -> false
+    }
+}
+
 machine admit_def_split_scan(
     victim: VictimSpec,
     copy_i64: CopyRowSpec,
@@ -387,110 +446,45 @@ machine admit_def_split_scan(
     next_vreg_id: u64,
     out_use_blocks: @mutable [u64]
 ) -> SplitAdmissionResult {
-    let payload_ok: bool8 = match victim.scalar_kind == SCALAR_CALLABLE || victim.scalar_kind == SCALAR_BOOL {
-        true -> copy_row_supports_class(copy_i64, victim.reg_class),
-        false ->
-            match victim.scalar_kind == SCALAR_FLOAT {
-                true -> copy_row_supports_class(copy_f64, victim.reg_class),
-                false ->
-                    match victim.scalar_kind == SCALAR_INT {
-                        true ->
-                            !victim.int_is_address && victim.int_bits >= 1u64 && victim.int_bits <= 64u64 && copy_row_supports_class(copy_i64, victim.reg_class),
-                        false -> false
-                    }
-            }
-    };
+    let payload_ok: bool8 = victim_payload_supported(victim, copy_i64, copy_f64);
     let copy_kind: u64 = match victim.scalar_kind == SCALAR_FLOAT {
         true -> COPY_FLOAT64,
         false -> COPY_I64
     };
-    match !victim.origin_is_instr_result || !payload_ok || victim.has_entry_fixed_view || !victim.valid_def_site || !victim.has_fixed_def {
-        true -> split_err(ERR_UNSUPPORTED_VALUE),
-        false ->
-            match next_vreg_id == victim.vreg {
-                true -> split_err(ERR_UNSUPPORTED_VALUE),
-                false ->
-                    match next_instr_id == U64_MAX || next_vreg_id == U64_MAX {
-                        true -> split_err(ERR_IDENTITY_OVERFLOW),
-                        false -> {
-                            let def_op_idx: u64 = find_def_operand_step(operands, victim.vreg, 0u64);
-                            match def_op_idx < operands.length {
-                                false -> split_err(ERR_UNSUPPORTED_VALUE),
-                                true -> {
-                                    let def_op: SplitOperandRow = operands[def_op_idx];
-                                    let naming: u64 = count_instr_naming_step(operands, def_op.block_idx, def_op.instr_idx, victim.vreg, 0u64, 0u64);
-                                    match naming != 1u64 || def_op.access != ACCESS_DEF || !def_op.has_fixed_view || def_op.has_tied_to || def_op.early_clobber
-                                            || def_op.reg_class != victim.reg_class {
-                                        true -> split_err(ERR_UNSUPPORTED_VALUE),
-                                        false ->
-                                            match def_op.instr_idx == U64_MAX {
-                                                true -> split_err(ERR_IDENTITY_OVERFLOW),
-                                                false ->
-                                                    match names_structurally_step(structural_refs, victim.vreg, 0u64) {
-                                                        true -> split_err(ERR_UNSUPPORTED_USE),
-                                                        false -> {
-                                                            let op_scan: UseScanResult = scan_operand_uses_step(
-                                                                operands,
-                                                                0u64,
-                                                                victim,
-                                                                def_op.block_idx,
-                                                                def_op.instr_idx,
-                                                                out_use_blocks,
-                                                                0u64,
-                                                                0u64
-                                                            );
-                                                            match !op_scan.ok {
-                                                                true ->
-                                                                    match op_scan.overflow {
-                                                                        true -> split_err(ERR_BUDGET_EXCEEDED),
-                                                                        false -> split_err(ERR_UNSUPPORTED_USE)
-                                                                    },
-                                                                false -> {
-                                                                    let edge_scan: UseScanResult = scan_edge_uses_step(
-                                                                        edges,
-                                                                        0u64,
-                                                                        victim,
-                                                                        out_use_blocks,
-                                                                        op_scan.use_blocks_len,
-                                                                        op_scan.uses
-                                                                    );
-                                                                    match !edge_scan.ok {
-                                                                        true ->
-                                                                            match edge_scan.overflow {
-                                                                                true -> split_err(ERR_BUDGET_EXCEEDED),
-                                                                                false -> split_err(ERR_UNSUPPORTED_USE)
-                                                                            },
-                                                                        false ->
-                                                                            match edge_scan.uses == 0u64 {
-                                                                                true -> split_err(ERR_UNSUPPORTED_VALUE),
-                                                                                false ->
-                                                                                    match edge_scan.uses > max_use_budget {
-                                                                                        true -> split_err(ERR_BUDGET_EXCEEDED),
-                                                                                        false ->
-                                                                                            SplitAdmissionResult {
-                                                                                                status: SPLIT_OK,
-                                                                                                copy_kind: copy_kind,
-                                                                                                def_block_idx: def_op.block_idx,
-                                                                                                def_instr_idx: def_op.instr_idx,
-                                                                                                use_count: edge_scan.uses,
-                                                                                                use_blocks_len: edge_scan.use_blocks_len,
-                                                                                                fresh_instr_id: next_instr_id,
-                                                                                                fresh_vreg_id: next_vreg_id
-                                                                                            }
-                                                                                    }
-                                                                            }
-                                                                    }
-                                                                }
-                                                            }
-                                                        }
-                                                    }
-                                            }
-                                    }
-                                }
-                            }
-                        }
+    let victim_invalid: bool8 = !victim.origin_is_instr_result || !payload_ok || victim.has_entry_fixed_view || !victim.valid_def_site || !victim.has_fixed_def
+        || next_vreg_id == victim.vreg;
+    match {
+        victim_invalid -> split_err(ERR_UNSUPPORTED_VALUE),
+        next_instr_id == U64_MAX || next_vreg_id == U64_MAX -> split_err(ERR_IDENTITY_OVERFLOW),
+        _ -> {
+            let def_op_index: u64 = find_def_operand_step(operands, victim.vreg, 0u64);
+            match def_op_index < operands.length {
+                false -> split_err(ERR_UNSUPPORTED_VALUE),
+                true -> {
+                    let def_operand: SplitOperandRow = operands[def_op_index];
+                    let naming: u64 = count_instr_naming_step(operands, def_operand.block_idx, def_operand.instr_idx, victim.vreg, 0u64, 0u64);
+                    let def_invalid: bool8 = naming != 1u64 || def_operand.access != ACCESS_DEF || !def_operand.has_fixed_view || def_operand.has_tied_to
+                        || def_operand.early_clobber || def_operand.reg_class != victim.reg_class;
+                    match {
+                        def_invalid -> split_err(ERR_UNSUPPORTED_VALUE),
+                        def_operand.instr_idx == U64_MAX -> split_err(ERR_IDENTITY_OVERFLOW),
+                        names_structurally_step(structural_refs, victim.vreg, 0u64) -> split_err(ERR_UNSUPPORTED_USE),
+                        _ ->
+                            scan_and_build_split_admission(
+                                victim,
+                                copy_kind,
+                                def_operand,
+                                operands,
+                                edges,
+                                max_use_budget,
+                                next_instr_id,
+                                next_vreg_id,
+                                out_use_blocks
+                            )
                     }
+                }
             }
+        }
     }
 }
 

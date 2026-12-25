@@ -33,105 +33,32 @@ public machine supports_hosted_receiver_profile(
         || profile == |tp|::PROFILE_WINDOWS_ARM64
 }
 
+machine supported_physical_contract_row(
+    profile: u8,
+    param_count: u8
+) -> PhysicalContractTargetRow {
+    PhysicalContractTargetRow { supported: true, profile: profile, param_count: param_count }
+}
+
 public machine physical_contract_row(
     target: |tp|::NativeTarget
 ) -> PhysicalContractTargetRow {
-    match |tp|::native_target_eq(target, |tp|::target_macos_arm64()) {
-        true -> PhysicalContractTargetRow {
-                supported: true,
-                profile: |tp|::PROFILE_MACOS_ARM64,
-                param_count: 4u8
-            },
-        _ ->
-            match |tp|::native_target_eq(target, |tp|::target_macos_x64()) {
-                true -> PhysicalContractTargetRow {
-                        supported: true,
-                        profile: |tp|::PROFILE_MACOS_X64,
-                        param_count: 4u8
-                    },
-                _ ->
-                    match |tp|::native_target_eq(target, |tp|::target_linux_x64()) {
-                        true -> PhysicalContractTargetRow {
-                                supported: true,
-                                profile: |tp|::PROFILE_LINUX_X64,
-                                param_count: 1u8
-                            },
-                        _ ->
-                            match |tp|::native_target_eq(target, |tp|::target_linux_arm64()) {
-                                true -> PhysicalContractTargetRow {
-                                        supported: true,
-                                        profile: |tp|::PROFILE_LINUX_ARM64,
-                                        param_count: 1u8
-                                    },
-                                _ ->
-                                    match |tp|::native_target_eq(target, |tp|::target_windows_x64()) {
-                                        true -> PhysicalContractTargetRow {
-                                                supported: true,
-                                                profile: |tp|::PROFILE_WINDOWS_X64,
-                                                param_count: 0u8
-                                            },
-                                        _ ->
-                                            match |tp|::native_target_eq(target, |tp|::target_windows_arm64()) {
-                                                true -> PhysicalContractTargetRow {
-                                                        supported: true,
-                                                        profile: |tp|::PROFILE_WINDOWS_ARM64,
-                                                        param_count: 0u8
-                                                    },
-                                                _ ->
-                                                    match |tp|::native_target_eq(target, |tp|::target_wasm32_wasi()) {
-                                                        true ->
-                                                            PhysicalContractTargetRow {
-                                                                supported: true,
-                                                                profile: |tp|::PROFILE_WASM32_WASI,
-                                                                param_count: 0u8
-                                                            },
-                                                        _ ->
-                                                            match |tp|::native_target_eq(target, |tp|::target_wasm32_freestanding()) {
-                                                                true ->
-                                                                    PhysicalContractTargetRow {
-                                                                        supported: true,
-                                                                        profile: |tp|::PROFILE_WASM32_FREESTANDING,
-                                                                        param_count: 0u8
-                                                                    },
-                                                                _ ->
-                                                                    match |tp|::native_target_eq(target, |tp|::target_wasm32_wasi_p2()) {
-                                                                        true ->
-                                                                            PhysicalContractTargetRow {
-                                                                                supported: true,
-                                                                                profile: |tp|::PROFILE_WASM32_WASI_P2,
-                                                                                param_count: 0u8
-                                                                            },
-                                                                        _ ->
-                                                                            match |tp|::native_target_eq(target, |tp|::target_wasm64_wasi()) {
-                                                                                true ->
-                                                                                    PhysicalContractTargetRow {
-                                                                                        supported: true,
-                                                                                        profile: |tp|::PROFILE_WASM64_WASI,
-                                                                                        param_count: 0u8
-                                                                                    },
-                                                                                _ ->
-                                                                                    match |tp|::native_target_eq(target, |tp|::target_wasm64_freestanding()) {
-                                                                                        true ->
-                                                                                            PhysicalContractTargetRow {
-                                                                                                supported: true,
-                                                                                                profile: |tp|::PROFILE_WASM64_FREESTANDING,
-                                                                                                param_count: 0u8
-                                                                                            },
-                                                                                        _ ->
-                                                                                            PhysicalContractTargetRow {
-                                                                                                supported: false,
-                                                                                                profile: |tp|::PROFILE_NONE,
-                                                                                                param_count: 0u8
-                                                                                            }
-                                                                                    }
-                                                                            }
-                                                                    }
-                                                            }
-                                                    }
-                                            }
-                                    }
-                            }
-                    }
+    match {
+        |tp|::native_target_eq(target, |tp|::target_macos_arm64()) -> supported_physical_contract_row(|tp|::PROFILE_MACOS_ARM64, 4u8),
+        |tp|::native_target_eq(target, |tp|::target_macos_x64()) -> supported_physical_contract_row(|tp|::PROFILE_MACOS_X64, 4u8),
+        |tp|::native_target_eq(target, |tp|::target_linux_x64()) -> supported_physical_contract_row(|tp|::PROFILE_LINUX_X64, 1u8),
+        |tp|::native_target_eq(target, |tp|::target_linux_arm64()) -> supported_physical_contract_row(|tp|::PROFILE_LINUX_ARM64, 1u8),
+        |tp|::native_target_eq(target, |tp|::target_windows_x64()) -> supported_physical_contract_row(|tp|::PROFILE_WINDOWS_X64, 0u8),
+        |tp|::native_target_eq(target, |tp|::target_windows_arm64()) -> supported_physical_contract_row(|tp|::PROFILE_WINDOWS_ARM64, 0u8),
+        |tp|::native_target_eq(target, |tp|::target_wasm32_wasi()) -> supported_physical_contract_row(|tp|::PROFILE_WASM32_WASI, 0u8),
+        |tp|::native_target_eq(target, |tp|::target_wasm32_freestanding()) -> supported_physical_contract_row(|tp|::PROFILE_WASM32_FREESTANDING, 0u8),
+        |tp|::native_target_eq(target, |tp|::target_wasm32_wasi_p2()) -> supported_physical_contract_row(|tp|::PROFILE_WASM32_WASI_P2, 0u8),
+        |tp|::native_target_eq(target, |tp|::target_wasm64_wasi()) -> supported_physical_contract_row(|tp|::PROFILE_WASM64_WASI, 0u8),
+        |tp|::native_target_eq(target, |tp|::target_wasm64_freestanding()) -> supported_physical_contract_row(|tp|::PROFILE_WASM64_FREESTANDING, 0u8),
+        _ -> PhysicalContractTargetRow {
+                supported: false,
+                profile: |tp|::PROFILE_NONE,
+                param_count: 0u8
             }
     }
 }
