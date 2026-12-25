@@ -26,7 +26,7 @@ use {system}/virtual_memory/dynamic_buffer.omg as dyn;
 const PLAIN_IDENT_NEXT_OK: [u8; 256] = [
     0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8,
     0u8, 0u8, 1u8, 1u8, 1u8, 1u8, 1u8, 1u8, 1u8, 1u8, 1u8, 1u8, 1u8, 1u8, 1u8, 1u8, 1u8, 1u8, 1u8, 1u8, 1u8, 1u8, 1u8, 1u8, 1u8, 1u8, 1u8, 1u8, 1u8, 1u8, 1u8,
-    1u8, 1u8, 0u8, 0u8, 1u8, 1u8, 1u8, 1u8, 1u8, 1u8, 1u8, 0u8, 1u8, 1u8, 1u8, 0u8, 0u8, 1u8, 1u8, 1u8, 0u8, 1u8, 1u8, 1u8, 1u8, 0u8, 1u8, 0u8, 1u8, 1u8, 1u8,
+    1u8, 1u8, 1u8, 0u8, 1u8, 1u8, 1u8, 1u8, 1u8, 1u8, 1u8, 0u8, 1u8, 1u8, 1u8, 0u8, 0u8, 1u8, 1u8, 1u8, 0u8, 1u8, 1u8, 1u8, 1u8, 0u8, 1u8, 0u8, 1u8, 1u8, 1u8,
     1u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8,
     0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8,
     0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8,
@@ -2303,23 +2303,68 @@ public machine resume_match_fast(
                                     }
                                 },
                                 _ -> {
-                                    mutable next_arm_cursor: |input|::ParserCursor = stack.fast_cursor;
-                                    next_arm_cursor.pos = (after_pos) as u32;
-                                    stack.handoff = |mexpr|::match_arms(source, stream, generation, table, stack, depth - 1u64, m_frame, next_arm_cursor);
-                                    fast_dispatch_step(
+                                    let arm_status: u8 = |fop|::fast_match_start_arm_leaf(
                                         source,
                                         stream,
                                         kinds,
                                         starts,
                                         limit,
                                         rest.source_id,
-                                        rest.constant_position,
                                         generation,
                                         table,
-                                        types,
                                         stack,
-                                        8u64 * |tokens|::COMPACT_MAX_TOKENS + 2u64
-                                    )
+                                        depth - 1u64,
+                                        after_pos
+                                    );
+                                    transition {
+                                        arm_status == |st|::FAST_LEAF_HANDOFF -> |st|::FAST_HANDOFF,
+                                        arm_status == |st|::FAST_LEAF_INCOMPLETE -> |st|::FAST_INCOMPLETE,
+                                        arm_status == |st|::FAST_LEAF_OPERAND_SAME && stack.fast_pos <= limit ->
+                                            fast_operand(
+                                                source,
+                                                stream,
+                                                kinds,
+                                                starts,
+                                                limit,
+                                                rest.source_id,
+                                                rest.constant_position,
+                                                generation,
+                                                table,
+                                                types,
+                                                stack,
+                                                stack.fast_pos,
+                                                depth,
+                                                8u64 * |tokens|::COMPACT_MAX_TOKENS + 2u64
+                                            ),
+                                        _ -> {
+                                            mutable next_arm_cursor: |input|::ParserCursor = stack.fast_cursor;
+                                            next_arm_cursor.pos = (after_pos) as u32;
+                                            stack.handoff = |mexpr|::match_arms(
+                                                source,
+                                                stream,
+                                                generation,
+                                                table,
+                                                stack,
+                                                depth - 1u64,
+                                                m_frame,
+                                                next_arm_cursor
+                                            );
+                                            fast_dispatch_step(
+                                                source,
+                                                stream,
+                                                kinds,
+                                                starts,
+                                                limit,
+                                                rest.source_id,
+                                                rest.constant_position,
+                                                generation,
+                                                table,
+                                                types,
+                                                stack,
+                                                8u64 * |tokens|::COMPACT_MAX_TOKENS + 2u64
+                                            )
+                                        }
+                                    }
                                 }
                             }
                         },

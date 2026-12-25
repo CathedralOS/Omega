@@ -541,7 +541,8 @@ machine is_safe_plain_target_ident(
                 byte_len == 7u64 -> first_byte != 109u8 && first_byte != 115u8,
                 byte_len == 8u64 -> first_byte != 115u8,
                 byte_len == 10u64 -> first_byte != 116u8,
-                _ -> true
+                byte_len == 9u64 -> true,
+                _ -> byte_len > 10u64
             }
         }
     }
