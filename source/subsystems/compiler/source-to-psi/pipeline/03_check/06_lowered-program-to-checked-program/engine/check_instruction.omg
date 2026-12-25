@@ -1058,6 +1058,52 @@ machine transitive_sub_gap_fits_sum(
         ))))
     }
 
+    // If `addend` is exact `inner + k` (`k` const) and the dominating guard gives
+    // `inner <= mid - m` (or `< mid - m`) with exact `OP_SUB` and `m >= k` (or `m + 1 >= k`),
+    // return `mid` so `base + (inner + k) <= base + mid`.
+    machine sub_offset_mid(
+        program: @|lpir|::LoweredProgram,
+        facts: @|lowered_types|::LoweredTypes,
+        verdict: @|cverdict|::CheckedProgramVerdict,
+        carrier: u32,
+        addend: u32,
+        inner_cand: u32,
+        sub_cand: u32,
+        strict: bool8
+    ) -> u32 {
+        let aid: u64 = |branch_bounds|::unique_immutable_init(program, addend) as u64;
+        let sid: u64 = |branch_bounds|::unique_immutable_init(program, sub_cand) as u64;
+        transition aid == 0u64 || sid == 0u64 || aid > program.insts.length || sid > program.insts.length || aid > verdict.exact_arithmetic_proved.length
+                || sid > verdict.exact_arithmetic_proved.length || !verdict.exact_arithmetic_proved[aid - 1u64] || !verdict.exact_arithmetic_proved[sid - 1u64] {
+            true -> 0u32,
+            false -> {
+                let arow: |lpir|::LoweredInst = program.insts[aid - 1u64];
+                let srow: |lpir|::LoweredInst = program.insts[sid - 1u64];
+                transition arow.op != |lpir|::OP_ADD || arow.imm_u64 != 0u64 || arow.type_id != carrier || srow.op != |lpir|::OP_SUB || srow.imm_u64 != 0u64
+                        || srow.type_id != carrier {
+                    true -> 0u32,
+                    false -> {
+                        let m_iv: |cverdict|::Interval = |branch_bounds|::operand(program, facts, verdict, srow.arg_b).range;
+                        let k_b_iv: |cverdict|::Interval = |branch_bounds|::operand(program, facts, verdict, arow.arg_b).range;
+                        let k_a_iv: |cverdict|::Interval = |branch_bounds|::operand(program, facts, verdict, arow.arg_a).range;
+                        let dec: i128 = match strict {
+                            true -> 1i128,
+                            false -> 0i128
+                        };
+                        let match_a: bool8 = same_step_base(program, facts, verdict, arow.arg_a, inner_cand) && m_iv.known && k_b_iv.known && k_b_iv.minimum >= 0i128
+                            && m_iv.minimum >= 0i128 && k_b_iv.maximum <= m_iv.minimum +% dec;
+                        let match_b: bool8 = !match_a && same_step_base(program, facts, verdict, arow.arg_b, inner_cand) && m_iv.known && k_a_iv.known
+                            && k_a_iv.minimum >= 0i128 && m_iv.minimum >= 0i128 && k_a_iv.maximum <= m_iv.minimum +% dec;
+                        match match_a || match_b {
+                            true -> srow.arg_a,
+                            false -> 0u32
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     machine cmp_mid_for_addend(
         program: @|lpir|::LoweredProgram,
         facts: @|lowered_types|::LoweredTypes,
@@ -1072,9 +1118,12 @@ machine transitive_sub_gap_fits_sum(
     ) -> u32 {
         transition yes == no {
             true -> 0u32,
-            false ->
-                match {
-                    (yes && (op == |lpir|::OP_LT || op == |lpir|::OP_LE || op == |lpir|::OP_EQ)) || (no && (op == |lpir|::OP_GE || op == |lpir|::OP_GT)) -> {
+            false -> {
+                let lhs_le_mid: bool8 = (yes && (op == |lpir|::OP_LT || op == |lpir|::OP_LE || op == |lpir|::OP_EQ)) || (no && (op == |lpir|::OP_GE
+                    || op == |lpir|::OP_GT));
+                let rhs_le_mid: bool8 = (yes && (op == |lpir|::OP_GT || op == |lpir|::OP_GE)) || (no && (op == |lpir|::OP_LE || op == |lpir|::OP_LT));
+                let direct_mid: u32 = match {
+                    lhs_le_mid -> {
                         match same_step_base(program, facts, verdict, addend, lhs) {
                             true -> rhs,
                             false ->
@@ -1084,14 +1133,34 @@ machine transitive_sub_gap_fits_sum(
                                 }
                         }
                     },
-                    (yes && (op == |lpir|::OP_GT || op == |lpir|::OP_GE)) || (no && (op == |lpir|::OP_LE || op == |lpir|::OP_LT)) -> {
+                    rhs_le_mid -> {
                         match same_step_base(program, facts, verdict, addend, rhs) {
                             true -> lhs,
                             false -> 0u32
                         }
                     },
                     _ -> 0u32
+                };
+                match direct_mid != 0u32 {
+                    true -> direct_mid,
+                    false -> {
+                        let lhs_strict: bool8 = (yes && op == |lpir|::OP_LT) || (no && op == |lpir|::OP_GE);
+                        let rhs_strict: bool8 = (yes && op == |lpir|::OP_GT) || (no && op == |lpir|::OP_LE);
+                        let shifted_l: u32 = match lhs_le_mid {
+                            true -> sub_offset_mid(program, facts, verdict, carrier, addend, lhs, rhs, lhs_strict),
+                            false -> 0u32
+                        };
+                        match shifted_l != 0u32 {
+                            true -> shifted_l,
+                            false ->
+                                match rhs_le_mid {
+                                    true -> sub_offset_mid(program, facts, verdict, carrier, addend, rhs, lhs, rhs_strict),
+                                    false -> 0u32
+                                }
+                        }
+                    }
                 }
+            }
         }
     }
 

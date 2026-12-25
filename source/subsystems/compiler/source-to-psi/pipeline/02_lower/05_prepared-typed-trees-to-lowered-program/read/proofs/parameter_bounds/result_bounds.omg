@@ -560,22 +560,35 @@ public machine retain_result_bool_guard_disjunction(
     ) -> bool8 {
         let pair: |pb_lin|::Pair = |pb_lin|::binary_pair(tables, typed, slot);
         let is_le: bool8 = pair.valid && pair.operator in |exprs|::BinaryOperator::LessOrEqual;
+        let is_lt: bool8 = pair.valid && pair.operator in |exprs|::BinaryOperator::Less;
         let is_ge: bool8 = pair.valid && pair.operator in |exprs|::BinaryOperator::GreaterOrEqual;
-        let low_slot: u64 = match is_le {
+        let is_gt: bool8 = pair.valid && pair.operator in |exprs|::BinaryOperator::Greater;
+        let fwd: bool8 = is_le || is_lt;
+        let is_strict: bool8 = is_lt || is_gt;
+        let low_slot: u64 = match fwd {
             true -> pair.left,
             false -> pair.right
         };
-        let high_slot: u64 = match is_le {
+        let high_slot: u64 = match fwd {
             true -> pair.right,
             false -> pair.left
         };
-        transition (!is_le && !is_ge) || low_slot >= typed.expr_types.length || high_slot >= typed.expr_types.length {
+        transition (!fwd && !is_ge && !is_gt) || low_slot >= typed.expr_types.length || high_slot >= typed.expr_types.length {
             true -> false,
             false -> {
-                let carrier: u32 = typed.expr_types[low_slot];
+                let low_ty: u32 = typed.expr_types[low_slot];
+                let high_ty: u32 = typed.expr_types[high_slot];
+                let carrier: u32 = match low_ty == |tside|::TYPE_UNTYPED_INT {
+                    true -> high_ty,
+                    false -> low_ty
+                };
                 let width: u32 = |tside|::type_data_b(@typed.pool, carrier);
-                let unsigned_ok: bool8 = carrier == typed.expr_types[high_slot] && |tside|::type_kind(@typed.pool, carrier) == |tside|::TY_KIND_INT
-                    && |tside|::type_data_a(@typed.pool, carrier) == 0u32 && width > 0u32 && width <= 64u32;
+                let low_ty_ok: bool8 = low_ty == carrier || low_ty == |tside|::TYPE_UNTYPED_INT;
+                let high_ty_ok: bool8 = high_ty == carrier || high_ty == |tside|::TYPE_UNTYPED_INT;
+                let unsigned_ok: bool8 = low_ty_ok && high_ty_ok && |tside|::type_kind(@typed.pool, carrier) == |tside|::TY_KIND_INT && |tside|::type_data_a(
+                    @typed.pool,
+                    carrier
+                ) == 0u32 && width > 0u32 && width <= 64u32;
                 transition !unsigned_ok {
                     true -> false,
                     false -> {
@@ -586,21 +599,61 @@ public machine retain_result_bool_guard_disjunction(
                             true -> {
                                 let upper: |ir|::GuardSubject = leaf_subject(tables, resolved, typed, prepared, program, param_target, diff.left);
                                 let lower: |ir|::GuardSubject = leaf_subject(tables, resolved, typed, prepared, program, param_target, diff.right);
-                                lhs.local != 0u32 && lower.local != 0u32 && upper.local != 0u32 && (upper.field == 0u32 || upper.is_length) && |ir|::append_result_bool_guard(
+                                lhs.local != 0u32 && lower.local != 0u32 && upper.local != 0u32 && (upper.field == 0u32 || upper.is_length) && |ir|::append_result_bool_guard_ext(
                                     program,
                                     owner,
                                     carrier,
-                                    |ir|::ScalarGuard::DifferenceBound { value: lhs, lower: lower, upper: upper }
+                                    |ir|::ScalarGuard::DifferenceBound { value: lhs, lower: lower, upper: upper },
+                                    is_strict,
+                                    false,
+                                    0u64
                                 )
                             },
                             false -> {
                                 let rhs: |ir|::GuardSubject = leaf_subject(tables, resolved, typed, prepared, program, param_target, high_slot);
-                                lhs.local != 0u32 && rhs.local != 0u32 && |ir|::append_result_bool_guard(
-                                    program,
-                                    owner,
-                                    carrier,
-                                    |ir|::ScalarGuard::Ordered { lower: lhs, upper: rhs, upper_prefix: 0u32 }
-                                )
+                                let lhs_is_const: bool8 = lhs.local == 0u32 && low_slot < prepared.expr_const.length && prepared.expr_const[low_slot].kind == |pside|::CONST_UINT;
+                                let rhs_is_const: bool8 = rhs.local == 0u32 && high_slot < prepared.expr_const.length && prepared.expr_const[high_slot].kind == |pside|::CONST_UINT;
+                                match {
+                                    lhs.local != 0u32 && rhs.local != 0u32 ->
+                                        |ir|::append_result_bool_guard_ext(
+                                            program,
+                                            owner,
+                                            carrier,
+                                            |ir|::ScalarGuard::Ordered { lower: lhs, upper: rhs, upper_prefix: 0u32 },
+                                            is_strict,
+                                            false,
+                                            0u64
+                                        ),
+                                    lhs.local != 0u32 && rhs_is_const ->
+                                        |ir|::append_result_bool_guard_ext(
+                                            program,
+                                            owner,
+                                            carrier,
+                                            |ir|::ScalarGuard::Ordered {
+                                                lower: lhs,
+                                                upper: |ir|::GuardSubject { .. },
+                                                upper_prefix: 0u32
+                                            },
+                                            is_strict,
+                                            true,
+                                            prepared.expr_const[high_slot].u64_val
+                                        ),
+                                    rhs.local != 0u32 && lhs_is_const ->
+                                        |ir|::append_result_bool_guard_ext(
+                                            program,
+                                            owner,
+                                            carrier,
+                                            |ir|::ScalarGuard::Ordered {
+                                                lower: |ir|::GuardSubject { .. },
+                                                upper: rhs,
+                                                upper_prefix: 0u32
+                                            },
+                                            is_strict,
+                                            true,
+                                            prepared.expr_const[low_slot].u64_val
+                                        ),
+                                    _ -> false
+                                }
                             }
                         }
                     }

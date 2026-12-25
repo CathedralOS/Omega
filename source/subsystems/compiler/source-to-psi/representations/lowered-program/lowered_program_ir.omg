@@ -360,6 +360,12 @@ public data ResultBoolGuard [copy] {
     owner: u64;
     carrier: u32;
     predicate: ScalarGuard;
+    // When true, `Ordered` / `DifferenceBound` uses strict `<` instead of `<=`.
+    strict: bool8;
+    // When true, the zero-`local` side of `Ordered` (`upper.local == 0` or `lower.local == 0`)
+    // carries an unsigned constant bound in `const_bound`.
+    has_const_bound: bool8;
+    const_bound: u64;
 }
 
 // A Boolean value parameter can be constrained on normal returns.
@@ -1775,11 +1781,30 @@ public machine append_result_bool_guard(
     carrier: u32,
     predicate: ScalarGuard
 ) -> bool8 {
+    append_result_bool_guard_ext(program, owner, carrier, predicate, false, false, 0u64)
+}
+
+public machine append_result_bool_guard_ext(
+    program: @mutable LoweredProgram,
+    owner: u64,
+    carrier: u32,
+    predicate: ScalarGuard,
+    strict: bool8,
+    has_const_bound: bool8,
+    const_bound: u64
+) -> bool8 {
     transition owner >= MAX_LOWERED_MACHINES || program.result_bool_guard_count >= MAX_RESULT_BOOL_GUARDS {
         true -> false,
         false -> {
             let slot: u64 = program.result_bool_guard_count;
-            program.result_bool_guards[slot] = ResultBoolGuard { owner: owner, carrier: carrier, predicate: predicate };
+            program.result_bool_guards[slot] = ResultBoolGuard {
+                owner: owner,
+                carrier: carrier,
+                predicate: predicate,
+                strict: strict,
+                has_const_bound: has_const_bound,
+                const_bound: const_bound
+            };
             program.result_bool_guard_count = slot + 1u64;
             true
         }

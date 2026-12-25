@@ -3568,30 +3568,72 @@ machine proves_all_result_bool_guards(
     machine cmp_ordered(
         program: @|lpir|::LoweredProgram,
         facts: @|lowered_types|::LoweredTypes,
+        verdict: @|cverdict|::CheckedProgramVerdict,
         op: u8,
         left_val: u32,
         right_val: u32,
         yes: bool8,
         no: bool8,
         lower: |lpir|::GuardSubject,
-        upper: |lpir|::GuardSubject
+        upper: |lpir|::GuardSubject,
+        strict: bool8,
+        has_const: bool8,
+        const_bound: u64
     ) -> bool8 {
         let ord: |branch_bounds|::Order = |branch_bounds|::order(op, yes, true);
-        yes != no && ((!ord.greater && (ord.less || ord.equal) && matches_subject(program, facts, left_val, lower) && matches_subject(
-            program,
-            facts,
-            right_val,
-            upper
-        )) || (!ord.less && (ord.greater || ord.equal) && matches_subject(program, facts, right_val, lower) && matches_subject(program, facts, left_val, upper)))
+        let fwd_ord_ok: bool8 = !ord.greater && (ord.less || ord.equal) && (!strict || !ord.equal);
+        let rev_ord_ok: bool8 = !ord.less && (ord.greater || ord.equal) && (!strict || !ord.equal);
+        let ne_zero_ok: bool8 = has_const && strict && const_bound == 0u64 && lower.local == 0u32 && upper.local != 0u32 && ((yes && op == |lpir|::OP_NE)
+            || (no && op == |lpir|::OP_EQ));
+        match {
+            yes == no -> false,
+            has_const && upper.local == 0u32 && lower.local != 0u32 -> {
+                let r_iv: |cverdict|::Interval = |branch_bounds|::operand(program, facts, verdict, right_val).range;
+                let l_iv: |cverdict|::Interval = |branch_bounds|::operand(program, facts, verdict, left_val).range;
+                let fwd_c: bool8 = (!ord.greater && (ord.less || ord.equal)) && r_iv.known && r_iv.maximum >= 0i128 && ((strict && !ord.equal
+                    && r_iv.maximum <= (const_bound as i128)) || (!strict && r_iv.maximum <= (const_bound as i128)) || (strict && r_iv.maximum < (const_bound as i128)));
+                let rev_c: bool8 = (!ord.less && (ord.greater || ord.equal)) && l_iv.known && l_iv.maximum >= 0i128 && ((strict && !ord.equal
+                    && l_iv.maximum <= (const_bound as i128)) || (!strict && l_iv.maximum <= (const_bound as i128)) || (strict && l_iv.maximum < (const_bound as i128)));
+                (fwd_c && matches_subject(program, facts, left_val, lower)) || (rev_c && matches_subject(program, facts, right_val, lower))
+            },
+            has_const && lower.local == 0u32 && upper.local != 0u32 -> {
+                let r_iv: |cverdict|::Interval = |branch_bounds|::operand(program, facts, verdict, right_val).range;
+                let l_iv: |cverdict|::Interval = |branch_bounds|::operand(program, facts, verdict, left_val).range;
+                let fwd_nz: bool8 = ne_zero_ok && r_iv.known && r_iv.minimum == 0i128 && r_iv.maximum == 0i128 && matches_subject(
+                    program,
+                    facts,
+                    left_val,
+                    upper
+                );
+                let rev_nz: bool8 = ne_zero_ok && l_iv.known && l_iv.minimum == 0i128 && l_iv.maximum == 0i128 && matches_subject(
+                    program,
+                    facts,
+                    right_val,
+                    upper
+                );
+                let fwd_c: bool8 = (!ord.less && (ord.greater || ord.equal)) && r_iv.known && r_iv.minimum >= 0i128 && ((strict && !ord.equal
+                    && r_iv.minimum >= (const_bound as i128)) || (!strict && r_iv.minimum >= (const_bound as i128)) || (strict && r_iv.minimum >(const_bound as i128)));
+                let rev_c: bool8 = (!ord.greater && (ord.less || ord.equal)) && l_iv.known && l_iv.minimum >= 0i128 && ((strict && !ord.equal
+                    && l_iv.minimum >= (const_bound as i128)) || (!strict && l_iv.minimum >= (const_bound as i128)) || (strict && l_iv.minimum >(const_bound as i128)));
+                fwd_nz || rev_nz || (fwd_c && matches_subject(program, facts, left_val, upper)) || (rev_c && matches_subject(program, facts, right_val, upper))
+            },
+            _ ->
+                (fwd_ord_ok && matches_subject(program, facts, left_val, lower) && matches_subject(program, facts, right_val, upper)) || (rev_ord_ok
+                    && matches_subject(program, facts, right_val, lower) && matches_subject(program, facts, left_val, upper))
+        }
     }
 
     machine drain_ordered(
         program: @|lpir|::LoweredProgram,
         facts: @|lowered_types|::LoweredTypes,
+        verdict: @|cverdict|::CheckedProgramVerdict,
         work_ids: @mutable [u32; 16],
         yes: bool8,
         lower: |lpir|::GuardSubject,
         upper: |lpir|::GuardSubject,
+        strict: bool8,
+        has_const: bool8,
+        const_bound: u64,
         count: u64,
         fuel: u64
     ) -> bool8
@@ -3604,17 +3646,30 @@ machine proves_all_result_bool_guards(
                 let raw: u32 = |branch_bounds|::unique_immutable_init(program, work_ids[next_count]);
                 let rid: u64 = raw as u64;
                 transition rid == 0u64 || rid > program.insts.length {
-                    true -> drain_ordered(program, facts, work_ids, yes, lower, upper, next_count, fuel - 1u64),
+                    true -> drain_ordered(program, facts, verdict, work_ids, yes, lower, upper, strict, has_const, const_bound, next_count, fuel - 1u64),
                     false -> {
                         let row: |lpir|::LoweredInst = program.insts[rid - 1u64];
                         transition {
-                            cmp_ordered(program, facts, row.op, row.arg_a, row.arg_b, yes, !yes, lower, upper) -> true,
+                            cmp_ordered(program, facts, verdict, row.op, row.arg_a, row.arg_b, yes, !yes, lower, upper, strict, has_const, const_bound) -> true,
                             ((yes && row.op == |lpir|::OP_LOG_AND) || (!yes && row.op == |lpir|::OP_LOG_OR)) && next_count + 2u64 <= 16u64 -> {
                                 work_ids[next_count] = row.arg_a;
                                 work_ids[next_count + 1u64] = row.arg_b;
-                                drain_ordered(program, facts, work_ids, yes, lower, upper, next_count + 2u64, fuel - 1u64)
+                                drain_ordered(
+                                    program,
+                                    facts,
+                                    verdict,
+                                    work_ids,
+                                    yes,
+                                    lower,
+                                    upper,
+                                    strict,
+                                    has_const,
+                                    const_bound,
+                                    next_count + 2u64,
+                                    fuel - 1u64
+                                )
                             },
-                            _ -> drain_ordered(program, facts, work_ids, yes, lower, upper, next_count, fuel - 1u64)
+                            _ -> drain_ordered(program, facts, verdict, work_ids, yes, lower, upper, strict, has_const, const_bound, next_count, fuel - 1u64)
                         }
                     }
                 }
@@ -3633,11 +3688,29 @@ machine proves_all_result_bool_guards(
         no: bool8,
         value: |lpir|::GuardSubject,
         lower: |lpir|::GuardSubject,
-        upper: |lpir|::GuardSubject
+        upper: |lpir|::GuardSubject,
+        strict: bool8
     ) -> bool8 {
         let ord: |branch_bounds|::Order = |branch_bounds|::order(op, yes, true);
-        yes != no && ((!ord.greater && (ord.less || ord.equal) && matches_diff_pair(program, facts, verdict, left_val, right_val, value, lower, upper))
-            || (!ord.less && (ord.greater || ord.equal) && matches_diff_pair(program, facts, verdict, right_val, left_val, value, lower, upper)))
+        yes != no && ((!ord.greater && (ord.less || ord.equal) && (!strict || !ord.equal) && matches_diff_pair(
+            program,
+            facts,
+            verdict,
+            left_val,
+            right_val,
+            value,
+            lower,
+            upper
+        )) || (!ord.less && (ord.greater || ord.equal) && (!strict || !ord.equal) && matches_diff_pair(
+            program,
+            facts,
+            verdict,
+            right_val,
+            left_val,
+            value,
+            lower,
+            upper
+        )))
     }
 
     machine drain_diff(
@@ -3649,6 +3722,7 @@ machine proves_all_result_bool_guards(
         value: |lpir|::GuardSubject,
         lower: |lpir|::GuardSubject,
         upper: |lpir|::GuardSubject,
+        strict: bool8,
         count: u64,
         fuel: u64
     ) -> bool8
@@ -3661,17 +3735,17 @@ machine proves_all_result_bool_guards(
                 let raw: u32 = |branch_bounds|::unique_immutable_init(program, work_ids[next_count]);
                 let rid: u64 = raw as u64;
                 transition rid == 0u64 || rid > program.insts.length {
-                    true -> drain_diff(program, facts, verdict, work_ids, yes, value, lower, upper, next_count, fuel - 1u64),
+                    true -> drain_diff(program, facts, verdict, work_ids, yes, value, lower, upper, strict, next_count, fuel - 1u64),
                     false -> {
                         let row: |lpir|::LoweredInst = program.insts[rid - 1u64];
                         transition {
-                            cmp_diff(program, facts, verdict, row.op, row.arg_a, row.arg_b, yes, !yes, value, lower, upper) -> true,
+                            cmp_diff(program, facts, verdict, row.op, row.arg_a, row.arg_b, yes, !yes, value, lower, upper, strict) -> true,
                             ((yes && row.op == |lpir|::OP_LOG_AND) || (!yes && row.op == |lpir|::OP_LOG_OR)) && next_count + 2u64 <= 16u64 -> {
                                 work_ids[next_count] = row.arg_a;
                                 work_ids[next_count + 1u64] = row.arg_b;
-                                drain_diff(program, facts, verdict, work_ids, yes, value, lower, upper, next_count + 2u64, fuel - 1u64)
+                                drain_diff(program, facts, verdict, work_ids, yes, value, lower, upper, strict, next_count + 2u64, fuel - 1u64)
                             },
-                            _ -> drain_diff(program, facts, verdict, work_ids, yes, value, lower, upper, next_count, fuel - 1u64)
+                            _ -> drain_diff(program, facts, verdict, work_ids, yes, value, lower, upper, strict, next_count, fuel - 1u64)
                         }
                     }
                 }
@@ -3683,9 +3757,13 @@ machine proves_all_result_bool_guards(
         program: @|lpir|::LoweredProgram,
         facts: @|lowered_types|::LoweredTypes,
         workspace: @|check_workspace|::MachineCheckWorkspace,
+        verdict: @|cverdict|::CheckedProgramVerdict,
         block_local_slot: u64,
         lower: |lpir|::GuardSubject,
         upper: |lpir|::GuardSubject,
+        strict: bool8,
+        has_const: bool8,
+        const_bound: u64,
         slot: u64,
         limit: u64
     ) -> bool8
@@ -3697,19 +3775,47 @@ machine proves_all_result_bool_guards(
                 let yes: bool8 = |branch_bounds|::has_block(@workspace.dominators[block_local_slot].positive, slot);
                 let no: bool8 = |branch_bounds|::has_block(@workspace.dominators[block_local_slot].negative, slot);
                 let br: |branch_bounds|::Branch = workspace.branches[slot];
-                let direct: bool8 = cmp_ordered(program, facts, br.op, br.left_value, br.right_value, yes, no, lower, upper);
+                let direct: bool8 = cmp_ordered(
+                    program,
+                    facts,
+                    verdict,
+                    br.op,
+                    br.left_value,
+                    br.right_value,
+                    yes,
+                    no,
+                    lower,
+                    upper,
+                    strict,
+                    has_const,
+                    const_bound
+                );
                 let unpacked: bool8 = match !direct && yes != no && ((yes && br.op == |lpir|::OP_LOG_AND) || (no && br.op == |lpir|::OP_LOG_OR)) {
                     true -> {
                         mutable work_ids: [u32; 16];
                         work_ids[0] = br.left_value;
                         work_ids[1] = br.right_value;
-                        drain_ordered(program, facts, @mutable work_ids, yes, lower, upper, 2u64, 32u64)
+                        drain_ordered(program, facts, verdict, @mutable work_ids, yes, lower, upper, strict, has_const, const_bound, 2u64, 32u64)
                     },
                     false -> false
                 };
                 transition direct || unpacked {
                     true -> true,
-                    false -> branch_proves_ordered(program, facts, workspace, block_local_slot, lower, upper, slot + 1u64, limit)
+                    false ->
+                        branch_proves_ordered(
+                            program,
+                            facts,
+                            workspace,
+                            verdict,
+                            block_local_slot,
+                            lower,
+                            upper,
+                            strict,
+                            has_const,
+                            const_bound,
+                            slot + 1u64,
+                            limit
+                        )
                 }
             }
         }
@@ -3724,6 +3830,7 @@ machine proves_all_result_bool_guards(
         value: |lpir|::GuardSubject,
         lower: |lpir|::GuardSubject,
         upper: |lpir|::GuardSubject,
+        strict: bool8,
         slot: u64,
         limit: u64
     ) -> bool8
@@ -3735,19 +3842,19 @@ machine proves_all_result_bool_guards(
                 let yes: bool8 = |branch_bounds|::has_block(@workspace.dominators[block_local_slot].positive, slot);
                 let no: bool8 = |branch_bounds|::has_block(@workspace.dominators[block_local_slot].negative, slot);
                 let br: |branch_bounds|::Branch = workspace.branches[slot];
-                let direct: bool8 = cmp_diff(program, facts, verdict, br.op, br.left_value, br.right_value, yes, no, value, lower, upper);
+                let direct: bool8 = cmp_diff(program, facts, verdict, br.op, br.left_value, br.right_value, yes, no, value, lower, upper, strict);
                 let unpacked: bool8 = match !direct && yes != no && ((yes && br.op == |lpir|::OP_LOG_AND) || (no && br.op == |lpir|::OP_LOG_OR)) {
                     true -> {
                         mutable work_ids: [u32; 16];
                         work_ids[0] = br.left_value;
                         work_ids[1] = br.right_value;
-                        drain_diff(program, facts, verdict, @mutable work_ids, yes, value, lower, upper, 2u64, 32u64)
+                        drain_diff(program, facts, verdict, @mutable work_ids, yes, value, lower, upper, strict, 2u64, 32u64)
                     },
                     false -> false
                 };
                 transition direct || unpacked {
                     true -> true,
-                    false -> branch_proves_diff(program, facts, workspace, verdict, block_local_slot, value, lower, upper, slot + 1u64, limit)
+                    false -> branch_proves_diff(program, facts, workspace, verdict, block_local_slot, value, lower, upper, strict, slot + 1u64, limit)
                 }
             }
         }
@@ -3783,10 +3890,15 @@ machine proves_all_result_bool_guards(
         carrier: u32,
         lower: |lpir|::GuardSubject,
         upper: |lpir|::GuardSubject,
+        strict: bool8,
         verdict: @|cverdict|::CheckedProgramVerdict
     ) -> bool8 {
         let low_inst: u32 = |call_preconditions|::find_entry_param_inst(program, machine_id, lower.local);
         let high_inst: u32 = |call_preconditions|::find_entry_param_inst(program, machine_id, upper.local);
+        let rel: |lpir|::ParameterRelation = match strict {
+            true -> |lpir|::ParameterRelation::Less,
+            false -> |lpir|::ParameterRelation::LessOrEqual
+        };
         low_inst != 0u32 && high_inst != 0u32 && |call_preconditions|::comparison_holds(
             program,
             facts,
@@ -3795,7 +3907,7 @@ machine proves_all_result_bool_guards(
             block_id,
             block_local_slot,
             carrier,
-            |lpir|::ParameterRelation::LessOrEqual,
+            rel,
             low_inst,
             lower.is_length,
             high_inst,
@@ -3908,7 +4020,8 @@ machine proves_all_result_bool_guards(
                 true -> false,
                 false -> {
                     let crow: |lpir|::ResultBoolGuard = program.result_bool_guards[slot];
-                    let ok: bool8 = crow.owner == callee_slot && match goal.predicate {
+                    let ok: bool8 = crow.owner == callee_slot && (!goal.strict || crow.strict) && goal.has_const_bound == crow.has_const_bound
+                        && (!goal.has_const_bound || goal.const_bound == crow.const_bound) && match goal.predicate {
                         |lpir|::ScalarGuard::Ordered { lower, upper, upper_prefix } ->
                             upper_prefix == 0u32 && match crow.predicate {
                                 |lpir|::ScalarGuard::Ordered { lower as c_lo, upper as c_hi, upper_prefix as c_pre } ->
@@ -3982,16 +4095,33 @@ machine proves_all_result_bool_guards(
                             |lpir|::ScalarGuard::Ordered { lower, upper, upper_prefix } -> {
                                 mutable ord_work: [u32; 16];
                                 ord_work[0] = value_id;
-                                upper_prefix == 0u32 && (drain_ordered(program, facts, @mutable ord_work, true, lower, upper, 1u64, 32u64) || branch_proves_ordered(
+                                upper_prefix == 0u32 && (drain_ordered(
+                                    program,
+                                    facts,
+                                    verdict,
+                                    @mutable ord_work,
+                                    true,
+                                    lower,
+                                    upper,
+                                    row.strict,
+                                    row.has_const_bound,
+                                    row.const_bound,
+                                    1u64,
+                                    32u64
+                                ) || branch_proves_ordered(
                                     program,
                                     facts,
                                     workspace,
+                                    verdict,
                                     block_local_slot,
                                     lower,
                                     upper,
+                                    row.strict,
+                                    row.has_const_bound,
+                                    row.const_bound,
                                     0u64,
                                     br_limit
-                                ) || (lower.field == 0u32 && upper.field == 0u32 && proves_plain_ordered(
+                                ) || (!row.has_const_bound && lower.field == 0u32 && upper.field == 0u32 && proves_plain_ordered(
                                     program,
                                     facts,
                                     workspace,
@@ -4001,13 +4131,14 @@ machine proves_all_result_bool_guards(
                                     row.carrier,
                                     lower,
                                     upper,
+                                    row.strict,
                                     verdict
                                 )))
                             },
                             |lpir|::ScalarGuard::DifferenceBound { value, lower, upper } -> {
                                 mutable diff_work: [u32; 16];
                                 diff_work[0] = value_id;
-                                drain_diff(program, facts, verdict, @mutable diff_work, true, value, lower, upper, 1u64, 32u64) || branch_proves_diff(
+                                drain_diff(program, facts, verdict, @mutable diff_work, true, value, lower, upper, row.strict, 1u64, 32u64) || branch_proves_diff(
                                     program,
                                     facts,
                                     workspace,
@@ -4016,6 +4147,7 @@ machine proves_all_result_bool_guards(
                                     value,
                                     lower,
                                     upper,
+                                    row.strict,
                                     0u64,
                                     br_limit
                                 )
