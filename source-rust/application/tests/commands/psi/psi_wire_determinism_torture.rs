@@ -202,40 +202,32 @@ struct GuestOutcome {
 
 fn run_omega_observed(
     working_dir: &Path,
-    outputs_dir: &Path,
+    _outputs_dir: &Path,
     args: &[&str],
     envs: &[(&str, &str)],
     label: &str,
 ) -> Result<GuestOutcome, String> {
-    let mut full_args = vec!["run", "--outputs", outputs_dir.to_str().unwrap()];
+    let mut full_args = vec!["run"];
     full_args.extend_from_slice(args);
     let output = omega_with_env(working_dir, &full_args, envs);
-    if !output.status.success() {
+    let exit_code = output.status.code().ok_or_else(|| {
+        format!(
+            "{label}: `omega {}` terminated by signal",
+            full_args.join(" ")
+        )
+    })?;
+    if matches!(exit_code, 200 | 202 | 203) {
         return Err(format!(
-            "{label}: `omega {}` failed:\nstdout:\n{}\nstderr:\n{}",
+            "{label}: `omega {}` failed (exit {exit_code}):\nstdout:\n{}\nstderr:\n{}",
             full_args.join(" "),
             String::from_utf8_lossy(&output.stdout),
             String::from_utf8_lossy(&output.stderr)
         ));
     }
-    let termination = fs::read_to_string(outputs_dir.join("termination.tsv"))
-        .map_err(|error| format!("{label}: read termination.tsv failed: {error}"))?;
-    let trimmed = termination.trim();
-    let exit_code = if trimmed == "psi\treturn" || trimmed == "psi\treturned" {
-        0
-    } else if let Some(code_str) = trimmed.strip_prefix("psi\texit\t") {
-        code_str
-            .parse::<i32>()
-            .map_err(|error| format!("{label}: invalid exit code in `{trimmed}`: {error}"))?
-    } else {
-        return Err(format!("{label}: unexpected Psi termination `{trimmed}`"));
-    };
-    let stdout = fs::read(outputs_dir.join("stdout")).unwrap_or_default();
-    let stderr = fs::read(outputs_dir.join("stderr")).unwrap_or_default();
     Ok(GuestOutcome {
         exit_code,
-        stdout,
-        stderr,
+        stdout: output.stdout,
+        stderr: output.stderr,
     })
 }
 

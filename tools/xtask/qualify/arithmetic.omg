@@ -18,7 +18,7 @@ use {xtask_samples}/foundation/process_runner.omg;
 // Deterministic arithmetic bridge qualification generator and verifier.
 // Mirrors `tools/xtask/src/qualification/bridge/arithmetic.rs`:
 // emits 24 64-bit LCG-seeded 8-operator integer fixtures (`build.omg` + `main.omg`),
-// compares optimization-enabled and `--no-opt` `--compare-tests --stats --report-file`,
+// compares optimization-enabled and `Optimizations::disable_all` `--compare-tests --report-file`,
 // verifies exact `psi_passes`/`native_selected` stats and full comparison roster,
 // and records JSON/report receipts (`arithmetic-request.json`, `<label>-passed.json`).
 
@@ -181,14 +181,17 @@ public machine emit_arithmetic_build_omg(
         "// Test fixture build manifest for differential optimization checks: binds\n// `seeded_arithmetic` across all six hosted targets with seven optimization\n// passes enabled and registers the `Arithmetic::check` test group.\nuse main.omg as app;\n\nmachine build(\n    builder: @mutable BuildPlan\n) {\n    builder.product = BuildProduct::Application { name: \"seeded_arithmetic\" };\n    Build::bind(builder, windows_x86_64::ProgramEntry, |app|::main);\n    Build::bind(builder, windows_arm64::ProgramEntry, |app|::main);\n    Build::bind(builder, linux_x86_64::ProgramEntry, |app|::main);\n    Build::bind(builder, linux_arm64::ProgramEntry, |app|::main);\n    Build::bind(builder, macos_arm64::ProgramEntry, |app|::main);\n    Build::bind(builder, macos_x86_64::ProgramEntry, |app|::main);\n"
     );
     let after_optimizations: |page_arena|::ArenaGrowOutcome = match enable_optimizations {
-        false -> move header,
+        false -> push_arena_slice_checked(move header, "    Optimizations::disable_all(@mutable builder.optimizations);\n"),
         true ->
             push_arena_slice_checked(
                 move header,
                 "    Optimizations::enable(@mutable builder.optimizations, Optimization::ControlFlowCleanup);\n    Optimizations::enable(@mutable builder.optimizations, Optimization::SparseConditionalConstantPropagation);\n    Optimizations::enable(@mutable builder.optimizations, Optimization::CopyPropagation);\n    Optimizations::enable(@mutable builder.optimizations, Optimization::GlobalValueNumbering);\n    Optimizations::enable(@mutable builder.optimizations, Optimization::DeadPureScalarElimination);\n    Optimizations::enable(@mutable builder.optimizations, Optimization::ProofCheckElision);\n    Optimizations::enable(@mutable builder.optimizations, Optimization::SelectedAcyclicCallInlining);\n"
             )
     };
-    push_arena_slice_checked(move after_optimizations, "    _ = builder.tests.group::<|app|::Arithmetic::check>();\n}\n")
+    push_arena_slice_checked(
+        move after_optimizations,
+        "    Optimizations::emit_report(@mutable builder.optimizations);\n    _ = builder.tests.group::<|app|::Arithmetic::check>();\n}\n"
+    )
 }
 
 public machine emit_arithmetic_main_omg(
@@ -894,7 +897,7 @@ public machine verify_stats_report(
     reaches none {
     // Expect a unique line starting with `optimizer: psi_passes=6 ` containing ` native_selected=1 `
     // when optimizations are enabled, or `optimizer: psi_passes=0 ` containing ` native_selected=0 `
-    // when `--no-opt` is active.
+    // when `Optimizations::disable_all` is active.
     let expected_prefix: @[u8] = match expect_optimizations {
         true -> "optimizer: psi_passes=6 ",
         false -> "optimizer: psi_passes=0 "
@@ -1088,7 +1091,7 @@ public machine run_arithmetic_qualification(
         transition |page_arena|::open_arena(4096u64) {
             |page_arena|::ArenaOpenOutcome::Failed -> false,
             |page_arena|::ArenaOpenOutcome::Ready { arena as empty_build } ->
-                match emit_arithmetic_build_omg(move empty_build, true) {
+                match emit_arithmetic_build_omg(move empty_build, !disable_optimizations) {
                     |page_arena|::ArenaGrowOutcome::Failed { arena as kept } -> {
                         |page_arena|::arena_close(move kept);
                         false
@@ -1206,10 +1209,8 @@ public machine run_arithmetic_qualification(
                         let step_command: |page_arena|::TextListOutcome = |page_arena|::text_list_push(move args, "build");
                         let step_target: |page_arena|::TextListOutcome = push_target_args_if(move step_command, target_host);
                         let step_compare: |page_arena|::TextListOutcome = push_list_step(move step_target, "--compare-tests");
-                        let step_stats: |page_arena|::TextListOutcome = push_list_step(move step_compare, "--stats");
-                        let step_report: |page_arena|::TextListOutcome = push_list_step(push_list_step(move step_stats, "--report-file"), report_path);
-                        let step_optimization: |page_arena|::TextListOutcome = push_flag_if(move step_report, disable_optimizations, "--no-opt");
-                        let step_entry: |page_arena|::TextListOutcome = push_list_step(move step_optimization, "build.omg");
+                        let step_report: |page_arena|::TextListOutcome = push_list_step(push_list_step(move step_compare, "--report-file"), report_path);
+                        let step_entry: |page_arena|::TextListOutcome = push_list_step(move step_report, "build.omg");
                         match step_entry {
                             |page_arena|::TextListOutcome::Failed { list as kept } -> {
                                 |page_arena|::text_list_close(move kept);
@@ -1596,20 +1597,6 @@ machine push_target_args_if(
     crashes? Abort {
     transition target_host.length > 0u64 {
         true -> push_list_step(push_list_step(move outcome, "--target"), target_host),
-        false -> move outcome
-    }
-}
-
-machine push_flag_if(
-    outcome: |page_arena|::TextListOutcome,
-    enabled: bool8,
-    flag_text: @[u8]
-) -> |page_arena|::TextListOutcome
-    reaches |virtual_memory|::OsPageMemory
-    crashes? Trap
-    crashes? Abort {
-    transition enabled {
-        true -> push_list_step(move outcome, flag_text),
         false -> move outcome
     }
 }

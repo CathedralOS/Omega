@@ -110,26 +110,14 @@ fn saved_provider_resident_returns_the_claim_written_before_reborrowing() {
         .env("OMEGA_LIBRARY_ROOT", consumer.path().join("absent"))
         .env("OMEGA_HOST_PACKAGE_LOCK", &lock)
         .env("OMEGA_HOST_PACKAGE_LOCK_BLAKE3", approval)
-        .args([
-            "run",
-            "--trusted-artifact",
-            manifest,
-            "--outputs",
-            "observed",
-            "resident.psi",
-        ])
+        .args(["run", "--trusted-artifact", manifest, "resident.psi"])
         .output()
         .unwrap();
-    let observed = consumer.path().join("observed");
-    let termination = std::fs::read_to_string(observed.join("termination.tsv"));
+    assert!(replay.status.success(), "{replay:?}");
     assert!(
-        replay.status.success(),
-        "{replay:?}, termination {termination:?}"
+        replay.stdout.is_empty() && replay.stderr.is_empty(),
+        "{replay:?}"
     );
-    assert_eq!(termination.unwrap(), "psi\texit\t0\n");
-    for stream in ["stdout", "stderr"] {
-        assert!(std::fs::read(observed.join(stream)).unwrap().is_empty());
-    }
 }
 
 fn assert_transferred_claim(module: &terminal_psi::TerminalModule) {

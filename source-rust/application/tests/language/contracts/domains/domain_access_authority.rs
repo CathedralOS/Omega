@@ -19,31 +19,23 @@ fn check_source(source: &str) -> (Output, String) {
 
 fn assert_source_silent_return(source: &str) {
     let scratch = project::stage("domain-access-authority-run", &[("main.omg", source)]);
-    let observed = scratch.path().join("observed");
-    let interpreted = project::omega(
-        scratch.path(),
-        &["run", "--outputs", observed.to_str().unwrap(), "main.omg"],
-    );
+    let interpreted = project::omega(scratch.path(), &["run", "main.omg"]);
     assert!(
         interpreted.status.success(),
         "Psi run failed: {interpreted:?}"
     );
-    let termination = std::fs::read_to_string(observed.join("termination.tsv")).unwrap();
-    assert_eq!(termination.trim_end(), "psi\treturn", "{termination}");
+    assert!(
+        interpreted.stdout.is_empty() && interpreted.stderr.is_empty(),
+        "unexpected Psi output: {interpreted:?}"
+    );
     let built = project::build_and_run(scratch.path(), &["main.omg"]);
     assert_eq!(
         built.status.code(),
         Some(0),
         "native execution failed: {built:?}"
     );
-    assert_eq!(
-        std::fs::read(observed.join("stdout")).unwrap(),
-        built.stdout
-    );
-    assert_eq!(
-        std::fs::read(observed.join("stderr")).unwrap(),
-        built.stderr
-    );
+    assert_eq!(interpreted.stdout, built.stdout);
+    assert_eq!(interpreted.stderr, built.stderr);
 }
 
 #[test]

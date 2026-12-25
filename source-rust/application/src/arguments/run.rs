@@ -9,12 +9,8 @@ pub(crate) struct RunArguments {
     pub(crate) guest_arguments: Vec<String>, // Forwarded verbatim to the guest program after `--`.
     pub(crate) build_inputs: Option<package_compilation::BuildSourceCaptureRequest>,
     pub(crate) psi_work_budget: Option<std::num::NonZeroU64>,
-    pub(crate) keep: bool, // Retain the temporary build directory and run artifacts on disk.
     pub(crate) test_selection: Option<compiler::TestSelection>, // `Some` iff `--tests` was passed.
     pub(crate) target_name: Option<String>,
-    pub(crate) inputs: Option<std::path::PathBuf>, // Directory of *.stdin cases run against one compilation.
-    pub(crate) input_files: Vec<std::path::PathBuf>, // Explicit case files (--input, repeatable), named by file stem.
-    pub(crate) outputs: Option<std::path::PathBuf>, // Where each case's streams and results.tsv are written.
     pub(crate) trusted_artifact: Option<String>, // 64-hex-digit digest; only valid for saved `.psi`.
     pub(crate) max_psi_input_bytes: Option<u64>, // Pre-decode byte cap; only valid for saved `.psi`.
     pub(crate) main_path: std::path::PathBuf,
@@ -22,7 +18,7 @@ pub(crate) struct RunArguments {
 
 macro_rules! run_help {
     (synopsis) => {
-        "omega run [--profile <name>] [--tests [--group <ExactGroup>]... [--tag <ExactTag>]... [--exclude-tag <ExactTag>]...] [--build-directories-readonly <host::/guest>]... [--build-directories-readwrite <host::/guest>]... [--run-directories-readonly <host::/guest>]... [--run-directories-readwrite <host::/guest>]... [--run-allow ProgramLaunch] [--psi-work-budget <positive-u64>] [--keep] [--build-input <path>]... [--optional-build-input <path>]... [--target <name>] [--inputs <dir> | --input <file>...] [--outputs <dir>] [--trusted-artifact <manifest-id>] [--max-psi-input-bytes <bytes>] <root.omg|program.psi> [--build-args <build-arg>...] [-- <guest-arg>...]"
+        "omega run [--profile <name>] [--tests [--group <ExactGroup>]... [--tag <ExactTag>]... [--exclude-tag <ExactTag>]...] [--build-directories-readonly <host::/guest>]... [--build-directories-readwrite <host::/guest>]... [--run-directories-readonly <host::/guest>]... [--run-directories-readwrite <host::/guest>]... [--run-allow ProgramLaunch] [--psi-work-budget <positive-u64>] [--build-input <path>]... [--optional-build-input <path>]... [--target <name>] [--trusted-artifact <manifest-id>] [--max-psi-input-bytes <bytes>] <root.omg|program.psi> [--build-args <build-arg>...] [-- <guest-arg>...]"
     };
     (host_packages) => {
         "For saved Psi, OMEGA_HOST_PACKAGE_LOCK selects an absolute path to the host's reviewed omega.lock. Set OMEGA_HOST_PACKAGE_LOCK_BLAKE3 to its approved BLAKE3 digest."
@@ -40,7 +36,7 @@ pub(super) const USAGE: &str = concat!(
     run_help!(work_budget),
     "\n",
     run_help!(host_packages),
-    "\nomega run lowers Omega source to Psi and interprets it, or interprets a saved Psi program. Both forms mount the working directory read/write at / unless --run-directories-* mappings replace it, with no host filesystem fallback or native provider. Without --trusted-artifact, saved Psi also runs under contained resource, output and wait limits.\n--run-allow ProgramLaunch grants program launch from mapped Product directories exclusively to the runtime Product, never to build.omg.\nOn source runs, --build-args forwards arguments to the root Build up to `--`. Arguments after `--` are passed to the guest program's command line.\nFor a single run, --outputs <new-dir> writes raw stdout, stderr and termination.tsv. The command succeeds when it records a completed execution, including a guest crash or nonzero exit.\n--target selects the target environment for interpretation.",
+    "\nomega run lowers Omega source to Psi and interprets it, or interprets a saved Psi program. Both forms mount the working directory read/write at / unless --run-directories-* mappings replace it, with no host filesystem fallback or native provider. Without --trusted-artifact, saved Psi also runs under contained resource, output and wait limits.\n--run-allow ProgramLaunch grants program launch from mapped Product directories exclusively to the runtime Product, never to build.omg.\nOn source runs, --build-args forwards arguments to the root Build up to `--`. Arguments after `--` are passed to the guest program's command line.\n--target selects the target environment for interpretation.",
 );
 
 pub(super) fn parse_arguments(
@@ -55,13 +51,9 @@ pub(super) fn parse_arguments(
     let mut guest_arguments = Vec::new();
     let mut psi_work_budget = None;
     let mut help = false;
-    let mut keep = false;
     let mut run_tests = false;
     let mut test_selection = compiler::TestSelection::default();
     let mut target_name = None;
-    let mut inputs = None;
-    let mut input_files = Vec::new();
-    let mut outputs = None;
     let mut main_path = None;
     let mut trusted_artifact = None;
     let mut max_psi_input_bytes = None;
@@ -95,7 +87,6 @@ pub(super) fn parse_arguments(
             }
             Some(flag @ "--help") => super::set_flag(&mut help, flag)?,
             Some("--offline") => return Err("omega run does not support --offline".into()),
-            Some("--keep") => super::set_flag(&mut keep, "--keep")?,
             Some("--tests") => super::set_flag(&mut run_tests, "--tests")?,
             Some(flag @ ("--group" | "--tag" | "--exclude-tag")) => {
                 super::test_selection::push(&mut test_selection, flag, arguments)?;
@@ -110,22 +101,6 @@ pub(super) fn parse_arguments(
             )?,
             Some("--trusted-artifact") => {
                 super::parse_trusted_artifact(arguments, &mut trusted_artifact)?
-            }
-            Some("--input") => {
-                let file = super::option_value(arguments).ok_or("--input requires a file")?;
-                input_files.push(std::path::PathBuf::from(file));
-            }
-            Some(flag @ ("--inputs" | "--outputs")) => {
-                let slot = if flag == "--inputs" {
-                    &mut inputs
-                } else {
-                    &mut outputs
-                };
-                super::set_once(slot, flag, || {
-                    super::option_value(arguments)
-                        .map(std::path::PathBuf::from)
-                        .ok_or_else(|| format!("{flag} requires a directory"))
-                })?;
             }
             Some("--target") => super::set_once(&mut target_name, "--target", || {
                 let name = arguments.next_value().ok_or("--target requires a name")?;
@@ -148,13 +123,6 @@ pub(super) fn parse_arguments(
     if help {
         return Ok(None);
     }
-    let cases = inputs.is_some() || !input_files.is_empty();
-    if inputs.is_some() && !input_files.is_empty() {
-        return Err("use either --inputs <dir> or --input <file>, not both".into());
-    }
-    if cases && outputs.is_none() {
-        return Err("--inputs or --input is used together with --outputs".into());
-    }
     let run_allow_program_launch = run_programs.finish();
     let main_path = main_path.ok_or_else(|| "missing root Omega source path".to_owned())?;
     let build_inputs = if build_inputs.is_empty() {
@@ -173,10 +141,8 @@ pub(super) fn parse_arguments(
     if saved && build_arguments.is_some() {
         return Err("--build-args requires a source Build".into());
     }
-    if run_tests && (saved || cases) {
-        return Err(
-            "--tests requires Omega source and cannot be combined with runtime input cases".into(),
-        );
+    if run_tests && saved {
+        return Err("--tests requires Omega source".into());
     }
     let test_selection = super::test_selection::finish(test_selection, run_tests, "--tests")?;
     if !build_directories.is_empty() && saved {
@@ -202,12 +168,8 @@ pub(super) fn parse_arguments(
         build_arguments: build_arguments.unwrap_or_default(),
         guest_arguments,
         psi_work_budget,
-        keep,
         test_selection,
         target_name,
-        inputs,
-        input_files,
-        outputs,
         main_path,
     }))
 }
@@ -251,28 +213,25 @@ mod tests {
     #[test]
     fn every_execution_route_retains_the_same_caller_source_inventory() {
         use package_compilation::BuildSourceCaptureObligation::{Optional, Required};
-        for route in [vec![], vec!["--input", "case.stdin", "--outputs", "out"]] {
-            let mut arguments = route;
-            arguments.extend([
-                "--build-input",
-                "main.omg",
-                "--build-input",
-                "build.omg",
-                "--optional-build-input",
-                "settings.txt",
-                "main.omg",
-            ]);
-            let parsed = parse(&arguments).unwrap();
-            let captured = parsed.build_inputs.unwrap();
-            assert_eq!(
-                captured.entries().collect::<Vec<_>>(),
-                [
-                    (b"build.omg".as_slice(), Required),
-                    (b"main.omg".as_slice(), Required),
-                    (b"settings.txt".as_slice(), Optional),
-                ]
-            );
-        }
+        let arguments = [
+            "--build-input",
+            "main.omg",
+            "--build-input",
+            "build.omg",
+            "--optional-build-input",
+            "settings.txt",
+            "main.omg",
+        ];
+        let parsed = parse(&arguments).unwrap();
+        let captured = parsed.build_inputs.unwrap();
+        assert_eq!(
+            captured.entries().collect::<Vec<_>>(),
+            [
+                (b"build.omg".as_slice(), Required),
+                (b"main.omg".as_slice(), Required),
+                (b"settings.txt".as_slice(), Optional),
+            ]
+        );
     }
 
     #[test]
@@ -300,74 +259,16 @@ mod tests {
     }
 
     #[test]
-    fn inputs_and_outputs_select_a_case_run() {
-        let arguments =
-            parse(&["--inputs", "data", "--outputs", "out", "main.omg"]).expect("case run parses");
-        assert_eq!(
-            arguments.inputs.as_deref(),
-            Some(std::path::Path::new("data"))
-        );
-        assert_eq!(
-            arguments.outputs.as_deref(),
-            Some(std::path::Path::new("out"))
-        );
-    }
-
-    #[test]
-    fn input_cases_can_set_a_target_and_require_outputs() {
-        let psi = parse(&[
-            "--target",
-            "linux_arm64",
-            "--inputs",
-            "data",
-            "--outputs",
-            "out",
-            "main.omg",
-        ])
-        .unwrap();
-        assert_eq!(psi.target_name.as_deref(), Some("linux_arm64"));
-        assert!(parse(&["--inputs", "data", "main.omg"]).is_err());
-        assert!(parse(&["--target", "linux_x86_64", "--outputs", "out", "main.omg"]).is_ok());
-        assert!(
-            parse(&[
-                "--inputs",
-                "d",
-                "--inputs",
-                "e",
-                "--outputs",
-                "o",
-                "main.omg"
-            ])
-            .is_err()
-        );
-        assert!(
-            parse(&[
-                "--inputs",
-                "d",
-                "--input",
-                "a.txt",
-                "--outputs",
-                "o",
-                "main.omg"
-            ])
-            .is_err()
-        );
-    }
-
-    #[test]
-    fn repeated_input_files_select_a_case_run() {
-        let arguments = parse(&[
-            "--input",
-            "a.txt",
-            "--input",
-            "b.txt",
-            "--outputs",
-            "o",
-            "main.omg",
-        ])
-        .expect("explicit case files parse");
-        assert_eq!(arguments.input_files.len(), 2);
-        assert!(arguments.inputs.is_none());
+    fn removed_run_flags_are_rejected_as_unknown_options() {
+        for flag in ["--keep", "--input", "--inputs", "--outputs"] {
+            let error = parse(&[flag, "main.omg"])
+                .err()
+                .unwrap_or_else(|| panic!("expected removed flag {flag} to reject"));
+            assert!(
+                error.contains(flag),
+                "expected error for {flag} to name the flag, got: {error}"
+            );
+        }
     }
 
     #[test]

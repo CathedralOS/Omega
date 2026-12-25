@@ -2051,7 +2051,7 @@ public machine verify_selected_samples_with_producer(
         crashes? Trap
         crashes? Abort {
         let is_macos: bool8 = |byte_text|::bytes_equal(target_host, "macos_arm64") || |byte_text|::bytes_equal(target_host, "macos_x86_64");
-        transition |page_arena|::open_arena(64u64) {
+        transition |page_arena|::open_arena(128u64) {
             |page_arena|::ArenaOpenOutcome::Failed -> |foreign_fixture|::PreparedLibraryOutcome::Failed,
             |page_arena|::ArenaOpenOutcome::Ready { arena as family_initial } ->
                 match |foreign_fixture|::push_fixture_family_path(move family_initial, |foreign_fixture|::HostFixtureKind::ZeroLeafArrayStorage) {
@@ -2066,8 +2066,9 @@ public machine verify_selected_samples_with_producer(
                                 |foreign_fixture|::PreparedLibraryOutcome::Failed
                             },
                             |page_arena|::ArenaOpenOutcome::Ready { arena as family_base } -> {
-                                let family_joined: |page_arena|::ArenaGrowOutcome = join_path_checked(
-                                    |host_io|::path_join_into(move family_base, repo_root, "samples"),
+                                let family_joined: |page_arena|::ArenaGrowOutcome = |host_io|::path_join_into(
+                                    move family_base,
+                                    repo_root,
                                     arena_slice(@family_relative)
                                 );
                                 |page_arena|::arena_close(move family_relative);
@@ -2209,7 +2210,7 @@ public machine verify_selected_samples_with_producer(
             reaches |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemNamespaceMutation + |program_launch|::ProgramLaunch + |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments + |time_host|::TimeHost
             crashes? Trap
             crashes? Abort {
-            transition |page_arena|::open_arena(64u64) {
+            transition |page_arena|::open_arena(128u64) {
                 |page_arena|::ArenaOpenOutcome::Failed -> |foreign_fixture|::PreparedLibraryOutcome::Failed,
                 |page_arena|::ArenaOpenOutcome::Ready { arena as family_initial } ->
                     match |foreign_fixture|::push_fixture_family_path(move family_initial, kind) {
@@ -2224,8 +2225,9 @@ public machine verify_selected_samples_with_producer(
                                     |foreign_fixture|::PreparedLibraryOutcome::Failed
                                 },
                                 |page_arena|::ArenaOpenOutcome::Ready { arena as family_base } -> {
-                                    let family_joined: |page_arena|::ArenaGrowOutcome = join_path_checked(
-                                        |host_io|::path_join_into(move family_base, repo_root, "samples"),
+                                    let family_joined: |page_arena|::ArenaGrowOutcome = |host_io|::path_join_into(
+                                        move family_base,
+                                        repo_root,
                                         arena_slice(@family_relative)
                                     );
                                     |page_arena|::arena_close(move family_relative);

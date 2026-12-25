@@ -2,9 +2,66 @@
 
 use super::*;
 
+fn structural_type_contains_borrowed_storage(
+    structural_types: &[StructuralTypeDeclaration],
+    identity: StructuralTypeId,
+    visited: &mut Vec<StructuralTypeId>,
+) -> bool {
+    if visited.contains(&identity) {
+        return false;
+    }
+    visited.push(identity);
+    let Some(declaration) = find_structural_type(structural_types, identity) else {
+        return true;
+    };
+    match &declaration.shape {
+        StructuralTypeShape::ElementView { .. } | StructuralTypeShape::Reference { .. } => true,
+        StructuralTypeShape::ByteSequence(carrier) => !matches!(
+            carrier,
+            terminal_psi::ByteSequenceCarrier::BoundedOwned { .. }
+        ),
+        StructuralTypeShape::FixedArray { element, .. } => {
+            structural_type_contains_borrowed_storage(structural_types, *element, visited)
+        }
+        shape @ StructuralTypeShape::Opaque
+        | shape @ StructuralTypeShape::BorrowingOpaque { .. }
+        | shape @ StructuralTypeShape::PrimitiveScalar(_)
+        | shape @ StructuralTypeShape::Record { .. }
+        | shape @ StructuralTypeShape::Sum { .. }
+        | shape @ StructuralTypeShape::Mixed { .. }
+        | shape @ StructuralTypeShape::TargetSum { .. }
+        | shape @ StructuralTypeShape::AtomicCell(_)
+        | shape @ StructuralTypeShape::TypeParameter => shape
+            .direct_fields()
+            .into_iter()
+            .flatten()
+            .chain(
+                shape
+                    .sum_cases()
+                    .into_iter()
+                    .flatten()
+                    .flat_map(|case| &case.fields),
+            )
+            .any(|field| {
+                field.field_type.as_structural().is_some_and(|child| {
+                    structural_type_contains_borrowed_storage(structural_types, child, visited)
+                }) || field
+                    .field_type
+                    .byte_sequence_carrier()
+                    .is_some_and(|carrier| {
+                        !matches!(
+                            carrier,
+                            terminal_psi::ByteSequenceCarrier::BoundedOwned { .. }
+                        )
+                    })
+            }),
+    }
+}
+
 pub(super) fn callee_is_sound_to_inline(
     callee: &AbstractFunction,
     lowering_facts: &AdmittedLoweringFacts,
+    structural_types: &[StructuralTypeDeclaration],
 ) -> bool {
     if !callee
         .blocks
@@ -75,6 +132,7 @@ pub(super) fn callee_is_sound_to_inline(
                 }
                 AbstractOperation::CallStructural {
                     psi_operation,
+                    callee: call_target,
                     suspension_crossing,
                     opening,
                     claim_transfers,
@@ -87,7 +145,16 @@ pub(super) fn callee_is_sound_to_inline(
                     {
                         return false;
                     }
-                    if matches!(result, AbstractStructuralCallResult::Structural { .. }) {
+                    if let AbstractStructuralCallResult::Structural { result, .. } = result {
+                        if call_target.machine().is_none()
+                            || structural_type_contains_borrowed_storage(
+                                structural_types,
+                                result.structural_type,
+                                &mut Vec::new(),
+                            )
+                        {
+                            return false;
+                        }
                         let (origin_machine, origin_operation) = callee
                             .inlined_origins
                             .resolve_operation(callee.machine, *psi_operation);
@@ -334,7 +401,7 @@ pub(super) fn find_next_inline_site(
             ) {
                 continue;
             }
-            if !facts.is_sound(callee, lowering_facts, excluded_machines) {
+            if !facts.is_sound(callee, lowering_facts, excluded_machines, structural_types) {
                 continue;
             }
             let roots = caller_roots.get_or_insert_with(|| collect_caller_window_roots(caller));

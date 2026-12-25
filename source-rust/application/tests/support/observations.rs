@@ -1,5 +1,5 @@
 // Test-support helpers for invoking `omega` in a staged directory and asserting
-// silent Unit return across both `omega run --outputs` and native `omega build`.
+// silent Unit return across both `omega run` and native `omega build`.
 
 #[path = "project.rs"]
 pub(crate) mod project;
@@ -28,15 +28,18 @@ pub fn run(scratch: &TemporaryDirectory, arguments: &[&str], inputs: &[&str]) ->
 /// observation separately from the host command that captured it.
 pub fn assert_silent_return(project: impl Fn() -> TemporaryDirectory, inputs: &[&str]) {
     let scratch = project();
-    let (output, report) = run(&scratch, &["run", "--outputs", "observed"], inputs);
+    let (output, report) = run(&scratch, &["run"], inputs);
     assert!(output.status.success(), "{report}");
-    let observations = scratch.path().join("observed");
-    for stream in ["stdout", "stderr"] {
-        let bytes = std::fs::read(observations.join(stream)).unwrap();
-        assert!(bytes.is_empty(), "interpreted {stream}: {bytes:?}");
-    }
-    let termination = std::fs::read_to_string(observations.join("termination.tsv")).unwrap();
-    assert_eq!(termination, "psi\treturn\n", "{report}");
+    assert!(
+        output.stdout.is_empty(),
+        "interpreted stdout: {:?}",
+        output.stdout
+    );
+    assert!(
+        output.stderr.is_empty(),
+        "interpreted stderr: {:?}",
+        output.stderr
+    );
 
     let scratch = project();
     let mut command = Command::new(env!("CARGO_BIN_EXE_omega"));

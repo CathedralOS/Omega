@@ -475,6 +475,9 @@ pub fn compute_function_place_facts(
                         register(place.id, structural_type.id, false);
                     }
                 }
+                AbstractOperation::WriteOnlyPrimitiveStore { destination, .. } => {
+                    escaped_places.push(destination.place());
+                }
                 AbstractOperation::ReleaseActivationClaim { .. }
                 | AbstractOperation::MachineAddress { .. }
                 | AbstractOperation::ReadSegmentSelector { .. }
@@ -490,7 +493,6 @@ pub fn compute_function_place_facts(
                 | AbstractOperation::StructuralByteSequenceFieldLength { .. }
                 | AbstractOperation::ByteSequenceLength { .. }
                 | AbstractOperation::ElementViewLength { .. }
-                | AbstractOperation::WriteOnlyPrimitiveStore { .. }
                 | AbstractOperation::StructuralScalarFieldStore { .. }
                 | AbstractOperation::DecomposeStructuralValue { .. }
                 | AbstractOperation::StoreStructuralField { .. }

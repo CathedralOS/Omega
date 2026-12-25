@@ -26,7 +26,8 @@ machine build(builder: @mutable BuildPlan) {{
 "#,
         host.target_name()
     );
-    let reference = format!("{build}}}\n");
+    let reference =
+        format!("{build}    Optimizations::disable_all(@mutable builder.optimizations);\n}}\n");
     for rule in rules {
         writeln!(
             build,
@@ -38,11 +39,14 @@ machine build(builder: @mutable BuildPlan) {{
     build.push_str("}\n");
     let scratch = project::stage(
         "integer-words",
-        &[("main.omg", source), ("build.omg", &reference)],
+        &[
+            ("main.omg", source),
+            ("build_disabled.omg", &reference),
+            ("build.omg", &build),
+        ],
     );
     let root = scratch.path();
-    let psi = project::omega(root, &["run", "build.omg"]);
-    project::write(root, &[("build.omg", &build)]);
+    let psi = project::omega(root, &["run", "build_disabled.omg"]);
     let diagnostic = String::from_utf8_lossy(&psi.stderr);
     if traps {
         assert!(
@@ -54,14 +58,16 @@ machine build(builder: @mutable BuildPlan) {{
     }
     check_bytes(label, "Psi", expected, &psi.stdout);
     let mut previous = None;
-    for (mode, arguments) in [("no-opt", &["--no-opt"][..]), ("full-opt", &[])] {
+    for (mode, manifest) in [
+        ("disable-all", "build_disabled.omg"),
+        ("full-opt", "build.omg"),
+    ] {
         let mut command = Command::new(env!("CARGO_BIN_EXE_omega"));
-        command
-            .current_dir(root)
-            .stdin(Stdio::null())
-            .arg("build")
-            .args(arguments)
-            .args(["--every-validator", "build.omg"]);
+        command.current_dir(root).stdin(Stdio::null()).args([
+            "build",
+            "--every-validator",
+            manifest,
+        ]);
         let result = project::build_and_run_command(&mut command);
         assert!(
             result.compiler.status.success(),

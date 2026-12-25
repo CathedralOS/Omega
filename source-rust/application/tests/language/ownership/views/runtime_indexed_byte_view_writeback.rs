@@ -23,10 +23,10 @@ fn report(output: &process::Output) -> String {
     )
 }
 
-// We run with `--keep` so we can reopen the exact `program.oterm` artifact the
-// interpreter executed and inspect its lowered store/release order.
+// We run `omega run` and also emit the checked Psi artifact via `--emit-psi`
+// so we can reopen and inspect its lowered store/release order.
 fn run_and_reopen(project: &Path) -> String {
-    let interpreted = omega(project, &["run", "--keep", "build.omg"]);
+    let interpreted = omega(project, &["run", "build.omg"]);
     let psi = report(&interpreted);
     assert!(
         interpreted.status.success() && interpreted.stdout.is_empty(),
@@ -35,18 +35,28 @@ fn run_and_reopen(project: &Path) -> String {
     let compiled = build_and_run(project, &["build.omg"]);
     assert!(compiled.status.success(), "{}", report(&compiled));
 
-    let kept = psi
-        .lines()
-        .find_map(|line| line.strip_prefix("build dir kept: "))
-        .expect("run --keep saves the interpreted Psi");
-    let artifact = Path::new(kept).join("program.oterm");
+    let scratch = platform_custody::temporary_directory::TemporaryDirectory::create(
+        "indexed-view-writeback",
+        false,
+    )
+    .unwrap();
+    let artifact = scratch.path().join("program.psi");
+    let emitted = omega(
+        project,
+        &[
+            "build",
+            "--emit-psi",
+            artifact.to_str().unwrap(),
+            "build.omg",
+        ],
+    );
+    assert!(emitted.status.success(), "{}", report(&emitted));
     let output = omega(
         project,
         &["psi", "inspect", "--artifact", artifact.to_str().unwrap()],
     );
     let inspected = report(&output);
     assert!(output.status.success(), "{inspected}");
-    std::fs::remove_dir_all(kept).expect("remove the build directory kept by this test");
     inspected
 }
 

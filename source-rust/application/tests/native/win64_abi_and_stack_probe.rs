@@ -8,7 +8,7 @@
 // 3. Win64 32-byte shadow space and 16-byte `RSP` alignment across deep nested
 //    calls with odd and even stack argument counts (5, 6, 7, 9, 11 args), SIMD
 //    operations, and real 5-/6-arg Win32 + UCRT foreign calls.
-// Every case compiles under both `--no-opt --every-validator` and full
+// Every case compiles under both `Optimizations::disable_all` + `--every-validator` and full
 // optimizations + `--every-validator`, and executes natively on Windows x86-64.
 
 #[path = "../support/project.rs"]
@@ -20,26 +20,56 @@ use std::process::{Command, Stdio};
 fn build_windows_x64(
     directory: &Path,
     out_dir: &str,
-    no_opt: bool,
+    disable_optimizations: bool,
     case: &str,
 ) -> std::path::PathBuf {
-    let mut args = vec![
+    let manifest = if disable_optimizations {
+        let build_source = std::fs::read_to_string(directory.join("build.omg")).unwrap();
+        let disabled_source = if build_source.contains("Optimizations::enable(") {
+            let mut stripped: Vec<&str> = build_source
+                .lines()
+                .filter(|line| !line.contains("Optimizations::enable("))
+                .collect();
+            let insert_at = stripped
+                .iter()
+                .position(|line| line.contains("Build::bind("))
+                .expect("build.omg must bind ProgramEntry");
+            let mut rebuilt = String::new();
+            for (index, line) in stripped.drain(..).enumerate() {
+                if index == insert_at {
+                    rebuilt.push_str(
+                        "    Optimizations::disable_all(@mutable builder.optimizations);\n",
+                    );
+                }
+                rebuilt.push_str(line);
+                rebuilt.push('\n');
+            }
+            rebuilt
+        } else {
+            build_source.replace(
+                "    Build::bind(",
+                "    Optimizations::disable_all(@mutable builder.optimizations);\n    Build::bind(",
+            )
+        };
+        std::fs::write(directory.join("build_disabled.omg"), disabled_source).unwrap();
+        "build_disabled.omg"
+    } else {
+        "build.omg"
+    };
+    let args = [
         "build",
         "--every-validator",
         "--target",
         "windows_x86_64",
         "--build-dir",
         out_dir,
+        manifest,
     ];
-    if no_opt {
-        args.push("--no-opt");
-    }
-    args.push("build.omg");
     let output = project::omega(directory, &args);
     let (ok, report) = project::status(&output);
     assert!(
         ok,
-        "[{case}] windows_x86_64 build (no_opt={no_opt}) failed:\n{report}"
+        "[{case}] windows_x86_64 build (disable_optimizations={disable_optimizations}) failed:\n{report}"
     );
     directory.join(out_dir).join("omega-program.exe")
 }

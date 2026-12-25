@@ -2,9 +2,8 @@
 // `--emit-psi`) or publishing a saved `.psi` artifact (`--trusted-artifact`).
 //
 // Source builds delegate to `omega::build::execute_project_build` through
-// `CliBuildObserver`, which streams diagnostics, test rosters, phase timings
-// (human-readable or TSV), `--dump-*` IR summaries, and `--report-file` lines
-// as each stage completes. Saved `.psi` inputs bypass source compilation and
+// `CliBuildObserver`, which streams diagnostics, test rosters, phase timings,
+// and `--report-file` lines as each stage completes. Saved `.psi` inputs bypass source compilation and
 // go directly through `saved_program::input::open_trusted_program` and
 // `saved_program::publish`. Non-`Complete` outcomes exit with
 // `CompilerRequestOutcome::halt_value()` so scripts can distinguish `Reject`
@@ -101,16 +100,10 @@ pub(crate) fn run(arguments: CompileArguments, output: DiagnosticOutput) {
         return;
     }
     let started = Instant::now();
-    let (outcome, source_bytes) = compile_project(&arguments, output, started);
-    if arguments.timings || arguments.stats {
+    let outcome = compile_project(&arguments, output, started);
+    if arguments.timings {
         print_work_counters();
-        if arguments.stats {
-            print_process_stats(started, source_bytes);
-        }
         print_elapsed(started);
-    }
-    if arguments.timings_tsv {
-        print_work_counters_tsv(started);
     }
     if outcome != CompilerRequestOutcome::Complete {
         std::process::exit(i32::from(outcome.halt_value()));
@@ -148,7 +141,7 @@ fn project_request(arguments: &CompileArguments) -> ProjectBuildRequest {
         build_directories: arguments.build_directories.clone(),
         optimization_rollback: arguments.optimization_rollback.clone(),
         stage_validators: arguments.stage_validators.clone(),
-        installation_assumptions: arguments.installation_assumptions.clone(),
+        installation_assumptions: Vec::new(),
     }
 }
 
@@ -157,12 +150,11 @@ struct CliBuildObserver<'a> {
     output: DiagnosticOutput,
     report: &'a mut String, // Accumulated plain-text report written to `--report-file` if requested.
     timeline: Timeline,
-    source_bytes: u64, // Sum of phase `bytes` inputs, used to compute MB/s under `--stats`.
 }
 
 impl BuildObserver for CliBuildObserver<'_> {
     fn wants_optimization_report(&self) -> bool {
-        self.arguments.stats
+        false
     }
 
     fn record_timeline<T>(&mut self, label: &'static str, work: impl FnOnce() -> T) -> T {
@@ -208,20 +200,8 @@ impl BuildObserver for CliBuildObserver<'_> {
     }
 
     fn on_phase_timings(&mut self, scope: &str, timings: &CompileTimings) {
-        if self.arguments.stats {
-            for phase in timings.phases() {
-                if phase.input_kind == Some("bytes")
-                    && let Some(bytes) = phase.input_units
-                {
-                    self.source_bytes = self.source_bytes.saturating_add(bytes);
-                }
-            }
-        }
-        if self.arguments.timings || self.arguments.stats {
+        if self.arguments.timings {
             print_phases(scope, timings);
-        }
-        if self.arguments.timings_tsv {
-            print_phases_tsv(scope, timings);
         }
     }
 
@@ -237,25 +217,6 @@ impl BuildObserver for CliBuildObserver<'_> {
                 artifact.closed_module().synchronization_projection()
             )
             .unwrap();
-        }
-        if self.arguments.dump_psi {
-            eprintln!("=== dump-psi ({scope}) ===");
-            eprint!(
-                "{}",
-                crate::inspection::terminal_summary(scope, artifact.semantic_module())
-            );
-        }
-        if self.arguments.dump_checked {
-            eprintln!("=== dump-checked ({scope}) ===");
-            eprintln!("{}", format_checked_summary(artifact));
-        }
-        if self.arguments.dump_psi_opt {
-            eprintln!("=== dump-psi-opt ({scope}) ===");
-            eprintln!("{}", format_psi_opt_summary(artifact));
-        }
-        if self.arguments.dump_published {
-            eprintln!("=== dump-published ({scope}) ===");
-            eprintln!("{}", format_published_summary(artifact));
         }
     }
 
@@ -348,14 +309,6 @@ impl BuildObserver for CliBuildObserver<'_> {
             eprintln!("{test}");
             writeln!(self.report, "{test}").unwrap();
         }
-        for row in self
-            .arguments
-            .installation_assumptions
-            .iter()
-            .filter(|row| row.profile() == profile)
-        {
-            writeln!(self.report, "{}", assumption_text(row)).unwrap();
-        }
         writeln!(self.report, "{summary}").unwrap();
         if committed.kind != CommittedProductKind::NativeExecutable {
             println!("{summary}");
@@ -441,7 +394,7 @@ fn compile_project(
     arguments: &CompileArguments,
     output: DiagnosticOutput,
     started: Instant,
-) -> (CompilerRequestOutcome, u64) {
+) -> CompilerRequestOutcome {
     let mut report = String::new();
     if arguments.stage_validators.enumerates_every() {
         let names: Vec<_> = StageValidator::ROSTER
@@ -458,17 +411,10 @@ fn compile_project(
         .unwrap();
         print!("{report}");
     }
-    for row in &arguments.installation_assumptions {
-        println!("{}", assumption_text(row));
-    }
-
-    if arguments.timings_tsv {
-        print_timings_tsv_header();
-    }
 
     let request = project_request(arguments);
     let options = ExecutionOptions {
-        timings: arguments.timings || arguments.timings_tsv || arguments.stats,
+        timings: arguments.timings,
         capture_process_evidence: arguments.report_file.is_some(),
         log_check_subjects_to_stderr: true,
     };
@@ -477,7 +423,6 @@ fn compile_project(
         output,
         report: &mut report,
         timeline: Timeline::new(started, arguments.timings),
-        source_bytes: 0,
     };
     let summary = build_consent::source_acquisition::capture::reads::with_source_reads(|| {
         execute_project_build(&request, &options, &mut observer)
@@ -486,7 +431,6 @@ fn compile_project(
     if summary.outcome == CompilerRequestOutcome::Complete {
         crate::commands::report_unused_declarations(&summary.declaration_usage);
     }
-    let source_bytes = observer.source_bytes;
     let timeline = observer.timeline;
     if let Some(path) = &arguments.report_file {
         write_report_or_exit(path, &report);
@@ -494,7 +438,7 @@ fn compile_project(
     if arguments.timings {
         timeline.print();
     }
-    (summary.outcome, source_bytes)
+    summary.outcome
 }
 
 fn build_saved(arguments: CompileArguments) -> Result<CompilerRequestOutcome, SavedProgramError> {
@@ -534,12 +478,6 @@ fn build_saved(arguments: CompileArguments) -> Result<CompilerRequestOutcome, Sa
             }
         });
     Ok(batch_outcome(outcomes))
-}
-
-const TIMINGS_TSV_HEADER: &str = "# omega-timings-tsv/1\tscope\tstage\telapsed_us\tmeasurements\tinput_units\tinput_kind\toutput_units\toutput_kind";
-
-fn print_timings_tsv_header() {
-    eprintln!("{TIMINGS_TSV_HEADER}");
 }
 
 fn write_rate(formatter: &mut std::fmt::Formatter<'_>, units_per_second: f64) -> std::fmt::Result {
@@ -593,27 +531,9 @@ fn boundary_summary(phase: &PhaseTiming) -> impl std::fmt::Display + '_ {
     })
 }
 
-fn sanitize_tsv_field(value: &str) -> std::borrow::Cow<'_, str> {
-    if value
-        .bytes()
-        .any(|byte| matches!(byte, b'\t' | b'\n' | b'\r'))
-    {
-        std::borrow::Cow::Owned(value.replace(['\t', '\n', '\r'], " "))
-    } else {
-        std::borrow::Cow::Borrowed(value)
-    }
-}
-
-fn opt_u64_or_dash(value: Option<u64>) -> impl std::fmt::Display {
-    std::fmt::from_fn(move |formatter| match value {
-        Some(units) => write!(formatter, "{units}"),
-        None => formatter.write_str("-"),
-    })
-}
-
 pub(crate) fn print_phases(scope: &str, timings: &CompileTimings) {
     for phase in timings.phases() {
-        // Keep the established TSV stage identity while showing where the
+        // Keep the established stage identity while showing where the
         // named preparation stage fits in the human Product trace.
         let stage = if scope == "Product (source)"
             && phase.phase.starts_with("typed-source-preparation:")
@@ -641,21 +561,6 @@ pub(crate) fn print_phases(scope: &str, timings: &CompileTimings) {
     }
 }
 
-fn print_phases_tsv(scope: &str, timings: &CompileTimings) {
-    let scope = sanitize_tsv_field(scope);
-    for phase in timings.phases() {
-        let stage = sanitize_tsv_field(&phase.phase);
-        let input_units = opt_u64_or_dash(phase.input_units);
-        let input_kind = phase.input_kind.unwrap_or("-");
-        let output_units = opt_u64_or_dash(phase.output_units);
-        let output_kind = phase.output_kind.unwrap_or("-");
-        eprintln!(
-            "{scope}\t{stage}\t{}\t{}\t{input_units}\t{input_kind}\t{output_units}\t{output_kind}",
-            phase.microseconds, phase.measurements
-        );
-    }
-}
-
 fn print_work_counters() {
     let counts = artifacts::compile_timings::counters::compile_work_counters();
     eprintln!(
@@ -669,210 +574,11 @@ fn print_work_counters() {
     );
 }
 
-fn print_work_counters_tsv(started: Instant) {
-    let counts = artifacts::compile_timings::counters::compile_work_counters();
-    eprintln!(
-        "# omega-timings-counters/1\tkernel_verifications={}\tjoin_prepares={}\tjoin_plan_discards={}\tresult_summary_evals={}\tcompile_time_judgments={}\tlowered_machines={}\ttotal_elapsed_us={}",
-        counts.kernel_verifications,
-        counts.join_prepares,
-        counts.join_plan_discards,
-        counts.result_summary_evals,
-        counts.compile_time_judgments,
-        counts.lowered_machines,
-        started.elapsed().as_micros(),
-    );
-}
-
 fn print_elapsed(started: Instant) {
     eprintln!(
         "{:>10.3} ms  total elapsed",
         started.elapsed().as_secs_f64() * 1_000.0
     );
-}
-
-#[derive(Debug, Default, PartialEq, Eq)]
-struct ProcessResourceStats {
-    peak_rss_kib: Option<u64>, // Linux `/proc/self/status` `VmHWM` in KiB; `None` on non-Linux hosts.
-    minor_faults: Option<u64>, // Linux `/proc/self/stat` field 10 (`minflt`).
-    major_faults: Option<u64>, // Linux `/proc/self/stat` field 12 (`majflt`).
-}
-
-fn parse_proc_status_vm_hwm_kib(status: &str) -> Option<u64> {
-    for line in status.lines() {
-        if let Some(rest) = line.strip_prefix("VmHWM:") {
-            let value = rest.split_whitespace().next()?;
-            return value.parse().ok();
-        }
-    }
-    None
-}
-
-/// Parse Linux `/proc/self/stat` fields 10 (`minflt`) and 12 (`majflt`).
-/// Splits after the last `')'` so process names containing spaces or
-/// parentheses never shift field indices.
-fn parse_proc_stat_page_faults(stat: &str) -> Option<(u64, u64)> {
-    let after_comm = stat.rsplit_once(')')?.1;
-    let mut fields = after_comm.split_whitespace();
-    // Fields after `(comm)` start at field 3 (`state`):
-    // 3=state(0), 4=ppid(1), 5=pgrp(2), 6=session(3), 7=tty_nr(4),
-    // 8=tpgid(5), 9=flags(6), 10=minflt(7), 11=cminflt(8), 12=majflt(9).
-    let minflt = fields.nth(7)?.parse().ok()?;
-    let majflt = fields.nth(1)?.parse().ok()?;
-    Some((minflt, majflt))
-}
-
-fn read_process_resource_stats() -> ProcessResourceStats {
-    let peak_rss_kib = std::fs::read_to_string("/proc/self/status")
-        .ok()
-        .and_then(|text| parse_proc_status_vm_hwm_kib(&text));
-    let faults = std::fs::read_to_string("/proc/self/stat")
-        .ok()
-        .and_then(|text| parse_proc_stat_page_faults(&text));
-    ProcessResourceStats {
-        peak_rss_kib,
-        minor_faults: faults.map(|(min, _)| min),
-        major_faults: faults.map(|(_, maj)| maj),
-    }
-}
-
-fn print_process_stats(started: Instant, source_bytes: u64) {
-    let elapsed_secs = started.elapsed().as_secs_f64();
-    #[cfg(feature = "allocation-stats")]
-    let allocations = crate::allocation_stats::requests();
-    let resource_stats = read_process_resource_stats();
-    let mut line = String::new();
-    let push_sep = |buffer: &mut String| {
-        if !buffer.is_empty() {
-            buffer.push(' ');
-        }
-    };
-    if source_bytes > 0 {
-        if elapsed_secs > 0.0 {
-            let mb_per_s = (source_bytes as f64) / (1_000_000.0 * elapsed_secs);
-            let _ = write!(line, "source_bytes={source_bytes} ({mb_per_s:.2} MB/s)");
-        } else {
-            let _ = write!(line, "source_bytes={source_bytes}");
-        }
-    }
-    if let Some(kib) = resource_stats.peak_rss_kib {
-        push_sep(&mut line);
-        let _ = write!(line, "peak_rss_kib={kib}");
-    }
-    if let Some(minflt) = resource_stats.minor_faults {
-        push_sep(&mut line);
-        let _ = write!(line, "minor_faults={minflt}");
-    }
-    if let Some(majflt) = resource_stats.major_faults {
-        push_sep(&mut line);
-        let _ = write!(line, "major_faults={majflt}");
-    }
-    #[cfg(feature = "allocation-stats")]
-    {
-        push_sep(&mut line);
-        let _ = write!(line, "allocation_requests={allocations}");
-    }
-    if !line.is_empty() {
-        eprintln!("Process stats: {line}");
-    }
-}
-
-use crate::inspection::format_entry;
-
-fn format_checked_summary(artifact: &terminal_codec::CanonicalTerminalArtifact) -> String {
-    let module = artifact.semantic_module();
-    let blocks: usize = module
-        .machines
-        .iter()
-        .map(|machine| machine.blocks.len())
-        .sum();
-    let evidence_seals = artifact
-        .published_evidence()
-        .map_or(0, |evidence| evidence.seals.len());
-    format!(
-        "checked verdict=ok machines={} blocks={} ops={} evidence_seals={} contained_admitted={} requires_host_trust={} provider_candidates={} boundaries={} entry={}",
-        module.machines.len(),
-        blocks,
-        module.operation_count(),
-        evidence_seals,
-        artifact.admitted_for_contained_interpretation(),
-        artifact.requires_host_trust(),
-        module.interfaces.provider_candidates.len(),
-        module.interfaces.boundary_machines.len(),
-        format_entry(module.entry),
-    )
-}
-
-fn format_psi_opt_summary(artifact: &terminal_codec::CanonicalTerminalArtifact) -> String {
-    let opt = artifact.optimization();
-    let passes = opt.selections().as_slice();
-    let state = if passes.is_empty() {
-        "bypassed"
-    } else {
-        "enabled"
-    };
-    let pass_names = std::fmt::from_fn(move |formatter| {
-        if passes.is_empty() {
-            return formatter.write_str("none");
-        }
-        for (index, pass) in passes.iter().enumerate() {
-            if index > 0 {
-                formatter.write_str(",")?;
-            }
-            formatter.write_str(pass.name())?;
-        }
-        Ok(())
-    });
-    let changed = opt.input_semantic() != opt.output_semantic();
-    format!(
-        "psi-opt opt={state} passes={pass_names} count={} changed={changed} optimization_bytes={} input_semantic={} output_semantic={} execution_identity={:?}",
-        passes.len(),
-        artifact.optimization_bytes().len(),
-        opt.input_semantic().program_fingerprint,
-        opt.output_semantic().program_fingerprint,
-        opt.identity(),
-    )
-}
-
-fn format_published_summary(artifact: &terminal_codec::CanonicalTerminalArtifact) -> String {
-    let module = artifact.semantic_module();
-    let blocks: usize = module
-        .machines
-        .iter()
-        .map(|machine| machine.blocks.len())
-        .sum();
-    format!(
-        "published identity={} semantic_bytes={} optimization_bytes={} machines={} blocks={} ops={} types={} domains={} services={} boundaries={} entry={}",
-        artifact.manifest().identity(),
-        artifact.semantic_bytes().len(),
-        artifact.optimization_bytes().len(),
-        module.machines.len(),
-        blocks,
-        module.operation_count(),
-        module.types.structural_types.len(),
-        module.types.structural_domains.len(),
-        module.interfaces.services.len(),
-        module.interfaces.boundary_machines.len(),
-        format_entry(module.entry),
-    )
-}
-
-fn assumption_text(row: &installation_conditions::InstallationEnvironmentAssumption) -> String {
-    let sha256_hex = std::fmt::from_fn(|formatter| {
-        for byte in row.environment_description_sha256() {
-            write!(formatter, "{byte:02x}")?;
-        }
-        Ok(())
-    });
-    format!(
-        "Caller assumption (not proof or observation): {}; entry {:?}; installation {:?}; target {}; Psi {}; environment SHA-256 {sha256_hex}; source {}; caller {}",
-        row.description(),
-        row.entry(),
-        row.installation(),
-        row.profile().target_name(),
-        row.psi().program_fingerprint,
-        row.source_provenance(),
-        row.caller_provenance()
-    )
 }
 
 fn write_report_or_exit(path: &Path, contents: &str) {
@@ -893,28 +599,3 @@ fn write_report_or_exit(path: &Path, contents: &str) {
         std::process::exit(1);
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::{parse_proc_stat_page_faults, parse_proc_status_vm_hwm_kib};
-
-    #[test]
-    fn parses_proc_status_vm_hwm_and_proc_stat_faults() {
-        let status = "Name:\tomega\nVmPeak:\t  123456 kB\nVmHWM:\t   45678 kB\n";
-        assert_eq!(parse_proc_status_vm_hwm_kib(status), Some(45678));
-        assert_eq!(parse_proc_status_vm_hwm_kib("Name:\tomega\n"), None);
-
-        let stat = "42 (omega (test)) R 1 42 42 0 -1 4194304 1234 0 56 0 10 20";
-        assert_eq!(parse_proc_stat_page_faults(stat), Some((1234, 56)));
-        assert_eq!(parse_proc_stat_page_faults("malformed"), None);
-    }
-}
-
-#[cfg(all(
-    test,
-    feature = "compile-page-faults",
-    target_os = "linux",
-    target_arch = "x86_64"
-))]
-#[path = "compile_pages.rs"]
-mod compile_pages;

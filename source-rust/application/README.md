@@ -48,7 +48,8 @@ admissions file.
 
 `omega run app.omg` lowers the admitted source program to Psi and interprets it.
 `--target` selects the target environment for interpretation. A run uses a
-fresh temporary directory. `--keep` retains its Psi artifacts. To produce
+fresh temporary directory and streams guest stdout/stderr directly. To retain a
+Psi artifact for inspection, use `omega build --emit-psi <file> app.omg`. To produce
 a native executable, compile with `omega build app.omg` and launch the published
 image on a matching host.
 
@@ -71,10 +72,10 @@ The [manifest](Cargo.toml) maps each test target to its source file. Grouped
 suites use a `main.rs` that lists their test modules.
 
 For repository samples with application entry points, run
-`./target/release/xtask sample-gate --filter samples/programs/basics/cli_mvp`. To inspect an
-individual interpreted program, use `omega run --outputs <new-dir> app.omg`.
-The directory contains `termination.tsv`, guest stdout and stderr, and any
-requested private entry RAM.
+`./target/release/xtask sample-gate --filter samples/programs/basics/cli_mvp`. To run an
+individual interpreted program, use `omega run app.omg`, which streams guest stdout
+and stderr directly and exits with the guest status (203 on Psi crash, 202 on
+incomplete budget, 200 on runtime/compilation failure).
 
 Each registered test receives 4 MiB for stdout, 4 MiB for stderr and 8 MiB
 in total per engine. Native runs have 60 seconds for execution and cleanup.
@@ -89,22 +90,10 @@ when the test has both paths.
 
 `run --psi-work-budget <positive-u64>` supplies the full budget
 to each invocation (default 10,000,000 logical work units). Exhaustion exits
-200. Kept Psi artifacts and case outputs include `psi.work.tsv` (case-prefixed
-in batch mode), recording the budget, units charged and schedule identity.
+202.
 
-For a single invocation, `omega run` reads guest input from stdin.
-
-`--inputs <dir> --outputs <dir>` runs many cases against one compilation.
-Every `*.stdin` file in the directory, in name order (or each repeated
-`--input <file>`, in the given order and named by file stem), is fed to the
-interpreter. `--target` selects the target environment for every case. Each
-input has its own invocation and work allowance. A batch creates a fresh output directory, writes the guest bytes to `<case>.stdout` and `<case>.stderr`, retains
-`<case>.psi.work.tsv`, and records the termination and its detail in
-`results.tsv`. A recorded return, exit or crash completes that case. An
-incomplete, unavailable or failed execution makes the batch exit 200. Case
-names must be distinct file stems and fit one TSV field.
-
-The single-run command forwards buffered guest bytes before its diagnostics.
+For a single invocation, `omega run` reads guest input from stdin and forwards
+guest stdout and stderr directly.
 
 Psi executes the selected program through the shared [hosted Terminal
 runtime](../subsystems/interpreter/host/README.md). The runtime gives the
@@ -195,7 +184,8 @@ for the published entry. Select another entry with `--machine` or inspect an alr
 `--compare <baseline.omg>` to compare two source roots with version-2 identity headers, and `--measurements <file.tsv>` (optionally paired with `--baseline-binary <file> --candidate-binary <file>` for BLAKE3 verification) to screen external benchmark rows. This advisory command has no effect on
 compiler decisions.
 
-Use `omega build --stats --target macos_arm64 build.omg` to check the
+Enable `Optimizations::emit_report(@mutable builder.optimizations)` in `build.omg`
+with `omega build --target macos_arm64 build.omg` to check the
 native stores behind a logical work estimate. The [measurement guide](../subsystems/source/complexity/README.md#native-memory-and-measured-cases)
 explains how to read the width buckets, separate stack demand from repeated
 writes and compare individual benchmark cases.

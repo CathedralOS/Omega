@@ -428,7 +428,7 @@ pub(super) fn reachable_descriptor_functions<'a>(
                 {
                     Some(*callee)
                 } else if let AbstractOperation::CallStructural { callee, .. } = &node.operation {
-                    callee.machine()
+                    Some(callee.machine()?)
                 } else if let AbstractOperation::BoundaryCall {
                     psi_operation,
                     boundary,

@@ -48,14 +48,7 @@ fn assert_positive_native_equals_psi_with_validators(case: &str, main_source: &s
     // 1. Interpret on Psi and capture observations.
     let psi = project::omega(
         scratch.path(),
-        &[
-            "run",
-            "--target",
-            host.target_name(),
-            "--outputs",
-            "observed",
-            "build.omg",
-        ],
+        &["run", "--target", host.target_name(), "build.omg"],
     );
     let psi_log = format!(
         "{}{}",
@@ -64,13 +57,11 @@ fn assert_positive_native_equals_psi_with_validators(case: &str, main_source: &s
     );
     assert_no_ice(case, psi.status, &psi_log);
     assert!(psi.status.success(), "{case}: Psi run failed:\n{psi_log}");
-    let observed = scratch.path().join("observed");
-    let psi_stdout = std::fs::read(observed.join("stdout")).unwrap();
-    let psi_stderr = std::fs::read(observed.join("stderr")).unwrap();
-    let termination = std::fs::read_to_string(observed.join("termination.tsv")).unwrap();
-    assert_eq!(
-        termination, "psi\treturn\n",
-        "{case}: unexpected Psi termination:\n{psi_log}"
+    let psi_stdout = psi.stdout;
+    let psi_stderr = psi.stderr;
+    assert!(
+        psi_stdout.is_empty() && psi_stderr.is_empty(),
+        "{case}: unexpected Psi output:\n{psi_log}"
     );
 
     // 2. Build native with `--every-validator` enabled.

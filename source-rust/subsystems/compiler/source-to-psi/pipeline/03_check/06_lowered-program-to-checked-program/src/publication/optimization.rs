@@ -152,10 +152,8 @@ fn same_terminator_structure(before: &Terminator, after: &Terminator) -> bool {
                 when_true: after_true,
                 when_false: after_false,
                 ..
-            } if (same_successor_edge_structure(before_true, after_true)
-                && same_successor_edge_structure(before_false, after_false))
-                || (same_successor_edge_structure(before_true, after_false)
-                    && same_successor_edge_structure(before_false, after_true))
+            } if same_successor_edge_structure(before_true, after_true)
+                && same_successor_edge_structure(before_false, after_false)
         ),
         Terminator::Return {
             edge: before_edge,
@@ -322,6 +320,7 @@ fn classify_cfg_and_non_scalar(before: &TerminalMachine, after: &TerminalMachine
         }
         if before_block.terminator != after_block.terminator {
             if same_terminator_structure(&before_block.terminator, &after_block.terminator) {
+                changed_storage_scalar_operand = true;
                 continue;
             }
             if same_terminator_modulo_scalar_uses(&before_block.terminator, &after_block.terminator)

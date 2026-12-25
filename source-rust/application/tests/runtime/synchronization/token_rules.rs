@@ -557,7 +557,7 @@ public UncontendedWaitWake satisfies |synchronization|::AtomicParking {
                 ("main.omg", scheduler_base),
                 ("build.omg", super::atomic_guard::BUILD),
             ],
-            &["build", "--no-opt", "--target", "linux_x86_64", "build.omg"],
+            &["build", "--target", "linux_x86_64", "build.omg"],
         );
         assert!(
             !report.contains("internal compiler error")
@@ -576,7 +576,7 @@ public UncontendedWaitWake satisfies |synchronization|::AtomicParking {
                 ("main.omg", worker_holds_lock.as_str()),
                 ("build.omg", super::atomic_guard::BUILD),
             ],
-            &["build", "--no-opt", "--target", "linux_x86_64", "build.omg"],
+            &["build", "--target", "linux_x86_64", "build.omg"],
         );
         assert!(
             !ok && !report.contains("internal compiler error")
@@ -749,7 +749,7 @@ public UncontendedWaitWake satisfies |synchronization|::AtomicParking {
             let (ok, report) = program::project::check(
                 name,
                 &[("main.omg", src), ("build.omg", super::atomic_guard::BUILD)],
-                &["build", "--no-opt", "--target", "linux_x86_64", "build.omg"],
+                &["build", "--target", "linux_x86_64", "build.omg"],
             );
             assert!(
                 !ok && !report.contains("internal compiler error")

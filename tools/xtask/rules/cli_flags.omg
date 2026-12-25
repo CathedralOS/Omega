@@ -1,0 +1,413 @@
+// Mechanical `xtask check-rules` guard enforcing the spec-mandated `omega` CLI
+// flag allowlist across both `source-rust/application/src/arguments/` and
+// `source/application/arguments/` (see `AGENTS.md` and
+// `wiki/spec/build/command_line.md`).
+//
+// Any `--flag` literal appearing in production argument-parser source outside
+// the exact allowlist fails `check-rules` and GitHub Admission CI. Test files
+// (`*_test.omg`, `*_tests.rs`, `*_test.rs`) and Rust `#[cfg(test)]` sections
+// are skipped so negative tests can assert rejected flags.
+
+use bytes_core.omg as bytes;
+use dynamic_storage.omg as dyn;
+use {omega}/language/core/authority/filesystem_authority.omg as fs;
+use {system}/virtual_memory/pages.omg;
+use {system}/virtual_memory/virtual_memory.omg as vm;
+
+machine is_lower_alpha(
+    byte: u8
+) -> bool8
+    reaches none {
+    byte >= 97u8 && byte <= 122u8
+}
+
+machine is_flag_body_byte(
+    byte: u8
+) -> bool8
+    reaches none {
+    (byte >= 97u8 && byte <= 122u8) || (byte >= 48u8 && byte <= 57u8) || byte == 45u8
+}
+
+machine is_word_or_dash(
+    byte: u8
+) -> bool8
+    reaches none {
+    (byte >= 65u8 && byte <= 90u8) || (byte >= 97u8 && byte <= 122u8) || (byte >= 48u8 && byte <= 57u8) || byte == 95u8 || byte == 45u8
+}
+
+public machine is_allowed_cli_flag(
+    flag: @[u8]
+) -> bool8
+    reaches none {
+    // Global, top-level, build, run, psi inspect, source, and packages flags
+    // explicitly specified in `wiki/spec/build/command_line.md`,
+    // `wiki/spec/build/optimizations.md`, `source-rust/subsystems/source/analysis/README.md`,
+    // and `source-rust/subsystems/source/complexity/README.md` (plus `--build-dir`).
+    |bytes|::slice_equal(flag, "--all") || |bytes|::slice_equal(flag, "--allocations") || |bytes|::slice_equal(flag, "--allow") || |bytes|::slice_equal(
+        flag,
+        "--analysis-limit"
+    ) || |bytes|::slice_equal(flag, "--artifact") || |bytes|::slice_equal(flag, "--as") || |bytes|::slice_equal(flag, "--baseline-binary") || |bytes|::slice_equal(
+        flag,
+        "--budget"
+    ) || |bytes|::slice_equal(flag, "--build-args") || |bytes|::slice_equal(flag, "--build-dir") || |bytes|::slice_equal(flag, "--build-directories-readonly")
+        || |bytes|::slice_equal(flag, "--build-directories-readwrite") || |bytes|::slice_equal(flag, "--build-input") || |bytes|::slice_equal(
+        flag,
+        "--candidate-binary"
+    ) || |bytes|::slice_equal(flag, "--check") || |bytes|::slice_equal(flag, "--compare") || |bytes|::slice_equal(flag, "--compare-tests") || |bytes|::slice_equal(
+        flag,
+        "--dangerously-accept-all"
+    ) || |bytes|::slice_equal(flag, "--details") || |bytes|::slice_equal(flag, "--disable-optimization") || |bytes|::slice_equal(flag, "--discard-review")
+        || |bytes|::slice_equal(flag, "--emit-observation-profile") || |bytes|::slice_equal(flag, "--emit-psi") || |bytes|::slice_equal(
+        flag,
+        "--every-validator"
+    ) || |bytes|::slice_equal(flag, "--exclude-tag") || |bytes|::slice_equal(flag, "--finding") || |bytes|::slice_equal(flag, "--floor-only")
+        || |bytes|::slice_equal(flag, "--group") || |bytes|::slice_equal(flag, "--help") || |bytes|::slice_equal(flag, "--helper") || |bytes|::slice_equal(
+        flag,
+        "--kind"
+    ) || |bytes|::slice_equal(flag, "--list-profiles") || |bytes|::slice_equal(flag, "--machine") || |bytes|::slice_equal(flag, "--max-access-percent")
+        || |bytes|::slice_equal(flag, "--max-psi-input-bytes") || |bytes|::slice_equal(flag, "--max-psi-output-bytes") || |bytes|::slice_equal(
+        flag,
+        "--measurements"
+    ) || |bytes|::slice_equal(flag, "--min-allocation") || |bytes|::slice_equal(flag, "--min-element-size") || |bytes|::slice_equal(flag, "--min-padding")
+        || |bytes|::slice_equal(flag, "--min-padding-percent") || |bytes|::slice_equal(flag, "--offline") || |bytes|::slice_equal(
+        flag,
+        "--optional-build-input"
+    ) || |bytes|::slice_equal(flag, "--output") || |bytes|::slice_equal(flag, "--package") || |bytes|::slice_equal(flag, "--padding") || |bytes|::slice_equal(
+        flag,
+        "--profile"
+    ) || |bytes|::slice_equal(flag, "--project") || |bytes|::slice_equal(flag, "--psi-work-budget") || |bytes|::slice_equal(flag, "--report-file")
+        || |bytes|::slice_equal(flag, "--resume") || |bytes|::slice_equal(flag, "--rev") || |bytes|::slice_equal(flag, "--run-allow") || |bytes|::slice_equal(
+        flag,
+        "--run-directories-readonly"
+    ) || |bytes|::slice_equal(flag, "--run-directories-readwrite") || |bytes|::slice_equal(flag, "--sparse-access") || |bytes|::slice_equal(flag, "--stdin")
+        || |bytes|::slice_equal(flag, "--summary") || |bytes|::slice_equal(flag, "--tag") || |bytes|::slice_equal(flag, "--target") || |bytes|::slice_equal(
+        flag,
+        "--tests"
+    ) || |bytes|::slice_equal(flag, "--timings") || |bytes|::slice_equal(flag, "--to") || |bytes|::slice_equal(flag, "--trusted-artifact") || |bytes|::slice_equal(
+        flag,
+        "--validator"
+    ) || |bytes|::slice_equal(flag, "--verbose") || |bytes|::slice_equal(flag, "--verify") || |bytes|::slice_equal(flag, "--verify-observation-profile")
+        || |bytes|::slice_equal(flag, "--version") || |bytes|::slice_equal(flag, "--wire")
+}
+
+machine find_cfg_test_cutoff(
+    source: @[u8],
+    position: u64
+) -> u64
+    requires position <= source.length
+    ensures result <= source.length
+    terminates by source.length - position
+    reaches none {
+    transition source.length < 12u64 || position > source.length - 12u64 {
+        true -> source.length,
+        false ->
+            match |bytes|::starts_with(@source[position..], "#[cfg(test)]") {
+                true -> position,
+                false -> find_cfg_test_cutoff(source, position + 1u64)
+            }
+    }
+}
+
+machine is_test_argument_file(
+    relative_path: @[u8]
+) -> bool8
+    reaches none {
+    |bytes|::ends_with(relative_path, "_test.omg") || |bytes|::ends_with(relative_path, "_tests.omg") || |bytes|::ends_with(relative_path, "_test.rs")
+        || |bytes|::ends_with(relative_path, "_tests.rs")
+}
+
+machine append_bytes(
+    buffer: |bytes|::DynamicBytes,
+    slice: @[u8]
+) -> |bytes|::DynamicBytes
+    crashes? Trap
+    crashes? Abort
+    reaches |vm|::OsPageMemory {
+    match |bytes|::buffer_append_bytes(move buffer, slice) {
+        |bytes|::BufferAppendOutcome::Ok { buffer as ready } -> move ready,
+        |bytes|::BufferAppendOutcome::Failed { buffer as failed } -> {
+            |bytes|::buffer_release(move failed);
+            crash Abort;
+        }
+    }
+}
+
+machine alloc_empty(
+) -> |bytes|::DynamicBytes
+    crashes? Trap
+    crashes? Abort
+    reaches |vm|::OsPageMemory {
+    match |bytes|::buffer_allocate(256u64) {
+        |bytes|::BufferCreateOutcome::Failed -> {
+            crash Abort;
+        },
+        |bytes|::BufferCreateOutcome::Ok { buffer } -> move buffer
+    }
+}
+
+machine buffer_view(
+    buffer: @|bytes|::DynamicBytes
+) -> @[u8]
+    reaches none {
+    let storage: @[u8] = |pages|::as_slice::<u8>(@buffer.run);
+    @storage[..|bytes|::min_u64(buffer.length, storage.length)]
+}
+
+machine push_violation(
+    errors: |dyn|::StringList,
+    message: @[u8]
+) -> |dyn|::StringList
+    crashes? Trap
+    crashes? Abort
+    reaches |vm|::OsPageMemory {
+    match |dyn|::string_list_push(move errors, message) {
+        |dyn|::StringListPushOutcome::Ok { list } -> move list,
+        |dyn|::StringListPushOutcome::Failed { list } -> {
+            |dyn|::string_list_release(move list);
+            crash Abort;
+        }
+    }
+}
+
+machine record_flag_violation(
+    relative_path: @[u8],
+    flag: @[u8],
+    errors: |dyn|::StringList
+) -> |dyn|::StringList
+    crashes? Trap
+    crashes? Abort
+    reaches |vm|::OsPageMemory {
+    let step_one: |bytes|::DynamicBytes = append_bytes(alloc_empty(), "un-specced omega CLI flag `");
+    let step_two: |bytes|::DynamicBytes = append_bytes(move step_one, flag);
+    let step_three: |bytes|::DynamicBytes = append_bytes(move step_two, "` in ");
+    let step_four: |bytes|::DynamicBytes = append_bytes(move step_three, relative_path);
+    let step_five: |bytes|::DynamicBytes = append_bytes(move step_four, " (see AGENTS.md and wiki/spec/build/command_line.md)");
+    let updated: |dyn|::StringList = push_violation(move errors, buffer_view(@step_five));
+    |bytes|::buffer_release(move step_five);
+    move updated
+}
+
+machine skip_to_newline(
+    source: @[u8],
+    position: u64
+) -> u64
+    requires position <= source.length
+    ensures result >= position && result <= source.length
+    terminates by source.length - position
+    reaches none {
+    transition position >= source.length {
+        true -> source.length,
+        false ->
+            match source[position] == 10u8 {
+                true -> position + 1u64,
+                false -> skip_to_newline(source, position + 1u64)
+            }
+    }
+}
+
+machine scan_flag_end(
+    source: @[u8],
+    position: u64
+) -> u64
+    requires position <= source.length
+    ensures result >= position && result <= source.length
+    terminates by source.length - position
+    reaches none {
+    transition position >= source.length {
+        true -> source.length,
+        false ->
+            match is_flag_body_byte(source[position]) {
+                true -> scan_flag_end(source, position + 1u64),
+                false -> position
+            }
+    }
+}
+
+public machine check_source_text(
+    relative_path: @[u8],
+    source: @[u8],
+    is_rust: bool8,
+    errors: |dyn|::StringList
+) -> |dyn|::StringList
+    terminates?
+    crashes? Trap
+    crashes? Abort
+    reaches |vm|::OsPageMemory {
+    let limit: u64 = match is_rust {
+        true -> find_cfg_test_cutoff(source, 0u64),
+        false -> source.length
+    };
+    scan_outer(relative_path, @source[..limit], 0u64, move errors)
+
+    machine scan_outer(
+        relative_path: @[u8],
+        text: @[u8],
+        position: u64,
+        errors: |dyn|::StringList
+    ) -> |dyn|::StringList
+        requires position <= text.length
+        terminates?
+        crashes? Trap
+        crashes? Abort
+        reaches |vm|::OsPageMemory {
+        transition position >= text.length {
+            true -> move errors,
+            false -> {
+                let current: u8 = text[position];
+                match current == 47u8 && text.length > 1u64 && position < text.length - 1u64 && text[position + 1u64] == 47u8 {
+                    true -> scan_outer(relative_path, text, skip_to_newline(text, position + 2u64), move errors),
+                    false ->
+                        match current == 34u8 {
+                            true -> scan_string(relative_path, text, position + 1u64, position + 1u64, move errors),
+                            false -> scan_outer(relative_path, text, position + 1u64, move errors)
+                        }
+                }
+            }
+        }
+    }
+
+    machine scan_string(
+        relative_path: @[u8],
+        text: @[u8],
+        string_start: u64,
+        position: u64,
+        errors: |dyn|::StringList
+    ) -> |dyn|::StringList
+        requires string_start <= position && position <= text.length
+        terminates?
+        crashes? Trap
+        crashes? Abort
+        reaches |vm|::OsPageMemory {
+        transition position >= text.length {
+            true -> move errors,
+            false -> {
+                let current: u8 = text[position];
+                match current == 92u8 && text.length > 1u64 && position < text.length - 1u64 {
+                    true -> scan_string(relative_path, text, string_start, position + 2u64, move errors),
+                    false ->
+                        match current == 34u8 {
+                            true -> scan_outer(relative_path, text, position + 1u64, move errors),
+                            false -> {
+                                let at_flag_start: bool8 = current == 45u8 && text.length > 2u64 && position < text.length - 2u64 && text[position + 1u64] == 45u8
+                                    && is_lower_alpha(text[position + 2u64]) && (position == string_start || !is_word_or_dash(text[position - 1u64]));
+                                match at_flag_start {
+                                    false -> scan_string(relative_path, text, string_start, position + 1u64, move errors),
+                                    true -> {
+                                        let flag_end: u64 = scan_flag_end(text, position + 3u64);
+                                        let flag: @[u8] = @text[position..flag_end];
+                                        let is_prefix_wildcard: bool8 = flag.length > 0u64 && flag[flag.length - 1u64] == 45u8;
+                                        let next_errors: |dyn|::StringList = match is_prefix_wildcard || is_allowed_cli_flag(flag) {
+                                            true -> move errors,
+                                            false -> record_flag_violation(relative_path, flag, move errors)
+                                        };
+                                        scan_string(relative_path, text, string_start, flag_end, move next_errors)
+                                    }
+                                }
+                            }
+                        }
+                }
+            }
+        }
+    }
+}
+
+machine check_directory(
+    repo_root: @[u8],
+    relative_dir: @[u8],
+    extension: @[u8],
+    is_rust: bool8,
+    errors: |dyn|::StringList
+) -> |dyn|::StringList
+    blocks?
+    terminates?
+    crashes? Trap
+    crashes? Abort
+    reaches |fs|::FilesystemContentRead + |fs|::FilesystemContentWrite + |fs|::FilesystemMetadataMutation + |fs|::FilesystemNamespaceMutation + |fs|::FilesystemMetadataQuery + |fs|::DirectoryEnumeration + |vm|::OsPageMemory {
+    let names: |dyn|::StringList = match |dyn|::string_list_new() {
+        |dyn|::StringListOutcome::Failed -> {
+            crash Abort;
+        },
+        |dyn|::StringListOutcome::Ok { list } -> move list
+    };
+    let directory: |bytes|::DynamicBytes = match |dyn|::path_join_posix(alloc_empty(), repo_root, relative_dir) {
+        |bytes|::BufferAppendOutcome::Ok { buffer } -> move buffer,
+        |bytes|::BufferAppendOutcome::Failed { buffer } -> {
+            |bytes|::buffer_release(move buffer);
+            crash Abort;
+        }
+    };
+    let gathered: |dyn|::CollectFilesOutcome = blocks? |dyn|::collect_files_tree(
+        buffer_view(@directory),
+        repo_root,
+        extension,
+        false,
+        false,
+        move names,
+        move errors
+    );
+    |bytes|::buffer_release(move directory);
+    match gathered {
+        |dyn|::CollectFilesOutcome::Failed { files, errors as failed } -> {
+            |dyn|::string_list_release(move files);
+            move failed
+        },
+        |dyn|::CollectFilesOutcome::Ok { files, errors as collected,.. } -> {
+            let checked: |dyn|::StringList = blocks? scan_files(repo_root, @files, 0u64, is_rust, move collected);
+            |dyn|::string_list_release(move files);
+            move checked
+        }
+    }
+
+    machine scan_files(
+        repo_root: @[u8],
+        files: @|dyn|::StringList,
+        index: u64,
+        is_rust: bool8,
+        errors: |dyn|::StringList
+    ) -> |dyn|::StringList
+        blocks?
+        terminates?
+        crashes? Trap
+        crashes? Abort
+        reaches |fs|::FilesystemContentRead + |fs|::FilesystemContentWrite + |fs|::FilesystemMetadataMutation + |fs|::FilesystemNamespaceMutation + |fs|::FilesystemMetadataQuery + |vm|::OsPageMemory {
+        transition index >= files.count {
+            true -> move errors,
+            false -> {
+                let pool: @[u8] = |pages|::as_slice::<u8>(@files.text.run);
+                let span: |bytes|::ByteSpan = |dyn|::string_list_span(files, index, pool.length);
+                let full_path: @[u8] = @pool[span.start..span.end_offset];
+                let rel_span: |bytes|::ByteSpan = |dyn|::strip_repo_prefix_span(repo_root, full_path);
+                let relative_path: @[u8] = @full_path[rel_span.start..rel_span.end_offset];
+                let next_errors: |dyn|::StringList = match is_test_argument_file(relative_path) {
+                    true -> move errors,
+                    false ->
+                        match blocks? |dyn|::read_entire_file_exact(full_path, alloc_empty()) {
+                            |dyn|::FileReadOutcome::Failed { buffer } -> {
+                                |bytes|::buffer_release(move buffer);
+                                move errors
+                            },
+                            |dyn|::FileReadOutcome::Ok { buffer } -> {
+                                let updated: |dyn|::StringList = check_source_text(relative_path, buffer_view(@buffer), is_rust, move errors);
+                                |bytes|::buffer_release(move buffer);
+                                move updated
+                            }
+                        }
+                };
+                blocks? scan_files(repo_root, files, index + 1u64, is_rust, move next_errors)
+            }
+        }
+    }
+}
+
+public machine violations(
+    repo_root: @[u8],
+    errors: |dyn|::StringList
+) -> |dyn|::StringList
+    blocks?
+    terminates?
+    crashes? Trap
+    crashes? Abort
+    reaches |fs|::FilesystemContentRead + |fs|::FilesystemContentWrite + |fs|::FilesystemMetadataMutation + |fs|::FilesystemNamespaceMutation + |fs|::FilesystemMetadataQuery + |fs|::DirectoryEnumeration + |vm|::OsPageMemory {
+    let after_rust: |dyn|::StringList = blocks? check_directory(repo_root, "source-rust/application/src/arguments", ".rs", true, move errors);
+    blocks? check_directory(repo_root, "source/application/arguments", ".omg", false, move after_rust)
+}

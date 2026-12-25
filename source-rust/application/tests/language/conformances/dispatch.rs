@@ -6,13 +6,32 @@ const SELECTORS: &str = include_str!("../../fixtures/dispatch/run/selectors/main
 const SCHEMA: &str = include_str!("../../fixtures/dispatch/run/schema/main.omg");
 const LINEAR: &str = include_str!("../../fixtures/callables/run/some_owned_job/linear_payload.omg");
 
+const DISABLE_ALL_BUILD: &str = r#"use main.omg as app;
+machine build(builder: @mutable BuildPlan) {
+    builder.product = BuildProduct::Application { name: "dispatch" };
+    Optimizations::disable_all(@mutable builder.optimizations);
+    Build::bind(builder, windows_x86_64::ProgramEntry, |app|::main);
+    Build::bind(builder, windows_arm64::ProgramEntry, |app|::main);
+    Build::bind(builder, linux_x86_64::ProgramEntry, |app|::main);
+    Build::bind(builder, linux_arm64::ProgramEntry, |app|::main);
+    Build::bind(builder, macos_arm64::ProgramEntry, |app|::main);
+    Build::bind(builder, macos_x86_64::ProgramEntry, |app|::main);
+}
+"#;
+
 fn compare(source: &str) {
-    let scratch = project::stage("dispatch", &[("main.omg", source)]);
+    let scratch = project::stage(
+        "dispatch",
+        &[
+            ("main.omg", source),
+            ("build_disabled.omg", DISABLE_ALL_BUILD),
+        ],
+    );
     let psi = project::observe(scratch.path(), &["run", "main.omg"]);
     assert_eq!(psi.status.code(), Some(0), "{psi:?}");
     assert!(psi.stdout.is_empty() && psi.stderr.is_empty(), "{psi:?}");
     for options in [
-        &["--every-validator", "--no-opt", "main.omg"][..],
+        &["--every-validator", "build_disabled.omg"][..],
         &["--every-validator", "main.omg"],
     ] {
         let native = project::build_and_run(scratch.path(), options);

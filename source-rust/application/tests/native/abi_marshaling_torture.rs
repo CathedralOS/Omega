@@ -13,7 +13,7 @@
 //!    and paired with hidden `sret`), verifying 16-byte stack alignment and
 //!    exact argument ordering.
 //!
-//! Every program is verified under Psi (`omega run`), host native `--no-opt`
+//! Every program is verified under Psi (`omega run`), host native `disable_all`
 //! with `--every-validator`, and host native full optimizations with
 //! `--every-validator`, asserting bit-exact `Native == Psi` stdout and exit
 //! status, plus cross-target `--every-validator` compilation across all six
@@ -49,7 +49,19 @@ fn host_target_name() -> &'static str {
     }
 }
 
-fn build_plan_source(product_name: &str) -> String {
+fn build_plan_source(product_name: &str, disable_optimizations: bool) -> String {
+    let optimization_lines = if disable_optimizations {
+        "    Optimizations::disable_all(@mutable builder.optimizations);\n"
+    } else {
+        "    Optimizations::enable(@mutable builder.optimizations, Optimization::ControlFlowCleanup);\n\
+         \x20   Optimizations::enable(@mutable builder.optimizations, Optimization::SparseConditionalConstantPropagation);\n\
+         \x20   Optimizations::enable(@mutable builder.optimizations, Optimization::CopyPropagation);\n\
+         \x20   Optimizations::enable(@mutable builder.optimizations, Optimization::GlobalValueNumbering);\n\
+         \x20   Optimizations::enable(@mutable builder.optimizations, Optimization::DeadPureScalarElimination);\n\
+         \x20   Optimizations::enable(@mutable builder.optimizations, Optimization::ProofCheckElision);\n\
+         \x20   Optimizations::enable(@mutable builder.optimizations, Optimization::SelectedAcyclicCallInlining);\n\
+         \x20   Optimizations::enable(@mutable builder.optimizations, Optimization::SelectedPackedVectorPromotion);\n"
+    };
     format!(
         r#"use {{omega}}/build/dependency.omg;
 use {{omega}}/language/core/process/process_exit.omg;
@@ -66,15 +78,7 @@ machine build(builder: @mutable BuildPlan) {{
         Build::service::<|process_exit|::ProcessExit>(builder)
     ];
     _ = |dependency|::add(builder, sys, @services[..]);
-    Optimizations::enable(@mutable builder.optimizations, Optimization::ControlFlowCleanup);
-    Optimizations::enable(@mutable builder.optimizations, Optimization::SparseConditionalConstantPropagation);
-    Optimizations::enable(@mutable builder.optimizations, Optimization::CopyPropagation);
-    Optimizations::enable(@mutable builder.optimizations, Optimization::GlobalValueNumbering);
-    Optimizations::enable(@mutable builder.optimizations, Optimization::DeadPureScalarElimination);
-    Optimizations::enable(@mutable builder.optimizations, Optimization::ProofCheckElision);
-    Optimizations::enable(@mutable builder.optimizations, Optimization::SelectedAcyclicCallInlining);
-    Optimizations::enable(@mutable builder.optimizations, Optimization::SelectedPackedVectorPromotion);
-    Build::bind(builder, linux_x86_64::ProgramEntry, |app|::main);
+{optimization_lines}    Build::bind(builder, linux_x86_64::ProgramEntry, |app|::main);
     Build::bind(builder, linux_arm64::ProgramEntry, |app|::main);
     Build::bind(builder, macos_arm64::ProgramEntry, |app|::main);
     Build::bind(builder, macos_x86_64::ProgramEntry, |app|::main);
@@ -122,10 +126,15 @@ terminates? reaches |process_authority|::StandardOutput {
 "#;
 
 fn run_torture_program(name: &str, main_source: &str) {
-    let build_source = build_plan_source(name);
+    let build_source = build_plan_source(name, false);
+    let build_disabled_source = build_plan_source(name, true);
     let scratch = project::stage(
         name,
-        &[("build.omg", &build_source), ("main.omg", main_source)],
+        &[
+            ("build.omg", &build_source),
+            ("build_disabled.omg", &build_disabled_source),
+            ("main.omg", main_source),
+        ],
     );
 
     // 1. Psi reference execution.
@@ -143,22 +152,18 @@ fn run_torture_program(name: &str, main_source: &str) {
         "{name}: Psi produced empty stdout"
     );
 
-    // 2. Host native execution under BOTH `--no-opt` and full optimizations
-    //    with `--every-validator`, asserting bit-exact Native == Psi.
+    // 2. Host native execution under BOTH `Optimizations::disable_all` and full
+    //    optimizations with `--every-validator`, asserting bit-exact Native == Psi.
     let host = host_target_name();
-    for (mode_label, extra_args) in [
-        (
-            "no-opt",
-            vec!["--no-opt", "--every-validator", "--target", host],
-        ),
-        ("full-opt", vec!["--every-validator", "--target", host]),
+    for (mode_label, manifest) in [
+        ("disable-all", "build_disabled.omg"),
+        ("full-opt", "build.omg"),
     ] {
-        let mut args = extra_args;
-        args.push("build.omg");
+        let args = ["--every-validator", "--target", host, manifest];
         let built = project::build_and_run_command(
             std::process::Command::new(env!("CARGO_BIN_EXE_omega"))
                 .arg("build")
-                .args(&args)
+                .args(args)
                 .current_dir(scratch.path())
                 .stdin(std::process::Stdio::null()),
         );
@@ -187,25 +192,25 @@ fn run_torture_program(name: &str, main_source: &str) {
     }
 
     // 3. Cross-target compile verification with `--every-validator` under both
-    //    `--no-opt` and full optimizations across every other hosted target.
+    //    `Optimizations::disable_all` and full optimizations across every other hosted target.
     for &target in HOSTED_TARGETS {
         if target == host {
             continue;
         }
-        for (mode_label, no_opt) in [("no-opt", true), ("full-opt", false)] {
+        for (mode_label, manifest) in [
+            ("disable-all", "build_disabled.omg"),
+            ("full-opt", "build.omg"),
+        ] {
             let out_dir = format!("out-{target}-{mode_label}");
-            let mut args = vec![
+            let args = [
                 "build",
                 "--every-validator",
                 "--target",
                 target,
                 "--build-dir",
                 &out_dir,
+                manifest,
             ];
-            if no_opt {
-                args.push("--no-opt");
-            }
-            args.push("build.omg");
             let output = project::omega(scratch.path(), &args);
             let (ok, stderr) = project::status(&output);
             assert!(

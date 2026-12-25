@@ -283,13 +283,11 @@ fn saved_psi_without_producer_trust_runs_contained() {
     assert_eq!(run.stdout, b"H", "{}", report(&run));
     assert!(run.stderr.is_empty(), "{}", report(&run));
 
-    // A recorded run keeps the guest's output out of the caller's streams.
-    let recorded = saved.run(&["--outputs", "recorded"]);
-    assert!(recorded.status.success(), "{}", report(&recorded));
-    assert_eq!(std::fs::read(saved.path("recorded/stdout")).unwrap(), b"H");
-    assert_eq!(
-        std::fs::read_to_string(saved.path("recorded/termination.tsv")).unwrap(),
-        "psi\treturn\n"
+    let rejected = saved.run(&["--outputs", "recorded"]);
+    assert!(
+        !rejected.status.success(),
+        "--outputs must be rejected as an unknown CLI option: {}",
+        report(&rejected)
     );
 
     // Native compilation still needs the producer's trust.

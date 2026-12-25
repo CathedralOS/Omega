@@ -43,6 +43,25 @@ fn profile_sections_preserve_tokens_and_do_not_reopen_cli_parsing() {
 }
 
 #[test]
+fn list_profiles_accepts_verbose_in_any_global_flag_position() {
+    for tokens in [
+        &["--verbose", "build", "--list-profiles", "build.omg"][..],
+        &["build", "--verbose", "--list-profiles", "build.omg"],
+        &["build", "--list-profiles", "build.omg", "--verbose"],
+    ] {
+        let (invocation, output) =
+            parse(tokens.iter().map(OsString::from)).unwrap_or_else(|error| {
+                panic!("{tokens:?}: {}", error.message);
+            });
+        assert!(output.verbose, "{tokens:?} must enable verbose diagnostics");
+        let Invocation::ListProfiles(path) = invocation else {
+            panic!("expected ListProfiles for {tokens:?}");
+        };
+        assert_eq!(path, std::path::Path::new("build.omg"));
+    }
+}
+
+#[test]
 fn profile_errors_are_rejected_before_execution() {
     for tokens in [
         &["build", "--profile", "x", "--profile", "y", "build.omg"][..],

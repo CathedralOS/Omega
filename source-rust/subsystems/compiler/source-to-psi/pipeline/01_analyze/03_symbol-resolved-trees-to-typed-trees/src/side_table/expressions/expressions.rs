@@ -653,10 +653,7 @@ impl<'input> SideTableTyper<'input> {
                     TypeKind::Array | TypeKind::Slice | TypeKind::Str
                 ) && member.case_variant.is_none()
                     && member.position.is_none()
-                    && matches!(
-                        member.member.as_str(self.ast),
-                        "length" | "len" | "capacity"
-                    )
+                    && matches!(member.member.as_str(self.ast), "length" | "capacity")
                 {
                     return Some(TypeId::U64);
                 }

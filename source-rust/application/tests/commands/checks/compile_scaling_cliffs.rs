@@ -1,6 +1,6 @@
 // Deterministic compile-time scaling regression suite covering synthetic machines,
 // large enum match arms, wide mutable structs, and deep guarded CFGs across
-// Stages 00-07 and `psi-to-code` via `omega build --timings-tsv`.
+// Stages 00-07 and `psi-to-code` via `omega build --timings`.
 
 use std::collections::BTreeMap;
 use std::process::{Command, Stdio};
@@ -127,7 +127,7 @@ fn compile_synthetic(label: &str, main_source: &str) -> BuildMeasurement {
     let output = Command::new(env!("CARGO_BIN_EXE_omega"))
         .args([
             "build",
-            "--timings-tsv",
+            "--timings",
             "--target",
             "linux_x86_64",
             "--build-dir",
@@ -151,35 +151,32 @@ fn compile_synthetic(label: &str, main_source: &str) -> BuildMeasurement {
 
     let mut stages_us = BTreeMap::new();
     for line in stderr.lines() {
-        if line.starts_with('#') || !line.contains('\t') {
-            continue;
-        }
-        let mut fields = line.split('\t');
-        let Some(scope) = fields.next() else {
+        let Some((ms_part, rest)) = line.split_once(" ms  ") else {
             continue;
         };
-        let Some(stage) = fields.next() else {
+        let Ok(elapsed_ms) = ms_part.trim().parse::<f64>() else {
             continue;
         };
-        let Some(elapsed_str) = fields.next() else {
+        let Some((scope, after_scope)) = rest.split_once(" / ") else {
             continue;
         };
-        if let Ok(elapsed_us) = elapsed_str.parse::<u64>() {
-            let key = format!("{scope}|{stage}");
-            *stages_us.entry(key).or_insert(0) += elapsed_us;
-        }
+        let stage = after_scope
+            .split_once("  [n=")
+            .map_or(after_scope, |(name, _)| name);
+        let key = format!("{}|{}", scope.trim(), stage.trim());
+        *stages_us.entry(key).or_insert(0) += (elapsed_ms * 1000.0).round() as u64;
     }
     assert!(
         stages_us
             .keys()
             .any(|key| key.starts_with("Product (source)|Product/judge")),
-        "{label}: missing Stage 06 Product/judge timing in --timings-tsv output:\n{stderr}"
+        "{label}: missing Stage 06 Product/judge timing in --timings output:\n{stderr}"
     );
     assert!(
         stages_us
             .keys()
             .any(|key| key.starts_with("Product (linux_x86_64)|Native/emit")),
-        "{label}: missing psi-to-code Native/emit timing in --timings-tsv output:\n{stderr}"
+        "{label}: missing psi-to-code Native/emit timing in --timings output:\n{stderr}"
     );
     BuildMeasurement { wall, stages_us }
 }

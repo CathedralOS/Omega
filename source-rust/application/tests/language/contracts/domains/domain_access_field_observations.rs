@@ -654,11 +654,12 @@ pub(super) fn assert_resident_lifecycle(source: &str) {
     ];
 
     let psi_scratch = resident_project(source);
-    let (psi_output, psi_report) =
-        program::observations::run(&psi_scratch, &["run", "--outputs", "observed"], inputs);
-    let termination = std::fs::read_to_string(psi_scratch.path().join("observed/termination.tsv"));
-    assert!(psi_output.status.success(), "{psi_report}\n{termination:?}");
-    assert_eq!(termination.unwrap(), "psi\texit\t0\n", "{psi_report}");
+    let (psi_output, psi_report) = program::observations::run(&psi_scratch, &["run"], inputs);
+    assert!(psi_output.status.success(), "{psi_report}");
+    assert!(
+        psi_output.stdout.is_empty() && psi_output.stderr.is_empty(),
+        "{psi_report}"
+    );
 
     let native_scratch = resident_project(source);
     let mut command = std::process::Command::new(env!("CARGO_BIN_EXE_omega"));

@@ -426,6 +426,11 @@ impl TerminalExecution<'_> {
                     return Ok(None);
                 }
                 if *is_vacant {
+                    // Vacant store into an affine home must restore and coalesce
+                    // `live_affine_frontier` via the full `StoreStructuralField` path.
+                    if *destination_is_affine {
+                        return Ok(None);
+                    }
                     // Vacant store into a live home must not already have a live
                     // frontier entry for the destination's target path.
                     let range = crate::engine::custody::frontier_place_range(

@@ -1,32 +1,26 @@
 // Console adapter for `omega run`.
 //
 // We wire runtime `--run-allow ProgramLaunch` delegation before any Build or
-// guest starts, open saved `.psi` inputs if requested, and branch between batch
-// case runs (`--inputs`/`--input` + `--outputs`) and single execution. For a
-// single run, we prepare/compile inside the worker budget (warming the
-// integer-proof prefix when multiple workers are available) and then interpret
-// on the process main thread so platform GUI hosts such as macOS AppKit run on
-// the OS main thread.
+// guest starts, open saved `.psi` inputs if requested, prepare/compile inside
+// the worker budget (warming the integer-proof prefix when multiple workers are
+// available), and then interpret on the process main thread so platform GUI
+// hosts such as macOS AppKit run on the OS main thread.
 //
 // Exit code mapping keeps CLI/runtime failures disjoint from guest exit codes:
-// - `0`: guest returned `Unit` (or `--outputs` recorded a completed execution).
+// - `0`: guest returned `Unit`.
 // - guest `return_code`: `ExternalCompletion`.
 // - `203`: guest crashed in Psi.
 // - `202`: compiler refusal was `Incomplete` (resource bound reached).
 // - `200`: compilation failure, unavailable/failed runtime, budget exhaustion,
 //   awaiting/pending host effect, or I/O failure.
-use omega::observation;
 
 use crate::arguments::RunArguments;
 use crate::diagnostic_output::DiagnosticOutput;
 use crate::execution::{
-    CaseRunRequest, RunError, RunRequest, TerminalOutcome, execute_prepared_project,
-    prepare_project, run_project_cases,
+    RunError, RunRequest, TerminalOutcome, execute_prepared_project, prepare_project,
 };
 use compiler::CompilerRequestOutcome;
 use std::io::Write;
-
-use std::path::PathBuf;
 
 pub(crate) fn run(
     arguments: RunArguments,
@@ -62,18 +56,6 @@ pub(crate) fn run(
     } else {
         None
     };
-    if let Some(outputs) = arguments.outputs.clone()
-        && (arguments.inputs.is_some() || !arguments.input_files.is_empty())
-    {
-        budget.run(move || {
-            if worker_budget::current_workers() > 1 {
-                worker_budget::spawn(compiler::warm_integer_proof_prefix);
-            }
-            run_cases(arguments, program_launch, outputs, artifact, output);
-        });
-    }
-    let keep = arguments.keep;
-    let outputs_directory = arguments.outputs;
     let run_request = RunRequest {
         run_directories: arguments.run_directories,
         program_launch,
@@ -87,8 +69,8 @@ pub(crate) fn run(
         root_path: arguments.main_path,
         target_name: arguments.target_name,
         psi_work_budget: arguments.psi_work_budget,
-        keep_artifacts: keep,
-        stream_output: outputs_directory.is_none() && !keep,
+        keep_artifacts: false,
+        stream_output: true,
         test_selection: arguments.test_selection,
     };
     // Prepare on the compiler worker budget, then interpret on the process main
@@ -106,108 +88,7 @@ pub(crate) fn run(
         Ok(outcome) => outcome,
         Err(error) => exit_run_error(error, output, "Psi compile FAILED:"),
     };
-    if let Some(directory) = outputs_directory {
-        if keep {
-            eprintln!("build dir kept: {}", outcome.build_dir.display());
-        }
-        match observation::write(&directory, &outcome.execution) {
-            Ok(true) => std::process::exit(0),
-            Ok(false) => std::process::exit(200),
-            Err(error) => {
-                eprintln!(
-                    "cannot write execution observation in {}: {error}",
-                    directory.display()
-                );
-                std::process::exit(200);
-            }
-        }
-    }
     let status = present_terminal(outcome.execution);
-    if keep {
-        eprintln!("build dir kept: {}", outcome.build_dir.display());
-    }
-    std::process::exit(status);
-}
-
-fn run_cases(
-    arguments: RunArguments,
-    program_launch: terminal_runtime::TerminalProgramLaunchDelegation,
-    outputs: PathBuf,
-    artifact: Option<psi_authorization::AdmittedTerminalArtifact>,
-    output: DiagnosticOutput,
-) -> ! {
-    let cases = match &arguments.inputs {
-        Some(inputs) => {
-            let entries = std::fs::read_dir(inputs).and_then(|entries| {
-                let mut paths = Vec::new();
-                for entry in entries {
-                    let entry = entry?;
-                    let file_name = entry.file_name();
-                    if std::path::Path::new(&file_name)
-                        .extension()
-                        .is_some_and(|extension| extension == "stdin")
-                    {
-                        paths.push(entry.path());
-                    }
-                }
-                Ok(paths)
-            });
-            let mut cases = match entries {
-                Ok(paths) => paths,
-                Err(error) => {
-                    eprintln!("cannot read --inputs {}: {error}", inputs.display());
-                    std::process::exit(200);
-                }
-            };
-            cases.sort();
-            if cases.is_empty() {
-                eprintln!("--inputs {} holds no *.stdin files", inputs.display());
-                std::process::exit(200);
-            }
-            cases
-        }
-        None => arguments.input_files,
-    };
-    let outcome = match run_project_cases(
-        artifact,
-        CaseRunRequest {
-            run_directories: arguments.run_directories,
-            program_launch,
-            guest_arguments: arguments.guest_arguments,
-            build_snapshot: crate::arguments::build_snapshot(
-                arguments.profile_name,
-                arguments.build_arguments,
-                arguments.build_inputs,
-                arguments.build_directories,
-            ),
-            root_path: arguments.main_path,
-            target_name: arguments.target_name,
-            psi_work_budget: arguments.psi_work_budget,
-            inputs: cases,
-            output_directory: outputs.clone(),
-            keep_artifacts: arguments.keep,
-        },
-        |row| eprintln!("{row}"),
-    ) {
-        Ok(outcome) => outcome,
-        Err(error) => exit_run_error(error, output, "compilation failed"),
-    };
-    let mut status = 0;
-    for case in &outcome.cases {
-        let (kind, detail) = case.termination.columns();
-        eprintln!("case {}: Psi {kind} {detail}", case.name);
-        if !case.termination.complete() {
-            status = 200;
-        }
-    }
-    eprintln!(
-        "{} cases; streams and results.tsv in {}",
-        outcome.cases.len(),
-        outputs.display()
-    );
-    if arguments.keep {
-        eprintln!("build dir kept: {}", outcome.build_dir.display());
-    }
     std::process::exit(status);
 }
 
@@ -248,9 +129,7 @@ fn print_private_entry_ram(private_entry_ram: &[(u32, Vec<u8>)]) {
 fn exit_run_error(error: RunError, output: DiagnosticOutput, heading: &str) -> ! {
     match &error {
         RunError::Compilation(rows) => eprintln!("{heading}{}", output.ordered(rows)),
-        RunError::TemporaryStorage(_)
-        | RunError::StandardInput(_)
-        | RunError::ReferenceOutput(_) => eprintln!("{error}"),
+        RunError::TemporaryStorage(_) | RunError::ReferenceOutput(_) => eprintln!("{error}"),
     }
     std::process::exit(compile_failure_status(&error))
 }
@@ -265,10 +144,9 @@ fn compile_failure_status(error: &RunError) -> i32 {
         {
             202
         }
-        RunError::TemporaryStorage(_)
-        | RunError::StandardInput(_)
-        | RunError::ReferenceOutput(_)
-        | RunError::Compilation(_) => 200,
+        RunError::TemporaryStorage(_) | RunError::ReferenceOutput(_) | RunError::Compilation(_) => {
+            200
+        }
     }
 }
 

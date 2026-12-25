@@ -1113,7 +1113,7 @@ fn compile_target(
                             );
                         }
                     }
-                    if observer.wants_optimization_report() {
+                    if report_requested {
                         memory::append(&mut report, &product);
                     }
                     optimization_report = Some(report);

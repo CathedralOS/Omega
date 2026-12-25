@@ -16,10 +16,10 @@
 // - Kitchen-sink combinations exercising the full optimization pipeline together
 //
 // For EVERY generated program, this suite asserts:
-// 1. `--every-validator` passes cleanly under both `--no-opt` and `full-opt`
+// 1. `--every-validator` passes cleanly under both `disable_all` and `full-opt`
 //    (all 73 composable optimization rules enabled on x86-64; 68 on ARM64).
 // 2. Three-way bit-exact stdout & exit-code agreement:
-//      Psi (unoptimized reference) == Native(--no-opt) == Native(full-opt)
+//      Psi (unoptimized reference) == Native(disable_all) == Native(full-opt)
 
 use compiler::stage_validators::StageValidatorRequest;
 use omega::build::{ProjectBuildRequest, build_project};
@@ -330,7 +330,7 @@ fn verify_three_way(family: &str, seed_index: usize, main_source: &str, expected
 
     // Leg 1: Unoptimized Psi reference execution via `omega run`.
     let psi_output = Command::new(env!("CARGO_BIN_EXE_omega"))
-        .args(["run", "--outputs", "psi_output", "build_noopt.omg"])
+        .args(["run", "build_noopt.omg"])
         .current_dir(root)
         .env("OMEGA_LIBRARY_ROOT", &library_root)
         .stdin(Stdio::null())
@@ -343,17 +343,12 @@ fn verify_three_way(family: &str, seed_index: usize, main_source: &str, expected
         String::from_utf8_lossy(&psi_output.stderr),
         String::from_utf8_lossy(&psi_output.stdout),
     );
-    let outputs = root.join("psi_output");
-    assert_eq!(
-        std::fs::read_to_string(outputs.join("termination.tsv")).unwrap(),
-        "psi\treturn\n",
-        "{case_name}: Psi termination"
-    );
     assert!(
-        std::fs::read(outputs.join("stderr")).unwrap().is_empty(),
-        "{case_name}: unexpected Psi stderr"
+        psi_output.stderr.is_empty(),
+        "{case_name}: unexpected Psi stderr: {}",
+        String::from_utf8_lossy(&psi_output.stderr)
     );
-    let psi_stdout = std::fs::read_to_string(outputs.join("stdout")).unwrap();
+    let psi_stdout = String::from_utf8(psi_output.stdout).unwrap();
     if let Some(trace) = expected {
         assert_case_trace("Psi", trace, &psi_stdout);
     } else {
@@ -366,7 +361,7 @@ fn verify_three_way(family: &str, seed_index: usize, main_source: &str, expected
     let every_validator = StageValidatorRequest::from_exact_names(std::iter::empty::<&str>(), true)
         .expect("every-validator request");
 
-    // Leg 2: Native(--no-opt) + --every-validator.
+    // Leg 2: Native(disable_all) + --every-validator.
     let noopt_dir = root.join("out_noopt");
     let mut noopt_request = ProjectBuildRequest::new(root.join("build_fullopt.omg"))
         .staged_build(true)
@@ -376,7 +371,7 @@ fn verify_three_way(family: &str, seed_index: usize, main_source: &str, expected
     noopt_request.stage_validators = every_validator.clone();
     let noopt_built = build_project(&noopt_request).unwrap_or_else(|failure| {
         panic!(
-            "[{case_name}] Native(--no-opt) + --every-validator build failed:\n{failure}\nsource:\n{main_source}"
+            "[{case_name}] Native(disable_all) + --every-validator build failed:\n{failure}\nsource:\n{main_source}"
         )
     });
     let noopt_exe = noopt_built
@@ -390,15 +385,15 @@ fn verify_three_way(family: &str, seed_index: usize, main_source: &str, expected
         .expect("execute no-opt native binary");
     assert!(
         noopt_run.status.success(),
-        "[{case_name}] Native(--no-opt) crashed/exited {:?}:\nstderr:\n{}\nsource:\n{main_source}",
+        "[{case_name}] Native(disable_all) crashed/exited {:?}:\nstderr:\n{}\nsource:\n{main_source}",
         noopt_run.status.code(),
         String::from_utf8_lossy(&noopt_run.stderr),
     );
     let noopt_stdout =
-        String::from_utf8(noopt_run.stdout.clone()).expect("Native(--no-opt) stdout utf8");
+        String::from_utf8(noopt_run.stdout.clone()).expect("Native(disable_all) stdout utf8");
     assert!(
         noopt_run.stderr.is_empty(),
-        "[{case_name}] Native(--no-opt) wrote unexpected stderr: {}",
+        "[{case_name}] Native(disable_all) wrote unexpected stderr: {}",
         String::from_utf8_lossy(&noopt_run.stderr)
     );
 
@@ -438,16 +433,16 @@ fn verify_three_way(family: &str, seed_index: usize, main_source: &str, expected
     );
 
     if let Some(trace) = expected {
-        assert_case_trace("Native(--no-opt)", trace, &noopt_stdout);
+        assert_case_trace("Native(disable_all)", trace, &noopt_stdout);
         assert_case_trace("Native(full-opt)", trace, &fullopt_stdout);
     }
     assert_eq!(
         psi_stdout, noopt_stdout,
-        "[{case_name}] MISMATCH Psi vs Native(--no-opt)!\nPsi:            {psi_stdout:?}\nNative(--no-opt): {noopt_stdout:?}\nNative(full-opt): {fullopt_stdout:?}\nsource:\n{main_source}"
+        "[{case_name}] MISMATCH Psi vs Native(disable_all)!\nPsi:                 {psi_stdout:?}\nNative(disable_all): {noopt_stdout:?}\nNative(full-opt):    {fullopt_stdout:?}\nsource:\n{main_source}"
     );
     assert_eq!(
         psi_stdout, fullopt_stdout,
-        "[{case_name}] MISOPTIMIZATION Psi vs Native(full-opt)!\nPsi:              {psi_stdout:?}\nNative(--no-opt): {noopt_stdout:?}\nNative(full-opt): {fullopt_stdout:?}\nsource:\n{main_source}"
+        "[{case_name}] MISOPTIMIZATION Psi vs Native(full-opt)!\nPsi:                 {psi_stdout:?}\nNative(disable_all): {noopt_stdout:?}\nNative(full-opt):    {fullopt_stdout:?}\nsource:\n{main_source}"
     );
 }
 

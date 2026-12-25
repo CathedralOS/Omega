@@ -104,7 +104,7 @@ machine main() reaches |provider|::Reading<17u64> {
                 "build",
                 "--target",
                 "linux_x86_64",
-                "--timings-tsv",
+                "--timings",
                 "build.omg",
             ])
             .current_dir(root.path().join("program"))

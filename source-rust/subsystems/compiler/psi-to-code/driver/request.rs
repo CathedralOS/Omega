@@ -41,8 +41,8 @@ pub(crate) fn image_request(
     }
     let mut image = ExecutableImageEmissionRequest::direct(application.subsystem);
     image
-        .settle_application_metadata(
-            proposal.native_target(),
+        .settle_application_metadata_for_profile(
+            proposal.target_profile(),
             application.intent,
             application.subsystem,
             application.identifier.as_ref(),
@@ -58,19 +58,10 @@ pub(crate) fn image_request(
                         "image request code signature identifier differs from the retained build identifier",
                     ImageApplicationMetadataError::MissingGuiIdentifier =>
                         "signed macOS GUI image emission requires the retained build identifier",
+                    ImageApplicationMetadataError::MissingIosIdentifier =>
+                        "iOS application emission requires a code signature identifier",
                 },
             )
         })?;
-    if proposal
-        .target_profile()
-        .macho_platform()
-        .is_some_and(target::MachoPlatform::is_ios)
-        && image.code_signature_identifier().is_none()
-    {
-        return Err(diagnostics::error_in_context(
-            "Terminal native proposal",
-            "iOS application emission requires a code signature identifier",
-        ));
-    }
     Ok(image)
 }

@@ -109,14 +109,14 @@ public machine push_fixture_family_path(
     crashes? Trap
     crashes? Abort {
     transition kind {
-        HostFixtureKind::ArrayDivision -> |page_arena|::arena_push_slice(move arena, "build/foreign_scalar_record_result/arrays"),
-        HostFixtureKind::NestedDivision -> |page_arena|::arena_push_slice(move arena, "build/foreign_scalar_record_result/nested"),
-        HostFixtureKind::HostAudioPlayback -> |page_arena|::arena_push_slice(move arena, "build/host_audio_playback"),
-        HostFixtureKind::NestedRecordBacking -> |page_arena|::arena_push_slice(move arena, "build/foreign_nested_record_backing"),
-        HostFixtureKind::RetainedMutableBorrow -> |page_arena|::arena_push_slice(move arena, "build/foreign_retained_mutable_borrow"),
-        HostFixtureKind::RetainedSharedBorrow -> |page_arena|::arena_push_slice(move arena, "build/foreign_retained_shared_borrow"),
-        HostFixtureKind::DarwinStat -> |page_arena|::arena_push_slice(move arena, "layouts/darwin_stat_abi"),
-        HostFixtureKind::ZeroLeafArrayStorage -> |page_arena|::arena_push_slice(move arena, "resources/nested_zero_leaf_array_storage"),
+        HostFixtureKind::ArrayDivision -> |page_arena|::arena_push_slice(move arena, "samples/spec/build/foreign_scalar_record_result/arrays/fixture"),
+        HostFixtureKind::NestedDivision -> |page_arena|::arena_push_slice(move arena, "samples/spec/build/foreign_scalar_record_result/nested/fixture"),
+        HostFixtureKind::HostAudioPlayback -> |page_arena|::arena_push_slice(move arena, "samples/spec/build/host_audio_playback/fixture"),
+        HostFixtureKind::NestedRecordBacking -> |page_arena|::arena_push_slice(move arena, "samples/spec/build/foreign_nested_record_backing/fixture"),
+        HostFixtureKind::RetainedMutableBorrow -> |page_arena|::arena_push_slice(move arena, "samples/spec/build/foreign_retained_mutable_borrow/fixture"),
+        HostFixtureKind::RetainedSharedBorrow -> |page_arena|::arena_push_slice(move arena, "samples/spec/build/foreign_retained_shared_borrow/fixture"),
+        HostFixtureKind::DarwinStat -> |page_arena|::arena_push_slice(move arena, "samples/spec/layouts/darwin_stat_abi/fixture"),
+        HostFixtureKind::ZeroLeafArrayStorage -> |page_arena|::arena_push_slice(move arena, "samples/spec/resources/nested_zero_leaf_array_storage/fixture"),
         HostFixtureKind::Memset -> |page_arena|::ArenaGrowOutcome::Ready { arena: move arena },
         HostFixtureKind::RetainedNativeImage -> |page_arena|::ArenaGrowOutcome::Ready { arena: move arena },
         HostFixtureKind::Unknown -> |page_arena|::ArenaGrowOutcome::Ready { arena: move arena }
@@ -359,8 +359,7 @@ public machine build_spec_fixture_prepare(
                     },
                     |page_arena|::ArenaGrowOutcome::Ready { arena as ready_build_file } -> {
                         let arg_build: |page_arena|::TextListOutcome = |page_arena|::text_list_push(move args, "build");
-                        let arg_no_opt: |page_arena|::TextListOutcome = push_list_step(move arg_build, "--no-opt");
-                        let arg_dir_flag: |page_arena|::TextListOutcome = push_list_step(move arg_no_opt, "--build-dir");
+                        let arg_dir_flag: |page_arena|::TextListOutcome = push_list_step(move arg_build, "--build-dir");
                         let arg_dir_value: |page_arena|::TextListOutcome = push_list_step(move arg_dir_flag, out_build_dir);
                         let build_file_full: @[u8] = |pages|::as_slice::<u8>(@ready_build_file.run);
                         let build_file_used: u64 = |page_arena|::minimum_u64(ready_build_file.used_bytes, build_file_full.length);

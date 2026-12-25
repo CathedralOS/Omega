@@ -424,13 +424,13 @@ pub(crate) fn with_prepared_machine<'r, 'module: 'r, Outcome>(
         let (reused_storage_plan, allow_reused_body_facts) = match body_storage {
             Some(super::PassOneBodyStorageFlow::Reuse {
                 saved,
-                allow_body_facts,
+                allow_body_facts: true,
             }) if !saved.storage.uses_overlay_literal
                 && tables.places.len() == saved.places_len
                 && tables.edges.len() == saved.edges_len
                 && tables.invocations.len() == saved.invocations_len =>
             {
-                (Some(saved), allow_body_facts)
+                (Some(saved), true)
             }
             Some(
                 super::PassOneBodyStorageFlow::Capture(_)

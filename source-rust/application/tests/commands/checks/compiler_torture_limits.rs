@@ -39,7 +39,7 @@ fn assert_validated_native_psi_agreement(case_name: &str, files: &[(&str, &str)]
     // 1. Psi interpretation
     let psi_dir = project::stage(&format!("torture-psi-{case_name}"), files);
     let psi_output = omega_cmd(psi_dir.path())
-        .args(["run", "--outputs", "observed", entry])
+        .args(["run", entry])
         .output()
         .expect("omega run executes");
     assert!(
@@ -47,14 +47,8 @@ fn assert_validated_native_psi_agreement(case_name: &str, files: &[(&str, &str)]
         "[{case_name}] Psi run failed:\n{}",
         combined_output(&psi_output)
     );
-    let observed = psi_dir.path().join("observed");
-    let psi_stdout = std::fs::read(observed.join("stdout")).unwrap();
-    let psi_stderr = std::fs::read(observed.join("stderr")).unwrap();
-    let psi_term = std::fs::read_to_string(observed.join("termination.tsv")).unwrap();
-    assert_eq!(
-        psi_term, "psi\treturn\n",
-        "[{case_name}] unexpected Psi termination: {psi_term}"
-    );
+    let psi_stdout = psi_output.stdout;
+    let psi_stderr = psi_output.stderr;
     assert!(
         psi_stdout.is_empty() && psi_stderr.is_empty(),
         "[{case_name}] unexpected Psi output: stdout={psi_stdout:?}, stderr={psi_stderr:?}"
@@ -1160,7 +1154,7 @@ machine main() crashes? Trap reaches |shared|::RightService, |shared|::LeftServi
         }
 
         let psi_run = omega_cmd(&app_dir)
-            .args(["run", "--outputs", "observed", "build.omg"])
+            .args(["run", "build.omg"])
             .output()
             .expect("omega run diamond app");
         assert!(
@@ -1168,9 +1162,10 @@ machine main() crashes? Trap reaches |shared|::RightService, |shared|::LeftServi
             "[{label}] diamond Psi run failed:\n{}",
             combined_output(&psi_run)
         );
-        assert_eq!(
-            std::fs::read_to_string(app_dir.join("observed/termination.tsv")).unwrap(),
-            "psi\treturn\n"
+        assert!(
+            psi_run.stdout.is_empty() && psi_run.stderr.is_empty(),
+            "[{label}] unexpected diamond Psi output:\n{}",
+            combined_output(&psi_run)
         );
 
         let mut build_cmd = omega_cmd(&app_dir);
@@ -1219,14 +1214,7 @@ machine main() crashes? Trap reaches |shared|::RightService, |shared|::LeftServi
         );
 
         let reopen_psi = omega_cmd(&app_dir)
-            .args([
-                "run",
-                "--trusted-artifact",
-                &manifest,
-                "--outputs",
-                "reopened",
-                "product.psi",
-            ])
+            .args(["run", "--trusted-artifact", &manifest, "product.psi"])
             .output()
             .expect("omega run --trusted-artifact");
         assert!(
@@ -1234,9 +1222,10 @@ machine main() crashes? Trap reaches |shared|::RightService, |shared|::LeftServi
             "[{label}] run --trusted-artifact failed:\n{}",
             combined_output(&reopen_psi)
         );
-        assert_eq!(
-            std::fs::read_to_string(app_dir.join("reopened/termination.tsv")).unwrap(),
-            "psi\treturn\n"
+        assert!(
+            reopen_psi.stdout.is_empty() && reopen_psi.stderr.is_empty(),
+            "[{label}] unexpected reopened Psi output:\n{}",
+            combined_output(&reopen_psi)
         );
 
         let mut reopen_native_cmd = omega_cmd(&app_dir);

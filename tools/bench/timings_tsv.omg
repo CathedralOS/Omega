@@ -169,11 +169,23 @@ machine process_line(
         terminates? {
         transition |text|::bytes_starts_with(line, "# omega-timings-counters/1\t") {
             true -> parse_counters_line(line, @mutable out.counters),
-            false -> check_data_row(line, out)
+            false -> check_human_lines(line, out)
         }
     }
 
-    machine check_data_row(
+    machine check_human_lines(
+        line: @[u8],
+        out: @mutable TimingsProfile
+    )
+        requires line.length > 0
+        terminates? {
+        transition line.length >= 15 && |text|::bytes_starts_with(line, "Work counters: ") {
+            true -> parse_human_counters_line(@line[15..line.length], @mutable out.counters),
+            false -> check_human_or_tsv_stage(line, out)
+        }
+    }
+
+    machine check_human_or_tsv_stage(
         line: @[u8],
         out: @mutable TimingsProfile
     )
@@ -181,7 +193,164 @@ machine process_line(
         terminates? {
         transition out.saw_header && line[0] != 35 && out.row_count < MAX_STAGE_ROWS {
             true -> parse_stage_row(line, out),
-            false -> {}
+            false -> check_human_stage(line, out)
+        }
+    }
+
+    machine check_human_stage(
+        line: @[u8],
+        out: @mutable TimingsProfile
+    )
+        requires line.length > 0
+        terminates? {
+        let ms_pos: u64 = find_needle(line, " ms  ", 0);
+        transition line.length >= 5 && ms_pos <= line.length - 5 {
+            false -> {},
+            true -> {
+                let tail: @[u8] = @line[(ms_pos + 5)..line.length];
+                transition |text|::bytes_eq(tail, "total elapsed") {
+                    true -> {
+                        let parsed_total: |text|::ParsedU64 = parse_ms_us(@line[0..ms_pos]);
+                        match parsed_total.ok {
+                            true -> {
+                                out.counters.present = true;
+                                out.counters.total_elapsed_us = parsed_total.value;
+                            },
+                            false -> {}
+                        };
+                    },
+                    false ->
+                        match out.row_count < MAX_STAGE_ROWS {
+                            true -> parse_human_stage_row(@line[0..ms_pos], tail, out),
+                            false -> {}
+                        }
+                }
+            }
+        }
+    }
+}
+
+machine find_needle(
+    haystack: @[u8],
+    needle: @[u8],
+    position: u64
+) -> u64
+    requires position <= haystack.length
+    ensures result <= haystack.length
+    terminates? {
+    transition needle.length == 0 || haystack.length < needle.length || position > haystack.length - needle.length {
+        true -> haystack.length,
+        false ->
+            match |text|::bytes_starts_with(@haystack[position..haystack.length], needle) {
+                true -> position,
+                false -> find_needle(haystack, needle, position + 1)
+            }
+    }
+}
+
+machine parse_ms_us(
+    raw: @[u8]
+) -> |text|::ParsedU64
+    terminates? {
+    let start: u64 = skip_spaces(raw, 0);
+    let dot: u64 = |text|::find_byte(raw, start, 46);
+    transition dot >= raw.length || dot == start || dot + 1 >= raw.length {
+        true -> |text|::ParsedU64 { ok: false, value: 0 },
+        false -> {
+            let whole: |text|::ParsedU64 = |text|::parse_u64(@raw[start..dot]);
+            let frac: |text|::ParsedU64 = |text|::parse_u64(@raw[(dot + 1)..raw.length]);
+            match whole.ok && frac.ok {
+                true -> |text|::ParsedU64 { ok: true, value: whole.value *| 1000 +| frac.value },
+                false -> |text|::ParsedU64 { ok: false, value: 0 }
+            }
+        }
+    }
+
+    machine skip_spaces(
+        bytes: @[u8],
+        position: u64
+    ) -> u64
+        requires position <= bytes.length
+        ensures result <= bytes.length
+        terminates by bytes.length - position {
+        transition position >= bytes.length || bytes[position] != 32 {
+            true -> position,
+            false -> skip_spaces(bytes, position + 1)
+        }
+    }
+}
+
+machine parse_human_counters_line(
+    line: @[u8],
+    counters: @mutable WorkCounters
+)
+    terminates? {
+    counters.present = true;
+    walk_space_fields(line, 0, counters);
+
+    machine walk_space_fields(
+        text: @[u8],
+        position: u64,
+        counters: @mutable WorkCounters
+    )
+        requires position <= text.length
+        terminates? {
+        transition position >= text.length {
+            true -> {},
+            false -> {
+                let space: u64 = |text|::find_byte(text, position, 32);
+                apply_counter_kv(@text[position..space], counters);
+                let next_pos: u64 = match space < text.length {
+                    true -> space + 1,
+                    false -> text.length
+                };
+                walk_space_fields(text, next_pos, counters)
+            }
+        }
+    }
+}
+
+machine parse_human_stage_row(
+    ms_text: @[u8],
+    tail: @[u8],
+    out: @mutable TimingsProfile
+)
+    requires out.row_count < MAX_STAGE_ROWS
+    terminates? {
+    let slash: u64 = find_needle(tail, " / ", 0);
+    let n_pos: u64 = match tail.length >= 3 && slash <= tail.length - 3 {
+        true -> find_needle(tail, "  [n=", slash + 3),
+        false -> tail.length
+    };
+    let n_end: u64 = match tail.length >= 5 && n_pos <= tail.length - 5 {
+        true -> |text|::find_byte(tail, n_pos + 5, 93),
+        false -> tail.length
+    };
+    let parsed_us: |text|::ParsedU64 = parse_ms_us(ms_text);
+    transition parsed_us.ok && slash < tail.length && tail.length >= 3 && slash <= tail.length - 3 && slash + 3 <= n_pos && tail.length >= 5 && n_pos <= tail.length - 5
+            && n_pos + 5 <= n_end && n_end < tail.length {
+        false -> {},
+        true -> {
+            let parsed_n: |text|::ParsedU64 = |text|::parse_u64(@tail[(n_pos + 5)..n_end]);
+            match parsed_n.ok {
+                false -> {},
+                true -> {
+                    out.saw_header = true;
+                    let idx: u64 = out.row_count;
+                    out.rows[idx].scope_len = |text|::copy_slice_clamped(@tail[0..slash], @mutable out.rows[idx].scope[..]);
+                    out.rows[idx].stage_len = |text|::copy_slice_clamped(@tail[(slash + 3)..n_pos], @mutable out.rows[idx].stage[..]);
+                    out.rows[idx].elapsed_us = parsed_us.value;
+                    out.rows[idx].measurements = parsed_n.value;
+                    out.rows[idx].has_input = false;
+                    out.rows[idx].input_units = 0;
+                    out.rows[idx].input_kind_len = 0;
+                    out.rows[idx].has_output = false;
+                    out.rows[idx].output_units = 0;
+                    out.rows[idx].output_kind_len = 0;
+                    out.total_stage_us = out.total_stage_us +| parsed_us.value;
+                    out.row_count = idx + 1;
+                }
+            };
         }
     }
 }

@@ -48,9 +48,7 @@ export OMEGA_ALPHA_SEED
 GATE_BUILD_DIR="$SUBSTITUTION_TMP/gate-build"
 GATE_BUILD_HOST=$(to_host_path "$GATE_BUILD_DIR")
 GATE_MANIFEST_HOST=$(to_host_path "$GATE_DIR/runner/build.omg")
-if ! "$OMEGA_CLI" build --build-dir "$GATE_BUILD_HOST" "$GATE_MANIFEST_HOST" >/dev/null 2>&1; then
-    "$OMEGA_CLI" build --no-opt --build-dir "$GATE_BUILD_HOST" "$GATE_MANIFEST_HOST" >/dev/null
-fi
+"$OMEGA_CLI" build --build-dir "$GATE_BUILD_HOST" "$GATE_MANIFEST_HOST" >/dev/null
 GATE_EXE="$GATE_BUILD_DIR/omega-program"
 if [ -x "$GATE_BUILD_DIR/omega-program.exe" ]; then
     GATE_EXE="$GATE_BUILD_DIR/omega-program.exe"

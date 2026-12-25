@@ -39,26 +39,16 @@ fn check_program(case: &str, files: &[(&str, &str)], stdout: &[u8], expected_exi
             "linux_riscv64",
             "--psi-work-budget",
             "500000",
-            "--outputs",
-            "observed",
             program_source(root),
         ],
     );
-    assert_eq!(psi.status.code(), Some(0), "{case}: {psi:?}");
-    let observed = root.join("observed");
-    let psi_stdout = fs::read(observed.join("stdout")).unwrap();
-    let psi_stderr = fs::read(observed.join("stderr")).unwrap();
-    // With --outputs the CLI reports whether it wrote the observations. The
-    // guest's termination and exit status live in the observation itself.
-    let termination = match expected_exit {
-        Some(code) => format!("psi\texit\t{code}\n"),
-        None => "psi\treturn\n".to_owned(),
-    };
     assert_eq!(
-        fs::read_to_string(observed.join("termination.tsv")).unwrap(),
-        termination,
+        psi.status.code(),
+        Some(expected_exit.unwrap_or(0)),
         "{case}: {psi:?}"
     );
+    let psi_stdout = psi.stdout.clone();
+    let psi_stderr = psi.stderr.clone();
     assert_eq!(psi_stdout, stdout, "{case}: {psi:?}");
     assert!(psi_stderr.is_empty(), "{case}: {psi_stderr:?}");
 

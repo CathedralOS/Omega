@@ -10,16 +10,12 @@
 // unless `--psi-work-budget` overrides it. Scratch directories try the system
 // temp dir first and fall back to a private per-invocation directory in the
 // current working directory when confined environments (such as Windows
-// `ProgramLaunch`) deny access to `C:\Windows`. When `--keep` is set, we write
-// retained artifacts and observation files only after a completed run so
-// refused or failed installations do not leave misleading outputs behind.
-mod cases;
+// `ProgramLaunch`) deny access to `C:\Windows`.
 mod compilation;
 mod contained;
 mod psi;
 mod retained_artifacts;
 
-pub use cases::{CaseRunRequest, run_project_cases};
 pub(crate) use omega::observation::{PsiTermination, TerminalOutcome};
 
 use diagnostics::Diagnostic;
@@ -93,14 +89,12 @@ pub struct RunRequest {
 }
 
 pub struct RunOutcome {
-    pub build_dir: PathBuf, // Removed on return unless keep_artifacts was requested.
     pub execution: TerminalOutcome,
 }
 
 #[derive(Debug)]
 pub enum RunError {
     TemporaryStorage(std::io::Error),
-    StandardInput(std::io::Error),
     ReferenceOutput(std::io::Error),
     Compilation(Vec<Diagnostic>),
 }
@@ -110,9 +104,6 @@ impl std::fmt::Display for RunError {
         match self {
             Self::TemporaryStorage(error) => {
                 write!(formatter, "cannot create run output directory: {error}")
-            }
-            Self::StandardInput(error) => {
-                write!(formatter, "cannot prepare run standard input: {error}")
             }
             Self::ReferenceOutput(error) => {
                 write!(formatter, "cannot retain Psi run output: {error}")
@@ -220,7 +211,6 @@ pub fn execute_prepared_project(prepared: PreparedProjectRun) -> Result<RunOutco
     } = prepared;
     let Some(report) = report else {
         return Ok(RunOutcome {
-            build_dir,
             execution: TerminalOutcome::Completed(terminal_runtime::TerminalRuntimeObservation {
                 synchronization_dispatch: "".into(),
                 files: Default::default(),
@@ -260,10 +250,7 @@ pub fn execute_prepared_project(prepared: PreparedProjectRun) -> Result<RunOutco
         retained_artifacts::retain(&report, &build_dir)?;
         retain_terminal_observation(&build_dir, observation, psi_work_budget)?;
     }
-    Ok(RunOutcome {
-        build_dir,
-        execution: outcome,
-    })
+    Ok(RunOutcome { execution: outcome })
 }
 
 fn retain_terminal_observation(

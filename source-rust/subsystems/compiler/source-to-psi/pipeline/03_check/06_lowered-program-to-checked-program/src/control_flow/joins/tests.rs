@@ -1208,3 +1208,54 @@ fn short_circuit_choice_proves_exact_cast_across_a_field_read() {
         );
     }
 }
+
+#[test]
+fn fit_inferred_predicate_trims_oversized_conjunction_arms_instead_of_dropping_disjunction() {
+    use semantic_vocabulary::{IntegerSign, IntegerType, IntegerValue};
+
+    let integer = IntegerType::new(IntegerSign::Unsigned, 64).unwrap();
+    let unsigned_ty = ScalarType::Integer(integer);
+    let flag = ScalarTerm::value(ValueId::new(1).unwrap(), ScalarType::Boolean);
+    let output = ScalarTerm::value(ValueId::new(2).unwrap(), unsigned_ty);
+    let lit = |number: u128| ScalarTerm::integer(integer, IntegerValue::Unsigned(number)).unwrap();
+
+    // Build an oversized nested disjunction inside the false arm (mimicking
+    // repeated dominating-invariant denotation across sequential `match flag`
+    // joins). Without arm trimming, the outer disjunction exceeds
+    // `PredicateBudget` and would be dropped to `Truth`.
+    let nested_bloat = Proposition::Disjunction(
+        (0..1500u128)
+            .map(|number| Proposition::Equal(output.clone(), lit(number + 100)))
+            .collect(),
+    );
+    let true_arm = Proposition::Conjunction(vec![
+        Proposition::Equal(flag.clone(), ScalarTerm::Boolean(true)),
+        Proposition::Equal(output.clone(), lit(7)),
+    ]);
+    let false_arm = Proposition::Conjunction(vec![
+        Proposition::Equal(flag.clone(), ScalarTerm::Boolean(false)),
+        Proposition::Equal(output.clone(), lit(0)),
+        nested_bloat,
+    ]);
+    let oversized_join = Proposition::Disjunction(vec![true_arm.clone(), false_arm]);
+    assert!(
+        proof_admission::check_predicate_evaluation_size(std::iter::once(&oversized_join)).is_err()
+    );
+
+    let fitted = super::inference::fit_inferred_predicate(None, oversized_join);
+    assert!(
+        proof_admission::check_predicate_evaluation_size(std::iter::once(&fitted)).is_ok(),
+        "trimmed disjunction must fit kernel predicate budget"
+    );
+    let expected_false_arm = connective(
+        vec![
+            Proposition::Equal(flag, ScalarTerm::Boolean(false)),
+            Proposition::Equal(output, lit(0)),
+        ],
+        true,
+    );
+    assert_eq!(
+        fitted,
+        connective(vec![true_arm, expected_false_arm], false)
+    );
+}

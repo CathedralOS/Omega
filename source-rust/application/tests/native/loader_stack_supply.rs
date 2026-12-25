@@ -160,10 +160,13 @@ fn linux_large_cli_entry_preserves_the_argument_view() {
             _ -> { crash Trap; }
         }
     }"#;
-    let build = include_str!("../fixtures/arguments/run/linux_cli_entry/build.omg");
+    let build = include_str!("../fixtures/arguments/run/linux_cli_entry/build.omg").replace(
+        "plan.product = BuildProduct::Application { name: \"linux_cli_entry\" };",
+        "plan.product = BuildProduct::Application { name: \"linux_cli_entry\" };\n    Optimizations::disable_all(@mutable plan.optimizations);",
+    );
     let scratch = project::stage(
         "large-cli-stack",
-        &[("build.omg", build), ("main.omg", main)],
+        &[("build.omg", &build), ("main.omg", main)],
     );
     let target = if cfg!(target_arch = "x86_64") {
         "linux_x86_64"
@@ -174,7 +177,6 @@ fn linux_large_cli_entry_preserves_the_argument_view() {
         scratch.path(),
         &[
             "build",
-            "--no-opt",
             "--target",
             target,
             "--build-dir",

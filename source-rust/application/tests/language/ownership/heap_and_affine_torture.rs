@@ -74,7 +74,7 @@ fn assert_fails_closed(case_name: &str, files: &[(&str, &str)], entry: &str) {
 fn assert_project_native_psi_parity(case_name: &str, files: &[(&str, &str)]) {
     let scratch_psi = program::project::stage(case_name, files);
     let psi_output = omega_command(scratch_psi.path())
-        .args(["run", "--outputs", "observed", "build.omg"])
+        .args(["run", "build.omg"])
         .output()
         .expect("omega run executes");
     let psi_report = assert_no_ice(case_name, &psi_output);
@@ -82,18 +82,9 @@ fn assert_project_native_psi_parity(case_name: &str, files: &[(&str, &str)]) {
         psi_output.status.success(),
         "Psi execution failed for `{case_name}`:\n{psi_report}"
     );
-    let observations = scratch_psi.path().join("observed");
-    for stream in ["stdout", "stderr"] {
-        let bytes = std::fs::read(observations.join(stream)).unwrap();
-        assert!(
-            bytes.is_empty(),
-            "unexpected Psi {stream} for `{case_name}`: {bytes:?}"
-        );
-    }
-    let termination = std::fs::read_to_string(observations.join("termination.tsv")).unwrap();
-    assert_eq!(
-        termination, "psi\treturn\n",
-        "unexpected Psi termination for `{case_name}`:\n{psi_report}"
+    assert!(
+        psi_output.stdout.is_empty() && psi_output.stderr.is_empty(),
+        "unexpected Psi output for `{case_name}`:\n{psi_report}"
     );
 
     let scratch_native = program::project::stage(case_name, files);

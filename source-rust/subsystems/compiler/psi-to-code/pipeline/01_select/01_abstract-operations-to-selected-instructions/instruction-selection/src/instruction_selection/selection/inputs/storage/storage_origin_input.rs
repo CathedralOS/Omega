@@ -1007,7 +1007,16 @@ fn collect_calls(
                         _ => return Err(SelectedInstructionError::custody()),
                     }
                 }
-                I::EstablishZeroedStructural { .. } => visited.origin(),
+                I::EstablishZeroedStructural { .. }
+                | I::EstablishActivationClaim { .. }
+                | I::EstablishNativeCodeLayout { .. } => visited.origin(),
+                I::SplitActivationClaim { source: parent, .. } => {
+                    collect_calls(geometry, parent, visited, calls)?;
+                }
+                I::MergeActivationClaim { lower, upper, .. } => {
+                    collect_calls(geometry, lower, visited, calls)?;
+                    collect_calls(geometry, upper, visited, calls)?;
+                }
                 I::EstablishStructuralLocal { .. } => {
                     let has_borrowed = contains_borrowed_storage(
                         function.geometry(),

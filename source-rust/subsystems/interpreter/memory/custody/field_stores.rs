@@ -26,7 +26,10 @@ impl TerminalExecution<'_> {
         let parameter = machine.structural_parameter(destination);
         let owned_affine = if let Some(parameter) = parameter {
             parameter.access == StructuralAccess::Owned
-                && parameter.multiplicity == StructuralMultiplicity::Affine
+                && matches!(
+                    parameter.multiplicity,
+                    StructuralMultiplicity::Affine | StructuralMultiplicity::Linear
+                )
         } else {
             let declaration = machine.structural_place(destination).ok_or(malformed())?;
             let StructuralPlaceKind::OperationResult {
@@ -43,9 +46,12 @@ impl TerminalExecution<'_> {
             if result.place != destination || result.structural_type != structural_type {
                 return Err(malformed());
             }
-            result.multiplicity == StructuralMultiplicity::Affine
+            matches!(
+                result.multiplicity,
+                StructuralMultiplicity::Affine | StructuralMultiplicity::Linear
+            )
         };
-        if !owned_affine {
+        if !owned_affine || self.linear_homes.contains_key(&destination) {
             return Ok(());
         }
         let root = self.structural_value(destination)?;

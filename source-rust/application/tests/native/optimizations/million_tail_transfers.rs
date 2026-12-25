@@ -127,19 +127,10 @@ fn verify_transfers(states: &[&str]) {
         command.current_dir(root).stdin(Stdio::null());
         command
     };
-    // Separate guest streams from compiler diagnostics.
-    let psi = omega()
-        .args(["run", "--outputs", "observed", "build.omg"])
-        .output()
-        .unwrap();
+    let psi = omega().args(["run", "build.omg"]).output().unwrap();
     assert_eq!(psi.status.code(), Some(0), "{psi:?}");
-    let observed = root.join("observed");
-    assert_eq!(
-        std::fs::read(observed.join("termination.tsv")).unwrap(),
-        b"psi\treturn\n"
-    );
-    let stdout = std::fs::read(observed.join("stdout")).unwrap();
-    let stderr = std::fs::read(observed.join("stderr")).unwrap();
+    let stdout = psi.stdout;
+    let stderr = psi.stderr;
     let expected = expected_output(states.len() as u64);
     assert_eq!(stdout, expected.as_bytes());
     assert!(stderr.is_empty(), "{stderr:?}");
@@ -153,21 +144,22 @@ fn verify_transfers(states: &[&str]) {
         ("preallocation", PreAllocationSlice),
     ] {
         let mut plan = BUILD.trim_end().strip_suffix('}').unwrap().to_owned();
-        for rule in composable_full_opt_rules(TargetProfile::host(), profile) {
-            writeln!(
-                plan,
-                "    Optimizations::enable(@mutable builder.optimizations, Optimization::{});",
-                rule.build_case_name()
-            )
-            .unwrap();
+        if mode == "no-opt" {
+            plan.push_str("    Optimizations::disable_all(@mutable builder.optimizations);\n");
+        } else {
+            for rule in composable_full_opt_rules(TargetProfile::host(), profile) {
+                writeln!(
+                    plan,
+                    "    Optimizations::enable(@mutable builder.optimizations, Optimization::{});",
+                    rule.build_case_name()
+                )
+                .unwrap();
+            }
         }
         plan.push_str("}\n");
         std::fs::write(&build_path, plan).unwrap();
         let mut command = omega();
         command.args(["build", "--every-validator"]);
-        if mode == "no-opt" {
-            command.arg("--no-opt");
-        }
         let build = command
             .args(["--build-dir", mode, "--report-file", "report", "build.omg"])
             .output()

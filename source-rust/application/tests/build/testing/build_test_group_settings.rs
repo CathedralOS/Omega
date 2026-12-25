@@ -183,15 +183,7 @@ machine build(builder: @mutable BuildPlan) {
     );
     let (success, output) = project::status(&project::omega(
         package.path(),
-        &[
-            "run",
-            "--tests",
-            "--target",
-            "linux_x86_64",
-            "--outputs",
-            "observations",
-            "build.omg",
-        ],
+        &["run", "--tests", "--target", "linux_x86_64", "build.omg"],
     ));
     assert!(!success, "{output}");
     assert!(
@@ -199,5 +191,4 @@ machine build(builder: @mutable BuildPlan) {
         "{output}"
     );
     assert!(output.contains("passed on Psi interpreter"), "{output}");
-    assert!(!package.path().join("observations").exists());
 }

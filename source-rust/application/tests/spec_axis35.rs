@@ -89,30 +89,13 @@ fn compare(source: &str, build: Option<&str>, input: &[u8], expected: i32) {
         "{native:?}"
     );
 
-    // Keep compiler warnings separate from the program's own streams.
     let psi = run(
-        Command::new(env!("CARGO_BIN_EXE_omega")).args(["run", "--outputs", "observed", entry]),
+        Command::new(env!("CARGO_BIN_EXE_omega")).args(["run", entry]),
         root,
     );
-    assert!(psi.status.success(), "{psi:?}");
-    let observed = root.join("observed");
-    let termination = if expected == 0 {
-        "psi\treturn\n".to_owned()
-    } else {
-        format!("psi\texit\t{expected}\n")
-    };
-    assert_eq!(
-        std::fs::read_to_string(observed.join("termination.tsv")).unwrap(),
-        termination
-    );
-    assert_eq!(
-        std::fs::read(observed.join("stdout")).unwrap(),
-        native.stdout
-    );
-    assert_eq!(
-        std::fs::read(observed.join("stderr")).unwrap(),
-        native.stderr
-    );
+    assert_eq!(psi.status.code(), Some(expected), "{psi:?}");
+    assert_eq!(psi.stdout, native.stdout);
+    assert_eq!(psi.stderr, native.stderr);
 }
 
 #[test]
@@ -273,8 +256,14 @@ fn macho_stack_size(image: &[u8]) -> u64 {
 #[test]
 fn macos_grows_the_loader_stack_only_when_the_checked_path_exceeds_the_default() {
     let source = include_str!("fixtures/effects_and_resources/accept/entry/main.omg");
-    let stack = |target: &str, no_opt: bool, length: usize| {
-        let plan = streams(target);
+    let stack = |target: &str, disable_optimizations: bool, length: usize| {
+        let mut plan = streams(target);
+        if disable_optimizations {
+            plan = plan.replace(
+                "    Build::bind(",
+                "    Optimizations::disable_all(@mutable builder.optimizations);\n    Build::bind(",
+            );
+        }
         let program = source
             .replace("8322824", &length.to_string())
             .replace("8322823", &(length - 1).to_string());
@@ -282,27 +271,27 @@ fn macos_grows_the_loader_stack_only_when_the_checked_path_exceeds_the_default()
             "entry-stack",
             &[("main.omg", &program), ("build.omg", &plan)],
         );
-        let mut arguments = vec![
+        let arguments = [
             "build",
             "--target",
             target,
             "--every-validator",
             "--build-dir",
             "out",
+            "build.omg",
         ];
-        if no_opt {
-            arguments.push("--no-opt");
-        }
-        arguments.push("build.omg");
         let output = project::omega(scratch.path(), &arguments);
         assert!(output.status.success(), "{output:?}");
         macho_stack_size(&std::fs::read(scratch.path().join("out/omega-program")).unwrap())
     };
     // Inlining shortens the call path. LC_MAIN stays zero at each exact
     // boundary and requests one extra 64 KiB granule on the next byte.
-    for (no_opt, last_byte) in [(true, 8_322_824), (false, 8_322_968)] {
-        assert_eq!(stack("macos_arm64", no_opt, last_byte), 0);
-        assert_eq!(stack("macos_arm64", no_opt, last_byte + 1), 8_454_144);
+    for (disable_optimizations, last_byte) in [(true, 8_322_824), (false, 8_322_968)] {
+        assert_eq!(stack("macos_arm64", disable_optimizations, last_byte), 0);
+        assert_eq!(
+            stack("macos_arm64", disable_optimizations, last_byte + 1),
+            8_454_144
+        );
     }
     assert_eq!(stack("macos_x86_64", false, 4096), 0);
     assert_eq!(stack("macos_x86_64", false, 9_000_000), 9_109_504);

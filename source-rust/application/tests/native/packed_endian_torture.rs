@@ -4,7 +4,7 @@
 //
 // Every positive case asserts bit-exact stdout and exit-code agreement across:
 //   1. Psi interpreter (`omega run`)
-//   2. Native `--no-opt --every-validator`
+//   2. Native `Optimizations::disable_all` `--every-validator`
 //   3. Native full optimizations `--every-validator`
 //
 // Negative controls verify fail-closed refusal (0 ICEs, non-zero exit) for
@@ -65,6 +65,7 @@ fn build_and_run_native(
     project_directory: &Path,
     library_root: &Path,
     extra_arguments: &[&str],
+    manifest: &str,
 ) -> project::BuiltProgram {
     let mut command = std::process::Command::new(env!("CARGO_BIN_EXE_omega"));
     command.arg("build");
@@ -72,7 +73,7 @@ fn build_and_run_native(
         command.arg(argument);
     }
     command
-        .arg("build.omg")
+        .arg(manifest)
         .current_dir(project_directory)
         .env("OMEGA_LIBRARY_ROOT", library_root);
     project::build_and_run_command(&mut command)
@@ -80,9 +81,17 @@ fn build_and_run_native(
 
 fn assert_psi_and_native_agree(case_name: &str, build_source: &str, main_source: &str) {
     let library_root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../source/library");
+    let build_disabled = build_source.replace(
+        "    Build::bind(",
+        "    Optimizations::disable_all(@mutable builder.optimizations);\n    Build::bind(",
+    );
     let scratch = project::stage(
         case_name,
-        &[("build.omg", build_source), ("main.omg", main_source)],
+        &[
+            ("build.omg", build_source),
+            ("build_disabled.omg", &build_disabled),
+            ("main.omg", main_source),
+        ],
     );
 
     let psi_output = run_psi(scratch.path(), &library_root);
@@ -93,14 +102,16 @@ fn assert_psi_and_native_agree(case_name: &str, build_source: &str, main_source:
         String::from_utf8_lossy(&psi_output.stderr)
     );
 
-    for (label, flags) in [
-        (
-            "native --no-opt --every-validator",
-            &["--no-opt", "--every-validator"][..],
-        ),
-        ("native --every-validator", &["--every-validator"][..]),
+    for (label, manifest) in [
+        ("native disable_all --every-validator", "build_disabled.omg"),
+        ("native --every-validator", "build.omg"),
     ] {
-        let built = build_and_run_native(scratch.path(), &library_root, flags);
+        let built = build_and_run_native(
+            scratch.path(),
+            &library_root,
+            &["--every-validator"],
+            manifest,
+        );
         assert!(
             built.compiler.status.success(),
             "[{case_name}] {label} build failed:\nstdout: {}\nstderr: {}",

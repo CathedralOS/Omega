@@ -1,7 +1,7 @@
 // Deterministic IEEE-754 floating-point torture suite covering f32 and f64
 // across signed zeros, infinities, NaNs, subnormals, gradual underflow,
 // f64->f32 round-to-nearest-even ties, and exact float<->integer boundary
-// conversions. Every case runs under Psi, native --no-opt --every-validator,
+// conversions. Every case runs under Psi, native disable_all --every-validator,
 // and native full-opt --every-validator, asserting bit-exact to_bits()
 // agreement between Native and Psi as well as independent IEEE-754 expectations.
 
@@ -30,7 +30,7 @@ fn build_omg(name: &str, enable_full_opts: bool) -> String {
              \x20   Optimizations::enable(@mutable builder.optimizations, Optimization::SelectedPackedVectorPromotion);\n"
         )
     } else {
-        String::new()
+        "    Optimizations::disable_all(@mutable builder.optimizations);\n".to_string()
     };
 
     format!(
@@ -192,7 +192,7 @@ fn run_torture_case(name: &str, main_omg: &str, expected_lines: &[(&str, &str)])
         .map(|(tag, val)| format!("{tag}={val}\n"))
         .collect::<String>();
 
-    // 1. Run under Psi and native --no-opt --every-validator.
+    // 1. Run under Psi and native disable_all --every-validator.
     let project_no_opt = stage(
         &format!("{name}_no_opt"),
         &[
@@ -220,22 +220,22 @@ fn run_torture_case(name: &str, main_omg: &str, expected_lines: &[(&str, &str)])
 
     let mut no_opt_cmd = Command::new(env!("CARGO_BIN_EXE_omega"));
     no_opt_cmd
-        .args(["build", "--no-opt", "--every-validator", "build.omg"])
+        .args(["build", "--every-validator", "build.omg"])
         .current_dir(project_no_opt.path())
         .stdin(Stdio::null());
     let built_no_opt = build_and_run_command(&mut no_opt_cmd);
     assert!(
         built_no_opt.compiler.status.success(),
-        "[{name}] native --no-opt --every-validator build failed:\nstdout:\n{}\nstderr:\n{}",
+        "[{name}] native disable_all --every-validator build failed:\nstdout:\n{}\nstderr:\n{}",
         String::from_utf8_lossy(&built_no_opt.compiler.stdout),
         String::from_utf8_lossy(&built_no_opt.compiler.stderr),
     );
     let native_no_opt = built_no_opt
         .execution
-        .expect("native --no-opt executable must run");
+        .expect("native disable_all executable must run");
     assert!(
         native_no_opt.status.success(),
-        "[{name}] native --no-opt executable failed ({:?}):\nstdout:\n{}\nstderr:\n{}",
+        "[{name}] native disable_all executable failed ({:?}):\nstdout:\n{}\nstderr:\n{}",
         native_no_opt.status.code(),
         String::from_utf8_lossy(&native_no_opt.stdout),
         String::from_utf8_lossy(&native_no_opt.stderr),

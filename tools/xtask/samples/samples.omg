@@ -619,70 +619,11 @@ machine file_sha256_round_constant(
     requires round_index < 64u64
     reaches none {
     let constants: [u32; 64] = [
-        1116352408,
-        1899447441,
-        3049323471,
-        3921009573,
-        961987163,
-        1508970993,
-        2453635748,
-        2870763221,
-        3624381080,
-        310598401,
-        607225278,
-        1426881987,
-        1925078388,
-        2162078206,
-        2614888103,
-        3248222580,
-        3835390401,
-        4022224774,
-        264347078,
-        604807628,
-        770255983,
-        1249150122,
-        1555081692,
-        1996064986,
-        2554220882,
-        2821834349,
-        2952996808,
-        3210313671,
-        3336571891,
-        3584528711,
-        113926993,
-        338241895,
-        666307205,
-        773529912,
-        1294757372,
-        1396182291,
-        1695183700,
-        1986661051,
-        2177026350,
-        2456956037,
-        2730485921,
-        2820302411,
-        3259730800,
-        3345764771,
-        3516065817,
-        3600352804,
-        4094571909,
-        275423344,
-        430227734,
-        506948616,
-        659060556,
-        883997877,
-        958139571,
-        1322822218,
-        1537002063,
-        1747873779,
-        1955562222,
-        2024104815,
-        2227730452,
-        2361852424,
-        2428436474,
-        2756734187,
-        3204031479,
-        3329325298
+        1116352408, 1899447441, 3049323471, 3921009573, 961987163, 1508970993, 2453635748, 2870763221, 3624381080, 310598401, 607225278, 1426881987, 1925078388,
+        2162078206, 2614888103, 3248222580, 3835390401, 4022224774, 264347078, 604807628, 770255983, 1249150122, 1555081692, 1996064986, 2554220882, 2821834349,
+        2952996808, 3210313671, 3336571891, 3584528711, 113926993, 338241895, 666307205, 773529912, 1294757372, 1396182291, 1695183700, 1986661051, 2177026350,
+        2456956037, 2730485921, 2820302411, 3259730800, 3345764771, 3516065817, 3600352804, 4094571909, 275423344, 430227734, 506948616, 659060556, 883997877,
+        958139571, 1322822218, 1537002063, 1747873779, 1955562222, 2024104815, 2227730452, 2361852424, 2428436474, 2756734187, 3204031479, 3329325298
     ];
     constants[round_index] as + |numeric_policy|::Wrapping
 }
@@ -6798,7 +6739,7 @@ public machine run_sample_gate_cli(
                     |host_io|::EnvReadOutcome::Missing -> false,
                     |host_io|::EnvReadOutcome::Failed -> false
                 };
-                match resolve_observer_binary() {
+                match resolve_observer_binary(repo_root) {
                     |page_arena|::ArenaOpenOutcome::Failed -> {
                         |stderr|::ErrorConsole::write_line("sample-gate: cannot resolve current executable");
                         |page_arena|::arena_close(move cache_directory_arena);
@@ -6901,15 +6842,47 @@ public machine run_sample_gate_cli(
     }
 
     machine resolve_observer_binary(
+        repo_root: @[u8]
     ) -> |page_arena|::ArenaOpenOutcome
         reaches |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments
         crashes? Trap
         crashes? Abort {
         transition |host_io|::read_executable_path_exact() {
-            |host_io|::EnvReadOutcome::Ready { arena } -> |page_arena|::ArenaOpenOutcome::Ready { arena: move arena },
+            |host_io|::EnvReadOutcome::Ready { arena } ->
+                match path_arena_is_absolute(@arena) {
+                    true -> |page_arena|::ArenaOpenOutcome::Ready { arena: move arena },
+                    false -> {
+                        let joined: |page_arena|::ArenaOpenOutcome = join_relative_executable_path(repo_root, @arena);
+                        |page_arena|::arena_close(move arena);
+                        joined
+                    }
+                },
             |host_io|::EnvReadOutcome::Missing -> |page_arena|::ArenaOpenOutcome::Failed,
             |host_io|::EnvReadOutcome::Failed -> |page_arena|::ArenaOpenOutcome::Failed
         }
+    }
+
+    machine path_arena_is_absolute(
+        arena: @|page_arena|::PageArena
+    ) -> bool8
+        reaches none {
+        let raw_path: @[u8] = arena_slice(arena);
+        (raw_path.length >= 1u64 && (raw_path[0u64] == 47u8 || raw_path[0u64] == 92u8)) || (raw_path.length >= 2u64 && raw_path[1u64] == 58u8)
+    }
+
+    machine join_relative_executable_path(
+        repo_root: @[u8],
+        arena: @|page_arena|::PageArena
+    ) -> |page_arena|::ArenaOpenOutcome
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        let raw_path: @[u8] = arena_slice(arena);
+        let relative_slice: @[u8] = match raw_path.length >= 2u64 && raw_path[0u64] == 46u8 && (raw_path[1u64] == 47u8 || raw_path[1u64] == 92u8) {
+            true -> @raw_path[2u64..raw_path.length],
+            false -> raw_path
+        };
+        join_path_open(repo_root, relative_slice)
     }
 
     machine execute_with_cache_and_observer(
@@ -6957,7 +6930,10 @@ public machine run_sample_gate_cli(
             is_windows_host
         );
         transition pool_outcome {
-            PrebuiltFixturePoolOutcome::Failed -> 4i32,
+            PrebuiltFixturePoolOutcome::Failed -> {
+                |stderr|::ErrorConsole::write_line("sample-gate: failed preparing shared foreign-fixture pool");
+                4i32
+            },
             PrebuiltFixturePoolOutcome::Ready { pool } ->
                 match |page_arena|::open_arena(4096u64) {
                     |page_arena|::ArenaOpenOutcome::Failed -> {

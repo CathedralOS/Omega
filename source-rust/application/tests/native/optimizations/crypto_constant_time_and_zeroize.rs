@@ -30,7 +30,7 @@
 //    - RFC 8439 ChaCha20 block + stream encrypt/decrypt round-trip + bundled
 //      `core::cryptography::blake3` digest + constant-time tag comparison +
 //      constant-time conditional buffer select + atomic key zeroization produce
-//      bit-exact `Psi == Native(--no-opt) == Native(full-opt)` with
+//      bit-exact `Psi == Native(disable_all) == Native(full-opt)` with
 //      `--every-validator` across all three composable optimization profiles.
 
 use compiler::stage_validators::StageValidatorRequest;
@@ -1184,7 +1184,7 @@ public machine main() reaches |process_authority|::StandardOutput {
         "expected trailing ct_compare(eq=00, neq=01) + zeroize(00), got `{psi_stdout}`"
     );
 
-    // Leg 2: Native(--no-opt) + --every-validator.
+    // Leg 2: Native(disable_all) + --every-validator.
     let noopt_exe =
         build_with_every_validator(&root.join("build_noopt.omg"), host, &root.join("out_noopt"));
     let noopt_run = Command::new(&noopt_exe)
@@ -1196,7 +1196,7 @@ public machine main() reaches |process_authority|::StandardOutput {
     let noopt_stdout = String::from_utf8(noopt_run.stdout).expect("no-opt stdout utf8");
     assert_eq!(
         psi_stdout, noopt_stdout,
-        "Psi != Native(--no-opt) on ChaCha20+BLAKE3+CT round-trip"
+        "Psi != Native(disable_all) on ChaCha20+BLAKE3+CT round-trip"
     );
 
     // Leg 3: Native(full-opt) + --every-validator across all 3 composable profiles.

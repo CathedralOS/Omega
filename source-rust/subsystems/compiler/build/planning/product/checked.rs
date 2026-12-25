@@ -291,11 +291,12 @@ impl ProductStage<'_> {
                                 let selected = requested.contains(&target);
                                 let result = publication
                                     .and_then(|publication| {
-                                        self.program_for_deployment(
+                                        self.program_for_deployment_consent(
                                             target,
                                             publication,
                                             Vec::new(),
                                             None,
+                                            selected,
                                         )
                                     })
                                     .and_then(|program| {

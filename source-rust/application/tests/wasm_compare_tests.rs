@@ -169,11 +169,8 @@ fn assert_omega_run_agrees_with_wasmtime(
             )
         });
 
-    let psi_out = dir.path().join("psi_out");
     let psi = Command::new(env!("CARGO_BIN_EXE_omega"))
-        .args(["run", "--outputs"])
-        .arg(&psi_out)
-        .args(["--target", target, "build.omg"])
+        .args(["run", "--target", target, "build.omg"])
         .current_dir(root)
         .stdin(Stdio::null())
         .output()
@@ -184,8 +181,8 @@ fn assert_omega_run_agrees_with_wasmtime(
         String::from_utf8_lossy(&psi.stdout),
         String::from_utf8_lossy(&psi.stderr)
     );
-    let psi_stdout = std::fs::read(psi_out.join("stdout")).unwrap_or_default();
-    let psi_stderr = std::fs::read(psi_out.join("stderr")).unwrap_or_default();
+    let psi_stdout = psi.stdout;
+    let psi_stderr = psi.stderr;
 
     let mut wt_cmd = Command::new(&wt);
     wt_cmd
