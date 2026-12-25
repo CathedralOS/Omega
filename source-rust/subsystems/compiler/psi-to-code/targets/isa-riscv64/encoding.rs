@@ -201,6 +201,17 @@ fn vector_binary(operator: VectorBinaryOp, destination: u8, left: u8, right: u8)
     }
 }
 
+fn invert_condition(condition: Condition) -> Condition {
+    match condition {
+        Condition::Equal => Condition::NotEqual,
+        Condition::NotEqual => Condition::Equal,
+        Condition::Less => Condition::GreaterEqual,
+        Condition::GreaterEqual => Condition::Less,
+        Condition::LessUnsigned => Condition::GreaterEqualUnsigned,
+        Condition::GreaterEqualUnsigned => Condition::LessUnsigned,
+    }
+}
+
 fn branch(condition: Condition, left: u8, right: u8, offset: i64) -> Result<u32, String> {
     if !(-4096..4096).contains(&offset) || offset & 1 != 0 {
         return Err(format!("RISC-V branch displacement out of range: {offset}"));
@@ -285,15 +296,6 @@ impl Text {
     }
 
     fn finish(mut self, data: Vec<Vec<u8>>) -> Result<Vec<u8>, String> {
-        // Place 8-byte-aligned read-only data blobs immediately after the text.
-        let mut data_byte_offsets = Vec::with_capacity(data.len());
-        let mut cursor = self.words.len() * 4;
-        for blob in &data {
-            cursor = (cursor + 7) & !7;
-            data_byte_offsets.push(cursor);
-            cursor += blob.len();
-        }
-        let mut bytes: Vec<u8> = Vec::with_capacity(cursor);
         if !self.definitions.is_sorted_by_key(|&(label, _)| label) {
             self.definitions.sort_unstable_by_key(|&(label, _)| label);
         }
@@ -304,7 +306,73 @@ impl Text {
         {
             return Err("duplicate RISC-V text label".into());
         }
-        for (site, label, relocation) in self.references {
+
+        // Relax conditional branches whose B-type displacement falls outside
+        // [-4096, +4094] into two words: `B(!cc) +8; jal x0, target`.
+        // Re-check until fixed point because each expansion shifts later
+        // sites and labels by one word.
+        let mut expanded_sites: Vec<usize> = Vec::new();
+        loop {
+            let mut newly_expanded = false;
+            for &(orig_site, label, relocation) in &self.references {
+                if !matches!(relocation, Relocation::Branch(..))
+                    || expanded_sites.binary_search(&orig_site).is_ok()
+                {
+                    continue;
+                }
+                let shifted_site =
+                    orig_site + expanded_sites.partition_point(|&site| site < orig_site);
+                let target_byte_offset = match label {
+                    Label::Function(_) | Label::Block(..) | Label::Local(..) => {
+                        let index = self
+                            .definitions
+                            .binary_search_by_key(&label, |&(key, _)| key)
+                            .map_err(|_| format!("undefined RISC-V text label {label:?}"))?;
+                        let def = self.definitions[index].1;
+                        (def + expanded_sites.partition_point(|&site| site < def)) * 4
+                    }
+                    Label::Data(index) => {
+                        return Err(format!("RISC-V branch cannot target data label {index}"));
+                    }
+                };
+                let offset = target_byte_offset as i64 - (shifted_site as i64 * 4);
+                if !(-4096..4096).contains(&offset) {
+                    let pos = expanded_sites.partition_point(|&site| site < orig_site);
+                    expanded_sites.insert(pos, orig_site);
+                    newly_expanded = true;
+                }
+            }
+            if !newly_expanded {
+                break;
+            }
+        }
+
+        let mut words = if expanded_sites.is_empty() {
+            self.words
+        } else {
+            let mut relaxed = Vec::with_capacity(self.words.len() + expanded_sites.len());
+            let mut next_expanded = 0usize;
+            for (index, word) in self.words.into_iter().enumerate() {
+                relaxed.push(word);
+                if expanded_sites.get(next_expanded) == Some(&index) {
+                    relaxed.push(0);
+                    next_expanded += 1;
+                }
+            }
+            relaxed
+        };
+
+        // Place 8-byte-aligned read-only data blobs immediately after the text.
+        let mut data_byte_offsets = Vec::with_capacity(data.len());
+        let mut cursor = words.len() * 4;
+        for blob in &data {
+            cursor = (cursor + 7) & !7;
+            data_byte_offsets.push(cursor);
+            cursor += blob.len();
+        }
+        let mut bytes: Vec<u8> = Vec::with_capacity(cursor);
+        for (orig_site, label, relocation) in self.references {
+            let site = orig_site + expanded_sites.partition_point(|&s| s < orig_site);
             let target_byte_offset = match label {
                 Label::Data(index) => *data_byte_offsets
                     .get(index)
@@ -314,13 +382,20 @@ impl Text {
                         .definitions
                         .binary_search_by_key(&label, |&(key, _)| key)
                         .map_err(|_| format!("undefined RISC-V text label {label:?}"))?;
-                    self.definitions[index].1 * 4
+                    let def = self.definitions[index].1;
+                    (def + expanded_sites.partition_point(|&s| s < def)) * 4
                 }
             };
             let offset = target_byte_offset as i64 - (site as i64 * 4);
-            self.words[site] = match relocation {
+            words[site] = match relocation {
                 Relocation::Branch(condition, left, right) => {
-                    branch(condition, left, right, offset)?
+                    if expanded_sites.binary_search(&orig_site).is_ok() {
+                        words[site + 1] =
+                            jal(ZERO, target_byte_offset as i64 - ((site + 1) as i64 * 4))?;
+                        branch(invert_condition(condition), left, right, 8)?
+                    } else {
+                        branch(condition, left, right, offset)?
+                    }
                 }
                 Relocation::Jump => jal(ZERO, offset)?,
                 Relocation::Call => {
@@ -328,20 +403,19 @@ impl Text {
                     let low = signed_low(offset);
                     let high =
                         i32::try_from(offset - low).map_err(|_| "RISC-V call out of range")?;
-                    self.words[site + 1] = immediate(fields(0x67, 0, RA, RA, 0), low);
+                    words[site + 1] = immediate(fields(0x67, 0, RA, RA, 0), low);
                     fields(0x17, 0, RA, 0, 0) | high as u32
                 }
                 Relocation::DataAddress(destination) => {
                     let low = signed_low(offset);
                     let high = i32::try_from(offset - low)
                         .map_err(|_| "RISC-V data address out of range")?;
-                    self.words[site + 1] =
-                        immediate(fields(0x13, 0, destination, destination, 0), low);
+                    words[site + 1] = immediate(fields(0x13, 0, destination, destination, 0), low);
                     fields(0x17, 0, destination, 0, 0) | high as u32
                 }
             };
         }
-        bytes.extend(self.words.into_iter().flat_map(u32::to_le_bytes));
+        bytes.extend(words.into_iter().flat_map(u32::to_le_bytes));
         for (blob, target_offset) in data.into_iter().zip(data_byte_offsets) {
             bytes.resize(target_offset, 0);
             bytes.extend_from_slice(&blob);
@@ -889,5 +963,46 @@ mod tests {
         duplicate.definitions.push((label, 0));
         duplicate.definitions.push((label, 1));
         assert!(duplicate.finish(Vec::new()).is_err());
+    }
+
+    #[test]
+    fn conditional_branches_relax_past_b_type_range_and_cascade_cleanly() {
+        let machine = MachineId::new(1).unwrap();
+        let top = Label::Local(machine, 0);
+        let borderline_target = Label::Local(machine, 1);
+        let far_target = Label::Local(machine, 2);
+
+        let mut text = Text::default();
+        text.definitions.push((top, 0));
+        // Borderline forward branch: initially +4092 bytes (1023 words),
+        // pushed to +4096 bytes once the inner far branch expands by 1 word.
+        text.reference(
+            borderline_target,
+            Relocation::Branch(Condition::Less, A0, 11),
+        );
+        // Far forward branch: initially > 4096 bytes.
+        text.reference(far_target, Relocation::Branch(Condition::Equal, A0, ZERO));
+        text.words.resize(1023, 0x0000_0013); // nop padding
+        text.definitions.push((borderline_target, text.words.len()));
+        text.words.push(0x0000_0013);
+        text.words.resize(1100, 0x0000_0013);
+        text.definitions.push((far_target, text.words.len()));
+        // Far backward branch: well below -4096 bytes.
+        text.reference(top, Relocation::Branch(Condition::NotEqual, A0, ZERO));
+
+        let bytes = text.finish(Vec::new()).unwrap();
+        // 1101 original words + 3 relaxed branches = 1104 words.
+        assert_eq!(bytes.len(), 1104 * 4);
+        let word =
+            |index: usize| u32::from_le_bytes(bytes[index * 4..index * 4 + 4].try_into().unwrap());
+        // First branch (orig 0 -> shifted 0): bge a0, a1, +8; jal x0, borderline_target (word 1025)
+        assert_eq!(word(0), branch(Condition::GreaterEqual, A0, 11, 8).unwrap());
+        assert_eq!(word(1), jal(ZERO, (1025 - 1) * 4).unwrap());
+        // Second branch (orig 1 -> shifted 2): bne a0, x0, +8; jal x0, far_target (word 1102)
+        assert_eq!(word(2), branch(Condition::NotEqual, A0, ZERO, 8).unwrap());
+        assert_eq!(word(3), jal(ZERO, (1102 - 3) * 4).unwrap());
+        // Backward branch (orig 1100 -> shifted 1102): beq a0, x0, +8; jal x0, top (word 0)
+        assert_eq!(word(1102), branch(Condition::Equal, A0, ZERO, 8).unwrap());
+        assert_eq!(word(1103), jal(ZERO, -(1103 * 4)).unwrap());
     }
 }
