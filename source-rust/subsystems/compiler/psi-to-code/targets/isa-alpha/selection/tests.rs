@@ -10915,3 +10915,228 @@ fn packed_integer_rounding_shift_shuffle_dot_and_mul_add_bytes_execute_on_alpha_
         );
     }
 }
+
+#[test]
+fn packed_integer_final_13_ops_execute_bit_exact_on_alpha_vm() {
+    use semantic_vocabulary::{
+        PackedIntegerBinaryOperation as BinOp, PackedIntegerUnaryOperation as UnOp,
+    };
+    use terminal_psi::{StructuralAccess, StructuralArgument};
+
+    let p = |n: u64| PlaceId::new(n).unwrap();
+    let v = |n: u64| ValueId::new(n).unwrap();
+    let arg = |place: PlaceId| StructuralArgument {
+        place,
+        access: StructuralAccess::SharedBorrow,
+        path: vec![],
+    };
+    let run_bin_16 = |op: BinOp, a: [u8; 16], b: [u8; 16]| -> [u8; 16] {
+        let mut sel = selector();
+        sel.locals = vec![(p(1), 0), (p(2), 2), (p(3), 4)];
+        for (place, bytes) in [(p(1), a), (p(2), b)] {
+            let lo = u64::from_le_bytes(bytes[0..8].try_into().unwrap());
+            let hi = u64::from_le_bytes(bytes[8..16].try_into().unwrap());
+            sel.local_address(place).unwrap();
+            sel.code.extend([
+                Instruction::Imm(TEMP1, lo),
+                Instruction::Imm(TEMP2, hi),
+                Instruction::Store(SCRATCH, TEMP1),
+                Instruction::Add(SCRATCH, STRIDE),
+                Instruction::Store(SCRATCH, TEMP2),
+            ]);
+        }
+        sel.packed_integer_binary(p(3), op, &arg(p(1)), &arg(p(2)))
+            .unwrap();
+        let mut lo_code = sel.code.clone();
+        lo_code.extend([
+            Instruction::LocalAddress(4),
+            Instruction::Load(Value(v(90)), SCRATCH),
+        ]);
+        let mut hi_code = sel.code;
+        hi_code.extend([
+            Instruction::LocalAddress(4),
+            Instruction::Add(SCRATCH, STRIDE),
+            Instruction::Load(Value(v(90)), SCRATCH),
+        ]);
+        let rlo = eval_selected_with_locals(&lo_code, &[], v(90), 6).unwrap();
+        let rhi = eval_selected_with_locals(&hi_code, &[], v(90), 6).unwrap();
+        let mut out = [0u8; 16];
+        out[0..8].copy_from_slice(&rlo.to_le_bytes());
+        out[8..16].copy_from_slice(&rhi.to_le_bytes());
+        out
+    };
+
+    // 1. Deinterleave3U8x16 followed by Interleave3U8x16 round-trips 48 bytes.
+    {
+        let mut sel = selector();
+        sel.locals = vec![(p(1), 0), (p(2), 6), (p(3), 12)];
+        let input: [u8; 48] = std::array::from_fn(|i| (i * 3 + 7) as u8);
+        sel.local_address(p(1)).unwrap();
+        for w in 0..6 {
+            let word = u64::from_le_bytes(input[w * 8..(w + 1) * 8].try_into().unwrap());
+            sel.code.push(Instruction::Imm(TEMP1, word));
+            sel.code.push(Instruction::Store(SCRATCH, TEMP1));
+            if w + 1 < 6 {
+                sel.code.push(Instruction::Add(SCRATCH, STRIDE));
+            }
+        }
+        sel.packed_integer_unary(p(2), UnOp::Deinterleave3U8x16, &arg(p(1)))
+            .unwrap();
+        sel.packed_integer_unary(p(3), UnOp::Interleave3U8x16, &arg(p(2)))
+            .unwrap();
+        let mut roundtrip = [0u8; 48];
+        for w in 0..6 {
+            let mut probe = sel.code.clone();
+            probe.push(Instruction::LocalAddress(12));
+            for _ in 0..w {
+                probe.push(Instruction::Add(SCRATCH, STRIDE));
+            }
+            probe.push(Instruction::Load(Value(v(90)), SCRATCH));
+            let word = eval_selected_with_locals(&probe, &[], v(90), 18).unwrap();
+            roundtrip[w * 8..(w + 1) * 8].copy_from_slice(&word.to_le_bytes());
+        }
+        assert_eq!(roundtrip, input);
+    }
+
+    // 2. ShuffleI16x8, AlignRightBytesU8x16, ShiftLanesI16x8, ShiftLanesU16x8.
+    let a16: [i16; 8] = [1, 2, 3, -8, -1, 0x1234, -32768, 100];
+    let b16: [i16; 8] = [2, -1, 16, -2, -20, 4, -16, 0];
+    let mut a16_b = [0u8; 16];
+    let mut b16_b = [0u8; 16];
+    for i in 0..8 {
+        a16_b[2 * i..2 * i + 2].copy_from_slice(&a16[i].to_le_bytes());
+        b16_b[2 * i..2 * i + 2].copy_from_slice(&b16[i].to_le_bytes());
+    }
+    let shuf16 = run_bin_16(
+        BinOp::ShuffleI16x8 {
+            lanes: [0, 8, 1, 9, 7, 15, 3, 11],
+        },
+        a16_b,
+        b16_b,
+    );
+    let expected_shuf = [
+        a16[0], b16[0], a16[1], b16[1], a16[7], b16[7], a16[3], b16[3],
+    ];
+    for i in 0..8 {
+        assert_eq!(
+            i16::from_le_bytes([shuf16[2 * i], shuf16[2 * i + 1]]),
+            expected_shuf[i]
+        );
+    }
+
+    let align5 = run_bin_16(BinOp::AlignRightBytesU8x16 { count: 5 }, a16_b, b16_b);
+    for i in 0..16 {
+        let expected = if i + 5 < 16 {
+            b16_b[i + 5]
+        } else {
+            a16_b[i + 5 - 16]
+        };
+        assert_eq!(align5[i], expected);
+    }
+
+    let sh_i16 = run_bin_16(BinOp::ShiftLanesI16x8, a16_b, b16_b);
+    let sh_u16 = run_bin_16(BinOp::ShiftLanesU16x8, a16_b, b16_b);
+    for i in 0..8 {
+        let shift = (b16[i] as u16 as u8) as i8;
+        let exp_i = if shift >= 0 {
+            if shift >= 16 {
+                0
+            } else {
+                ((a16[i] as u16) << shift) as i16
+            }
+        } else {
+            let r = -(shift as i32);
+            if r >= 16 { a16[i] >> 15 } else { a16[i] >> r }
+        };
+        let exp_u = if shift >= 0 {
+            if shift >= 16 {
+                0
+            } else {
+                (a16[i] as u16) << shift
+            }
+        } else {
+            let r = -(shift as i32);
+            if r >= 16 { 0 } else { (a16[i] as u16) >> r }
+        };
+        assert_eq!(
+            i16::from_le_bytes([sh_i16[2 * i], sh_i16[2 * i + 1]]),
+            exp_i
+        );
+        assert_eq!(
+            u16::from_le_bytes([sh_u16[2 * i], sh_u16[2 * i + 1]]),
+            exp_u
+        );
+    }
+
+    // 3. ClmulStepU64x2: clmul64(a_lo, b_lo) ^ clmul64(a_hi, b_hi).
+    let clmul64 = |x: u64, y: u64| -> u128 {
+        let mut p = 0u128;
+        for bit in 0..64 {
+            if ((y >> bit) & 1) != 0 {
+                p ^= u128::from(x) << bit;
+            }
+        }
+        p
+    };
+    let a_lo = 0x8000_0000_0000_0003u64;
+    let a_hi = 0x0123_4567_89ab_cdefu64;
+    let b_lo = 0x0000_0000_0000_0005u64;
+    let b_hi = 0xfedc_ba98_7654_3211u64;
+    let mut cl_a = [0u8; 16];
+    let mut cl_b = [0u8; 16];
+    cl_a[0..8].copy_from_slice(&a_lo.to_le_bytes());
+    cl_a[8..16].copy_from_slice(&a_hi.to_le_bytes());
+    cl_b[0..8].copy_from_slice(&b_lo.to_le_bytes());
+    cl_b[8..16].copy_from_slice(&b_hi.to_le_bytes());
+    let cl_out = run_bin_16(BinOp::ClmulStepU64x2, cl_a, cl_b);
+    let expected_cl = clmul64(a_lo, b_lo) ^ clmul64(a_hi, b_hi);
+    assert_eq!(u128::from_le_bytes(cl_out), expected_cl);
+
+    // 4. BroadcastPairI16x4ToI16x16 & Permute2x128I16x16.
+    {
+        let mut sel = selector();
+        sel.locals = vec![(p(1), 0), (p(2), 1), (p(3), 2), (p(4), 6)];
+        sel.local_address(p(1)).unwrap();
+        sel.code.extend([
+            Instruction::Imm(TEMP1, 0x1111_2222_3333_4444u64),
+            Instruction::Store(SCRATCH, TEMP1),
+        ]);
+        sel.local_address(p(2)).unwrap();
+        sel.code.extend([
+            Instruction::Imm(TEMP1, 0x5555_6666_7777_8888u64),
+            Instruction::Store(SCRATCH, TEMP1),
+        ]);
+        sel.packed_integer_binary(
+            p(3),
+            BinOp::BroadcastPairI16x4ToI16x16,
+            &arg(p(1)),
+            &arg(p(2)),
+        )
+        .unwrap();
+        // Permute2x128 with imm = 0x81: low half = left high (1), high half = zero (8).
+        sel.packed_integer_binary(
+            p(4),
+            BinOp::Permute2x128I16x16 { imm: 0x81 },
+            &arg(p(3)),
+            &arg(p(3)),
+        )
+        .unwrap();
+        let read_w = |slot: usize, idx: usize| {
+            let mut probe = sel.code.clone();
+            probe.push(Instruction::LocalAddress(slot));
+            for _ in 0..idx {
+                probe.push(Instruction::Add(SCRATCH, STRIDE));
+            }
+            probe.push(Instruction::Load(Value(v(90)), SCRATCH));
+            eval_selected_with_locals(&probe, &[], v(90), 10).unwrap()
+        };
+        assert_eq!(read_w(2, 0), 0x1111_2222_3333_4444u64);
+        assert_eq!(read_w(2, 1), 0x1111_2222_3333_4444u64);
+        assert_eq!(read_w(2, 2), 0x5555_6666_7777_8888u64);
+        assert_eq!(read_w(2, 3), 0x5555_6666_7777_8888u64);
+        assert_eq!(read_w(6, 0), 0x5555_6666_7777_8888u64);
+        assert_eq!(read_w(6, 1), 0x5555_6666_7777_8888u64);
+        assert_eq!(read_w(6, 2), 0);
+        assert_eq!(read_w(6, 3), 0);
+    }
+}
