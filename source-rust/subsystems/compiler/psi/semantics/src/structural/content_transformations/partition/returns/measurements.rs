@@ -106,8 +106,8 @@ mod tests {
     fn a_projection_contributes_every_member_in_the_owners_set() {
         let interval = |a: u8, b: u8| {
             (
-                ContentProjectionScalar::Natural(a.to_string()),
-                ContentProjectionScalar::Natural(b.to_string()),
+                ContentProjectionScalar::Natural(a.to_string().into()),
+                ContentProjectionScalar::Natural(b.to_string().into()),
             )
         };
         let empty = ContentProjectionExpression::IntervalSet(Vec::new());

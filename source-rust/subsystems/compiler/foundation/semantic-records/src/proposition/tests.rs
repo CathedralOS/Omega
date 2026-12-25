@@ -1276,10 +1276,10 @@ fn deeply_nested_terms_validate_off_the_call_stack() {
     let mut proof_term = ProofTerm::Formal { position: 0 };
     for _ in 0..DEPTH {
         proof_term = ProofTerm::Construction {
-            type_identity: "Nat".to_owned(),
+            type_identity: "Nat".into(),
             case_identity: None,
             fields: vec![ProofTermField {
-                field_identity: "pred".to_owned(),
+                field_identity: "pred".into(),
                 term: proof_term,
             }],
         };
@@ -2153,7 +2153,7 @@ fn proof_term_leaf_and_deep_nested_paths_preserve_validation_order_and_visits() 
     assert_eq!(visited, vec![v1]);
 
     let empty_arr = ProofTerm::Array {
-        type_identity: "A".to_owned(),
+        type_identity: "A".into(),
         elements: Vec::new(),
     };
     assert_eq!(empty_arr.validate(), Ok(()));
@@ -2167,15 +2167,15 @@ fn proof_term_leaf_and_deep_nested_paths_preserve_validation_order_and_visits() 
     for depth in 0..64u32 {
         deep = if depth % 2 == 0 {
             ProofTerm::Array {
-                type_identity: "Arr".to_owned(),
+                type_identity: "Arr".into(),
                 elements: vec![leaf_scalar.clone(), deep],
             }
         } else {
             ProofTerm::Construction {
-                type_identity: "Rec".to_owned(),
+                type_identity: "Rec".into(),
                 case_identity: None,
                 fields: vec![ProofTermField {
-                    field_identity: "inner".to_owned(),
+                    field_identity: "inner".into(),
                     term: deep,
                 }],
             }
@@ -2193,7 +2193,7 @@ fn proof_term_leaf_and_deep_nested_paths_preserve_validation_order_and_visits() 
     assert_eq!(nested_ids.last().copied(), Some(v2));
 
     let math_app = ProofTerm::MathematicalApplication {
-        type_identity: "Proof".to_owned(),
+        type_identity: "Proof".into(),
         proof_evidence: vec![1],
         arguments: vec![crate::MathematicalArgument::Formal { position: 0 }],
         formal_scope: ProofFormalScope::Invocation,

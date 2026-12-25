@@ -926,11 +926,11 @@ fn collect_method_domain_memberships(
                 ExpressionNode::Member(member_handle) => {
                     let member = syntax.expressions.member(*member_handle);
                     reversed.push(ServiceMembershipProjection::Field(
-                        member.member.as_str(syntax).to_owned(),
+                        member.member.as_str(syntax).into(),
                     ));
                     if let Some(case_variant) = member.case_variant.as_deref() {
                         reversed.push(ServiceMembershipProjection::Case(
-                            case_variant.as_str(syntax).to_owned(),
+                            case_variant.as_str(syntax).into(),
                         ));
                     }
                     expression = member.receiver;

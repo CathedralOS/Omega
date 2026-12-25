@@ -134,7 +134,7 @@ pub fn service_memberships(
                             *field,
                         )
                         .ok_or("boundary membership field has no exact declaration")?;
-                        ServiceMembershipProjection::Field(identity(field.identity)?.to_owned())
+                        ServiceMembershipProjection::Field(identity(field.identity)?.into())
                     }
                     Path::Case(case) => {
                         let tip = crate::canonical_structural_path_tip(
@@ -150,7 +150,7 @@ pub fn service_memberships(
                         let case =
                             crate::exactly_one::exactly_one(cases.iter(), |row| row.id == *case)
                                 .ok_or("boundary membership case has no unique declaration")?;
-                        ServiceMembershipProjection::Case(identity(case.identity)?.to_owned())
+                        ServiceMembershipProjection::Case(identity(case.identity)?.into())
                     }
                     Path::FixedIndex(index) => ServiceMembershipProjection::FixedIndex(*index),
                     Path::Referent => continue,

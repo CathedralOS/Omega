@@ -92,12 +92,12 @@ impl TermEncoding for CapacityTable {
         let tag = reader.u8()?;
         Ok(match tag {
             1 => ContentProjectionScalar::SubjectField(
-                reader.strings("program-local capacity field path")?,
+                reader.arc_strings("program-local capacity field path")?,
             ),
             2 => ContentProjectionScalar::RuntimeScalarEmbedding(
-                reader.strings("program-local capacity field path")?,
+                reader.arc_strings("program-local capacity field path")?,
             ),
-            3 => ContentProjectionScalar::Natural(reader.string("program-local natural")?),
+            3 => ContentProjectionScalar::Natural(reader.arc_str("program-local natural")?),
             4 => ContentProjectionScalar::Successor(Box::new(children.take_one(reader)?)),
             5 => {
                 let (left, right) = children.take_two(reader)?;

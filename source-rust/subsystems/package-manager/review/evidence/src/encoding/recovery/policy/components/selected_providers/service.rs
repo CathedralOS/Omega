@@ -103,8 +103,8 @@ fn membership(reader: &mut Reader<'_>) -> Result<ServiceDomainMembership, Error>
     let (count, mut path) = reader.sequence_buffer(5)?;
     for position in 0..count {
         path.push(super::super::tag!(reader => {
-            0 => ServiceMembershipProjection::Field(reader.string()?),
-            1 => ServiceMembershipProjection::Case(reader.string()?),
+            0 => ServiceMembershipProjection::Field(reader.string()?.into()),
+            1 => ServiceMembershipProjection::Case(reader.string()?.into()),
             2 => ServiceMembershipProjection::FixedIndex(reader.u64()?),
             3 => {
                 if position != 0 { return Err(Error::InvalidValue); }

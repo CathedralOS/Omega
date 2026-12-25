@@ -21,11 +21,12 @@
 // stress tests live in `tests/expression_clone.rs`.
 
 use crate::{ContentDomainId, PlaceId, PropositionError, StructuralPlaceKind};
+use std::sync::Arc;
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, record_storage::Record)]
 pub struct ContentAlgebra {
     pub kind: ContentAlgebraKind,
-    pub parameter: String, // Must be non-empty; checked by `ContentConservation::validate`.
+    pub parameter: Arc<str>, // Must be non-empty; checked by `ContentConservation::validate`.
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, record_storage::Record)]
@@ -42,9 +43,9 @@ pub struct ContentProjectionIdentity {
 
 #[derive(Debug, record_storage::Record)]
 pub enum ContentProjectionScalar {
-    SubjectField(Vec<String>),
-    RuntimeScalarEmbedding(Vec<String>),
-    Natural(String),
+    SubjectField(Vec<Arc<str>>),
+    RuntimeScalarEmbedding(Vec<Arc<str>>),
+    Natural(Arc<str>),
     Successor(Box<Self>),
     Add(Box<Self>, Box<Self>),
     Subtract(Box<Self>, Box<Self>),
@@ -421,8 +422,8 @@ impl std::hash::Hash for ContentProjectionScalar {
 
 // :BoundedScalarWalk
 // Leaf-only nodes and depth-1 wrappers drop inline; deeper trees replace child
-// boxes with an empty `Natural` sentinel and drain them iteratively so `Drop`
-// never recurses past depth 1.
+// boxes with an empty `SubjectField` sentinel (zero allocation) and drain them
+// iteratively so `Drop` never recurses past depth 1.
 #[cold]
 fn drop_content_projection_scalar_iterative(root: &mut ContentProjectionScalar) {
     use ContentProjectionScalar::*;
@@ -433,15 +434,15 @@ fn drop_content_projection_scalar_iterative(root: &mut ContentProjectionScalar) 
             SubjectField(_) | RuntimeScalarEmbedding(_) | Natural(_) => {}
             Successor(inner) => {
                 if !is_content_projection_scalar_leaf(inner) {
-                    pending.push(std::mem::replace(inner.as_mut(), Natural(String::new())));
+                    pending.push(std::mem::replace(inner.as_mut(), SubjectField(Vec::new())));
                 }
             }
             Add(left, right) | Subtract(left, right) | Multiply(left, right) => {
                 if !is_content_projection_scalar_leaf(left) {
-                    pending.push(std::mem::replace(left.as_mut(), Natural(String::new())));
+                    pending.push(std::mem::replace(left.as_mut(), SubjectField(Vec::new())));
                 }
                 if !is_content_projection_scalar_leaf(right) {
-                    pending.push(std::mem::replace(right.as_mut(), Natural(String::new())));
+                    pending.push(std::mem::replace(right.as_mut(), SubjectField(Vec::new())));
                 }
             }
         };
@@ -611,8 +612,8 @@ pub enum ContentPlaceVersion {
 // Service result paths compare and hash fields before cases.
 #[derive(Debug, Clone, PartialEq, Eq, record_storage::Record)]
 pub enum ContentPlaceSegment<const FIELD_FIRST: bool = false> {
-    Case(String),
-    Field(String),
+    Case(Arc<str>),
+    Field(Arc<str>),
     FixedIndex(u64),
 }
 
