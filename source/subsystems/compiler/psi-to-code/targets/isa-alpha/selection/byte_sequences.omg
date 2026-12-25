@@ -128,6 +128,28 @@ public machine emit_byte_sequence_equal(
             |tape|::word(t, out, not_equal_addr);
 
             |tape|::resolve(t, out, same_len_patch);
+            // Identical backing pointers with equal length are trivially equal.
+            |tape|::pair(t, out, |tape|::JEQ, 11u8, 13u8);
+            let equal_same_ptr: u64 = |tape|::forward(t, out);
+            // Compare 8 bytes per iteration while remaining >= 8.
+            |tape|::immediate(t, out, 4u8, 8u64);
+            let word_head: u64 = t.length;
+            |tape|::pair(t, out, |tape|::JLT, 12u8, 4u8);
+            let tail_patch: u64 = |tape|::forward(t, out);
+            |tape|::pair(t, out, |tape|::LOAD, 3u8, 11u8);
+            |tape|::pair(t, out, |tape|::LOAD, 5u8, 13u8);
+            |tape|::pair(t, out, |tape|::JEQ, 3u8, 5u8);
+            let next_word_patch: u64 = |tape|::forward(t, out);
+            |tape|::byte(t, out, |tape|::JMP);
+            |tape|::word(t, out, not_equal_addr);
+            |tape|::resolve(t, out, next_word_patch);
+            |tape|::pair(t, out, |tape|::ADD, 11u8, 4u8);
+            |tape|::pair(t, out, |tape|::ADD, 13u8, 4u8);
+            |tape|::pair(t, out, |tape|::SUB, 12u8, 4u8);
+            |tape|::byte(t, out, |tape|::JMP);
+            |tape|::word(t, out, word_head);
+
+            |tape|::resolve(t, out, tail_patch);
             |tape|::immediate(t, out, 4u8, 1u64);
             let loop_head: u64 = t.length;
             |tape|::byte(t, out, |tape|::JZ);
@@ -147,6 +169,7 @@ public machine emit_byte_sequence_equal(
             |tape|::byte(t, out, |tape|::JMP);
             |tape|::word(t, out, loop_head);
 
+            |tape|::resolve(t, out, equal_same_ptr);
             |tape|::resolve(t, out, equal_patch);
             |tape|::immediate(t, out, dst_reg, 1u64);
             |tape|::resolve(t, out, done_from_ne);
