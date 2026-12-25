@@ -12,7 +12,9 @@ use {omega}/language/core/numeric/numeric_conversion.omg as numeric;
 
 const DARWIN_SOL_SOCKET: i32 = 65535; // 0xFFFF
 const DARWIN_SO_REUSEADDR: i32 = 4; // 0x0004
+const DARWIN_SO_SNDBUF: i32 = 4097; // 0x1001
 const DARWIN_SO_NOSIGPIPE: i32 = 4130; // 0x1022
+const DARWIN_SOCK_DGRAM: i32 = 2;
 const DARWIN_F_SETFD: i32 = 2;
 const DARWIN_FD_CLOEXEC: i32 = 1;
 
@@ -263,6 +265,17 @@ public machine darwin_socket_open<const Io: DarwinPosixNetworkIo>(
     transition fd >= 0 {
         true -> {
             configure_new_socket::<Io>(fd);
+            match sock_type == DARWIN_SOCK_DGRAM {
+                true -> {
+                    // Darwin defaults UDP SO_SNDBUF to net.inet.udp.maxdgram (9216 bytes),
+                    // rejecting 16 KiB..64 KiB datagrams accepted on Linux and Windows.
+                    // Raise SO_SNDBUF to 65536 (little-endian 0x0001_0000) while keeping
+                    // >64 KiB payloads rejected with EMSGSIZE (BufferTooSmall).
+                    let dgram_sndbuf: [u8; 4] = [0, 0, 1, 0];
+                    _ = Io::setsockopt(fd, DARWIN_SOL_SOCKET, DARWIN_SO_SNDBUF, @dgram_sndbuf[..]);
+                },
+                false -> {}
+            };
             fd
         },
         false -> fd
