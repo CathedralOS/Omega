@@ -103,6 +103,9 @@ struct VerifiedSourceEntry {
     admitted_stratum: SourceResolutionStratum,
 }
 
+const VERIFIED_ACTIVATION_BIT: u8 = 1;
+const VERIFIED_HANDOFF_CUSTODY_BIT: u8 = 2;
+
 impl VerifiedSourceEntry {
     fn matches_key(&self, header_hash: u64, key: &AdmittedSourceKeyRef<'_>) -> bool {
         self.header_hash == header_hash
@@ -114,6 +117,12 @@ impl VerifiedSourceEntry {
                 .unwrap_or(&self.admitted_package_root)
                 == key.package_root
     }
+
+    fn is_identity_for(&self, original: &source_admission::SourceFile) -> bool {
+        self.original_path.is_none()
+            && self.original_package_root.is_none()
+            && self.admitted_stratum == original.resolution_stratum
+    }
 }
 
 #[derive(Default)]
@@ -123,9 +132,9 @@ pub(crate) struct VerifiedSourceTable {
     // without B-tree node allocations or per-header bucket chains.
     slots: Vec<usize>,
     entries: Vec<VerifiedSourceEntry>,
-    // Sorted package identities whose provider activation source was already
-    // verified against `self.source_filesystem()` during this table's lifetime.
-    verified_activations: Vec<PackageKeyIdentity>,
+    // Sorted `(package, flags)` table tracking verified provider activations
+    // (bit 1) and full handoff custody sweeps (bit 2) during this table's lifetime.
+    verified_activations: Vec<(PackageKeyIdentity, u8)>,
 }
 
 impl VerifiedSourceTable {
@@ -220,14 +229,56 @@ impl VerifiedSourceTable {
             .collect()
     }
 
+    fn has_verified_flag(&self, package: PackageKeyIdentity, flag: u8) -> bool {
+        self.verified_activations
+            .binary_search_by_key(&package, |(existing, _)| *existing)
+            .ok()
+            .is_some_and(|slot| self.verified_activations[slot].1 & flag != 0)
+    }
+
+    fn record_verified_flag(&mut self, package: PackageKeyIdentity, flag: u8) {
+        match self
+            .verified_activations
+            .binary_search_by_key(&package, |(existing, _)| *existing)
+        {
+            Ok(slot) => self.verified_activations[slot].1 |= flag,
+            Err(slot) => {
+                self.verified_activations.push((package, flag));
+                if slot + 1 < self.verified_activations.len() {
+                    self.verified_activations[slot..].rotate_right(1);
+                }
+            }
+        }
+    }
+
     pub(in crate::package) fn has_verified_activation(&self, package: PackageKeyIdentity) -> bool {
-        crate::package::lookup_sorted(&self.verified_activations, &package).is_some()
+        self.has_verified_flag(package, VERIFIED_ACTIVATION_BIT)
     }
 
     pub(in crate::package) fn record_verified_activation(&mut self, package: PackageKeyIdentity) {
-        if let Err(slot) = self.verified_activations.binary_search(&package) {
-            self.verified_activations.insert(slot, package);
-        }
+        self.record_verified_flag(package, VERIFIED_ACTIVATION_BIT);
+    }
+
+    pub(in crate::package) fn has_verified_handoff_custody(
+        &self,
+        package: PackageKeyIdentity,
+    ) -> bool {
+        self.has_verified_flag(package, VERIFIED_HANDOFF_CUSTODY_BIT)
+    }
+
+    pub(in crate::package) fn record_verified_handoff_custody(
+        &mut self,
+        package: PackageKeyIdentity,
+    ) {
+        self.record_verified_flag(package, VERIFIED_HANDOFF_CUSTODY_BIT);
+    }
+
+    pub(in crate::package) fn is_identity_entry(
+        &self,
+        entry_index: usize,
+        original: &source_admission::SourceFile,
+    ) -> bool {
+        self.entries[entry_index].is_identity_for(original)
     }
 
     pub(in crate::package) fn admitted_path(&self, entry_index: usize) -> &Path {
@@ -320,6 +371,7 @@ impl PackageCompilationInputs {
             let package_sliced = selected.as_ref().is_some_and(|(selected_packages, _)| {
                 crate::package::lookup_sorted(selected_packages, &bundle.package()).is_some()
             });
+            let custody_verified = verified_sources.has_verified_handoff_custody(bundle.package());
             for declaration in bundle.native_declarations() {
                 let entry_index = self.admit_retained_product_source_entry_index_in(
                     bundle,
@@ -386,8 +438,10 @@ impl PackageCompilationInputs {
                     verified_sources,
                     &mut needed_sources,
                     &mut seed_indices,
+                    custody_verified,
                 )?;
             }
+            verified_sources.record_verified_handoff_custody(bundle.package());
         }
         Ok(verified_sources.collect_seed_paths(seed_indices))
     }
@@ -396,8 +450,16 @@ impl PackageCompilationInputs {
         &self,
         purpose: DependencyPurpose,
     ) -> Result<Vec<RetainedProviderSelection>, Vec<Diagnostic>> {
-        let mut selections = Vec::new();
         let mut verified_sources = VerifiedSourceTable::default();
+        self.admitted_package_provider_selections_with_table(purpose, &mut verified_sources)
+    }
+
+    pub(in crate::package) fn admitted_package_provider_selections_with_table(
+        &self,
+        purpose: DependencyPurpose,
+        verified_sources: &mut VerifiedSourceTable,
+    ) -> Result<Vec<RetainedProviderSelection>, Vec<Diagnostic>> {
+        let mut selections = Vec::new();
         let matching_bundles: Vec<_> = self
             .dependency_build_handoff_instances()
             .filter(|(scope, _)| *scope == purpose)
@@ -418,7 +480,7 @@ impl PackageCompilationInputs {
                     .collect();
                 selections.extend(defaults.admit_with_cache_for_targets(
                     self,
-                    &mut verified_sources,
+                    verified_sources,
                     &peer_targets,
                 )?);
             }
@@ -505,10 +567,56 @@ impl PackageCompilationInputs {
                     .with_refusal_kind(diagnostics::BuildRefusalKind::PackageConstructionInvalid),
             ]
         };
-        let source =
-            self.admit_retained_product_source_indexed(bundle, anchor.source(), verified_sources)?;
+        let entry_index = self.admit_retained_product_source_entry_index_in(
+            bundle,
+            anchor.source(),
+            self.source_filesystem(),
+            verified_sources,
+        )?;
+        if verified_sources.is_identity_entry(entry_index, anchor.source()) {
+            return Ok(anchor.clone());
+        }
+        let source = verified_sources.build_source_file(entry_index, anchor.source());
         RetainedDeclaration::from_retained_parts(source, anchor.span(), anchor.kind())
             .map_err(|reason| refuse(reason.into()))
+    }
+
+    pub(in crate::package) fn verify_retained_product_application_identity(
+        &self,
+        bundle: &PackageBuildHandoff,
+        application: &RetainedProductApplication,
+        verified_sources: &mut VerifiedSourceTable,
+        needed_sources: &mut Vec<source_text::SourceId>,
+    ) -> Result<bool, Vec<Diagnostic>> {
+        needed_sources.clear();
+        needed_sources.extend(application.declaration_spans().map(|span| span.source_id));
+        if needed_sources.is_empty() {
+            return Ok(true);
+        }
+        if needed_sources.len() > 1 {
+            if !needed_sources.is_sorted_by_key(|source_id| source_id.0) {
+                needed_sources.sort_unstable_by_key(|source_id| source_id.0);
+            }
+            needed_sources.dedup();
+        }
+        let mut all_identity = true;
+        for &source_id in needed_sources.iter() {
+            let file =
+                application.sources.get(source_id).ok_or_else(|| {
+                    vec![Diagnostic::error(
+                    "internal compiler error: native application has a foreign source location",
+                )
+                .with_refusal_kind(diagnostics::BuildRefusalKind::PackageConstructionInvalid)]
+                })?;
+            let entry_index = self.admit_retained_product_source_entry_index_in(
+                bundle,
+                file,
+                self.source_filesystem(),
+                verified_sources,
+            )?;
+            all_identity &= verified_sources.is_identity_entry(entry_index, file);
+        }
+        Ok(all_identity)
     }
 
     pub(in crate::package) fn admit_retained_product_application_indexed(
@@ -517,18 +625,14 @@ impl PackageCompilationInputs {
         application: &RetainedProductApplication,
         verified_sources: &mut VerifiedSourceTable,
     ) -> Result<RetainedProductApplication, Vec<Diagnostic>> {
-        let mut needed_sources = application
-            .declaration_spans()
-            .map(|span| span.source_id)
-            .collect::<Vec<_>>();
-        if needed_sources.is_empty() {
+        let mut needed_sources = Vec::new();
+        if self.verify_retained_product_application_identity(
+            bundle,
+            application,
+            verified_sources,
+            &mut needed_sources,
+        )? {
             return Ok(application.clone());
-        }
-        if needed_sources.len() > 1 {
-            if !needed_sources.is_sorted_by_key(|source_id| source_id.0) {
-                needed_sources.sort_unstable_by_key(|source_id| source_id.0);
-            }
-            needed_sources.dedup();
         }
         let files = application
             .sources
@@ -548,6 +652,36 @@ impl PackageCompilationInputs {
         let mut admitted = application.clone();
         admitted.sources = std::sync::Arc::new(SourceMap::from_files(files));
         Ok(admitted)
+    }
+
+    pub(in crate::package) fn verify_retained_product_declaration_indexed(
+        &self,
+        bundle: &PackageBuildHandoff,
+        anchor: &RetainedDeclaration,
+        verified_sources: &mut VerifiedSourceTable,
+    ) -> Result<usize, Vec<Diagnostic>> {
+        self.admit_retained_product_source_entry_index_in(
+            bundle,
+            anchor.source(),
+            self.source_filesystem(),
+            verified_sources,
+        )
+    }
+
+    pub(in crate::package) fn verify_retained_product_application_indexed(
+        &self,
+        bundle: &PackageBuildHandoff,
+        application: &RetainedProductApplication,
+        verified_sources: &mut VerifiedSourceTable,
+        needed_sources: &mut Vec<source_text::SourceId>,
+    ) -> Result<(), Vec<Diagnostic>> {
+        let _ = self.verify_retained_product_application_identity(
+            bundle,
+            application,
+            verified_sources,
+            needed_sources,
+        )?;
+        Ok(())
     }
 
     pub(in crate::package) fn admit_retained_product_source_entry_index_in(
@@ -1183,5 +1317,218 @@ mod tests {
         assert_eq!(paths.len(), 20);
         assert_eq!(paths[0], root.join("file_00.omg"));
         assert_eq!(paths[19], root.join("file_19.omg"));
+    }
+
+    #[test]
+    fn handoff_custody_sweep_and_combined_admission_match_separate_paths() {
+        let temporary = platform_custody::temporary_directory::TemporaryDirectory::create(
+            "provider-custody-combined",
+            false,
+        )
+        .unwrap();
+        let root_package = PackageKeyIdentity::from_digest([30; 32]).unwrap();
+        let dependency_package = PackageKeyIdentity::from_digest([40; 32]).unwrap();
+        let root_dir = temporary.path().join("root");
+        let dependency_dir = temporary.path().join("dep");
+        std::fs::create_dir(&root_dir).unwrap();
+        std::fs::create_dir(&dependency_dir).unwrap();
+
+        let activation_text = "machine build() {}";
+        let subject_text = "trait Service {}";
+        let provider_text = "machine linux_provider() {}";
+        let foreign_provider_text = "machine macos_provider() {}";
+        let root_entry_text = "machine main() {}";
+
+        std::fs::write(dependency_dir.join("build.omg"), activation_text).unwrap();
+        std::fs::write(dependency_dir.join("subject.omg"), subject_text).unwrap();
+        std::fs::write(dependency_dir.join("provider_linux.omg"), provider_text).unwrap();
+        std::fs::write(
+            dependency_dir.join("provider_macos.omg"),
+            foreign_provider_text,
+        )
+        .unwrap();
+        std::fs::write(root_dir.join("main.omg"), root_entry_text).unwrap();
+
+        let base_inputs = PackageCompilationInputs::new(
+            root_package,
+            BuildDeclarationKind::Application,
+            vec![
+                PackageSourceBinding::new(root_package, "root", root_dir.clone()),
+                PackageSourceBinding::new(dependency_package, "dep", dependency_dir.clone()),
+            ],
+            vec![PackageDependencyBinding::for_purpose(
+                root_package,
+                "dep",
+                dependency_package,
+                DependencyPurpose::Product,
+            )],
+        )
+        .unwrap();
+
+        let canonical_dep = base_inputs
+            .package_root(dependency_package)
+            .unwrap()
+            .to_path_buf();
+        let dep_file = |source_id: usize, name: &str, text: &str| {
+            make_source_file(
+                source_id,
+                &canonical_dep,
+                &canonical_dep.join(name),
+                Some(dependency_package),
+                SourceOrigin::User,
+                SourceResolutionStratum::Base,
+                Arc::from(text),
+            )
+        };
+        let make_anchor = |file: SourceFile, kind: SymbolKind| {
+            let end = file.source.len().min(7);
+            RetainedDeclaration::from_retained_parts(file, Span::new(0, end), kind).unwrap()
+        };
+        let activation_anchor = make_anchor(
+            dep_file(0, "build.omg", activation_text),
+            SymbolKind::Machine,
+        );
+        let make_origin = |ordinal: u64| {
+            BuildSelectionOrigin::from_retained_parts(
+                activation_anchor.clone(),
+                activation_anchor.clone(),
+                Span::new(0, 7),
+                Some(ordinal),
+            )
+            .unwrap()
+        };
+        let subject = make_anchor(dep_file(1, "subject.omg", subject_text), SymbolKind::Trait);
+        let linux_provider = make_anchor(
+            dep_file(2, "provider_linux.omg", provider_text),
+            SymbolKind::Machine,
+        );
+        let macos_provider = make_anchor(
+            dep_file(3, "provider_macos.omg", foreign_provider_text),
+            SymbolKind::Machine,
+        );
+
+        let matching_selection = RetainedProviderSelection {
+            subject: RetainedProviderSubject::Declaration {
+                declaration: subject.clone(),
+                identity: "dep::Service".into(),
+                application: None,
+            },
+            provider: linux_provider,
+            record_constants: Vec::new(),
+            provider_identity: "dep::linux_provider".into(),
+            provider_application: None,
+            target: Some(ProductTarget::LinuxX86_64),
+            composition_mode: CompositionMode::Fused,
+            origin: make_origin(0),
+        };
+        let foreign_target_selection = RetainedProviderSelection {
+            subject: RetainedProviderSubject::Declaration {
+                declaration: subject.clone(),
+                identity: "dep::Service".into(),
+                application: None,
+            },
+            provider: macos_provider,
+            record_constants: Vec::new(),
+            provider_identity: "dep::macos_provider".into(),
+            provider_application: None,
+            target: Some(ProductTarget::MacosArm64),
+            composition_mode: CompositionMode::Fused,
+            origin: make_origin(1),
+        };
+        let dependency_closure = base_inputs.dependency_closure_for(dependency_package);
+        let make_handoff = |selections: Vec<RetainedProviderSelection>| {
+            PackageBuildHandoff::from_checked(
+                dependency_package,
+                DependencyPurpose::Product,
+                target::TargetProfile::LinuxX64,
+                None,
+                dependency_closure.clone(),
+                PackageSourceConsumptionCommitment::from_retained_digest([0; 32]),
+                Vec::new(),
+            )
+            .with_retained_provider_selections(selections, Some([0x7b; 32]))
+            .unwrap()
+        };
+
+        let valid_inputs = base_inputs
+            .clone()
+            .with_complete_dependency_build_handoffs(vec![make_handoff(vec![
+                matching_selection.clone(),
+                foreign_target_selection,
+            ])])
+            .unwrap();
+        let mut shared_table = VerifiedSourceTable::default();
+        let first_seeds = valid_inputs
+            .product_selection_source_seeds_in_filesystem(
+                None,
+                valid_inputs.source_filesystem(),
+                &mut shared_table,
+            )
+            .unwrap();
+        assert!(shared_table.has_verified_handoff_custody(dependency_package));
+        let second_seeds = valid_inputs
+            .product_selection_source_seeds_in_filesystem(
+                None,
+                valid_inputs.source_filesystem(),
+                &mut shared_table,
+            )
+            .unwrap();
+        assert_eq!(first_seeds, second_seeds);
+
+        let separate_providers = valid_inputs
+            .admitted_package_provider_selections(DependencyPurpose::Product)
+            .unwrap();
+        let separate_native = valid_inputs.product_native_bindings().unwrap();
+        let (combined_providers, combined_native) = valid_inputs
+            .admitted_product_providers_and_native_bindings()
+            .unwrap();
+        assert_eq!(combined_providers, separate_providers);
+        assert_eq!(combined_native.len(), separate_native.len());
+        for (combined, separate) in combined_native.iter().zip(&separate_native) {
+            assert_eq!(combined.declarations, separate.declarations);
+            assert_eq!(combined.intents, separate.intents);
+            assert_eq!(combined.evaluation, separate.evaluation);
+        }
+
+        // Tampered non-matching-target selection must still be rejected on the first sweep.
+        let tampered_foreign = RetainedProviderSelection {
+            subject: RetainedProviderSubject::Declaration {
+                declaration: subject,
+                identity: "dep::Service".into(),
+                application: None,
+            },
+            provider: make_anchor(
+                dep_file(4, "provider_macos.omg", "machine tampered_macos() {}"),
+                SymbolKind::Machine,
+            ),
+            record_constants: Vec::new(),
+            provider_identity: "dep::macos_provider".into(),
+            provider_application: None,
+            target: Some(ProductTarget::MacosArm64),
+            composition_mode: CompositionMode::Fused,
+            origin: make_origin(1),
+        };
+        let tampered_inputs = base_inputs
+            .with_complete_dependency_build_handoffs(vec![make_handoff(vec![
+                matching_selection,
+                tampered_foreign,
+            ])])
+            .unwrap();
+        let mut fresh_table = VerifiedSourceTable::default();
+        let refusal = tampered_inputs
+            .product_selection_source_seeds_in_filesystem(
+                None,
+                tampered_inputs.source_filesystem(),
+                &mut fresh_table,
+            )
+            .unwrap_err();
+        assert!(refusal.iter().any(|diagnostic| {
+            diagnostic.refusal_kind
+                == Some(diagnostics::BuildRefusalKind::PackageConstructionInvalid.into())
+                && diagnostic
+                    .message
+                    .contains("retained provider source differs from immutable supplier custody")
+        }));
+        assert!(!fresh_table.has_verified_handoff_custody(dependency_package));
     }
 }

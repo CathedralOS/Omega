@@ -263,6 +263,57 @@ impl PartialEq for CapturedBuildSourceInput {
 }
 
 impl CapturedBuildSourceInput {
+    pub fn hash_structural(&self, digest: &mut ::wire::digest_encoder::DomainDigestEncoder) {
+        digest.u64(self.file_bytes);
+        let index = &self.canonical_source_metadata;
+        digest.u32(index.policy_version());
+        digest.raw(index.source_content_commitment());
+        digest.u64(index.rows().len() as u64);
+        for row in index.rows() {
+            digest.bytes(row.relative_path());
+            match row.kind() {
+                CanonicalFilesystemMetadataRowKind::Directory => digest.byte(0),
+                CanonicalFilesystemMetadataRowKind::File {
+                    logical_byte_length,
+                    executable,
+                } => {
+                    digest.byte(1);
+                    digest.u64(logical_byte_length);
+                    digest.bool(executable);
+                }
+                CanonicalFilesystemMetadataRowKind::Symlink {
+                    target_spelling_logical_byte_length,
+                } => {
+                    digest.byte(2);
+                    digest.u64(target_spelling_logical_byte_length);
+                }
+            }
+        }
+        digest.u64(self.entries.len() as u64);
+        for (path, entry) in self.entries.iter() {
+            digest.bytes(path);
+            match entry {
+                CapturedSourceEntry::Directory => digest.byte(0),
+                CapturedSourceEntry::File {
+                    digest: content_digest,
+                    executable,
+                    ..
+                } => {
+                    digest.byte(1);
+                    digest.raw(content_digest);
+                    digest.bool(*executable);
+                }
+                CapturedSourceEntry::Symlink {
+                    digest: target_digest,
+                    ..
+                } => {
+                    digest.byte(2);
+                    digest.raw(target_digest);
+                }
+            }
+        }
+    }
+
     #[doc(hidden)]
     pub fn from_capture_rows(
         canonical_source_metadata: CanonicalFilesystemMetadataIndex,

@@ -41,17 +41,81 @@ impl CapturedLocalSource {
         {
             return Err(SourceResolveError::NotDirectory { path: root });
         }
-        let entries = self.tree.entries_under(member).filter_map(|(path, node)| {
-            let path = path.strip_prefix(member).ok()?;
-            let name = path.components().next()?;
-            (!excluded_from_capture(
-                SourceTreePolicy::LocalPackage,
-                Path::new(""),
-                name.as_os_str(),
-            ))
-            .then(|| (path.to_owned(), node.clone()))
+        let mut observed = self.tree.observed_entries_under(member, |relative| {
+            relative.components().next().is_some_and(|name| {
+                !excluded_from_capture(
+                    SourceTreePolicy::LocalPackage,
+                    Path::new(""),
+                    name.as_os_str(),
+                )
+            })
         });
-        Self::from_frozen_entries(root, entries)
+        let mut sorted = true;
+        let mut indexed: Vec<(Vec<u8>, usize)> = Vec::with_capacity(observed.len());
+        for (slot, (path, _, _, _)) in observed.iter().enumerate() {
+            let relative_bytes = canonical_relative_path_bytes(path);
+            if let Some((last, _)) = indexed.last()
+                && *last > relative_bytes
+            {
+                sorted = false;
+            }
+            indexed.push((relative_bytes, slot));
+        }
+        if !sorted {
+            indexed.sort_unstable_by(|left, right| left.0.cmp(&right.0));
+        }
+        let mut identity = SourceIdentityHasher::new(indexed.len());
+        let mut file_count = 0;
+        let mut has_symlink = false;
+        for (relative_bytes, slot) in &indexed {
+            match &observed[*slot].1 {
+                CapturedSourceNode::Directory => {
+                    identity.add_directory(relative_bytes, CANONICAL_DIRECTORY_MODE);
+                }
+                CapturedSourceNode::File { bytes, executable } => {
+                    identity.add_file(relative_bytes, *executable, bytes)?;
+                    file_count += 1;
+                }
+                CapturedSourceNode::Symlink { target } => {
+                    identity.add_symlink(relative_bytes, target.as_os_str().as_encoded_bytes());
+                    file_count += 1;
+                    has_symlink = true;
+                }
+            }
+        }
+        if !sorted {
+            let mut reordered = Vec::with_capacity(observed.len());
+            let mut slots: Vec<Option<_>> = observed.drain(..).map(Some).collect();
+            for (_, slot) in indexed {
+                if let Some(item) = slots[slot].take() {
+                    reordered.push(item);
+                }
+            }
+            observed = reordered;
+        }
+        let (byte_count, tree_digest, content_identity) = identity.finish_with_digest();
+        let tree =
+            CapturedSourceTree::from_observed_entries_with_digest(observed, Some(tree_digest))
+                .map_err(|error| io_error(&root, error))?;
+        if has_symlink {
+            for (path, node) in tree.entries() {
+                if matches!(node, CapturedSourceNode::Symlink { .. }) {
+                    tree.canonicalize(path)
+                        .map_err(|error| io_error(&root.join(path), error))?;
+                }
+            }
+        }
+        Ok(Self {
+            requested_root: root.clone(),
+            normalized: ResolvedLocalSource {
+                root,
+                file_count,
+                byte_count,
+                content_identity,
+            },
+            tree: Arc::new(tree),
+            selection_identity: super::entire_tree_selection_identity(),
+        })
     }
 
     /// Acquire exactly the supplied nodes. The root is a logical source coordinate.
@@ -85,8 +149,14 @@ impl CapturedLocalSource {
                 }
             }
         }
-        let tree = CapturedSourceTree::new(entries.into_iter().map(|(_, path, node)| (path, node)))
-            .map_err(|error| io_error(&root, error))?;
+        let (byte_count, tree_digest, content_identity) = identity.finish_with_digest();
+        let observed = entries
+            .into_iter()
+            .map(|(_, path, node)| (path, node, None, None))
+            .collect();
+        let tree =
+            CapturedSourceTree::from_observed_entries_with_digest(observed, Some(tree_digest))
+                .map_err(|error| io_error(&root, error))?;
         // Re-canonicalize every symlink inside the projected tree so links
         // that were valid within a larger workspace catalog cannot escape the
         // narrower member root.
@@ -98,7 +168,6 @@ impl CapturedLocalSource {
                 }
             }
         }
-        let (byte_count, content_identity) = identity.finish();
         Ok(Self {
             requested_root: root.clone(),
             normalized: ResolvedLocalSource {

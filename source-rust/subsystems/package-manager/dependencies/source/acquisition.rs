@@ -518,12 +518,57 @@ impl<'operation> BuildSourceAcquisitions<'operation> {
                     {
                         return Ok(AcquiredSourceSelection::Source(source.clone()));
                     }
-                    AcquiredBuildSource::capture_local(
-                        &root,
-                        requester.limits,
-                        lineage.source_context().clone(),
-                    )
-                    .map_err(|error| error.to_string())?
+                    let projected =
+                        if let SourceLineage::ExternalLocal(target_lineage) = &selected_lineage {
+                            let target_path = target_lineage.canonical_absolute_path();
+                            let bounded = requester.limits.compiler_bounded();
+                            let whole_tree =
+                            build_consent::source_acquisition::SourceCaptureRequest::entire_tree();
+                            self.sources.iter().find_map(|ancestor| {
+                                if !matches!(ancestor.lineage, SourceLineage::ExternalLocal(_))
+                                    || !ancestor.capture.is_entire_tree_selection()
+                                    || ancestor.capture.tree().has_symlinks()
+                                {
+                                    return None;
+                                }
+                                let relative = target_path
+                                    .strip_prefix(ancestor.capture.canonical_live_root())
+                                    .ok()?;
+                                if relative.as_os_str().is_empty() {
+                                    return None;
+                                }
+                                let member_capture = ancestor
+                                    .capture
+                                    .workspace_member(relative, &whole_tree)
+                                    .ok()?;
+                                if member_capture.normalized().byte_count > bounded.max_bytes
+                                    || member_capture.tree().entries_slice().len()
+                                        > bounded.max_entries
+                                    || member_capture.tree().entries_slice().iter().any(
+                                        |(path, _)| path.components().count() > bounded.max_depth,
+                                    )
+                                {
+                                    return None;
+                                }
+                                AcquiredBuildSource::from_local_capture(
+                                    member_capture,
+                                    bounded,
+                                    lineage.source_context().clone(),
+                                )
+                                .ok()
+                            })
+                        } else {
+                            None
+                        };
+                    match projected {
+                        Some(source) => source,
+                        None => AcquiredBuildSource::capture_local(
+                            &root,
+                            requester.limits,
+                            lineage.source_context().clone(),
+                        )
+                        .map_err(|error| error.to_string())?,
+                    }
                 } else {
                     self.acquire_workspace_path(requester, location)?
                 }

@@ -14,25 +14,25 @@ use build_consent::source_acquisition::{
     SourceRelativePath,
 };
 use package_compilation::toolchain_library;
-use std::path::Path;
+use std::path::PathBuf;
 
 pub(super) struct BundledPackages {
-    capture: CapturedLocalSource,
+    library_root: PathBuf,
+    library_identity: String,
     library: SourceContentDigest,
-    directories: Vec<(PackageName, SourceRelativePath)>, // Sorted by `PackageName` for binary search in `lookup_catalog_name`.
+    directories: Box<[(PackageName, SourceRelativePath)]>, // Sorted by `PackageName` for binary search in `lookup_catalog_name`.
     directories_by_path: Box<[u32]>, // Indices into `directories`, sorted by `SourceRelativePath::as_str()`.
+    member_slots: Box<[Option<CapturedLocalSource>]>, // Lazily captured per-package immutable trees indexed alongside `directories`.
 }
 
 impl BundledPackages {
-    fn open() -> Result<Self, String> {
-        let capture = toolchain_library::snapshot()?;
-        let library = SourceContentDigest::parse_hex(&capture.normalized().content_identity)
-            .map_err(|error| error.to_string())?;
-        let text = capture
-            .tree()
-            .read_to_string(Path::new(toolchain_library::PACKAGE_CATALOG))
-            .map_err(|error| format!("cannot read installed package catalog: {error}"))?;
-        let directories = parse_bundled_catalog(&text)?;
+    fn open_for(initial_package_name: Option<&str>) -> Result<Self, String> {
+        let snapshot = toolchain_library::open_catalog(initial_package_name)?;
+        let library_root = snapshot.normalized.root;
+        let library_identity = snapshot.normalized.content_identity;
+        let library =
+            SourceContentDigest::parse_hex(&library_identity).map_err(|error| error.to_string())?;
+        let directories = parse_bundled_catalog(&snapshot.catalog_text)?.into_boxed_slice();
         let mut directories_by_path: Vec<u32> = (0..directories.len())
             .map(|index| u32::try_from(index).expect("bundled catalog count fits u32"))
             .collect();
@@ -42,11 +42,25 @@ impl BundledPackages {
                 .as_str()
                 .cmp(directories[right as usize].1.as_str())
         });
+        let directories_by_path = directories_by_path.into_boxed_slice();
+        let mut member_slots = vec![None; directories.len()].into_boxed_slice();
+        if let Some((directory, capture)) = snapshot.initial_member
+            && let Ok(position) = directories_by_path.binary_search_by(|&index| {
+                directories[index as usize]
+                    .1
+                    .as_str()
+                    .cmp(directory.as_str())
+            })
+        {
+            member_slots[directories_by_path[position] as usize] = Some(capture);
+        }
         Ok(Self {
-            capture,
+            library_root,
+            library_identity,
             library,
             directories,
-            directories_by_path: directories_by_path.into_boxed_slice(),
+            directories_by_path,
+            member_slots,
         })
     }
 
@@ -86,7 +100,7 @@ impl BuildSourceAcquisitions<'_> {
     /// The complete library snapshot that supplied this operation's catalogue
     /// and bundled package contents. A new acquisition takes its own snapshot.
     pub(crate) fn bundled_library_identity(&self) -> Option<&str> {
-        Some(&self.bundled.as_ref()?.capture.normalized().content_identity)
+        Some(&self.bundled.as_ref()?.library_identity)
     }
 
     pub(crate) fn acquire_bundled_package(
@@ -98,9 +112,9 @@ impl BuildSourceAcquisitions<'_> {
         self.acquire_bundled(&name, limits)
     }
 
-    fn ensure_bundled_loaded(&mut self) -> Result<(), String> {
+    fn ensure_bundled_loaded(&mut self, initial_name: Option<&str>) -> Result<(), String> {
         if self.bundled.is_none() {
-            self.bundled = Some(BundledPackages::open()?);
+            self.bundled = Some(BundledPackages::open_for(initial_name)?);
         }
         Ok(())
     }
@@ -110,28 +124,36 @@ impl BuildSourceAcquisitions<'_> {
         name: &PackageName,
         limits: LocalSourceLimits,
     ) -> Result<AcquiredBuildSource, String> {
-        self.ensure_bundled_loaded().map_err(|error| {
-            format!(
-                "cannot select bundled package named {}: {error}",
-                name.as_str()
-            )
-        })?;
-        let catalog = self
-            .bundled
-            .as_ref()
-            .expect("opened the installed package catalog");
-        let directory = lookup_catalog_name(&catalog.directories, name)
-            .ok()
-            .map(|position| &catalog.directories[position].1)
-            .ok_or_else(|| {
+        self.ensure_bundled_loaded(Some(name.as_str()))
+            .map_err(|error| {
+                format!(
+                    "cannot select bundled package named {}: {error}",
+                    name.as_str()
+                )
+            })?;
+        let (slot, lineage, library_root, directory_name, existing_member) = {
+            let catalog = self
+                .bundled
+                .as_ref()
+                .expect("opened the installed package catalog");
+            let slot = lookup_catalog_name(&catalog.directories, name).map_err(|_| {
                 format!(
                     "the installed library does not supply bundled package named {}",
                     name.as_str()
                 )
             })?;
-        let lineage = SourceLineage::Bundled {
-            library: catalog.library.clone(),
-            directory: directory.clone(),
+            let directory = &catalog.directories[slot].1;
+            let lineage = SourceLineage::Bundled {
+                library: catalog.library.clone(),
+                directory: directory.clone(),
+            };
+            (
+                slot,
+                lineage,
+                catalog.library_root.clone(),
+                directory.as_str().to_owned(),
+                catalog.member_slots[slot].clone(),
+            )
         };
         if let Some(retained) = self.find_source(&lineage, &PackageSourceNavigation::Root) {
             let mut acquired = retained.clone();
@@ -150,15 +172,20 @@ impl BuildSourceAcquisitions<'_> {
             return Ok(acquired);
         }
         let limits = limits.compiler_bounded();
-        let capture = catalog
-            .capture
-            .workspace_member(
-                Path::new(directory.as_str()),
-                &build_consent::source_acquisition::SourceCaptureRequest::entire_tree(),
-            )
-            .map_err(|error| {
-                format!("cannot acquire bundled package {}: {error}", name.as_str())
-            })?;
+        let capture = match existing_member {
+            Some(captured) => captured,
+            None => {
+                let captured =
+                    toolchain_library::capture_member(&library_root, &directory_name, limits)
+                        .map_err(|error| {
+                            format!("cannot acquire bundled package {}: {error}", name.as_str())
+                        })?;
+                if let Some(catalog) = self.bundled.as_mut() {
+                    catalog.member_slots[slot] = Some(captured.clone());
+                }
+                captured
+            }
+        };
         let content = SourceContentDigest::derive(capture.normalized().content_identity.as_bytes());
         let mut acquired = AcquiredBuildSource {
             capture,

@@ -5,6 +5,7 @@
 
 use std::cell::RefCell;
 use std::ffi::{OsStr, OsString};
+use std::io::Read;
 use std::path::{Component, Path, PathBuf};
 use std::rc::Rc;
 use std::sync::Arc;
@@ -734,6 +735,7 @@ impl WorkspaceTreeArena {
                 &mut self.read_scratch,
                 true,
                 is_omega_source,
+                false,
             )?
         };
         let bytes = match active_reads.as_ref() {
@@ -770,6 +772,7 @@ impl WorkspaceTreeArena {
 
         let result: Result<bool, SourceResolveError> = (|| {
             while let Some((dir_id, rel_path, rel_bytes, depth)) = stack.pop() {
+                self.ensure_dir_opened(dir_id)?;
                 self.ensure_listed(dir_id)?;
                 if depth == 0 {
                     self.dirs[dir_id as usize].enumerated_depth_zero = true;
@@ -886,7 +889,6 @@ impl WorkspaceTreeArena {
                             }
                             .to_string(),
                         })?;
-                    self.ensure_dir_opened(child_id)?;
                     self.dirs[child_id as usize].included_in_slice = true;
                     entries.push(CapturedLocalEntry {
                         relative_path: child_path.clone(),
@@ -927,7 +929,7 @@ impl WorkspaceTreeArena {
                 }
             }
         }
-        let (byte_count, content_identity) = identity.finish();
+        let (byte_count, tree_digest, content_identity) = identity.finish_with_digest();
         Ok(Some(CapturedLocalTree {
             selected: SourceCaptureRequest::entire_tree(),
             normalized: ResolvedLocalSource {
@@ -937,30 +939,34 @@ impl WorkspaceTreeArena {
                 content_identity,
             },
             entries,
+            tree_digest,
         }))
     }
 
     fn verify_all_visited(&mut self) -> Result<(), SourceResolveError> {
         let dir_count = self.dirs.len();
+        let mut pending: Vec<(u32, bool, Option<Metadata>)> = Vec::new();
         for dir_id in 0..dir_count {
-            let (is_root_listed, enumerated_depth_zero, enumerated_nested) = {
-                let node = &self.dirs[dir_id];
-                let parent_enumerated = node.parent != NO_PARENT
-                    && (self.dirs[node.parent as usize].enumerated_depth_zero
-                        || self.dirs[node.parent as usize].enumerated_nested);
-                (
-                    (node.enumerated_depth_zero || node.enumerated_nested) && !parent_enumerated,
-                    node.enumerated_depth_zero,
-                    node.enumerated_nested,
-                )
-            };
-            if !enumerated_depth_zero && !enumerated_nested {
+            let node = &self.dirs[dir_id];
+            let enumerated = node.enumerated_depth_zero || node.enumerated_nested;
+            if !enumerated {
                 continue;
             }
-            let handle = self.get_or_open_dir_handle(dir_id as u32)?;
+            let parent_enumerated = node.parent != NO_PARENT
+                && (self.dirs[node.parent as usize].enumerated_depth_zero
+                    || self.dirs[node.parent as usize].enumerated_nested);
+            if !parent_enumerated {
+                pending.push((dir_id as u32, true, None));
+            }
+        }
+        let mut child_batch: Vec<(u32, bool, Option<Metadata>)> = Vec::new();
+        while let Some((dir_id, is_root_listed, known_dir_meta)) = pending.pop() {
+            let dir_index = dir_id as usize;
+            let handle = self.get_or_open_dir_handle(dir_id)?;
             let (
                 display,
                 opening_meta,
+                enumerated_nested,
                 names_start,
                 names_len,
                 files_start,
@@ -968,10 +974,11 @@ impl WorkspaceTreeArena {
                 dirs_start,
                 dirs_len,
             ) = {
-                let node = &self.dirs[dir_id];
+                let node = &self.dirs[dir_index];
                 (
                     node.canonical_path.clone(),
                     node.metadata.clone(),
+                    node.enumerated_nested,
                     node.all_names_start as usize,
                     node.all_names_len as usize,
                     node.child_files_start as usize,
@@ -987,7 +994,10 @@ impl WorkspaceTreeArena {
                 let (_, closing_root_meta) = open_canonical_source_root_with_metadata(&display)?;
                 require_same_entry(&opening_meta, &closing_root_meta, &display)?;
             }
-            let closing_dir_meta = handle.dir_metadata().at(&display)?;
+            let closing_dir_meta = match known_dir_meta {
+                Some(meta) => meta,
+                None => handle.dir_metadata().at(&display)?,
+            };
             require_same_entry(&opening_meta, &closing_dir_meta, &display)?;
 
             let mut closed_listings: Vec<(OsString, Option<Metadata>)> =
@@ -1046,37 +1056,810 @@ impl WorkspaceTreeArena {
                 require_unchanged_source_file(expected, observed, &member_display)?;
             }
 
+            child_batch.clear();
             for child_index in dirs_start..dirs_start + dirs_len {
-                let child_id = self.dir_children[child_index] as usize;
-                let child = &self.dirs[child_id];
-                if !child.included_in_slice {
+                let child_id = self.dir_children[child_index];
+                let (
+                    child_included,
+                    child_enumerated,
+                    child_has_handle,
+                    child_name,
+                    child_path,
+                    expected,
+                ) = {
+                    let child = &self.dirs[child_id as usize];
+                    (
+                        child.included_in_slice,
+                        child.enumerated_depth_zero || child.enumerated_nested,
+                        child.handle.is_some(),
+                        child.name.clone(),
+                        child.canonical_path.clone(),
+                        child.metadata.clone(),
+                    )
+                };
+                if !child_included {
+                    if child_enumerated {
+                        child_batch.push((child_id, false, None));
+                    }
                     continue;
                 }
-                let Some(expected) = child.metadata.as_ref() else {
+                let Some(expected) = expected else {
+                    if child_enumerated {
+                        child_batch.push((child_id, false, None));
+                    }
                     continue;
                 };
                 let found_meta = closed_listings
-                    .binary_search_by(|(name, _)| name.cmp(&child.name))
+                    .binary_search_by(|(name, _)| name.cmp(&child_name))
                     .ok()
                     .and_then(|position| closed_listings[position].1.as_ref());
-                let fallback_meta;
-                let observed = if let Some(meta) = found_meta {
-                    meta
+                if let Some(meta) = found_meta {
+                    require_same_entry(&expected, meta, &child_path)?;
+                    if child_enumerated {
+                        child_batch.push((child_id, false, None));
+                    }
+                } else if !child_has_handle && child_enumerated {
+                    let (child_handle, child_meta) =
+                        open_captured_directory_with_metadata(&handle, &child_name, &child_path)
+                            .map_err(|error| {
+                                if matches!(
+                                    error.kind(),
+                                    std::io::ErrorKind::NotFound
+                                        | std::io::ErrorKind::NotADirectory
+                                ) {
+                                    local_source_changed(&child_path)
+                                } else {
+                                    io_error(&child_path, error)
+                                }
+                            })?;
+                    require_same_entry(&expected, &child_meta, &child_path)?;
+                    let retained_meta = if self.handle_limit > 0 {
+                        self.record_handle(child_id, Arc::new(child_handle));
+                        Some(child_meta)
+                    } else {
+                        None
+                    };
+                    child_batch.push((child_id, false, retained_meta));
                 } else {
-                    fallback_meta = match handle.symlink_metadata(&child.name) {
+                    let fallback_meta = match handle.symlink_metadata(&child_name) {
                         Ok(meta) => meta,
                         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-                            return Err(local_source_changed(&child.canonical_path));
+                            return Err(local_source_changed(&child_path));
                         }
-                        Err(error) => return Err(io_error(&child.canonical_path, error)),
+                        Err(error) => return Err(io_error(&child_path, error)),
                     };
-                    &fallback_meta
-                };
-                require_same_entry(expected, observed, &child.canonical_path)?;
+                    require_same_entry(&expected, &fallback_meta, &child_path)?;
+                    if child_enumerated {
+                        #[cfg(not(windows))]
+                        let retained_child_meta = Some(fallback_meta);
+                        #[cfg(windows)]
+                        let retained_child_meta = None;
+                        child_batch.push((child_id, false, retained_child_meta));
+                    }
+                }
+            }
+            for item in child_batch.drain(..).rev() {
+                pending.push(item);
             }
         }
         Ok(())
     }
+
+    fn stream_file_into_hasher(
+        &mut self,
+        dir_id: u32,
+        file_slot: usize,
+        relative_bytes: &[u8],
+        hasher: &mut SourceIdentityHasher,
+        remaining: u64,
+        limit: u64,
+    ) -> Result<u64, SourceResolveError> {
+        if let Some(payload) = self.file_entries[file_slot].payload.as_ref() {
+            let bytes: &[u8] = payload;
+            if (bytes.len() as u64) > remaining {
+                return Err(too_many_bytes(limit));
+            }
+            let executable = self.file_entries[file_slot].executable;
+            hasher.add_file(relative_bytes, executable, bytes)?;
+            return Ok(bytes.len() as u64);
+        }
+
+        let (name, display, expected_opening) = {
+            let entry = &self.file_entries[file_slot];
+            let display = self.dirs[dir_id as usize].canonical_path.join(&entry.name);
+            (entry.name.clone(), display, entry.metadata.clone())
+        };
+        let active_reads = reads::current();
+        if let Some(opening) = expected_opening.as_ref()
+            && !opening.is_symlink()
+            && opening.is_file()
+            && let Some(active) = active_reads.as_ref()
+            && let Some(retained) = active.lookup_file(&display, opening)
+        {
+            if opening.len() > remaining {
+                return Err(too_many_bytes(limit));
+            }
+            let executable = capability_metadata_is_executable(opening);
+            hasher.add_file(relative_bytes, executable, &retained)?;
+            return Ok(retained.len() as u64);
+        }
+
+        let dir_handle = self.get_or_open_dir_handle(dir_id)?;
+        let mut options = CapabilityOpenOptions::new();
+        options.read(true).follow(FollowSymlinks::No).nonblock(true);
+        let mut file = match dir_handle.open_with(&name, &options) {
+            Ok(file) => file,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                return Err(local_source_changed(&display));
+            }
+            Err(error) => return Err(io_error(&display, error)),
+        };
+        let metadata = file.metadata().at(&display)?;
+        if let Some(opening) = expected_opening.as_ref() {
+            require_unchanged_source_file(opening, &metadata, &display)?;
+        }
+        if !metadata.is_file() {
+            return Err(SourceResolveError::Io {
+                path: display.clone(),
+                message: format!(
+                    "toolchain library contains a symbolic link: {}",
+                    display.display()
+                ),
+            });
+        }
+        let expected_len = metadata.len();
+        if expected_len > remaining {
+            return Err(too_many_bytes(limit));
+        }
+        let executable = capability_metadata_is_executable(&metadata);
+        if let Some(retained) = active_reads
+            .as_ref()
+            .and_then(|active| active.lookup_file(&display, &metadata))
+        {
+            let completed = file.metadata().at(&display)?;
+            require_unchanged_source_file(&metadata, &completed, &display)?;
+            hasher.add_file(relative_bytes, executable, &retained)?;
+            return Ok(retained.len() as u64);
+        }
+        hasher.begin_file(relative_bytes, executable, expected_len)?;
+        if self.read_scratch.is_empty() {
+            self.read_scratch.resize(FILE_READ_BUFFER_BYTES, 0);
+        }
+        let mut total_read = 0u64;
+        if expected_len < self.read_scratch.len() as u64 {
+            let first_count = loop {
+                match file.read(&mut self.read_scratch) {
+                    Ok(count) => break count,
+                    Err(error) if error.kind() == std::io::ErrorKind::Interrupted => continue,
+                    Err(error) => return Err(io_error(&display, error)),
+                }
+            };
+            let first_len = first_count as u64;
+            if first_len > remaining || first_len > expected_len {
+                return Err(local_source_changed(&display));
+            }
+            hasher.feed_file_chunk(&self.read_scratch[..first_count]);
+            total_read = first_len;
+        }
+        if total_read != expected_len {
+            loop {
+                let count = match file.read(&mut self.read_scratch) {
+                    Ok(count) => count,
+                    Err(error) if error.kind() == std::io::ErrorKind::Interrupted => continue,
+                    Err(error) => return Err(io_error(&display, error)),
+                };
+                if count == 0 {
+                    break;
+                }
+                total_read = total_read
+                    .checked_add(count as u64)
+                    .ok_or_else(|| too_many_bytes(limit))?;
+                if total_read > remaining || total_read > expected_len {
+                    return Err(local_source_changed(&display));
+                }
+                hasher.feed_file_chunk(&self.read_scratch[..count]);
+            }
+        }
+        if total_read != expected_len {
+            return Err(local_source_changed(&display));
+        }
+        let completed = file.metadata().at(&display)?;
+        require_unchanged_source_file(&metadata, &completed, &display)?;
+        Ok(total_read)
+    }
+
+    fn read_catalog_text(
+        &mut self,
+        root_dir_id: u32,
+        limits: LocalSourceLimits,
+    ) -> Result<(usize, Arc<str>), String> {
+        let (files_start, files_len) = {
+            let node = &self.dirs[root_dir_id as usize];
+            (
+                node.child_files_start as usize,
+                node.child_files_len as usize,
+            )
+        };
+        let catalog_name = OsStr::new("packages.tsv");
+        let Some(offset) = self.file_entries[files_start..files_start + files_len]
+            .binary_search_by(|entry| entry.name.as_os_str().cmp(catalog_name))
+            .ok()
+        else {
+            return Err(
+                "cannot read installed package catalog: packages.tsv is missing".to_owned(),
+            );
+        };
+        let file_slot = files_start + offset;
+        if self.file_entries[file_slot].is_other {
+            let path = self.dirs[root_dir_id as usize]
+                .canonical_path
+                .join(catalog_name);
+            return Err(format!(
+                "toolchain library contains a symbolic link: {}",
+                path.display()
+            ));
+        }
+        let (bytes, _) = self
+            .ensure_file_bytes(root_dir_id, file_slot, limits.max_bytes, limits.max_bytes)
+            .map_err(|error| error.to_string())?;
+        let text = match &bytes {
+            FileBytes::Text { text, .. } => Arc::clone(text),
+            FileBytes::Shared { bytes, .. } => std::str::from_utf8(bytes)
+                .map(Arc::from)
+                .map_err(|error| format!("cannot read installed package catalog: {error}"))?,
+            FileBytes::Owned(bytes) => std::str::from_utf8(bytes)
+                .map(Arc::from)
+                .map_err(|error| format!("cannot read installed package catalog: {error}"))?,
+        };
+        let dir_handle = self
+            .get_or_open_dir_handle(root_dir_id)
+            .map_err(|error| error.to_string())?;
+        let display = self.dirs[root_dir_id as usize]
+            .canonical_path
+            .join(catalog_name);
+        if let Some(expected) = self.file_entries[file_slot].opened_metadata.as_ref() {
+            let final_meta = dir_handle
+                .symlink_metadata(catalog_name)
+                .map_err(|error| io_error(&display, error).to_string())?;
+            require_unchanged_source_file(expected, &final_meta, &display)
+                .map_err(|error| error.to_string())?;
+        }
+        Ok((file_slot, text))
+    }
+
+    fn capture_bundled_library_inner(
+        &mut self,
+        library_root: &Path,
+        initial_package_name: Option<&str>,
+        limits: LocalSourceLimits,
+        already_verified_identity: Option<&str>,
+    ) -> Result<
+        crate::source_acquisition::local::resolution_observations::BundledLibrarySnapshot,
+        String,
+    > {
+        use crate::source_acquisition::capture::CapturedSourceNode;
+        use crate::source_acquisition::local::resolution_observations::{
+            BundledLibrarySnapshot, CapturedLocalSource,
+        };
+        let (root_path, lib_root_id) = self
+            .resolve_root(library_root)
+            .map_err(|error| error.to_string())?;
+        self.ensure_dir_opened(lib_root_id)
+            .map_err(|error| error.to_string())?;
+        self.ensure_listed(lib_root_id)
+            .map_err(|error| error.to_string())?;
+        let (catalog_slot, catalog_text) = self.read_catalog_text(lib_root_id, limits)?;
+        let member_dir_rel = initial_package_name
+            .and_then(|requested| {
+                catalog_text.lines().find_map(|line| {
+                    let (name, directory) = line.split_once('\t')?;
+                    (name == requested).then_some(directory)
+                })
+            })
+            .filter(|dir| {
+                !dir.is_empty()
+                    && !dir.starts_with('/')
+                    && !dir.ends_with('/')
+                    && !dir
+                        .split('/')
+                        .any(|seg| seg.is_empty() || seg == "." || seg == "..")
+            })
+            .map(str::to_owned);
+
+        if let Some(expected_identity) = already_verified_identity {
+            let initial_member = if let Some(directory) = member_dir_rel {
+                let member_path = root_path.join(&directory);
+                let captured = self
+                    .capture_entire_tree(&member_path, limits)
+                    .map_err(|error| error.to_string())?
+                    .ok_or_else(|| {
+                        format!(
+                            "toolchain library contains a symbolic link: {}",
+                            member_path.display()
+                        )
+                    })?;
+                let member_source = build_local_source_from_tree(member_path, captured)
+                    .map_err(|error| error.to_string())?;
+                Some((directory, member_source))
+            } else {
+                None
+            };
+            return Ok(BundledLibrarySnapshot {
+                normalized: ResolvedLocalSource {
+                    root: root_path,
+                    file_count: 0,
+                    byte_count: 0,
+                    content_identity: expected_identity.to_owned(),
+                },
+                catalog_text,
+                initial_member,
+            });
+        }
+
+        let member_prefix_path = member_dir_rel.as_deref().map(Path::new);
+        let member_prefix_bytes = member_dir_rel.as_deref().map(str::as_bytes);
+        struct MetaEntry {
+            dir_id: u32,
+            file_slot: u32,
+            rel_start: u32,
+            rel_len: u32,
+            member_rel_offset: u32,
+            member_rel_path: Option<PathBuf>,
+            is_dir: bool,
+            is_catalog: bool,
+        }
+
+        let mut meta_rel_bytes: Vec<u8> = Vec::new();
+        let mut meta_entries: Vec<MetaEntry> = Vec::new();
+        let mut rows: usize = 1;
+        let mut path_bytes: usize = 0;
+        let row_limit = limits.max_entries.saturating_add(1);
+        let path_byte_limit = SOURCE_BYTE_ABSOLUTE_LIMIT as usize;
+        let mut member_root_id: Option<u32> = None;
+        let mut member_dir_ids: Vec<(u32, bool)> = Vec::new();
+        let mut stack: Vec<(u32, PathBuf, Vec<u8>, usize)> =
+            vec![(lib_root_id, PathBuf::new(), Vec::new(), 0)];
+
+        while let Some((dir_id, rel_path, rel_bytes, depth)) = stack.pop() {
+            if dir_id != lib_root_id {
+                self.ensure_dir_opened(dir_id)
+                    .map_err(|error| error.to_string())?;
+                self.ensure_listed(dir_id)
+                    .map_err(|error| error.to_string())?;
+            }
+            let (files_start, files_len, dirs_start, dirs_len, has_other) = {
+                let node = &self.dirs[dir_id as usize];
+                (
+                    node.child_files_start as usize,
+                    node.child_files_len as usize,
+                    node.child_dirs_start as usize,
+                    node.child_dirs_len as usize,
+                    node.has_non_regular_entry,
+                )
+            };
+            if has_other {
+                for entry in &self.file_entries[files_start..files_start + files_len] {
+                    if entry.is_other
+                        && !excluded_from_capture(
+                            SourceTreePolicy::LocalPackage,
+                            &rel_path,
+                            &entry.name,
+                        )
+                    {
+                        let link_path = rel_path.join(&entry.name);
+                        return Err(format!(
+                            "toolchain library contains a symbolic link: {}",
+                            link_path.display()
+                        ));
+                    }
+                }
+            }
+            for (slot, entry) in self
+                .file_entries
+                .iter()
+                .enumerate()
+                .skip(files_start)
+                .take(files_len)
+            {
+                if entry.is_other {
+                    continue;
+                }
+                let name = entry.name.clone();
+                if excluded_from_capture(SourceTreePolicy::LocalPackage, &rel_path, &name) {
+                    continue;
+                }
+                let child_path = rel_path.join(&name);
+                let child_bytes = join_canonical_child_bytes(&rel_bytes, &child_path, &name);
+                if rows >= row_limit {
+                    return Err(too_many_files(limits.max_entries).to_string());
+                }
+                rows += 1;
+                if !native_capture_path_is_canonical(&child_bytes) {
+                    return Err(
+                        SourceSelectionError::NoncanonicalPath { path: child_bytes }.to_string()
+                    );
+                }
+                path_bytes = path_bytes
+                    .checked_add(child_bytes.len())
+                    .filter(|total| *total <= path_byte_limit)
+                    .ok_or_else(|| {
+                        SourceSelectionError::PathByteLimit {
+                            limit: path_byte_limit,
+                        }
+                        .to_string()
+                    })?;
+                let (member_rel_path, member_rel_offset) =
+                    if let (Some(prefix), Some(prefix_bytes)) =
+                        (member_prefix_path, member_prefix_bytes)
+                    {
+                        member_relative_parts(&child_path, &child_bytes, prefix, prefix_bytes)
+                    } else {
+                        (None, u32::MAX)
+                    };
+                let rel_start = u32::try_from(meta_rel_bytes.len())
+                    .expect("bundled library path bytes fit u32");
+                let rel_len =
+                    u32::try_from(child_bytes.len()).expect("bundled entry path fits u32");
+                meta_rel_bytes.extend_from_slice(&child_bytes);
+                meta_entries.push(MetaEntry {
+                    dir_id,
+                    file_slot: slot as u32,
+                    rel_start,
+                    rel_len,
+                    member_rel_offset,
+                    member_rel_path,
+                    is_dir: false,
+                    is_catalog: dir_id == lib_root_id && slot == catalog_slot,
+                });
+            }
+            for child_index in dirs_start..dirs_start + dirs_len {
+                let child_id = self.dir_children[child_index];
+                let name = self.dirs[child_id as usize].name.clone();
+                if excluded_from_capture(SourceTreePolicy::LocalPackage, &rel_path, &name) {
+                    continue;
+                }
+                let child_depth = depth + 1;
+                let child_path = rel_path.join(&name);
+                if child_depth > limits.max_depth {
+                    return Err(SourceResolveError::TooDeep {
+                        path: root_path.join(&child_path),
+                        limit: limits.max_depth,
+                    }
+                    .to_string());
+                }
+                let child_bytes = join_canonical_child_bytes(&rel_bytes, &child_path, &name);
+                if rows >= row_limit {
+                    return Err(too_many_files(limits.max_entries).to_string());
+                }
+                rows += 1;
+                if !native_capture_path_is_canonical(&child_bytes) {
+                    return Err(
+                        SourceSelectionError::NoncanonicalPath { path: child_bytes }.to_string()
+                    );
+                }
+                path_bytes = path_bytes
+                    .checked_add(child_bytes.len())
+                    .filter(|total| *total <= path_byte_limit)
+                    .ok_or_else(|| {
+                        SourceSelectionError::PathByteLimit {
+                            limit: path_byte_limit,
+                        }
+                        .to_string()
+                    })?;
+                if member_prefix_bytes == Some(child_bytes.as_slice()) {
+                    member_root_id = Some(child_id);
+                    member_dir_ids.push((child_id, true));
+                }
+                let (member_rel_path, member_rel_offset) =
+                    if let (Some(prefix), Some(prefix_bytes)) =
+                        (member_prefix_path, member_prefix_bytes)
+                    {
+                        member_relative_parts(&child_path, &child_bytes, prefix, prefix_bytes)
+                    } else {
+                        (None, u32::MAX)
+                    };
+                if member_rel_path.is_some() {
+                    member_dir_ids.push((child_id, false));
+                }
+                let rel_start = u32::try_from(meta_rel_bytes.len())
+                    .expect("bundled library path bytes fit u32");
+                let rel_len =
+                    u32::try_from(child_bytes.len()).expect("bundled entry path fits u32");
+                meta_rel_bytes.extend_from_slice(&child_bytes);
+                meta_entries.push(MetaEntry {
+                    dir_id: child_id,
+                    file_slot: u32::MAX,
+                    rel_start,
+                    rel_len,
+                    member_rel_offset,
+                    member_rel_path,
+                    is_dir: true,
+                    is_catalog: false,
+                });
+                stack.push((child_id, child_path, child_bytes, child_depth));
+            }
+        }
+
+        if meta_entries.len() > limits.max_entries {
+            return Err(too_many_files(limits.max_entries).to_string());
+        }
+        let slice_of = |entry: &MetaEntry| -> &[u8] {
+            let start = entry.rel_start as usize;
+            &meta_rel_bytes[start..start + entry.rel_len as usize]
+        };
+        if !meta_entries.is_sorted_by(|left, right| slice_of(left) <= slice_of(right)) {
+            meta_entries.sort_unstable_by(|left, right| slice_of(left).cmp(slice_of(right)));
+        }
+
+        let member_entry_count = meta_entries
+            .iter()
+            .filter(|entry| entry.member_rel_path.is_some())
+            .count();
+        let mut whole_hasher = SourceIdentityHasher::new(meta_entries.len());
+        let mut member_hasher =
+            member_root_id.map(|_| SourceIdentityHasher::new(member_entry_count));
+        let mut member_observed = Vec::with_capacity(if member_root_id.is_some() {
+            member_entry_count
+        } else {
+            0
+        });
+        let mut total_file_count = 0usize;
+        let mut total_bytes = 0u64;
+        let mut member_file_count = 0usize;
+
+        for entry in meta_entries {
+            let rel_start = entry.rel_start as usize;
+            let rel_bytes = &meta_rel_bytes[rel_start..rel_start + entry.rel_len as usize];
+            if entry.is_dir {
+                whole_hasher.add_directory(rel_bytes, CANONICAL_DIRECTORY_MODE);
+                if let (Some(hasher), Some(member_path)) =
+                    (member_hasher.as_mut(), entry.member_rel_path)
+                {
+                    let member_bytes = &rel_bytes[entry.member_rel_offset as usize..];
+                    hasher.add_directory(member_bytes, CANONICAL_DIRECTORY_MODE);
+                    member_observed.push((member_path, CapturedSourceNode::Directory, None, None));
+                }
+                continue;
+            }
+            let remaining = limits.max_bytes.saturating_sub(total_bytes);
+            if entry.member_rel_path.is_some() || entry.is_catalog {
+                let (file_bytes, executable) = self
+                    .ensure_file_bytes(
+                        entry.dir_id,
+                        entry.file_slot as usize,
+                        remaining,
+                        limits.max_bytes,
+                    )
+                    .map_err(|error| error.to_string())?;
+                whole_hasher
+                    .add_file(rel_bytes, executable, &file_bytes)
+                    .map_err(|error| error.to_string())?;
+                total_bytes = total_bytes
+                    .checked_add(file_bytes.len() as u64)
+                    .filter(|total| *total <= limits.max_bytes)
+                    .ok_or_else(|| too_many_bytes(limits.max_bytes).to_string())?;
+                total_file_count += 1;
+                if let (Some(hasher), Some(member_path)) =
+                    (member_hasher.as_mut(), entry.member_rel_path)
+                {
+                    let member_bytes = &rel_bytes[entry.member_rel_offset as usize..];
+                    hasher
+                        .add_file(member_bytes, executable, &file_bytes)
+                        .map_err(|error| error.to_string())?;
+                    self.file_entries[entry.file_slot as usize].included_in_slice = true;
+                    let (bytes, text_view, shared_digest) = match file_bytes {
+                        FileBytes::Owned(bytes) => (bytes.into(), None, None),
+                        FileBytes::Shared { bytes, digest } => (bytes, None, Some(digest)),
+                        FileBytes::Text { text, digest } => {
+                            let shared_text = Arc::clone(&text);
+                            (text.into(), Some(shared_text), Some(digest))
+                        }
+                    };
+                    member_observed.push((
+                        member_path,
+                        CapturedSourceNode::File { bytes, executable },
+                        text_view,
+                        shared_digest,
+                    ));
+                    member_file_count += 1;
+                }
+            } else {
+                let read_len = self
+                    .stream_file_into_hasher(
+                        entry.dir_id,
+                        entry.file_slot as usize,
+                        rel_bytes,
+                        &mut whole_hasher,
+                        remaining,
+                        limits.max_bytes,
+                    )
+                    .map_err(|error| error.to_string())?;
+                total_bytes = total_bytes
+                    .checked_add(read_len)
+                    .filter(|total| *total <= limits.max_bytes)
+                    .ok_or_else(|| too_many_bytes(limits.max_bytes).to_string())?;
+                total_file_count += 1;
+            }
+        }
+
+        if let Some(opening_root) = self.dirs[lib_root_id as usize].metadata.clone() {
+            let (_, closing_root) = open_canonical_source_root_with_metadata(&root_path)
+                .map_err(|error| error.to_string())?;
+            require_same_entry(&opening_root, &closing_root, &root_path)
+                .map_err(|error| error.to_string())?;
+        }
+
+        let (byte_count, _whole_digest, content_identity) = whole_hasher.finish_with_digest();
+        let initial_member = if let (Some(directory), Some(_), Some(hasher)) =
+            (member_dir_rel, member_root_id, member_hasher)
+        {
+            for (dir_id, is_member_root) in member_dir_ids {
+                let node = &mut self.dirs[dir_id as usize];
+                if is_member_root {
+                    node.enumerated_depth_zero = true;
+                } else {
+                    node.enumerated_nested = true;
+                    node.included_in_slice = true;
+                }
+            }
+            let (member_byte_count, member_tree_digest, member_identity) =
+                hasher.finish_with_digest();
+            let member_root = root_path.join(&directory);
+            let tree = crate::source_acquisition::capture::CapturedSourceTree::from_observed_entries_with_digest(
+                member_observed,
+                Some(member_tree_digest),
+            )
+            .map_err(|error| io_error(&member_root, error).to_string())?;
+            Some((
+                directory,
+                CapturedLocalSource {
+                    requested_root: member_root.clone(),
+                    normalized: ResolvedLocalSource {
+                        root: member_root,
+                        file_count: member_file_count,
+                        byte_count: member_byte_count,
+                        content_identity: member_identity,
+                    },
+                    tree: Arc::new(tree),
+                    selection_identity:
+                        crate::source_acquisition::local::entire_tree_selection_identity(),
+                },
+            ))
+        } else {
+            None
+        };
+
+        Ok(BundledLibrarySnapshot {
+            normalized: ResolvedLocalSource {
+                root: root_path,
+                file_count: total_file_count,
+                byte_count,
+                content_identity,
+            },
+            catalog_text,
+            initial_member,
+        })
+    }
+}
+
+fn member_relative_parts(
+    child_path: &Path,
+    child_bytes: &[u8],
+    member_prefix_path: &Path,
+    member_prefix_bytes: &[u8],
+) -> (Option<PathBuf>, u32) {
+    let Some(rest_bytes) = child_bytes
+        .strip_prefix(member_prefix_bytes)
+        .and_then(|tail| tail.strip_prefix(b"/"))
+    else {
+        return (None, u32::MAX);
+    };
+    let Ok(member_rel) = child_path.strip_prefix(member_prefix_path) else {
+        return (None, u32::MAX);
+    };
+    let Some(first) = member_rel.components().next() else {
+        return (None, u32::MAX);
+    };
+    if excluded_from_capture(
+        SourceTreePolicy::LocalPackage,
+        Path::new(""),
+        first.as_os_str(),
+    ) {
+        return (None, u32::MAX);
+    }
+    let offset = u32::try_from(child_bytes.len() - rest_bytes.len())
+        .expect("bundled member path offset fits u32");
+    (Some(member_rel.to_owned()), offset)
+}
+
+fn build_local_source_from_tree(
+    requested_root: PathBuf,
+    captured: CapturedLocalTree,
+) -> Result<
+    crate::source_acquisition::local::resolution_observations::CapturedLocalSource,
+    SourceResolveError,
+> {
+    use crate::source_acquisition::capture::{CapturedSourceNode, CapturedSourceTree};
+    use crate::source_acquisition::local::resolution_observations::CapturedLocalSource;
+    let mut observed_entries = Vec::with_capacity(captured.entries.len());
+    for entry in captured.entries {
+        let (node, text_view, shared_digest) = match entry.kind {
+            CapturedLocalEntryKind::Directory => (CapturedSourceNode::Directory, None, None),
+            CapturedLocalEntryKind::File { bytes, executable } => {
+                let (bytes, text_view, shared_digest) = match bytes {
+                    FileBytes::Owned(bytes) => (bytes.into(), None, None),
+                    FileBytes::Shared { bytes, digest } => (bytes, None, Some(digest)),
+                    FileBytes::Text { text, digest } => {
+                        let shared_text = Arc::clone(&text);
+                        (text.into(), Some(shared_text), Some(digest))
+                    }
+                };
+                (
+                    CapturedSourceNode::File { bytes, executable },
+                    text_view,
+                    shared_digest,
+                )
+            }
+            CapturedLocalEntryKind::Symlink { target_bytes } => {
+                #[cfg(unix)]
+                let target = {
+                    use std::os::unix::ffi::OsStringExt;
+                    PathBuf::from(std::ffi::OsString::from_vec(target_bytes))
+                };
+                #[cfg(not(unix))]
+                let target =
+                    String::from_utf8(target_bytes)
+                        .map(PathBuf::from)
+                        .map_err(|error| SourceResolveError::Io {
+                            path: requested_root.clone(),
+                            message: error.to_string(),
+                        })?;
+                (CapturedSourceNode::Symlink { target }, None, None)
+            }
+        };
+        observed_entries.push((entry.relative_path, node, text_view, shared_digest));
+    }
+    let tree = CapturedSourceTree::from_observed_entries_with_digest(
+        observed_entries,
+        Some(captured.tree_digest),
+    )
+    .map_err(|error| io_error(&requested_root, error))?;
+    Ok(CapturedLocalSource {
+        requested_root,
+        normalized: captured.normalized,
+        tree: Arc::new(tree),
+        selection_identity: crate::source_acquisition::local::entire_tree_selection_identity(),
+    })
+}
+
+pub(crate) fn capture_bundled_library_for_member(
+    library_root: &Path,
+    initial_package_name: Option<&str>,
+    limits: LocalSourceLimits,
+    already_verified_identity: Option<&str>,
+) -> Result<crate::source_acquisition::local::resolution_observations::BundledLibrarySnapshot, String>
+{
+    if let Some(arena_rc) = ACTIVE_WORKSPACE_TREE.with_borrow(Clone::clone) {
+        return arena_rc.borrow_mut().capture_bundled_library_inner(
+            library_root,
+            initial_package_name,
+            limits,
+            already_verified_identity,
+        );
+    }
+    let mut local = WorkspaceTreeArena::new(RETAINED_DIRECTORY_HANDLES);
+    let snapshot = local.capture_bundled_library_inner(
+        library_root,
+        initial_package_name,
+        limits,
+        already_verified_identity,
+    )?;
+    if snapshot.initial_member.is_some() {
+        local
+            .verify_all_visited()
+            .map_err(|error| error.to_string())?;
+    }
+    Ok(snapshot)
 }
 
 #[cfg(test)]
@@ -1194,5 +1977,58 @@ mod tests {
         std::fs::create_dir_all(replaced.join("inner")).unwrap();
         std::fs::write(replaced.join("inner").join("unit.omg"), "// unit 0\n").unwrap();
         assert!(arena.verify_all_visited().is_err());
+    }
+
+    #[test]
+    fn capture_bundled_library_matches_full_capture_and_rejects_symlinks() {
+        let fixture = Workspace::with_packages("arena-bundled", ["core", "system", "audio"]);
+        let library = &fixture.0;
+        std::fs::write(
+            library.join("packages.tsv"),
+            "audio\taudio\ncore\tcore\nsystem\tsystem\n",
+        )
+        .unwrap();
+        std::fs::write(library.join("README.md"), "library docs\n").unwrap();
+        std::fs::write(library.join("core/main.omg"), "const CORE: u64 = 1;\n").unwrap();
+        std::fs::create_dir_all(library.join("system/sub")).unwrap();
+        std::fs::write(library.join("system/build.omg"), "machine build() {}\n").unwrap();
+        std::fs::write(
+            library.join("system/sub/part.omg"),
+            "const PART: u64 = 2;\n",
+        )
+        .unwrap();
+        std::fs::write(library.join("audio/unused.omg"), "const UNUSED: u64 = 3;\n").unwrap();
+
+        let limits = LocalSourceLimits::default();
+        let full =
+            crate::source_acquisition::local::capture_local_source_input(library, limits).unwrap();
+        let expected_member = full
+            .workspace_member(
+                Path::new("system"),
+                &crate::source_acquisition::selection::SourceCaptureRequest::entire_tree(),
+            )
+            .unwrap();
+        let snapshot =
+            capture_bundled_library_for_member(library, Some("system"), limits, None).unwrap();
+        assert_eq!(snapshot.normalized, *full.normalized());
+        let (dir_name, member) = snapshot.initial_member.expect("captured system member");
+        assert_eq!(dir_name, "system");
+        assert_eq!(member, expected_member);
+        assert_eq!(
+            member.tree().tree_digest(),
+            expected_member.tree().tree_digest()
+        );
+
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink(
+                library.join("core/main.omg"),
+                library.join("audio/linked.omg"),
+            )
+            .unwrap();
+            let err = capture_bundled_library_for_member(library, Some("system"), limits, None)
+                .unwrap_err();
+            assert!(err.contains("symbolic link"), "{err}");
+        }
     }
 }

@@ -479,12 +479,7 @@ pub(super) fn prepopulate_shared_inventories_batch(
     for (root_index, state) in prepared.iter().enumerate() {
         for &(_, path_index) in &state.depth_entries {
             let (path, relative) = &state.paths[path_index];
-            let Some(source) = state
-                .tree
-                .file_bytes(relative)
-                .ok()
-                .and_then(|bytes| std::str::from_utf8(bytes).ok())
-            else {
+            let Ok(source) = state.tree.read_to_string(relative) else {
                 // Leave failed roots for the canonical path to diagnose deterministically.
                 return;
             };
@@ -493,7 +488,7 @@ pub(super) fn prepopulate_shared_inventories_batch(
                 path_index,
                 LoadedSource {
                     path: path.clone(),
-                    source: Arc::from(source),
+                    source,
                     origin: Some(origin_for(&state.root, path)),
                     scope: DependencyScope::Product,
                     ..Default::default()
@@ -606,12 +601,12 @@ pub(super) fn prepopulate_shared_inventories_batch(
             }
             let raw_bytes = state.tree.file_bytes(&relative).ok()?;
             if might_declare_operator_family_bytes(raw_bytes) {
-                let text = std::str::from_utf8(raw_bytes).ok()?;
+                let text = state.tree.read_to_string(&relative).ok()?;
                 candidates.push((
                     unit_index,
                     LoadedSource {
                         path: path.clone(),
-                        source: Arc::from(text),
+                        source: text,
                         origin: Some(origin_for(&state.root, &path)),
                         scope: DependencyScope::Product,
                         ..Default::default()

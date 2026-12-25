@@ -50,10 +50,16 @@ impl<'a> CompletedProviderDefaults<'a> {
         verified_sources: &mut VerifiedSourceTable,
         needed_sources: &mut Vec<source_text::SourceId>,
         seed_indices: &mut Vec<usize>,
+        custody_verified: bool,
     ) -> Result<(), Vec<Diagnostic>> {
         for selection in self.selections() {
+            let applies = self.applies_to_deployment(selection);
+            if custody_verified && !applies {
+                continue;
+            }
             // Reachability controls seed emission only. Even an unreached
-            // selection must pass every declaration and application check.
+            // selection must pass every declaration and application check on
+            // the first sweep.
             let start = seed_indices.len();
             let mut subject_reached = !package_sliced || selected_paths.is_none();
             let mut admit = |source: &SourceFile,
@@ -135,7 +141,114 @@ impl<'a> CompletedProviderDefaults<'a> {
     ) -> Result<Vec<RetainedProviderSelection>, Vec<Diagnostic>> {
         inputs.admit_provider_activation(self.supplier)?;
         let mut selections = Vec::with_capacity(self.selections().len());
+        let mut needed_sources = Vec::new();
+        let mut subject_indices = Vec::new();
         for selection in self.selections() {
+            let covered_by_peer_handoff = selection.target.is_some_and(|target| {
+                let name = target.canonical_name();
+                name != self.supplier.target().target_name() && peer_handoff_targets.contains(&name)
+            });
+            let keep_by_target = self.applies_to_deployment(selection);
+            let needs_peer_check =
+                !keep_by_target && !peer_handoff_targets.is_empty() && !covered_by_peer_handoff;
+            if !keep_by_target && !needs_peer_check {
+                match &selection.subject {
+                    RetainedProviderSubject::Declaration {
+                        declaration,
+                        application,
+                        ..
+                    } => {
+                        let _ = inputs.verify_retained_product_declaration_indexed(
+                            self.supplier,
+                            declaration,
+                            verified_sources,
+                        )?;
+                        if let Some(application) = application {
+                            inputs.verify_retained_product_application_indexed(
+                                self.supplier,
+                                application,
+                                verified_sources,
+                                &mut needed_sources,
+                            )?;
+                        }
+                    }
+                    RetainedProviderSubject::OperatorFamily(family) => {
+                        for member in family.coordinates() {
+                            let _ = inputs.verify_retained_product_declaration_indexed(
+                                self.supplier,
+                                &member.declaration,
+                                verified_sources,
+                            )?;
+                        }
+                    }
+                }
+                for declaration in selection
+                    .record_constants
+                    .iter()
+                    .chain(std::iter::once(&selection.provider))
+                {
+                    let _ = inputs.verify_retained_product_declaration_indexed(
+                        self.supplier,
+                        declaration,
+                        verified_sources,
+                    )?;
+                }
+                if let Some(application) = &selection.provider_application {
+                    inputs.verify_retained_product_application_indexed(
+                        self.supplier,
+                        application,
+                        verified_sources,
+                        &mut needed_sources,
+                    )?;
+                }
+                continue;
+            }
+            if needs_peer_check {
+                subject_indices.clear();
+                for declaration in selection.subject.declarations() {
+                    let subject_index = inputs.verify_retained_product_declaration_indexed(
+                        self.supplier,
+                        declaration,
+                        verified_sources,
+                    )?;
+                    subject_indices.push(subject_index);
+                }
+                let provider_index = inputs.verify_retained_product_declaration_indexed(
+                    self.supplier,
+                    &selection.provider,
+                    verified_sources,
+                )?;
+                let provider_path = verified_sources.admitted_path(provider_index);
+                let same_source_as_subject = subject_indices.iter().any(|&subject_index| {
+                    verified_sources.admitted_path(subject_index) == provider_path
+                });
+                if !same_source_as_subject {
+                    if let Some(application) = selection.subject.application() {
+                        inputs.verify_retained_product_application_indexed(
+                            self.supplier,
+                            application,
+                            verified_sources,
+                            &mut needed_sources,
+                        )?;
+                    }
+                    for declaration in &selection.record_constants {
+                        let _ = inputs.verify_retained_product_declaration_indexed(
+                            self.supplier,
+                            declaration,
+                            verified_sources,
+                        )?;
+                    }
+                    if let Some(application) = &selection.provider_application {
+                        inputs.verify_retained_product_application_indexed(
+                            self.supplier,
+                            application,
+                            verified_sources,
+                            &mut needed_sources,
+                        )?;
+                    }
+                    continue;
+                }
+            }
             let mut selected = selection.clone();
             match &mut selected.subject {
                 RetainedProviderSubject::Declaration {
@@ -143,27 +256,63 @@ impl<'a> CompletedProviderDefaults<'a> {
                     application,
                     ..
                 } => {
-                    *declaration = self.admit_declaration(inputs, declaration, verified_sources)?;
+                    let declaration_index = inputs.verify_retained_product_declaration_indexed(
+                        self.supplier,
+                        declaration,
+                        verified_sources,
+                    )?;
+                    if !verified_sources.is_identity_entry(declaration_index, declaration.source())
+                    {
+                        *declaration =
+                            self.admit_declaration(inputs, declaration, verified_sources)?;
+                    }
                     if let Some(application) = application {
-                        *application = inputs.admit_retained_product_application_indexed(
+                        let all_identity = inputs.verify_retained_product_application_identity(
                             self.supplier,
                             application,
                             verified_sources,
+                            &mut needed_sources,
                         )?;
+                        if !all_identity {
+                            *application = inputs.admit_retained_product_application_indexed(
+                                self.supplier,
+                                application,
+                                verified_sources,
+                            )?;
+                        }
                     }
                 }
                 RetainedProviderSubject::OperatorFamily(family) => {
-                    let mut members = family.coordinates().to_vec();
-                    for member in &mut members {
-                        member.declaration =
-                            self.admit_declaration(inputs, &member.declaration, verified_sources)?;
+                    let mut changed = false;
+                    for member in family.coordinates() {
+                        let member_index = inputs.verify_retained_product_declaration_indexed(
+                            self.supplier,
+                            &member.declaration,
+                            verified_sources,
+                        )?;
+                        if !verified_sources
+                            .is_identity_entry(member_index, member.declaration.source())
+                        {
+                            changed = true;
+                        }
                     }
-                    *family = RetainedOperatorFamily::new(family.canonical_path.clone(), members)
-                        .map_err(|reason| {
-                        vec![Diagnostic::error(reason).with_refusal_kind(
-                            diagnostics::BuildRefusalKind::PackageConstructionInvalid,
-                        )]
-                    })?;
+                    if changed {
+                        let mut members = family.coordinates().to_vec();
+                        for member in &mut members {
+                            member.declaration = self.admit_declaration(
+                                inputs,
+                                &member.declaration,
+                                verified_sources,
+                            )?;
+                        }
+                        *family =
+                            RetainedOperatorFamily::new(family.canonical_path.clone(), members)
+                                .map_err(|reason| {
+                                    vec![Diagnostic::error(reason).with_refusal_kind(
+                                        diagnostics::BuildRefusalKind::PackageConstructionInvalid,
+                                    )]
+                                })?;
+                    }
                 }
             }
             for declaration in selected
@@ -171,30 +320,31 @@ impl<'a> CompletedProviderDefaults<'a> {
                 .iter_mut()
                 .chain(std::iter::once(&mut selected.provider))
             {
-                *declaration = self.admit_declaration(inputs, declaration, verified_sources)?;
+                let declaration_index = inputs.verify_retained_product_declaration_indexed(
+                    self.supplier,
+                    declaration,
+                    verified_sources,
+                )?;
+                if !verified_sources.is_identity_entry(declaration_index, declaration.source()) {
+                    *declaration = self.admit_declaration(inputs, declaration, verified_sources)?;
+                }
             }
             if let Some(application) = &mut selected.provider_application {
-                *application = inputs.admit_retained_product_application_indexed(
+                let all_identity = inputs.verify_retained_product_application_identity(
                     self.supplier,
                     application,
                     verified_sources,
+                    &mut needed_sources,
                 )?;
+                if !all_identity {
+                    *application = inputs.admit_retained_product_application_indexed(
+                        self.supplier,
+                        application,
+                        verified_sources,
+                    )?;
+                }
             }
-            let covered_by_peer_handoff = selected.target.is_some_and(|target| {
-                let name = target.canonical_name();
-                name != self.supplier.target().target_name() && peer_handoff_targets.contains(&name)
-            });
-            let same_source_as_subject = selected
-                .subject
-                .declarations()
-                .any(|subject| subject.source().path == selected.provider.source().path);
-            if self.applies_to_deployment(&selected)
-                || (!peer_handoff_targets.is_empty()
-                    && !covered_by_peer_handoff
-                    && same_source_as_subject)
-            {
-                selections.push(selected);
-            }
+            selections.push(selected);
         }
         Ok(selections)
     }

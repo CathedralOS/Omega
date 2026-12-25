@@ -1006,12 +1006,29 @@ impl CompletedProduct {
             ));
         }
         let expected_manifest = artifact.manifest();
+        let expected_identity = artifact.view().identity();
         for other in rest {
             let other = other.unpublished_psi()?;
-            if !std::sync::Arc::ptr_eq(artifact, other)
-                && (other.manifest() != expected_manifest || other.to_bytes() != bytes)
-            {
-                return Err("the requested targets produce different Psi programs and cannot share one output file".into());
+            if !std::sync::Arc::ptr_eq(artifact, other) {
+                let sections_match = other.with_encoded_sections(|sections| {
+                    let mut offset = 0usize;
+                    for section in sections {
+                        let Some(end) = offset.checked_add(section.len()) else {
+                            return false;
+                        };
+                        if bytes.get(offset..end) != Some(*section) {
+                            return false;
+                        }
+                        offset = end;
+                    }
+                    offset == bytes.len()
+                });
+                if other.manifest() != expected_manifest
+                    || other.view().identity() != expected_identity
+                    || !sections_match
+                {
+                    return Err("the requested targets produce different Psi programs and cannot share one output file".into());
+                }
             }
         }
         let parent = path

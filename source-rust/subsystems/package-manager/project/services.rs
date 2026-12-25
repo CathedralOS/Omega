@@ -682,7 +682,8 @@ impl SourceHost<'_, '_> {
                     precompute_ok = false;
                     break;
                 };
-                let compute_sibling_build = handoff_purpose == DependencyPurpose::Product
+                let compute_sibling_build = !self.keep_live_bundled_builds
+                    && handoff_purpose == DependencyPurpose::Product
                     && handoff_target == self.profile
                     && settled
                         .inputs()

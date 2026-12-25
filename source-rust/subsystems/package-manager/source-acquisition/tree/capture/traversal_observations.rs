@@ -12,6 +12,7 @@ pub(crate) struct CapturedLocalTree {
     pub(crate) normalized: ResolvedLocalSource,
     pub(crate) selected: crate::source_acquisition::selection::SourceCaptureRequest,
     pub(crate) entries: Vec<CapturedLocalEntry>, // Sorted by `relative_bytes` before hashing.
+    pub(crate) tree_digest: [u8; 32],
 }
 
 #[derive(Debug)]

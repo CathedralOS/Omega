@@ -4,33 +4,15 @@ use super::{
     AcquiredBuildSource, PackageCommandError, SettledRegistration, SettledSource, SourceHost,
 };
 use crate::resolution::graph::PackageRootSourceRequest;
-use build_consent::source_acquisition::capture::{CapturedSourceNode, CapturedSourceTree};
 use build_consent::source_acquisition::{ImmutableSourceResolution, SourceLineage};
 use package_compilation::build_declarations::{BuildDeclaration, BuildRequest, DependencyPurpose};
-use package_compilation::bundled_record::write_compilation_inputs;
 use package_compilation::{PackageBuildEntries, PackageBuildHandoff, PackageCompilationInputs};
 use project_build::build_evaluation_result::EvaluatedBuild;
-use record_storage::{RecordLimits, RecordWriter};
 use std::sync::{Arc, Mutex, OnceLock};
 use target::TargetProfile;
 use wire::digest_encoder::DomainDigestEncoder;
 
 const KEY_DOMAIN: &[u8] = b"omega-bundled-build-store-v3\0";
-const INPUTS_DOMAIN: &[u8] = b"omega-bundled-compilation-inputs-v2\0";
-const MAXIMUM_INPUT_RECORD_BYTES: usize = 64 * 1024 * 1024;
-
-/// Record limits aligned with bundled compilation-input digest encoding.
-///
-/// `RecordLimits::default().elements` is 4 MiB, which `String`/`Vec<u8>` byte
-/// lengths exhaust on bundled packages like `{system}` (~4.5 MiB) even though
-/// `bytes` already allows 64 MiB.
-fn bundled_record_limits() -> RecordLimits {
-    RecordLimits {
-        bytes: MAXIMUM_INPUT_RECORD_BYTES,
-        elements: MAXIMUM_INPUT_RECORD_BYTES,
-        ..RecordLimits::default()
-    }
-}
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct StoredBundledChild {
@@ -425,26 +407,6 @@ pub(super) fn restore_bundled_into_host(
     Ok(Some(restored_source_index))
 }
 
-// Commit the immutable capture in its canonical order. Never reopen paths after
-// acquisition. Framing includes empty files, directory structure and link spelling.
-fn hash_capture(hasher: &mut DomainDigestEncoder, tree: &CapturedSourceTree) {
-    for (path, node) in tree.entries() {
-        hasher.bytes(path.as_os_str().as_encoded_bytes());
-        match node {
-            CapturedSourceNode::Directory => hasher.byte(0),
-            CapturedSourceNode::File { bytes, executable } => {
-                hasher.byte(1);
-                hasher.bool(*executable);
-                hasher.bytes(bytes);
-            }
-            CapturedSourceNode::Symlink { target } => {
-                hasher.byte(2);
-                hasher.bytes(target.as_os_str().as_encoded_bytes());
-            }
-        }
-    }
-}
-
 pub(super) fn compute_bundled_store_key(
     child: &AcquiredBuildSource,
     purpose: DependencyPurpose,
@@ -524,34 +486,14 @@ pub(super) fn compute_bundled_store_key(
     hasher.bool(backing.delegated_filesystem.is_none());
     hasher.bool(backing.network.is_none());
     hasher.bool(backing.frozen.is_none());
-    hash_capture(&mut hasher, child.source_capture().tree());
+    hasher.raw(&child.source_capture().tree().tree_digest());
     Some(hasher.finish())
-}
-
-thread_local! {
-    static INPUTS_DIGEST_BUFFER: std::cell::Cell<Vec<u8>> = const { std::cell::Cell::new(Vec::new()) };
 }
 
 pub(super) fn compilation_inputs_digest(
     inputs: &PackageCompilationInputs,
 ) -> Result<[u8; 32], String> {
-    let buffer = INPUTS_DIGEST_BUFFER
-        .try_with(std::cell::Cell::take)
-        .unwrap_or_default();
-    let mut writer = RecordWriter::with_buffer(bundled_record_limits(), buffer);
-    let result = write_compilation_inputs(inputs, &mut writer)
-        .map_err(|error| format!("cannot digest compilation inputs: {error}"));
-    let mut bytes = writer.finish();
-    let digest = result.map(|()| {
-        let mut hasher = DomainDigestEncoder::new(INPUTS_DOMAIN);
-        hasher.bytes(&bytes);
-        hasher.finish()
-    });
-    if bytes.capacity() <= 16 << 20 {
-        bytes.clear();
-        let _ = INPUTS_DIGEST_BUFFER.try_with(|slot| slot.set(bytes));
-    }
-    digest
+    Ok(inputs.structural_content_digest())
 }
 
 pub(super) fn has_retained_records() -> bool {
@@ -605,6 +547,7 @@ mod bundled_child_stack_tests {
 
     #[test]
     fn capture_commitment_distinguishes_contents_paths_modes_and_boundaries() {
+        use build_consent::source_acquisition::capture::{CapturedSourceNode, CapturedSourceTree};
         let digest = |path: &str, bytes: &[u8], executable: bool| {
             let tree = CapturedSourceTree::new([(
                 path.into(),
@@ -615,7 +558,7 @@ mod bundled_child_stack_tests {
             )])
             .unwrap();
             let mut hasher = DomainDigestEncoder::new(KEY_DOMAIN);
-            hash_capture(&mut hasher, &tree);
+            hasher.raw(&tree.tree_digest());
             hasher.finish()
         };
         let original = digest("file", b"abc", false);

@@ -5,9 +5,7 @@
 use super::{CheckSubject, RootBuildInputs, SettledSource, workspace_check};
 use build_consent::source_acquisition::{SourceLineage, bundled_store::DomainSha256};
 use diagnostics::Diagnostic;
-use package_compilation::bundled_record::{
-    read_build_handoff, write_build_handoff, write_compilation_inputs,
-};
+use package_compilation::bundled_record::{read_build_handoff, write_build_handoff};
 use package_compilation::{PackageBuildHandoff, PackageCompilationInputs};
 use record_storage::{Record, RecordLimits, RecordReader, RecordWriter};
 use std::collections::VecDeque;
@@ -159,12 +157,20 @@ impl Handoffs {
         let mut writer = RecordWriter::new(limits());
         host.write(&mut writer).ok()?;
         deployment.write(&mut writer).ok()?;
-        child.source.source_capture().write(&mut writer).ok()?;
-        write_compilation_inputs(inputs, &mut writer).ok()?;
         child.build.write_handoff_observations(&mut writer)?;
         let mut digest = DomainSha256::new(b"omega-check-handoff-v1");
         digest.update_bytes(&self.toolchain);
         digest.update_bytes(&writer.finish());
+        let capture = child.source.source_capture();
+        digest.update_bytes(capture.requested_root().as_os_str().as_encoded_bytes());
+        let normalized = capture.normalized();
+        digest.update_bytes(normalized.root.as_os_str().as_encoded_bytes());
+        digest.update_u64(normalized.file_count as u64);
+        digest.update_u64(normalized.byte_count);
+        digest.update_bytes(normalized.content_identity.as_bytes());
+        digest.update_bytes(&capture.tree().tree_digest());
+        digest.update_bytes(capture.selection_identity());
+        digest.update_bytes(&inputs.structural_content_digest());
         Some(Request {
             batch: self,
             key: digest.finish(),
