@@ -15,7 +15,7 @@ use {native_abstract_operations}/abstract_operation_program.omg as ir;
 // wire ValueIds (including redundant literals) fit at <= 50% load factor.
 public const REGISTER_PROBE_SLOTS: u64 = 131072u64;
 
-data FieldRange [copy] {
+public data FieldRange [copy] {
     first: u64;
     count: u64;
 }

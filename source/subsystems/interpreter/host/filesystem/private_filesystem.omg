@@ -137,7 +137,7 @@ public const FIXTURE_READ_ABSENT: u8 = 0u8;
 public const FIXTURE_READ_PRESENT: u8 = 1u8;
 public const FIXTURE_READ_ERROR: u8 = 2u8;
 
-data Node [copy] {
+public data Node [copy] {
     kind: u8;
     permissions: u32;
     uid: u32;
@@ -160,7 +160,7 @@ data Node [copy] {
     flock_head: u64;
 }
 
-data DirEntry [copy] {
+public data DirEntry [copy] {
     in_use: bool8;
     name_offset: u64;
     name_len: u64;
@@ -168,7 +168,7 @@ data DirEntry [copy] {
     next: u64;
 }
 
-data Description [copy] {
+public data Description [copy] {
     in_use: bool8;
     node_id: u64;
     readable: bool8;
@@ -178,12 +178,12 @@ data Description [copy] {
     references: u64;
 }
 
-data GuestSlot [copy] {
+public data GuestSlot [copy] {
     kind: u8;
     description_id: u64;
 }
 
-data LockHolder [copy] {
+public data LockHolder [copy] {
     in_use: bool8;
     description_id: u64;
     next: u64;

@@ -2,7 +2,7 @@
 // The reachability pass has already mapped successor IDs to local slots.
 use {native_selected_instructions}/selected_instruction_program.omg as selected_ir;
 
-data Visit [copy] {
+public data Visit [copy] {
     case Fresh;
     case Active;
     case Done;

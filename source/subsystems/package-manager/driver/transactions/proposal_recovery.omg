@@ -99,7 +99,7 @@ data CountOutcome [copy] {
     value: u64;
 }
 
-data TextSpan [copy] {
+public data TextSpan [copy] {
     start: u64;
     length: u64;
 }

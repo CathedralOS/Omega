@@ -24,7 +24,7 @@ public data ConstantFlags [copy] {
     right: u64;
 }
 
-data Operand [copy] {
+public data Operand [copy] {
     literal: bool8;
     value: u64;
 }

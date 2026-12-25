@@ -12,7 +12,7 @@ public data Comparison [copy] {
     case Derived(input_terms: u32, input_levels: u32);
 }
 
-data Pair [copy] {
+public data Pair [copy] {
     left: u32;
     right: u32;
     depth: u32;

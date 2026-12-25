@@ -16,12 +16,12 @@ public data Result [copy] {
     budget: |terms|::Budget;
 }
 
-data Pair [copy] {
+public data Pair [copy] {
     left: u32;
     right: u32;
 }
 
-data Phase [copy] {
+public data Phase [copy] {
     case Function;
     case Argument;
     case Complete;
