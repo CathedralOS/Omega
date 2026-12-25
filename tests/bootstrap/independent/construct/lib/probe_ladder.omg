@@ -12,7 +12,7 @@ public machine ladder_package_name(
     match rung_index {
         0u64 -> "omega_source_text",
         1u64 -> "standalone_request",
-        2u64 -> "psi_wire_native_layouts",
+        2u64 -> "psi_layouts_native_layouts",
         3u64 -> "psi_wire_callable_contracts",
         4u64 -> "compiler_driver_product_declarations",
         5u64 -> "bound_framed_machine",
