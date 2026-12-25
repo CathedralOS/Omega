@@ -1,24 +1,55 @@
+use memory/access.omg;
 use memory/layout.omg;
 use types/reflect.omg;
+
+// Installation custody token issued exclusively by `ProviderLoader::load_provider`.
+// Because `Provider<R>` carries `ProviderInstallation in Admitted` and
+// `ProviderInstallationAccess` forbids external reads/writes of `handle`,
+// neither zero-initialization nor struct-literal construction can forge a
+// `Provider<R>` (`wiki/spec/build/component_publication.md#bindings-and-era-entry`).
+public data ProviderInstallation [copy] {
+    handle: u64;
+}
+
+public domain ProviderInstallation::Admitted access ProviderInstallationAccess;
+
+ProviderInstallationAccess satisfies |layout|::AccessPolicy {
+    machine plan(
+        schema: |reflect|::TypeSchema
+    ) -> |layout|::AccessPlan
+        reaches none {
+        mutable plan: |layout|::AccessPlan = |access|::new_plan(
+            @schema,
+            |layout|::Issuance::Only { routes: [|reflect|::callable(ProviderLoader::load_provider)] }
+        );
+        |access|::allow_writers(@mutable plan, |reflect|::field(ProviderInstallation::handle), []);
+        |access|::allow_readers(@mutable plan, |reflect|::field(ProviderInstallation::handle), []);
+        plan
+    }
+}
+
+// Private backing record for `Provider<R>`. Keeping this declaration non-public
+// prevents external code from constructing `Provider<R>` directly.
+data ProviderStorage<R> {
+    operations: R;
+    installation: ProviderInstallation in ProviderInstallation::Admitted;
+}
 
 // Owned handle to an installed runtime provider implementing `R`.
 //
 // `Provider<R>` is affine (not `[copy]`): moving it transfers ownership, and
 // it cannot be replaced or dropped until every borrowed `@R` and every
-// callable taken from it has gone out of scope.
+// callable taken from it has gone out of scope. Every constructed `Provider<R>`
+// is admitted and callable.
 public data Provider<R> {
-    operations: R;
-    installation: u64;
+    storage: ProviderStorage<R>;
 }
-
-public domain Provider<R>::Admitted access |layout|::IssuedBy<|reflect|::callable(ProviderLoader::load_provider)>;
 
 public boundary trait ProviderLoader<R> {
     machine load_provider(
         image: @[u8],
         description: @[u8]
-    ) -> Provider<R> in Admitted
-        ensures result in Admitted
+    ) -> Provider<R>
         reaches none
         crashes? Trap;
 }
@@ -29,5 +60,5 @@ public machine get<'owner, R>(
     provider: @'owner Provider<R>
 ) -> @'owner R
     reaches none {
-    @provider.operations
+    @provider.storage.operations
 }
