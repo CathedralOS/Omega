@@ -1786,6 +1786,20 @@ public machine decode_module_catalog_with_sites(
     sites: @mutable |evidence|::SiteMatches,
     goals: @mutable [|evidence|::GoalLink]
 ) -> ModuleCatalogResult {
+    match tables.sites_dirty {
+        true -> {
+            |evidence|::reset_site_operation_index(@mutable tables.sites_ops_scratch, tables.sites_scratch.sparse_used || sites.sparse_used);
+            tables.sites_scratch.sparse_used = false;
+            tables.sites_dirty = false;
+        },
+        false -> {}
+    };
+    match keys.length != 0u64 {
+        true -> {
+            tables.sites_dirty = true;
+        },
+        false -> {}
+    };
     mutable counts: ModuleSectionCounts = zero_module_section_counts();
     let mid: MiddleStagesResult = decode_module_prefix_and_middle(
         bytes,
@@ -1806,8 +1820,8 @@ public machine decode_module_catalog_with_sites(
         @mutable counts
     );
     match mid.ready {
-        true ->
-            decode_module_tail_stages(
+        true -> {
+            let tail_result: ModuleCatalogResult = decode_module_tail_stages(
                 bytes,
                 first_table_offset,
                 mid.next_offset,
@@ -1823,7 +1837,15 @@ public machine decode_module_catalog_with_sites(
                 keys,
                 sites,
                 goals
-            ),
+            );
+            match sites.sparse_used {
+                true -> {
+                    tables.sites_scratch.sparse_used = true;
+                },
+                false -> {}
+            };
+            tail_result
+        },
         false -> mid.failure
     }
 }

@@ -4,7 +4,7 @@
 use {wire}/cursor.omg;
 use {psi_declaration_encoding}/terms/proposition_reader.omg as tables;
 use {psi_semantics_proof_bearing_scalar}/proof_bearing_scalar.omg as scalar;
-use {wire}/hashes/fnv1a.omg as fnv;
+use {omega}/language/core/numeric/numeric_policy.omg;
 use codecs/values/semantic_prefix.omg as prefix;
 use {wire}/hashes/digest_encoder.omg as digest;
 use {wire}/record_views.omg as views;
@@ -54,12 +54,23 @@ public machine read(
         _ -> {
             mutable reader: |wire|::WireReader = |wire|::WireReader { offset: cursor_position.offset };
             mutable enc: |digest|::DomainDigestEncoder;
+            mutable proof_scratch: |contracts|::ProofFramedScratch;
             let size: u64 = index_size(count.value, scratch.length);
             mutable previous: |prefix|::IdentitySlot;
             let status: u8 = match size <= scratch.length && charge(work, size) {
                 true -> {
                     clear_index(@mutable scratch[..size], goals, 0);
-                    read_seals(bytes, @mutable reader, @mutable enc, @mutable scratch[..size], goals, @mutable previous, work, count.value)
+                    read_seals(
+                        bytes,
+                        @mutable reader,
+                        @mutable enc,
+                        @mutable proof_scratch,
+                        @mutable scratch[..size],
+                        goals,
+                        @mutable previous,
+                        work,
+                        count.value
+                    )
                 },
                 false -> |codec|::CODEC_ERR_COLLECTION_TOO_LONG
             };
@@ -108,6 +119,7 @@ machine read_seals(
     bytes: @[u8],
     reader: @mutable |wire|::WireReader,
     enc: @mutable |digest|::DomainDigestEncoder,
+    proof_scratch: @mutable |contracts|::ProofFramedScratch,
     slots: @mutable [|prefix|::IdentitySlot],
     goals: @mutable [GoalLink],
     previous: @mutable |prefix|::IdentitySlot,
@@ -120,7 +132,7 @@ machine read_seals(
         remaining == 0 && start == bytes.length -> |codec|::CODEC_OK,
         remaining == 0 -> |codec|::CODEC_ERR_TRAILING_BYTES,
         _ -> {
-            let status: u8 = read_parts(reader, bytes, slots, goals, previous, work);
+            let status: u8 = read_parts(reader, bytes, proof_scratch, slots, goals, previous, work);
             let end: u64 = reader.offset;
             transition {
                 status != |codec|::CODEC_OK -> status,
@@ -135,7 +147,7 @@ machine read_seals(
                         false -> |codec|::CODEC_ERR_NON_CANONICAL_ENCODING,
                         true -> {
                             reader.offset = end + 32;
-                            read_seals(bytes, reader, enc, slots, goals, previous, work, remaining - 1)
+                            read_seals(bytes, reader, enc, proof_scratch, slots, goals, previous, work, remaining - 1)
                         }
                     }
                 }
@@ -147,6 +159,7 @@ machine read_seals(
 machine read_parts(
     reader: @mutable |wire|::WireReader,
     bytes: @[u8],
+    proof_scratch: @mutable |contracts|::ProofFramedScratch,
     slots: @mutable [|prefix|::IdentitySlot],
     goals: @mutable [GoalLink],
     previous: @mutable |prefix|::IdentitySlot,
@@ -163,7 +176,7 @@ machine read_parts(
                 false -> key.status,
                 true -> {
                     let start: u64 = reader.offset;
-                    let status: u8 = read_payload(reader, bytes, false);
+                    let status: u8 = read_payload_framed(reader, bytes, proof_scratch);
                     let index: u64 = key.value;
                     match index < slots.length && index < goals.length {
                         true -> {
@@ -176,6 +189,39 @@ machine read_parts(
                 }
             }
         }
+    }
+}
+
+machine read_payload_framed(
+    reader: @mutable |wire|::WireReader,
+    bytes: @[u8],
+    proof_scratch: @mutable |contracts|::ProofFramedScratch
+) -> u8 {
+    let start: u64 = reader.offset;
+    let goal: u8 = |tables|::read_framed_with_scratch(reader, bytes, @mutable proof_scratch.prop).status;
+    let end: u64 = reader.offset;
+    let assumptions: |wire|::ReadU64Result = match goal == |codec|::CODEC_OK {
+        true -> |tables|::read_list_framed_with_scratch(reader, bytes, @mutable proof_scratch.prop),
+        false -> |wire|::ReadU64Result { status: goal, value: 0 }
+    };
+    let axioms: |wire|::ReadU64Result = match assumptions.status == |codec|::CODEC_OK {
+        true -> |tables|::read_list_framed_with_scratch(reader, bytes, @mutable proof_scratch.prop),
+        false -> |wire|::ReadU64Result { status: assumptions.status, value: 0 }
+    };
+    match axioms.status == |codec|::CODEC_OK {
+        true -> {
+            let proof: |contracts|::ProofEnvelope = |contracts|::decode_proof_evidence_envelope_framed(reader, bytes, proof_scratch);
+            transition {
+                proof.status != |codec|::CODEC_OK -> proof.status,
+                proof.required.assumptions > assumptions.value || proof.required.axioms > axioms.value -> |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
+                start > end || end > bytes.length || proof.conclusion_start > proof.conclusion_end || proof.conclusion_end > bytes.length ->
+                    |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
+                |views|::view_bytes_equal(bytes, |views|::FieldSpan { offset: start, length: end - start }, @bytes[proof.conclusion_start..proof.conclusion_end]) ->
+                    |codec|::CODEC_OK,
+                _ -> |codec|::CODEC_ERR_MALFORMED_STRUCTURAL
+            }
+        },
+        false -> axioms.status
     }
 }
 
@@ -269,14 +315,34 @@ data ProbeResult [copy] {
     exhausted: bool8;
 }
 
+machine wrap_mul_u64(
+    left: u64,
+    right: u64
+) -> u64 {
+    let lw: u64 in |numeric_policy|::Wrapping = left as + |numeric_policy|::Wrapping;
+    let rw: u64 in |numeric_policy|::Wrapping = right as + |numeric_policy|::Wrapping;
+    let prod: u64 in |numeric_policy|::Wrapping = lw * rw;
+    prod as - |numeric_policy|::Wrapping
+}
+
 machine identity_hash(
     owner: u64,
     identity: u64
 ) -> u64 {
-    mutable hash: |fnv|::Fnv1a = |fnv|::fnv1a_new();
-    |fnv|::fnv1a_u64(@mutable hash, owner);
-    |fnv|::fnv1a_u64(@mutable hash, identity);
-    |fnv|::fnv1a_finish(hash)
+    let mixed: u64 = wrap_mul_u64(owner, 0x9e3779b97f4a7c15u64) ^ wrap_mul_u64(identity, 0xbf58476d1ce4e5b9u64);
+    let folded: u64 = wrap_mul_u64(mixed ^ (mixed >> 30u64), 0x94d049bb133111ebu64);
+    folded ^ (folded >> 31u64)
+}
+
+machine hash_bucket_start(
+    hash: u64,
+    capacity: u64
+) -> u64
+    requires capacity > 0u64 {
+    match (capacity & (capacity - 1u64)) == 0u64 {
+        true -> hash & (capacity - 1u64),
+        false -> hash % capacity
+    }
 }
 
 // Insertion and execution-site lookup must follow the same probe chain.
@@ -291,7 +357,7 @@ machine bucket(
     let capacity: u64 = slots.length;
     transition {
         capacity == 0 -> ProbeResult { index: capacity, exhausted: false },
-        _ -> probe(slots, owner, identity, machine_local, identity_hash(owner, identity) % capacity, capacity, work)
+        _ -> probe(slots, owner, identity, machine_local, hash_bucket_start(identity_hash(owner, identity), capacity), capacity, work)
     }
 
     machine probe(
@@ -482,7 +548,7 @@ machine value_slot(
     match capacity == 0 {
         true -> capacity,
         false -> {
-            let start: u64 = identity_hash(sites.owner, identity) % capacity;
+            let start: u64 = hash_bucket_start(identity_hash(sites.owner, identity), capacity);
             probe(values, sites, identity, start, capacity)
         }
     }

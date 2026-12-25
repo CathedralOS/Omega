@@ -21,26 +21,80 @@ public data ListKind [copy] {
     case Set;
 }
 
+// Reusable postorder decode stacks for proposition and embedded term tables.
+// Allocated once per evidence section or contract list so per-proposition
+// decodes never re-zero or copy 1 KiB `TermTableStack` buffers.
+public data PropositionScratch {
+    prop_stack: |table|::TermTableStack;
+    math_stack: |table|::TermTableStack;
+    scalar_stack: |table|::TermTableStack;
+}
+
+public machine read_list_framed_with_scratch(
+    reader: @mutable |w|::WireReader,
+    bytes: @[u8],
+    scratch: @mutable PropositionScratch
+) -> |w|::ReadU64Result {
+    let count: |w|::ReadU64Result = |w|::read_bounded_count(reader, bytes, 4);
+    transition count.status == |err|::CODEC_OK {
+        false -> count,
+        true -> {
+            let status: u8 = framed_items(reader, bytes, scratch, count.value);
+            match status == |err|::CODEC_OK {
+                true -> count,
+                false -> |w|::ReadU64Result { status: status, value: 0 }
+            }
+        }
+    }
+
+    machine framed_items(
+        reader: @mutable |w|::WireReader,
+        bytes: @[u8],
+        scratch: @mutable PropositionScratch,
+        remaining: u64
+    ) -> u8
+        terminates by remaining {
+        transition remaining == 0 {
+            true -> |err|::CODEC_OK,
+            false -> {
+                let status: u8 = read_framed_with_scratch(reader, bytes, scratch).status;
+                transition status != |err|::CODEC_OK {
+                    true -> status,
+                    false -> framed_items(reader, bytes, scratch, remaining - 1)
+                }
+            }
+        }
+    }
+}
+
 public machine read_list(
     reader: @mutable |w|::WireReader,
     bytes: @[u8],
     kind: ListKind
+) -> |w|::ReadU64Result {
+    match kind {
+        ListKind::Claims -> {
+            mutable scratch: PropositionScratch;
+            read_list_framed_with_scratch(reader, bytes, @mutable scratch)
+        },
+        _ -> read_list_canonical(reader, bytes, kind in ListKind::Set)
+    }
+}
+
+machine read_list_canonical(
+    reader: @mutable |w|::WireReader,
+    bytes: @[u8],
+    sorted: bool8
 ) -> |w|::ReadU64Result {
     // Bound by the count field alone so an empty table reaches the root check.
     let count: |w|::ReadU64Result = |w|::read_bounded_count(reader, bytes, 4);
     transition count.status == |err|::CODEC_OK {
         false -> count,
         true -> {
-            let mode: Mode = match kind {
-                ListKind::Claims -> Mode::Framed,
-                _ -> Mode::Canonical
-            };
-            let sorted: bool8 = match kind {
-                ListKind::Set -> true,
-                _ -> false
-            };
+            mutable scratch: PropositionScratch;
+            mutable roots: [Clause; |table|::TERM_STACK_CAP];
             let first: u64 = reader.offset;
-            let status: u8 = items(reader, bytes, mode, sorted, first, count.value);
+            let status: u8 = items(reader, bytes, @mutable scratch, @mutable roots[..], sorted, first, count.value);
             match status == |err|::CODEC_OK {
                 true -> count,
                 false -> |w|::ReadU64Result { status: status, value: 0 }
@@ -51,7 +105,8 @@ public machine read_list(
     machine items(
         reader: @mutable |w|::WireReader,
         bytes: @[u8],
-        mode: Mode,
+        scratch: @mutable PropositionScratch,
+        roots: @mutable [Clause],
         sorted: bool8,
         previous: u64,
         remaining: u64
@@ -61,18 +116,53 @@ public machine read_list(
             true -> |err|::CODEC_OK,
             false -> {
                 let start: u64 = reader.offset;
-                let status: u8 = read(reader, bytes, mode).status;
+                let status: u8 = read_in_slices(reader, bytes, scratch, roots).status;
                 let end: u64 = reader.offset;
                 transition {
                     status != |err|::CODEC_OK -> status,
                     previous > start || start > end || end > bytes.length -> |err|::CODEC_ERR_UNEXPECTED_END,
                     sorted && previous < start && compare_bytes(@bytes[previous..start], @bytes[start..end], 0) != BEFORE ->
                         |err|::CODEC_ERR_NON_CANONICAL_ORDER,
-                    _ -> items(reader, bytes, mode, sorted, start, remaining - 1)
+                    _ -> items(reader, bytes, scratch, roots, sorted, start, remaining - 1)
                 }
             }
         }
     }
+}
+
+public machine read_framed_with_scratch(
+    reader: @mutable |w|::WireReader,
+    bytes: @[u8],
+    scratch: @mutable PropositionScratch
+) -> |prop|::Statement {
+    mutable empty: [Clause; 0] = [];
+    read_in_slices(reader, bytes, scratch, @mutable empty[..])
+}
+
+machine read_in_slices(
+    reader: @mutable |w|::WireReader,
+    bytes: @[u8],
+    scratch: @mutable PropositionScratch,
+    roots: @mutable [Clause]
+) -> |prop|::Statement {
+    let status: u8 = |table|::term_table_begin_into(@mutable scratch.prop_stack, reader, bytes, 1);
+    transition {
+        status != |err|::CODEC_OK -> |prop|::Statement { status: status, .. },
+        scratch.prop_stack.row_count == 0 -> |prop|::Statement { status: |err|::CODEC_ERR_NON_CANONICAL_TERM_TABLE, .. },
+        _ -> {
+            let start: u64 = reader.offset;
+            read_rows(reader, bytes, scratch, roots, start, scratch.prop_stack.row_count, |err|::CODEC_OK)
+        }
+    }
+}
+
+machine read_canonical_standalone(
+    reader: @mutable |w|::WireReader,
+    bytes: @[u8]
+) -> |prop|::Statement {
+    mutable scratch: PropositionScratch;
+    mutable roots: [Clause; |table|::TERM_STACK_CAP];
+    read_in_slices(reader, bytes, @mutable scratch, @mutable roots[..])
 }
 
 public machine read(
@@ -80,24 +170,12 @@ public machine read(
     bytes: @[u8],
     mode: Mode
 ) -> |prop|::Statement {
-    let begin: |table|::TermTableBeginResult = |table|::term_table_begin(reader, bytes, 1);
-    transition {
-        begin.status != |err|::CODEC_OK -> |prop|::Statement { status: begin.status, .. },
-        begin.stack.row_count == 0 -> |prop|::Statement { status: |err|::CODEC_ERR_NON_CANONICAL_TERM_TABLE, .. },
-        _ -> {
-            mutable stack: |table|::TermTableStack = begin.stack;
-            let start: u64 = reader.offset;
-            match mode {
-                Mode::Framed -> {
-                    mutable empty: [Clause; 0] = [];
-                    read_rows(reader, bytes, @mutable stack, @mutable empty[..], start, begin.stack.row_count, |err|::CODEC_OK)
-                },
-                Mode::Canonical -> {
-                    mutable roots: [Clause; |table|::TERM_STACK_CAP];
-                    read_rows(reader, bytes, @mutable stack, @mutable roots[..], start, begin.stack.row_count, |err|::CODEC_OK)
-                }
-            }
-        }
+    match mode {
+        Mode::Framed -> {
+            mutable scratch: PropositionScratch;
+            read_framed_with_scratch(reader, bytes, @mutable scratch)
+        },
+        Mode::Canonical -> read_canonical_standalone(reader, bytes)
     }
 }
 
@@ -106,7 +184,7 @@ public machine read(
 machine read_rows(
     reader: @mutable |w|::WireReader,
     bytes: @[u8],
-    stack: @mutable |table|::TermTableStack,
+    scratch: @mutable PropositionScratch,
     roots: @mutable [Clause],
     start: u64,
     remaining: u32,
@@ -114,16 +192,23 @@ machine read_rows(
 ) -> |prop|::Statement
     terminates by remaining {
     let row: u64 = reader.offset;
-    let live: u64 = stack.len;
-    let current: u32 = stack.current_row;
+    let live: u64 = scratch.prop_stack.len;
+    let current: u32 = scratch.prop_stack.current_row;
     mutable operands: |prop|::Operands;
-    let status: u8 = |prop|::decode_proposition_row(reader, bytes, stack, @mutable operands);
+    let status: u8 = |prop|::decode_proposition_row_with_scratch(
+        reader,
+        bytes,
+        @mutable scratch.prop_stack,
+        @mutable scratch.math_stack,
+        @mutable scratch.scalar_stack,
+        @mutable operands
+    );
     transition {
         status != |err|::CODEC_OK -> |prop|::Statement { status: status, .. },
         row >= bytes.length -> |prop|::Statement { status: |err|::CODEC_ERR_UNEXPECTED_END, .. },
         _ -> {
-            let base: u64 = stack.len;
-            let pushed: u8 = |table|::term_table_push_row(stack);
+            let base: u64 = scratch.prop_stack.len;
+            let pushed: u8 = |table|::term_table_push_row(@mutable scratch.prop_stack);
             transition pushed == |err|::CODEC_OK {
                 false -> |prop|::Statement { status: pushed, .. },
                 true -> {
@@ -132,9 +217,9 @@ machine read_rows(
                         false -> record(bytes, roots, base, live, current, row, reader.offset, operands)
                     };
                     transition {
-                        remaining > 1 -> read_rows(reader, bytes, stack, roots, start, remaining - 1, checked),
+                        remaining > 1 -> read_rows(reader, bytes, scratch, roots, start, remaining - 1, checked),
                         _ -> {
-                            let finish: u8 = |table|::term_table_finish_single_root(stack);
+                            let finish: u8 = |table|::term_table_finish_single_root(@scratch.prop_stack);
                             |prop|::Statement {
                                 status: match finish == |err|::CODEC_OK {
                                     true -> checked,
@@ -145,7 +230,7 @@ machine read_rows(
                                 start: start,
                                 end: reader.offset,
                                 children: live,
-                                rows: stack.row_count as u64
+                                rows: scratch.prop_stack.row_count as u64
                             }
                         }
                     }

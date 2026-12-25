@@ -109,29 +109,53 @@ public machine decode_integer_type_wire(
     bytes: @[u8]
 ) -> ReadScalarTypeResult {
     let zero: ScalarTypeWire = ScalarTypeWire { tag: 0, sub_tag: 0, width_bits: 0, contract_id: 0 };
-    let kind: |w|::ReadU8Result = |w|::read_u8(reader, bytes);
-    transition {
-        kind.status != |err|::CODEC_OK -> ReadScalarTypeResult { status: kind.status, value: zero },
-        kind.value < 1 || kind.value > 5 -> ReadScalarTypeResult { status: |err|::CODEC_ERR_INVALID_TAG, value: zero },
-        _ -> {
-            let width: |w|::ReadU16Result = match kind.value <= 3 {
-                true -> |w|::read_u16(reader, bytes),
-                false -> |w|::ReadU16Result { status: |err|::CODEC_OK, value: 0 }
-            };
+    let offset: u64 = reader.offset;
+    transition offset >= bytes.length {
+        true -> ReadScalarTypeResult { status: |err|::CODEC_ERR_UNEXPECTED_END, value: zero },
+        false -> {
+            let kind_value: u8 = bytes[offset];
             transition {
-                width.status != |err|::CODEC_OK -> ReadScalarTypeResult { status: width.status, value: zero },
-                kind.value <= 3 && !|it|::valid_closed_width(kind.value == 3, width.value) ->
-                    ReadScalarTypeResult { status: |err|::CODEC_ERR_MALFORMED_PROPOSITION, value: zero },
-                _ ->
+                kind_value < 1u8 || kind_value > 5u8 -> {
+                    reader.offset = offset + 1u64;
+                    ReadScalarTypeResult { status: |err|::CODEC_ERR_INVALID_TAG, value: zero }
+                },
+                kind_value <= 3u8 -> {
+                    transition bytes.length < 3u64 || offset > bytes.length - 3u64 {
+                        true -> {
+                            reader.offset = offset + 1u64;
+                            ReadScalarTypeResult { status: |err|::CODEC_ERR_UNEXPECTED_END, value: zero }
+                        },
+                        false -> {
+                            let width_value: u16 = (bytes[offset + 1u64] as u16) | ((bytes[offset + 2u64] as u16) << 8u16);
+                            reader.offset = offset + 3u64;
+                            transition !|it|::valid_closed_width(kind_value == 3u8, width_value) {
+                                true -> ReadScalarTypeResult { status: |err|::CODEC_ERR_MALFORMED_PROPOSITION, value: zero },
+                                false ->
+                                    ReadScalarTypeResult {
+                                        status: |err|::CODEC_OK,
+                                        value: ScalarTypeWire {
+                                            tag: SCALAR_INTEGER,
+                                            sub_tag: kind_value,
+                                            width_bits: width_value,
+                                            contract_id: 0
+                                        }
+                                    }
+                            }
+                        }
+                    }
+                },
+                _ -> {
+                    reader.offset = offset + 1u64;
                     ReadScalarTypeResult {
                         status: |err|::CODEC_OK,
                         value: ScalarTypeWire {
                             tag: SCALAR_INTEGER,
-                            sub_tag: kind.value,
-                            width_bits: width.value,
+                            sub_tag: kind_value,
+                            width_bits: 0u16,
                             contract_id: 0
                         }
                     }
+                }
             }
         }
     }

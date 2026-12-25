@@ -67,6 +67,52 @@ public machine read_operations(
     count: u64,
     op_index: u64
 ) -> bool8
+    requires op_index <= count {
+    mutable produced: |result_wire|::DecodeOperationResult;
+    read_operations_loop(
+        qualifications,
+        locals,
+        bytes,
+        cursor_position,
+        rows,
+        sites,
+        block_id,
+        body,
+        table,
+        block_literals,
+        record_rows,
+        rt_rows,
+        rr_rows,
+        domain_rows,
+        route_rows,
+        arguments,
+        @mutable produced,
+        count,
+        op_index
+    )
+}
+
+machine read_operations_loop(
+    qualifications: @|prelude|::QualificationRows,
+    locals: @mutable |local_records|::Locals,
+    bytes: @[u8],
+    cursor_position: @mutable |cursor|::Cursor,
+    rows: @mutable [|scalar|::ScalarOperation],
+    sites: @[|scalar|::CallSite],
+    block_id: u64,
+    body: @mutable |scalar|::ScalarBodyResult,
+    table: @mutable |scalar|::ScalarBlocks,
+    block_literals: @mutable [u8],
+    record_rows: @mutable [|inputs|::Input],
+    rt_rows: @mutable [|scalar|::RuntimeIndex],
+    rr_rows: @mutable [|inputs|::RecordResult],
+    domain_rows: @mutable [|obligations|::Obligation],
+    route_rows: @mutable [|crash_routes|::RoutePredicates],
+    arguments: @mutable [u64],
+    produced: @mutable |result_wire|::DecodeOperationResult,
+    count: u64,
+    op_index: u64
+) -> bool8
     requires op_index <= count
     terminates by count - op_index {
     transition {
@@ -81,10 +127,9 @@ public machine read_operations(
                     cursor_position.offset = prefix.offset;
                     let unit: bool8 = prefix.value.result_tag == |blocks|::TAG_OP_RESULT_UNIT;
                     let storage: bool8 = prefix.value.result_tag == |blocks|::TAG_OP_RESULT_STRUCTURAL;
-                    mutable produced: |result_wire|::DecodeOperationResult;
                     match storage {
                         true -> {
-                            produced = |result_wire|::decode_operation_result(bytes, cursor_position.offset);
+                            $produced = |result_wire|::decode_operation_result(bytes, cursor_position.offset);
                             cursor_position.offset = produced.offset;
                             produced.prefix.slot_id = |local_records|::local_id(locals, produced.prefix.slot_id);
                         },
@@ -131,15 +176,15 @@ public machine read_operations(
                         (result.scalar_type.tag == |places|::SCALAR_CALLABLE) != (operation.kind == |scalar|::SELECT_MACHINE) -> false,
                         !kind.ok || (operation.kind != |scalar|::CALL_MACHINE && unit != unit_operation(operation.kind)) || storage != storage_operation(operation.kind) || (!unit && !storage && result.id == 0) ->
                             false,
-                        (call && (site.block != block_id || next_site >= sites.length || boundary != (site.boundary != 0))) || (site.location.tag == |formation|::TAG_CALL_SITE_OPERATION && site.location.id == operation.id) != call || !(match operation.kind == |structural|::OP_ESTABLISH_BYTE_SEQUENCE_LITERAL { true -> |byte_views|::read_byte_sequence_literal(bytes, cursor_position, @mutable operation, locals, block_literals, @mutable table.literal_count), false -> read_operands(bytes, cursor_position, @mutable table.routes, route_rows, @mutable table.runtime_indices, rt_rows, @mutable table.record_results, rr_rows, @mutable operation, site, @mutable table.records, record_rows, arguments, locals, @produced, @mutable body.layout, block_id == body.entry_block) }) || !|row_fields|::byte_is(bytes, cursor_position, 0) ->
+                        (call && (site.block != block_id || next_site >= sites.length || boundary != (site.boundary != 0))) || (site.location.tag == |formation|::TAG_CALL_SITE_OPERATION && site.location.id == operation.id) != call || !(match operation.kind == |structural|::OP_ESTABLISH_BYTE_SEQUENCE_LITERAL { true -> |byte_views|::read_byte_sequence_literal(bytes, cursor_position, @mutable operation, locals, block_literals, @mutable table.literal_count), false -> read_operands(bytes, cursor_position, @mutable table.routes, route_rows, @mutable table.runtime_indices, rt_rows, @mutable table.record_results, rr_rows, @mutable operation, site, @mutable table.records, record_rows, arguments, locals, produced, @mutable body.layout, block_id == body.entry_block) }) || !|row_fields|::byte_is(bytes, cursor_position, 0) ->
                             false,
                         !call && operation.kind != |structural|::OP_SCALAR_STRUCTURAL_FIELD && operation.result.scalar_type.qualifications != 0 -> false,
                         !|obligations|::retain(locals, @mutable table.domains, domain_rows, @mutable operation) -> false,
-                        !admit_operation(body, table, @rt_rows[..], @domain_rows[..], @route_rows[..], operation, arguments.length, boundary) -> false,
+                        !admit_operation_ref(body, table, @rt_rows[..], @domain_rows[..], @route_rows[..], @operation, arguments.length, boundary) -> false,
                         _ -> {
                             |obligations|::join_stores(locals, @mutable table.domains, domain_rows, rows, body.operation_count, op_index, @mutable operation);
                             rows[op_index] = operation;
-                            read_operations(
+                            read_operations_loop(
                                 qualifications,
                                 locals,
                                 bytes,
@@ -156,6 +201,7 @@ public machine read_operations(
                                 domain_rows,
                                 route_rows,
                                 arguments,
+                                produced,
                                 count,
                                 op_index + 1
                             )
@@ -179,6 +225,19 @@ public machine admit_operation(
     capacity: u64,
     boundary: bool8
 ) -> bool8 {
+    admit_operation_ref(body, table, rt_rows, domain_rows, route_rows, @operation, capacity, boundary)
+}
+
+machine admit_operation_ref(
+    body: @mutable |scalar|::ScalarBodyResult,
+    table: @|scalar|::ScalarBlocks,
+    rt_rows: @[|scalar|::RuntimeIndex],
+    domain_rows: @[|obligations|::Obligation],
+    route_rows: @[|crash_routes|::RoutePredicates],
+    operation: @|scalar|::ScalarOperation,
+    capacity: u64,
+    boundary: bool8
+) -> bool8 {
     transition {
         operation.argument_start > capacity || operation.argument_count > capacity - operation.argument_start -> false,
         operation.requirements.count != 0 && body.last_call_obligation != 0 && operation.requirements.first <= body.last_call_obligation -> false,
@@ -195,17 +254,27 @@ public machine admit_operation(
                 },
                 false -> {}
             };
-            let op_domain: |obligations|::Obligation = |obligations|::get_domain(@table.domains, domain_rows, operation.domain_slot);
-            body.has_data_obligations = body.has_data_obligations || |obligations|::pending(@op_domain);
-            body.has_safety_obligations = body.has_safety_obligations || operation.obligation != 0 || |scalar|::get_runtime_index(
+            match !body.has_data_obligations && operation.domain_slot != 0u16 {
+                true -> {
+                    let op_domain: |obligations|::Obligation = |obligations|::get_domain(@table.domains, domain_rows, operation.domain_slot);
+                    body.has_data_obligations = |obligations|::pending(@op_domain);
+                },
+                false -> {}
+            };
+            body.has_safety_obligations = body.has_safety_obligations || operation.obligation != 0 || (operation.runtime_index_slot != 0u16 && |scalar|::get_runtime_index(
                 @table.runtime_indices,
                 rt_rows,
                 operation.runtime_index_slot
-            ).obligation != 0;
+            ).obligation != 0);
             body.has_indirect_call = body.has_indirect_call || boundary || operation.kind == |scalar|::CALL_MACHINE;
             body.has_opaque_local_write = body.has_opaque_local_write || operation.kind == |structural|::OP_ESTABLISH_BYTE_SEQUENCE_LITERAL || operation.kind == |structural|::OP_ELEMENT_VIEW_WRITE;
-            let op_routes: |crash_routes|::RoutePredicates = |crash_routes|::get_route(@table.routes, route_rows, operation.route_slot);
-            body.has_guarded_call = body.has_guarded_call || !|crash_routes|::unconditional(op_routes);
+            match !body.has_guarded_call && operation.route_slot != 0u16 {
+                true -> {
+                    let op_routes: |crash_routes|::RoutePredicates = |crash_routes|::get_route(@table.routes, route_rows, operation.route_slot);
+                    body.has_guarded_call = !|crash_routes|::unconditional(op_routes);
+                },
+                false -> {}
+            };
             body.has_trapping_integer = body.has_trapping_integer || operation.kind == |structural|::OP_TRAPPING_INTEGER;
             // EstablishReference creates one Loan before the operation.
             // Its access and source were checked by establish_reference.

@@ -85,6 +85,7 @@ public machine decode_operation_payload(
                 false -> |codec|::CODEC_ERR_INVALID_TAG
             }
         },
+        operation_tag <= 20u8 || operation_tag == 33u8 -> decode_operation_kind_low(reader, bytes, keys, sites, operation_tag),
         operation_tag == 138u8 -> decode_select_machine(reader, bytes, selected, edges, scope, descriptors, result.scalar_type),
         operation_tag == 139u8 -> decode_call_machine(reader, bytes, scope, formals, result, values, keys, sites),
         operation_tag == 151u8 || operation_tag == 113u8 || operation_tag == 114u8 ->
