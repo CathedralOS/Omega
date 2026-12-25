@@ -1002,7 +1002,7 @@ machine rewrite_block_instructions_loop(
                                         },
                                         false -> {}
                                     };
-                                    match constants.rules.scalar && !f_inst.reads_flags && f_inst.result_storage_bytes == 0u16 && f_inst.local_storage_bytes == 0u16
+                                    match constants.rules.scalar && !f_inst.reads_flags && f_inst.result_storage_bytes == 0u16 && f_inst.local_storage_bytes == 0u32
                                             && f_high == 0u64 && (f_inst.register_class == |selected_ir|::SEL_REG_CLASS_GPR64 || f_inst.register_class == |selected_ir|::SEL_REG_CLASS_GPR32) {
                                         true -> {
                                             let indexed_left: u64 = |values|::record_alu_rr_direct(

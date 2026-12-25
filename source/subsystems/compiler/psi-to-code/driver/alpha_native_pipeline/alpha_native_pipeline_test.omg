@@ -1,11 +1,116 @@
 use alpha_native_pipeline.omg as driver;
+use {backend_isa_alpha}/encoding.omg as alpha;
+use {backend_isa_alpha}/tape.omg;
+use {bound_framed_machine}/bound_framed_machine_program.omg as bound_ir;
+use {native_abstract_operations}/abstract_operation_program.omg as abstract_ir;
+use {native_optimization_unit}/graph/proof_and_graph.omg as proof;
+use {native_selected_instructions}/selected_instruction_program.omg as selected_ir;
+use {psi_artifact_codec}/inspection/scalar_inspection.omg;
 use {psi_artifact_codec}/publication/canonical_publish.omg as publication;
+use {psi_artifact_codec}/publication/declaration_tags.omg as decl_tags;
+use {psi_artifact_codec}/tests/fixtures/entry/program.omg as entry_fixture;
 use {psi_artifact_wire}/codecs/machines/scalar_machine_body.omg as scalar;
+use {psi_artifact_wire}/codecs/sections/calling/access_and_calling_catalog.omg as acall;
 use {psi_artifact_wire}/codecs/values/semantic_prefix.omg as prefix;
+use {system}/virtual_memory/dynamic_buffer.omg as dyn;
+use {system}/virtual_memory/virtual_memory.omg as vm;
+
+public data AlphaTestBufs {
+    workspace: |driver|::AlphaNativeWorkspace;
+    inspection: |scalar_inspection|::InspectionWorkspace;
+    input_types: [u8; 65536];
+    input_bindings: [|abstract_ir|::ScalarBinding; |abstract_ir|::MAX_ABSTRACT_OPERATIONS];
+    input_arguments: [u32; |abstract_ir|::MAX_ABSTRACT_OPERATIONS];
+    evidence_indices: [u16; |abstract_ir|::MAX_ABSTRACT_OPERATIONS];
+    evidence_rows: [|abstract_ir|::IntegerEvidence; |abstract_ir|::MAX_INTEGER_EVIDENCE];
+    input_functions: [|abstract_ir|::AdmittedFunctionInput; |abstract_ir|::MAX_ABSTRACT_FUNCTIONS];
+    input_blocks: [|abstract_ir|::AdmittedBlockInput; |abstract_ir|::MAX_ABSTRACT_BLOCKS];
+    input_operations: [|abstract_ir|::AdmittedOpInput; |abstract_ir|::MAX_ABSTRACT_OPERATIONS];
+    batch_functions: [|abstract_ir|::AbstractFunctionEntry; |abstract_ir|::MAX_BATCH_FUNCTIONS];
+    batch_blocks: [|abstract_ir|::AbstractBlockEntry; |abstract_ir|::MAX_BATCH_BLOCKS];
+    batch_terminators: [|abstract_ir|::AbstractTerminatorEntry; |abstract_ir|::MAX_BATCH_BLOCKS];
+    batch_operations: [|abstract_ir|::AbstractOperationEntry; |abstract_ir|::MAX_BATCH_OPERATIONS];
+    batch_arguments: [u32; |abstract_ir|::MAX_BATCH_ARGUMENTS];
+    batch_bindings: [|abstract_ir|::ScalarBinding; |abstract_ir|::MAX_BATCH_BINDINGS];
+    batch_facts: [|proof|::AcceptedObligationFactRecord; |abstract_ir|::MAX_BATCH_FACTS];
+    batch_types: [u8; 65536];
+    selected_functions: [|selected_ir|::SelectedFunctionEntry; |selected_ir|::MAX_SELECTED_FUNCTIONS];
+    selected_blocks: [|selected_ir|::SelectedBlockEntry; |selected_ir|::MAX_SELECTED_BLOCKS];
+    selected_instructions: [|selected_ir|::SelectedInstructionEntry; |selected_ir|::MAX_SELECTED_INSTRUCTIONS];
+    selected_terminators: [|selected_ir|::SelectedTerminatorEntry; |selected_ir|::MAX_SELECTED_BLOCKS];
+    selected_traps: [|selected_ir|::TrappingInteger; |selected_ir|::MAX_SELECTED_TRAPPING];
+    argument_registers: [u64; |selected_ir|::MAX_SELECTED_INSTRUCTIONS];
+    argument_widths: [u16; |selected_ir|::MAX_SELECTED_INSTRUCTIONS];
+    bound_functions: [|bound_ir|::BoundFunctionEntry; |bound_ir|::MAX_BOUND_FUNCTIONS];
+    parameter_moves: [|bound_ir|::ParameterMove; |bound_ir|::MAX_BOUND_FUNCTIONS * |bound_ir|::MAX_PARAMETERS];
+    bound_blocks: [|bound_ir|::BoundBlockEntry; |bound_ir|::MAX_BOUND_BLOCKS];
+    bound_instructions: [|bound_ir|::BoundInstructionEntry; |bound_ir|::MAX_BOUND_INSTRUCTIONS];
+    bound_terminators: [|bound_ir|::BoundTerminatorEntry; |bound_ir|::MAX_BOUND_BLOCKS];
+    bound_traps: [|bound_ir|::TrappingInteger; |bound_ir|::MAX_BOUND_TRAPPING];
+    call_arguments: [|bound_ir|::CallArgument; |bound_ir|::MAX_BOUND_INSTRUCTIONS];
+    alpha_labels: [u64; |bound_ir|::MAX_BOUND_BLOCKS];
+}
+
+public data AlphaTestFn = machine(bufs: @mutable AlphaTestBufs) reaches |vm|::OsPageMemory crashes? Trap;
+
+public machine with_alpha_driver_bufs<const Test: AlphaTestFn>()
+    reaches |vm|::OsPageMemory
+    crashes? Trap {
+    mutable bufs: AlphaTestBufs;
+    Test(@mutable bufs);
+}
 
 public trait AlphaDriverTests {
-    machine run()
+    machine run(
+        bufs: @mutable AlphaTestBufs
+    )
+        reaches |vm|::OsPageMemory
         crashes? Trap;
+}
+
+machine compile_with_test_bufs(
+    artifact_bytes: @[u8],
+    bufs: @mutable AlphaTestBufs,
+    image_output: @mutable [u8]
+) -> |driver|::AlphaNativeResult
+    reaches |vm|::OsPageMemory {
+    |driver|::compile_psiart_v4_to_alpha_with_bufs(
+        artifact_bytes,
+        @mutable bufs.workspace,
+        @mutable bufs.input_types[..],
+        @mutable bufs.input_bindings[..],
+        @mutable bufs.input_arguments[..],
+        @mutable bufs.evidence_indices[..],
+        @mutable bufs.evidence_rows[..],
+        @mutable bufs.input_functions[..],
+        @mutable bufs.input_blocks[..],
+        @mutable bufs.input_operations[..],
+        @mutable bufs.batch_functions[..],
+        @mutable bufs.batch_blocks[..],
+        @mutable bufs.batch_terminators[..],
+        @mutable bufs.batch_operations[..],
+        @mutable bufs.batch_arguments[..],
+        @mutable bufs.batch_bindings[..],
+        @mutable bufs.batch_facts[..],
+        @mutable bufs.batch_types[..],
+        @mutable bufs.selected_functions[..],
+        @mutable bufs.selected_blocks[..],
+        @mutable bufs.selected_instructions[..],
+        @mutable bufs.selected_terminators[..],
+        @mutable bufs.selected_traps[..],
+        @mutable bufs.argument_registers[..],
+        @mutable bufs.argument_widths[..],
+        @mutable bufs.bound_functions[..],
+        @mutable bufs.parameter_moves[..],
+        @mutable bufs.bound_blocks[..],
+        @mutable bufs.bound_instructions[..],
+        @mutable bufs.bound_terminators[..],
+        @mutable bufs.bound_traps[..],
+        @mutable bufs.call_arguments[..],
+        @mutable bufs.alpha_labels[..],
+        @mutable bufs.inspection,
+        image_output
+    )
 }
 
 machine check(
@@ -67,20 +172,22 @@ machine publish_constant(
     |publication|::publish_canonical_psiart_v4(@input, @mutable scratch, output)
 }
 
-public machine test_workspace_after_refusals()
+public machine test_workspace_after_refusals(
+    bufs: @mutable AlphaTestBufs
+)
     satisfies AlphaDriverTests::run
+    reaches |vm|::OsPageMemory
     crashes? Trap {
-    mutable workspace: |driver|::AlphaNativeWorkspace;
     mutable artifact: [u8; 65536];
     mutable tape: [u8; 4096];
     let publication_result: |publication|::CanonicalPublishResult = publish_constant(@mutable artifact[..]);
     check(publication_result.ok && publication_result.written > 0 && publication_result.written <= artifact.length);
     let bytes: @[u8] = @artifact[..publication_result.written];
-    let invalid: |driver|::AlphaNativeResult = |driver|::compile_psiart_v4_to_alpha(@bytes[..0], @mutable workspace, @mutable tape[..]);
+    let invalid: |driver|::AlphaNativeResult = compile_with_test_bufs(@bytes[..0], bufs, @mutable tape[..]);
     check(!invalid.admitted && invalid.failed_stage == |driver|::STAGE_DECODE && invalid.image_byte_length == 0);
-    let short: |driver|::AlphaNativeResult = |driver|::compile_psiart_v4_to_alpha(bytes, @mutable workspace, @mutable tape[..0]);
+    let short: |driver|::AlphaNativeResult = compile_with_test_bufs(bytes, bufs, @mutable tape[..0]);
     check(!short.admitted && short.failed_stage == |driver|::STAGE_EMIT && short.status_code == |driver|::EMIT_REFUSAL_BUFFER_TOO_SMALL && short.required_tape_bytes > 0);
-    let emitted: |driver|::AlphaNativeResult = |driver|::compile_psiart_v4_to_alpha(bytes, @mutable workspace, @mutable tape[..]);
+    let emitted: |driver|::AlphaNativeResult = compile_with_test_bufs(bytes, bufs, @mutable tape[..]);
     check(emitted.admitted && emitted.failed_stage == |driver|::STAGE_NONE && emitted.machine_count == 1 && emitted.entry_machine_id == 1);
     check(emitted.image_byte_length >= short.required_tape_bytes && emitted.image_byte_length <= tape.length && tape[0] == 1);
 }
@@ -115,7 +222,9 @@ machine is_large_tier(
     }
 }
 
-public machine test_decode_identity_tier_boundaries()
+public machine test_decode_identity_tier_boundaries(
+    _bufs: @mutable AlphaTestBufs
+)
     satisfies AlphaDriverTests::run
     crashes? Trap {
     check(is_small_tier(|driver|::alpha_decode_identity_tier(0u64)));
@@ -127,4 +236,256 @@ public machine test_decode_identity_tier_boundaries()
     check(is_medium_tier(|driver|::alpha_decode_identity_tier(65537u64)));
     check(is_large_tier(|driver|::alpha_decode_identity_tier(65538u64)));
     check(is_large_tier(|driver|::alpha_decode_identity_tier(|driver|::MAX_ARTIFACT_BYTES)));
+}
+
+machine publish_external_completion(
+    output: @mutable [u8],
+    exit_code: u64
+) -> |publication|::CanonicalPublishResult
+    crashes? Trap {
+    mutable input: |publication|::CanonicalPublishInput;
+    mutable scratch: |publication|::CanonicalPublishScratch;
+    |publication|::reset_publish_input(@mutable input);
+    input.entry = |prefix|::CallableEntry::Machine { id: 1u64 };
+    let main_name: u64 = |publication|::push_name_bytes(@mutable input, "root::main");
+    let svc_name: u64 = |publication|::push_name_bytes(@mutable input, "{omega}::ProcessExit");
+    let bm_name: u64 = |publication|::push_name_bytes(@mutable input, "{omega}::ProcessExit::exit_process");
+    check(bm_name < |publication|::CANONICAL_MAX_NAMES);
+    input.services[0] = |publication|::PublishedServiceSpec {
+        id: 1u64,
+        name_start: svc_name,
+        name_len: 20u64,
+        first_parent: 0u64,
+        parent_count: 0u64
+    };
+    input.service_count = 1u64;
+    let sp_i32: |publication|::PublishedScalarSpec = |publication|::PublishedScalarSpec { kind: |publication|::SCALAR_KIND_SIGNED, width: 32u16 };
+    check(|publication|::push_boundary_scalar_spec_param(@mutable input, sp_i32));
+    input.boundary_param_order[0] = |acall|::PARAMETER_KIND_SCALAR;
+    input.boundary_param_order_count = 1u64;
+    input.boundary_service_ids[0] = 1u64;
+    input.boundary_service_id_count = 1u64;
+    mutable unit_res: |acall|::BoundaryCallResultWire;
+    unit_res.tag = |decl_tags|::CALL_RESULT_UNIT;
+    input.boundary_machines[0] = |publication|::PublishedBoundaryMachineSpec {
+        id: 1u64,
+        name_start: bm_name,
+        name_len: 34u64,
+        owner_start: svc_name,
+        owner_len: 20u64,
+        role: |acall|::BOUNDARY_ROLE_CALLABLE,
+        kind: |acall|::BOUNDARY_REQUIREMENT_TRAIT,
+        completion: |acall|::BOUNDARY_COMPLETION_PROCESS_EXIT,
+        unconditional_termination: true,
+        has_attachment: false,
+        attachment: 0u64,
+        first_param_order: 0u64,
+        param_order_count: 1u64,
+        first_scalar_param: 0u64,
+        scalar_param_count: 1u64,
+        first_struct_param: 0u64,
+        struct_param_count: 0u64,
+        result: unit_res,
+        first_require: 0u64,
+        require_count: 0u64,
+        first_fixed_reach: 0u64,
+        fixed_reach_count: 1u64,
+        service_reach_is_installation_bound: false,
+        has_owning_service: true,
+        owning_service: 1u64,
+        first_service_ceiling: 0u64,
+        service_ceiling_count: 1u64,
+        first_sync_entry: 0u64,
+        sync_entry_count: 0u64,
+        ..
+    };
+    input.boundary_machine_count = 1u64;
+    input.machine_service_ids[0] = 1u64;
+    input.machine_service_id_count = 1u64;
+    input.ops[0] = |scalar|::ScalarOperation {
+        id: 1u64,
+        result: |scalar|::ScalarValue { id: 1u64, scalar_type: |scalar|::signed_type(32u16) },
+        kind: |scalar|::INTEGER_CONSTANT,
+        constant: exit_code,
+        ..
+    };
+    input.op_count = 1u64;
+    input.blocks.rows[0] = |scalar|::ScalarBlock {
+        id: 1u64,
+        first_param: 0u64,
+        param_count: 0u64,
+        first_op: 0u64,
+        op_count: 1u64,
+        exit: |scalar|::ScalarExit::ReturnUnit { edge: 1u64 },
+        ..
+    };
+    input.blocks.count = 1u64;
+    input.external_exits[0] = |publication|::PublishedExternalExit {
+        block_slot: 0u64,
+        edge_id: 1u64,
+        boundary_id: 1u64,
+        kind: |publication|::EXTERNAL_COMPLETION_PROCESS_EXIT,
+        arg_val: 1u64
+    };
+    input.external_exit_count = 1u64;
+    mutable package_key: [u8; 32];
+    package_key[0] = 5u8;
+    input.machines[0] = |publication|::PublishedMachineSpec {
+        package_key: package_key,
+        promises: |publication|::ScalarPromises {
+            termination: true,
+            authored_reaches: true,
+            authored_invokes: false,
+            crash_mask: 0u8
+        },
+        id: 1u64,
+        name_start: main_name,
+        name_len: 10u64,
+        first_param: 0u64,
+        param_count: 0u64,
+        first_block: 0u64,
+        block_count: 1u64,
+        entry_block: 1u64,
+        result: |scalar|::ScalarValue { id: 0u64, scalar_type: |scalar|::unit_result_type() },
+        first_service_reach: 0u64,
+        service_reach_count: 1u64,
+        ..
+    };
+    input.machine_count = 1u64;
+    input.boundary_machines[0].source.package_key = package_key;
+    check(|publication|::retain_direct_boundary_sources(@mutable input));
+    input.root_service_reach_concrete[0] = 1u64;
+    input.root_service_reach_concrete_count = 1u64;
+    check(|entry_fixture|::add_executable_entry(@mutable input, "alpha_bootstrap"));
+    |publication|::publish_canonical_psiart_v4(@input, @mutable scratch, output)
+}
+
+public machine test_alpha_external_completion_lowers_to_process_exit(
+    bufs: @mutable AlphaTestBufs
+)
+    satisfies AlphaDriverTests::run
+    reaches |vm|::OsPageMemory
+    crashes? Trap {
+    mutable artifact: [u8; 65536];
+    mutable tape: [u8; 4096];
+    let published: |publication|::CanonicalPublishResult = publish_external_completion(@mutable artifact[..], 42u64);
+    check(published.ok && published.written > 0u64 && published.written <= artifact.length);
+    let emitted: |driver|::AlphaNativeResult = compile_with_test_bufs(@artifact[..published.written], bufs, @mutable tape[..]);
+    check(emitted.admitted && emitted.failed_stage == |driver|::STAGE_NONE && emitted.machine_count == 1u64);
+    check(emitted.image_byte_length > 0u64 && emitted.image_byte_length <= tape.length && tape[0u64] == 1u8);
+}
+
+machine fill_alpha_symbols(
+    symbols: @mutable [|alpha|::AlphaPackageSymbol],
+    cursor: u64
+)
+    requires cursor <= symbols.length
+    terminates by symbols.length -| cursor {
+    transition cursor >= symbols.length {
+        true -> {},
+        false -> {
+            let symbol_id: u64 = cursor +| 1u64;
+            symbols[cursor] = |alpha|::AlphaPackageSymbol {
+                machine_id: symbol_id,
+                address: |tape|::ENTRY_STUB_BYTES +| (cursor *| 16u64),
+                parameter_count: 0u8,
+                indirect_result: false
+            };
+            fill_alpha_symbols(symbols, cursor + 1u64)
+        }
+    }
+}
+
+machine fill_alpha_patches(
+    patches: @mutable [|alpha|::AlphaCallPatch],
+    symbol_count: u64,
+    cursor: u64
+)
+    requires symbol_count >= 1u64 && cursor <= patches.length
+    terminates by patches.length -| cursor {
+    transition cursor >= patches.length {
+        true -> {},
+        false -> {
+            let target_index: u64 = ((cursor *| 23u64) +| (symbol_count -| 1u64)) % symbol_count;
+            let offset: u64 = |tape|::ENTRY_STUB_BYTES +| (cursor *| 8u64);
+            patches[cursor] = |alpha|::AlphaCallPatch {
+                target_machine_id: target_index +| 1u64,
+                patch_offset: (offset & 0xffff_ffffu64) as u32,
+                parameter_count: 0u8,
+                indirect_result: false
+            };
+            fill_alpha_patches(patches, symbol_count, cursor + 1u64)
+        }
+    }
+}
+
+machine read_le_u64(
+    bytes: @[u8],
+    offset: u64
+) -> u64
+    requires bytes.length >= 8u64 && offset <= bytes.length - 8u64 {
+    (bytes[offset] as u64) | ((bytes[offset + 1u64] as u64) << 8u64) | ((bytes[offset + 2u64] as u64) << 16u64) | ((bytes[offset + 3u64] as u64) << 24u64) | ((bytes[offset + 4u64] as u64) << 32u64) | ((bytes[offset + 5u64] as u64) << 40u64) | ((bytes[offset + 6u64] as u64) << 48u64) | ((bytes[offset + 7u64] as u64) << 56u64)
+}
+
+public machine test_alpha_link_patch_beyond_4096_symbols_and_patches(
+    _bufs: @mutable AlphaTestBufs
+)
+    satisfies AlphaDriverTests::run
+    reaches |vm|::OsPageMemory
+    crashes? Trap {
+    let symbol_count: u64 = 4200u64;
+    let patch_count: u64 = 200u64;
+    let tape_bytes: u64 = |tape|::ENTRY_STUB_BYTES +| (patch_count *| 8u64) +| 16u64;
+    match |dyn|::allocate_zeroed::<|alpha|::AlphaPackageSymbol>(symbol_count) {
+        |dyn|::CreateOutcome::Failed -> check(false),
+        |dyn|::CreateOutcome::Ok { buffer as raw_syms } -> {
+            mutable syms_buf: |dyn|::DynamicBuffer<|alpha|::AlphaPackageSymbol> = move raw_syms;
+            match |dyn|::allocate_zeroed::<|alpha|::AlphaCallPatch>(patch_count) {
+                |dyn|::CreateOutcome::Failed -> {
+                    |dyn|::release::<|alpha|::AlphaPackageSymbol>(move syms_buf);
+                    check(false);
+                },
+                |dyn|::CreateOutcome::Ok { buffer as raw_patches } -> {
+                    mutable patches_buf: |dyn|::DynamicBuffer<|alpha|::AlphaCallPatch> = move raw_patches;
+                    match |dyn|::allocate_zeroed::<u8>(tape_bytes) {
+                        |dyn|::CreateOutcome::Failed -> {
+                            |dyn|::release::<|alpha|::AlphaCallPatch>(move patches_buf);
+                            |dyn|::release::<|alpha|::AlphaPackageSymbol>(move syms_buf);
+                            check(false);
+                        },
+                        |dyn|::CreateOutcome::Ok { buffer as raw_tape } -> {
+                            mutable tape_buf: |dyn|::DynamicBuffer<u8> = move raw_tape;
+                            let syms: @mutable [|alpha|::AlphaPackageSymbol] = |dyn|::as_mut_slice::<|alpha|::AlphaPackageSymbol>(@mutable syms_buf);
+                            let patches: @mutable [|alpha|::AlphaCallPatch] = |dyn|::as_mut_slice::<|alpha|::AlphaCallPatch>(@mutable patches_buf);
+                            let tape: @mutable [u8] = |dyn|::as_mut_slice::<u8>(@mutable tape_buf);
+                            let ok_sizes: bool8 = syms.length == symbol_count && patches.length == patch_count && tape.length == tape_bytes;
+                            let patched_ok: bool8 = match ok_sizes {
+                                false -> false,
+                                true -> {
+                                    fill_alpha_symbols(syms, 0u64);
+                                    fill_alpha_patches(patches, symbol_count, 0u64);
+                                    let applied: bool8 = |alpha|::patch_package_calls(tape, 0u64, @patches[..], @syms[..]);
+                                    let first_target_idx: u64 = (symbol_count -| 1u64) % symbol_count;
+                                    let first_addr: u64 = read_le_u64(@tape[..], |tape|::ENTRY_STUB_BYTES);
+                                    let last_index: u64 = patch_count -| 1u64;
+                                    let last_offset: u64 = |tape|::ENTRY_STUB_BYTES +| (last_index *| 8u64);
+                                    let last_target_idx: u64 = ((last_index *| 23u64) +| (symbol_count -| 1u64)) % symbol_count;
+                                    let last_addr: u64 = read_le_u64(@tape[..], last_offset);
+                                    // Negative twin: unknown callee ID fails closed.
+                                    patches[last_index].target_machine_id = symbol_count +| 99u64;
+                                    let rejected: bool8 = !|alpha|::patch_package_calls(tape, 0u64, @patches[..], @syms[..]);
+                                    applied && first_addr == (|tape|::ENTRY_STUB_BYTES +| (first_target_idx *| 16u64)) && last_addr == (|tape|::ENTRY_STUB_BYTES +| (last_target_idx *| 16u64))
+                                        && rejected
+                                }
+                            };
+                            |dyn|::release::<u8>(move tape_buf);
+                            |dyn|::release::<|alpha|::AlphaCallPatch>(move patches_buf);
+                            |dyn|::release::<|alpha|::AlphaPackageSymbol>(move syms_buf);
+                            check(patched_ok);
+                        }
+                    };
+                }
+            };
+        }
+    }
 }

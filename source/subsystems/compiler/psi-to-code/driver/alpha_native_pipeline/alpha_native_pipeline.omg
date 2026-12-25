@@ -6,7 +6,7 @@ use {native_optimization_unit}/graph/proof_and_graph.omg as proof;
 //   -> Stage 03 (`allocate_native_pipeline`, `ABI_ALPHA`)
 //   -> Stage 04 (`backend_isa_alpha`: relocatable encoding, call patching, entry stub)
 // Omits Wasm, Stage 02 hosted rewrites, x86-64/AArch64 encoders, and ELF/PE/Mach-O
-// image emission so `alpha_entry` (`omega0`) carries only Alpha-consumed plumbing.
+// image emission so `alpha_entry` carries only Alpha-consumed plumbing.
 
 use {admit_native_pipeline}/admit_pipeline.omg as stage00_admit;
 use {allocate_native_pipeline}/allocate_pipeline.omg as stage03_allocate;
@@ -23,10 +23,12 @@ use {native_stage03_frame_protocol}/frame_protocol.omg as frame_proto;
 use {psi_artifact_codec}/inspection/scalar_inspection.omg;
 use {psi_artifact_codec}/publication/canonical_publish.omg;
 use {psi_artifact_codec}/publication/closed_module.omg;
-use {psi_artifact_wire}/codecs/machines/scalar_machine_body.omg as scalar_body;
-use {psi_artifact_wire}/codecs/values/semantic_prefix.omg;
+use {psiart_to_admitted_input}/hosted_storage.omg as psiart_storage;
+use {psiart_to_admitted_input}/page_slab.omg;
 use {psiart_to_admitted_input}/psiart_to_admitted_input.omg as admitted_bridge;
 use {select_native_pipeline}/select_pipeline.omg as stage01_select;
+use {system}/virtual_memory/dynamic_buffer.omg as dyn;
+use {system}/virtual_memory/virtual_memory.omg as vm;
 
 public const STAGE_NONE: u8 = 0u8;
 public const STAGE_ADMIT: u8 = 1u8;
@@ -46,8 +48,6 @@ public const EMIT_REFUSAL_CODE_ENCODING: u32 = 407u32;
 public const EMIT_REFUSAL_BUFFER_TOO_SMALL: u32 = 409u32;
 const EMIT_BATCH_PENDING: u32 = 410u32;
 
-const ALPHA_FUNCTION_TABLE_CAPACITY: u64 = |abstract_ir|::MAX_ABSTRACT_FUNCTIONS;
-const ALPHA_CALL_PATCH_CAPACITY: u64 = 4096u64;
 const ALPHA_SMALL_DECODE_IDENTITIES: u64 = 2048u64;
 const ALPHA_MEDIUM_DECODE_IDENTITIES: u64 = 32768u64;
 
@@ -75,8 +75,14 @@ public machine alpha_decode_identity_tier(
     }
 }
 
-// The input and batch type pools use the existing byte extent of the native bridge.
-const TYPE_POOL_BYTES: u64 = 65536u64;
+// Initial call-patch buffer capacity; grows geometrically via `DynamicBuffer`
+// before each batch so programs with >4096 or >65536 call sites never cap out.
+const INITIAL_CALL_PATCH_CAPACITY: u64 = 256u64;
+
+// Demand-zeroed OS-page backing for program-wide and per-batch scalar type pools.
+// 512 KiB supports 32,768 functions averaging 16 scalar parameter/result slots each.
+const INPUT_TYPE_POOL_BYTES: u64 = 524288u64;
+const BATCH_TYPE_POOL_BYTES: u64 = 65536u64;
 const PARAMETER_MOVE_CAPACITY: u64 = |bound_ir|::MAX_BOUND_FUNCTIONS * |bound_ir|::MAX_PARAMETERS;
 
 public data AlphaNativeWorkspace {
@@ -115,56 +121,207 @@ machine failed_alpha(
     }
 }
 
+data AlphaAdmittedBuffers [linear] {
+    slab: |page_slab|::PageHetero8<u8, |abstract_ir|::ScalarBinding, u32, u16, |abstract_ir|::IntegerEvidence, |abstract_ir|::AdmittedFunctionInput, |abstract_ir|::AdmittedBlockInput, |abstract_ir|::AdmittedOpInput>;
+}
+
+data AlphaAdmittedBuffersOutcome {
+    case Failed;
+    case Ok(bufs: AlphaAdmittedBuffers);
+}
+
+machine alloc_admitted_buffers(
+    type_pool_bytes: u64
+) -> AlphaAdmittedBuffersOutcome
+    reaches |vm|::OsPageMemory
+    requires type_pool_bytes >= 1u64 && type_pool_bytes <= INPUT_TYPE_POOL_BYTES {
+    match |page_slab|::alloc_hetero8::<u8, |abstract_ir|::ScalarBinding, u32, u16, |abstract_ir|::IntegerEvidence, |abstract_ir|::AdmittedFunctionInput, |abstract_ir|::AdmittedBlockInput, |abstract_ir|::AdmittedOpInput>(
+            type_pool_bytes,
+            |abstract_ir|::MAX_ABSTRACT_OPERATIONS,
+            |abstract_ir|::MAX_ABSTRACT_OPERATIONS,
+            |abstract_ir|::MAX_ABSTRACT_OPERATIONS,
+            |abstract_ir|::MAX_INTEGER_EVIDENCE,
+            |abstract_ir|::MAX_ABSTRACT_FUNCTIONS,
+            |abstract_ir|::MAX_ABSTRACT_BLOCKS,
+            |abstract_ir|::MAX_ABSTRACT_OPERATIONS
+        ) {
+        |page_slab|::PageHetero8Outcome::Failed -> AlphaAdmittedBuffersOutcome::Failed,
+        |page_slab|::PageHetero8Outcome::Ok { slab } -> AlphaAdmittedBuffersOutcome::Ok { bufs: AlphaAdmittedBuffers { slab: move slab } }
+    }
+}
+
+machine release_admitted_buffers(
+    bufs: AlphaAdmittedBuffers
+)
+    reaches |vm|::OsPageMemory {
+    let AlphaAdmittedBuffers { slab } = move bufs;
+    |page_slab|::release_hetero8::<u8, |abstract_ir|::ScalarBinding, u32, u16, |abstract_ir|::IntegerEvidence, |abstract_ir|::AdmittedFunctionInput, |abstract_ir|::AdmittedBlockInput, |abstract_ir|::AdmittedOpInput>(move slab);
+}
+
+data AlphaStageBuffers [linear] {
+    batch_slab: |page_slab|::PageHetero8<|abstract_ir|::AbstractFunctionEntry, |abstract_ir|::AbstractBlockEntry, |abstract_ir|::AbstractTerminatorEntry, |abstract_ir|::AbstractOperationEntry, u32, |abstract_ir|::ScalarBinding, |proof|::AcceptedObligationFactRecord, u8>;
+    selected_slab: |page_slab|::PageHetero8<|selected_ir|::SelectedFunctionEntry, |selected_ir|::SelectedBlockEntry, |selected_ir|::SelectedInstructionEntry, |selected_ir|::SelectedTerminatorEntry, |selected_ir|::TrappingInteger, u64, u16, u8>;
+    bound_slab: |page_slab|::PageHetero8<|bound_ir|::BoundFunctionEntry, |bound_ir|::ParameterMove, |bound_ir|::BoundBlockEntry, |bound_ir|::BoundInstructionEntry, |bound_ir|::BoundTerminatorEntry, |bound_ir|::TrappingInteger, |bound_ir|::CallArgument, u64>;
+    symbols: |dyn|::DynamicBuffer<|alpha|::AlphaPackageSymbol>;
+}
+
+data AlphaStageBuffersOutcome {
+    case Failed;
+    case Ok(bufs: AlphaStageBuffers);
+}
+
+machine alloc_stage_buffers(
+    symbol_capacity: u64
+) -> AlphaStageBuffersOutcome
+    reaches |vm|::OsPageMemory {
+    let sym_count: u64 = match symbol_capacity == 0u64 {
+        true -> 1u64,
+        false -> symbol_capacity
+    };
+    match |page_slab|::alloc_hetero8::<|abstract_ir|::AbstractFunctionEntry, |abstract_ir|::AbstractBlockEntry, |abstract_ir|::AbstractTerminatorEntry, |abstract_ir|::AbstractOperationEntry, u32, |abstract_ir|::ScalarBinding, |proof|::AcceptedObligationFactRecord, u8>(
+            |abstract_ir|::MAX_BATCH_FUNCTIONS,
+            |abstract_ir|::MAX_BATCH_BLOCKS,
+            |abstract_ir|::MAX_BATCH_BLOCKS,
+            |abstract_ir|::MAX_BATCH_OPERATIONS,
+            |abstract_ir|::MAX_BATCH_ARGUMENTS,
+            |abstract_ir|::MAX_BATCH_BINDINGS,
+            |abstract_ir|::MAX_BATCH_FACTS,
+            BATCH_TYPE_POOL_BYTES
+        ) {
+        |page_slab|::PageHetero8Outcome::Failed -> AlphaStageBuffersOutcome::Failed,
+        |page_slab|::PageHetero8Outcome::Ok { slab as batch_slab } ->
+            match |page_slab|::alloc_hetero8::<|selected_ir|::SelectedFunctionEntry,
+        |selected_ir|::SelectedBlockEntry, |selected_ir|::SelectedInstructionEntry, |selected_ir|::SelectedTerminatorEntry, |selected_ir|::TrappingInteger, u64, u16, u8>(
+            |selected_ir|::MAX_SELECTED_FUNCTIONS,
+            |selected_ir|::MAX_SELECTED_BLOCKS,
+            |selected_ir|::MAX_SELECTED_INSTRUCTIONS,
+            |selected_ir|::MAX_SELECTED_BLOCKS,
+            |selected_ir|::MAX_SELECTED_TRAPPING,
+            |selected_ir|::MAX_SELECTED_INSTRUCTIONS,
+            |selected_ir|::MAX_SELECTED_INSTRUCTIONS,
+            1u64
+        ) {
+            |page_slab|::PageHetero8Outcome::Failed -> {
+                |page_slab|::release_hetero8::<|abstract_ir|::AbstractFunctionEntry, |abstract_ir|::AbstractBlockEntry, |abstract_ir|::AbstractTerminatorEntry, |abstract_ir|::AbstractOperationEntry, u32, |abstract_ir|::ScalarBinding, |proof|::AcceptedObligationFactRecord, u8>(move batch_slab);
+                AlphaStageBuffersOutcome::Failed
+            },
+            |page_slab|::PageHetero8Outcome::Ok { slab as selected_slab } -> match |page_slab|::alloc_hetero8::<|bound_ir|::BoundFunctionEntry, |bound_ir|::ParameterMove, |bound_ir|::BoundBlockEntry, |bound_ir|::BoundInstructionEntry, |bound_ir|::BoundTerminatorEntry, |bound_ir|::TrappingInteger, |bound_ir|::CallArgument, u64>(
+                    |bound_ir|::MAX_BOUND_FUNCTIONS,
+                    PARAMETER_MOVE_CAPACITY,
+                    |bound_ir|::MAX_BOUND_BLOCKS,
+                    |bound_ir|::MAX_BOUND_INSTRUCTIONS,
+                    |bound_ir|::MAX_BOUND_BLOCKS,
+                    |bound_ir|::MAX_BOUND_TRAPPING,
+                    |bound_ir|::MAX_BOUND_INSTRUCTIONS,
+                    |bound_ir|::MAX_BOUND_BLOCKS
+                ) {
+                |page_slab|::PageHetero8Outcome::Failed -> {
+                    |page_slab|::release_hetero8::<|abstract_ir|::AbstractFunctionEntry, |abstract_ir|::AbstractBlockEntry, |abstract_ir|::AbstractTerminatorEntry, |abstract_ir|::AbstractOperationEntry, u32, |abstract_ir|::ScalarBinding, |proof|::AcceptedObligationFactRecord, u8>(move batch_slab);
+                    |page_slab|::release_hetero8::<|selected_ir|::SelectedFunctionEntry, |selected_ir|::SelectedBlockEntry, |selected_ir|::SelectedInstructionEntry, |selected_ir|::SelectedTerminatorEntry, |selected_ir|::TrappingInteger, u64, u16, u8>(move selected_slab);
+                    AlphaStageBuffersOutcome::Failed
+                },
+                |page_slab|::PageHetero8Outcome::Ok { slab as bound_slab } ->
+                    match |dyn|::allocate_zeroed::<|alpha|::AlphaPackageSymbol>(sym_count) {
+                        |dyn|::CreateOutcome::Failed -> {
+                            |page_slab|::release_hetero8::<|abstract_ir|::AbstractFunctionEntry, |abstract_ir|::AbstractBlockEntry, |abstract_ir|::AbstractTerminatorEntry, |abstract_ir|::AbstractOperationEntry, u32, |abstract_ir|::ScalarBinding, |proof|::AcceptedObligationFactRecord, u8>(move batch_slab);
+                            |page_slab|::release_hetero8::<|selected_ir|::SelectedFunctionEntry, |selected_ir|::SelectedBlockEntry, |selected_ir|::SelectedInstructionEntry, |selected_ir|::SelectedTerminatorEntry, |selected_ir|::TrappingInteger, u64, u16, u8>(move selected_slab);
+                            |page_slab|::release_hetero8::<|bound_ir|::BoundFunctionEntry, |bound_ir|::ParameterMove, |bound_ir|::BoundBlockEntry, |bound_ir|::BoundInstructionEntry, |bound_ir|::BoundTerminatorEntry, |bound_ir|::TrappingInteger, |bound_ir|::CallArgument, u64>(move bound_slab);
+                            AlphaStageBuffersOutcome::Failed
+                        },
+                        |dyn|::CreateOutcome::Ok { buffer as symbols } ->
+                            AlphaStageBuffersOutcome::Ok {
+                                bufs: AlphaStageBuffers {
+                                    batch_slab: move batch_slab,
+                                    selected_slab: move selected_slab,
+                                    bound_slab: move bound_slab,
+                                    symbols: move symbols
+                                }
+                            }
+                    }
+            }
+        }
+    }
+}
+
+machine release_stage_buffers(
+    bufs: AlphaStageBuffers
+)
+    reaches |vm|::OsPageMemory {
+    let AlphaStageBuffers { batch_slab, selected_slab, bound_slab, symbols } = move bufs;
+    |page_slab|::release_hetero8::<|abstract_ir|::AbstractFunctionEntry, |abstract_ir|::AbstractBlockEntry, |abstract_ir|::AbstractTerminatorEntry, |abstract_ir|::AbstractOperationEntry, u32, |abstract_ir|::ScalarBinding, |proof|::AcceptedObligationFactRecord, u8>(move batch_slab);
+    |page_slab|::release_hetero8::<|selected_ir|::SelectedFunctionEntry, |selected_ir|::SelectedBlockEntry, |selected_ir|::SelectedInstructionEntry, |selected_ir|::SelectedTerminatorEntry, |selected_ir|::TrappingInteger, u64, u16, u8>(move selected_slab);
+    |page_slab|::release_hetero8::<|bound_ir|::BoundFunctionEntry, |bound_ir|::ParameterMove, |bound_ir|::BoundBlockEntry, |bound_ir|::BoundInstructionEntry, |bound_ir|::BoundTerminatorEntry, |bound_ir|::TrappingInteger, |bound_ir|::CallArgument, u64>(move bound_slab);
+    |dyn|::release::<|alpha|::AlphaPackageSymbol>(move symbols);
+}
+
 // Only the admitted rows cross the boundary from decoding to batch compilation.
-// Keep their backing in this invocation so a reused workspace cannot retain a loan.
+// Keep their page-backed storage scoped to this invocation so a reused workspace
+// cannot retain a loan and large tables never sit on the call stack.
 public machine compile_psiart_v4_to_alpha(
     artifact_bytes: @[u8],
     workspace: @mutable AlphaNativeWorkspace,
     image_output: @mutable [u8]
 ) -> AlphaNativeResult
-    reaches none {
-    mutable input_types: [u8; TYPE_POOL_BYTES];
-    mutable input_bindings: [|abstract_ir|::ScalarBinding; |abstract_ir|::MAX_ABSTRACT_OPERATIONS];
-    mutable input_arguments: [u32; |abstract_ir|::MAX_ABSTRACT_OPERATIONS];
-    mutable evidence_indices: [u16; |abstract_ir|::MAX_ABSTRACT_OPERATIONS];
-    mutable evidence_rows: [|abstract_ir|::IntegerEvidence; |abstract_ir|::MAX_INTEGER_EVIDENCE];
-    mutable input_functions: [|abstract_ir|::AdmittedFunctionInput; |abstract_ir|::MAX_ABSTRACT_FUNCTIONS];
-    mutable input_blocks: [|abstract_ir|::AdmittedBlockInput; |abstract_ir|::MAX_ABSTRACT_BLOCKS];
-    mutable input_operations: [|abstract_ir|::AdmittedOpInput; |abstract_ir|::MAX_ABSTRACT_OPERATIONS];
-    let lowered: |admitted_bridge|::BlockTranslationStatus = decode_artifact(
-        artifact_bytes,
-        @mutable workspace.input_program,
-        @mutable input_types[..],
-        @mutable input_bindings[..],
-        @mutable input_arguments[..],
-        @mutable evidence_indices[..],
-        @mutable evidence_rows[..],
-        @mutable input_functions[..],
-        @mutable input_blocks[..],
-        @mutable input_operations[..]
-    );
-    transition lowered.ok {
-        false -> failed_alpha(STAGE_DECODE, lowered.error_code, lowered.error_site),
+    reaches |vm|::OsPageMemory {
+    transition artifact_bytes.length < 16u64 {
+        true -> failed_alpha(STAGE_DECODE, |admitted_bridge|::BRIDGE_ERR_INVALID_PSIART, 0u64),
+        false -> {
+            let type_pool_bytes: u64 = match artifact_bytes.length <= 65536u64 {
+                true -> BATCH_TYPE_POOL_BYTES,
+                false -> INPUT_TYPE_POOL_BYTES
+            };
+            match alloc_admitted_buffers(type_pool_bytes) {
+                AlphaAdmittedBuffersOutcome::Failed -> failed_alpha(STAGE_DECODE, |admitted_bridge|::BRIDGE_ERR_INVALID_PSIART, 0u64),
+                AlphaAdmittedBuffersOutcome::Ok { bufs as raw } -> {
+                    mutable admitted_bufs: AlphaAdmittedBuffers = move raw;
+                    let outcome: AlphaNativeResult = compile_with_admitted_buffers(artifact_bytes, workspace, @mutable admitted_bufs, image_output);
+                    release_admitted_buffers(move admitted_bufs);
+                    outcome
+                }
+            }
+        }
+    }
+}
+
+machine compile_with_admitted_buffers(
+    artifact_bytes: @[u8],
+    workspace: @mutable AlphaNativeWorkspace,
+    admitted_bufs: @mutable AlphaAdmittedBuffers,
+    image_output: @mutable [u8]
+) -> AlphaNativeResult
+    reaches |vm|::OsPageMemory {
+    let input_types: @mutable [u8] = |page_slab|::as_chunk_mut_slice::<u8>(@mutable admitted_bufs.slab.tree.lo.lo.a);
+    let input_bindings: @mutable [|abstract_ir|::ScalarBinding] = |page_slab|::as_chunk_mut_slice::<|abstract_ir|::ScalarBinding>(@mutable admitted_bufs.slab.tree.lo.lo.b);
+    let input_arguments: @mutable [u32] = |page_slab|::as_chunk_mut_slice::<u32>(@mutable admitted_bufs.slab.tree.lo.hi.a);
+    let evidence_indices: @mutable [u16] = |page_slab|::as_chunk_mut_slice::<u16>(@mutable admitted_bufs.slab.tree.lo.hi.b);
+    let evidence_rows: @mutable [|abstract_ir|::IntegerEvidence] = |page_slab|::as_chunk_mut_slice::<|abstract_ir|::IntegerEvidence>(@mutable admitted_bufs.slab.tree.hi.lo.a);
+    let input_functions: @mutable [|abstract_ir|::AdmittedFunctionInput] = |page_slab|::as_chunk_mut_slice::<|abstract_ir|::AdmittedFunctionInput>(@mutable admitted_bufs.slab.tree.hi.lo.b);
+    let input_blocks: @mutable [|abstract_ir|::AdmittedBlockInput] = |page_slab|::as_chunk_mut_slice::<|abstract_ir|::AdmittedBlockInput>(@mutable admitted_bufs.slab.tree.hi.hi.a);
+    let input_operations: @mutable [|abstract_ir|::AdmittedOpInput] = |page_slab|::as_chunk_mut_slice::<|abstract_ir|::AdmittedOpInput>(@mutable admitted_bufs.slab.tree.hi.hi.b);
+    transition input_bindings.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS && input_arguments.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS
+            && evidence_indices.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS && evidence_rows.length == |abstract_ir|::MAX_INTEGER_EVIDENCE
+            && input_functions.length == |abstract_ir|::MAX_ABSTRACT_FUNCTIONS && input_blocks.length == |abstract_ir|::MAX_ABSTRACT_BLOCKS && input_operations.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS {
+        false -> failed_alpha(STAGE_DECODE, |admitted_bridge|::BRIDGE_ERR_INVALID_PSIART, 0u64),
         true -> {
-            workspace.abstract_batch.admitted = false;
-            workspace.selected_program.admitted = false;
-            let valid_status: u32 = |stage00_admit|::validate_input_for_batches(
-                @workspace.input_program,
-                @input_types[..],
-                @input_bindings[..],
-                @input_arguments[..],
-                @evidence_indices[..],
-                @evidence_rows[..],
-                @input_functions[..],
-                @input_blocks[..],
-                @input_operations[..],
-                @mutable workspace.abstract_batch
+            let lowered: |admitted_bridge|::BlockTranslationStatus = decode_artifact(
+                artifact_bytes,
+                @mutable workspace.input_program,
+                input_types,
+                input_bindings,
+                input_arguments,
+                evidence_indices,
+                evidence_rows,
+                input_functions,
+                input_blocks,
+                input_operations
             );
-            transition valid_status != |abstract_ir|::ADMIT_OK {
-                true -> failed_alpha(STAGE_ADMIT, valid_status, workspace.abstract_batch.refusal_site),
-                false ->
-                    compile_admitted(
-                        workspace,
+            transition lowered.ok {
+                false -> failed_alpha(STAGE_DECODE, lowered.error_code, lowered.error_site),
+                true -> {
+                    workspace.abstract_batch.admitted = false;
+                    workspace.selected_program.admitted = false;
+                    let valid_status: u32 = |stage00_admit|::validate_input_for_batches(
+                        @workspace.input_program,
                         @input_types[..],
                         @input_bindings[..],
                         @input_arguments[..],
@@ -173,16 +330,215 @@ public machine compile_psiart_v4_to_alpha(
                         @input_functions[..],
                         @input_blocks[..],
                         @input_operations[..],
-                        image_output
-                    )
+                        @mutable workspace.abstract_batch
+                    );
+                    transition valid_status != |abstract_ir|::ADMIT_OK {
+                        true -> failed_alpha(STAGE_ADMIT, valid_status, workspace.abstract_batch.refusal_site),
+                        false ->
+                            compile_admitted(
+                                workspace,
+                                @input_types[..],
+                                @input_bindings[..],
+                                @input_arguments[..],
+                                @evidence_indices[..],
+                                @evidence_rows[..],
+                                @input_functions[..],
+                                @input_blocks[..],
+                                @input_operations[..],
+                                image_output
+                            )
+                    }
+                }
             }
         }
     }
 }
 
-// The identity table and scalar wire rows expire before batch storage comes into scope.
-// Each tier owns its own stack frame so small artifacts (`<= 4 KiB`) zero only
-// `32 KiB` of identity slots (`256x` smaller than `MAX_DECODE_IDENTITIES = 8 MiB`).
+// Caller-buffered entry sharing the exact decode, admit, select, allocate, and
+// dynamic symbol/call-patch Alpha linking path with `compile_psiart_v4_to_alpha`.
+public machine compile_psiart_v4_to_alpha_with_bufs(
+    artifact_bytes: @[u8],
+    workspace: @mutable AlphaNativeWorkspace,
+    input_types: @mutable [u8],
+    input_bindings: @mutable [|abstract_ir|::ScalarBinding],
+    input_arguments: @mutable [u32],
+    evidence_indices: @mutable [u16],
+    evidence_rows: @mutable [|abstract_ir|::IntegerEvidence],
+    input_functions: @mutable [|abstract_ir|::AdmittedFunctionInput],
+    input_blocks: @mutable [|abstract_ir|::AdmittedBlockInput],
+    input_operations: @mutable [|abstract_ir|::AdmittedOpInput],
+    batch_functions: @mutable [|abstract_ir|::AbstractFunctionEntry],
+    batch_blocks: @mutable [|abstract_ir|::AbstractBlockEntry],
+    batch_terminators: @mutable [|abstract_ir|::AbstractTerminatorEntry],
+    batch_operations: @mutable [|abstract_ir|::AbstractOperationEntry],
+    batch_arguments: @mutable [u32],
+    batch_bindings: @mutable [|abstract_ir|::ScalarBinding],
+    batch_facts: @mutable [|proof|::AcceptedObligationFactRecord],
+    batch_types: @mutable [u8],
+    selected_functions: @mutable [|selected_ir|::SelectedFunctionEntry],
+    selected_blocks: @mutable [|selected_ir|::SelectedBlockEntry],
+    selected_instructions: @mutable [|selected_ir|::SelectedInstructionEntry],
+    selected_terminators: @mutable [|selected_ir|::SelectedTerminatorEntry],
+    selected_traps: @mutable [|selected_ir|::TrappingInteger],
+    argument_registers: @mutable [u64],
+    argument_widths: @mutable [u16],
+    bound_functions: @mutable [|bound_ir|::BoundFunctionEntry],
+    parameter_moves: @mutable [|bound_ir|::ParameterMove],
+    bound_blocks: @mutable [|bound_ir|::BoundBlockEntry],
+    bound_instructions: @mutable [|bound_ir|::BoundInstructionEntry],
+    bound_terminators: @mutable [|bound_ir|::BoundTerminatorEntry],
+    bound_traps: @mutable [|bound_ir|::TrappingInteger],
+    call_arguments: @mutable [|bound_ir|::CallArgument],
+    alpha_labels: @mutable [u64],
+    inspection_scratch: @mutable |scalar_inspection|::InspectionWorkspace,
+    image_output: @mutable [u8]
+) -> AlphaNativeResult
+    reaches |vm|::OsPageMemory
+    requires input_bindings.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS
+    requires input_arguments.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS
+    requires evidence_indices.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS
+    requires evidence_rows.length == |abstract_ir|::MAX_INTEGER_EVIDENCE
+    requires input_functions.length == |abstract_ir|::MAX_ABSTRACT_FUNCTIONS
+    requires input_blocks.length == |abstract_ir|::MAX_ABSTRACT_BLOCKS
+    requires input_operations.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS
+    requires bound_functions.length == |bound_ir|::MAX_BOUND_FUNCTIONS
+    requires parameter_moves.length == PARAMETER_MOVE_CAPACITY
+    requires bound_blocks.length == |bound_ir|::MAX_BOUND_BLOCKS
+    requires bound_instructions.length == |bound_ir|::MAX_BOUND_INSTRUCTIONS
+    requires bound_terminators.length == |bound_ir|::MAX_BOUND_BLOCKS
+    requires bound_traps.length == |bound_ir|::MAX_BOUND_TRAPPING
+    requires call_arguments.length == |bound_ir|::MAX_BOUND_INSTRUCTIONS
+    requires alpha_labels.length == |bound_ir|::MAX_BOUND_BLOCKS
+    requires selected_functions.length == |selected_ir|::MAX_SELECTED_FUNCTIONS
+    requires selected_blocks.length == |selected_ir|::MAX_SELECTED_BLOCKS
+    requires selected_instructions.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+    requires selected_terminators.length == |selected_ir|::MAX_SELECTED_BLOCKS
+    requires selected_traps.length == |selected_ir|::MAX_SELECTED_TRAPPING
+    requires argument_registers.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+    requires argument_widths.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS {
+    transition artifact_bytes.length < 16u64 {
+        true -> failed_alpha(STAGE_DECODE, |admitted_bridge|::BRIDGE_ERR_INVALID_PSIART, 0u64),
+        false -> {
+            let lowered: |admitted_bridge|::BlockTranslationStatus = |psiart_storage|::inspect_and_lower_to_admitted_hosted_with_scratch(
+                artifact_bytes,
+                |closed_module|::default_load_limits(),
+                |target_profile_mod|::PROFILE_ALPHA_BOOTSTRAP,
+                @mutable workspace.input_program,
+                input_types,
+                input_bindings,
+                input_arguments,
+                evidence_indices,
+                evidence_rows,
+                input_functions,
+                input_blocks,
+                input_operations,
+                inspection_scratch
+            );
+            transition lowered.ok {
+                false -> failed_alpha(STAGE_DECODE, lowered.error_code, lowered.error_site),
+                true -> {
+                    workspace.abstract_batch.admitted = false;
+                    workspace.selected_program.admitted = false;
+                    let valid_status: u32 = |stage00_admit|::validate_input_for_batches(
+                        @workspace.input_program,
+                        @input_types[..],
+                        @input_bindings[..],
+                        @input_arguments[..],
+                        @evidence_indices[..],
+                        @evidence_rows[..],
+                        @input_functions[..],
+                        @input_blocks[..],
+                        @input_operations[..],
+                        @mutable workspace.abstract_batch
+                    );
+                    transition valid_status != |abstract_ir|::ADMIT_OK {
+                        true -> failed_alpha(STAGE_ADMIT, valid_status, workspace.abstract_batch.refusal_site),
+                        false -> {
+                            workspace.progress = |link|::Progress { .. };
+                            let total: u64 = workspace.input_program.function_count;
+                            let limit: u64 = batch_end(
+                                @workspace.input_program,
+                                @input_types[..],
+                                @input_bindings[..],
+                                @input_arguments[..],
+                                @evidence_indices[..],
+                                @evidence_rows[..],
+                                @input_functions[..],
+                                @input_blocks[..],
+                                @input_operations[..],
+                                0u64,
+                                total
+                            );
+                            let sym_count: u64 = match total == 0u64 {
+                                true -> 1u64,
+                                false -> total
+                            };
+                            match |dyn|::allocate_zeroed::<|alpha|::AlphaPackageSymbol>(sym_count) {
+                                |dyn|::CreateOutcome::Failed -> failed_alpha(STAGE_ADMIT, |abstract_ir|::ADMIT_REFUSAL_CAPACITY, 0u64),
+                                |dyn|::CreateOutcome::Ok { buffer as raw_syms } ->
+                                    match |dyn|::allocate_zeroed::<|alpha|::AlphaCallPatch>(INITIAL_CALL_PATCH_CAPACITY) {
+                                        |dyn|::CreateOutcome::Failed -> {
+                                            |dyn|::release::<|alpha|::AlphaPackageSymbol>(move raw_syms);
+                                            failed_alpha(STAGE_EMIT, EMIT_REFUSAL_CODE_ENCODING, 0u64)
+                                        },
+                                        |dyn|::CreateOutcome::Ok { buffer as patches_raw } -> {
+                                            mutable syms_buf: |dyn|::DynamicBuffer<|alpha|::AlphaPackageSymbol> = move raw_syms;
+                                            let outcome: AlphaNativeResult = compile_alpha_batches(
+                                                workspace,
+                                                bound_functions,
+                                                parameter_moves,
+                                                bound_blocks,
+                                                bound_instructions,
+                                                bound_terminators,
+                                                bound_traps,
+                                                call_arguments,
+                                                alpha_labels,
+                                                selected_functions,
+                                                selected_blocks,
+                                                selected_instructions,
+                                                selected_terminators,
+                                                selected_traps,
+                                                argument_registers,
+                                                argument_widths,
+                                                @input_types[..],
+                                                @input_bindings[..],
+                                                @input_arguments[..],
+                                                @evidence_indices[..],
+                                                @evidence_rows[..],
+                                                @input_functions[..],
+                                                @input_blocks[..],
+                                                @input_operations[..],
+                                                batch_functions,
+                                                batch_blocks,
+                                                batch_terminators,
+                                                batch_operations,
+                                                batch_arguments,
+                                                batch_bindings,
+                                                batch_facts,
+                                                batch_types,
+                                                |dyn|::as_mut_slice::<|alpha|::AlphaPackageSymbol>(@mutable syms_buf),
+                                                move patches_raw,
+                                                |selections|::OptimizationSelections { mask: |catalog|::OPT_ALL_MASK },
+                                                image_output,
+                                                0u64,
+                                                limit,
+                                                total,
+                                                total
+                                            );
+                                            |dyn|::release::<|alpha|::AlphaPackageSymbol>(move syms_buf);
+                                            outcome
+                                        }
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// The decode slabs and InspectionWorkspace expire before batch storage comes into scope.
 machine decode_artifact(
     artifact_bytes: @[u8],
     input_program: @mutable |abstract_ir|::AdmittedNativeInputProgram,
@@ -195,6 +551,7 @@ machine decode_artifact(
     input_blocks: @mutable [|abstract_ir|::AdmittedBlockInput],
     input_operations: @mutable [|abstract_ir|::AdmittedOpInput]
 ) -> |admitted_bridge|::BlockTranslationStatus
+    reaches |vm|::OsPageMemory
     requires input_bindings.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS
     requires input_arguments.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS
     requires evidence_indices.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS
@@ -202,185 +559,10 @@ machine decode_artifact(
     requires input_functions.length == |abstract_ir|::MAX_ABSTRACT_FUNCTIONS
     requires input_blocks.length == |abstract_ir|::MAX_ABSTRACT_BLOCKS
     requires input_operations.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS {
-    match alpha_decode_identity_tier(artifact_bytes.length) {
-        AlphaDecodeIdentityTier::Small ->
-            decode_artifact_small_identities(
-                artifact_bytes,
-                input_program,
-                input_types,
-                input_bindings,
-                input_arguments,
-                evidence_indices,
-                evidence_rows,
-                input_functions,
-                input_blocks,
-                input_operations
-            ),
-        AlphaDecodeIdentityTier::Medium ->
-            decode_artifact_medium_identities(
-                artifact_bytes,
-                input_program,
-                input_types,
-                input_bindings,
-                input_arguments,
-                evidence_indices,
-                evidence_rows,
-                input_functions,
-                input_blocks,
-                input_operations
-            ),
-        AlphaDecodeIdentityTier::Large ->
-            decode_artifact_large_identities(
-                artifact_bytes,
-                input_program,
-                input_types,
-                input_bindings,
-                input_arguments,
-                evidence_indices,
-                evidence_rows,
-                input_functions,
-                input_blocks,
-                input_operations
-            )
-    }
-}
-
-machine decode_artifact_small_identities(
-    artifact_bytes: @[u8],
-    input_program: @mutable |abstract_ir|::AdmittedNativeInputProgram,
-    input_types: @mutable [u8],
-    input_bindings: @mutable [|abstract_ir|::ScalarBinding],
-    input_arguments: @mutable [u32],
-    evidence_indices: @mutable [u16],
-    evidence_rows: @mutable [|abstract_ir|::IntegerEvidence],
-    input_functions: @mutable [|abstract_ir|::AdmittedFunctionInput],
-    input_blocks: @mutable [|abstract_ir|::AdmittedBlockInput],
-    input_operations: @mutable [|abstract_ir|::AdmittedOpInput]
-) -> |admitted_bridge|::BlockTranslationStatus
-    requires input_bindings.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS
-    requires input_arguments.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS
-    requires evidence_indices.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS
-    requires evidence_rows.length == |abstract_ir|::MAX_INTEGER_EVIDENCE
-    requires input_functions.length == |abstract_ir|::MAX_ABSTRACT_FUNCTIONS
-    requires input_blocks.length == |abstract_ir|::MAX_ABSTRACT_BLOCKS
-    requires input_operations.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS {
-    mutable identities: [|semantic_prefix|::IdentitySlot; ALPHA_SMALL_DECODE_IDENTITIES];
-    decode_artifact_with_identities(
-        artifact_bytes,
-        input_program,
-        input_types,
-        input_bindings,
-        input_arguments,
-        evidence_indices,
-        evidence_rows,
-        input_functions,
-        input_blocks,
-        input_operations,
-        @mutable identities[..]
-    )
-}
-
-machine decode_artifact_medium_identities(
-    artifact_bytes: @[u8],
-    input_program: @mutable |abstract_ir|::AdmittedNativeInputProgram,
-    input_types: @mutable [u8],
-    input_bindings: @mutable [|abstract_ir|::ScalarBinding],
-    input_arguments: @mutable [u32],
-    evidence_indices: @mutable [u16],
-    evidence_rows: @mutable [|abstract_ir|::IntegerEvidence],
-    input_functions: @mutable [|abstract_ir|::AdmittedFunctionInput],
-    input_blocks: @mutable [|abstract_ir|::AdmittedBlockInput],
-    input_operations: @mutable [|abstract_ir|::AdmittedOpInput]
-) -> |admitted_bridge|::BlockTranslationStatus
-    requires input_bindings.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS
-    requires input_arguments.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS
-    requires evidence_indices.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS
-    requires evidence_rows.length == |abstract_ir|::MAX_INTEGER_EVIDENCE
-    requires input_functions.length == |abstract_ir|::MAX_ABSTRACT_FUNCTIONS
-    requires input_blocks.length == |abstract_ir|::MAX_ABSTRACT_BLOCKS
-    requires input_operations.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS {
-    mutable identities: [|semantic_prefix|::IdentitySlot; ALPHA_MEDIUM_DECODE_IDENTITIES];
-    decode_artifact_with_identities(
-        artifact_bytes,
-        input_program,
-        input_types,
-        input_bindings,
-        input_arguments,
-        evidence_indices,
-        evidence_rows,
-        input_functions,
-        input_blocks,
-        input_operations,
-        @mutable identities[..]
-    )
-}
-
-machine decode_artifact_large_identities(
-    artifact_bytes: @[u8],
-    input_program: @mutable |abstract_ir|::AdmittedNativeInputProgram,
-    input_types: @mutable [u8],
-    input_bindings: @mutable [|abstract_ir|::ScalarBinding],
-    input_arguments: @mutable [u32],
-    evidence_indices: @mutable [u16],
-    evidence_rows: @mutable [|abstract_ir|::IntegerEvidence],
-    input_functions: @mutable [|abstract_ir|::AdmittedFunctionInput],
-    input_blocks: @mutable [|abstract_ir|::AdmittedBlockInput],
-    input_operations: @mutable [|abstract_ir|::AdmittedOpInput]
-) -> |admitted_bridge|::BlockTranslationStatus
-    requires input_bindings.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS
-    requires input_arguments.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS
-    requires evidence_indices.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS
-    requires evidence_rows.length == |abstract_ir|::MAX_INTEGER_EVIDENCE
-    requires input_functions.length == |abstract_ir|::MAX_ABSTRACT_FUNCTIONS
-    requires input_blocks.length == |abstract_ir|::MAX_ABSTRACT_BLOCKS
-    requires input_operations.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS {
-    mutable identities: [|semantic_prefix|::IdentitySlot; |semantic_prefix|::MAX_DECODE_IDENTITIES];
-    decode_artifact_with_identities(
-        artifact_bytes,
-        input_program,
-        input_types,
-        input_bindings,
-        input_arguments,
-        evidence_indices,
-        evidence_rows,
-        input_functions,
-        input_blocks,
-        input_operations,
-        @mutable identities[..]
-    )
-}
-
-machine decode_artifact_with_identities(
-    artifact_bytes: @[u8],
-    input_program: @mutable |abstract_ir|::AdmittedNativeInputProgram,
-    input_types: @mutable [u8],
-    input_bindings: @mutable [|abstract_ir|::ScalarBinding],
-    input_arguments: @mutable [u32],
-    evidence_indices: @mutable [u16],
-    evidence_rows: @mutable [|abstract_ir|::IntegerEvidence],
-    input_functions: @mutable [|abstract_ir|::AdmittedFunctionInput],
-    input_blocks: @mutable [|abstract_ir|::AdmittedBlockInput],
-    input_operations: @mutable [|abstract_ir|::AdmittedOpInput],
-    identities: @mutable [|semantic_prefix|::IdentitySlot]
-) -> |admitted_bridge|::BlockTranslationStatus
-    requires input_bindings.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS
-    requires input_arguments.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS
-    requires evidence_indices.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS
-    requires evidence_rows.length == |abstract_ir|::MAX_INTEGER_EVIDENCE
-    requires input_functions.length == |abstract_ir|::MAX_ABSTRACT_FUNCTIONS
-    requires input_blocks.length == |abstract_ir|::MAX_ABSTRACT_BLOCKS
-    requires input_operations.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS {
-    mutable parameters: [|scalar_body|::ScalarValue; |canonical_publish|::CANONICAL_MAX_PARAMS];
-    mutable operations: [|scalar_body|::ScalarOperation; |canonical_publish|::CANONICAL_MAX_OPS];
-    mutable arguments: [u64; |abstract_ir|::BACKEND_MAX_ARGS];
-    mutable scratch: |scalar_inspection|::InspectionWorkspace;
-    |admitted_bridge|::inspect_and_lower_to_admitted(
+    |psiart_storage|::inspect_and_lower_to_admitted_hosted(
         artifact_bytes,
         |closed_module|::default_load_limits(),
         |target_profile_mod|::PROFILE_ALPHA_BOOTSTRAP,
-        @mutable parameters[..],
-        @mutable operations[..],
-        @mutable arguments[..],
         input_program,
         input_types,
         input_bindings,
@@ -389,14 +571,12 @@ machine decode_artifact_with_identities(
         evidence_rows,
         input_functions,
         input_blocks,
-        input_operations,
-        identities,
-        @mutable scratch
+        input_operations
     )
 }
 
-// One set of tables serves every batch. Acquire it only after input validation,
-// outside the recursive batch loop. Each extent comes from the consuming stage.
+// One set of page-backed tables serves every batch. Acquire them only after input
+// validation, outside the recursive batch loop, and grow call patches dynamically.
 machine compile_admitted(
     workspace: @mutable AlphaNativeWorkspace,
     input_types: @[u8],
@@ -408,7 +588,9 @@ machine compile_admitted(
     input_blocks: @[|abstract_ir|::AdmittedBlockInput],
     input_operations: @[|abstract_ir|::AdmittedOpInput],
     image_output: @mutable [u8]
-) -> AlphaNativeResult {
+) -> AlphaNativeResult
+    reaches |vm|::OsPageMemory {
+    workspace.progress = |link|::Progress { .. };
     let total: u64 = workspace.input_program.function_count;
     let limit: u64 = batch_end(
         @workspace.input_program,
@@ -423,71 +605,135 @@ machine compile_admitted(
         0u64,
         total
     );
-    mutable batch_functions: [|abstract_ir|::AbstractFunctionEntry; |abstract_ir|::MAX_BATCH_FUNCTIONS];
-    mutable batch_blocks: [|abstract_ir|::AbstractBlockEntry; |abstract_ir|::MAX_BATCH_BLOCKS];
-    mutable batch_terminators: [|abstract_ir|::AbstractTerminatorEntry; |abstract_ir|::MAX_BATCH_BLOCKS];
-    mutable batch_operations: [|abstract_ir|::AbstractOperationEntry; |abstract_ir|::MAX_BATCH_OPERATIONS];
-    mutable batch_arguments: [u32; |abstract_ir|::MAX_BATCH_ARGUMENTS];
-    mutable batch_bindings: [|abstract_ir|::ScalarBinding; |abstract_ir|::MAX_BATCH_BINDINGS];
-    mutable batch_facts: [|proof|::AcceptedObligationFactRecord; |abstract_ir|::MAX_BATCH_FACTS];
-    mutable batch_types: [u8; TYPE_POOL_BYTES];
-    mutable selected_functions: [|selected_ir|::SelectedFunctionEntry; |selected_ir|::MAX_SELECTED_FUNCTIONS];
-    mutable selected_blocks: [|selected_ir|::SelectedBlockEntry; |selected_ir|::MAX_SELECTED_BLOCKS];
-    mutable selected_instructions: [|selected_ir|::SelectedInstructionEntry; |selected_ir|::MAX_SELECTED_INSTRUCTIONS];
-    mutable selected_terminators: [|selected_ir|::SelectedTerminatorEntry; |selected_ir|::MAX_SELECTED_BLOCKS];
-    mutable selected_traps: [|selected_ir|::TrappingInteger; |selected_ir|::MAX_SELECTED_TRAPPING];
-    mutable argument_registers: [u64; |selected_ir|::MAX_SELECTED_INSTRUCTIONS];
-    mutable argument_widths: [u16; |selected_ir|::MAX_SELECTED_INSTRUCTIONS];
-    mutable bound_functions: [|bound_ir|::BoundFunctionEntry; |bound_ir|::MAX_BOUND_FUNCTIONS];
-    mutable parameter_moves: [|bound_ir|::ParameterMove; PARAMETER_MOVE_CAPACITY];
-    mutable bound_blocks: [|bound_ir|::BoundBlockEntry; |bound_ir|::MAX_BOUND_BLOCKS];
-    mutable bound_instructions: [|bound_ir|::BoundInstructionEntry; |bound_ir|::MAX_BOUND_INSTRUCTIONS];
-    mutable bound_terminators: [|bound_ir|::BoundTerminatorEntry; |bound_ir|::MAX_BOUND_BLOCKS];
-    mutable bound_traps: [|bound_ir|::TrappingInteger; |bound_ir|::MAX_BOUND_TRAPPING];
-    mutable call_arguments: [|bound_ir|::CallArgument; |bound_ir|::MAX_BOUND_INSTRUCTIONS];
-    mutable symbols: [|alpha|::AlphaPackageSymbol; ALPHA_FUNCTION_TABLE_CAPACITY];
-    mutable patches: [|alpha|::AlphaCallPatch; ALPHA_CALL_PATCH_CAPACITY];
-    compile_alpha_batches(
-        workspace,
-        @mutable bound_functions[..],
-        @mutable parameter_moves[..],
-        @mutable bound_blocks[..],
-        @mutable bound_instructions[..],
-        @mutable bound_terminators[..],
-        @mutable bound_traps[..],
-        @mutable call_arguments[..],
-        @mutable selected_functions[..],
-        @mutable selected_blocks[..],
-        @mutable selected_instructions[..],
-        @mutable selected_terminators[..],
-        @mutable selected_traps[..],
-        @mutable argument_registers[..],
-        @mutable argument_widths[..],
-        input_types,
-        input_bindings,
-        input_arguments,
-        evidence_indices,
-        evidence_rows,
-        input_functions,
-        input_blocks,
-        input_operations,
-        @mutable batch_functions[..],
-        @mutable batch_blocks[..],
-        @mutable batch_terminators[..],
-        @mutable batch_operations[..],
-        @mutable batch_arguments[..],
-        @mutable batch_bindings[..],
-        @mutable batch_facts[..],
-        @mutable batch_types[..],
-        @mutable symbols[..],
-        @mutable patches[..],
-        |selections|::OptimizationSelections { mask: |catalog|::OPT_ALL_MASK },
-        image_output,
-        0u64,
-        limit,
-        total,
-        total
-    )
+    match alloc_stage_buffers(total) {
+        AlphaStageBuffersOutcome::Failed -> failed_alpha(STAGE_ADMIT, |abstract_ir|::ADMIT_REFUSAL_CAPACITY, 0u64),
+        AlphaStageBuffersOutcome::Ok { bufs as stage_raw } ->
+            match |dyn|::allocate_zeroed::<|alpha|::AlphaCallPatch>(INITIAL_CALL_PATCH_CAPACITY) {
+                |dyn|::CreateOutcome::Failed -> {
+                    release_stage_buffers(move stage_raw);
+                    failed_alpha(STAGE_EMIT, EMIT_REFUSAL_CODE_ENCODING, 0u64)
+                },
+                |dyn|::CreateOutcome::Ok { buffer as patches_raw } -> {
+                    mutable stage_bufs: AlphaStageBuffers = move stage_raw;
+                    let outcome: AlphaNativeResult = compile_with_stage_buffers(
+                        workspace,
+                        @mutable stage_bufs,
+                        move patches_raw,
+                        input_types,
+                        input_bindings,
+                        input_arguments,
+                        evidence_indices,
+                        evidence_rows,
+                        input_functions,
+                        input_blocks,
+                        input_operations,
+                        image_output,
+                        limit,
+                        total
+                    );
+                    release_stage_buffers(move stage_bufs);
+                    outcome
+                }
+            }
+    }
+}
+
+machine compile_with_stage_buffers(
+    workspace: @mutable AlphaNativeWorkspace,
+    stage_bufs: @mutable AlphaStageBuffers,
+    patches_buf: |dyn|::DynamicBuffer<|alpha|::AlphaCallPatch>,
+    input_types: @[u8],
+    input_bindings: @[|abstract_ir|::ScalarBinding],
+    input_arguments: @[u32],
+    evidence_indices: @[u16],
+    evidence_rows: @[|abstract_ir|::IntegerEvidence],
+    input_functions: @[|abstract_ir|::AdmittedFunctionInput],
+    input_blocks: @[|abstract_ir|::AdmittedBlockInput],
+    input_operations: @[|abstract_ir|::AdmittedOpInput],
+    image_output: @mutable [u8],
+    limit: u64,
+    total: u64
+) -> AlphaNativeResult
+    requires limit <= total
+    reaches |vm|::OsPageMemory {
+    let batch_functions: @mutable [|abstract_ir|::AbstractFunctionEntry] = |page_slab|::as_chunk_mut_slice::<|abstract_ir|::AbstractFunctionEntry>(@mutable stage_bufs.batch_slab.tree.lo.lo.a);
+    let batch_blocks: @mutable [|abstract_ir|::AbstractBlockEntry] = |page_slab|::as_chunk_mut_slice::<|abstract_ir|::AbstractBlockEntry>(@mutable stage_bufs.batch_slab.tree.lo.lo.b);
+    let batch_terminators: @mutable [|abstract_ir|::AbstractTerminatorEntry] = |page_slab|::as_chunk_mut_slice::<|abstract_ir|::AbstractTerminatorEntry>(@mutable stage_bufs.batch_slab.tree.lo.hi.a);
+    let batch_operations: @mutable [|abstract_ir|::AbstractOperationEntry] = |page_slab|::as_chunk_mut_slice::<|abstract_ir|::AbstractOperationEntry>(@mutable stage_bufs.batch_slab.tree.lo.hi.b);
+    let batch_arguments: @mutable [u32] = |page_slab|::as_chunk_mut_slice::<u32>(@mutable stage_bufs.batch_slab.tree.hi.lo.a);
+    let batch_bindings: @mutable [|abstract_ir|::ScalarBinding] = |page_slab|::as_chunk_mut_slice::<|abstract_ir|::ScalarBinding>(@mutable stage_bufs.batch_slab.tree.hi.lo.b);
+    let batch_facts: @mutable [|proof|::AcceptedObligationFactRecord] = |page_slab|::as_chunk_mut_slice::<|proof|::AcceptedObligationFactRecord>(@mutable stage_bufs.batch_slab.tree.hi.hi.a);
+    let batch_types: @mutable [u8] = |page_slab|::as_chunk_mut_slice::<u8>(@mutable stage_bufs.batch_slab.tree.hi.hi.b);
+    let selected_functions: @mutable [|selected_ir|::SelectedFunctionEntry] = |page_slab|::as_chunk_mut_slice::<|selected_ir|::SelectedFunctionEntry>(@mutable stage_bufs.selected_slab.tree.lo.lo.a);
+    let selected_blocks: @mutable [|selected_ir|::SelectedBlockEntry] = |page_slab|::as_chunk_mut_slice::<|selected_ir|::SelectedBlockEntry>(@mutable stage_bufs.selected_slab.tree.lo.lo.b);
+    let selected_instructions: @mutable [|selected_ir|::SelectedInstructionEntry] = |page_slab|::as_chunk_mut_slice::<|selected_ir|::SelectedInstructionEntry>(@mutable stage_bufs.selected_slab.tree.lo.hi.a);
+    let selected_terminators: @mutable [|selected_ir|::SelectedTerminatorEntry] = |page_slab|::as_chunk_mut_slice::<|selected_ir|::SelectedTerminatorEntry>(@mutable stage_bufs.selected_slab.tree.lo.hi.b);
+    let selected_traps: @mutable [|selected_ir|::TrappingInteger] = |page_slab|::as_chunk_mut_slice::<|selected_ir|::TrappingInteger>(@mutable stage_bufs.selected_slab.tree.hi.lo.a);
+    let argument_registers: @mutable [u64] = |page_slab|::as_chunk_mut_slice::<u64>(@mutable stage_bufs.selected_slab.tree.hi.lo.b);
+    let argument_widths: @mutable [u16] = |page_slab|::as_chunk_mut_slice::<u16>(@mutable stage_bufs.selected_slab.tree.hi.hi.a);
+    let bound_functions: @mutable [|bound_ir|::BoundFunctionEntry] = |page_slab|::as_chunk_mut_slice::<|bound_ir|::BoundFunctionEntry>(@mutable stage_bufs.bound_slab.tree.lo.lo.a);
+    let parameter_moves: @mutable [|bound_ir|::ParameterMove] = |page_slab|::as_chunk_mut_slice::<|bound_ir|::ParameterMove>(@mutable stage_bufs.bound_slab.tree.lo.lo.b);
+    let bound_blocks: @mutable [|bound_ir|::BoundBlockEntry] = |page_slab|::as_chunk_mut_slice::<|bound_ir|::BoundBlockEntry>(@mutable stage_bufs.bound_slab.tree.lo.hi.a);
+    let bound_instructions: @mutable [|bound_ir|::BoundInstructionEntry] = |page_slab|::as_chunk_mut_slice::<|bound_ir|::BoundInstructionEntry>(@mutable stage_bufs.bound_slab.tree.lo.hi.b);
+    let bound_terminators: @mutable [|bound_ir|::BoundTerminatorEntry] = |page_slab|::as_chunk_mut_slice::<|bound_ir|::BoundTerminatorEntry>(@mutable stage_bufs.bound_slab.tree.hi.lo.a);
+    let bound_traps: @mutable [|bound_ir|::TrappingInteger] = |page_slab|::as_chunk_mut_slice::<|bound_ir|::TrappingInteger>(@mutable stage_bufs.bound_slab.tree.hi.lo.b);
+    let call_arguments: @mutable [|bound_ir|::CallArgument] = |page_slab|::as_chunk_mut_slice::<|bound_ir|::CallArgument>(@mutable stage_bufs.bound_slab.tree.hi.hi.a);
+    let alpha_labels: @mutable [u64] = |page_slab|::as_chunk_mut_slice::<u64>(@mutable stage_bufs.bound_slab.tree.hi.hi.b);
+    let symbols: @mutable [|alpha|::AlphaPackageSymbol] = |dyn|::as_mut_slice::<|alpha|::AlphaPackageSymbol>(@mutable stage_bufs.symbols);
+    transition bound_functions.length == |bound_ir|::MAX_BOUND_FUNCTIONS && parameter_moves.length == PARAMETER_MOVE_CAPACITY && bound_blocks.length == |bound_ir|::MAX_BOUND_BLOCKS
+            && bound_instructions.length == |bound_ir|::MAX_BOUND_INSTRUCTIONS && bound_terminators.length == |bound_ir|::MAX_BOUND_BLOCKS && bound_traps.length == |bound_ir|::MAX_BOUND_TRAPPING
+            && call_arguments.length == |bound_ir|::MAX_BOUND_INSTRUCTIONS && alpha_labels.length == |bound_ir|::MAX_BOUND_BLOCKS && selected_functions.length == |selected_ir|::MAX_SELECTED_FUNCTIONS
+            && selected_blocks.length == |selected_ir|::MAX_SELECTED_BLOCKS && selected_instructions.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+            && selected_terminators.length == |selected_ir|::MAX_SELECTED_BLOCKS && selected_traps.length == |selected_ir|::MAX_SELECTED_TRAPPING
+            && argument_registers.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS && argument_widths.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS {
+        false -> {
+            |dyn|::release::<|alpha|::AlphaCallPatch>(move patches_buf);
+            failed_alpha(STAGE_ADMIT, |abstract_ir|::ADMIT_REFUSAL_CAPACITY, 0u64)
+        },
+        true ->
+            compile_alpha_batches(
+                workspace,
+                bound_functions,
+                parameter_moves,
+                bound_blocks,
+                bound_instructions,
+                bound_terminators,
+                bound_traps,
+                call_arguments,
+                alpha_labels,
+                selected_functions,
+                selected_blocks,
+                selected_instructions,
+                selected_terminators,
+                selected_traps,
+                argument_registers,
+                argument_widths,
+                input_types,
+                input_bindings,
+                input_arguments,
+                evidence_indices,
+                evidence_rows,
+                input_functions,
+                input_blocks,
+                input_operations,
+                batch_functions,
+                batch_blocks,
+                batch_terminators,
+                batch_operations,
+                batch_arguments,
+                batch_bindings,
+                batch_facts,
+                batch_types,
+                symbols,
+                move patches_buf,
+                |selections|::OptimizationSelections { mask: |catalog|::OPT_ALL_MASK },
+                image_output,
+                0u64,
+                limit,
+                total,
+                total
+            )
+    }
 }
 
 data AlphaBatchUsage [copy] {
@@ -548,7 +794,7 @@ machine batch_end(
         requires start <= cursor && cursor <= limit
         ensures result <= limit
         terminates by limit - cursor {
-        let max_fns: u64 = 16u64;
+        let max_fns: u64 = |abstract_ir|::MAX_BATCH_FUNCTIONS;
         let max_blocks: u64 = |abstract_ir|::MAX_BATCH_BLOCKS;
         let max_ops: u64 = |abstract_ir|::MAX_BATCH_OPERATIONS;
         let max_bindings: u64 = |abstract_ir|::MAX_BATCH_BINDINGS;
@@ -738,6 +984,7 @@ machine emit_alpha_batch(
     bf_terminators: @[|bound_ir|::BoundTerminatorEntry],
     bf_trapping: @[|bound_ir|::TrappingInteger],
     bf_arg_rows: @[|bound_ir|::CallArgument],
+    alpha_labels: @mutable [u64],
     alpha_symbols: @mutable [|alpha|::AlphaPackageSymbol],
     alpha_patches: @mutable [|alpha|::AlphaCallPatch],
     image_output: @mutable [u8],
@@ -750,8 +997,8 @@ machine emit_alpha_batch(
     requires bf_instructions.length == |bound_ir|::MAX_BOUND_INSTRUCTIONS
     requires bf_terminators.length == |bound_ir|::MAX_BOUND_BLOCKS
     requires bf_trapping.length == |bound_ir|::MAX_BOUND_TRAPPING
-    requires bf_arg_rows.length == |bound_ir|::MAX_BOUND_INSTRUCTIONS {
-    mutable alpha_labels: [u64; |bound_ir|::MAX_BOUND_BLOCKS];
+    requires bf_arg_rows.length == |bound_ir|::MAX_BOUND_INSTRUCTIONS
+    requires alpha_labels.length == |bound_ir|::MAX_BOUND_BLOCKS {
     mutable alpha_functions: [u64; |bound_ir|::MAX_BOUND_FUNCTIONS];
     let outcome: |link|::Outcome = |link|::append(
         @workspace.bound_program,
@@ -768,7 +1015,7 @@ machine emit_alpha_batch(
         image_output,
         alpha_symbols,
         alpha_patches,
-        @mutable alpha_labels[..],
+        alpha_labels,
         @mutable alpha_functions[..]
     );
     transition outcome {
@@ -802,7 +1049,7 @@ machine emit_alpha_batch(
     }
 }
 
-machine compile_alpha_batches(
+machine run_alpha_batch_stages(
     workspace: @mutable AlphaNativeWorkspace,
     bf_functions: @mutable [|bound_ir|::BoundFunctionEntry],
     bf_parameter_moves: @mutable [|bound_ir|::ParameterMove],
@@ -834,14 +1081,9 @@ machine compile_alpha_batches(
     bt_bindings: @mutable [|abstract_ir|::ScalarBinding],
     bt_facts: @mutable [|proof|::AcceptedObligationFactRecord],
     bt_types: @mutable [u8],
-    alpha_symbols: @mutable [|alpha|::AlphaPackageSymbol],
-    alpha_patches: @mutable [|alpha|::AlphaCallPatch],
     selections: |selections|::OptimizationSelections,
-    image_output: @mutable [u8],
     first: u64,
-    limit: u64,
-    total: u64,
-    remaining: u64
+    limit: u64
 ) -> AlphaNativeResult
     requires bf_functions.length == |bound_ir|::MAX_BOUND_FUNCTIONS
     requires bf_parameter_moves.length == |bound_ir|::MAX_BOUND_FUNCTIONS * |bound_ir|::MAX_PARAMETERS
@@ -857,8 +1099,7 @@ machine compile_alpha_batches(
     requires si_trapping.length == |selected_ir|::MAX_SELECTED_TRAPPING
     requires si_arg_vregs.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
     requires si_arg_param_bits.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-    requires first <= limit && limit <= total
-    terminates by remaining {
+    requires first <= limit {
     workspace.abstract_batch.admitted = false;
     let admit_status: u32 = |stage00_admit|::admit_batch(
         @workspace.input_program,
@@ -938,26 +1179,183 @@ machine compile_alpha_batches(
                     );
                     transition alloc_status != |bound_ir|::ALLOC_OK || !workspace.bound_program.admitted {
                         true -> failed_alpha(STAGE_ALLOCATE, alloc_status, workspace.bound_program.refusal_site),
-                        false -> {
-                            let emitted: AlphaNativeResult = emit_alpha_batch(
-                                workspace,
-                                bf_functions,
-                                bf_parameter_moves,
-                                bf_blocks,
-                                bf_instructions,
-                                bf_terminators,
-                                bf_trapping,
-                                bf_arg_rows,
-                                alpha_symbols,
-                                alpha_patches,
-                                image_output,
-                                first,
+                        false -> failed_alpha(STAGE_ALLOCATE, EMIT_BATCH_PENDING, 0u64)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine compile_alpha_batches(
+    workspace: @mutable AlphaNativeWorkspace,
+    bf_functions: @mutable [|bound_ir|::BoundFunctionEntry],
+    bf_parameter_moves: @mutable [|bound_ir|::ParameterMove],
+    bf_blocks: @mutable [|bound_ir|::BoundBlockEntry],
+    bf_instructions: @mutable [|bound_ir|::BoundInstructionEntry],
+    bf_terminators: @mutable [|bound_ir|::BoundTerminatorEntry],
+    bf_trapping: @mutable [|bound_ir|::TrappingInteger],
+    bf_arg_rows: @mutable [|bound_ir|::CallArgument],
+    alpha_labels: @mutable [u64],
+    si_functions: @mutable [|selected_ir|::SelectedFunctionEntry],
+    si_blocks: @mutable [|selected_ir|::SelectedBlockEntry],
+    si_instructions: @mutable [|selected_ir|::SelectedInstructionEntry],
+    si_terminators: @mutable [|selected_ir|::SelectedTerminatorEntry],
+    si_trapping: @mutable [|selected_ir|::TrappingInteger],
+    si_arg_vregs: @mutable [u64],
+    si_arg_param_bits: @mutable [u16],
+    ad_types: @[u8],
+    ad_bindings: @[|abstract_ir|::ScalarBinding],
+    ad_args: @[u32],
+    ad_ev_idx: @[u16],
+    ad_ev_rows: @[|abstract_ir|::IntegerEvidence],
+    ad_fns: @[|abstract_ir|::AdmittedFunctionInput],
+    ad_blks: @[|abstract_ir|::AdmittedBlockInput],
+    ad_ops: @[|abstract_ir|::AdmittedOpInput],
+    bt_functions: @mutable [|abstract_ir|::AbstractFunctionEntry],
+    bt_blocks: @mutable [|abstract_ir|::AbstractBlockEntry],
+    bt_terminators: @mutable [|abstract_ir|::AbstractTerminatorEntry],
+    bt_operations: @mutable [|abstract_ir|::AbstractOperationEntry],
+    bt_arguments: @mutable [u32],
+    bt_bindings: @mutable [|abstract_ir|::ScalarBinding],
+    bt_facts: @mutable [|proof|::AcceptedObligationFactRecord],
+    bt_types: @mutable [u8],
+    alpha_symbols: @mutable [|alpha|::AlphaPackageSymbol],
+    patches_buf: |dyn|::DynamicBuffer<|alpha|::AlphaCallPatch>,
+    selections: |selections|::OptimizationSelections,
+    image_output: @mutable [u8],
+    first: u64,
+    limit: u64,
+    total: u64,
+    remaining: u64
+) -> AlphaNativeResult
+    requires bf_functions.length == |bound_ir|::MAX_BOUND_FUNCTIONS
+    requires bf_parameter_moves.length == |bound_ir|::MAX_BOUND_FUNCTIONS * |bound_ir|::MAX_PARAMETERS
+    requires bf_blocks.length == |bound_ir|::MAX_BOUND_BLOCKS
+    requires bf_instructions.length == |bound_ir|::MAX_BOUND_INSTRUCTIONS
+    requires bf_terminators.length == |bound_ir|::MAX_BOUND_BLOCKS
+    requires bf_trapping.length == |bound_ir|::MAX_BOUND_TRAPPING
+    requires bf_arg_rows.length == |bound_ir|::MAX_BOUND_INSTRUCTIONS
+    requires alpha_labels.length == |bound_ir|::MAX_BOUND_BLOCKS
+    requires si_functions.length == |selected_ir|::MAX_SELECTED_FUNCTIONS
+    requires si_blocks.length == |selected_ir|::MAX_SELECTED_BLOCKS
+    requires si_instructions.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+    requires si_terminators.length == |selected_ir|::MAX_SELECTED_BLOCKS
+    requires si_trapping.length == |selected_ir|::MAX_SELECTED_TRAPPING
+    requires si_arg_vregs.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+    requires si_arg_param_bits.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+    requires first <= limit && limit <= total
+    reaches |vm|::OsPageMemory
+    terminates by remaining {
+    let staged: AlphaNativeResult = run_alpha_batch_stages(
+        workspace,
+        bf_functions,
+        bf_parameter_moves,
+        bf_blocks,
+        bf_instructions,
+        bf_terminators,
+        bf_trapping,
+        bf_arg_rows,
+        si_functions,
+        si_blocks,
+        si_instructions,
+        si_terminators,
+        si_trapping,
+        si_arg_vregs,
+        si_arg_param_bits,
+        ad_types,
+        ad_bindings,
+        ad_args,
+        ad_ev_idx,
+        ad_ev_rows,
+        ad_fns,
+        ad_blks,
+        ad_ops,
+        bt_functions,
+        bt_blocks,
+        bt_terminators,
+        bt_operations,
+        bt_arguments,
+        bt_bindings,
+        bt_facts,
+        bt_types,
+        selections,
+        first,
+        limit
+    );
+    transition staged.status_code != EMIT_BATCH_PENDING {
+        true -> {
+            |dyn|::release::<|alpha|::AlphaCallPatch>(move patches_buf);
+            staged
+        },
+        false -> {
+            let prior_patches: u64 = match first == 0u64 {
+                true -> 0u64,
+                false -> workspace.progress.patches
+            };
+            let needed_patches: u64 = prior_patches +| workspace.bound_program.instruction_count;
+            let current_patch_len: u64 = |dyn|::len::<|alpha|::AlphaCallPatch>(@patches_buf);
+            let target_patch_len: u64 = match needed_patches > current_patch_len {
+                true -> needed_patches,
+                false -> current_patch_len
+            };
+            transition |dyn|::resize_zeroed::<|alpha|::AlphaCallPatch>(move patches_buf, target_patch_len) {
+                |dyn|::GrowOutcome::Failed { buffer as failed_patches } -> {
+                    |dyn|::release::<|alpha|::AlphaCallPatch>(move failed_patches);
+                    failed_alpha(STAGE_EMIT, EMIT_REFUSAL_CODE_ENCODING, prior_patches)
+                },
+                |dyn|::GrowOutcome::Ok { buffer as ready_patches } -> {
+                    mutable active_patches: |dyn|::DynamicBuffer<|alpha|::AlphaCallPatch> = move ready_patches;
+                    let emitted: AlphaNativeResult = emit_alpha_batch(
+                        workspace,
+                        bf_functions,
+                        bf_parameter_moves,
+                        bf_blocks,
+                        bf_instructions,
+                        bf_terminators,
+                        bf_trapping,
+                        bf_arg_rows,
+                        alpha_labels,
+                        alpha_symbols,
+                        |dyn|::as_mut_slice::<|alpha|::AlphaCallPatch>(@mutable active_patches),
+                        image_output,
+                        first,
+                        total
+                    );
+                    transition {
+                        emitted.status_code == EMIT_BATCH_PENDING && limit < total -> {
+                            let next: u64 = batch_end(
+                                @workspace.input_program,
+                                ad_types,
+                                ad_bindings,
+                                ad_args,
+                                ad_ev_idx,
+                                ad_ev_rows,
+                                ad_fns,
+                                ad_blks,
+                                ad_ops,
+                                limit,
                                 total
                             );
-                            transition {
-                                emitted.status_code == EMIT_BATCH_PENDING && limit < total -> {
-                                    let next: u64 = batch_end(
-                                        @workspace.input_program,
+                            transition next > limit && remaining > 0u64 {
+                                true ->
+                                    compile_alpha_batches(
+                                        workspace,
+                                        bf_functions,
+                                        bf_parameter_moves,
+                                        bf_blocks,
+                                        bf_instructions,
+                                        bf_terminators,
+                                        bf_trapping,
+                                        bf_arg_rows,
+                                        alpha_labels,
+                                        si_functions,
+                                        si_blocks,
+                                        si_instructions,
+                                        si_terminators,
+                                        si_trapping,
+                                        si_arg_vregs,
+                                        si_arg_param_bits,
                                         ad_types,
                                         ad_bindings,
                                         ad_args,
@@ -966,57 +1364,32 @@ machine compile_alpha_batches(
                                         ad_fns,
                                         ad_blks,
                                         ad_ops,
+                                        bt_functions,
+                                        bt_blocks,
+                                        bt_terminators,
+                                        bt_operations,
+                                        bt_arguments,
+                                        bt_bindings,
+                                        bt_facts,
+                                        bt_types,
+                                        alpha_symbols,
+                                        move active_patches,
+                                        selections,
+                                        image_output,
                                         limit,
-                                        total
-                                    );
-                                    transition next > limit && remaining > 0u64 {
-                                        true ->
-                                            compile_alpha_batches(
-                                                workspace,
-                                                bf_functions,
-                                                bf_parameter_moves,
-                                                bf_blocks,
-                                                bf_instructions,
-                                                bf_terminators,
-                                                bf_trapping,
-                                                bf_arg_rows,
-                                                si_functions,
-                                                si_blocks,
-                                                si_instructions,
-                                                si_terminators,
-                                                si_trapping,
-                                                si_arg_vregs,
-                                                si_arg_param_bits,
-                                                ad_types,
-                                                ad_bindings,
-                                                ad_args,
-                                                ad_ev_idx,
-                                                ad_ev_rows,
-                                                ad_fns,
-                                                ad_blks,
-                                                ad_ops,
-                                                bt_functions,
-                                                bt_blocks,
-                                                bt_terminators,
-                                                bt_operations,
-                                                bt_arguments,
-                                                bt_bindings,
-                                                bt_facts,
-                                                bt_types,
-                                                alpha_symbols,
-                                                alpha_patches,
-                                                selections,
-                                                image_output,
-                                                limit,
-                                                next,
-                                                total,
-                                                remaining - 1u64
-                                            ),
-                                        false -> failed_alpha(STAGE_SELECT, |selected_ir|::SELECT_REFUSAL_CAPACITY, limit)
-                                    }
-                                },
-                                _ -> emitted
+                                        next,
+                                        total,
+                                        remaining - 1u64
+                                    ),
+                                false -> {
+                                    |dyn|::release::<|alpha|::AlphaCallPatch>(move active_patches);
+                                    failed_alpha(STAGE_SELECT, |selected_ir|::SELECT_REFUSAL_CAPACITY, limit)
+                                }
                             }
+                        },
+                        _ -> {
+                            |dyn|::release::<|alpha|::AlphaCallPatch>(move active_patches);
+                            emitted
                         }
                     }
                 }

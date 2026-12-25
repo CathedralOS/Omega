@@ -6241,7 +6241,7 @@ public machine test_byte_sequence_literal_lowering(
     let op_c2: |abstract_ir|::AdmittedOpInput = bufs.ad_ops[5];
     let op_st2: |abstract_ir|::AdmittedOpInput = bufs.ad_ops[6];
     let op_len: |abstract_ir|::AdmittedOpInput = bufs.ad_ops[7];
-    require_ok(op_frame.operation_kind == |abstract_ir|::ADMIT_OP_FRAME_ADDRESS && op_frame.local_storage_bytes == 13u16);
+    require_ok(op_frame.operation_kind == |abstract_ir|::ADMIT_OP_FRAME_ADDRESS && op_frame.local_storage_bytes == 13u32);
     require_ok(op_c0.operation_kind == |abstract_ir|::ADMIT_OP_CONST_INT && op_c0.immediate_magnitude == 0x77202c6f6c6c6548u64);
     require_ok(op_st0.operation_kind == |abstract_ir|::ADMIT_OP_STORE_FIELD && op_st0.storage_byte_offset == 0u32 && op_st0.storage_access_bytes == 8u8);
     require_ok(op_c1.operation_kind == |abstract_ir|::ADMIT_OP_CONST_INT && op_c1.immediate_magnitude == 0x646c726fu64);
@@ -6287,7 +6287,7 @@ public machine test_byte_sequence_literal_lowering(
         @mutable bufs.ad_ops[..]
     );
     require_ok(s2.ok && s2.next_dest == 10u64);
-    require_ok(bufs.ad_ops[8].operation_kind == |abstract_ir|::ADMIT_OP_FRAME_ADDRESS && bufs.ad_ops[8].local_storage_bytes == 1u16);
+    require_ok(bufs.ad_ops[8].operation_kind == |abstract_ir|::ADMIT_OP_FRAME_ADDRESS && bufs.ad_ops[8].local_storage_bytes == 1u32);
     require_ok(bufs.ad_ops[9].operation_kind == |abstract_ir|::ADMIT_OP_CONST_INT && bufs.ad_ops[9].immediate_magnitude == 0u64);
 
     // Reading length field (position 1) of place 1 forwards the length register.

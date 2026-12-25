@@ -3793,7 +3793,7 @@ public machine tier6b_summarize_admitted_input(
                         |de|::dde_u64(depth, operation.call_target_id);
                         |de|::dde_u32(depth, operation.storage_byte_offset);
                         |de|::dde_u32(depth, operation.result_field_count);
-                        |de|::dde_u16(depth, operation.local_storage_bytes);
+                        |de|::dde_u32(depth, operation.local_storage_bytes);
                         |de|::dde_u32(depth, operation.arguments.start as u32);
                         |de|::dde_u32(depth, operation.arguments.count as u32);
                         hash_arg_span(depth, @inp.arguments, ad_args, operation.arguments.start as u64, operation.arguments.count as u64, 0u64);

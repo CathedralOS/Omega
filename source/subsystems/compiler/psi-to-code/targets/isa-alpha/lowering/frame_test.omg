@@ -12547,3 +12547,49 @@ public machine test_core_resident_ops_on_alpha_vm()
         false
     ));
 }
+
+public machine test_alpha_large_spill_slot_frame_above_32kib()
+    satisfies AlphaFrameTests::run
+    crashes? Trap {
+    mutable program: |bound|::BoundFramedMachineProgram;
+    mutable bf_fns: [|bound|::BoundFunctionEntry; |bound|::MAX_BOUND_FUNCTIONS];
+    mutable bf_pms: [|bound|::ParameterMove; |bound|::MAX_BOUND_FUNCTIONS * |bound|::MAX_PARAMETERS];
+    mutable func: |bound|::BoundFunctionEntry;
+    func.frame_size_bytes = 81920u64;
+    func.spill_slot_count = 10240u64;
+    bf_fns[0] = func;
+    mutable target: |tape|::Tape;
+    target.writing = true;
+    mutable code: [u8; 256];
+    let stdin: [u8; 1] = [0u8];
+    |tape|::immediate(@mutable target, @mutable code[..], 1u8, |tape|::FRAME_STACK_ORIGIN);
+    require_true(|frame|::enter(@mutable target, @mutable code[..], @program, @bf_fns[..], @bf_pms[..], 0u64));
+    // Verify bottom slot (spill 1 -> FRAME_STACK_ORIGIN + 0) reads cleanly and top
+    // local offset (81912 -> FRAME_STACK_ORIGIN + 81912) computes the exact address.
+    require_true(|frame|::read_home(@mutable target, @mutable code[..], @func, |bound|::PHYS_REG_NONE, 1u16, 16u8));
+    require_true(|frame|::frame_address(@mutable target, @mutable code[..], @func, 81912u64, 17u8));
+    emit_assert_reg_eq(@mutable target, @mutable code[..], 17u8, |tape|::FRAME_STACK_ORIGIN +| 81912u64);
+    |frame|::leave(@mutable target, @mutable code[..], @func);
+    |tape|::immediate(@mutable target, @mutable code[..], 4u8, |tape|::FRAME_STACK_ORIGIN);
+    |tape|::pair(@mutable target, @mutable code[..], |tape|::JEQ, 1u8, 4u8);
+    let restored: u64 = |tape|::forward(@mutable target, @mutable code[..]);
+    |tape|::byte(@mutable target, @mutable code[..], |tape|::TRAP);
+    |tape|::resolve(@mutable target, @mutable code[..], restored);
+    |tape|::immediate(@mutable target, @mutable code[..], 0u8, 0u64);
+    |tape|::byte(@mutable target, @mutable code[..], |tape|::HALT);
+    |tape|::byte(@mutable target, @mutable code[..], 0u8);
+    match target.length <= code.length {
+        true -> {
+            let ran: AlphaFullRunOutcome = eval_alpha_full_tape(@code[..], target.length, @stdin[..0]);
+            require_true(ran.halted && ran.exit_code == 0u64);
+        },
+        false -> require_true(false)
+    };
+
+    // Negative twin: spill_slot_count above MAX_ALPHA_FRAME_SLOTS fails closed in enter.
+    bf_fns[0].frame_size_bytes = |bound|::MAX_ALPHA_FRAME_BYTES;
+    bf_fns[0].spill_slot_count = |bound|::MAX_ALPHA_FRAME_SLOTS +| 1u64;
+    mutable bad_target: |tape|::Tape;
+    mutable bad_code: [u8; 64];
+    require_true(!|frame|::enter(@mutable bad_target, @mutable bad_code[..], @program, @bf_fns[..], @bf_pms[..], 0u64));
+}

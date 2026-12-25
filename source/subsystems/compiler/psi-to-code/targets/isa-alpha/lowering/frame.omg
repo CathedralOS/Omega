@@ -217,7 +217,7 @@ public machine enter(
     requires bf_functions.length == |bound|::MAX_BOUND_FUNCTIONS && bf_parameter_moves.length == |bound|::MAX_BOUND_FUNCTIONS * |bound|::MAX_PARAMETERS {
     let func: |bound|::BoundFunctionEntry = bf_functions[index];
     transition {
-        func.parameter_count > |bound|::MAX_PARAMETERS || func.spill_slot_count > |bound|::MAX_FRAME_SLOTS || func.callee_saved_count > 8 || (func.callee_saved_mask & 16777215u32) != 0 ->
+        func.parameter_count > |bound|::MAX_PARAMETERS || func.spill_slot_count > |bound|::MAX_ALPHA_FRAME_SLOTS || func.callee_saved_count > 8 || (func.callee_saved_mask & 0x00ff_ffffu32) != 0 ->
             false,
         func.frame_size_bytes > |tape|::HEAP_ORIGIN - |tape|::FRAME_STACK_ORIGIN -> false,
         (func.spill_slot_count +% func.callee_saved_count) *% 8 > func.frame_size_bytes || (func.frame_size_bytes & 15u64) != 0 -> false,

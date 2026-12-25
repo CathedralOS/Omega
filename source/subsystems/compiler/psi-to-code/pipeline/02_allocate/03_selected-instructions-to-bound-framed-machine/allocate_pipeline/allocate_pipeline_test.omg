@@ -3592,3 +3592,81 @@ public machine test_linear_fast_path_small_multiblock_x64_and_arm64(
     require_ok(bufs.bf_functions[0].return_custody_kind == |frame_proto|::CUSTODY_LIVE_LINK_REGISTER);
     require_ok(|bound_ir|::bound_program_frames_aligned_16(@bufs.bound, @bufs.bf_functions[..]));
 }
+
+public machine test_alpha_large_frame_above_64kib_and_hosted_ceiling(
+    bufs: @mutable AllocateTestBuffers
+)
+    satisfies AllocatePipelineTests::run
+    reaches |vm|::OsPageMemory
+    crashes? Trap {
+    build_two_param_add_and_call(
+        |selected_ir|::SEL_ARCH_ALPHA,
+        @mutable bufs.selected,
+        @mutable bufs.si_functions[..],
+        @mutable bufs.si_blocks[..],
+        @mutable bufs.si_instructions[..],
+        @mutable bufs.si_terminators[..],
+        @mutable bufs.si_trapping[..],
+        @mutable bufs.si_arg_vregs[..],
+        @mutable bufs.si_arg_param_bits[..]
+    );
+    bufs.si_instructions[0] = |selected_ir|::SelectedInstructionEntry {
+        opcode: |selected_ir|::SEL_OP_FRAME_ADDRESS,
+        register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
+        destination_vreg: 3u16,
+        local_storage_bytes: 81920u32,
+        ..
+    };
+    bufs.si_instructions[1] = |selected_ir|::SelectedInstructionEntry {
+        opcode: |selected_ir|::SEL_OP_FRAME_ADDRESS,
+        register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
+        destination_vreg: 4u16,
+        local_storage_bytes: 16u32,
+        ..
+    };
+    let alpha_ok: u32 = |allocator|::allocate_selected_instructions(
+        @bufs.selected,
+        @bufs.si_functions[..],
+        @bufs.si_blocks[..],
+        @bufs.si_instructions[..],
+        @bufs.si_terminators[..],
+        @bufs.si_trapping[..],
+        @bufs.si_arg_vregs[..],
+        @bufs.si_arg_param_bits[..],
+        |frame_proto|::ABI_ALPHA,
+        @mutable bufs.bound,
+        @mutable bufs.bf_functions[..],
+        @mutable bufs.bf_parameter_moves[..],
+        @mutable bufs.bf_blocks[..],
+        @mutable bufs.bf_instructions[..],
+        @mutable bufs.bf_terminators[..],
+        @mutable bufs.bf_trapping[..],
+        @mutable bufs.bf_arg_rows[..]
+    );
+    require_ok(alpha_ok == |bound_ir|::ALLOC_OK && bufs.bound.admitted);
+    require_ok(bufs.bf_instructions[1].memory_offset == bufs.bf_instructions[0].memory_offset +| 81920u32);
+    require_ok(bufs.bf_functions[0].frame_size_bytes >= 81936u64 && |bound_ir|::bound_program_frames_aligned_16(@bufs.bound, @bufs.bf_functions[..]));
+
+    // Negative twin: hosted x86-64 preserves the 32 KiB per-frame ceiling.
+    bufs.selected.target_arch = |selected_ir|::SEL_ARCH_X86_64;
+    let hosted_overflow: u32 = |allocator|::allocate_selected_instructions(
+        @bufs.selected,
+        @bufs.si_functions[..],
+        @bufs.si_blocks[..],
+        @bufs.si_instructions[..],
+        @bufs.si_terminators[..],
+        @bufs.si_trapping[..],
+        @bufs.si_arg_vregs[..],
+        @bufs.si_arg_param_bits[..],
+        |frame_proto|::ABI_SYSV_AMD64,
+        @mutable bufs.bound,
+        @mutable bufs.bf_functions[..],
+        @mutable bufs.bf_parameter_moves[..],
+        @mutable bufs.bf_blocks[..],
+        @mutable bufs.bf_instructions[..],
+        @mutable bufs.bf_terminators[..],
+        @mutable bufs.bf_trapping[..],
+        @mutable bufs.bf_arg_rows[..]
+    );
+    require_ok(hosted_overflow != |bound_ir|::ALLOC_OK && !bufs.bound.admitted);
+}

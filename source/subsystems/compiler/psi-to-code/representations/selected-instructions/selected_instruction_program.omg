@@ -199,6 +199,8 @@ public data SelectedInstructionEntry [copy] {
     call_target_id: u64;
     memory_offset: u32;
     logical_imm_bits: u32;
+    // Unlike the transient result area, each local gets its own slot.
+    local_storage_bytes: u32;
     literal: |literals|::Span;
     arguments: CallArgumentSpan;
     destination_vreg: u16;
@@ -209,8 +211,6 @@ public data SelectedInstructionEntry [copy] {
     source_right_vreg: u16;
     // A nonzero extent requests a caller-owned, frame-local result slot.
     result_storage_bytes: u16;
-    // Unlike the transient result area, each local gets its own slot.
-    local_storage_bytes: u16;
     // One-based index into `SelectedInstructionProgram::trapping_records` (0 = absent).
     trapping_index: u16;
     saturating: |arithmetic|::SaturatingForm;

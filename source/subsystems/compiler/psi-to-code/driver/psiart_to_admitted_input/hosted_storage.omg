@@ -2,11 +2,16 @@
 // single page-backed hetero8 slab (1 mmap instead of 8 separate allocations).
 use psiart_to_admitted_input.omg as bridge;
 use page_slab.omg;
+use {system}/virtual_memory/dynamic_buffer.omg as dyn;
+use {system}/virtual_memory/pages.omg;
 use {system}/virtual_memory/virtual_memory.omg as vm;
 use {native_machine_forms}/entry.omg as publication;
 use {psi_artifact_codec}/inspection/scalar_inspection.omg;
+use {psi_artifact_codec}/publication/canonical_publish.omg;
+use {psi_artifact_codec}/publication/closed_module.omg;
 use {psi_artifact_wire}/codecs/machines/scalar_machine_body.omg as scalar_body;
 use {psi_artifact_wire}/codecs/layout/record_inputs.omg as inputs;
+use {psi_artifact_wire}/codecs/values/semantic_prefix.omg;
 use {native_abstract_operations}/abstract_operation_program.omg as abstract_ir;
 use lowering/tail_transfers.omg;
 
@@ -293,5 +298,690 @@ public machine lower_input(
                 total_ops: input_program.operation_count,
                 ..
             }
+    }
+}
+
+data HostedDecodeBuffers [linear] {
+    machines: |dyn|::DynamicBuffer<|scalar_inspection|::MachineSummary>;
+    parameters: |dyn|::DynamicBuffer<|scalar_body|::ScalarValue>;
+    operations: |dyn|::DynamicBuffer<|scalar_body|::ScalarOperation>;
+    arguments: |dyn|::DynamicBuffer<u64>;
+    identities: |dyn|::DynamicBuffer<|semantic_prefix|::IdentitySlot>;
+    block_rows: |dyn|::DynamicBuffer<|scalar_body|::ScalarBlock>;
+    block_slab: |page_slab|::PageHetero8<|scalar_body|::ScalarValue, u8, |inputs|::Input, [u64; 4], |scalar_body|::RuntimeIndex, |inputs|::RecordResult, u8, u8>;
+}
+
+data HostedDecodeBuffersOutcome {
+    case Failed;
+    case Ok(bufs: HostedDecodeBuffers);
+}
+
+machine release_hosted_decode_buffers(
+    bufs: HostedDecodeBuffers
+)
+    reaches |vm|::OsPageMemory {
+    let HostedDecodeBuffers {
+        machines,
+        parameters,
+        operations,
+        arguments,
+        identities,
+        block_rows,
+        block_slab
+    } = move bufs;
+    |dyn|::release::<|scalar_inspection|::MachineSummary>(move machines);
+    |dyn|::release::<|scalar_body|::ScalarValue>(move parameters);
+    |dyn|::release::<|scalar_body|::ScalarOperation>(move operations);
+    |dyn|::release::<u64>(move arguments);
+    |dyn|::release::<|semantic_prefix|::IdentitySlot>(move identities);
+    |dyn|::release::<|scalar_body|::ScalarBlock>(move block_rows);
+    |page_slab|::release_hetero8::<|scalar_body|::ScalarValue, u8, |inputs|::Input, [u64; 4], |scalar_body|::RuntimeIndex, |inputs|::RecordResult, u8, u8>(move block_slab);
+}
+
+machine alloc_hosted_decode_tail(
+    machines: |dyn|::DynamicBuffer<|scalar_inspection|::MachineSummary>,
+    parameters: |dyn|::DynamicBuffer<|scalar_body|::ScalarValue>,
+    operations: |dyn|::DynamicBuffer<|scalar_body|::ScalarOperation>,
+    arguments: |dyn|::DynamicBuffer<u64>,
+    identity_cap: u64,
+    block_cap: u64,
+    block_param_cap: u64,
+    block_literal_cap: u64,
+    record_cap: u64,
+    proof_cap: u64,
+    rt_cap: u64,
+    rr_cap: u64
+) -> HostedDecodeBuffersOutcome
+    reaches |vm|::OsPageMemory
+    requires identity_cap >= 1u64
+        && block_cap >= 1u64
+        && block_param_cap >= 1u64
+        && block_param_cap <= |scalar_body|::MAX_BLOCK_PARAMS
+        && block_literal_cap >= 1u64
+        && block_literal_cap <= |scalar_body|::MAX_BYTE_LITERAL_POOL
+        && record_cap >= 1u64
+        && record_cap <= |inputs|::MAX_INPUTS
+        && proof_cap >= 1u64
+        && proof_cap <= |scalar_body|::MAX_COLD_PROOFS
+        && rt_cap >= 1u64
+        && rt_cap <= |scalar_body|::MAX_COLD_RUNTIME_INDICES
+        && rr_cap >= 1u64
+        && rr_cap <= |scalar_body|::MAX_COLD_RECORD_RESULTS {
+    match |dyn|::allocate_zeroed::<|semantic_prefix|::IdentitySlot>(identity_cap) {
+        |dyn|::CreateOutcome::Failed -> {
+            |dyn|::release::<|scalar_inspection|::MachineSummary>(move machines);
+            |dyn|::release::<|scalar_body|::ScalarValue>(move parameters);
+            |dyn|::release::<|scalar_body|::ScalarOperation>(move operations);
+            |dyn|::release::<u64>(move arguments);
+            HostedDecodeBuffersOutcome::Failed
+        },
+        |dyn|::CreateOutcome::Ok { buffer as identities } ->
+            match |dyn|::allocate_zeroed::<|scalar_body|::ScalarBlock>(block_cap) {
+                |dyn|::CreateOutcome::Failed -> {
+                    |dyn|::release::<|scalar_inspection|::MachineSummary>(move machines);
+                    |dyn|::release::<|scalar_body|::ScalarValue>(move parameters);
+                    |dyn|::release::<|scalar_body|::ScalarOperation>(move operations);
+                    |dyn|::release::<u64>(move arguments);
+                    |dyn|::release::<|semantic_prefix|::IdentitySlot>(move identities);
+                    HostedDecodeBuffersOutcome::Failed
+                },
+                |dyn|::CreateOutcome::Ok { buffer as block_rows } ->
+                    match |page_slab|::alloc_hetero8::<|scalar_body|::ScalarValue,
+                u8, |inputs|::Input, [u64; 4], |scalar_body|::RuntimeIndex, |inputs|::RecordResult, u8, u8>(
+                    block_param_cap,
+                    block_literal_cap,
+                    record_cap,
+                    proof_cap,
+                    rt_cap,
+                    rr_cap,
+                    1u64,
+                    1u64
+                ) {
+                    |page_slab|::PageHetero8Outcome::Failed -> {
+                        |dyn|::release::<|scalar_inspection|::MachineSummary>(move machines);
+                        |dyn|::release::<|scalar_body|::ScalarValue>(move parameters);
+                        |dyn|::release::<|scalar_body|::ScalarOperation>(move operations);
+                        |dyn|::release::<u64>(move arguments);
+                        |dyn|::release::<|semantic_prefix|::IdentitySlot>(move identities);
+                        |dyn|::release::<|scalar_body|::ScalarBlock>(move block_rows);
+                        HostedDecodeBuffersOutcome::Failed
+                    },
+                    |page_slab|::PageHetero8Outcome::Ok { slab as block_slab } -> HostedDecodeBuffersOutcome::Ok {
+                        bufs: HostedDecodeBuffers {
+                            machines: move machines,
+                            parameters: move parameters,
+                            operations: move operations,
+                            arguments: move arguments,
+                            identities: move identities,
+                            block_rows: move block_rows,
+                            block_slab: move block_slab
+                        }
+                    }
+                }
+            }
+    }
+}
+
+machine alloc_hosted_decode_buffers(
+    machine_cap: u64,
+    param_cap: u64,
+    op_cap: u64,
+    arg_cap: u64,
+    identity_cap: u64,
+    block_cap: u64,
+    block_param_cap: u64,
+    block_literal_cap: u64,
+    record_cap: u64,
+    proof_cap: u64,
+    rt_cap: u64,
+    rr_cap: u64
+) -> HostedDecodeBuffersOutcome
+    reaches |vm|::OsPageMemory
+    requires machine_cap >= 1u64
+        && param_cap >= 1u64
+        && op_cap >= 1u64
+        && arg_cap >= 1u64
+        && identity_cap >= 1u64
+        && block_cap >= 1u64
+        && block_param_cap >= 1u64
+        && block_param_cap <= |scalar_body|::MAX_BLOCK_PARAMS
+        && block_literal_cap >= 1u64
+        && block_literal_cap <= |scalar_body|::MAX_BYTE_LITERAL_POOL
+        && record_cap >= 1u64
+        && record_cap <= |inputs|::MAX_INPUTS
+        && proof_cap >= 1u64
+        && proof_cap <= |scalar_body|::MAX_COLD_PROOFS
+        && rt_cap >= 1u64
+        && rt_cap <= |scalar_body|::MAX_COLD_RUNTIME_INDICES
+        && rr_cap >= 1u64
+        && rr_cap <= |scalar_body|::MAX_COLD_RECORD_RESULTS {
+    match |dyn|::allocate_zeroed::<|scalar_inspection|::MachineSummary>(machine_cap) {
+        |dyn|::CreateOutcome::Failed -> HostedDecodeBuffersOutcome::Failed,
+        |dyn|::CreateOutcome::Ok { buffer as machines } ->
+            match |dyn|::allocate_zeroed::<|scalar_body|::ScalarValue>(param_cap) {
+                |dyn|::CreateOutcome::Failed -> {
+                    |dyn|::release::<|scalar_inspection|::MachineSummary>(move machines);
+                    HostedDecodeBuffersOutcome::Failed
+                },
+                |dyn|::CreateOutcome::Ok { buffer as parameters } ->
+                    match |dyn|::allocate_zeroed::<|scalar_body|::ScalarOperation>(op_cap) {
+                        |dyn|::CreateOutcome::Failed -> {
+                            |dyn|::release::<|scalar_inspection|::MachineSummary>(move machines);
+                            |dyn|::release::<|scalar_body|::ScalarValue>(move parameters);
+                            HostedDecodeBuffersOutcome::Failed
+                        },
+                        |dyn|::CreateOutcome::Ok { buffer as operations } ->
+                            match |dyn|::allocate_zeroed::<u64>(arg_cap) {
+                                |dyn|::CreateOutcome::Failed -> {
+                                    |dyn|::release::<|scalar_inspection|::MachineSummary>(move machines);
+                                    |dyn|::release::<|scalar_body|::ScalarValue>(move parameters);
+                                    |dyn|::release::<|scalar_body|::ScalarOperation>(move operations);
+                                    HostedDecodeBuffersOutcome::Failed
+                                },
+                                |dyn|::CreateOutcome::Ok { buffer as arguments } ->
+                                    alloc_hosted_decode_tail(
+                                        move machines,
+                                        move parameters,
+                                        move operations,
+                                        move arguments,
+                                        identity_cap,
+                                        block_cap,
+                                        block_param_cap,
+                                        block_literal_cap,
+                                        record_cap,
+                                        proof_cap,
+                                        rt_cap,
+                                        rr_cap
+                                    )
+                            }
+                    }
+            }
+    }
+}
+
+machine inspect_and_lower_tier(
+    artifact_bytes: @[u8],
+    load_limits: |closed_module|::PsiLoadLimits,
+    selected_profile: u8,
+    machine_cap: u64,
+    param_cap: u64,
+    op_cap: u64,
+    arg_cap: u64,
+    identity_cap: u64,
+    block_cap: u64,
+    block_param_cap: u64,
+    block_literal_cap: u64,
+    record_cap: u64,
+    proof_cap: u64,
+    rt_cap: u64,
+    rr_cap: u64,
+    input_program: @mutable |abstract_ir|::AdmittedNativeInputProgram,
+    ad_types: @mutable [u8],
+    ad_bindings: @mutable [|abstract_ir|::ScalarBinding],
+    ad_args: @mutable [u32],
+    ad_ev_idx: @mutable [u16],
+    ad_ev_rows: @mutable [|abstract_ir|::IntegerEvidence],
+    ad_fns: @mutable [|abstract_ir|::AdmittedFunctionInput],
+    ad_blks: @mutable [|abstract_ir|::AdmittedBlockInput],
+    ad_ops: @mutable [|abstract_ir|::AdmittedOpInput],
+    scratch: @mutable |scalar_inspection|::InspectionWorkspace
+) -> |bridge|::BlockTranslationStatus
+    reaches |vm|::OsPageMemory
+    requires machine_cap >= 1u64
+        && param_cap >= 1u64
+        && op_cap >= 1u64
+        && arg_cap >= 1u64
+        && identity_cap >= 1u64
+        && block_cap >= 1u64
+        && block_param_cap >= 1u64
+        && block_param_cap <= |scalar_body|::MAX_BLOCK_PARAMS
+        && block_literal_cap >= 1u64
+        && block_literal_cap <= |scalar_body|::MAX_BYTE_LITERAL_POOL
+        && record_cap >= 1u64
+        && record_cap <= |inputs|::MAX_INPUTS
+        && proof_cap >= 1u64
+        && proof_cap <= |scalar_body|::MAX_COLD_PROOFS
+        && rt_cap >= 1u64
+        && rt_cap <= |scalar_body|::MAX_COLD_RUNTIME_INDICES
+        && rr_cap >= 1u64
+        && rr_cap <= |scalar_body|::MAX_COLD_RECORD_RESULTS
+        && ad_ops.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS
+        && ad_blks.length == |abstract_ir|::MAX_ABSTRACT_BLOCKS
+        && ad_fns.length == |abstract_ir|::MAX_ABSTRACT_FUNCTIONS
+        && ad_args.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS
+        && ad_bindings.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS
+        && ad_ev_idx.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS
+        && ad_ev_rows.length == |abstract_ir|::MAX_INTEGER_EVIDENCE {
+    match alloc_hosted_decode_buffers(
+            machine_cap,
+            param_cap,
+            op_cap,
+            arg_cap,
+            identity_cap,
+            block_cap,
+            block_param_cap,
+            block_literal_cap,
+            record_cap,
+            proof_cap,
+            rt_cap,
+            rr_cap
+        ) {
+        HostedDecodeBuffersOutcome::Failed -> |bridge|::BlockTranslationStatus { error_code: |bridge|::BRIDGE_ERR_INVALID_PSIART, .. },
+        HostedDecodeBuffersOutcome::Ok { bufs as raw } -> {
+            mutable bufs: HostedDecodeBuffers = move raw;
+            let outcome: |bridge|::BlockTranslationStatus = run_hosted_decode(
+                artifact_bytes,
+                load_limits,
+                selected_profile,
+                @mutable bufs,
+                input_program,
+                ad_types,
+                ad_bindings,
+                ad_args,
+                ad_ev_idx,
+                ad_ev_rows,
+                ad_fns,
+                ad_blks,
+                ad_ops,
+                scratch
+            );
+            release_hosted_decode_buffers(move bufs);
+            outcome
+        }
+    }
+
+    machine run_hosted_decode(
+        artifact_bytes: @[u8],
+        load_limits: |closed_module|::PsiLoadLimits,
+        selected_profile: u8,
+        bufs: @mutable HostedDecodeBuffers,
+        input_program: @mutable |abstract_ir|::AdmittedNativeInputProgram,
+        ad_types: @mutable [u8],
+        ad_bindings: @mutable [|abstract_ir|::ScalarBinding],
+        ad_args: @mutable [u32],
+        ad_ev_idx: @mutable [u16],
+        ad_ev_rows: @mutable [|abstract_ir|::IntegerEvidence],
+        ad_fns: @mutable [|abstract_ir|::AdmittedFunctionInput],
+        ad_blks: @mutable [|abstract_ir|::AdmittedBlockInput],
+        ad_ops: @mutable [|abstract_ir|::AdmittedOpInput],
+        scratch: @mutable |scalar_inspection|::InspectionWorkspace
+    ) -> |bridge|::BlockTranslationStatus
+        reaches |vm|::OsPageMemory
+        requires ad_ops.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS
+            && ad_blks.length == |abstract_ir|::MAX_ABSTRACT_BLOCKS
+            && ad_fns.length == |abstract_ir|::MAX_ABSTRACT_FUNCTIONS
+            && ad_args.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS
+            && ad_bindings.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS
+            && ad_ev_idx.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS
+            && ad_ev_rows.length == |abstract_ir|::MAX_INTEGER_EVIDENCE {
+        mutable empty_imports: |publication|::ExternalImportTable;
+        let machines_slice: @mutable [|scalar_inspection|::MachineSummary] = |dyn|::as_mut_slice::<|scalar_inspection|::MachineSummary>(@mutable bufs.machines);
+        let params_slice: @mutable [|scalar_body|::ScalarValue] = |dyn|::as_mut_slice::<|scalar_body|::ScalarValue>(@mutable bufs.parameters);
+        let ops_slice: @mutable [|scalar_body|::ScalarOperation] = |dyn|::as_mut_slice::<|scalar_body|::ScalarOperation>(@mutable bufs.operations);
+        let args_slice: @mutable [u64] = |dyn|::as_mut_slice::<u64>(@mutable bufs.arguments);
+        let ids_slice: @mutable [|semantic_prefix|::IdentitySlot] = |dyn|::as_mut_slice::<|semantic_prefix|::IdentitySlot>(@mutable bufs.identities);
+        let block_rows_slice: @mutable [|scalar_body|::ScalarBlock] = |dyn|::as_mut_slice::<|scalar_body|::ScalarBlock>(@mutable bufs.block_rows);
+        let block_params_slice: @mutable [|scalar_body|::ScalarValue] = |page_slab|::as_chunk_mut_slice::<|scalar_body|::ScalarValue>(@mutable bufs.block_slab.tree.lo.lo.a);
+        let block_literals_slice: @mutable [u8] = |page_slab|::as_chunk_mut_slice::<u8>(@mutable bufs.block_slab.tree.lo.lo.b);
+        let record_rows_slice: @mutable [|inputs|::Input] = |page_slab|::as_chunk_mut_slice::<|inputs|::Input>(@mutable bufs.block_slab.tree.lo.hi.a);
+        let proof_rows_slice: @mutable [[u64; 4]] = |page_slab|::as_chunk_mut_slice::<[u64; 4]>(@mutable bufs.block_slab.tree.lo.hi.b);
+        let rt_rows_slice: @mutable [|scalar_body|::RuntimeIndex] = |page_slab|::as_chunk_mut_slice::<|scalar_body|::RuntimeIndex>(@mutable bufs.block_slab.tree.hi.lo.a);
+        let rr_rows_slice: @mutable [|inputs|::RecordResult] = |page_slab|::as_chunk_mut_slice::<|inputs|::RecordResult>(@mutable bufs.block_slab.tree.hi.lo.b);
+        let status: |bridge|::BlockTranslationStatus = |bridge|::inspect_saved_program(
+            artifact_bytes,
+            load_limits,
+            selected_profile,
+            @empty_imports,
+            machines_slice,
+            params_slice,
+            ops_slice,
+            args_slice,
+            block_rows_slice,
+            block_params_slice,
+            block_literals_slice,
+            record_rows_slice,
+            proof_rows_slice,
+            rt_rows_slice,
+            rr_rows_slice,
+            ids_slice,
+            scratch
+        );
+        transition status.ok {
+            false -> status,
+            true ->
+                lower_input(
+                    selected_profile,
+                    @mutable scratch.summary,
+                    @machines_slice[..],
+                    empty_imports,
+                    params_slice,
+                    ops_slice,
+                    args_slice,
+                    block_rows_slice,
+                    block_params_slice,
+                    @block_literals_slice[..],
+                    @record_rows_slice[..],
+                    @proof_rows_slice[..],
+                    rt_rows_slice,
+                    @rr_rows_slice[..],
+                    input_program,
+                    ad_types,
+                    ad_bindings,
+                    ad_args,
+                    ad_ev_idx,
+                    ad_ev_rows,
+                    ad_fns,
+                    ad_blks,
+                    ad_ops
+                )
+        }
+    }
+}
+
+// Page-backed tiered decode and lowering entry with caller-provided scratch so
+// small artifacts stay fast while large inspection tables stay off the stack.
+public machine inspect_and_lower_to_admitted_hosted_with_scratch(
+    artifact_bytes: @[u8],
+    load_limits: |closed_module|::PsiLoadLimits,
+    selected_profile: u8,
+    input_program: @mutable |abstract_ir|::AdmittedNativeInputProgram,
+    ad_types: @mutable [u8],
+    ad_bindings: @mutable [|abstract_ir|::ScalarBinding],
+    ad_args: @mutable [u32],
+    ad_ev_idx: @mutable [u16],
+    ad_ev_rows: @mutable [|abstract_ir|::IntegerEvidence],
+    ad_fns: @mutable [|abstract_ir|::AdmittedFunctionInput],
+    ad_blks: @mutable [|abstract_ir|::AdmittedBlockInput],
+    ad_ops: @mutable [|abstract_ir|::AdmittedOpInput],
+    scratch: @mutable |scalar_inspection|::InspectionWorkspace
+) -> |bridge|::BlockTranslationStatus
+    reaches |vm|::OsPageMemory
+    requires ad_ops.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS
+        && ad_blks.length == |abstract_ir|::MAX_ABSTRACT_BLOCKS
+        && ad_fns.length == |abstract_ir|::MAX_ABSTRACT_FUNCTIONS
+        && ad_args.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS
+        && ad_bindings.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS
+        && ad_ev_idx.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS
+        && ad_ev_rows.length == |abstract_ir|::MAX_INTEGER_EVIDENCE {
+    transition {
+        artifact_bytes.length < 16u64 -> |bridge|::BlockTranslationStatus { error_code: |bridge|::BRIDGE_ERR_INVALID_PSIART, .. },
+        artifact_bytes.length <= 32768u64 -> {
+            let small: |bridge|::BlockTranslationStatus = inspect_and_lower_tier(
+                artifact_bytes,
+                load_limits,
+                selected_profile,
+                256u64,
+                512u64,
+                2048u64,
+                4096u64,
+                2048u64,
+                256u64,
+                256u64,
+                4096u64,
+                128u64,
+                128u64,
+                128u64,
+                128u64,
+                input_program,
+                ad_types,
+                ad_bindings,
+                ad_args,
+                ad_ev_idx,
+                ad_ev_rows,
+                ad_fns,
+                ad_blks,
+                ad_ops,
+                scratch
+            );
+            transition small.ok || small.error_code != |bridge|::BRIDGE_ERR_INVALID_PSIART {
+                true -> small,
+                false -> {
+                    let medium: |bridge|::BlockTranslationStatus = inspect_and_lower_tier(
+                        artifact_bytes,
+                        load_limits,
+                        selected_profile,
+                        2048u64,
+                        4096u64,
+                        8192u64,
+                        16384u64,
+                        32768u64,
+                        2048u64,
+                        |scalar_body|::MAX_BLOCK_PARAMS,
+                        |scalar_body|::MAX_BYTE_LITERAL_POOL,
+                        |inputs|::MAX_INPUTS,
+                        1024u64,
+                        1024u64,
+                        1024u64,
+                        input_program,
+                        ad_types,
+                        ad_bindings,
+                        ad_args,
+                        ad_ev_idx,
+                        ad_ev_rows,
+                        ad_fns,
+                        ad_blks,
+                        ad_ops,
+                        scratch
+                    );
+                    transition medium.ok || medium.error_code != |bridge|::BRIDGE_ERR_INVALID_PSIART {
+                        true -> medium,
+                        false ->
+                            inspect_and_lower_tier(
+                                artifact_bytes,
+                                load_limits,
+                                selected_profile,
+                                |abstract_ir|::MAX_ABSTRACT_FUNCTIONS,
+                                |canonical_publish|::CANONICAL_MAX_PARAMS,
+                                |canonical_publish|::CANONICAL_MAX_OPS,
+                                |abstract_ir|::BACKEND_MAX_ARGS,
+                                |semantic_prefix|::MAX_DECODE_IDENTITIES,
+                                |scalar_body|::MAX_BLOCKS,
+                                |scalar_body|::MAX_BLOCK_PARAMS,
+                                |scalar_body|::MAX_BYTE_LITERAL_POOL,
+                                |inputs|::MAX_INPUTS,
+                                |scalar_body|::MAX_COLD_PROOFS,
+                                |scalar_body|::MAX_COLD_RUNTIME_INDICES,
+                                |scalar_body|::MAX_COLD_RECORD_RESULTS,
+                                input_program,
+                                ad_types,
+                                ad_bindings,
+                                ad_args,
+                                ad_ev_idx,
+                                ad_ev_rows,
+                                ad_fns,
+                                ad_blks,
+                                ad_ops,
+                                scratch
+                            )
+                    }
+                }
+            }
+        },
+        artifact_bytes.length <= 524288u64 -> {
+            let medium: |bridge|::BlockTranslationStatus = inspect_and_lower_tier(
+                artifact_bytes,
+                load_limits,
+                selected_profile,
+                2048u64,
+                4096u64,
+                8192u64,
+                16384u64,
+                32768u64,
+                2048u64,
+                |scalar_body|::MAX_BLOCK_PARAMS,
+                |scalar_body|::MAX_BYTE_LITERAL_POOL,
+                |inputs|::MAX_INPUTS,
+                1024u64,
+                1024u64,
+                1024u64,
+                input_program,
+                ad_types,
+                ad_bindings,
+                ad_args,
+                ad_ev_idx,
+                ad_ev_rows,
+                ad_fns,
+                ad_blks,
+                ad_ops,
+                scratch
+            );
+            transition medium.ok || medium.error_code != |bridge|::BRIDGE_ERR_INVALID_PSIART {
+                true -> medium,
+                false ->
+                    inspect_and_lower_tier(
+                        artifact_bytes,
+                        load_limits,
+                        selected_profile,
+                        |abstract_ir|::MAX_ABSTRACT_FUNCTIONS,
+                        |canonical_publish|::CANONICAL_MAX_PARAMS,
+                        |canonical_publish|::CANONICAL_MAX_OPS,
+                        |abstract_ir|::BACKEND_MAX_ARGS,
+                        |semantic_prefix|::MAX_DECODE_IDENTITIES,
+                        |scalar_body|::MAX_BLOCKS,
+                        |scalar_body|::MAX_BLOCK_PARAMS,
+                        |scalar_body|::MAX_BYTE_LITERAL_POOL,
+                        |inputs|::MAX_INPUTS,
+                        |scalar_body|::MAX_COLD_PROOFS,
+                        |scalar_body|::MAX_COLD_RUNTIME_INDICES,
+                        |scalar_body|::MAX_COLD_RECORD_RESULTS,
+                        input_program,
+                        ad_types,
+                        ad_bindings,
+                        ad_args,
+                        ad_ev_idx,
+                        ad_ev_rows,
+                        ad_fns,
+                        ad_blks,
+                        ad_ops,
+                        scratch
+                    )
+            }
+        },
+        _ ->
+            inspect_and_lower_tier(
+                artifact_bytes,
+                load_limits,
+                selected_profile,
+                |abstract_ir|::MAX_ABSTRACT_FUNCTIONS,
+                |canonical_publish|::CANONICAL_MAX_PARAMS,
+                |canonical_publish|::CANONICAL_MAX_OPS,
+                |abstract_ir|::BACKEND_MAX_ARGS,
+                |semantic_prefix|::MAX_DECODE_IDENTITIES,
+                |scalar_body|::MAX_BLOCKS,
+                |scalar_body|::MAX_BLOCK_PARAMS,
+                |scalar_body|::MAX_BYTE_LITERAL_POOL,
+                |inputs|::MAX_INPUTS,
+                |scalar_body|::MAX_COLD_PROOFS,
+                |scalar_body|::MAX_COLD_RUNTIME_INDICES,
+                |scalar_body|::MAX_COLD_RECORD_RESULTS,
+                input_program,
+                ad_types,
+                ad_bindings,
+                ad_args,
+                ad_ev_idx,
+                ad_ev_rows,
+                ad_fns,
+                ad_blks,
+                ad_ops,
+                scratch
+            )
+    }
+}
+
+// Page-backed tiered decode and lowering entry so Alpha and hosted drivers keep
+// large inspection tables, InspectionWorkspace, and IdentitySlot pools off stack.
+public machine inspect_and_lower_to_admitted_hosted(
+    artifact_bytes: @[u8],
+    load_limits: |closed_module|::PsiLoadLimits,
+    selected_profile: u8,
+    input_program: @mutable |abstract_ir|::AdmittedNativeInputProgram,
+    ad_types: @mutable [u8],
+    ad_bindings: @mutable [|abstract_ir|::ScalarBinding],
+    ad_args: @mutable [u32],
+    ad_ev_idx: @mutable [u16],
+    ad_ev_rows: @mutable [|abstract_ir|::IntegerEvidence],
+    ad_fns: @mutable [|abstract_ir|::AdmittedFunctionInput],
+    ad_blks: @mutable [|abstract_ir|::AdmittedBlockInput],
+    ad_ops: @mutable [|abstract_ir|::AdmittedOpInput]
+) -> |bridge|::BlockTranslationStatus
+    reaches |vm|::OsPageMemory
+    requires ad_ops.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS
+        && ad_blks.length == |abstract_ir|::MAX_ABSTRACT_BLOCKS
+        && ad_fns.length == |abstract_ir|::MAX_ABSTRACT_FUNCTIONS
+        && ad_args.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS
+        && ad_bindings.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS
+        && ad_ev_idx.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS
+        && ad_ev_rows.length == |abstract_ir|::MAX_INTEGER_EVIDENCE {
+    transition artifact_bytes.length < 16u64 {
+        true -> |bridge|::BlockTranslationStatus { error_code: |bridge|::BRIDGE_ERR_INVALID_PSIART, .. },
+        false ->
+            match |pages|::allocate_zeroed::<|scalar_inspection|::InspectionWorkspace>(1u64) {
+                |pages|::ZeroedAllocation::Failed -> |bridge|::BlockTranslationStatus { error_code: |bridge|::BRIDGE_ERR_INVALID_PSIART, .. },
+                |pages|::ZeroedAllocation::Ready { storage as raw_scratch } -> {
+                    mutable scratch_buf: |pages|::PageBuffer<|scalar_inspection|::InspectionWorkspace> = move raw_scratch;
+                    let outcome: |bridge|::BlockTranslationStatus = run_with_page_scratch(
+                        artifact_bytes,
+                        load_limits,
+                        selected_profile,
+                        input_program,
+                        ad_types,
+                        ad_bindings,
+                        ad_args,
+                        ad_ev_idx,
+                        ad_ev_rows,
+                        ad_fns,
+                        ad_blks,
+                        ad_ops,
+                        @mutable scratch_buf
+                    );
+                    |pages|::release_plain::<|scalar_inspection|::InspectionWorkspace>(move scratch_buf);
+                    outcome
+                }
+            }
+    }
+
+    machine run_with_page_scratch(
+        artifact_bytes: @[u8],
+        load_limits: |closed_module|::PsiLoadLimits,
+        selected_profile: u8,
+        input_program: @mutable |abstract_ir|::AdmittedNativeInputProgram,
+        ad_types: @mutable [u8],
+        ad_bindings: @mutable [|abstract_ir|::ScalarBinding],
+        ad_args: @mutable [u32],
+        ad_ev_idx: @mutable [u16],
+        ad_ev_rows: @mutable [|abstract_ir|::IntegerEvidence],
+        ad_fns: @mutable [|abstract_ir|::AdmittedFunctionInput],
+        ad_blks: @mutable [|abstract_ir|::AdmittedBlockInput],
+        ad_ops: @mutable [|abstract_ir|::AdmittedOpInput],
+        scratch_buf: @mutable |pages|::PageBuffer<|scalar_inspection|::InspectionWorkspace>
+    ) -> |bridge|::BlockTranslationStatus
+        reaches |vm|::OsPageMemory
+        requires ad_ops.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS
+            && ad_blks.length == |abstract_ir|::MAX_ABSTRACT_BLOCKS
+            && ad_fns.length == |abstract_ir|::MAX_ABSTRACT_FUNCTIONS
+            && ad_args.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS
+            && ad_bindings.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS
+            && ad_ev_idx.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS
+            && ad_ev_rows.length == |abstract_ir|::MAX_INTEGER_EVIDENCE {
+        let scratch_slice: @mutable [|scalar_inspection|::InspectionWorkspace] = |pages|::as_mut_slice::<|scalar_inspection|::InspectionWorkspace>(scratch_buf);
+        transition scratch_slice.length == 0u64 {
+            true -> |bridge|::BlockTranslationStatus { error_code: |bridge|::BRIDGE_ERR_INVALID_PSIART, .. },
+            false ->
+                inspect_and_lower_to_admitted_hosted_with_scratch(
+                    artifact_bytes,
+                    load_limits,
+                    selected_profile,
+                    input_program,
+                    ad_types,
+                    ad_bindings,
+                    ad_args,
+                    ad_ev_idx,
+                    ad_ev_rows,
+                    ad_fns,
+                    ad_blks,
+                    ad_ops,
+                    @mutable scratch_slice[0u64]
+                )
+        }
     }
 }

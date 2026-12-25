@@ -2644,17 +2644,17 @@ machine frame_address(
         && arrays_buf.length == LOCAL_HOMES_CAPACITY {
     let at: u64 = $cursor;
     let pointer: u64 = locals.next_register;
-    // The admitted byte count is u16. Allocation checks the combined
-    // frame, including register spills, against its target slot budget.
+    // The admitted byte count is u32 (capped at 2 GiB so +7 alignment cannot
+    // wrap). Allocation checks the combined frame against its target slot budget.
     transition {
-        !dominates_uses || at >= operations.length || pointer == 0 || pointer >= |ir|::MAX_ABSTRACT_VREGS || bytes == 0 || bytes > 65535 -> 0,
+        !dominates_uses || at >= operations.length || pointer == 0 || pointer >= |ir|::MAX_ABSTRACT_VREGS || bytes == 0 || bytes > 0x8000_0000u64 -> 0,
         _ -> {
             operations[at] = |ir|::AdmittedOpInput {
                 operation_kind: |ir|::ADMIT_OP_FRAME_ADDRESS,
                 result_value_id: pointer,
                 result_scalar_type: |ir|::SCALAR_TYPE_U64,
                 register_class: |ir|::REG_CLASS_GPR64,
-                local_storage_bytes: bytes as u16,
+                local_storage_bytes: bytes as u32,
                 ..
             };
             $cursor = at + 1;

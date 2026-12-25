@@ -11,6 +11,7 @@ use suppliers.omg;
 use installed_core.omg as installed;
 use {pm_bundled_build_store}/member.omg;
 use {standalone_request}/standalone_request.omg as standalone;
+use {system}/virtual_memory/virtual_memory.omg as vm;
 
 public trait AlphaEntryTests {
     machine run()
@@ -1110,9 +1111,10 @@ public data AlphaEntryTestBufs {
     request_buffer: [u8; 2048];
 }
 
-public data AlphaEntryAggregateTestFn = machine(bufs: @mutable AlphaEntryTestBufs) crashes? Trap;
+public data AlphaEntryAggregateTestFn = machine(bufs: @mutable AlphaEntryTestBufs) reaches |vm|::OsPageMemory crashes? Trap;
 
 public machine with_alpha_entry_bufs<const Test: AlphaEntryAggregateTestFn>()
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     mutable bufs: AlphaEntryTestBufs;
     Test(@mutable bufs);
@@ -1122,6 +1124,7 @@ public trait AlphaEntryAggregateTests {
     machine run(
         bufs: @mutable AlphaEntryTestBufs
     )
+        reaches |vm|::OsPageMemory
         crashes? Trap;
 }
 
@@ -1165,6 +1168,7 @@ public machine test_alpha_entry_publication_span(
     bufs: @mutable AlphaEntryTestBufs
 )
     satisfies AlphaEntryAggregateTests::run
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     let capacity: u64 = |entry|::ALPHA_PSIART_CAPACITY;
     mutable publication: [u8; |entry|::ALPHA_PSIART_CAPACITY];

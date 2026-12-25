@@ -573,7 +573,7 @@ machine write_plain_operation(
     row.result_field_count = 0u32;
     row.arguments.start = source_op.arguments.start;
     row.arguments.count = 0u32;
-    row.local_storage_bytes = 0u16;
+    row.local_storage_bytes = 0u32;
     row.storage_byte_offset = source_op.storage_byte_offset;
     row.storage_access_bytes = source_op.storage_access_bytes;
     row.storage_direct_offset_required = source_op.storage_direct_offset_required;
