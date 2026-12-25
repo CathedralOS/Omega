@@ -2,9 +2,10 @@
 
 use super::{
     CapabilityContractKind, DataDefinition, DataMember, ExpressionHandle, ExpressionNode, Item,
-    SideTableTyper, StateSignature, SymbolId, TraitDefinition, TypeId, TypeReferenceHandle,
-    TypeReferenceNode, TypeRefusalKind,
+    LifetimeBinding, SideTableTyper, StateSignature, SymbolId, TraitDefinition, TypeId, TypeKind,
+    TypeReferenceHandle, TypeReferenceNode, TypeRefusalKind,
 };
+use syntax_trees::{SyntaxTrees, identifier::Identifier};
 
 struct CustodyInput<'input> {
     name: &'input str,           // Parameter spelling used in diagnostic messages.
@@ -873,6 +874,12 @@ impl<'input> SideTableTyper<'input> {
         let symbol = resolved_owner
             .and_then(SymbolId::new)
             .or_else(|| {
+                self.dense_index
+                    .expression_slot(call_handle)
+                    .and_then(|slot| self.read_call_target(slot))
+                    .and_then(SymbolId::new)
+            })
+            .or_else(|| {
                 self.resolved
                     .expression_symbol(self.dense_index, call_handle)
             })
@@ -1040,9 +1047,513 @@ impl<'input> SideTableTyper<'input> {
         !names.is_empty()
     }
 
+    fn callee_lifetime_parameters(
+        &self,
+        call_handle: ExpressionHandle,
+        callee_handle: ExpressionHandle,
+        resolved_owner: Option<u32>,
+    ) -> Option<&[Identifier]> {
+        if let Some(slot) = self.dense_index.expression_slot(call_handle)
+            && let Some(method_id) = self.read_trait_method(slot)
+            && let Some(schema) = self.find_trait_schema(method_id.trait_symbol)
+            && let Some(method) = schema.methods.get(method_id.signature_index as usize)
+        {
+            let sig = self.ast.items.state_signature(method.signature_handle);
+            return Some(&sig.lifetime_parameters);
+        }
+        let symbol = resolved_owner
+            .and_then(SymbolId::new)
+            .or_else(|| {
+                self.dense_index
+                    .expression_slot(call_handle)
+                    .and_then(|slot| self.read_call_target(slot))
+                    .and_then(SymbolId::new)
+            })
+            .or_else(|| {
+                self.resolved
+                    .expression_symbol(self.dense_index, call_handle)
+            })
+            .or_else(|| {
+                callee_handle
+                    .is_valid()
+                    .then(|| {
+                        self.resolved
+                            .expression_symbol(self.dense_index, callee_handle)
+                    })
+                    .flatten()
+            })?;
+        let machine = self.find_machine_for_symbol(symbol)?;
+        Some(&machine.lifetime_parameters)
+    }
+
+    fn static_argument_pins_lifetime(
+        ast: &SyntaxTrees,
+        argument: &syntax_trees::expression::StaticMachineArgument,
+        lifetime: &str,
+        writable: bool,
+    ) -> bool {
+        if argument.type_reference.is_valid()
+            && Self::type_ref_pins_lifetime_behind_writable(
+                ast,
+                argument.type_reference,
+                lifetime,
+                writable,
+            )
+        {
+            return true;
+        }
+        argument.application.as_ref().is_some_and(|app| {
+            (writable
+                && app
+                    .lifetime_arguments
+                    .iter()
+                    .any(|ident| ident.as_str(ast) == lifetime))
+                || app.arguments.iter().any(|nested| {
+                    Self::static_argument_pins_lifetime(ast, nested, lifetime, writable)
+                })
+        })
+    }
+
+    fn type_ref_pins_lifetime_behind_writable(
+        ast: &SyntaxTrees,
+        type_ref: TypeReferenceHandle,
+        lifetime: &str,
+        behind_writable: bool,
+    ) -> bool {
+        let mut stack = vec![(type_ref, behind_writable)];
+        let mut steps = 0usize;
+        while let Some((current, writable)) = stack.pop() {
+            if !current.is_valid() || steps >= 64 {
+                continue;
+            }
+            steps += 1;
+            match ast.type_references.type_reference(current) {
+                TypeReferenceNode::Reference {
+                    access,
+                    referee,
+                    lifetime: ref_lt,
+                } => {
+                    if writable
+                        && ref_lt
+                            .as_ref()
+                            .is_some_and(|ident| ident.as_str(ast) == lifetime)
+                    {
+                        return true;
+                    }
+                    let next_writable = writable
+                        || matches!(
+                            access,
+                            language_core::ReferenceAccess::Mutable
+                                | language_core::ReferenceAccess::WriteOnly
+                        );
+                    stack.push((*referee, next_writable));
+                }
+                TypeReferenceNode::Generic {
+                    lifetime_arguments,
+                    arguments,
+                    ..
+                } => {
+                    if writable
+                        && lifetime_arguments
+                            .iter()
+                            .any(|ident| ident.as_str(ast) == lifetime)
+                    {
+                        return true;
+                    }
+                    for &arg in ast.type_references.type_reference_handles(*arguments) {
+                        stack.push((arg, writable));
+                    }
+                }
+                TypeReferenceNode::StaticSelection(selection)
+                | TypeReferenceNode::ConstructorCarrier(selection) => {
+                    if Self::static_argument_pins_lifetime(ast, selection, lifetime, writable) {
+                        return true;
+                    }
+                }
+                TypeReferenceNode::FixedArray { element_type, .. }
+                | TypeReferenceNode::Slice { element_type }
+                | TypeReferenceNode::Constrained {
+                    base_type: element_type,
+                    ..
+                } => stack.push((*element_type, writable)),
+                TypeReferenceNode::Callable { signature } => {
+                    if signature.is_valid() {
+                        let sig = ast.items.state_signature(*signature);
+                        // Contravariant callback parameters require exact lifetime match.
+                        for &param_handle in ast.items.state_parameters(sig.parameters) {
+                            let param = ast.items.state_parameter(param_handle);
+                            stack.push((param.type_reference, true));
+                        }
+                        if sig.return_type.is_valid() {
+                            stack.push((sig.return_type, writable));
+                        }
+                    }
+                }
+                TypeReferenceNode::Named(_)
+                | TypeReferenceNode::ConstExpression(_)
+                | TypeReferenceNode::SomeOpening(_)
+                | TypeReferenceNode::Unit => {}
+            }
+        }
+        false
+    }
+
+    fn push_unique_parameter_lifetime(out: &mut Vec<LifetimeBinding>, binding: LifetimeBinding) {
+        if matches!(binding, LifetimeBinding::Parameter(_)) && !out.contains(&binding) {
+            out.push(binding);
+        }
+    }
+
+    fn collect_written_parameter_lifetimes(
+        &self,
+        type_ref: TypeReferenceHandle,
+        on_outer_reference: bool,
+        out: &mut Vec<LifetimeBinding>,
+    ) {
+        if !type_ref.is_valid() {
+            return;
+        }
+        let mut peeled = type_ref;
+        for _ in 0..8 {
+            if let TypeReferenceNode::Constrained { base_type, .. } =
+                self.ast.type_references.type_reference(peeled)
+            {
+                peeled = *base_type;
+            } else {
+                break;
+            }
+        }
+        if on_outer_reference {
+            if let Some(binding) = self.reference_lifetime(peeled) {
+                Self::push_unique_parameter_lifetime(out, binding);
+            }
+            return;
+        }
+        let inner_ref = if let TypeReferenceNode::Reference { referee, .. } =
+            self.ast.type_references.type_reference(peeled)
+        {
+            *referee
+        } else {
+            peeled
+        };
+        let mut names = Vec::new();
+        Self::collect_written_lifetimes(self.ast, inner_ref, &mut names);
+        for name in names {
+            if let Some(binding) = self.lifetime_binding(name) {
+                Self::push_unique_parameter_lifetime(out, binding);
+            }
+        }
+    }
+
+    pub(super) fn collect_expression_carried_lifetimes(
+        &self,
+        expression: ExpressionHandle,
+        on_outer_reference: bool,
+        out: &mut Vec<LifetimeBinding>,
+    ) {
+        let mut pending = vec![(expression, on_outer_reference)];
+        let mut result_lifetimes: Vec<&str> = Vec::new();
+        let mut param_inner_lifetimes: Vec<&str> = Vec::new();
+        let mut steps = 0usize;
+        while let Some((raw_expr, on_outer)) = pending.pop() {
+            if !raw_expr.is_valid() || steps >= 64 {
+                continue;
+            }
+            steps += 1;
+            let expr = self.unwrap_transparent_return_expr(raw_expr);
+            let expr = if !on_outer
+                && let ExpressionNode::Borrow(borrow) = self.ast.expressions.expression(expr)
+            {
+                self.unwrap_transparent_return_expr(borrow.target)
+            } else {
+                expr
+            };
+            match self.ast.expressions.expression(expr) {
+                ExpressionNode::Name { members, .. } => {
+                    let Some(ident) = self
+                        .ast
+                        .expressions
+                        .identifier_path_members(*members)
+                        .last()
+                    else {
+                        continue;
+                    };
+                    let name = ident.as_str(self.ast);
+                    let mut found_explicit = false;
+                    if let Some(&(_, type_ref)) = self
+                        .state_binding_type_refs
+                        .iter()
+                        .rev()
+                        .find(|(binding_name, _)| *binding_name == name)
+                    {
+                        let before = out.len();
+                        self.collect_written_parameter_lifetimes(type_ref, on_outer, out);
+                        found_explicit = out.len() > before;
+                    }
+                    if !found_explicit
+                        && let Some((binding_index, binding)) = self
+                            .local_bindings
+                            .iter()
+                            .enumerate()
+                            .rev()
+                            .find(|(_, binding)| binding.name_text == name)
+                        && !binding.is_parameter
+                        && let Some((_, carried)) = self
+                            .local_carried_lifetimes
+                            .iter()
+                            .rev()
+                            .find(|(idx, _)| *idx == binding_index)
+                    {
+                        for &lt in carried {
+                            Self::push_unique_parameter_lifetime(out, lt);
+                        }
+                    }
+                }
+                ExpressionNode::Call(call) => {
+                    let Some((params, result)) =
+                        self.callee_signature_refs(expr, call.callee, None)
+                    else {
+                        continue;
+                    };
+                    result_lifetimes.clear();
+                    let mut peeled_result = result;
+                    for _ in 0..8 {
+                        if let TypeReferenceNode::Constrained { base_type, .. } =
+                            self.ast.type_references.type_reference(peeled_result)
+                        {
+                            peeled_result = *base_type;
+                        } else {
+                            break;
+                        }
+                    }
+                    if on_outer {
+                        if let Some(name) = self.reference_lifetime_name(peeled_result) {
+                            result_lifetimes.push(name);
+                        }
+                    } else {
+                        let inner_result = if let TypeReferenceNode::Reference { referee, .. } =
+                            self.ast.type_references.type_reference(peeled_result)
+                        {
+                            *referee
+                        } else {
+                            peeled_result
+                        };
+                        Self::collect_written_lifetimes(
+                            self.ast,
+                            inner_result,
+                            &mut result_lifetimes,
+                        );
+                    }
+                    if result_lifetimes.is_empty() {
+                        continue;
+                    }
+                    let actuals = self.ast.expressions.expression_handles(call.arguments);
+                    for (&parameter, &actual) in params.iter().zip(actuals).rev() {
+                        let mut param_ref =
+                            self.ast.items.state_parameter(parameter).type_reference;
+                        for _ in 0..8 {
+                            if let TypeReferenceNode::Constrained { base_type, .. } =
+                                self.ast.type_references.type_reference(param_ref)
+                            {
+                                param_ref = *base_type;
+                            } else {
+                                break;
+                            }
+                        }
+                        let (param_outer, param_inner_ref) =
+                            if let TypeReferenceNode::Reference {
+                                referee, lifetime, ..
+                            } = self.ast.type_references.type_reference(param_ref)
+                            {
+                                (lifetime.as_ref().map(|lt| lt.as_str(self.ast)), *referee)
+                            } else {
+                                (None, param_ref)
+                            };
+                        if param_outer.is_some_and(|lt| result_lifetimes.contains(&lt)) {
+                            pending.push((actual, true));
+                        }
+                        param_inner_lifetimes.clear();
+                        Self::collect_written_lifetimes(
+                            self.ast,
+                            param_inner_ref,
+                            &mut param_inner_lifetimes,
+                        );
+                        if param_inner_lifetimes
+                            .iter()
+                            .any(|lt| result_lifetimes.contains(lt))
+                        {
+                            pending.push((actual, false));
+                        }
+                    }
+                }
+                ExpressionNode::StructLiteral(literal_handle) => {
+                    let literal = self.ast.expressions.struct_literal(*literal_handle);
+                    for field in self
+                        .ast
+                        .expressions
+                        .struct_fields(literal.fields)
+                        .iter()
+                        .rev()
+                    {
+                        pending.push((field.value, true));
+                        pending.push((field.value, false));
+                    }
+                }
+                ExpressionNode::Member(member_handle) => {
+                    if on_outer && let Some(lt) = self.expression_reference_lifetime(expr) {
+                        Self::push_unique_parameter_lifetime(out, lt);
+                    } else {
+                        let member = self.ast.expressions.member(*member_handle);
+                        pending.push((member.receiver, false));
+                    }
+                }
+                ExpressionNode::ArrayLiteral(_)
+                | ExpressionNode::Atomic(_)
+                | ExpressionNode::Binary(_)
+                | ExpressionNode::Block(_)
+                | ExpressionNode::Boolean(_)
+                | ExpressionNode::Borrow(_)
+                | ExpressionNode::Cast(_)
+                | ExpressionNode::Float(_)
+                | ExpressionNode::UndeterminedNaN(_)
+                | ExpressionNode::Indexed(_)
+                | ExpressionNode::Integer(_)
+                | ExpressionNode::Match(_)
+                | ExpressionNode::Membership(_)
+                | ExpressionNode::Range(_)
+                | ExpressionNode::RequirementBinding(_)
+                | ExpressionNode::SavedSubject(_)
+                | ExpressionNode::String(_)
+                | ExpressionNode::TypeExpression(_)
+                | ExpressionNode::Unary(_)
+                | ExpressionNode::ZeroValue(_) => {}
+            }
+        }
+    }
+
+    pub(super) fn carried_lifetimes_for_binding(
+        &self,
+        initializer: ExpressionHandle,
+        type_reference: TypeReferenceHandle,
+        binding_type: TypeId,
+    ) -> Vec<LifetimeBinding> {
+        let mut carried = Vec::new();
+        let is_ref = self.typed.type_pool.kind(binding_type) == Some(TypeKind::Reference)
+            || (type_reference.is_valid()
+                && matches!(
+                    self.ast
+                        .type_references
+                        .type_reference(self.peel_layout_storage_type_ref(type_reference)),
+                    TypeReferenceNode::Reference { .. }
+                ));
+        if is_ref {
+            self.collect_expression_carried_lifetimes(initializer, true, &mut carried);
+        }
+        self.collect_expression_carried_lifetimes(initializer, false, &mut carried);
+        carried
+    }
+
+    pub(super) fn check_explicit_binding_carried_lifetimes(
+        &mut self,
+        type_reference: TypeReferenceHandle,
+        initializer: ExpressionHandle,
+        binding_type: TypeId,
+        carried_lifetimes: &[LifetimeBinding],
+    ) {
+        let mut explicit_names = Vec::new();
+        self.written_lifetimes_in_type_ref(type_reference, &mut explicit_names);
+        if explicit_names.is_empty() {
+            return;
+        }
+        let mut explicit_bindings = Vec::new();
+        for name in explicit_names {
+            if let Some(binding) = self.lifetime_binding(name) {
+                Self::push_unique_parameter_lifetime(&mut explicit_bindings, binding);
+            }
+        }
+        if explicit_bindings.is_empty() {
+            return;
+        }
+        if carried_lifetimes.iter().any(|lt| {
+            matches!(lt, LifetimeBinding::Parameter(_)) && !explicit_bindings.contains(lt)
+        }) {
+            self.record_diagnostic(
+                TypeRefusalKind::InvalidLifetimeArgument,
+                self.ast.expressions.source_span(initializer),
+                Some(binding_type),
+                None,
+                self.receiving.describe(
+                    "cannot store a value carrying an unrelated lifetime under this explicit lifetime annotation: nothing relates distinct lifetimes of one machine"
+                        .to_owned(),
+                ),
+            );
+        }
+    }
+
+    pub(super) fn record_assignment_carried_lifetimes(
+        &mut self,
+        target: ExpressionHandle,
+        value: ExpressionHandle,
+        target_type: Option<TypeId>,
+    ) {
+        let ExpressionNode::Name { members, .. } = self.ast.expressions.expression(target) else {
+            return;
+        };
+        let Some(ident) = self
+            .ast
+            .expressions
+            .identifier_path_members(*members)
+            .last()
+        else {
+            return;
+        };
+        let name = ident.as_str(self.ast);
+        let Some((binding_index, binding)) = self
+            .local_bindings
+            .iter()
+            .enumerate()
+            .rev()
+            .find(|(_, binding)| binding.name_text == name)
+        else {
+            return;
+        };
+        if binding.is_parameter {
+            return;
+        }
+        let binding_type_ref = binding.type_reference;
+        let resolved_type = target_type.unwrap_or(binding.type_id);
+        let carried = self.carried_lifetimes_for_binding(value, binding_type_ref, resolved_type);
+        if carried.is_empty() {
+            return;
+        }
+        if binding_type_ref.is_valid() {
+            self.check_explicit_binding_carried_lifetimes(
+                binding_type_ref,
+                value,
+                resolved_type,
+                &carried,
+            );
+        }
+        if let Some((_, existing)) = self
+            .local_carried_lifetimes
+            .iter_mut()
+            .rev()
+            .find(|(idx, _)| *idx == binding_index)
+        {
+            for lt in carried {
+                Self::push_unique_parameter_lifetime(existing, lt);
+            }
+        } else {
+            self.local_carried_lifetimes.push((binding_index, carried));
+        }
+    }
+
     /// Rejects calls where two formal parameters share one callee lifetime and
     /// one receives a caller-provided parameter while another receives a borrow
-    /// of a local value that cannot outlive that parameter's region.
+    /// of a local value that cannot outlive that parameter's region, or where a
+    /// callee lifetime is pinned (behind a writable referent, contravariant
+    /// callback parameter, or explicit static lifetime argument) and arguments
+    /// supply distinct unrelated caller lifetimes.
     pub(super) fn check_shared_call_lifetimes(
         &mut self,
         call_handle: ExpressionHandle,
@@ -1050,15 +1561,30 @@ impl<'input> SideTableTyper<'input> {
         argument_handles: &[ExpressionHandle],
         span: source_text::SourceSpan,
     ) {
-        if argument_handles.len() < 2 {
+        if argument_handles.is_empty() {
             return;
         }
-        let callee_handle =
+        let (callee_handle, explicit_call_lifetimes): (ExpressionHandle, &[Identifier]) =
             if let ExpressionNode::Call(call) = self.ast.expressions.expression(call_handle) {
-                call.callee
+                let explicit = if !call.lifetime_arguments.is_empty() {
+                    &call.lifetime_arguments[..]
+                } else if call.callee.is_valid()
+                    && let ExpressionNode::Name {
+                        application: Some(app),
+                        ..
+                    } = self.ast.expressions.expression(call.callee)
+                {
+                    &app.lifetime_arguments[..]
+                } else {
+                    &[]
+                };
+                (call.callee, explicit)
             } else {
-                ExpressionHandle::invalid()
+                (ExpressionHandle::invalid(), &[])
             };
+        if argument_handles.len() < 2 && explicit_call_lifetimes.is_empty() {
+            return;
+        }
         let Some((params, _)) =
             self.callee_signature_refs(call_handle, callee_handle, resolved_owner)
         else {
@@ -1074,6 +1600,8 @@ impl<'input> SideTableTyper<'input> {
         }) {
             return;
         }
+        let callee_lifetime_params =
+            self.callee_lifetime_parameters(call_handle, callee_handle, resolved_owner);
         let mut param_outer_lifetimes: Vec<Option<&'input str>> = Vec::with_capacity(params.len());
         let mut param_inner_lifetimes: Vec<Vec<&'input str>> = Vec::with_capacity(params.len());
         let mut distinct_lifetimes: Vec<&'input str> = Vec::new();
@@ -1115,6 +1643,21 @@ impl<'input> SideTableTyper<'input> {
         for &lifetime in &distinct_lifetimes {
             let mut has_parameter_region = false;
             let mut has_local_borrow = false;
+            let mut pinned_by_writable = false;
+            let mut pinned_lifetimes: Vec<LifetimeBinding> = Vec::new();
+            let mut all_lifetimes: Vec<LifetimeBinding> = Vec::new();
+
+            if let Some(lt_params) = callee_lifetime_params
+                && let Some(pos) = lt_params
+                    .iter()
+                    .position(|param| param.as_str(self.ast) == lifetime)
+                && let Some(explicit_arg) = explicit_call_lifetimes.get(pos)
+                && let Some(binding) = self.lifetime_binding(explicit_arg.as_str(self.ast))
+            {
+                Self::push_unique_parameter_lifetime(&mut pinned_lifetimes, binding);
+                Self::push_unique_parameter_lifetime(&mut all_lifetimes, binding);
+            }
+
             for index in 0..params.len() {
                 let on_outer = param_outer_lifetimes[index] == Some(lifetime);
                 let on_inner = param_inner_lifetimes[index].contains(&lifetime);
@@ -1139,6 +1682,33 @@ impl<'input> SideTableTyper<'input> {
                         has_local_borrow = true;
                     }
                 }
+                let param_ref = self.ast.items.state_parameter(params[index]).type_reference;
+                let pins_here = Self::type_ref_pins_lifetime_behind_writable(
+                    self.ast, param_ref, lifetime, false,
+                );
+                if pins_here {
+                    pinned_by_writable = true;
+                }
+                if on_outer {
+                    self.collect_expression_carried_lifetimes(actual, true, &mut all_lifetimes);
+                    if pins_here {
+                        self.collect_expression_carried_lifetimes(
+                            actual,
+                            true,
+                            &mut pinned_lifetimes,
+                        );
+                    }
+                }
+                if on_inner {
+                    self.collect_expression_carried_lifetimes(actual, false, &mut all_lifetimes);
+                    if pins_here {
+                        self.collect_expression_carried_lifetimes(
+                            actual,
+                            false,
+                            &mut pinned_lifetimes,
+                        );
+                    }
+                }
             }
             if has_parameter_region && has_local_borrow {
                 self.record_diagnostic(
@@ -1148,6 +1718,22 @@ impl<'input> SideTableTyper<'input> {
                     None,
                     self.receiving.describe(
                         "a local borrow cannot satisfy the same lifetime as a caller-provided parameter"
+                            .to_owned(),
+                    ),
+                );
+                return;
+            }
+            if (pinned_by_writable || !pinned_lifetimes.is_empty())
+                && let Some(&first_pinned) = pinned_lifetimes.first()
+                && all_lifetimes.iter().any(|&lt| lt != first_pinned)
+            {
+                self.record_diagnostic(
+                    TypeRefusalKind::InvalidLifetimeArgument,
+                    span,
+                    None,
+                    None,
+                    self.receiving.describe(
+                        "call requires matching lifetimes for a pinned referent, but nothing relates distinct lifetimes of one machine"
                             .to_owned(),
                     ),
                 );
