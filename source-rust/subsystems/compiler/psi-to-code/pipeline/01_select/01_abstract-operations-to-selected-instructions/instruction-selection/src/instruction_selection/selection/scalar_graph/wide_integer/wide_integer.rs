@@ -710,6 +710,13 @@ pub(crate) fn try_emit(
             }
             return Ok(false);
         }
+        LegalizedScalarInstructionKind::ElementViewRead { .. } => {
+            if let Some(integer) = result_wide {
+                storage::emit_wide_element_read(source, operation, integer, builder)?;
+                return Ok(true);
+            }
+            return Ok(false);
+        }
         LegalizedScalarInstructionKind::Compare {
             predicate,
             left,

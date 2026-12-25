@@ -199,3 +199,46 @@ pub(crate) fn emit_wide_read(
     let _ = limbs(integer);
     Ok(())
 }
+
+/// Emit an `ElementViewRead` whose result is a wide integer (`65..=4096`-bit).
+pub(crate) fn emit_wide_element_read(
+    source: &crate::instruction_selection::native_geometry::NativeFunction<'_>,
+    row: &LegalizedScalarInstruction,
+    integer: ClosedIntegerType,
+    builder: &mut Builder<'_>,
+) -> Result<(), SelectedInstructionError> {
+    let location = structural::element_views::element_view_read_location(source, builder, row)?;
+    if location.byte_count != mem_bytes(integer) {
+        return Err(SelectedInstructionError::custody());
+    }
+    structural::memory(
+        builder,
+        row,
+        location.source,
+        location.byte_offset,
+        location.byte_count,
+        structural::SelectedMemoryAccessRole::ReadElementView {
+            index: location.index,
+            length: location.length,
+            obligation: location.obligation,
+            accepted_fact: location.accepted_fact,
+        },
+    )?;
+    let slot = ensure_wide_slot(builder, location.definition.value, integer);
+    load_wide_from_memory(
+        builder,
+        row,
+        slot,
+        integer,
+        location.address,
+        location.byte_offset,
+    )?;
+    builder.wide_definitions.push((
+        location.definition.value,
+        slot,
+        location.definition.definition_site,
+        integer,
+    ));
+    let _ = limbs(integer);
+    Ok(())
+}
