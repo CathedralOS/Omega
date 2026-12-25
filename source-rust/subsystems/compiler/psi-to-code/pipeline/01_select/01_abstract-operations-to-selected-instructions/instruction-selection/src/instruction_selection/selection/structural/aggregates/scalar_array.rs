@@ -533,7 +533,7 @@ pub(crate) fn establish(
         && shape.byte_size == vec_spec.total_bytes
         && !elements.is_empty()
     {
-        if elements.iter().all(|&e| e == elements[0])
+        if elements.iter().all(|&element| element == elements[0])
             && let Some((_, lane_width)) = storage.element_offset(0)
             && super::super::vector_ssa::emit_splat_into_packed_vectors(
                 builder,
@@ -541,6 +541,7 @@ pub(crate) fn establish(
                 established.place,
                 vec_spec,
                 elements[0],
+                storage.element(),
                 lane_width,
             )?
         {
@@ -567,6 +568,20 @@ pub(crate) fn establish(
         shape.alignment,
     );
     let pointer = local_storage::address(builder, row, slot, 0, shape.byte_size.max(1), true)?;
+    if super::super::vector_ssa::emit_splat_into_stack_slot(
+        builder,
+        row,
+        established.place,
+        pointer,
+        storage,
+        elements,
+    )? {
+        builder
+            .transport
+            .pointers
+            .push((established.place, pointer));
+        return Ok(());
+    }
     for (ordinal, &element) in elements.iter().enumerate() {
         if let Some((src_slot, integer)) = builder.resolve_wide(element) {
             if semantic_vocabulary::ClosedScalarType::Integer(integer) != storage.element() {
@@ -1174,5 +1189,253 @@ mod tests {
             assert!(set.contains(PlaceId::new(300 + step * 7).unwrap()));
         }
         assert!(!set.contains(PlaceId::new(9999).unwrap()));
+    }
+
+    fn run_splat_stack_fallback(
+        target: NativeTarget,
+        lane_bits: u16,
+        lane_count: u64,
+        allow_vector128_copy: bool,
+        homogeneous: bool,
+    ) -> (usize, usize, usize, usize) {
+        let mut counts = (0usize, 0usize, 0usize, 0usize);
+        with_builder(target, |builder, _| {
+            builder.allow_vector128_copy = allow_vector128_copy;
+            let block_id = BlockId::new(1).unwrap();
+            builder.open_block = Some(OpenBlock {
+                id: SelectedBlockId(0),
+                origin: SelectedBlockOrigin::Source(block_id),
+                start: 0,
+            });
+            builder.next_block = 1;
+            let mut names = TerminalIdentityTableBuilder::default();
+            let elem_ty = StructuralTypeId::new(1).unwrap();
+            let array_ty = StructuralTypeId::new(2).unwrap();
+            let elem_scalar = semantic_vocabulary::ScalarType::Integer(
+                semantic_vocabulary::IntegerType::new(IntegerSign::Unsigned, lane_bits).unwrap(),
+            );
+            let types = vec![
+                StructuralTypeDeclaration {
+                    declaration_identity: Default::default(),
+                    quotient_carrier: None,
+                    id: elem_ty,
+                    identity: names.intern("lane"),
+                    owns_linear_claim: false,
+                    multiplicity: StructuralMultiplicity::Unrestricted,
+                    no_code_affine_cleanup: true,
+                    descriptor_cleanup: false,
+                    has_erased_lifetimes: false,
+                    nominal_cleanup: None,
+                    shape: StructuralTypeShape::PrimitiveScalar(elem_scalar),
+                    scalar_restriction: None,
+                    requires: Vec::new(),
+                },
+                StructuralTypeDeclaration {
+                    declaration_identity: Default::default(),
+                    quotient_carrier: None,
+                    id: array_ty,
+                    identity: names.intern("splat_array"),
+                    owns_linear_claim: false,
+                    multiplicity: StructuralMultiplicity::Unrestricted,
+                    no_code_affine_cleanup: true,
+                    descriptor_cleanup: false,
+                    has_erased_lifetimes: false,
+                    nominal_cleanup: None,
+                    shape: StructuralTypeShape::FixedArray {
+                        element: elem_ty,
+                        length: ArrayExtent::Literal(lane_count),
+                    },
+                    scalar_restriction: None,
+                    requires: Vec::new(),
+                },
+            ];
+            let layouts =
+                calling_conventions::terminal_layout::StructuralLayouts::new(types.iter()).unwrap();
+            let storage = layouts.scalar_array_storage(array_ty).unwrap();
+            let array_op = OperationId::new(20).unwrap();
+            let array_place = PlaceId::new(1).unwrap();
+            let first_val = ValueId::new(1).unwrap();
+            let second_val = ValueId::new(2).unwrap();
+            let closed_elem = ClosedScalarType::Integer(
+                ClosedIntegerType::new(IntegerSign::Unsigned, lane_bits).unwrap(),
+            );
+            let site_first = operation_evidence::provenance::ValueDefinitionSite::Node {
+                block: block_id,
+                node: 0,
+            };
+            let site_second = operation_evidence::provenance::ValueDefinitionSite::Node {
+                block: block_id,
+                node: 1,
+            };
+            let first_reg = builder
+                .register(first_val, site_first, closed_elem)
+                .unwrap();
+            let second_reg = builder
+                .register(second_val, site_second, closed_elem)
+                .unwrap();
+            builder
+                .definitions
+                .push((first_val, first_reg, site_first, closed_elem));
+            builder
+                .definitions
+                .push((second_val, second_reg, site_second, closed_elem));
+            builder
+                .emit_materialize_i64(IntegerValue::Unsigned(7), first_reg, Default::default())
+                .unwrap();
+            builder
+                .emit_materialize_i64(IntegerValue::Unsigned(9), second_reg, Default::default())
+                .unwrap();
+            let mut elements = vec![first_val; lane_count as usize];
+            if !homogeneous {
+                elements[1] = second_val;
+            }
+            let row = LegalizedScalarInstruction {
+                operation: array_op,
+                result: None,
+                kind: LegalizedScalarInstructionKind::EstablishScalarArray {
+                    result: StructuralOperationResult {
+                        place: array_place,
+                        structural_type: array_ty,
+                        multiplicity: StructuralMultiplicity::Unrestricted,
+                        qualifications: Vec::new(),
+                        projected_qualifications: Vec::new(),
+                        additional_input_qualifications: Vec::new(),
+                        qualification_establishments: Vec::new(),
+                        claims: Vec::new(),
+                    },
+                    elements,
+                    storage,
+                },
+                work: Vec::new(),
+                effect: EffectLink {
+                    input: 0,
+                    output: 1,
+                },
+                ownership: Vec::new(),
+            };
+            let call_plan = evaluate_call_plan(
+                CallingPolicy::native_for_target(target),
+                &CallSignature {
+                    parameters: Vec::new(),
+                    result: None,
+                },
+            )
+            .unwrap();
+            let legalized = LegalizedScalarFunction {
+                machine: MachineId::new(1).unwrap(),
+                attachment: None,
+                provenance: Default::default(),
+                call_plan,
+                entry_block: block_id,
+                parameters: Vec::new(),
+                structural: Some(LegalizedStructuralContract {
+                    parameters: Vec::new(),
+                    result: None,
+                    structural_types: types.into(),
+                    structural_places: Vec::new(),
+                    entry_claims: Vec::new(),
+                    block_entry_claims: Vec::new(),
+                    published_service_ceiling: Vec::new(),
+                }),
+                blocks: vec![LegalizedScalarBlock {
+                    id: block_id,
+                    parameters: Vec::new(),
+                    structural_parameters: Arc::from([]),
+                    instructions: vec![row.clone()],
+                    terminator: LegalizedScalarTerminator::Return(LegalizedScalarReturn {
+                        edge: EdgeId::new(1).unwrap(),
+                        value: LegalizedScalarReturnValue::Unit,
+                        work: Vec::new(),
+                        effect: EffectLink {
+                            input: 1,
+                            output: 2,
+                        },
+                        ownership: Vec::new(),
+                    }),
+                }],
+            };
+            let geometries =
+                NativeGeometries::new(std::iter::once(legalized.native_layout_inputs()), target)
+                    .unwrap();
+            let (decl, inputs) = legalized.native_layout_inputs();
+            let source = NativeFunction::new(&legalized, geometries.get(decl, inputs).unwrap());
+            establish(&source, &row, builder).unwrap();
+            let broadcast_count = builder
+                .instructions
+                .iter()
+                .filter(|instruction| {
+                    matches!(
+                        instruction.kind,
+                        SelectedInstructionKind::PackedBroadcastGpr { .. }
+                    )
+                })
+                .count();
+            let packed_store128_count = builder
+                .instructions
+                .iter()
+                .filter(|instruction| {
+                    matches!(
+                        instruction.kind,
+                        SelectedInstructionKind::PackedStore128 { .. }
+                    )
+                })
+                .count();
+            let packed_store64_count = builder
+                .instructions
+                .iter()
+                .filter(|instruction| {
+                    matches!(
+                        instruction.kind,
+                        SelectedInstructionKind::PackedStore64 { .. }
+                    )
+                })
+                .count();
+            let scalar_store_count = builder
+                .instructions
+                .iter()
+                .filter(|instruction| {
+                    matches!(instruction.kind, SelectedInstructionKind::Store { .. })
+                })
+                .count();
+            counts = (
+                broadcast_count,
+                packed_store128_count,
+                packed_store64_count,
+                scalar_store_count,
+            );
+        });
+        counts
+    }
+
+    #[test]
+    fn homogeneous_runtime_splat_stack_fallback_emits_broadcast_and_packed_store() {
+        for target in [NativeTarget::macos_arm64(), NativeTarget::linux_x64()] {
+            for (lane_bits, lane_count) in [(8u16, 16u64), (16, 8), (32, 4), (64, 2)] {
+                let (broadcasts, stores128, stores64, scalar_stores) =
+                    run_splat_stack_fallback(target, lane_bits, lane_count, true, true);
+                assert_eq!(
+                    (broadcasts, stores128, stores64, scalar_stores),
+                    (1, 1, 0, 0),
+                    "expected 1 PackedBroadcastGpr + 1 PackedStore128 and 0 scalar stores for {lane_bits}x{lane_count} on {target:?}"
+                );
+            }
+            let (broadcasts, stores128, stores64, scalar_stores) =
+                run_splat_stack_fallback(target, 8, 8, true, true);
+            assert_eq!(
+                (broadcasts, stores128, stores64, scalar_stores),
+                (1, 0, 1, 0)
+            );
+
+            let (broadcasts_off, stores128_off, _, scalar_off) =
+                run_splat_stack_fallback(target, 8, 16, false, true);
+            assert_eq!((broadcasts_off, stores128_off, scalar_off), (0, 0, 16));
+
+            let (broadcasts_mixed, stores128_mixed, _, scalar_mixed) =
+                run_splat_stack_fallback(target, 8, 16, true, false);
+            assert_eq!(
+                (broadcasts_mixed, stores128_mixed, scalar_mixed),
+                (0, 0, 16)
+            );
+        }
     }
 }

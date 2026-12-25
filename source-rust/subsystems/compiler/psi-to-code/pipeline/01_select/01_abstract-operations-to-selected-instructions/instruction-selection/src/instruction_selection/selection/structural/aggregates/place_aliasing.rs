@@ -131,6 +131,7 @@ impl PlaceAliasingFacts {
         let mut has_empty_record = false;
         let mut has_leaf_copy = false;
         let mut has_packed_op = false;
+        let mut has_homogeneous_vector_splat = false;
 
         let mark = |list: &mut Vec<PlaceId>, place: PlaceId| {
             list.push(place);
@@ -336,9 +337,19 @@ impl PlaceAliasingFacts {
                         pointer_backed.push((result.place, result.structural_type));
                         mark_result_if_restricted(result, &mut mutated, &mut other_mutated);
                     }
-                    Kind::EstablishScalarArray { result, .. } => {
+                    Kind::EstablishScalarArray {
+                        result,
+                        elements,
+                        storage,
+                    } => {
                         pointer_backed.push((result.place, result.structural_type));
                         mark_result_if_restricted(result, &mut mutated, &mut other_mutated);
+                        if matches!(storage.shape().byte_size, 16 | 32 | 64)
+                            && elements.len() >= 2
+                            && elements.iter().all(|&element| element == elements[0])
+                        {
+                            has_homogeneous_vector_splat = true;
+                        }
                     }
                     Kind::EstablishZeroedStructural { result, .. } => {
                         has_local_establish = true;
@@ -1182,7 +1193,21 @@ impl PlaceAliasingFacts {
                     )
             })
         });
-        let retain_mention_index = has_packed_op || has_vector128_entry_param;
+        let has_vector128_result = source.call_plan.result.as_ref().is_some_and(|placement| {
+            placement.shape.class == calling_conventions::ValueClass::Vector128
+                && matches!(
+                    placement.locations.as_slice(),
+                    [calling_conventions::ValueLocation::Register {
+                        value_byte_offset: 0,
+                        byte_size: 16,
+                        ..
+                    }]
+                )
+        });
+        let retain_mention_index = has_packed_op
+            || has_vector128_entry_param
+            || has_vector128_result
+            || has_homogeneous_vector_splat;
         let mention_index = if indirect_return_eligible
             || direct_zero_store_eligible
             || has_leaf_copy

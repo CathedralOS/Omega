@@ -1048,10 +1048,21 @@ impl VectorSsaPlan {
                         {
                             let shape = storage.shape();
                             if matches!(shape.byte_size, 16 | 32 | 64)
-                                && !elements.is_empty()
-                                && elements.iter().all(|&e| e == elements[0])
-                                && let Some((_, lane_width)) = storage.element_offset(0)
+                                && elements.len() >= 2
+                                && elements.iter().all(|&element| element == elements[0])
+                                && let Some((0, lane_width)) = storage.element_offset(0)
                                 && matches!(lane_width, 1 | 2 | 4 | 8)
+                                && u32::try_from(elements.len())
+                                    .ok()
+                                    .and_then(|count| count.checked_mul(u32::from(lane_width)))
+                                    == Some(shape.byte_size)
+                                && (0..elements.len()).all(|ordinal| {
+                                    storage.element_offset(ordinal)
+                                        == Some((
+                                            (ordinal as u32) * u32::from(lane_width),
+                                            lane_width,
+                                        ))
+                                })
                                 && let Some(spec) = choose_spec(shape.byte_size, b_idx, true)
                                 && supports_broadcast_gpr(
                                     spec.chunk_bytes,
@@ -1432,9 +1443,12 @@ impl VectorSsaPlan {
                         if i_u32 == place_aliasing::TERMINATOR_MENTION_SITE {
                             if !terminator_admits_vector_place(
                                 source,
+                                target_env,
                                 &source.blocks[b_idx].terminator,
                                 place,
                                 spec,
+                                block_features[b_idx],
+                                constraints,
                                 |p| lookup_active(&active, p).map(|(_, s, k)| (s, k)),
                             ) {
                                 ok = false;
@@ -1715,11 +1729,15 @@ fn terminator_structural_successors(
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn terminator_admits_vector_place(
     source: &NativeFunction<'_>,
+    target_env: NativeTarget,
     terminator: &LegalizedScalarTerminator,
     place: PlaceId,
     spec: VectorSsaSpec,
+    block_features: X86FeatureSet,
+    constraints: &SelectedConstraintKeys,
     lookup: impl Fn(PlaceId) -> Option<(VectorSsaSpec, CandidateKind)>,
 ) -> bool {
     match terminator {
@@ -1741,13 +1759,62 @@ fn terminator_admits_vector_place(
                 && successor_admits_vector_place(source, when_false, place, spec, &lookup)
         }
         LegalizedScalarTerminator::Return(ret) => {
-            matches!(
-                ret.value,
-                legalized_operations::LegalizedScalarReturnValue::Structural {
-                    source: ref ret_place,
-                    ..
-                } if ret_place.place() == place
+            let legalized_operations::LegalizedScalarReturnValue::Structural {
+                source: ref return_source,
+                ..
+            } = ret.value
+            else {
+                return false;
+            };
+            if return_source.place() != place {
+                return false;
+            }
+            let Some(placement) = source.call_plan.result.as_ref() else {
+                return false;
+            };
+            if placement.shape.byte_size != spec.total_bytes {
+                return false;
+            }
+            if crate::instruction_selection::selection::aggregate_result_input::indirect_result(
+                placement,
             )
+            .is_some()
+            {
+                return true;
+            }
+            if placement.shape.class == calling_conventions::ValueClass::Vector128 {
+                return spec.chunk_bytes == 16
+                    && !placement.locations.is_empty()
+                    && placement.locations.iter().all(|location| {
+                        matches!(
+                            location,
+                            calling_conventions::ValueLocation::Register {
+                                value_byte_offset,
+                                byte_size: 16,
+                                ..
+                            } if value_byte_offset % 16 == 0
+                                && value_byte_offset.checked_add(16).is_some_and(|end| end <= spec.total_bytes)
+                        )
+                    });
+            }
+            let supports_gpr_extract = constraints.packed_to_gpr64.is_some()
+                && constraints.packed_high_to_gpr64.is_some()
+                && (target_env.architecture != Architecture::X86_64
+                    || block_features.contains(X86TargetFeature::Avx));
+            supports_gpr_extract
+                && spec.chunk_bytes == 16
+                && !placement.locations.is_empty()
+                && placement.locations.iter().all(|location| {
+                    matches!(
+                        location,
+                        calling_conventions::ValueLocation::Register {
+                            value_byte_offset,
+                            byte_size: 8,
+                            ..
+                        } if value_byte_offset % 8 == 0
+                            && value_byte_offset.checked_add(8).is_some_and(|end| end <= spec.total_bytes)
+                    )
+                })
         }
         LegalizedScalarTerminator::ReturnCleanup { .. }
         | LegalizedScalarTerminator::StructuralCase { .. }
@@ -2025,6 +2092,81 @@ fn instruction_admits_vector_place(
                         block_features,
                         constraints,
                     ))
+        }
+
+        LegalizedScalarInstructionKind::Call(call) => {
+            if spec.total_bytes != 16 || spec.chunk_bytes != 16 {
+                return false;
+            }
+            if call
+                .structural_result
+                .as_ref()
+                .is_some_and(|result| result.place == place)
+            {
+                return false;
+            }
+            if call.descriptor_origins.iter().any(|origin| match origin {
+                target_vocabulary::LegalizedDescriptorOrigin::Argument {
+                    source: origin_argument,
+                    ..
+                } => origin_argument.place == place,
+                target_vocabulary::LegalizedDescriptorOrigin::Literal {
+                    place: origin_place,
+                    ..
+                } => *origin_place == place,
+                target_vocabulary::LegalizedDescriptorOrigin::Empty
+                | target_vocabulary::LegalizedDescriptorOrigin::Opaque => false,
+            }) {
+                return false;
+            }
+            let mut matched_argument = false;
+            for (argument_index, argument) in call.arguments.iter().enumerate() {
+                let target_vocabulary::LegalizedScalarArgument::Structural {
+                    semantic,
+                    target,
+                    indices,
+                } = argument
+                else {
+                    continue;
+                };
+                if semantic.place != place && target.place != place {
+                    continue;
+                }
+                matched_argument = true;
+                if semantic.place != place
+                    || target.place != place
+                    || semantic.access != StructuralAccess::Owned
+                    || target.access != StructuralAccess::Owned
+                    || !semantic.path.is_empty()
+                    || !target.path.is_empty()
+                    || !indices.is_empty()
+                    || target.source_byte_offset != 0
+                    || target.shape.byte_size != 16
+                    || target.destination.shape.byte_size != 16
+                    || target.destination.shape.class != calling_conventions::ValueClass::Vector128
+                    || target.shape.alignment != target.destination.shape.alignment
+                    || !matches!(
+                        target.source,
+                        target_vocabulary::TargetStructuralArgumentSource::StructuralHome { .. }
+                            | target_vocabulary::TargetStructuralArgumentSource::BlockParameter { .. }
+                            | target_vocabulary::TargetStructuralArgumentSource::Placement(_)
+                    )
+                    || !matches!(
+                        target.destination.locations.as_slice(),
+                        [calling_conventions::ValueLocation::Register {
+                            value_byte_offset: 0,
+                            byte_size: 16,
+                            ..
+                        }]
+                    )
+                    || call.access_bindings.iter().any(|binding| {
+                        usize::try_from(binding.argument_index) == Ok(argument_index)
+                    })
+                {
+                    return false;
+                }
+            }
+            matched_argument
         }
 
         // Fail closed on every other consumer (calls, mutable borrows, partial reads,
@@ -2418,11 +2560,17 @@ pub(crate) fn emit_splat_into_packed_vectors(
     dest_place: PlaceId,
     spec: VectorSsaSpec,
     element_value: ValueId,
+    expected_element: semantic_vocabulary::ClosedScalarType,
     lane_bytes: u8,
 ) -> Result<bool, SelectedInstructionError> {
-    let Some((_, gpr_vreg, _, _)) = builder.resolve_or_materialize_gpr(element_value)? else {
+    let Some((_, gpr_vreg, _, actual_element)) =
+        builder.resolve_or_materialize_gpr(element_value)?
+    else {
         return Ok(false);
     };
+    if actual_element != expected_element {
+        return Err(SelectedInstructionError::custody());
+    }
     let (semantic, kind, width_bits) = match spec.chunk_bytes {
         16 => (
             MachineSemanticKind::PackedBroadcastGpr,
@@ -2454,6 +2602,127 @@ pub(crate) fn emit_splat_into_packed_vectors(
         builder
             .transport
             .push_packed_vector(dest_place, cursor, spec.chunk_bytes, value);
+    }
+    Ok(true)
+}
+
+pub(crate) fn emit_splat_into_stack_slot(
+    builder: &mut Builder<'_>,
+    row: &LegalizedScalarInstruction,
+    destination_place: PlaceId,
+    destination_pointer: VirtualRegisterId,
+    storage: calling_conventions::terminal_layout::ScalarArrayStorage,
+    elements: &[ValueId],
+) -> Result<bool, SelectedInstructionError> {
+    if !builder.allow_vector128_copy
+        || !matches!(
+            builder.environment.target().architecture,
+            Architecture::Aarch64 | Architecture::X86_64
+        )
+    {
+        return Ok(false);
+    }
+    let shape = storage.shape();
+    if elements.len() < 2 || !elements.iter().all(|&element| element == elements[0]) {
+        return Ok(false);
+    }
+    let Some((0, lane_bytes)) = storage.element_offset(0) else {
+        return Ok(false);
+    };
+    let half_width = match (shape.byte_size, lane_bytes) {
+        (8, 1 | 2) => true,
+        (16 | 32 | 64, 1 | 2 | 4 | 8) => false,
+        _ => return Ok(false),
+    };
+    if u32::try_from(elements.len())
+        .ok()
+        .and_then(|count| count.checked_mul(u32::from(lane_bytes)))
+        != Some(shape.byte_size)
+        || !(0..elements.len()).all(|ordinal| {
+            storage.element_offset(ordinal)
+                == Some(((ordinal as u32) * u32::from(lane_bytes), lane_bytes))
+        })
+    {
+        return Ok(false);
+    }
+    let element_value = elements[0];
+    if builder.resolve_wide(element_value).is_some() {
+        return Ok(false);
+    }
+    let Some(broadcast_key) = builder
+        .constraints
+        .for_semantic(MachineSemanticKind::PackedBroadcastGpr)
+    else {
+        return Ok(false);
+    };
+    let (chunk_bytes, store_key) = if half_width {
+        let Some(store_key) = builder.constraints.packed_store_64 else {
+            return Ok(false);
+        };
+        (8u32, store_key)
+    } else {
+        let Some(store_key) = builder.constraints.packed_store_128 else {
+            return Ok(false);
+        };
+        (16u32, store_key)
+    };
+    let Some((_, gpr_register, _, actual_element)) =
+        builder.resolve_or_materialize_gpr(element_value)?
+    else {
+        return Ok(false);
+    };
+    if actual_element != storage.element() {
+        return Err(SelectedInstructionError::custody());
+    }
+    let broadcast_register = alloc_vector_register(builder, broadcast_key, 1, 128)?;
+    builder.emit(
+        SelectedInstructionKind::PackedBroadcastGpr {
+            lane_bytes,
+            half_width,
+        },
+        broadcast_key,
+        &[gpr_register, broadcast_register],
+        super::operation_provenance(row, vec![element_value]),
+    )?;
+    let mut chunk_offset = 0u32;
+    while chunk_offset < shape.byte_size {
+        let (store_pointer, displacement) =
+            if admits_memory_displacement(builder, chunk_offset, chunk_bytes) {
+                (destination_pointer, chunk_offset)
+            } else {
+                displaced_memory_pointer(
+                    builder,
+                    destination_place,
+                    destination_pointer,
+                    chunk_offset,
+                    chunk_bytes,
+                    SelectedInstructionProvenance::default(),
+                )?
+            };
+        super::memory(
+            builder,
+            row,
+            destination_place,
+            chunk_offset,
+            chunk_bytes,
+            SelectedMemoryAccessRole::WritePlace,
+        )?;
+        let store_kind = if half_width {
+            SelectedInstructionKind::PackedStore64 {
+                byte_offset: displacement,
+            }
+        } else {
+            SelectedInstructionKind::PackedStore128 {
+                byte_offset: displacement,
+            }
+        };
+        builder.emit(
+            store_kind,
+            store_key,
+            &[store_pointer, broadcast_register],
+            SelectedInstructionProvenance::default(),
+        )?;
+        chunk_offset += chunk_bytes;
     }
     Ok(true)
 }
