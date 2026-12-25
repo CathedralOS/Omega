@@ -54,8 +54,295 @@ public machine resolve(
     transition {
         graph.count != summary.count || graph.count > graph.rows.length || graph.count > machines.length || graph.count > formals.length -> false,
         !has_inputs(graph, graph.count) -> true,
-        graph.count > |reach|::MAX_MASK_MACHINES -> false,
+        graph.count > |reach|::MAX_MASK_MACHINES -> resolve_unbounded(graph, summary, machines, params, ops, arguments, descriptors, formals),
         _ -> resolve_active(graph, summary, machines, params, ops, arguments, descriptors, formals)
+    }
+}
+
+const REACHABLE_BIT: u64 = 9223372036854775808u64;
+const CONTRACT_MASK: u64 = 9223372036854775807u64;
+
+// Resolve callable formal inputs without the 64-machine bitmask ceiling by
+// computing the exact same reachable single-target fixed point directly in
+// `formals` (using bit 63 of `contract` as the transient reachability bit).
+machine resolve_unbounded(
+    graph: @|scope|::ScalarGraph,
+    summary: @|program|::ScalarProgram,
+    machines: @[|program|::MachineSummary],
+    params: @[|scalar|::ScalarValue],
+    ops: @[|scalar|::ScalarOperation],
+    arguments: @[u64],
+    descriptors: @[|callables|::MachineDescriptorRow],
+    formals: @mutable [Formal]
+) -> bool8 {
+    let root: u64 = |scope|::machine_index(graph, summary.contract.entry);
+    transition root >= graph.count || root >= formals.length || !init_formals(graph, machines, params, ops, formals, 0) {
+        true -> false,
+        false -> {
+            formals[root].contract = formals[root].contract | REACHABLE_BIT;
+            let fuel: u64 = graph.count *| 2u64 +| 2u64;
+            transition fixpoint(graph, machines, ops, arguments, descriptors, formals, fuel) {
+                false -> {
+                    clear_reach_bits(formals, graph.count);
+                    false
+                },
+                true -> finalize_formals(graph, formals, graph.count)
+            }
+        }
+    }
+
+    machine init_formals(
+        graph: @|scope|::ScalarGraph,
+        machines: @[|program|::MachineSummary],
+        params: @[|scalar|::ScalarValue],
+        ops: @[|scalar|::ScalarOperation],
+        formals: @mutable [Formal],
+        index: u64
+    ) -> bool8
+        requires index <= graph.count
+        terminates by graph.count - index {
+        transition {
+            index == graph.count -> true,
+            index >= graph.rows.length || index >= machines.length || index >= formals.length -> false,
+            _ -> {
+                let row: |program|::MachineSummary = machines[index];
+                let position: u64 = graph.rows[index].decl.invoked_parameter;
+                let slot: u64 = row.first_parameter +| (position -| 1);
+                let start: u64 = row.first_operation;
+                let end: u64 = start +| row.body.operation_count;
+                transition {
+                    start > end || end > ops.length -> false,
+                    position != 0 && (row.body.tail_count != 0 || position > row.body.parameter_count || slot >= params.length) -> false,
+                    position != 0 && (params[slot].scalar_type.contract_id & REACHABLE_BIT) != 0 -> false,
+                    _ -> {
+                        formals[index] = match position != 0 && slot < params.length {
+                            true -> Formal {
+                                    value: params[slot].id,
+                                    contract: params[slot].scalar_type.contract_id,
+                                    target: 0u64
+                                },
+                            false -> Formal { .. }
+                        };
+                        init_formals(graph, machines, params, ops, formals, index + 1)
+                    }
+                }
+            }
+        }
+    }
+
+    machine mark_reachable(
+        formals: @mutable [Formal],
+        idx: u64,
+        changed: @mutable bool8
+    ) -> bool8 {
+        transition idx >= formals.length {
+            true -> false,
+            false -> {
+                match (formals[idx].contract & REACHABLE_BIT) == 0 {
+                    true -> {
+                        formals[idx].contract = formals[idx].contract | REACHABLE_BIT;
+                        $changed = true;
+                    },
+                    false -> {}
+                };
+                true
+            }
+        }
+    }
+
+    machine assign_target(
+        formals: @mutable [Formal],
+        callee: u64,
+        target_plus_one: u64,
+        changed: @mutable bool8
+    ) -> bool8 {
+        transition callee >= formals.length || target_plus_one == 0 {
+            true -> false,
+            false -> {
+                let cur: u64 = formals[callee].target;
+                transition {
+                    cur == 0 -> {
+                        formals[callee].target = target_plus_one;
+                        $changed = true;
+                        true
+                    },
+                    cur == target_plus_one -> true,
+                    _ -> false
+                }
+            }
+        }
+    }
+
+    machine step_ops(
+        graph: @|scope|::ScalarGraph,
+        ops: @[|scalar|::ScalarOperation],
+        arguments: @[u64],
+        descriptors: @[|callables|::MachineDescriptorRow],
+        caller: u64,
+        caller_value: u64,
+        caller_contract: u64,
+        formals: @mutable [Formal],
+        changed: @mutable bool8,
+        index: u64
+    ) -> bool8
+        requires index <= ops.length
+        terminates by ops.length - index {
+        transition {
+            index == ops.length -> true,
+            (!(ops[index].external in |scalar|::ExternalCall::None)) || (!|scalar|::direct_call(ops[index].kind) && ops[index].kind != |scalar|::CALL_MACHINE) ->
+                step_ops(graph, ops, arguments, descriptors, caller, caller_value, caller_contract, formals, changed, index + 1),
+            _ -> {
+                let op: |scalar|::ScalarOperation = ops[index];
+                let ok: bool8 = match op.kind == |scalar|::CALL_MACHINE {
+                    true ->
+                        match caller_value != 0 && op.left == caller_value {
+                            true -> {
+                                let tgt: u64 = match caller < formals.length {
+                                    true -> formals[caller].target,
+                                    false -> 0u64
+                                };
+                                caller_contract == op.callee && (tgt == 0 || mark_reachable(formals, tgt - 1, changed))
+                            },
+                            false -> {
+                                let tgt: u64 = |scope|::machine_index(graph, selected_target(ops, descriptors, op.left, op.callee, 0));
+                                tgt < graph.count && mark_reachable(formals, tgt, changed)
+                            }
+                        },
+                    false -> {
+                        let callee: u64 = |scope|::machine_index(graph, op.callee);
+                        transition callee >= graph.count || callee >= graph.rows.length || !mark_reachable(formals, callee, changed) {
+                            true -> false,
+                            false -> {
+                                let position: u64 = graph.rows[callee].decl.invoked_parameter;
+                                let slot: u64 = op.argument_start +| (position -| 1);
+                                transition {
+                                    position == 0 -> true,
+                                    position > op.argument_count || slot >= arguments.length -> false,
+                                    caller_value != 0 && arguments[slot] == caller_value -> {
+                                        let tgt: u64 = match caller < formals.length {
+                                            true -> formals[caller].target,
+                                            false -> 0u64
+                                        };
+                                        tgt == 0 || assign_target(formals, callee, tgt, changed)
+                                    },
+                                    _ -> {
+                                        let tgt: u64 = |scope|::machine_index(graph, selected_target(ops, descriptors, arguments[slot], 0, 0));
+                                        tgt < graph.count && assign_target(formals, callee, tgt + 1, changed)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                };
+                transition ok {
+                    false -> false,
+                    true -> step_ops(graph, ops, arguments, descriptors, caller, caller_value, caller_contract, formals, changed, index + 1)
+                }
+            }
+        }
+    }
+
+    machine sweep_machines(
+        graph: @|scope|::ScalarGraph,
+        machines: @[|program|::MachineSummary],
+        ops: @[|scalar|::ScalarOperation],
+        arguments: @[u64],
+        descriptors: @[|callables|::MachineDescriptorRow],
+        formals: @mutable [Formal],
+        changed: @mutable bool8,
+        index: u64
+    ) -> bool8
+        requires index <= graph.count
+        terminates by graph.count - index {
+        transition {
+            index == graph.count -> true,
+            index >= machines.length || index >= formals.length -> false,
+            (formals[index].contract & REACHABLE_BIT) == 0 -> sweep_machines(graph, machines, ops, arguments, descriptors, formals, changed, index + 1),
+            _ -> {
+                let row: |program|::MachineSummary = machines[index];
+                let start: u64 = row.first_operation;
+                let end: u64 = start +| row.body.operation_count;
+                let cv: u64 = formals[index].value;
+                let cc: u64 = formals[index].contract & CONTRACT_MASK;
+                transition start > end || end > ops.length || !step_ops(graph, @ops[start..end], arguments, descriptors, index, cv, cc, formals, changed, 0) {
+                    true -> false,
+                    false -> sweep_machines(graph, machines, ops, arguments, descriptors, formals, changed, index + 1)
+                }
+            }
+        }
+    }
+
+    machine fixpoint(
+        graph: @|scope|::ScalarGraph,
+        machines: @[|program|::MachineSummary],
+        ops: @[|scalar|::ScalarOperation],
+        arguments: @[u64],
+        descriptors: @[|callables|::MachineDescriptorRow],
+        formals: @mutable [Formal],
+        fuel: u64
+    ) -> bool8
+        terminates by fuel {
+        transition fuel == 0 {
+            true -> false,
+            false -> {
+                mutable changed: bool8 = false;
+                transition !sweep_machines(graph, machines, ops, arguments, descriptors, formals, @mutable changed, 0) {
+                    true -> false,
+                    false -> {
+                        transition changed {
+                            false -> true,
+                            true -> fixpoint(graph, machines, ops, arguments, descriptors, formals, fuel - 1)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine clear_reach_bits(
+        formals: @mutable [Formal],
+        remaining: u64
+    )
+        terminates by remaining {
+        transition remaining == 0 || remaining > formals.length {
+            true -> {},
+            false -> {
+                formals[remaining - 1].contract = formals[remaining - 1].contract & CONTRACT_MASK;
+                clear_reach_bits(formals, remaining - 1)
+            }
+        }
+    }
+
+    machine finalize_formals(
+        graph: @|scope|::ScalarGraph,
+        formals: @mutable [Formal],
+        remaining: u64
+    ) -> bool8
+        terminates by remaining {
+        transition {
+            remaining == 0 -> true,
+            remaining > formals.length || remaining > graph.rows.length -> false,
+            _ -> {
+                let slot: u64 = remaining - 1;
+                formals[slot].contract = formals[slot].contract & CONTRACT_MASK;
+                transition formals[slot].value == 0 {
+                    true -> finalize_formals(graph, formals, slot),
+                    false -> {
+                        let t_plus: u64 = formals[slot].target;
+                        transition t_plus == 0 || t_plus > graph.count || t_plus > graph.rows.length {
+                            true -> false,
+                            false -> {
+                                formals[slot].target = graph.rows[t_plus - 1].decl.
+
+                                machine;
+
+                                finalize_formals(graph, formals, slot)
+                            }
+                        }
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -71,7 +358,7 @@ machine count_machine_call_sites(
     transition index == ops.length {
         true -> total,
         false -> {
-            let add: u64 = match |scalar|::direct_call(ops[index].kind) || ops[index].kind == |scalar|::CALL_MACHINE {
+            let add: u64 = match (ops[index].external in |scalar|::ExternalCall::None) && (|scalar|::direct_call(ops[index].kind) || ops[index].kind == |scalar|::CALL_MACHINE) {
                 true -> 1u64,
                 false -> 0u64
             };
@@ -269,8 +556,9 @@ machine gather(
             let start: u64 = row.first_operation;
             let end: u64 = start +| row.body.operation_count;
             transition {
-                // Folded successors have a separate parameter namespace.
-                row.body.tail_count != 0 || start > end || end > ops.length -> false,
+                // Folded successors have a separate parameter namespace when
+                // the machine itself takes an invoked callable parameter.
+                (position != 0 && row.body.tail_count != 0) || start > end || end > ops.length -> false,
                 position != 0 && (position > row.body.parameter_count || slot >= params.length) -> false,
                 _ -> {
                     let input: Formal = match position != 0 && slot < params.length {
@@ -307,7 +595,7 @@ machine collect(
     terminates by ops.length - index {
     transition {
         index == ops.length -> true,
-        !|scalar|::direct_call(ops[index].kind) && ops[index].kind != |scalar|::CALL_MACHINE ->
+        (!(ops[index].external in |scalar|::ExternalCall::None)) || (!|scalar|::direct_call(ops[index].kind) && ops[index].kind != |scalar|::CALL_MACHINE) ->
             collect(graph, ops, arguments, descriptors, caller, input, site_rows, site_count, index + 1),
         ($site_count) >= site_rows.length -> false,
         _ -> {

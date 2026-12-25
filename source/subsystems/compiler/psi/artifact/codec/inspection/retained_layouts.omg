@@ -71,6 +71,12 @@ public data Result [copy] {
     present: bool8;
     count: u64;
     range: |ranges|::ScalarInterval;
+    clause_start: u64;
+    clause_end: u64;
+    clause_result_wire_id: u64;
+    clause_param_wire_id: u64;
+    forwarded_callee: u64;
+    direct_proved: bool8;
 }
 
 public machine compact_body(
@@ -127,7 +133,13 @@ public machine compact_body(
             expression: body.result_bound.expression,
             present: body.result_bound.present,
             count: body.result_bound.count,
-            range: body.result_bound.range
+            range: body.result_bound.range,
+            clause_start: body.result_bound.clause_start,
+            clause_end: body.result_bound.clause_end,
+            clause_result_wire_id: body.result_bound.clause_result_wire_id,
+            clause_param_wire_id: body.result_bound.clause_param_wire_id,
+            forwarded_callee: body.result_bound.forwarded_callee,
+            direct_proved: body.result_bound.direct_proved
         }
     }
 }
@@ -184,6 +196,12 @@ public machine expand_body_meta_into(
     out.result_bound.present = body.result_bound.present;
     out.result_bound.count = body.result_bound.count;
     out.result_bound.range = body.result_bound.range;
+    out.result_bound.clause_start = body.result_bound.clause_start;
+    out.result_bound.clause_end = body.result_bound.clause_end;
+    out.result_bound.clause_result_wire_id = body.result_bound.clause_result_wire_id;
+    out.result_bound.clause_param_wire_id = body.result_bound.clause_param_wire_id;
+    out.result_bound.forwarded_callee = body.result_bound.forwarded_callee;
+    out.result_bound.direct_proved = body.result_bound.direct_proved;
 }
 
 // Write retained scalar metadata into a caller-owned `ScalarBodyResult`
@@ -254,7 +272,13 @@ public machine expand_body(
             expression: body.result_bound.expression,
             present: body.result_bound.present,
             count: body.result_bound.count,
-            range: body.result_bound.range
+            range: body.result_bound.range,
+            clause_start: body.result_bound.clause_start,
+            clause_end: body.result_bound.clause_end,
+            clause_result_wire_id: body.result_bound.clause_result_wire_id,
+            clause_param_wire_id: body.result_bound.clause_param_wire_id,
+            forwarded_callee: body.result_bound.forwarded_callee,
+            direct_proved: body.result_bound.direct_proved
         }
     }
 }

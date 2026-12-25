@@ -452,6 +452,7 @@ machine field_geometry(
 ) -> |abi|::ValueShape {
     let bits: u16 = match {
         |body|::is_boolean(scalar) -> 1,
+        |body|::is_float(scalar) -> scalar.width,
         scalar.tag == |body|::unsigned_type(64).tag && scalar.width <= 64 -> scalar.width,
         _ -> 0
     };
@@ -3047,9 +3048,11 @@ machine forward_fields(
 machine field_type(
     scalar: |body|::ScalarType
 ) -> u8 {
-    match |body|::is_boolean(scalar) {
-        true -> |ir|::SCALAR_TYPE_BOOL,
-        false -> |ir|::integer_type(scalar.width, scalar.signed == true)
+    match {
+        |body|::is_boolean(scalar) -> |ir|::SCALAR_TYPE_BOOL,
+        |body|::is_float(scalar) && scalar.width == 32u16 -> |ir|::SCALAR_TYPE_F32,
+        |body|::is_float(scalar) && scalar.width == 64u16 -> |ir|::SCALAR_TYPE_F64,
+        _ -> |ir|::integer_type(scalar.width, scalar.signed == true)
     }
 }
 
@@ -3487,10 +3490,7 @@ machine array_address(
                 zero == 0 || zero >= |ir|::MAX_ABSTRACT_VREGS -> false,
                 _ -> {
                     locals.next_register = zero + 1;
-                    let ty: u8 = match |body|::is_boolean(scalar) {
-                        true -> |ir|::SCALAR_TYPE_BOOL,
-                        false -> |ir|::integer_type(scalar.width, scalar.signed == true)
-                    };
+                    let ty: u8 = field_type(scalar);
                     let step: FieldStep = emit_read(zero, ty, $cursor, false, 0, scalar, operations);
                     $cursor = step.next_dest;
                     step.ok && populate(locals, zext, fields_buf, homes_buf, arrays_buf, field, stride, @arguments[..0], zero, 0, operations, cursor, extent)

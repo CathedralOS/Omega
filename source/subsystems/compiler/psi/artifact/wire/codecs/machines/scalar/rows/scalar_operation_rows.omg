@@ -133,7 +133,9 @@ machine read_operations_loop(
                             cursor_position.offset = produced.offset;
                             produced.prefix.slot_id = |local_records|::local_id(locals, produced.prefix.slot_id);
                         },
-                        false -> {}
+                        false -> {
+                            produced.prefix.slot_id = 0;
+                        }
                     };
                     let result: |scalar|::ScalarValue = match unit || storage {
                         true -> |scalar|::ScalarValue { id: 0, scalar_type: |scalar|::unit_result_type() },

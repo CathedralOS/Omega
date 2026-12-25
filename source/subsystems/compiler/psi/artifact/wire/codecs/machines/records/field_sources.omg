@@ -296,10 +296,10 @@ machine parameter(
     transition {
         place == 0 || place >(span.count as u64) || slot >= records.count || slot >= record_rows.length -> |conditions|::Term::Invalid,
         record_rows[slot].place != place || field >= record_rows[slot].count -> |conditions|::Term::Invalid,
-        // Only the shared descriptor can bypass the backward walk.
-        // A mutable field reaches this point only at entry after every
-        // intervening store, copy and call has been accounted for.
-        descriptor && record_rows[slot].access != |tags|::ACCESS_SHARED_BORROW -> |conditions|::Term::Invalid,
+        // A byte-view descriptor's length (`field == 1`) is immutable for the
+        // whole invocation for both `@[u8]` and `@mutable [u8]` parameters.
+        descriptor && record_rows[slot].access != |tags|::ACCESS_SHARED_BORROW && record_rows[slot].access != |tags|::ACCESS_MUTABLE_BORROW ->
+            |conditions|::Term::Invalid,
         record_rows[slot].access == |tags|::ACCESS_WRITE_ONLY_BORROW -> |conditions|::Term::Invalid,
         _ -> |conditions|::Term::Field { place: place, slot: field }
     }

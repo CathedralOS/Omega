@@ -1283,3 +1283,92 @@ public machine test_move_fields_preserves_moved_record_field_bytes_twins(
     );
     require_ok(!bad_step.ok);
 }
+
+public machine test_zeroed_record_fields_float_twins(
+    bufs: @mutable BridgeLookupTestBufs
+)
+    satisfies PsiartToAdmittedInputTests::run
+    crashes? Trap {
+    mutable locals: |record_fields|::LocalFields;
+    locals.next_register = 10u64;
+    locals.layout.place_count = 2u64;
+    locals.layout.field_count = 3u64;
+    let f32_ty: |scalar_body|::ScalarType = |scalar_body|::float_type(32u16);
+    let f64_ty: |scalar_body|::ScalarType = |scalar_body|::float_type(64u16);
+    let unit_ty: |scalar_body|::ScalarType = |scalar_body|::unit_result_type();
+    locals.layout.first[0u64] = 0u16;
+    locals.layout.fields[0u64] = f32_ty;
+    locals.layout.fields[1u64] = f64_ty;
+
+    mutable zext: [u8; |record_fields|::LOCAL_ZERO_EXT_CAPACITY];
+    mutable fields_buf: [|record_fields|::FieldBytes; |record_fields|::MAX_RECORD_FIELDS];
+    mutable homes_buf: [|record_fields|::RecordHome; |record_fields|::LOCAL_HOMES_CAPACITY];
+    mutable arrays_buf: [|record_fields|::ArrayHome; |record_fields|::LOCAL_HOMES_CAPACITY];
+    mutable empty_records: |record_inputs|::Table;
+    mutable empty_record_rows: [|record_inputs|::Input; 0];
+    let empty_args: [u64; 1] = [0u64];
+    let no_rt: |scalar_body|::RuntimeIndex = |scalar_body|::RuntimeIndex { .. };
+
+    let zero_op: |scalar_body|::ScalarOperation = |scalar_body|::ScalarOperation {
+        id: 1u64,
+        kind: |structural|::OP_ESTABLISH_ZEROED_STRUCTURAL,
+        left: 1u64,
+        right: 1u64,
+        constant: 2u64,
+        result: |scalar_body|::ScalarValue { id: 0u64, scalar_type: unit_ty },
+        ..
+    };
+
+    // Positive twin: f32 + f64 zeroed structural home aligns f64 at offset 8 with alignment 8.
+    let ok_step: |record_fields|::FieldStep = |record_fields|::lower(
+        @empty_records,
+        @empty_record_rows[..],
+        @empty_args[..],
+        @mutable locals,
+        @mutable zext[..],
+        @mutable fields_buf[..],
+        @mutable homes_buf[..],
+        @mutable arrays_buf[..],
+        zero_op,
+        no_rt,
+        |abstract_ir|::SCALAR_TYPE_UNIT,
+        true,
+        0u64,
+        @bufs.input_program,
+        @mutable bufs.ad_ops[..]
+    );
+    require_ok(ok_step.ok && homes_buf[0u64].count == 2u64 && homes_buf[0u64].alignment == 8u16);
+    require_ok(fields_buf[0u64].byte_offset == 0u32 && fields_buf[0u64].byte_size == 4u32);
+    require_ok(fields_buf[1u64].byte_offset == 8u32 && fields_buf[1u64].byte_size == 8u32);
+
+    // Negative twin: unknown scalar field type fails closed.
+    locals.layout.first[1u64] = 2u16;
+    locals.layout.fields[2u64] = |scalar_body|::unknown_type();
+    let bad_op: |scalar_body|::ScalarOperation = |scalar_body|::ScalarOperation {
+        id: 2u64,
+        kind: |structural|::OP_ESTABLISH_ZEROED_STRUCTURAL,
+        left: 2u64,
+        right: 1u64,
+        constant: 1u64,
+        result: |scalar_body|::ScalarValue { id: 0u64, scalar_type: unit_ty },
+        ..
+    };
+    let bad_step: |record_fields|::FieldStep = |record_fields|::lower(
+        @empty_records,
+        @empty_record_rows[..],
+        @empty_args[..],
+        @mutable locals,
+        @mutable zext[..],
+        @mutable fields_buf[..],
+        @mutable homes_buf[..],
+        @mutable arrays_buf[..],
+        bad_op,
+        no_rt,
+        |abstract_ir|::SCALAR_TYPE_UNIT,
+        true,
+        0u64,
+        @bufs.input_program,
+        @mutable bufs.ad_ops[..]
+    );
+    require_ok(!bad_step.ok);
+}

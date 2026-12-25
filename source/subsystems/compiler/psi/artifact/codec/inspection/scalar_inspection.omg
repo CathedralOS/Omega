@@ -2,6 +2,7 @@ use publication/canonical_publish.omg as canon;
 use {psi_artifact_wire}/codecs/sections/calling/callable_and_contract_catalog.omg as callables;
 use {psi_artifact_wire}/codecs/sections/contracts/proof_and_crash_catalog.omg as proof_crash;
 use {psi_artifact_wire}/codecs/machines/scalar/calls/scalar_requirements.omg as conditions;
+use {psi_artifact_wire}/codecs/machines/records/edge_predicates.omg as guarantees;
 use {psi_artifact_wire}/codecs/machines/records/record_obligations.omg as obligations;
 use {psi_artifact_wire}/codecs/machines/records/closed_callbacks.omg as closed_cb;
 use {psi_artifact_wire}/codecs/sections/contracts/prelude_and_proof_scope_catalog.omg as prelude;
@@ -2735,7 +2736,9 @@ machine close_scalar_in_slices(
             InspectionStatus::UnsupportedShape,
         !|callbacks|::resolve(@scratch.graph, @scratch.summary, @machines[..], parameters, operations, arguments, @callable_descriptors[..module.counts.callable_descriptor_count], formals) ->
             InspectionStatus::UnsupportedShape,
-        !call_rows_slices(@scratch.graph, graph_sites, @machines[..], heads, folded_by, formals, visits, open, @mutable discovered, @mutable open_count, operations, @callable_descriptors[..module.counts.callable_descriptor_count], 0) || !linked_slices(bytes, scalar_invariants, @scratch.graph, graph_progress, loans, heads, wrappers, saved, @visits[..], @mutable scratch.summary, @machines[..], @block_rows[..], @block_params[..], @record_rows[..], @rt_rows[..], @rr_rows[..], expr_rows, @domain_rows[..], @selection_rows[..], @route_rows[..], parameters, operations, arguments, @mutable scratch.row_scratch, @mutable scratch.callee_scratch, 0) ->
+        !call_rows_slices(@scratch.graph, graph_sites, @machines[..], heads, folded_by, formals, visits, open, @mutable discovered, @mutable open_count, operations, @callable_descriptors[..module.counts.callable_descriptor_count], 0) ->
+            InspectionStatus::UnsupportedShape,
+        !linked_slices(bytes, scalar_invariants, @scratch.graph, graph_progress, loans, heads, wrappers, saved, @visits[..], @mutable scratch.summary, @machines[..], @block_rows[..], @block_params[..], @record_rows[..], @rt_rows[..], @rr_rows[..], expr_rows, @domain_rows[..], @selection_rows[..], @route_rows[..], parameters, operations, arguments, @mutable scratch.row_scratch, @mutable scratch.callee_scratch, 0) ->
             InspectionStatus::UnsupportedShape,
         !|inputs|::resolve_loans(@loans[..], @mutable scratch.summary.blocks.records, record_rows, |inputs|::MAX_INPUTS) -> InspectionStatus::UnsupportedShape,
         !|components|::publish_groups_in_slices(visits, scratch.summary.count, machines, 0) -> InspectionStatus::UnsupportedShape,
@@ -2861,15 +2864,9 @@ machine bodies(
                             false,
                         body.has_safety_obligations && !bind_operation_seals(section, keys, goals, work, owner, @mutable summary.blocks.proofs, proof_rows, @summary.blocks.runtime_indices, @rt_rows[..], @mutable operations[first_operation..first_operation + body.operation_count], 0) ->
                             false,
-                        // Rust mints Trap coverage obligations at trapping operations
-                        // as well as explicit exits. A declaration alone is insufficient.
-                        // Older scalar writers omitted owners for crash sites.
                         needs_owner && !machine_row.owns_obligations -> false,
-                        body.result_bound.present && declared_invariant -> false,
-                        // Argument transfers already passed check_transfer. An explicit
-                        // predicate still needs its own edge and substitution proof.
                         arrival_only && !declared_invariant && !body.has_runtime_arrival -> false,
-                        declared_invariant && !|scalar|::proves_dispatch_arrival_with_rt(bytes, invariants, owner, @summary.blocks, @block_rows[..], @block_params[..], @rt_rows[..], body, @operations[first_operation..oc], arguments) ->
+                        declared_invariant && !|scalar|::proves_dispatch_arrival_with_records(bytes, invariants, owner, @summary.blocks, @block_rows[..], @block_params[..], @record_rows[..], @rt_rows[..], local_places, body, @operations[first_operation..oc], arguments) ->
                             false,
                         !|retained|::retain_clauses(@mutable summary.layouts, @body.requirements, @mutable requirements) -> false,
                         !|retained|::retain_clauses(@mutable summary.layouts, @body.result_bound.exit_conditions, @mutable exits) -> false,
@@ -3232,7 +3229,8 @@ machine linked_slices(
         machine_index >= machines.length -> false,
         _ -> {
             saved.count = 0u64;
-            transition load_machine_into(summary, machines, machine_index, row) && row.body.ok && (row.body.requirements.count == 0 || !matches_entry(
+            transition load_machine_into(summary, machines, machine_index, row) && row.body.ok && (row.body.result_bound.forwarded_callee == 0
+                    || verify_forwarded_result_bound(bytes, machines, machine_index, 8u64)) && (row.body.requirements.count == 0 || !matches_entry(
                     summary.entry,
                     row.id
                 )) && row.first_operation <= ops.length && row.body.operation_count <= ops.length - row.first_operation && row.first_parameter <= params.length
@@ -3310,6 +3308,68 @@ machine linked_slices(
                         machine_index + 1
                     ),
                 _ -> false
+            }
+        }
+    }
+
+    machine verify_forwarded_result_bound(
+        bytes: @[u8],
+        machines: @[MachineSummary],
+        caller_index: u64,
+        hops: u64
+    ) -> bool8
+        terminates by hops {
+        transition hops == 0 || caller_index >= machines.length {
+            true -> false,
+            false -> {
+                let caller_row: MachineSummary = machines[caller_index];
+                let caller: |retained|::Result = caller_row.body.result_bound;
+                let callee_id: u64 = caller.forwarded_callee;
+                transition callee_id == 0 {
+                    true -> true,
+                    false -> {
+                        let callee_index: u64 = find_machine_by_id(machines, callee_id, 0);
+                        transition {
+                            callee_index >= machines.length -> false,
+                            callee_index == caller_index -> caller.direct_proved && caller_row.body.termination_guaranteed,
+                            _ -> {
+                                let callee_row: MachineSummary = machines[callee_index];
+                                let callee: |retained|::Result = callee_row.body.result_bound;
+                                let ok_hop: bool8 = callee.present && callee.count == caller.count && |guarantees|::forwarded_clauses_match(
+                                    bytes,
+                                    caller.clause_start,
+                                    caller.clause_end,
+                                    callee.clause_start,
+                                    callee.clause_end,
+                                    caller.count,
+                                    caller.clause_result_wire_id,
+                                    callee.clause_result_wire_id,
+                                    caller.clause_param_wire_id,
+                                    callee.clause_param_wire_id
+                                );
+                                transition {
+                                    !ok_hop -> false,
+                                    callee.forwarded_callee == 0 -> true,
+                                    _ -> verify_forwarded_result_bound(bytes, machines, callee_index, hops - 1)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        machine find_machine_by_id(
+            machines: @[MachineSummary],
+            wanted: u64,
+            idx: u64
+        ) -> u64
+            requires idx <= machines.length
+            terminates by machines.length - idx {
+            transition {
+                idx == machines.length -> machines.length,
+                machines[idx].id == wanted -> idx,
+                _ -> find_machine_by_id(machines, wanted, idx + 1)
             }
         }
     }
