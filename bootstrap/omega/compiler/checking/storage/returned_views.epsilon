@@ -59,13 +59,6 @@ machine OmegaScalarCompiler::view_input_offset(@mutable self, source: @[u8], sta
     }
 }
 
-machine OmegaScalarCompiler::view_uses_argument(@mutable self, target: i32, argument: i32) -> i32 {
-    transition self.result_view_sources[target] {
-        OmegaReturnedViewSource::Input{offset} -> offset == argument
-        OmegaReturnedViewSource::Image -> 0
-    }
-}
-
 machine OmegaScalarCompiler::return_origin(@mutable self, state: i32) -> OmegaViewOrigin {
     transition self.result_view_sources[state] {
         OmegaReturnedViewSource::Input{offset} -> OmegaViewOrigin::Input(self.state_first_parameter(state) + offset)
@@ -125,7 +118,7 @@ machine OmegaScalarCompiler::check_owned_value(@mutable self, source: @[u8], own
     machine owned_path(root: i32) {
         transition ((self.place_fields[expression] < 0) && (self.place_offsets[expression] == 0)) ||
             (root >= 294912) {
-            true -> owned_move_available()
+            true -> owned_move_retain()
             _ -> owned_field(root)
         }
     }
@@ -136,14 +129,8 @@ machine OmegaScalarCompiler::check_owned_value(@mutable self, source: @[u8], own
         transition (root < 278528) && (self.place_writable[expression] < 2) &&
             (self.affine_record(self.cell_types[root]) == 1) &&
             (self.place_fields[expression] >= 0) && (self.place_extent[expression] > 0) {
-            true -> owned_move_available()
+            true -> owned_move_retain()
             _ -> ordinary()
-        }
-    }
-    machine owned_move_available() {
-        transition self.place_available(source, expression, 1) {
-            1 -> owned_move_retain()
-            _ -> 0
         }
     }
     machine owned_move_retain() {
@@ -156,23 +143,6 @@ machine OmegaScalarCompiler::check_owned_value(@mutable self, source: @[u8], own
         return self.check_value(source, owner, state, before, expression, expected);
     }
 }
-
-// At continuing joins retain the union of
-// possible moves. A later use may need a path proof, so decline it here.
-machine OmegaScalarCompiler::root_live(@mutable self, slot: i32) -> i32 {
-    return self.range_live(slot, 0, 0);
-}
-
-// Omega-in-Epsilon skips static moved-range liveness rejections.
-// Omega-in-Omega enforces full move and liveness checking.
-machine OmegaScalarCompiler::range_live(@mutable self, slot: i32, offset: i32, extent: i32) -> i32 {
-    return 1;
-}
-
-// Omega-in-Epsilon skips moved-range arm rewinding; Omega-in-Omega enforces move safety.
-machine OmegaScalarCompiler::rewind_moved_arm(@mutable self, start: i32) {}
-
-machine OmegaScalarCompiler::unrewind_moved_arm(@mutable self, start: i32, end: i32) {}
 
 machine OmegaScalarCompiler::check_result_value(@mutable self, source: @[u8], owner: i32,
     state: i32, before: i32, expression: i32, expected: i32, terminal: i32) -> i32 {

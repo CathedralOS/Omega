@@ -353,9 +353,7 @@ machine OmegaScalarCompiler::check_place_syntax(
         }
     }
     machine unconstrained(row: OmegaExpressionSyntax, offset: i32, declaration: i32, field: i32) {
-        transition (self.affine_record(self.field_types[field]) == 1) &&
-            (self.record_path_unconstrained(source, expression,
-                self.view_cell_type(self.place_roots[expression]), declaration) == 1) {
+        transition self.affine_record(self.field_types[field]) == 1 {
             true -> placement(row, offset, declaration, field)
             _ -> unsupported()
         }
@@ -386,45 +384,18 @@ machine OmegaScalarCompiler::check_place_syntax(
     machine selected_field(field: i32) {
         self.place_types[expression] = self.field_types[field];
         self.place_extent[expression] = self.field_extents[field];
-        return self.range_live(self.place_roots[expression], self.place_offsets[expression], self.place_extent[expression]);
+        return 1;
     }
     machine retain(kind: i32) {
         self.place_types[expression] = kind;
         self.place_extent[expression] = self.type_size(source, kind);
-        return self.root_live(self.place_roots[expression]);
+        return 1;
     }
     machine unsupported() { self.record_incomplete(4, self.diagnostic_offset); return 0; }
     machine missing(coordinate: i32) { self.record_reject(-1, 4, coordinate); return 0; }
 }
 
-// Shared loans permit overlapping reads. An exclusive loan covers its
-// backing range while later arguments are checked, including by-value reads.
-machine OmegaScalarCompiler::place_available(
-    @mutable self, source: @[u8], expression: i32, access: i32
-) -> i32 {
-    return self.backing_available(self.place_roots[expression], self.place_offsets[expression],
-        self.place_extent[expression], access);
-}
-
-machine OmegaScalarCompiler::backing_available(@mutable self, root_slot: i32, offset: i32, extent: i32, access: i32) -> i32 {
-    return self.check_backing(root_slot, offset, extent, access, 0);
-}
-
-// Skip static borrow-overlap and retired-range rejections in Omega-in-Epsilon.
-// Omega-in-Omega enforces full borrow, loan, and move safety.
-machine OmegaScalarCompiler::check_backing(
-    @mutable self, root_slot: i32, offset: i32, extent: i32, access: i32, tag_read: i32
-) -> i32 {
-    return 1;
-}
-
 machine OmegaScalarCompiler::check_place_value(
-    @mutable self, source: @[u8], state_index: i32, before: i32, expression: i32, expected: i32
-) -> i32 {
-    return self.check_place_value_inner(source, state_index, before, expression, expected);
-}
-
-machine OmegaScalarCompiler::check_place_value_inner(
     @mutable self, source: @[u8], state_index: i32, before: i32, expression: i32, expected: i32
 ) -> i32 {
     transition self.check_place(source, state_index, before, expression, 0) {
@@ -455,14 +426,8 @@ machine OmegaScalarCompiler::check_place_value_inner(
     }
     machine copy() {
         transition self.type_copy(source, expected) {
-            1 -> available()
-            _ -> unsupported()
-        }
-    }
-    machine available() {
-        transition self.place_available(source, expression, 0) {
             1 -> retain()
-            _ -> 0
+            _ -> unsupported()
         }
     }
     machine retain() { self.value_kinds[expression] = OmegaCheckedValueKind::Place; return 1; }
@@ -492,10 +457,10 @@ machine OmegaScalarCompiler::fixed_array_length_of_type(@mutable self, source: @
 }
 
 // Resolve `<place-or-const>.length` when the prefix designates a fixed array
-// `[T; N]` (or reference to one). Returns N >= 0 on match, -1 when the path
-// is not a fixed-array `.length`, or -2 when liveness/borrowing already failed.
+// `[T; N]` (or reference to one). Returns N >= 0 on match, or -1 when the path
+// is not a fixed-array `.length`.
 machine OmegaScalarCompiler::resolve_path_fixed_array_length(
-    @mutable self, source: @[u8], state_index: i32, before: i32, expression: i32, check_live: i32
+    @mutable self, source: @[u8], state_index: i32, before: i32, expression: i32
 ) -> i32 {
     transition self.parser.expressions[expression].kind {
         OmegaExpressionKind::Path -> check_shape(self.parser.expressions[expression])
@@ -530,14 +495,8 @@ machine OmegaScalarCompiler::resolve_path_fixed_array_length(
     }
     machine unqualified_cell(row: OmegaExpressionSyntax, first: OmegaRelativeSpan, cell: i32) {
         transition cell >= 0 {
-            true -> place_live(row, cell)
-            _ -> check_const(row, self.resolve_declaration(source, first.start, first.end, OmegaDeclarationKind::Const), 1)
-        }
-    }
-    machine place_live(row: OmegaExpressionSyntax, cell: i32) {
-        transition (check_live == 0) || (self.root_live(cell) == 1) {
             true -> place_binding(row, cell)
-            _ -> -2
+            _ -> check_const(row, self.resolve_declaration(source, first.start, first.end, OmegaDeclarationKind::Const), 1)
         }
     }
     machine place_binding(row: OmegaExpressionSyntax, cell: i32) {
@@ -607,14 +566,8 @@ machine OmegaScalarCompiler::resolve_path_fixed_array_length(
     machine finish_place(cell: i32, kind: i32, byte_off: i32, extent: i32) {
         let count: i32 = self.fixed_array_length_of_type(source, kind);
         transition count >= 0 {
-            true -> finish_place_avail(cell, byte_off, extent, count)
-            _ -> -1
-        }
-    }
-    machine finish_place_avail(cell: i32, byte_off: i32, extent: i32, count: i32) {
-        transition (check_live == 0) || (self.backing_available(cell, byte_off, extent, 0) == 1) {
             true -> count
-            _ -> -2
+            _ -> -1
         }
     }
     machine const_qualified(row: OmegaExpressionSyntax) {
@@ -760,8 +713,7 @@ machine OmegaScalarCompiler::check_borrow(
     }
     machine scalar_field(owner_type: i32) {
         transition (self.place_fields[place_expression] >= 0) &&
-            (self.place_extent[place_expression] == 8) &&
-            ((access == 0) || (self.record_path_unconstrained(source, place_expression, owner_type, -1) == 1)) {
+            (self.place_extent[place_expression] == 8) {
             true -> available()
             _ -> unsupported()
         }
@@ -773,22 +725,6 @@ machine OmegaScalarCompiler::check_borrow(
     }
     machine rejected() { self.record_reject(-1, 4, coordinate); return 0; }
     machine unsupported() { self.record_incomplete(4, coordinate); return 0; }
-}
-
-// Record-field invariant constraints are checked by Omega-in-Omega.
-machine OmegaScalarCompiler::record_path_unconstrained(
-    @mutable self, source: @[u8], expression: i32, owner_type: i32, payload_owner: i32
-) -> i32 {
-    return 1;
-}
-
-// The first predicate solver discharges only a literal upper bound or a read
-// of a field with an equal/stronger declared bound. No mutable flow snapshot is
-// retained across a call; all admitted writes preserve these declared facts.
-machine OmegaScalarCompiler::check_field_bound(
-    @mutable self, source: @[u8], field: i32, expression: i32
-) -> i32 {
-    return 1;
 }
 
 // An expected array supplies each element's exact type and the required count.
@@ -1041,12 +977,6 @@ machine OmegaScalarCompiler::check_record_literal(
     }
     machine value(row: OmegaStructLiteralSyntax, offset: i32, field: OmegaStructLiteralFieldSyntax, slot: i32) {
         transition self.check_owned_value(source, owner, state_index, before, field.value, self.field_types[slot], 0) {
-            1 -> bound(row, offset, field, slot)
-            _ -> 0
-        }
-    }
-    machine bound(row: OmegaStructLiteralSyntax, offset: i32, field: OmegaStructLiteralFieldSyntax, slot: i32) {
-        transition self.check_field_bound(source, slot, field.value) {
             1 -> retained_field(row, offset, slot)
             _ -> 0
         }
@@ -1793,14 +1723,6 @@ machine OmegaScalarCompiler::check_index_bound(
         return 1;
     }
     machine rejected() { self.record_reject(-1, 4, self.diagnostic_offset); return 0; }
-}
-
-machine OmegaScalarCompiler::retain_index_loan(@mutable self, expression: i32, access: i32) -> i32 {
-    return 1;
-}
-
-machine OmegaScalarCompiler::retain_place_loan(@mutable self, expression: i32, access: i32) -> i32 {
-    return 1;
 }
 
 // The checked plan captures backing before evaluating its selector. An indexed

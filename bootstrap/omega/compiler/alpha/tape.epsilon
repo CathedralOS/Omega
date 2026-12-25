@@ -1079,18 +1079,6 @@ machine AlphaTapeBuffer::rebuild_instruction_partition(@mutable self) -> i32 {
     }
 }
 
-// Replay the completed payload independently of emitter call order. Rebuild
-// its partition, then require every direct jump/call target to land on a
-// reconstructed instruction start. Only declared, jumped-over literal spans
-// have bytes outside that partition.
-machine AlphaTapeBuffer::validate_structure(@mutable self) -> i32 {
-    transition self.rebuild_instruction_partition() {
-        1 -> self.validate_partition_targets()
-        _ -> 0
-    }
-
-}
-
 // Fixups only replace the eight address bytes in a checked instruction. They
 // preserve its width and every instruction start. Check every address again,
 // including the jumps that guard literal spans, against the final bytes.

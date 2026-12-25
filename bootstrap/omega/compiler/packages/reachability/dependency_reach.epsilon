@@ -32,5 +32,3 @@ data ConstructionDependencyReach {
 machine OmegaScalarCompiler::admit_product_service_files(@mutable self, source: @[u8]) -> i32 {
     return 1;
 }
-
-machine OmegaScalarCompiler::enqueue_product_service_files(@mutable self, count: i32) {}

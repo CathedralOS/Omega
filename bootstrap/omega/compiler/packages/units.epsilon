@@ -1077,30 +1077,6 @@ machine OmegaScalarCompiler::retain_construction_data_fields(@mutable self, sour
     }
 }
 
-machine OmegaScalarCompiler::retain_construction_field_types(@mutable self, source: @[u8], unit: i32) {
-    transition true { true -> fields(self.construction.units[unit].field_count, self.construction.units[unit + 1].field_count) }
-    machine fields(index: i32, limit: i32) {
-        transition index < limit {
-            true -> field(index, limit)
-            _ -> payloads(self.construction.units[unit].payload_count, self.construction.units[unit + 1].payload_count)
-        }
-    }
-    machine field(index: i32, limit: i32) {
-        self.retain_record_field(source, index, self.parser.data_fields[index]);
-        transition true { true -> fields(index + 1, limit) }
-    }
-    machine payloads(index: i32, limit: i32) {
-        transition index < limit {
-            true -> payload(index, limit)
-            _ -> {}
-        }
-    }
-    machine payload(index: i32, limit: i32) {
-        self.retain_construction_field(source, 65536 + index, self.parser.data_payload_fields[index].type_reference);
-        transition true { true -> payloads(index + 1, limit) }
-    }
-}
-
 // An array stored in a nominal field receives a persistent row. Local
 // arrays still use the current file's type references. Scalar array elements
 // share their own resolved row across all outer arrays and slices.
@@ -1317,22 +1293,6 @@ machine OmegaScalarCompiler::parse_construction_file_deferred(@mutable self, sou
     parser.append_demanded_unit(source[0..parser.sources.units[unit].end], parser.sources.units[unit].start, preflight);
     parser.defer_free_bodies = 0;
     self.parser = parser;
-}
-
-// The scalar unit adapter can consume one default-build application.
-// Never discard resolved dependencies or bypass a local Build by selecting
-// a .omg file directly. The full request entry retains its coverage refusal.
-machine OmegaRequestStructure::application_units(@mutable self, request: @[u8]) -> i32 {
-    transition (self.complete == 1) && (self.package_count == 1) && (self.root_role == 2) {
-        true -> build()
-        _ -> -1
-    }
-    machine build() {
-        transition omega_request_u32(request, self.owners[self.root_package].build_offset) {
-            2 -> self.owners[self.root_package].role_offset
-            _ -> -1
-        }
-    }
 }
 
 // Loaders check each snapshot and its edges after the shape pass.

@@ -349,23 +349,10 @@ machine OmegaScalarCompiler::retain_array_slice_loan(
     transition ((access == 0) && (self.place_writable[collection] < 2)) ||
         ((access == 1) && (self.place_writable[collection] == 1)) ||
         ((access == 2) && (self.place_writable[collection] >= 1)) {
-        true -> available()
+        true -> 1
         _ -> unwritable()
     }
-    machine available() {
-        transition subrange_expr >= 0 {
-            true -> 1
-            _ -> 1
-        }
-    }
     machine unwritable() { self.record_reject(-1, 4, self.diagnostic_offset); return 0; }
-}
-
-machine OmegaScalarCompiler::retain_descriptor_subrange_loan(
-    @mutable self, source: @[u8], state_index: i32, before: i32,
-    expression: i32, collection: i32, slot: i32, expected: i32
-) -> i32 {
-    return 1;
 }
 
 machine OmegaScalarCompiler::check_slice_subrange(
@@ -414,7 +401,7 @@ machine OmegaScalarCompiler::check_slice_subrange(
     }
     machine retain_loan(slot: i32, saved_diag: i32) {
         self.diagnostic_offset = saved_diag;
-        return self.retain_descriptor_subrange_loan(source, state_index, before, expression, collection, slot, expected);
+        return 1;
     }
     machine unsupported() { self.record_incomplete(4, self.diagnostic_offset); return 0; }
 }
@@ -761,12 +748,9 @@ machine OmegaScalarCompiler::check_slice_index_place(@mutable self, source: @[u8
     }
     machine selector(elem: i32) {
         transition self.check_slice_index_bound(source, state, before, row, slot) {
-            1 -> available(elem)
+            1 -> retain(elem)
             _ -> incomplete()
         }
-    }
-    machine available(elem: i32) {
-        transition self.backing_available(slot, 0, 16, access) { 1 -> retain(elem) _ -> 0 }
     }
     machine retain(elem: i32) {
         let slice_kind: i32 = self.view_cell_type(slot);

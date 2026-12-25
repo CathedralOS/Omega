@@ -50,15 +50,9 @@ machine OmegaScalarCompiler::check_signatures(@mutable self, source: @[u8], owne
             OmegaMachineClauseKind::Terminates -> clause(index, cursor + 1, end)
             OmegaMachineClauseKind::MayCrash -> clause(index, cursor + 1, end)
             OmegaMachineClauseKind::MustCrash -> clause(index, cursor + 1, end)
-            OmegaMachineClauseKind::Reaches -> nested_reach(index, cursor, end)
+            OmegaMachineClauseKind::Reaches -> clause(index, cursor + 1, end)
             OmegaMachineClauseKind::EventualTermination -> clause(index, cursor + 1, end)
             _ -> unsupported(self.parser.machine_clauses[cursor].start)
-        }
-    }
-    machine nested_reach(index: i32, cursor: i32, end: i32) {
-        transition self.check_reach_clause(source, index, 0, cursor) {
-            1 -> clause(index, cursor + 1, end)
-            _ -> 0
         }
     }
     machine result(index: i32) {
@@ -941,7 +935,7 @@ machine OmegaScalarCompiler::compile_closed_units(@mutable self, source: @[u8], 
         let clause: OmegaMachineClauseSyntax = self.parser.machine_clauses[cursor];
         transition clause.kind {
             OmegaMachineClauseKind::Satisfies -> satisfaction(index, cursor, end)
-            OmegaMachineClauseKind::Reaches -> reach_ceiling(index, cursor, end)
+            OmegaMachineClauseKind::Reaches -> machine_clauses(index, cursor + 1, end)
             OmegaMachineClauseKind::Blocks -> block_ceiling(index, cursor, end, 1)
             OmegaMachineClauseKind::BlocksFalse -> block_ceiling(index, cursor, end, 0)
             OmegaMachineClauseKind::Terminates -> machine_clauses(index, cursor + 1, end)
@@ -959,12 +953,6 @@ machine OmegaScalarCompiler::compile_closed_units(@mutable self, source: @[u8], 
     }
     machine declared_crash(index: i32, cursor: i32, end: i32) {
         transition true { true -> machine_clauses(index, cursor + 1, end) }
-    }
-    machine reach_ceiling(index: i32, cursor: i32, end: i32) {
-        transition self.check_reach_clause(source, self.parser.machine_items[index].first_state, self.parser.machine_items[index].is_public, cursor) {
-            1 -> machine_clauses(index, cursor + 1, end)
-            _ -> {}
-        }
     }
     machine block_ceiling(index: i32, cursor: i32, end: i32, bound: i32) {
         // Blocking ceilings are enforced by Omega-in-Omega.
