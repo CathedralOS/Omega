@@ -88,7 +88,7 @@ public machine append_dynamic_installed_target(
             let skip_clear: bool8 = !workspace.initialized && !sources.calling_page_dirty;
             workspace.initialized = true;
             sources.calling_page_dirty = true;
-            let binding: |vocabulary|::Binding = project_installed_entry_in(
+            let binding: |vocabulary|::Binding = project_installed_entry_paged(
                 slot,
                 @sources.contracts,
                 source_bytes,
@@ -144,7 +144,7 @@ public machine append_installed_target(
             let skip_clear: bool8 = !workspace.initialized && !sources.calling_page_dirty;
             workspace.initialized = true;
             sources.calling_page_dirty = true;
-            let binding: |vocabulary|::Binding = project_installed_entry_in(
+            let binding: |vocabulary|::Binding = project_installed_entry_paged(
                 slot,
                 @sources.contracts,
                 @sources.bytes[..],
@@ -269,6 +269,199 @@ public machine select_installed_entry(
                 workspace
             ),
         false -> |frontend|::Selection::InvalidSource
+    }
+}
+
+machine project_installed_entry_paged(
+    slot: |targets|::EntrySlotInfo,
+    sources: @|seed|::EntryContractSeeds,
+    bytes: @[u8],
+    generation: u32,
+    already_clean: bool8,
+    workspace: @mutable |frontend|::Workspace,
+    surface: @mutable |projection|::LocalSurface,
+    calling_page: @mutable |syntax|::ParsedText,
+    helpers: @mutable |plans|::Shapes,
+    storage: @mutable |storage_parent|::Page,
+    names: @mutable |identity|::Names
+) -> |vocabulary|::Binding
+    reaches |vm|::OsPageMemory
+    crashes? Trap {
+    transition |vm_pages|::allocate_zeroed::<|plans|::EntryPlanScratch>(1u64) {
+        |vm_pages|::ZeroedAllocation::Failed -> |vocabulary|::Binding::Refused,
+        |vm_pages|::ZeroedAllocation::Ready { storage as owned } -> {
+            mutable scratch_buf: |vm_pages|::PageBuffer<|plans|::EntryPlanScratch> = move owned;
+            let slots: @mutable [|plans|::EntryPlanScratch] = |vm_pages|::as_mut_slice::<|plans|::EntryPlanScratch>(@mutable scratch_buf);
+            let result: |vocabulary|::Binding = match slots.length > 0u64 {
+                true ->
+                    project_installed_entry_with_scratch(
+                        slot,
+                        sources,
+                        bytes,
+                        generation,
+                        already_clean,
+                        workspace,
+                        surface,
+                        calling_page,
+                        helpers,
+                        storage,
+                        names,
+                        @mutable slots[0]
+                    ),
+                false -> |vocabulary|::Binding::Refused
+            };
+            |vm_pages|::release_plain::<|plans|::EntryPlanScratch>(move scratch_buf);
+            result
+        }
+    }
+}
+
+machine project_installed_entry_with_scratch(
+    slot: |targets|::EntrySlotInfo,
+    sources: @|seed|::EntryContractSeeds,
+    bytes: @[u8],
+    generation: u32,
+    already_clean: bool8,
+    workspace: @mutable |frontend|::Workspace,
+    surface: @mutable |projection|::LocalSurface,
+    calling_page: @mutable |syntax|::ParsedText,
+    helpers: @mutable |plans|::Shapes,
+    storage: @mutable |storage_parent|::Page,
+    names: @mutable |identity|::Names,
+    scratch: @mutable |plans|::EntryPlanScratch
+) -> |vocabulary|::Binding
+    reaches |vm|::OsPageMemory
+    crashes? Trap {
+    match already_clean {
+        true -> {},
+        false -> {
+            |plans|::clear_shapes(helpers);
+            |identity|::clear(names);
+            |storage_parent|::clear(storage);
+            |vocabulary|::clear(surface, calling_page);
+        }
+    };
+    let profile: |driver|::SourceTargetProfile = installed_profile(slot, sources, bytes);
+    transition profile.has_entry_contract && sources.byte_count <= bytes.length && sources.file_count <= sources.files.length {
+        false -> |vocabulary|::Binding::Refused,
+        true -> {
+            let file: |driver|::EntryContractSourceFile = |seed|::installed_calling_file(sources, bytes, profile.entry_contract);
+            let input: @[u8] = @bytes[..sources.byte_count];
+            let shapes: |driver|::EntryContractSourceFile = |seed|::installed_shapes_file(sources, bytes, profile.entry_contract);
+            let complete: bool8 = slot.owner == |targets|::PROFILE_UEFI_X64 || shapes.is_selected;
+            transition file.is_selected && complete {
+                false -> |vocabulary|::Binding::Refused,
+                true -> {
+                    let local: |projection|::Result = |projection|::project_owned_entry(
+                        profile,
+                        |targets|::entry_slot_boundary_schema(slot),
+                        input,
+                        @sources.files[..sources.file_count],
+                        generation,
+                        workspace,
+                        surface
+                    );
+                    let binding: |vocabulary|::Binding = match local {
+                        |projection|::Result::NeedsImports -> |vocabulary|::bind(file, input, generation, surface, calling_page),
+                        _ -> |vocabulary|::Binding::Refused
+                    };
+                    transition binding in |vocabulary|::Binding::Refused || !complete_parents(
+                            slot,
+                            sources,
+                            shapes,
+                            input,
+                            generation,
+                            workspace,
+                            surface,
+                            storage
+                        ) || !retain_selected_in(
+                            slot,
+                            @sources.files[..sources.file_count],
+                            shapes,
+                            input,
+                            workspace,
+                            file,
+                            calling_page,
+                            binding,
+                            surface,
+                            storage,
+                            generation,
+                            names,
+                            scratch
+                        ) || (slot.owner != |targets|::PROFILE_UEFI_X64 && (workspace.file_index >= sources.files.length || !|plans|::bind_shapes_in(
+                            @names.records_page,
+                            input,
+                            sources.files[workspace.file_index],
+                            shapes,
+                            file,
+                            @calling_page.roots,
+                            generation,
+                            names.plan,
+                            @mutable surface.types,
+                            workspace,
+                            helpers,
+                            scratch
+                        ) || !|provenance|::retain_source(workspace, helpers.binding.module_scope, input, shapes).ok)) {
+                        true -> {
+                            |plans|::clear_shapes(helpers);
+                            |identity|::clear(names);
+                            |vocabulary|::clear(surface, calling_page);
+                            |storage_parent|::clear(storage);
+                            |vocabulary|::Binding::Refused
+                        },
+                        false -> binding
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine retain_selected_in(
+    slot: |targets|::EntrySlotInfo,
+    files: @[|driver|::EntryContractSourceFile],
+    shapes: |driver|::EntryContractSourceFile,
+    input: @[u8],
+    workspace: @mutable |frontend|::Workspace,
+    calling_file: |driver|::EntryContractSourceFile,
+    calling_page: @|syntax|::ParsedText,
+    binding: |vocabulary|::Binding,
+    surface: @mutable |projection|::LocalSurface,
+    storage: @|storage_parent|::Page,
+    generation: u32,
+    names: @mutable |identity|::Names,
+    scratch: @mutable |plans|::EntryPlanScratch
+) -> bool8
+    reaches |vm|::OsPageMemory {
+    let index: u64 = workspace.file_index;
+    let shapes_start: u64 = shapes.source.offset;
+    let shapes_size: u64 = shapes.source.length;
+    let parent_source: @[u8] = match shapes.is_selected && shapes_start <= input.length && shapes_size <= input.length - shapes_start {
+        true -> @input[shapes_start..shapes_start + shapes_size],
+        false -> ""
+    };
+    transition surface.selection {
+        |frontend|::Selection::Selected { source_id,.. } ->
+            match index < files.length && files[index].source_id == source_id as u64 {
+                true ->
+                    |identity|::retain_in(
+                        input,
+                        files[index],
+                        |targets|::entry_slot_boundary_schema(slot),
+                        generation,
+                        workspace,
+                        calling_file,
+                        calling_page,
+                        surface,
+                        parent_source,
+                        storage,
+                        binding,
+                        names,
+                        scratch
+                    ),
+                false -> false
+            },
+        _ -> false
     }
 }
 

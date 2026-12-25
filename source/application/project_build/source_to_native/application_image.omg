@@ -240,17 +240,26 @@ machine finish_staged_application(
         false -> {
             // The native reader installs provider candidates against the selected
             // entry contract. Append the installed policy before encoding once.
-            let application: |frontend|::ApplicationPublication = match portable || |publication_api|::target_input(@workspace.publication.publication).boundary_machine_count != 0 {
+            // On non-portable native emission, compact to reachable machines
+            // before encoding so encode+inspect skip unreachable library bodies.
+            let needs_policy: bool8 = portable || |publication_api|::target_input(@workspace.publication.publication).boundary_machine_count != 0;
+            let staged_ok: bool8 = match needs_policy {
                 true ->
-                    |installed|::publish_staged(
+                    |installed|::stage_policy(
                         slot,
                         staged.entry_machine_id,
                         @mutable workspace.policy_sources,
                         installed_policy,
-                        @mutable workspace.publication.publication,
-                        artifact_buf
+                        @mutable workspace.publication.publication
                     ),
-                false -> {
+                false -> true
+            };
+            let effective_entry: u64 = match staged_ok && !portable {
+                true -> |publication_api|::prune_reachable_for_native(@mutable workspace.publication.publication, staged.entry_machine_id),
+                false -> staged.entry_machine_id
+            };
+            let application: |frontend|::ApplicationPublication = match staged_ok && artifact_buf.length != 0 {
+                true -> {
                     let encoded: |canonical|::CanonicalPublishResult = |publication_api|::encode_installed_source(
                         @mutable workspace.publication.publication,
                         artifact_buf
@@ -259,9 +268,10 @@ machine finish_staged_application(
                         ok: encoded.ok,
                         written: encoded.written,
                         fingerprint: encoded.fingerprint,
-                        entry_machine_id: staged.entry_machine_id
+                        entry_machine_id: effective_entry
                     }
-                }
+                },
+                false -> |frontend|::ApplicationPublication { .. }
             };
             mutable imports: |native|::ExternalImports = |native|::no_imports();
             transition {
@@ -275,7 +285,7 @@ machine finish_staged_application(
                     },
                 _ -> {
                     workspace.last_written = application.written;
-                    emit_image(
+                    let emitted: Outcome = emit_image(
                         imports,
                         @artifact_buf[..application.written],
                         slot.owner,
@@ -290,7 +300,16 @@ machine finish_staged_application(
                         @mutable workspace.verification.ids[..],
                         @mutable workspace.verification.state.inspection,
                         image
-                    )
+                    );
+                    match emitted {
+                        Outcome::Ready { length, wit_length, entry_machine_id as _ } ->
+                            Outcome::Ready {
+                                length: length,
+                                wit_length: wit_length,
+                                entry_machine_id: staged.entry_machine_id
+                            },
+                        _ -> emitted
+                    }
                 }
             }
         }

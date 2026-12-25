@@ -1,7 +1,9 @@
+use {system}/virtual_memory/virtual_memory.omg as vm;
 use {canonical_native_pipeline}/psiart_to_canonical_native.omg as bridge;
 use {backend_target}/target_profile.omg as targets;
 use {compiler_source_to_psi}/driver/source_batch/entry/installed_publication.omg as driver;
 use {psi_artifact_codec}/publication/canonical_publish.omg as canon;
+use publication/reachable_prune.omg as pruner;
 
 public data AppendResult [copy] {
     case Refused;
@@ -23,6 +25,37 @@ public machine append_policy(
     }
 }
 
+public machine seal_staged(
+    address_bits: u16,
+    base: u64,
+    policy: u32,
+    machine_id: u64,
+    workspace: @mutable |driver|::Workspace
+) -> bool8 {
+    transition |canon|::publish_entry_abis(|driver|::target_input_mut(workspace), address_bits) {
+        false -> {
+            |driver|::record_diagnostic_step(workspace, 35u8);
+            false
+        },
+        true ->
+            match |canon|::bind_installed_policy(|driver|::target_input_mut(workspace), 0, base, policy, machine_id) {
+                false -> {
+                    |driver|::record_diagnostic_step(workspace, 36u8);
+                    false
+                },
+                true -> true
+            }
+    }
+}
+
+public machine prune_reachable_for_native(
+    workspace: @mutable |driver|::Workspace,
+    entry_machine_id: u64
+) -> u64
+    reaches |vm|::OsPageMemory {
+    |pruner|::prune_reachable_machines(|driver|::target_input_mut(workspace), entry_machine_id)
+}
+
 public machine seal(
     address_bits: u16,
     base: u64,
@@ -31,16 +64,9 @@ public machine seal(
     workspace: @mutable |driver|::Workspace,
     output: @mutable [u8]
 ) -> |canon|::CanonicalPublishResult {
-    transition {
-        !|canon|::publish_entry_abis(|driver|::target_input_mut(workspace), address_bits) -> {
-            |driver|::record_diagnostic_step(workspace, 35u8);
-            |canon|::CanonicalPublishResult { .. }
-        },
-        !|canon|::bind_installed_policy(|driver|::target_input_mut(workspace), 0, base, policy, machine_id) -> {
-            |driver|::record_diagnostic_step(workspace, 36u8);
-            |canon|::CanonicalPublishResult { .. }
-        },
-        _ -> |driver|::encode_installed_source(workspace, output)
+    transition seal_staged(address_bits, base, policy, machine_id, workspace) {
+        false -> |canon|::CanonicalPublishResult { .. },
+        true -> |driver|::encode_installed_source(workspace, output)
     }
 }
 

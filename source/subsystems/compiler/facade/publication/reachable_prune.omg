@@ -1,0 +1,755 @@
+// Compact a staged `CanonicalPublishInput` in place to only the machines
+// reachable from the selected native entry, installed provider candidates, and
+// bound calling policy before non-portable native codegen encodes and inspects
+// the artifact. Portable `--emit-psi` never calls this pass.
+use {system}/virtual_memory/virtual_memory.omg as vm;
+use {system}/virtual_memory/dynamic_buffer.omg as dyn;
+use {psi_artifact_codec}/publication/canonical_publish.omg as canon;
+use {psi_artifact_codec}/publication/machines/graph/recursive_calls.omg as rec;
+use {psi_artifact_codec}/publication/sections/entries/program_interfaces.omg as interfaces;
+use {psi_artifact_wire}/codecs/machines/scalar_machine_body.omg as scalar;
+use {psi_artifact_wire}/codecs/structural/structural_operation_encode.omg as sop_enc;
+use {psi_artifact_wire}/codecs/values/semantic_prefix.omg as prefix;
+
+machine is_struct_direct_call(
+    op_tag: u8
+) -> bool8 {
+    op_tag == |sop_enc|::OP_CALL_SCALAR || op_tag == |sop_enc|::OP_CALL_UNIT || op_tag == |sop_enc|::OP_CALL_STRUCTURAL_SCALAR || op_tag == |sop_enc|::OP_CALL_STRUCTURAL
+        || op_tag == |sop_enc|::OP_CALL_STRUCTURAL_WITH_SCALARS
+}
+
+machine machines_are_dense(
+    input: @|canon|::CanonicalPublishInput,
+    index: u64,
+    limit: u64
+) -> bool8
+    requires index <= limit && limit <= input.machines.length
+    terminates by limit - index {
+    transition {
+        index == limit -> true,
+        input.machines[index].id != index + 1u64 -> false,
+        _ -> machines_are_dense(input, index + 1u64, limit)
+    }
+}
+
+machine has_cleanup_machines(
+    input: @|canon|::CanonicalPublishInput,
+    index: u64,
+    limit: u64
+) -> bool8
+    requires index <= limit && limit <= input.cleanup_actions.length
+    terminates by limit - index {
+    transition {
+        index == limit -> false,
+        input.cleanup_actions[index].cleanup_machine != 0u64 -> true,
+        _ -> has_cleanup_machines(input, index + 1u64, limit)
+    }
+}
+
+machine enqueue_machine(
+    target_id: u64,
+    machine_count: u64,
+    kept: @mutable [u8],
+    queue: @mutable [u32],
+    tail: @mutable u64
+) -> bool8
+    requires machine_count <= kept.length && machine_count <= queue.length {
+    transition {
+        target_id == 0u64 || target_id > machine_count || target_id > 4294967295u64 -> false,
+        kept[target_id - 1u64] != 0u8 -> true,
+        $tail >= machine_count -> false,
+        _ -> {
+            kept[target_id - 1u64] = 1u8;
+            queue[$tail] = target_id as u32;
+            $tail = $tail + 1u64;
+            true
+        }
+    }
+}
+
+machine enqueue_candidates(
+    input: @|canon|::CanonicalPublishInput,
+    machine_count: u64,
+    index: u64,
+    limit: u64,
+    kept: @mutable [u8],
+    queue: @mutable [u32],
+    tail: @mutable u64
+) -> bool8
+    requires index <= limit && limit <= input.candidates.length && machine_count <= kept.length && machine_count <= queue.length
+    terminates by limit - index {
+    transition index == limit {
+        true -> true,
+        false ->
+            match enqueue_machine(input.candidates[index].candidate, machine_count, kept, queue, tail) {
+                false -> false,
+                true -> enqueue_candidates(input, machine_count, index + 1u64, limit, kept, queue, tail)
+            }
+    }
+}
+
+machine scan_ops_for_calls(
+    input: @|canon|::CanonicalPublishInput,
+    machine_count: u64,
+    op_index: u64,
+    op_end: u64,
+    kept: @mutable [u8],
+    queue: @mutable [u32],
+    tail: @mutable u64
+) -> bool8
+    requires op_index <= op_end && op_end <= input.ops.length && machine_count <= kept.length && machine_count <= queue.length
+    terminates by op_end - op_index {
+    transition op_index == op_end {
+        true -> true,
+        false -> {
+            let operation: |scalar|::ScalarOperation = input.ops[op_index];
+            let step_ok: bool8 = match operation.kind == |scalar|::SELECT_MACHINE || operation.kind == |scalar|::CALL_MACHINE {
+                true -> false,
+                false ->
+                    match |scalar|::direct_call(operation.kind) {
+                        true -> enqueue_machine(operation.callee, machine_count, kept, queue, tail),
+                        false ->
+                            match operation.kind == |canon|::OP_STRUCTURAL_DISPATCH {
+                                false -> true,
+                                true ->
+                                    match operation.constant < input.struct_op_count && operation.constant < input.struct_ops.length {
+                                        false -> false,
+                                        true -> {
+                                            let sop: |canon|::PublishedStructOp = input.struct_ops[operation.constant];
+                                            match is_struct_direct_call(sop.op_tag) {
+                                                true -> enqueue_machine(sop.id_a, machine_count, kept, queue, tail),
+                                                false -> true
+                                            }
+                                        }
+                                    }
+                            }
+                    }
+            };
+            transition step_ok {
+                false -> false,
+                true -> scan_ops_for_calls(input, machine_count, op_index + 1u64, op_end, kept, queue, tail)
+            }
+        }
+    }
+}
+
+machine scan_machine_blocks(
+    input: @|canon|::CanonicalPublishInput,
+    machine_count: u64,
+    block_index: u64,
+    block_end: u64,
+    kept: @mutable [u8],
+    queue: @mutable [u32],
+    tail: @mutable u64
+) -> bool8
+    requires block_index <= block_end && block_end <= input.
+    blocks.rows.length && machine_count <= kept.length && machine_count <= queue.length
+    terminates by block_end - block_index {
+    transition block_index == block_end {
+        true -> true,
+        false -> {
+            let row: |scalar|::ScalarBlock = input.blocks.rows[block_index];
+            let op_start: u64 = row.first_op;
+            let op_count: u64 = row.op_count;
+            transition op_start <= input.op_count && op_count <= input.op_count - op_start && op_start <= input.ops.length && op_count <= input.ops.length - op_start {
+                false -> false,
+                true ->
+                    match scan_ops_for_calls(input, machine_count, op_start, op_start + op_count, kept, queue, tail) {
+                        false -> false,
+                        true -> scan_machine_blocks(input, machine_count, block_index + 1u64, block_end, kept, queue, tail)
+                    }
+            }
+        }
+    }
+}
+
+machine run_bfs(
+    input: @|canon|::CanonicalPublishInput,
+    machine_count: u64,
+    head: u64,
+    kept: @mutable [u8],
+    queue: @mutable [u32],
+    tail: @mutable u64
+) -> bool8
+    requires head <= machine_count && machine_count <= input.machines.length && machine_count <= kept.length && machine_count <= queue.length
+    terminates by machine_count - head {
+    transition head >= $tail || head >= machine_count {
+        true -> true,
+        false -> {
+            let id: u64 = queue[head] as u64;
+            transition id == 0u64 || id > machine_count {
+                true -> false,
+                false -> {
+                    let spec: |canon|::PublishedMachineSpec = input.machines[id - 1u64];
+                    let fb: u64 = spec.first_block;
+                    let bc: u64 = spec.block_count;
+                    transition fb <= input.blocks.count && bc <= input.blocks.count - fb && fb <= input.blocks.rows.length && bc <= input.blocks.rows.length - fb {
+                        false -> false,
+                        true ->
+                            match scan_machine_blocks(input, machine_count, fb, fb + bc, kept, queue, tail) {
+                                false -> false,
+                                true -> run_bfs(input, machine_count, head + 1u64, kept, queue, tail)
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine build_remap_and_compact_machines(
+    input: @mutable |canon|::CanonicalPublishInput,
+    old_count: u64,
+    old_base: u64,
+    kept: @[u8],
+    remap: @mutable [u32],
+    index: u64,
+    next_id: u64,
+    new_base: @mutable u64
+) -> u64
+    requires index <= old_count && old_count <= input.machines.length && old_count <= kept.length && old_count <= remap.length && next_id <= index
+    terminates by old_count - index {
+    transition index == old_count {
+        true -> next_id,
+        false ->
+            match kept[index] == 0u8 {
+                true -> {
+                    remap[index] = 0u32;
+                    build_remap_and_compact_machines(input, old_count, old_base, kept, remap, index + 1u64, next_id, new_base)
+                },
+                false -> {
+                    let assigned: u64 = next_id + 1u64;
+                    remap[index] = assigned as u32;
+                    mutable spec: |canon|::PublishedMachineSpec = input.machines[index];
+                    spec.id = assigned;
+                    input.machines[next_id] = spec;
+                    match index + 1u64 <= old_base {
+                        true -> {
+                            $new_base = assigned;
+                        },
+                        false -> {}
+                    };
+                    build_remap_and_compact_machines(input, old_count, old_base, kept, remap, index + 1u64, assigned, new_base)
+                }
+            }
+    }
+}
+
+machine remap_ops_in_block(
+    input: @mutable |canon|::CanonicalPublishInput,
+    old_count: u64,
+    remap: @[u32],
+    op_index: u64,
+    op_end: u64
+)
+    requires op_index <= op_end && op_end <= input.ops.length && old_count <= remap.length
+    terminates by op_end - op_index {
+    transition op_index == op_end {
+        true -> {},
+        false -> {
+            let operation: |scalar|::ScalarOperation = input.ops[op_index];
+            match |scalar|::direct_call(operation.kind) {
+                true ->
+                    match operation.callee > 0u64 && operation.callee <= old_count {
+                        true -> {
+                            input.ops[op_index].callee = remap[operation.callee - 1u64] as u64;
+                        },
+                        false -> {}
+                    },
+                false ->
+                    match operation.kind == |canon|::OP_STRUCTURAL_DISPATCH && operation.constant < input.struct_op_count && operation.constant < input.struct_ops.length {
+                        true -> {
+                            let sop: |canon|::PublishedStructOp = input.struct_ops[operation.constant];
+                            match is_struct_direct_call(sop.op_tag) && sop.id_a > 0u64 && sop.id_a <= old_count {
+                                true -> {
+                                    input.struct_ops[operation.constant].id_a = remap[sop.id_a - 1u64] as u64;
+                                },
+                                false -> {}
+                            };
+                        },
+                        false -> {}
+                    }
+            };
+            remap_ops_in_block(input, old_count, remap, op_index + 1u64, op_end)
+        }
+    }
+}
+
+machine remap_machine_blocks(
+    input: @mutable |canon|::CanonicalPublishInput,
+    old_count: u64,
+    remap: @[u32],
+    block_index: u64,
+    block_end: u64
+)
+    requires block_index <= block_end && block_end <= input.
+    blocks.rows.length && old_count <= remap.length
+    terminates by block_end - block_index {
+    transition block_index == block_end {
+        true -> {},
+        false -> {
+            let row: |scalar|::ScalarBlock = input.blocks.rows[block_index];
+            let op_start: u64 = row.first_op;
+            let op_count: u64 = row.op_count;
+            match op_start <= input.ops.length && op_count <= input.ops.length - op_start {
+                true -> remap_ops_in_block(input, old_count, remap, op_start, op_start + op_count),
+                false -> {}
+            };
+            remap_machine_blocks(input, old_count, remap, block_index + 1u64, block_end)
+        }
+    }
+}
+
+machine remap_all_kept_machine_ops(
+    input: @mutable |canon|::CanonicalPublishInput,
+    old_count: u64,
+    kept_count: u64,
+    remap: @[u32],
+    machine_index: u64
+)
+    requires machine_index <= kept_count && kept_count <= input.machines.length && old_count <= remap.length
+    terminates by kept_count - machine_index {
+    transition machine_index == kept_count {
+        true -> {},
+        false -> {
+            let spec: |canon|::PublishedMachineSpec = input.machines[machine_index];
+            let fb: u64 = spec.first_block;
+            let bc: u64 = spec.block_count;
+            match fb <= input.blocks.rows.length && bc <= input.blocks.rows.length - fb {
+                true -> remap_machine_blocks(input, old_count, remap, fb, fb + bc),
+                false -> {}
+            };
+            remap_all_kept_machine_ops(input, old_count, kept_count, remap, machine_index + 1u64)
+        }
+    }
+}
+
+machine remap_candidates(
+    input: @mutable |canon|::CanonicalPublishInput,
+    old_count: u64,
+    remap: @[u32],
+    index: u64,
+    limit: u64
+)
+    requires index <= limit && limit <= input.candidates.length && old_count <= remap.length
+    terminates by limit - index {
+    transition index == limit {
+        true -> {},
+        false -> {
+            let old_target: u64 = input.candidates[index].candidate;
+            match old_target > 0u64 && old_target <= old_count {
+                true -> {
+                    input.candidates[index].candidate = remap[old_target - 1u64] as u64;
+                },
+                false -> {}
+            };
+            remap_candidates(input, old_count, remap, index + 1u64, limit)
+        }
+    }
+}
+
+machine block_is_owned_by_kept(
+    input: @|canon|::CanonicalPublishInput,
+    kept_count: u64,
+    block_slot: u64,
+    index: u64
+) -> bool8
+    requires index <= kept_count && kept_count <= input.machines.length
+    terminates by kept_count - index {
+    transition index == kept_count {
+        true -> false,
+        false -> {
+            let spec: |canon|::PublishedMachineSpec = input.machines[index];
+            transition block_slot >= spec.first_block && block_slot - spec.first_block < spec.block_count {
+                true -> true,
+                false -> block_is_owned_by_kept(input, kept_count, block_slot, index + 1u64)
+            }
+        }
+    }
+}
+
+machine compact_external_exits(
+    input: @mutable |canon|::CanonicalPublishInput,
+    kept_count: u64,
+    index: u64,
+    limit: u64,
+    written: u64
+) -> u64
+    requires index <= limit && limit <= input.external_exits.length && written <= index && kept_count <= input.machines.length
+    terminates by limit - index {
+    transition index == limit {
+        true -> written,
+        false -> {
+            let row: |canon|::PublishedExternalExit = input.external_exits[index];
+            match block_is_owned_by_kept(input, kept_count, row.block_slot, 0u64) {
+                true -> {
+                    input.external_exits[written] = row;
+                    compact_external_exits(input, kept_count, index + 1u64, limit, written + 1u64)
+                },
+                false -> compact_external_exits(input, kept_count, index + 1u64, limit, written)
+            }
+        }
+    }
+}
+
+machine compact_evidence_seals(
+    input: @mutable |canon|::CanonicalPublishInput,
+    old_count: u64,
+    remap: @[u32],
+    index: u64,
+    limit: u64,
+    written: u64
+) -> u64
+    requires index <= limit && limit <= input.evidence_seals.length && written <= index && old_count <= remap.length
+    terminates by limit - index {
+    transition index == limit {
+        true -> written,
+        false -> {
+            mutable row: |canon|::PublishedObligationSeal = input.evidence_seals[index];
+            let remapped: u32 = match row.machine_id > 0u64 && row.machine_id <= old_count {
+                true -> remap[row.machine_id - 1u64],
+                false -> 0u32
+            };
+            match remapped != 0u32 {
+                true -> {
+                    row.machine_id = remapped as u64;
+                    input.evidence_seals[written] = row;
+                    compact_evidence_seals(input, old_count, remap, index + 1u64, limit, written + 1u64)
+                },
+                false -> compact_evidence_seals(input, old_count, remap, index + 1u64, limit, written)
+            }
+        }
+    }
+}
+
+machine remap_recursion_scope(
+    scope: @mutable |rec|::Scope,
+    old_count: u64,
+    kept_count: u64,
+    remap: @[u32],
+    comp_remap: @mutable [u32]
+)
+    requires old_count <= remap.length && old_count <= comp_remap.length && old_count <= scope.members.length && kept_count <= old_count {
+    transition scope.component_count == 0u64 && scope.call_count == 0u64 {
+        true -> {},
+        false -> {
+            mutable new_comp_count: u64 = 0u64;
+            mutable new_call_count: u64 = 0u64;
+            compact_members(scope, old_count, remap, comp_remap, 0u64, @mutable new_comp_count, @mutable new_call_count);
+            clear_member_tail(scope, kept_count, old_count);
+            let old_comp_limit: u64 = match scope.dirty_component_limit > old_count {
+                true ->
+                    match scope.dirty_component_limit <= scope.components.length {
+                        true -> scope.dirty_component_limit,
+                        false -> scope.components.length
+                    },
+                false -> old_count
+            };
+            clear_components(scope, 0u64, old_comp_limit);
+            recount_components(scope, kept_count, 0u64);
+            scope.component_count = new_comp_count;
+            scope.call_count = new_call_count;
+            scope.dirty_component_limit = new_comp_count;
+            scope.dirty_member_limit = kept_count;
+        }
+    }
+
+    machine compact_member_calls(
+        scope: @mutable |rec|::Scope,
+        old_count: u64,
+        remap: @[u32],
+        src_first: u64,
+        dst_first: u64,
+        count: u64,
+        offset: u64
+    )
+        requires offset <= count && old_count <= remap.length
+        terminates by count - offset {
+        transition offset == count {
+            true -> {},
+            false -> {
+                let src_idx: u64 = src_first +| offset;
+                let dst_idx: u64 = dst_first +| offset;
+                match src_idx < scope.calls.length && dst_idx < scope.calls.length {
+                    true -> {
+                        let site: |rec|::Site = scope.calls[src_idx];
+                        let mapped_callee: u32 = match (site.callee as u64) > 0u64 && (site.callee as u64) <= old_count {
+                            true -> remap[(site.callee as u64) - 1u64],
+                            false -> 0u32
+                        };
+                        scope.calls[dst_idx] = |rec|::Site { ordinal: site.ordinal, callee: mapped_callee };
+                    },
+                    false -> {}
+                };
+                compact_member_calls(scope, old_count, remap, src_first, dst_first, count, offset + 1u64)
+            }
+        }
+    }
+
+    machine compact_members(
+        scope: @mutable |rec|::Scope,
+        old_count: u64,
+        remap: @[u32],
+        comp_remap: @mutable [u32],
+        old_index: u64,
+        new_comp_count: @mutable u64,
+        new_call_count: @mutable u64
+    )
+        requires old_index <= old_count && old_count <= remap.length && old_count <= comp_remap.length && old_count <= scope.members.length
+        terminates by old_count - old_index {
+        transition old_index == old_count {
+            true -> {},
+            false -> {
+                let new_id: u64 = remap[old_index] as u64;
+                match new_id > 0u64 && new_id <= old_count && new_id <= scope.members.length {
+                    true -> {
+                        let dst_slot: u64 = new_id - 1u64;
+                        let old_member: |rec|::Member = scope.members[old_index];
+                        let old_comp: u64 = old_member.component as u64;
+                        match old_comp > 0u64 && old_comp <= old_count && old_member.count > 0u32 && $new_comp_count < 4294967295u64 && $new_call_count <= 4294967295u64 {
+                            true -> {
+                                let assigned_comp: u32 = match comp_remap[old_comp - 1u64] != 0u32 {
+                                    true -> comp_remap[old_comp - 1u64],
+                                    false -> {
+                                        let next_comp: u64 = $new_comp_count + 1u64;
+                                        $new_comp_count = next_comp;
+                                        comp_remap[old_comp - 1u64] = next_comp as u32;
+                                        next_comp as u32
+                                    }
+                                };
+                                let dst_first: u64 = $new_call_count;
+                                let cnt: u64 = old_member.count as u64;
+                                compact_member_calls(scope, old_count, remap, old_member.first as u64, dst_first, cnt, 0u64);
+                                $new_call_count = dst_first +| cnt;
+                                scope.members[dst_slot] = |rec|::Member {
+                                    component: assigned_comp,
+                                    first: dst_first as u32,
+                                    count: old_member.count
+                                };
+                            },
+                            false -> {
+                                scope.members[dst_slot] = |rec|::Member { component: 0u32, first: 0u32, count: 0u32 };
+                            }
+                        };
+                    },
+                    false -> {}
+                };
+                compact_members(scope, old_count, remap, comp_remap, old_index + 1u64, new_comp_count, new_call_count)
+            }
+        }
+    }
+
+    machine clear_member_tail(
+        scope: @mutable |rec|::Scope,
+        index: u64,
+        limit: u64
+    )
+        requires index <= limit && limit <= scope.members.length
+        terminates by limit - index {
+        transition index == limit {
+            true -> {},
+            false -> {
+                scope.members[index] = |rec|::Member { component: 0u32, first: 0u32, count: 0u32 };
+                clear_member_tail(scope, index + 1u64, limit)
+            }
+        }
+    }
+
+    machine clear_components(
+        scope: @mutable |rec|::Scope,
+        index: u64,
+        limit: u64
+    )
+        requires index <= limit && limit <= scope.components.length
+        terminates by limit - index {
+        transition index == limit {
+            true -> {},
+            false -> {
+                scope.components[index] = |rec|::Component { members: 0u32, calls: 0u32 };
+                clear_components(scope, index + 1u64, limit)
+            }
+        }
+    }
+
+    machine recount_components(
+        scope: @mutable |rec|::Scope,
+        kept_count: u64,
+        index: u64
+    )
+        requires index <= kept_count && kept_count <= scope.members.length
+        terminates by kept_count - index {
+        transition index == kept_count {
+            true -> {},
+            false -> {
+                let member: |rec|::Member = scope.members[index];
+                let comp_id: u64 = member.component as u64;
+                match comp_id > 0u64 && comp_id <= scope.components.length {
+                    true -> {
+                        let prev: |rec|::Component = scope.components[comp_id - 1u64];
+                        scope.components[comp_id - 1u64] = |rec|::Component {
+                            members: prev.members +| 1u32,
+                            calls: prev.calls +| member.count
+                        };
+                    },
+                    false -> {}
+                };
+                recount_components(scope, kept_count, index + 1u64)
+            }
+        }
+    }
+}
+
+machine prune_with_buffers(
+    input: @mutable |canon|::CanonicalPublishInput,
+    entry_machine_id: u64,
+    old_count: u64,
+    kept: @mutable [u8],
+    queue: @mutable [u32],
+    remap: @mutable [u32],
+    comp_remap: @mutable [u32]
+) -> u64
+    requires old_count > 1u64
+        && entry_machine_id > 0u64
+        && entry_machine_id <= old_count
+        && old_count <= input.machines.length
+        && old_count <= kept.length
+        && old_count <= queue.length
+        && old_count <= remap.length
+        && old_count <= comp_remap.length
+        && input.candidate_count <= input.candidates.length
+        && input.external_exit_count <= input.external_exits.length
+        && input.evidence_seal_count <= input.evidence_seals.length {
+    mutable tail: u64 = 0u64;
+    let cand_count: u64 = input.candidate_count;
+    let exit_count: u64 = input.external_exit_count;
+    let seal_count: u64 = input.evidence_seal_count;
+    let has_entry_contract: bool8 = input.interfaces.entry_count == 1u64;
+    let old_policy: |interfaces|::PolicyProgram = match has_entry_contract {
+        true -> input.interfaces.entries[0].policy,
+        false -> |interfaces|::PolicyProgram { .. }
+    };
+    let seeded: bool8 = enqueue_machine(entry_machine_id, old_count, kept, queue, @mutable tail) && enqueue_candidates(
+        input,
+        old_count,
+        0u64,
+        cand_count,
+        kept,
+        queue,
+        @mutable tail
+    ) && match has_entry_contract && old_policy.selected != 0u64 {
+        true -> enqueue_machine(old_policy.selected, old_count, kept, queue, @mutable tail),
+        false -> true
+    };
+    transition !seeded || !run_bfs(input, old_count, 0u64, kept, queue, @mutable tail) || tail == 0u64 || tail >= old_count {
+        true -> entry_machine_id,
+        false -> {
+            mutable new_base: u64 = 0u64;
+            let kept_count: u64 = build_remap_and_compact_machines(input, old_count, old_policy.base, @kept[..], remap, 0u64, 0u64, @mutable new_base);
+            let new_entry_id: u64 = remap[entry_machine_id - 1u64] as u64;
+            transition kept_count == 0u64 || kept_count >= old_count || new_entry_id == 0u64 {
+                true -> entry_machine_id,
+                false -> {
+                    input.machine_count = kept_count;
+                    input.entry = |prefix|::CallableEntry::Machine { id: new_entry_id };
+                    remap_all_kept_machine_ops(input, old_count, kept_count, @remap[..], 0u64);
+                    remap_candidates(input, old_count, @remap[..], 0u64, cand_count);
+                    match has_entry_contract {
+                        true -> {
+                            input.interfaces.entries[0].machine_id = new_entry_id;
+                            match old_policy.selected != 0u64 && old_policy.selected <= old_count {
+                                true -> {
+                                    let new_selected_u32: u32 = remap[old_policy.selected - 1u64];
+                                    let new_selected: u64 = new_selected_u32 as u64;
+                                    input.interfaces.entries[0].policy = |interfaces|::PolicyProgram { base: new_base, selected: new_selected, end: kept_count };
+                                    input.interfaces.calling.instances[0].machine_id = new_selected;
+                                    input.interfaces.calling.instances[0].declaration = new_selected_u32;
+                                },
+                                false -> {}
+                            };
+                        },
+                        false -> {}
+                    };
+                    input.external_exit_count = compact_external_exits(input, kept_count, 0u64, exit_count, 0u64);
+                    input.evidence_seal_count = compact_evidence_seals(input, old_count, @remap[..], 0u64, seal_count, 0u64);
+                    remap_recursion_scope(@mutable input.recursion, old_count, kept_count, @remap[..], comp_remap);
+                    new_entry_id
+                }
+            }
+        }
+    }
+}
+
+machine prune_with_kept_and_queue(
+    input: @mutable |canon|::CanonicalPublishInput,
+    entry_machine_id: u64,
+    old_count: u64,
+    kept_s: @mutable [u8],
+    queue_s: @mutable [u32]
+) -> u64
+    reaches |vm|::OsPageMemory {
+    match |dyn|::allocate_zeroed::<u32>(old_count) {
+        |dyn|::CreateOutcome::Failed -> entry_machine_id,
+        |dyn|::CreateOutcome::Ok { buffer as remap_raw } ->
+            match |dyn|::allocate_zeroed::<u32>(old_count) {
+                |dyn|::CreateOutcome::Failed -> {
+                    |dyn|::release::<u32>(move remap_raw);
+                    entry_machine_id
+                },
+                |dyn|::CreateOutcome::Ok { buffer as comp_raw } -> {
+                    mutable remap_buf: |dyn|::DynamicBuffer<u32> = move remap_raw;
+                    mutable comp_buf: |dyn|::DynamicBuffer<u32> = move comp_raw;
+                    let remap_s: @mutable [u32] = |dyn|::as_mut_slice::<u32>(@mutable remap_buf);
+                    let comp_s: @mutable [u32] = |dyn|::as_mut_slice::<u32>(@mutable comp_buf);
+                    let res: u64 = match old_count > 1u64 && entry_machine_id > 0u64 && entry_machine_id <= old_count && old_count <= input.machines.length
+                            && input.candidate_count <= input.candidates.length && input.external_exit_count <= input.external_exits.length && input.evidence_seal_count <= input.evidence_seals.length
+                            && kept_s.length == old_count && queue_s.length == old_count && remap_s.length == old_count && comp_s.length == old_count {
+                        true -> prune_with_buffers(input, entry_machine_id, old_count, kept_s, queue_s, remap_s, comp_s),
+                        false -> entry_machine_id
+                    };
+                    |dyn|::release::<u32>(move remap_buf);
+                    |dyn|::release::<u32>(move comp_buf);
+                    res
+                }
+            }
+    }
+}
+
+public machine prune_reachable_machines(
+    input: @mutable |canon|::CanonicalPublishInput,
+    entry_machine_id: u64
+) -> u64
+    reaches |vm|::OsPageMemory {
+    let old_count: u64 = input.machine_count;
+    let entry_matches: bool8 = match input.entry {
+        |prefix|::CallableEntry::Machine { id } -> id == entry_machine_id,
+        |prefix|::CallableEntry::None -> false,
+        |prefix|::CallableEntry::Boundary { .. } -> false
+    };
+    transition !entry_matches || old_count <= 1u64 || old_count > input.machines.length || entry_machine_id == 0u64 || entry_machine_id > old_count
+            || input.candidate_count > input.candidates.length || input.interfaces.entry_count > 1u64 || input.interfaces.calling.instance_count != input.interfaces.entry_count
+            || input.external_exit_count > input.external_exits.length || input.evidence_seal_count > input.evidence_seals.length || input.cleanup_action_count > input.cleanup_actions.length
+            || has_cleanup_machines(input, 0u64, input.cleanup_action_count) || !machines_are_dense(input, 0u64, old_count) {
+        true -> entry_machine_id,
+        false ->
+            match |dyn|::allocate_zeroed::<u8>(old_count) {
+                |dyn|::CreateOutcome::Failed -> entry_machine_id,
+                |dyn|::CreateOutcome::Ok { buffer as kept_raw } ->
+                    match |dyn|::allocate_zeroed::<u32>(old_count) {
+                        |dyn|::CreateOutcome::Failed -> {
+                            |dyn|::release::<u8>(move kept_raw);
+                            entry_machine_id
+                        },
+                        |dyn|::CreateOutcome::Ok { buffer as queue_raw } -> {
+                            mutable kept_buf: |dyn|::DynamicBuffer<u8> = move kept_raw;
+                            mutable queue_buf: |dyn|::DynamicBuffer<u32> = move queue_raw;
+                            let kept_s: @mutable [u8] = |dyn|::as_mut_slice::<u8>(@mutable kept_buf);
+                            let queue_s: @mutable [u32] = |dyn|::as_mut_slice::<u32>(@mutable queue_buf);
+                            let res: u64 = prune_with_kept_and_queue(input, entry_machine_id, old_count, kept_s, queue_s);
+                            |dyn|::release::<u8>(move kept_buf);
+                            |dyn|::release::<u32>(move queue_buf);
+                            res
+                        }
+                    }
+            }
+    }
+}
