@@ -601,48 +601,40 @@ public machine prepared_flow_table_install_slices(
                             },
                         true -> {
                             let next_count: u64 = hdr.row_count + 1u64;
-                            match hdr.using_open_slots {
-                                true ->
-                                    match slots.length <= next_count {
-                                        true -> PreparedFlowInstallSliceResult { ok: false, row_count: hdr.row_count, using_open_slots: true },
-                                        false -> {
-                                            rows[hdr.row_count] = PreparedFlowRow { machine_id: machine_id, flow_handle: flow_handle };
-                                            let start_slot: u64 = prepared_flow_machine_hash(machine_id) % slots.length;
-                                            let placed: bool8 = flow_table_place_slot_slices(slots, 0u64, start_slot, hdr.row_count);
-                                            PreparedFlowInstallSliceResult {
-                                                ok: placed,
-                                                row_count: match placed {
-                                                    true -> next_count,
-                                                    false -> hdr.row_count
-                                                },
-                                                using_open_slots: true
-                                            }
-                                        }
-                                    },
-                                false ->
-                                    match next_count > FLOW_TABLE_INLINE_LIMIT {
-                                        false -> {
-                                            rows[hdr.row_count] = PreparedFlowRow { machine_id: machine_id, flow_handle: flow_handle };
-                                            PreparedFlowInstallSliceResult { ok: true, row_count: next_count, using_open_slots: false }
+                            match {
+                                hdr.using_open_slots && slots.length <= next_count ->
+                                    PreparedFlowInstallSliceResult { ok: false, row_count: hdr.row_count, using_open_slots: true },
+                                hdr.using_open_slots -> {
+                                    rows[hdr.row_count] = PreparedFlowRow { machine_id: machine_id, flow_handle: flow_handle };
+                                    let start_slot: u64 = prepared_flow_machine_hash(machine_id) % slots.length;
+                                    let placed: bool8 = flow_table_place_slot_slices(slots, 0u64, start_slot, hdr.row_count);
+                                    PreparedFlowInstallSliceResult {
+                                        ok: placed,
+                                        row_count: match placed {
+                                            true -> next_count,
+                                            false -> hdr.row_count
                                         },
-                                        true ->
-                                            match slots.length <= next_count {
-                                                true -> PreparedFlowInstallSliceResult { ok: false, row_count: hdr.row_count, using_open_slots: false },
-                                                false -> {
-                                                    rows[hdr.row_count] = PreparedFlowRow { machine_id: machine_id, flow_handle: flow_handle };
-                                                    flow_table_clear_slots_slices(slots, 0u64);
-                                                    let rebuilt: bool8 = flow_table_rebuild_slots_slices_step(rows, slots, 0u64, next_count);
-                                                    PreparedFlowInstallSliceResult {
-                                                        ok: rebuilt,
-                                                        row_count: match rebuilt {
-                                                            true -> next_count,
-                                                            false -> hdr.row_count
-                                                        },
-                                                        using_open_slots: rebuilt
-                                                    }
-                                                }
-                                            }
+                                        using_open_slots: true
                                     }
+                                },
+                                !(next_count > FLOW_TABLE_INLINE_LIMIT) -> {
+                                    rows[hdr.row_count] = PreparedFlowRow { machine_id: machine_id, flow_handle: flow_handle };
+                                    PreparedFlowInstallSliceResult { ok: true, row_count: next_count, using_open_slots: false }
+                                },
+                                slots.length <= next_count -> PreparedFlowInstallSliceResult { ok: false, row_count: hdr.row_count, using_open_slots: false },
+                                _ -> {
+                                    rows[hdr.row_count] = PreparedFlowRow { machine_id: machine_id, flow_handle: flow_handle };
+                                    flow_table_clear_slots_slices(slots, 0u64);
+                                    let rebuilt: bool8 = flow_table_rebuild_slots_slices_step(rows, slots, 0u64, next_count);
+                                    PreparedFlowInstallSliceResult {
+                                        ok: rebuilt,
+                                        row_count: match rebuilt {
+                                            true -> next_count,
+                                            false -> hdr.row_count
+                                        },
+                                        using_open_slots: rebuilt
+                                    }
+                                }
                             }
                         }
                     }

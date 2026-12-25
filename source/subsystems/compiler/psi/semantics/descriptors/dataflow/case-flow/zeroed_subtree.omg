@@ -1122,54 +1122,47 @@ public machine csr_exclude_write(
                     }
                 },
                 false -> {
-                    transition (!csr_offsets_valid(src_offsets, src_path_count, src_segments.length)) {
-                        true -> zeroed_csr_invalid(),
-                        false -> {
-                            transition (csr_any_covers_loop(src_offsets, src_segments, src_path_count, rel_write, 0u64)) {
-                                true -> csr_copy_whole(src_offsets, src_segments, src_path_count, out_offsets, out_segments),
+                    transition {
+                        !csr_offsets_valid(src_offsets, src_path_count, src_segments.length) -> zeroed_csr_invalid(),
+                        csr_any_covers_loop(src_offsets, src_segments, src_path_count, rel_write, 0u64) ->
+                            csr_copy_whole(src_offsets, src_segments, src_path_count, out_offsets, out_segments),
+                        stage_offsets.length == 0u64 -> zeroed_csr_invalid(),
+                        _ -> {
+                            stage_offsets[0u64] = 0u64;
+                            let staged: ZeroedCsrResult = csr_stage_uncovered_loop(
+                                src_offsets,
+                                src_segments,
+                                src_path_count,
+                                rel_write,
+                                stage_offsets,
+                                stage_segments,
+                                0u64,
+                                0u64,
+                                0u64
+                            );
+                            transition !staged.valid || staged.path_count >= src_offsets.length {
+                                true -> zeroed_csr_invalid(),
                                 false -> {
-                                    transition (stage_offsets.length == 0u64) {
+                                    let next_paths: u64 = staged.path_count + 1u64;
+                                    transition next_paths >= stage_offsets.length || next_paths > order.length || staged.segment_count > stage_segments.length
+                                            || rel_write.length > stage_segments.length - staged.segment_count {
                                         true -> zeroed_csr_invalid(),
                                         false -> {
-                                            stage_offsets[0u64] = 0u64;
-                                            let staged: ZeroedCsrResult = csr_stage_uncovered_loop(
-                                                src_offsets,
-                                                src_segments,
-                                                src_path_count,
-                                                rel_write,
-                                                stage_offsets,
+                                            csr_copy_segs_loop(rel_write, 0u64, rel_write.length, stage_segments, staged.segment_count, 0u64);
+                                            let total_segs: u64 = staged.segment_count + rel_write.length;
+                                            stage_offsets[next_paths] = total_segs;
+                                            csr_init_order_loop(order, next_paths, 0u64);
+                                            csr_compact_with_order(
+                                                @stage_offsets[..],
                                                 stage_segments,
-                                                0u64,
-                                                0u64,
-                                                0u64
-                                            );
-                                            transition (!staged.valid || staged.path_count >= src_offsets.length) {
-                                                true -> zeroed_csr_invalid(),
-                                                false -> {
-                                                    let next_paths: u64 = staged.path_count + 1u64;
-                                                    transition (next_paths >= stage_offsets.length || next_paths > order.length || staged.segment_count > stage_segments.length
-                                                            || rel_write.length > stage_segments.length - staged.segment_count) {
-                                                        true -> zeroed_csr_invalid(),
-                                                        false -> {
-                                                            csr_copy_segs_loop(rel_write, 0u64, rel_write.length, stage_segments, staged.segment_count, 0u64);
-                                                            let total_segs: u64 = staged.segment_count + rel_write.length;
-                                                            stage_offsets[next_paths] = total_segs;
-                                                            csr_init_order_loop(order, next_paths, 0u64);
-                                                            csr_compact_with_order(
-                                                                @stage_offsets[..],
-                                                                stage_segments,
-                                                                next_paths,
-                                                                total_segs,
-                                                                order,
-                                                                next_paths,
-                                                                max_excluded,
-                                                                out_offsets,
-                                                                out_segments
-                                                            )
-                                                        }
-                                                    }
-                                                }
-                                            }
+                                                next_paths,
+                                                total_segs,
+                                                order,
+                                                next_paths,
+                                                max_excluded,
+                                                out_offsets,
+                                                out_segments
+                                            )
                                         }
                                     }
                                 }
@@ -1197,134 +1190,69 @@ public machine csr_intersect(
     out_offsets: @mutable [u64],
     out_segments: @mutable [|cr|::PathSeg]
 ) -> ZeroedCsrResult {
-    transition (left_path_count == 0u64 && right_path_count == 0u64) {
-        true -> {
-            transition (out_offsets.length == 0u64) {
+    transition {
+        left_path_count == 0u64 && right_path_count == 0u64 && out_offsets.length == 0u64 -> zeroed_csr_invalid(),
+        left_path_count == 0u64 && right_path_count == 0u64 -> {
+            out_offsets[0u64] = 0u64;
+            ZeroedCsrResult { valid: true, path_count: 0u64, segment_count: 0u64 }
+        },
+        right_path_count == 0u64 -> csr_copy_whole(left_offsets, left_segments, left_path_count, out_offsets, out_segments),
+        left_path_count == 0u64 -> csr_copy_whole(right_offsets, right_segments, right_path_count, out_offsets, out_segments),
+        left_path_count >= left_offsets.length || right_path_count >= right_offsets.length || !csr_offsets_valid(left_offsets, left_path_count, left_segments.length) || !csr_offsets_valid(right_offsets, right_path_count, right_segments.length) ->
+            zeroed_csr_invalid(),
+        csr_all_covered_by_loop(right_offsets, right_segments, right_path_count, left_offsets, left_segments, left_path_count, 0u64) ->
+            csr_copy_whole(left_offsets, left_segments, left_path_count, out_offsets, out_segments),
+        csr_all_covered_by_loop(left_offsets, left_segments, left_path_count, right_offsets, right_segments, right_path_count, 0u64) ->
+            csr_copy_whole(right_offsets, right_segments, right_path_count, out_offsets, out_segments),
+        _ -> {
+            let left_segs: u64 = left_offsets[left_path_count];
+            let right_segs: u64 = right_offsets[right_path_count];
+            transition left_path_count > 18446744073709551615u64 - right_path_count || left_segs > 18446744073709551615u64 - right_segs || left_segs > left_segments.length
+                    || right_segs > right_segments.length {
                 true -> zeroed_csr_invalid(),
                 false -> {
-                    out_offsets[0u64] = 0u64;
-                    ZeroedCsrResult { valid: true, path_count: 0u64, segment_count: 0u64 }
-                }
-            }
-        },
-        false -> {
-            transition (right_path_count == 0u64) {
-                true -> csr_copy_whole(left_offsets, left_segments, left_path_count, out_offsets, out_segments),
-                false -> {
-                    transition (left_path_count == 0u64) {
-                        true -> csr_copy_whole(right_offsets, right_segments, right_path_count, out_offsets, out_segments),
+                    let total_paths: u64 = left_path_count + right_path_count;
+                    let total_segs: u64 = left_segs + right_segs;
+                    transition total_paths >= stage_offsets.length || total_paths > order.length || total_segs > stage_segments.length || left_segs > stage_segments.length
+                            || right_segs > stage_segments.length - left_segs {
+                        true -> zeroed_csr_invalid(),
                         false -> {
-                            transition (left_path_count >= left_offsets.length || right_path_count >= right_offsets.length || !csr_offsets_valid(
-                                    left_offsets,
-                                    left_path_count,
-                                    left_segments.length
-                                ) || !csr_offsets_valid(right_offsets, right_path_count, right_segments.length)) {
-                                true -> zeroed_csr_invalid(),
-                                false -> {
-                                    transition (csr_all_covered_by_loop(
-                                            right_offsets,
-                                            right_segments,
-                                            right_path_count,
-                                            left_offsets,
-                                            left_segments,
-                                            left_path_count,
-                                            0u64
-                                        )) {
-                                        true -> csr_copy_whole(left_offsets, left_segments, left_path_count, out_offsets, out_segments),
-                                        false -> {
-                                            transition (csr_all_covered_by_loop(
-                                                    left_offsets,
-                                                    left_segments,
-                                                    left_path_count,
-                                                    right_offsets,
-                                                    right_segments,
-                                                    right_path_count,
-                                                    0u64
-                                                )) {
-                                                true -> csr_copy_whole(right_offsets, right_segments, right_path_count, out_offsets, out_segments),
-                                                false -> {
-                                                    let left_segs: u64 = left_offsets[left_path_count];
-                                                    let right_segs: u64 = right_offsets[right_path_count];
-                                                    transition (left_path_count > 18446744073709551615u64 - right_path_count || left_segs > 18446744073709551615u64 - right_segs
-                                                            || left_segs > left_segments.length || right_segs > right_segments.length) {
-                                                        true -> zeroed_csr_invalid(),
-                                                        false -> {
-                                                            let total_paths: u64 = left_path_count + right_path_count;
-                                                            let total_segs: u64 = left_segs + right_segs;
-                                                            transition (total_paths >= stage_offsets.length || total_paths > order.length || total_segs > stage_segments.length
-                                                                    || left_segs > stage_segments.length || right_segs > stage_segments.length - left_segs) {
-                                                                true -> zeroed_csr_invalid(),
-                                                                false -> {
-                                                                    stage_offsets[0u64] = 0u64;
-                                                                    csr_copy_offsets_shifted_loop(
-                                                                        left_offsets,
-                                                                        left_path_count,
-                                                                        0u64,
-                                                                        stage_segments.length,
-                                                                        stage_offsets,
-                                                                        1u64,
-                                                                        0u64
-                                                                    );
-                                                                    csr_copy_offsets_shifted_loop(
-                                                                        right_offsets,
-                                                                        right_path_count,
-                                                                        left_segs,
-                                                                        stage_segments.length,
-                                                                        stage_offsets,
-                                                                        left_path_count + 1u64,
-                                                                        0u64
-                                                                    );
-                                                                    csr_copy_segs_loop(left_segments, 0u64, left_segs, stage_segments, 0u64, 0u64);
-                                                                    csr_copy_segs_loop(right_segments, 0u64, right_segs, stage_segments, left_segs, 0u64);
-                                                                    csr_init_order_loop(order, total_paths, 0u64);
-                                                                    csr_sort_order_loop(
-                                                                        @stage_offsets[..],
-                                                                        @stage_segments[..],
-                                                                        total_paths,
-                                                                        order,
-                                                                        total_paths,
-                                                                        0u64,
-                                                                        true
-                                                                    );
-                                                                    let dedup_len: u64 = csr_dedup_order_loop(
-                                                                        @stage_offsets[..],
-                                                                        @stage_segments[..],
-                                                                        total_paths,
-                                                                        order,
-                                                                        total_paths,
-                                                                        0u64,
-                                                                        0u64
-                                                                    );
-                                                                    let subsumed_len: u64 = csr_forward_subsume_order_loop(
-                                                                        @stage_offsets[..],
-                                                                        @stage_segments[..],
-                                                                        total_paths,
-                                                                        order,
-                                                                        dedup_len,
-                                                                        0u64,
-                                                                        0u64
-                                                                    );
-                                                                    csr_compact_with_order(
-                                                                        @stage_offsets[..],
-                                                                        stage_segments,
-                                                                        total_paths,
-                                                                        total_segs,
-                                                                        order,
-                                                                        subsumed_len,
-                                                                        max_excluded,
-                                                                        out_offsets,
-                                                                        out_segments
-                                                                    )
-                                                                }
-                                                            }
-                                                        }
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
+                            stage_offsets[0u64] = 0u64;
+                            csr_copy_offsets_shifted_loop(left_offsets, left_path_count, 0u64, stage_segments.length, stage_offsets, 1u64, 0u64);
+                            csr_copy_offsets_shifted_loop(
+                                right_offsets,
+                                right_path_count,
+                                left_segs,
+                                stage_segments.length,
+                                stage_offsets,
+                                left_path_count + 1u64,
+                                0u64
+                            );
+                            csr_copy_segs_loop(left_segments, 0u64, left_segs, stage_segments, 0u64, 0u64);
+                            csr_copy_segs_loop(right_segments, 0u64, right_segs, stage_segments, left_segs, 0u64);
+                            csr_init_order_loop(order, total_paths, 0u64);
+                            csr_sort_order_loop(@stage_offsets[..], @stage_segments[..], total_paths, order, total_paths, 0u64, true);
+                            let dedup_len: u64 = csr_dedup_order_loop(@stage_offsets[..], @stage_segments[..], total_paths, order, total_paths, 0u64, 0u64);
+                            let subsumed_len: u64 = csr_forward_subsume_order_loop(
+                                @stage_offsets[..],
+                                @stage_segments[..],
+                                total_paths,
+                                order,
+                                dedup_len,
+                                0u64,
+                                0u64
+                            );
+                            csr_compact_with_order(
+                                @stage_offsets[..],
+                                stage_segments,
+                                total_paths,
+                                total_segs,
+                                order,
+                                subsumed_len,
+                                max_excluded,
+                                out_offsets,
+                                out_segments
+                            )
                         }
                     }
                 }

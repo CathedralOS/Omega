@@ -479,45 +479,39 @@ public machine surviving_summaries_after_mutation_csr(
     let count: u64 = published.length;
     match mutated.length != count || count >= 18446744073709551615u64 || callee_offsets.length != count + 1u64 || rev_counts.length < count || rev_offsets.length < count + 1u64
             || rev_cursor.length < count || rev_callers.length < callee_edges.length || worklist.length < count || invalidated.length < count
-            || surviving_out.length < count {
+            || surviving_out.length < count || callee_offsets[0u64] != 0u64 || callee_offsets[count] != callee_edges.length {
         true -> SurvivingSummariesResult { ok: false, surviving_count: 0u64 },
-        false ->
-            match callee_offsets[0u64] != 0u64 || callee_offsets[count] != callee_edges.length {
-                true -> SurvivingSummariesResult { ok: false, surviving_count: 0u64 },
-                false -> {
-                    csr_zero_u64_loop(rev_counts, count, 0u64);
-                    match csr_validate_and_count_loop(published, mutated, callee_offsets, callee_edges, count, 0u64, rev_counts) {
+        false -> {
+            csr_zero_u64_loop(rev_counts, count, 0u64);
+            match csr_validate_and_count_loop(published, mutated, callee_offsets, callee_edges, count, 0u64, rev_counts) {
+                false -> SurvivingSummariesResult { ok: false, surviving_count: 0u64 },
+                true -> {
+                    rev_offsets[0u64] = 0u64;
+                    match csr_prefix_sum_loop(rev_counts, rev_offsets, rev_cursor, count, callee_edges.length, 0u64, 0u64) && csr_scatter_all_loop(
+                            published,
+                            mutated,
+                            callee_offsets,
+                            callee_edges,
+                            count,
+                            0u64,
+                            rev_cursor,
+                            rev_callers
+                        ) {
                         false -> SurvivingSummariesResult { ok: false, surviving_count: 0u64 },
                         true -> {
-                            rev_offsets[0u64] = 0u64;
-                            match csr_prefix_sum_loop(rev_counts, rev_offsets, rev_cursor, count, callee_edges.length, 0u64, 0u64) {
+                            let seed_tail: u64 = csr_seed_mutated_loop(mutated, count, 0u64, invalidated, @mutable worklist[0u64..count], 0u64);
+                            match csr_bfs_invalidate_loop(rev_offsets, rev_callers, count, invalidated, worklist, 0u64, seed_tail) {
                                 false -> SurvivingSummariesResult { ok: false, surviving_count: 0u64 },
-                                true ->
-                                    match csr_scatter_all_loop(published, mutated, callee_offsets, callee_edges, count, 0u64, rev_cursor, rev_callers) {
-                                        false -> SurvivingSummariesResult { ok: false, surviving_count: 0u64 },
-                                        true -> {
-                                            let seed_tail: u64 = csr_seed_mutated_loop(mutated, count, 0u64, invalidated, @mutable worklist[0u64..count], 0u64);
-                                            match csr_bfs_invalidate_loop(rev_offsets, rev_callers, count, invalidated, worklist, 0u64, seed_tail) {
-                                                false -> SurvivingSummariesResult { ok: false, surviving_count: 0u64 },
-                                                true -> {
-                                                    let surviving_count: u64 = csr_collect_surviving_loop(
-                                                        published,
-                                                        invalidated,
-                                                        surviving_out,
-                                                        count,
-                                                        0u64,
-                                                        0u64
-                                                    );
-                                                    SurvivingSummariesResult { ok: true, surviving_count: surviving_count }
-                                                }
-                                            }
-                                        }
-                                    }
+                                true -> {
+                                    let surviving_count: u64 = csr_collect_surviving_loop(published, invalidated, surviving_out, count, 0u64, 0u64);
+                                    SurvivingSummariesResult { ok: true, surviving_count: surviving_count }
+                                }
                             }
                         }
                     }
                 }
             }
+        }
     }
 }
 
