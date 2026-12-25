@@ -94,7 +94,7 @@ pub fn validate(module: &TerminalModule) -> Result<(), CodecError> {
             return malformed("interrupt registrar lost its exact boundary declaration");
         };
         if module.identities.text(registrar.source.callable)
-            != Some(registration.registrar_requirement.as_str())
+            != Some(registration.registrar_requirement.as_ref())
         {
             return malformed("interrupt registrar boundary names another checked requirement");
         }
@@ -104,7 +104,7 @@ pub fn validate(module: &TerminalModule) -> Result<(), CodecError> {
                 .registrar_arguments
                 .iter()
                 .chain(&registration.registrar_lifetimes)
-                .any(String::is_empty)
+                .any(|item| item.is_empty())
             || registration.registrar_requirement.is_empty()
             || registration.slot_encoding.is_empty()
             || registration.slot_commitment == [0; 32]

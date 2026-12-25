@@ -231,7 +231,7 @@ pub(crate) fn native_calling_results(
         let application = *signature
             .application
             .as_ref()
-            .map_err(|reason| failure(reason.clone()))?;
+            .map_err(|reason| failure(reason.to_string()))?;
         let abi = module.calling_abi_signature(application).ok_or_else(|| {
             failure(format!(
                 "native boundary `{}` lost its declaration ABI",
@@ -240,7 +240,7 @@ pub(crate) fn native_calling_results(
         })?;
         abi.physical_owner
             .as_ref()
-            .map_err(|reason| failure(reason.clone()))?;
+            .map_err(|reason| failure(reason.to_string()))?;
         let key = abi.identity(&module.identities).map_err(failure)?;
         if !declaration
             .matches_calling_abi(&module.identities, &key)

@@ -54,7 +54,7 @@ fn calling_policy_instances(
 > {
     let mut instances = Vec::new();
     for request in &module.interfaces.calling_policy_requests {
-        let declaration = *request.declaration.as_ref().map_err(Clone::clone)?;
+        let declaration = *request.declaration.as_ref().map_err(ToString::to_string)?;
         if module
             .identities
             .text(declaration)
@@ -340,7 +340,7 @@ impl<'program, 'artifact, 'analyses> SelectedPolicies<'program, 'artifact, 'anal
                 for &signature in instance
                     .signatures
                     .as_ref()
-                    .map_err(|reason| refuse(reason.clone()))?
+                    .map_err(|reason| refuse(reason.to_string()))?
                 {
                     let abi = module.calling_abi_signature(signature).ok_or_else(|| {
                         refuse("provider policy names an absent ABI declaration".into())
@@ -416,7 +416,7 @@ impl<'program, 'artifact, 'analyses> SelectedPolicies<'program, 'artifact, 'anal
                 let policy_entry = *instance
                     .policy
                     .as_ref()
-                    .map_err(|reason| refuse_policy(reason.clone()))?;
+                    .map_err(|reason| refuse_policy(reason.to_string()))?;
                 let providers = if let Some((_, existing)) = admitted_by_entry
                     .iter()
                     .find(|(entry, _)| *entry == policy_entry)
@@ -441,7 +441,7 @@ impl<'program, 'artifact, 'analyses> SelectedPolicies<'program, 'artifact, 'anal
                     *instance
                         .policy_declaration
                         .as_ref()
-                        .map_err(|reason| refuse_policy(reason.clone()))?,
+                        .map_err(|reason| refuse_policy(reason.to_string()))?,
                     providers.clone(),
                     requester,
                     self.authority,

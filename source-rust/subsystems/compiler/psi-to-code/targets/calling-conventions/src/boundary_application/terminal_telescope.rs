@@ -50,7 +50,12 @@ impl TerminalCallingTelescope {
             .find(|declaration| declaration.boundary == boundary)
             .ok_or("callback boundary has no Terminal calling declaration")?;
         let signature = module
-            .calling_abi_signature(*declaration.application.as_ref().map_err(Clone::clone)?)
+            .calling_abi_signature(
+                *declaration
+                    .application
+                    .as_ref()
+                    .map_err(ToString::to_string)?,
+            )
             .ok_or("calling boundary lost its exact declaration ABI")?;
         if signature.identity(&module.identities)? != application.abi
             || application.requirement_identity != application.abi.requirement_identity
@@ -59,7 +64,11 @@ impl TerminalCallingTelescope {
                 "calling application names a different exact Terminal declaration ABI".into(),
             );
         }
-        let telescope = &signature.storage.as_ref().map_err(Clone::clone)?.telescope;
+        let telescope = &signature
+            .storage
+            .as_ref()
+            .map_err(ToString::to_string)?
+            .telescope;
         let boundary = module
             .boundary_machine(declaration.boundary)
             .ok_or("Terminal calling telescope lost its boundary declaration")?;

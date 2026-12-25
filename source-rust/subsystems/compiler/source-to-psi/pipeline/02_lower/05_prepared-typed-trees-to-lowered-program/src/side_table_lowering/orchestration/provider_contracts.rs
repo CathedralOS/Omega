@@ -927,7 +927,7 @@ pub(in crate::side_table_lowering) fn attach_provider_policies(
                         origin: selection.calling_origin.clone(),
                         request: terminal_psi::CallingPolicyRequest {
                             declaration: Ok(schema_declaration),
-                            display_name: selection.schema_name.to_owned(),
+                            display_name: selection.schema_name.into(),
                             instances: Ok(vec![terminal_psi::CallingPolicyInstance {
                                 declaring_application: schema_application,
                                 policy_declaration: Ok(policy_declaration),

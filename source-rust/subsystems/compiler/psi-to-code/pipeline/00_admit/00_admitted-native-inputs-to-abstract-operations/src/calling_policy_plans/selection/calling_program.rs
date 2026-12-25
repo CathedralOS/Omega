@@ -90,7 +90,7 @@ impl CallingProgram {
             .identities
             .text(policy.declaring_application)
             .ok_or("calling policy lost its exact declaring application")?;
-        let policy = *policy.policy.as_ref().map_err(Clone::clone)?;
+        let policy = *policy.policy.as_ref().map_err(ToString::to_string)?;
         let measurement = EvaluationMeasurementIdentity::TerminalPsi {
             work_schedule: terminal_work::WorkSchedule::CURRENT.identity(),
             storage_schedule: TerminalStorageScheduleIdentity::CURRENT,
@@ -174,7 +174,7 @@ impl CallingProgram {
             .identities
             .text(policy.declaring_application)
             .ok_or("calling policy lost its exact declaring application")?;
-        let policy = *policy.policy.as_ref().map_err(Clone::clone)?;
+        let policy = *policy.policy.as_ref().map_err(ToString::to_string)?;
         let measurement = EvaluationMeasurementIdentity::TerminalPsi {
             work_schedule: terminal_work::WorkSchedule::CURRENT.identity(),
             storage_schedule: TerminalStorageScheduleIdentity::CURRENT,
@@ -396,7 +396,7 @@ impl CallingProgram {
                 "default calling application is outside the Product declaration census".into(),
             );
         }
-        row.physical_owner.as_ref().map_err(Clone::clone)?;
+        row.physical_owner.as_ref().map_err(ToString::to_string)?;
         self.materialize_storage(declaration, target, CallingStorageScope::Description, &[])
     }
 

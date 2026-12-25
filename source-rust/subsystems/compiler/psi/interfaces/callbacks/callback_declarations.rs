@@ -1,5 +1,7 @@
 // Arena-backed callback declaration roster, contract envelopes, entry resource fingerprints, and fail-closed defaults.
 
+use std::sync::Arc;
+
 use crate::{CheckedMachineDeclaration, NominalDeclarationIdentity};
 use application_identity::callback_declarations::CallbackDeclaration;
 use application_identity::callback_declarations::CallbackRegistrationDeclaration;
@@ -14,13 +16,13 @@ pub struct CallbackDeclarationRoster {
     pub requirements: Arena<CallbackRequirementDeclaration>,
 }
 
-// `Result<..., String>` fields default to explicit `Err` diagnostics in `Default`
+// `Result<..., Arc<str>>` fields default to explicit `Err` diagnostics in `Default`
 // so an unpopulated callback requirement fails closed during validation.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CallbackRequirementDeclaration {
-    pub owner: Result<NominalDeclarationIdentity, String>,
-    pub member: Result<NominalDeclarationIdentity, String>,
-    pub callable: Result<String, String>,
+    pub owner: Result<NominalDeclarationIdentity, Arc<str>>,
+    pub member: Result<NominalDeclarationIdentity, Arc<str>>,
+    pub callable: Result<Arc<str>, Arc<str>>,
     pub is_boundary: bool,
 }
 
@@ -49,8 +51,8 @@ pub struct CallbackContractRefinement {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CallbackEntryResources {
-    pub machine: Result<NominalDeclarationIdentity, String>,
-    pub entry: Result<NominalDeclarationIdentity, String>,
+    pub machine: Result<NominalDeclarationIdentity, Arc<str>>,
+    pub entry: Result<NominalDeclarationIdentity, Arc<str>>,
     pub contract: CallbackContractEnvelope,
     pub stack_report_fingerprint: u64,
     pub logical_work_report_fingerprint: u64,
@@ -76,16 +78,16 @@ impl Default for CallbackEntryResources {
 pub struct CallbackUseDeclaration {
     pub application_index: u32, // Links this use record to its corresponding `TerminalCallbackApplication`.
     pub static_machine_ordinal: u32, // Static-machine parameter slot on the registrar.
-    pub registration: Result<CallbackRegistrationDeclaration, String>, // Defaults to `Err` so missing registrations fail closed.
-    pub registration_declaration: Result<NominalDeclarationIdentity, String>,
+    pub registration: Result<CallbackRegistrationDeclaration, Arc<str>>, // Defaults to `Err` so missing registrations fail closed.
+    pub registration_declaration: Result<NominalDeclarationIdentity, Arc<str>>,
     pub requirement: CallbackRequirementId, // Arena handle into `CallbackDeclarationRoster::requirements`.
-    pub requirement_overload: String,
+    pub requirement_overload: Arc<str>,
     pub published: CallbackContractEnvelope,
     pub actual: CallbackContractEnvelope,
     pub refinement: CallbackContractRefinement,
     pub entry: Option<CallbackEntryResources>, // Present when the callback has a checked entry with resource envelopes.
-    pub selected_declaration: Result<CheckedMachineDeclaration, String>,
-    pub selected_entry: Result<NominalDeclarationIdentity, String>,
+    pub selected_declaration: Result<CheckedMachineDeclaration, Arc<str>>,
+    pub selected_entry: Result<NominalDeclarationIdentity, Arc<str>>,
 }
 
 impl Default for CallbackUseDeclaration {
@@ -96,7 +98,7 @@ impl Default for CallbackUseDeclaration {
             registration: Err("callback use has no registration declaration".into()),
             registration_declaration: Err("callback use has no registration owner".into()),
             requirement: Handle::default(),
-            requirement_overload: String::new(),
+            requirement_overload: Arc::from(""),
             published: CallbackContractEnvelope::default(),
             actual: CallbackContractEnvelope::default(),
             refinement: CallbackContractRefinement::default(),
@@ -110,7 +112,7 @@ impl Default for CallbackUseDeclaration {
 impl CallbackDeclarationRoster {
     pub fn declaration<'a>(&self, usage: &'a CallbackUseDeclaration) -> CallbackDeclaration<'a> {
         CallbackDeclaration {
-            registration: usage.registration.clone(),
+            registration: usage.registration.clone().map_err(|err| err.to_string()),
             satisfaction_is_boundary: self.requirements.get(usage.requirement).is_boundary,
             has_checked_entry: usage.entry.is_some(),
             requirement_overload: &usage.requirement_overload,

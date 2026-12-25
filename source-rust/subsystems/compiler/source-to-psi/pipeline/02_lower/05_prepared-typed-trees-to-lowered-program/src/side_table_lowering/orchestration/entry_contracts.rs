@@ -1204,7 +1204,7 @@ pub fn attach_side_table_program_entry_contracts(
                     origin: entry.calling_origin.clone(),
                     request: terminal_psi::CallingPolicyRequest {
                         declaration: Ok(declaration_id),
-                        display_name: entry.boundary_schema.to_owned(),
+                        display_name: entry.boundary_schema.into(),
                         instances: Ok(vec![terminal_psi::CallingPolicyInstance {
                             declaring_application: application_id,
                             policy_declaration: Ok(policy_decl_id),

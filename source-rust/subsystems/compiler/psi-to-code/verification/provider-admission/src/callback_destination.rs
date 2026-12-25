@@ -14,7 +14,7 @@ pub fn callback_destination_slot<'module>(
     if signature.identity(&module.identities)? != registrar.abi {
         return Err("installed registrar changed its complete declaration ABI".into());
     }
-    let storage = signature.storage.as_ref().map_err(Clone::clone)?;
+    let storage = signature.storage.as_ref().map_err(ToString::to_string)?;
     let formal = storage
         .telescope
         .parameters
