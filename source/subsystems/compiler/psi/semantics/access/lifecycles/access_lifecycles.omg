@@ -236,6 +236,157 @@ machine sum_vc_record_fields(
     }
 }
 
+data ViewContentStep [copy] {
+    status: u8;
+    done: bool8;
+    next_sp: u64;
+    next_has_pending: bool8;
+    next_pending_id: u32;
+}
+
+machine vc_step_err(
+    status: u8
+) -> ViewContentStep
+    requires status != VC_OK
+    ensures result.status != VC_OK && result.done {
+    ViewContentStep {
+        status: status,
+        done: true,
+        next_sp: 0u64,
+        next_has_pending: false,
+        next_pending_id: 0u32
+    }
+}
+
+machine vc_step_continue(
+    next_sp: u64,
+    next_has_pending: bool8,
+    next_pending_id: u32
+) -> ViewContentStep
+    ensures result.status == VC_OK && !result.done && result.next_sp == next_sp {
+    ViewContentStep {
+        status: VC_OK,
+        done: false,
+        next_sp: next_sp,
+        next_has_pending: next_has_pending,
+        next_pending_id: next_pending_id
+    }
+}
+
+machine step_view_content_pending(
+    types: @[ViewContentTypeRow],
+    fields: @[ViewContentFieldRow],
+    stack: @mutable [VcFrame],
+    marks: @mutable [u8],
+    sp: u64,
+    pending_id: u32
+) -> ViewContentStep
+    requires sp <= stack.length && types.length <= marks.length
+    ensures result.done || result.next_sp <= stack.length {
+    let position: u64 = bsearch_vc_type(types, 0u64, types.length, pending_id);
+    match position < types.length {
+        false -> vc_step_err(VC_ERR_MISSING),
+        true -> {
+            let color: u8 = marks[position];
+            match {
+                color == VC_MARK_GRAY -> vc_step_err(VC_ERR_CYCLE),
+                color == VC_MARK_BLACK -> vc_step_continue(sp, false, 0u32),
+                _ -> {
+                    let row: ViewContentTypeRow = types[position];
+                    let invalid_custody: bool8 = row.is_linear || row.owns_linear_claim || row.has_quotient_carrier || row.has_scalar_restriction;
+                    match {
+                        invalid_custody -> vc_step_err(VC_ERR_CUSTODY),
+                        row.shape == 0u8 -> {
+                            marks[position] = VC_MARK_BLACK;
+                            vc_step_continue(sp, false, 0u32)
+                        },
+                        row.shape == 1u8 -> vc_step_err(VC_ERR_SCALAR),
+                        row.shape == 2u8 ->
+                            match sp < stack.length {
+                                false -> vc_step_err(VC_ERR_SCRATCH),
+                                true -> {
+                                    marks[position] = VC_MARK_GRAY;
+                                    stack[sp] = VcFrame { node_pos: position, idx: 0u64, end: 0u64 };
+                                    vc_step_continue(sp + 1u64, true, row.element_type)
+                                }
+                            },
+                        row.shape == 3u8 ->
+                            match row.fields_start <= fields.length && row.fields_len <= fields.length - row.fields_start {
+                                false -> vc_step_err(VC_ERR_MISSING),
+                                true ->
+                                    match {
+                                        row.fields_len == 0u64 -> {
+                                            marks[position] = VC_MARK_BLACK;
+                                            vc_step_continue(sp, false, 0u32)
+                                        },
+                                        sp < stack.length -> {
+                                            marks[position] = VC_MARK_GRAY;
+                                            stack[sp] = VcFrame {
+                                                node_pos: position,
+                                                idx: row.fields_start,
+                                                end: row.fields_start + row.fields_len
+                                            };
+                                            vc_step_continue(sp + 1u64, false, 0u32)
+                                        },
+                                        _ -> vc_step_err(VC_ERR_SCRATCH)
+                                    }
+                            },
+                        _ -> vc_step_err(VC_ERR_SHAPE)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine step_view_content_stack(
+    types: @[ViewContentTypeRow],
+    fields: @[ViewContentFieldRow],
+    stack: @mutable [VcFrame],
+    marks: @mutable [u8],
+    sp: u64
+) -> ViewContentStep
+    requires sp <= stack.length && types.length <= marks.length
+    ensures result.done || result.next_sp <= stack.length {
+    match sp == 0u64 {
+        true -> ViewContentStep {
+                status: VC_OK,
+                done: true,
+                next_sp: 0u64,
+                next_has_pending: false,
+                next_pending_id: 0u32
+            },
+        false -> {
+            let top: u64 = sp - 1u64;
+            let frame: VcFrame = stack[top];
+            match frame.idx < frame.end && frame.idx < fields.length {
+                false -> {
+                    match frame.node_pos < types.length {
+                        true -> {
+                            marks[frame.node_pos] = VC_MARK_BLACK;
+                        },
+                        false -> {}
+                    };
+                    vc_step_continue(top, false, 0u32)
+                },
+                true -> {
+                    let field: ViewContentFieldRow = fields[frame.idx];
+                    stack[top] = VcFrame {
+                        node_pos: frame.node_pos,
+                        idx: frame.idx + 1u64,
+                        end: frame.end
+                    };
+                    match {
+                        field.is_erased || field.field_kind == 0u8 || field.field_kind == 1u8 -> vc_step_continue(sp, false, 0u32),
+                        field.field_kind == 2u8 -> vc_step_continue(sp, true, field.nested_type),
+                        _ -> vc_step_err(VC_ERR_FIELD)
+                    }
+                }
+            }
+        }
+    }
+}
+
 // Tail-recursive 3-color explicit-stack DFS mirroring `validate_access_view_content`.
 // Memoizing completed (BLACK) nodes avoids exponential O(2^V) blowup on shared DAGs
 // while detecting all cycles via GRAY active-path marks in O((V + E) log V) time.
@@ -254,145 +405,13 @@ machine view_content_loop_3color(
     transition budget == 0u64 {
         true -> VC_ERR_CYCLE,
         false -> {
-            transition has_pending {
-                true -> {
-                    let position: u64 = bsearch_vc_type(types, 0u64, types.length, pending_id);
-                    transition position < types.length {
-                        false -> VC_ERR_MISSING,
-                        true -> {
-                            let color: u8 = marks[position];
-                            transition color == VC_MARK_GRAY {
-                                true -> VC_ERR_CYCLE,
-                                false -> {
-                                    transition color == VC_MARK_BLACK {
-                                        true -> view_content_loop_3color(types, fields, stack, marks, sp, false, 0u32, budget - 1u64),
-                                        false -> {
-                                            let row: ViewContentTypeRow = types[position];
-                                            let invalid_custody: bool8 = row.is_linear || row.owns_linear_claim || row.has_quotient_carrier || row.has_scalar_restriction;
-                                            transition invalid_custody {
-                                                true -> VC_ERR_CUSTODY,
-                                                false -> {
-                                                    transition row.shape {
-                                                        0u8 -> {
-                                                            marks[position] = VC_MARK_BLACK;
-                                                            view_content_loop_3color(types, fields, stack, marks, sp, false, 0u32, budget - 1u64)
-                                                        },
-                                                        1u8 -> VC_ERR_SCALAR,
-                                                        2u8 -> {
-                                                            transition sp < stack.length {
-                                                                false -> VC_ERR_SCRATCH,
-                                                                true -> {
-                                                                    marks[position] = VC_MARK_GRAY;
-                                                                    stack[sp] = VcFrame { node_pos: position, idx: 0u64, end: 0u64 };
-                                                                    view_content_loop_3color(
-                                                                        types,
-                                                                        fields,
-                                                                        stack,
-                                                                        marks,
-                                                                        sp + 1u64,
-                                                                        true,
-                                                                        row.element_type,
-                                                                        budget - 1u64
-                                                                    )
-                                                                }
-                                                            }
-                                                        },
-                                                        3u8 -> {
-                                                            transition row.fields_start <= fields.length {
-                                                                false -> VC_ERR_MISSING,
-                                                                true -> {
-                                                                    transition row.fields_len <= fields.length - row.fields_start {
-                                                                        false -> VC_ERR_MISSING,
-                                                                        true -> {
-                                                                            transition row.fields_len == 0u64 {
-                                                                                true -> {
-                                                                                    marks[position] = VC_MARK_BLACK;
-                                                                                    view_content_loop_3color(
-                                                                                        types,
-                                                                                        fields,
-                                                                                        stack,
-                                                                                        marks,
-                                                                                        sp,
-                                                                                        false,
-                                                                                        0u32,
-                                                                                        budget - 1u64
-                                                                                    )
-                                                                                },
-                                                                                false -> {
-                                                                                    transition sp < stack.length {
-                                                                                        false -> VC_ERR_SCRATCH,
-                                                                                        true -> {
-                                                                                            marks[position] = VC_MARK_GRAY;
-                                                                                            stack[sp] = VcFrame {
-                                                                                                node_pos: position,
-                                                                                                idx: row.fields_start,
-                                                                                                end: row.fields_start + row.fields_len
-                                                                                            };
-                                                                                            view_content_loop_3color(
-                                                                                                types,
-                                                                                                fields,
-                                                                                                stack,
-                                                                                                marks,
-                                                                                                sp + 1u64,
-                                                                                                false,
-                                                                                                0u32,
-                                                                                                budget - 1u64
-                                                                                            )
-                                                                                        }
-                                                                                    }
-                                                                                }
-                                                                            }
-                                                                        }
-                                                                    }
-                                                                }
-                                                            }
-                                                        },
-                                                        _ -> VC_ERR_SHAPE
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                },
-                false -> {
-                    transition sp == 0u64 {
-                        true -> VC_OK,
-                        false -> {
-                            let top: u64 = sp - 1u64;
-                            let fr: VcFrame = stack[top];
-                            transition fr.idx < fr.end && fr.idx < fields.length {
-                                false -> {
-                                    match fr.node_pos < types.length {
-                                        true -> {
-                                            marks[fr.node_pos] = VC_MARK_BLACK;
-                                        },
-                                        false -> {}
-                                    };
-                                    view_content_loop_3color(types, fields, stack, marks, top, false, 0u32, budget - 1u64)
-                                },
-                                true -> {
-                                    let field: ViewContentFieldRow = fields[fr.idx];
-                                    stack[top] = VcFrame { node_pos: fr.node_pos, idx: fr.idx + 1u64, end: fr.end };
-                                    transition field.is_erased {
-                                        true -> view_content_loop_3color(types, fields, stack, marks, sp, false, 0u32, budget - 1u64),
-                                        false -> {
-                                            transition field.field_kind {
-                                                0u8 -> view_content_loop_3color(types, fields, stack, marks, sp, false, 0u32, budget - 1u64),
-                                                1u8 -> view_content_loop_3color(types, fields, stack, marks, sp, false, 0u32, budget - 1u64),
-                                                2u8 -> view_content_loop_3color(types, fields, stack, marks, sp, true, field.nested_type, budget - 1u64),
-                                                _ -> VC_ERR_FIELD
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
+            let step: ViewContentStep = match has_pending {
+                true -> step_view_content_pending(types, fields, stack, marks, sp, pending_id),
+                false -> step_view_content_stack(types, fields, stack, marks, sp)
+            };
+            match step.done {
+                true -> step.status,
+                false -> view_content_loop_3color(types, fields, stack, marks, step.next_sp, step.next_has_pending, step.next_pending_id, budget - 1u64)
             }
         }
     }

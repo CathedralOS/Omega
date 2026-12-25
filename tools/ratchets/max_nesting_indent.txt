@@ -725,7 +725,6 @@
 84 source/subsystems/compiler/psi/machines/operations/instructions.omg
 68 source/subsystems/compiler/psi/proofs/applications/proof_applications.omg
 72 source/subsystems/compiler/psi/scalars/scalar_conditions.omg
-96 source/subsystems/compiler/psi/semantics/access/lifecycles/access_lifecycles.omg
 88 source/subsystems/compiler/psi/semantics/access/lifecycles/result_contract.omg
 72 source/subsystems/compiler/psi/semantics/access/referent/access_referent.omg
 60 source/subsystems/compiler/psi/semantics/access/view-plans/access_view_plans.omg
@@ -740,7 +739,6 @@
 68 source/subsystems/compiler/psi/semantics/execution/payload/contracts/predicates.omg
 56 source/subsystems/compiler/psi/semantics/execution/payload/entry/entry.omg
 52 source/subsystems/compiler/psi/semantics/execution/payload/premises/payload_premises.omg
-96 source/subsystems/compiler/psi/semantics/execution/payload/retirement/entry_snapshots.omg
 52 source/subsystems/compiler/psi/semantics/execution/static-reach/static_reach.omg
 80 source/subsystems/compiler/psi/semantics/invocations/boundary-invocations/boundary.omg
 64 source/subsystems/compiler/psi/semantics/invocations/boundary-results/boundary_results.omg
@@ -810,7 +808,6 @@
 60 source/subsystems/compiler/psi/semantics/scalars/observations/origins/atomic_update.omg
 88 source/subsystems/compiler/psi/semantics/scalars/observations/origins/unchanged_scalar.omg
 64 source/subsystems/compiler/psi/semantics/scalars/observations/producers/float_meaning_sources.omg
-96 source/subsystems/compiler/psi/semantics/scalars/observations/producers/unchanged_scalar.omg
 56 source/subsystems/compiler/psi/semantics/scalars/observations/qualifications/scalar_qualifications.omg
 60 source/subsystems/compiler/psi/semantics/scalars/observations/requirements/scalar_conditions.omg
 56 source/subsystems/compiler/psi/semantics/scalars/observations/scalar_observations.omg
@@ -1014,7 +1011,6 @@
 56 source/subsystems/compiler/source-to-psi/pipeline/02_lower/05_prepared-typed-trees-to-lowered-program/read/clauses/contract_reading/contracts.omg
 68 source/subsystems/compiler/source-to-psi/pipeline/02_lower/05_prepared-typed-trees-to-lowered-program/read/clauses/contract_reading/reading.omg
 88 source/subsystems/compiler/source-to-psi/pipeline/02_lower/05_prepared-typed-trees-to-lowered-program/read/clauses/operands_and_logical_inputs/inputs.omg
-96 source/subsystems/compiler/source-to-psi/pipeline/02_lower/05_prepared-typed-trees-to-lowered-program/read/clauses/operands_and_logical_inputs/operands.omg
 76 source/subsystems/compiler/source-to-psi/pipeline/02_lower/05_prepared-typed-trees-to-lowered-program/read/clauses/terms_helpers_and_applied/helpers.omg
 72 source/subsystems/compiler/source-to-psi/pipeline/02_lower/05_prepared-typed-trees-to-lowered-program/read/invocations/callback_bindings_and_clause_calls/callback_bindings.omg
 60 source/subsystems/compiler/source-to-psi/pipeline/02_lower/05_prepared-typed-trees-to-lowered-program/read/invocations/callback_bindings_and_clause_calls/dispatch.omg
@@ -1069,7 +1065,6 @@
 60 source/subsystems/compiler/source-to-psi/pipeline/03_check/06_lowered-program-to-checked-program/engine/layout_queries.omg
 64 source/subsystems/compiler/source-to-psi/pipeline/03_check/06_lowered-program-to-checked-program/engine/machine_checks.omg
 56 source/subsystems/compiler/source-to-psi/pipeline/03_check/06_lowered-program-to-checked-program/invocations/call_progress.omg
-96 source/subsystems/compiler/source-to-psi/pipeline/03_check/06_lowered-program-to-checked-program/obligations/obligation_checks/formation_and_extents.omg
 96 source/subsystems/compiler/source-to-psi/pipeline/03_check/06_lowered-program-to-checked-program/proofs/arithmetic/linear.omg
 64 source/subsystems/compiler/source-to-psi/pipeline/03_check/06_lowered-program-to-checked-program/proofs/arithmetic/widths.omg
 96 source/subsystems/compiler/source-to-psi/pipeline/03_check/06_lowered-program-to-checked-program/proofs/counterexample/known_bits.omg
@@ -1136,7 +1131,6 @@
 84 source/subsystems/interpreter/embedding/boundary-effects/boundary_results.omg
 76 source/subsystems/interpreter/embedding/boundary-effects/byte_buffers.omg
 64 source/subsystems/interpreter/embedding/boundary-effects/crash_and_loans.omg
-96 source/subsystems/interpreter/embedding/boundary-effects/original_storage.omg
 64 source/subsystems/interpreter/embedding/boundary-effects/processor_state_and_supplies.omg
 64 source/subsystems/interpreter/embedding/boundary-inputs/access_views_and_initialization.omg
 64 source/subsystems/interpreter/embedding/boundary-inputs/byte_arrays_and_storage.omg
