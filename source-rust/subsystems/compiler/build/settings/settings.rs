@@ -461,11 +461,11 @@ fn decode_subsystem(
                 Path::Field(value_field.id),
             ];
             let contents = if let Some(walker) = walker {
+                // Scalar case payloads live at the sum's place under the
+                // `CasePayload` namespace, without pushing `Path::Case`.
                 walker.push_field(field.identity);
-                walker.push_case(case.id);
                 let result =
                     read_scalar_field(cursor, Some(walker), &case.fields, value_field, true, &path);
-                walker.pop();
                 walker.pop();
                 result?
             } else {
