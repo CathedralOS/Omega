@@ -71,23 +71,16 @@ impl CompilationJudgmentOptions {
         fact_accounting: crate::FactAccountingMode::Disabled,
     };
 
-    pub(crate) const PRODUCTION_LAZY_ADVISORIES: Self = Self {
-        retain_all: false,
-        eager_branch_warnings: false,
-        fact_accounting: crate::FactAccountingMode::Disabled,
-    };
-
-    pub(crate) const PRODUCTION_EAGER_ADVISORIES: Self = Self {
-        retain_all: false,
-        eager_branch_warnings: true,
-        fact_accounting: crate::FactAccountingMode::Disabled,
-    };
-
-    pub(crate) const PRODUCTION_FACT_ACCOUNTING: Self = Self {
-        retain_all: false,
-        eager_branch_warnings: false,
-        fact_accounting: crate::FactAccountingMode::AccountPublicationBoundary,
-    };
+    pub(crate) const fn production(
+        eager_branch_warnings: bool,
+        fact_accounting: crate::FactAccountingMode,
+    ) -> Self {
+        Self {
+            retain_all: false,
+            eager_branch_warnings,
+            fact_accounting,
+        }
+    }
 }
 
 /// Judges the complete prepared Terminal compilation without consulting typed
@@ -150,7 +143,7 @@ pub(crate) fn judge_compilation_judgment_with_options_and_reuse(
     policy: crate::ProofWorkPolicy,
     options: CompilationJudgmentOptions,
     retain_reuse: bool,
-    verified_prelude: Option<crate::publication::prelude_reuse::VerifiedPreludeContext<'_>>,
+    verified_prelude: Option<crate::publication::VerifiedPreludeRequest<'_>>,
     prior_proof: Option<&crate::publication::prior_proof_reuse::PriorVerifiedProofSet>,
     capture_prior_proof: bool,
     pending_prior_proof: &mut Option<crate::publication::prior_proof_reuse::PendingPriorProof>,
@@ -363,7 +356,7 @@ fn judge_compilation_with_activity_and_policy(
     policy: crate::ProofWorkPolicy,
     options: CompilationJudgmentOptions,
     retain_reuse: bool,
-    verified_prelude: Option<crate::publication::prelude_reuse::VerifiedPreludeContext<'_>>,
+    verified_prelude: Option<crate::publication::VerifiedPreludeRequest<'_>>,
     prior_proof: Option<&crate::publication::prior_proof_reuse::PriorVerifiedProofSet>,
     capture_prior_proof: bool,
     pending_prior_proof: &mut Option<crate::publication::prior_proof_reuse::PendingPriorProof>,

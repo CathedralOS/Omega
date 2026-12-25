@@ -371,7 +371,8 @@ impl SideTableBuildInterval {
     ) -> Result<SideTableBuildJudgment, Vec<Diagnostic>> {
         use diagnostics::DiagnosticStage;
         use lowered_program_to_checked_program::{
-            ProofWorkPolicy, judge_publication, judge_publication_with_verified_prelude,
+            PublicationJudgmentRequest, PublicationRejection, VerifiedPreludeRequest,
+            judge_publication,
         };
         use prepared_source::side_table::SpecId;
         use prepared_typed_trees_to_lowered_program::SideTableLoweringInput;
@@ -750,24 +751,21 @@ impl SideTableBuildInterval {
                 artifacts::compile_timings::source::CHECK,
                 || {
                     artifacts::compile_timings::counters::record_compile_time_judgment();
-                    if let Some(shared) = frontend.as_ref()
-                        && let Some(mask) = prelude_source_mask.as_deref()
-                    {
-                        judge_publication_with_verified_prelude(
-                            lowered,
-                            Default::default(),
-                            ProofWorkPolicy::default(),
-                            shared.verified_preludes(),
-                            mask,
-                        )
-                    } else {
-                        judge_publication(
-                            lowered,
-                            Default::default(),
-                            ProofWorkPolicy::default(),
-                            None,
-                        )
-                    }
+                    let verified_prelude = frontend
+                        .as_ref()
+                        .zip(prelude_source_mask.as_deref())
+                        .map(|(shared, prelude_source_mask)| VerifiedPreludeRequest {
+                            preludes: shared.verified_preludes(),
+                            prelude_source_mask,
+                        });
+                    judge_publication(
+                        lowered,
+                        PublicationJudgmentRequest {
+                            verified_prelude,
+                            ..Default::default()
+                        },
+                    )
+                    .map_err(PublicationRejection::into_diagnostics)
                 },
                 |result| match result {
                     Ok(_) => artifacts::compile_timings::BoundaryCounts::new(
@@ -978,7 +976,9 @@ impl LoweredBuildSubject {
         timings: &mut CompileTimings,
     ) -> Result<(Vec<ConstantRead>, crate::DeclarationUsageAdvisories), Vec<Diagnostic>> {
         use diagnostics::DiagnosticStage;
-        use lowered_program_to_checked_program::{ProofWorkPolicy, judge_publication};
+        use lowered_program_to_checked_program::{
+            PublicationJudgmentRequest, PublicationRejection, judge_publication,
+        };
         let Self {
             lowered,
             lowered_instructions,
@@ -990,12 +990,8 @@ impl LoweredBuildSubject {
                 artifacts::compile_timings::source::CHECK,
                 || {
                     artifacts::compile_timings::counters::record_compile_time_judgment();
-                    judge_publication(
-                        lowered,
-                        Default::default(),
-                        ProofWorkPolicy::default(),
-                        None,
-                    )
+                    judge_publication(lowered, PublicationJudgmentRequest::default())
+                        .map_err(PublicationRejection::into_diagnostics)
                 },
                 |result| match result {
                     Ok(_) => artifacts::compile_timings::BoundaryCounts::new(

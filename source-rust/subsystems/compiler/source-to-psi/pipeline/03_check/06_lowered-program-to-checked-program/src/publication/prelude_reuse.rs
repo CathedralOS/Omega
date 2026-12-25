@@ -137,9 +137,9 @@ impl PreludeClosure {
 
 /// The shared preludes and which lowered machines came only from toolchain files.
 #[derive(Clone, Copy)]
-pub(crate) struct VerifiedPreludeContext<'a> {
-    pub(crate) preludes: &'a VerifiedBuildPreludes,
-    pub(crate) prelude_source_mask: &'a [bool],
+pub struct VerifiedPreludeRequest<'a> {
+    pub preludes: &'a VerifiedBuildPreludes,
+    pub prelude_source_mask: &'a [bool],
 }
 
 /// Chosen after `prepare_discharge_collecting` and before `check_affine`.
@@ -614,7 +614,7 @@ fn machines_outside_entry_are_closed(
 /// `prepare_discharge_collecting` has fixed the module and its tables.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn plan_closure_reuse(
-    context: VerifiedPreludeContext<'_>,
+    context: VerifiedPreludeRequest<'_>,
     elaboration: &Elaboration,
     carried: &[crate::Carried<'_>],
     laws: &[crate::laws::LawJudgment],
@@ -751,7 +751,7 @@ requires input < 50u64
         prelude_source_mask: &[bool],
     ) -> Option<PreludeClosurePlan> {
         plan_closure_reuse(
-            VerifiedPreludeContext {
+            VerifiedPreludeRequest {
                 preludes,
                 prelude_source_mask,
             },
@@ -909,9 +909,12 @@ requires input < 50u64
             let (judgment, _) = owner::judge_compilation_judgment_with_options_and_reuse(
                 crate::SideTableTestCompilation::from_elaboration(elaboration.clone()).program,
                 ProofWorkPolicy::default(),
-                owner::CompilationJudgmentOptions::PRODUCTION_LAZY_ADVISORIES,
+                owner::CompilationJudgmentOptions::production(
+                    false,
+                    crate::FactAccountingMode::Disabled,
+                ),
                 false,
-                Some(VerifiedPreludeContext {
+                Some(VerifiedPreludeRequest {
                     preludes,
                     prelude_source_mask: &[false, true],
                 }),
@@ -945,15 +948,18 @@ requires input < 50u64
     #[test]
     fn a_refused_closure_freezes_nothing() {
         let preludes = VerifiedBuildPreludes::default();
-        let refused = crate::judge_publication_with_verified_prelude(
+        let refused = crate::judge_publication(
             crate::SideTableTestCompilation::from_elaboration(lower(
                 HELPER,
                 &ENTRY.replace("input < 50u64", "input < 500u64"),
             )),
-            Default::default(),
-            ProofWorkPolicy::default(),
-            &preludes,
-            &[false, true],
+            crate::PublicationJudgmentRequest {
+                verified_prelude: Some(VerifiedPreludeRequest {
+                    preludes: &preludes,
+                    prelude_source_mask: &[false, true],
+                }),
+                ..Default::default()
+            },
         );
         assert!(refused.is_err());
         assert_eq!(frozen_count(&preludes), 0);

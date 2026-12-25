@@ -2120,12 +2120,18 @@ pub(in super::super) fn compile_product_for_extent_target(
                     // Products always read advisories after checking the bindings. Compute
                     // branch warnings while each machine's proof tables are still local so
                     // those tables can be released before checking the next machine.
-                    lowered_program_to_checked_program::judge_publication_with_retry_info_eager_advisories(
+                    lowered_program_to_checked_program::judge_publication(
                         compilation,
-                        optimization,
-                        proof_policy,
+                        lowered_program_to_checked_program::PublicationJudgmentRequest {
+                            selections: optimization,
+                            policy: proof_policy,
+                            eager_advisories: true,
+                            ..Default::default()
+                        },
                     )
-                    .map_err(|rejection| rejection.diagnostics)
+                    .map_err(
+                        lowered_program_to_checked_program::PublicationRejection::into_diagnostics,
+                    )
                 })
             },
             |result| match result {
