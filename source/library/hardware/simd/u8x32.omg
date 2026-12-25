@@ -508,28 +508,66 @@ public machine select(
     |mask|::select_u8x32(member, when_true, when_false)
 }
 
-machine shift_lane_left(
-    input: @|simd|::Lanes<u8, 32>,
-    index: u64,
+machine shift16_left(
+    input: @|simd|::Lanes<u8, 16>,
     count: u64
-) -> u8
-    requires index < 32u64 {
-    transition count < 32u64 - index {
-        true -> (input.values[index + count]),
-        false -> (0u8)
+) -> |simd|::Lanes<u8, 16> {
+    match count {
+        0u64 -> |simd|::Lanes { values: input.values },
+        1u64 -> |u8x16|::shift_elements_left_const::<1u64>(input),
+        2u64 -> |u8x16|::shift_elements_left_const::<2u64>(input),
+        3u64 -> |u8x16|::shift_elements_left_const::<3u64>(input),
+        4u64 -> |u8x16|::shift_elements_left_const::<4u64>(input),
+        5u64 -> |u8x16|::shift_elements_left_const::<5u64>(input),
+        6u64 -> |u8x16|::shift_elements_left_const::<6u64>(input),
+        7u64 -> |u8x16|::shift_elements_left_const::<7u64>(input),
+        8u64 -> |u8x16|::shift_elements_left_const::<8u64>(input),
+        9u64 -> |u8x16|::shift_elements_left_const::<9u64>(input),
+        10u64 -> |u8x16|::shift_elements_left_const::<10u64>(input),
+        11u64 -> |u8x16|::shift_elements_left_const::<11u64>(input),
+        12u64 -> |u8x16|::shift_elements_left_const::<12u64>(input),
+        13u64 -> |u8x16|::shift_elements_left_const::<13u64>(input),
+        14u64 -> |u8x16|::shift_elements_left_const::<14u64>(input),
+        15u64 -> |u8x16|::shift_elements_left_const::<15u64>(input),
+        _ -> |u8x16|::splat(0u8)
     }
 }
 
-machine shift_lane_right(
-    input: @|simd|::Lanes<u8, 32>,
-    index: u64,
+machine shift16_right(
+    input: @|simd|::Lanes<u8, 16>,
     count: u64
-) -> u8
-    requires index < 32u64 {
-    transition index >= count {
-        true -> (input.values[index - count]),
-        false -> (0u8)
+) -> |simd|::Lanes<u8, 16> {
+    match count {
+        0u64 -> |simd|::Lanes { values: input.values },
+        1u64 -> |u8x16|::shift_elements_right_const::<1u64>(input),
+        2u64 -> |u8x16|::shift_elements_right_const::<2u64>(input),
+        3u64 -> |u8x16|::shift_elements_right_const::<3u64>(input),
+        4u64 -> |u8x16|::shift_elements_right_const::<4u64>(input),
+        5u64 -> |u8x16|::shift_elements_right_const::<5u64>(input),
+        6u64 -> |u8x16|::shift_elements_right_const::<6u64>(input),
+        7u64 -> |u8x16|::shift_elements_right_const::<7u64>(input),
+        8u64 -> |u8x16|::shift_elements_right_const::<8u64>(input),
+        9u64 -> |u8x16|::shift_elements_right_const::<9u64>(input),
+        10u64 -> |u8x16|::shift_elements_right_const::<10u64>(input),
+        11u64 -> |u8x16|::shift_elements_right_const::<11u64>(input),
+        12u64 -> |u8x16|::shift_elements_right_const::<12u64>(input),
+        13u64 -> |u8x16|::shift_elements_right_const::<13u64>(input),
+        14u64 -> |u8x16|::shift_elements_right_const::<14u64>(input),
+        15u64 -> |u8x16|::shift_elements_right_const::<15u64>(input),
+        _ -> |u8x16|::splat(0u8)
     }
+}
+
+machine join_halves_baseline(
+    lo: @|simd|::Lanes<u8, 16>,
+    hi: @|simd|::Lanes<u8, 16>
+) -> |simd|::Lanes<u8, 32> {
+    mutable out: [u8; 32];
+    let lo_dst: @mutable [u8; 16] = @mutable out[0u64..16u64] as @mutable [u8; 16];
+    let hi_dst: @mutable [u8; 16] = @mutable out[16u64..32u64] as @mutable [u8; 16];
+    |u8x16|::store(lo_dst, lo);
+    |u8x16|::store(hi_dst, hi);
+    |simd|::Lanes { values: out }
 }
 
 // Zero-filling element shift toward lower indices (`out[i] = input[i + count]`,
@@ -538,41 +576,22 @@ public machine shift_elements_left(
     input: @|simd|::Lanes<u8, 32>,
     count: u64
 ) -> |simd|::Lanes<u8, 32> {
-    |simd|::Lanes {
-        values: [
-            shift_lane_left(input, 0u64, count),
-            shift_lane_left(input, 1u64, count),
-            shift_lane_left(input, 2u64, count),
-            shift_lane_left(input, 3u64, count),
-            shift_lane_left(input, 4u64, count),
-            shift_lane_left(input, 5u64, count),
-            shift_lane_left(input, 6u64, count),
-            shift_lane_left(input, 7u64, count),
-            shift_lane_left(input, 8u64, count),
-            shift_lane_left(input, 9u64, count),
-            shift_lane_left(input, 10u64, count),
-            shift_lane_left(input, 11u64, count),
-            shift_lane_left(input, 12u64, count),
-            shift_lane_left(input, 13u64, count),
-            shift_lane_left(input, 14u64, count),
-            shift_lane_left(input, 15u64, count),
-            shift_lane_left(input, 16u64, count),
-            shift_lane_left(input, 17u64, count),
-            shift_lane_left(input, 18u64, count),
-            shift_lane_left(input, 19u64, count),
-            shift_lane_left(input, 20u64, count),
-            shift_lane_left(input, 21u64, count),
-            shift_lane_left(input, 22u64, count),
-            shift_lane_left(input, 23u64, count),
-            shift_lane_left(input, 24u64, count),
-            shift_lane_left(input, 25u64, count),
-            shift_lane_left(input, 26u64, count),
-            shift_lane_left(input, 27u64, count),
-            shift_lane_left(input, 28u64, count),
-            shift_lane_left(input, 29u64, count),
-            shift_lane_left(input, 30u64, count),
-            shift_lane_left(input, 31u64, count)
-        ]
+    let lo_raw: @[u8; 16] = @input.values[0u64..16u64] as @[u8; 16];
+    let hi_raw: @[u8; 16] = @input.values[16u64..32u64] as @[u8; 16];
+    let lo: |simd|::Lanes<u8, 16> = |u8x16|::load(lo_raw);
+    let hi: |simd|::Lanes<u8, 16> = |u8x16|::load(hi_raw);
+    let zero: |simd|::Lanes<u8, 16> = |u8x16|::splat(0u8);
+    match count == 0u64 {
+        true -> join_halves_baseline(@lo, @hi),
+        false ->
+            match count < 16u64 {
+                true -> join_halves_baseline(@|u8x16|::bit_or(@shift16_left(@lo, count), @shift16_right(@hi, 16u64 - count)), @shift16_left(@hi, count)),
+                false ->
+                    match count < 32u64 {
+                        true -> join_halves_baseline(@shift16_left(@hi, count - 16u64), @zero),
+                        false -> join_halves_baseline(@zero, @zero)
+                    }
+            }
     }
 }
 
@@ -582,41 +601,22 @@ public machine shift_elements_right(
     input: @|simd|::Lanes<u8, 32>,
     count: u64
 ) -> |simd|::Lanes<u8, 32> {
-    |simd|::Lanes {
-        values: [
-            shift_lane_right(input, 0u64, count),
-            shift_lane_right(input, 1u64, count),
-            shift_lane_right(input, 2u64, count),
-            shift_lane_right(input, 3u64, count),
-            shift_lane_right(input, 4u64, count),
-            shift_lane_right(input, 5u64, count),
-            shift_lane_right(input, 6u64, count),
-            shift_lane_right(input, 7u64, count),
-            shift_lane_right(input, 8u64, count),
-            shift_lane_right(input, 9u64, count),
-            shift_lane_right(input, 10u64, count),
-            shift_lane_right(input, 11u64, count),
-            shift_lane_right(input, 12u64, count),
-            shift_lane_right(input, 13u64, count),
-            shift_lane_right(input, 14u64, count),
-            shift_lane_right(input, 15u64, count),
-            shift_lane_right(input, 16u64, count),
-            shift_lane_right(input, 17u64, count),
-            shift_lane_right(input, 18u64, count),
-            shift_lane_right(input, 19u64, count),
-            shift_lane_right(input, 20u64, count),
-            shift_lane_right(input, 21u64, count),
-            shift_lane_right(input, 22u64, count),
-            shift_lane_right(input, 23u64, count),
-            shift_lane_right(input, 24u64, count),
-            shift_lane_right(input, 25u64, count),
-            shift_lane_right(input, 26u64, count),
-            shift_lane_right(input, 27u64, count),
-            shift_lane_right(input, 28u64, count),
-            shift_lane_right(input, 29u64, count),
-            shift_lane_right(input, 30u64, count),
-            shift_lane_right(input, 31u64, count)
-        ]
+    let lo_raw: @[u8; 16] = @input.values[0u64..16u64] as @[u8; 16];
+    let hi_raw: @[u8; 16] = @input.values[16u64..32u64] as @[u8; 16];
+    let lo: |simd|::Lanes<u8, 16> = |u8x16|::load(lo_raw);
+    let hi: |simd|::Lanes<u8, 16> = |u8x16|::load(hi_raw);
+    let zero: |simd|::Lanes<u8, 16> = |u8x16|::splat(0u8);
+    match count == 0u64 {
+        true -> join_halves_baseline(@lo, @hi),
+        false ->
+            match count < 16u64 {
+                true -> join_halves_baseline(@shift16_right(@lo, count), @|u8x16|::bit_or(@shift16_right(@hi, count), @shift16_left(@lo, 16u64 - count))),
+                false ->
+                    match count < 32u64 {
+                        true -> join_halves_baseline(@zero, @shift16_right(@lo, count - 16u64)),
+                        false -> join_halves_baseline(@zero, @zero)
+                    }
+            }
     }
 }
 
