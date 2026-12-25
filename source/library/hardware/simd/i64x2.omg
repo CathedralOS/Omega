@@ -1,8 +1,11 @@
 use {omega}/language/core/hardware/x86_64.omg as x86;
 use {omega}/language/core/numeric/numeric_policy.omg;
+use simd/i32x4.omg;
 use simd/mask.omg;
 use simd/simd.omg;
+use simd/u32x4.omg;
 use simd/u64x2.omg;
+use simd/u8x16.omg;
 
 // Portable 2-lane signed 64-bit SIMD operations.
 
@@ -14,24 +17,40 @@ machine wrap_mul_i64(
     range_value as - |numeric_policy|::Wrapping
 }
 
-machine min_i64(
-    left: i64,
-    right: i64
-) -> i64 {
-    transition left < right {
-        true -> (left),
-        false -> (right)
-    }
+asm machine vcast_u8x16_to_u64x2(
+    destination: @write [u64; 2],
+    source: @|simd|::Lanes<u8, 16>
+) {
+    vcast_u8x16_to_u64x2 $destination, source.values;
+    ret;
 }
 
-machine max_i64(
-    left: i64,
-    right: i64
-) -> i64 {
-    transition left > right {
-        true -> (left),
-        false -> (right)
-    }
+machine cmp_gt_baseline(
+    left: @|simd|::Lanes<i64, 2>,
+    right: @|simd|::Lanes<i64, 2>
+) -> |mask|::Mask<u64, 2> {
+    let left_bytes: |simd|::Lanes<u8, 16> = to_le_bytes(left);
+    let right_bytes: |simd|::Lanes<u8, 16> = to_le_bytes(right);
+    let left_u32: |simd|::Lanes<u32, 4> = |u32x4|::from_le_bytes(@left_bytes.values);
+    let right_u32: |simd|::Lanes<u32, 4> = |u32x4|::from_le_bytes(@right_bytes.values);
+    let bias: |simd|::Lanes<u32, 4> = |simd|::Lanes { values: [2147483648u32, 0u32, 2147483648u32, 0u32] };
+    let left_xored: |simd|::Lanes<u32, 4> = |u32x4|::bit_xor(@left_u32, @bias);
+    let right_xored: |simd|::Lanes<u32, 4> = |u32x4|::bit_xor(@right_u32, @bias);
+    let left_signed: |simd|::Lanes<i32, 4> = |i32x4|::from_u32x4(@left_xored);
+    let right_signed: |simd|::Lanes<i32, 4> = |i32x4|::from_u32x4(@right_xored);
+    let gt_mask: |mask|::Mask<u32, 4> = |i32x4|::cmp_gt(@left_signed, @right_signed);
+    let eq_mask: |mask|::Mask<u32, 4> = |i32x4|::cmp_eq(@left_signed, @right_signed);
+    let gt_lanes: |simd|::Lanes<u32, 4> = |simd|::Lanes { values: gt_mask.lanes };
+    let eq_lanes: |simd|::Lanes<u32, 4> = |simd|::Lanes { values: eq_mask.lanes };
+    let gt_hi: |simd|::Lanes<u32, 4> = |u32x4|::shuffle_const::<245u64>(@gt_lanes);
+    let eq_hi: |simd|::Lanes<u32, 4> = |u32x4|::shuffle_const::<245u64>(@eq_lanes);
+    let gt_lo: |simd|::Lanes<u32, 4> = |u32x4|::shuffle_const::<160u64>(@gt_lanes);
+    let tie_gt: |simd|::Lanes<u32, 4> = |u32x4|::bit_and(@eq_hi, @gt_lo);
+    let combined: |simd|::Lanes<u32, 4> = |u32x4|::bit_or(@gt_hi, @tie_gt);
+    let combined_bytes: |simd|::Lanes<u8, 16> = |u32x4|::to_le_bytes(@combined);
+    mutable out: [u64; 2];
+    vcast_u8x16_to_u64x2(@write out, @combined_bytes);
+    |mask|::Mask { lanes: out }
 }
 
 public machine to_u64x2(
@@ -297,24 +316,16 @@ public machine min(
     left: @|simd|::Lanes<i64, 2>,
     right: @|simd|::Lanes<i64, 2>
 ) -> |simd|::Lanes<i64, 2> {
-    |simd|::Lanes {
-        values: [
-            min_i64(left.values[0], right.values[0]),
-            min_i64(left.values[1], right.values[1])
-        ]
-    }
+    let take_left: |mask|::Mask<u64, 2> = cmp_gt_baseline(right, left);
+    select(@take_left, left, right)
 }
 
 public machine max(
     left: @|simd|::Lanes<i64, 2>,
     right: @|simd|::Lanes<i64, 2>
 ) -> |simd|::Lanes<i64, 2> {
-    |simd|::Lanes {
-        values: [
-            max_i64(left.values[0], right.values[0]),
-            max_i64(left.values[1], right.values[1])
-        ]
-    }
+    let take_left: |mask|::Mask<u64, 2> = cmp_gt_baseline(left, right);
+    select(@take_left, left, right)
 }
 
 public machine clamp(
@@ -372,11 +383,25 @@ public machine reduce_sum(
 public machine reduce_min(
     input: @|simd|::Lanes<i64, 2>
 ) -> i64 {
-    min_i64(input.values[0], input.values[1])
+    let raw: |simd|::Lanes<u8, 16> = to_le_bytes(input);
+    let shifted: |simd|::Lanes<u8, 16> = |u8x16|::shift_elements_left_const::<8u64>(@raw);
+    mutable hi_u64: [u64; 2];
+    vcast_u8x16_to_u64x2(@write hi_u64, @shifted);
+    let hi_lanes: |simd|::Lanes<u64, 2> = |simd|::Lanes { values: hi_u64 };
+    let hi: |simd|::Lanes<i64, 2> = from_u64x2(@hi_lanes);
+    let reduced: |simd|::Lanes<i64, 2> = min(input, @hi);
+    reduced.values[0]
 }
 
 public machine reduce_max(
     input: @|simd|::Lanes<i64, 2>
 ) -> i64 {
-    max_i64(input.values[0], input.values[1])
+    let raw: |simd|::Lanes<u8, 16> = to_le_bytes(input);
+    let shifted: |simd|::Lanes<u8, 16> = |u8x16|::shift_elements_left_const::<8u64>(@raw);
+    mutable hi_u64: [u64; 2];
+    vcast_u8x16_to_u64x2(@write hi_u64, @shifted);
+    let hi_lanes: |simd|::Lanes<u64, 2> = |simd|::Lanes { values: hi_u64 };
+    let hi: |simd|::Lanes<i64, 2> = from_u64x2(@hi_lanes);
+    let reduced: |simd|::Lanes<i64, 2> = max(input, @hi);
+    reduced.values[0]
 }
