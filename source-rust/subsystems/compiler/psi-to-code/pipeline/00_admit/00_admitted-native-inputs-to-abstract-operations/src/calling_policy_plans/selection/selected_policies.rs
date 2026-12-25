@@ -386,7 +386,25 @@ impl<'program, 'artifact, 'analyses> SelectedPolicies<'program, 'artifact, 'anal
                     grouped.push((index, vec![signature]));
                 }
             }
-            let mut prepared_groups = Vec::with_capacity(grouped.len());
+            // Deduplicate provider admission and group requests that share the
+            // exact same calling policy entry so `admit_calling_policy_providers`,
+            // `TerminalCallableAnalysis`, and `prepare_terminal_calling_policy`
+            // each execute once per distinct policy machine.
+            let mut admitted_by_entry: Vec<(
+                terminal_psi::TargetMachineCallable,
+                psi_provider_selections::AdmittedProviderSelections,
+            )> = Vec::new();
+            let mut policy_batches: Vec<(
+                terminal_psi::TargetMachineCallable,
+                psi_provider_selections::AdmittedProviderSelections,
+                Vec<(
+                    usize,
+                    TerminalIdentityIndex,
+                    &terminal_psi::CallingPolicyInstance,
+                    Vec<CallingSignatureId>,
+                    super::TerminalCallingPolicyAdmission,
+                )>,
+            )> = Vec::new();
             for (index, signatures) in grouped {
                 let (declaration, instance) = self.requests[index];
                 let artifact = &self.calling.artifact;
@@ -399,15 +417,24 @@ impl<'program, 'artifact, 'analyses> SelectedPolicies<'program, 'artifact, 'anal
                     .policy
                     .as_ref()
                     .map_err(|reason| refuse_policy(reason.clone()))?;
-                let (providers, _has_selected_providers) = admit_calling_policy_providers(
-                    &self.provider_reach,
-                    artifact,
-                    self.profile.target_name(),
-                    policy_entry,
-                    self.shared_analyses,
-                    &mut self.empty_providers,
-                )
-                .map_err(refuse_policy)?;
+                let providers = if let Some((_, existing)) = admitted_by_entry
+                    .iter()
+                    .find(|(entry, _)| *entry == policy_entry)
+                {
+                    existing.clone()
+                } else {
+                    let (admitted, _has_selected_providers) = admit_calling_policy_providers(
+                        &self.provider_reach,
+                        artifact,
+                        self.profile.target_name(),
+                        policy_entry,
+                        self.shared_analyses,
+                        &mut self.empty_providers,
+                    )
+                    .map_err(refuse_policy)?;
+                    admitted_by_entry.push((policy_entry, admitted.clone()));
+                    admitted
+                };
                 let admission = build_model::admission::admit_compiler_evaluation(
                     artifact.view(),
                     self.profile.target_name(),
@@ -420,30 +447,21 @@ impl<'program, 'artifact, 'analyses> SelectedPolicies<'program, 'artifact, 'anal
                     self.authority,
                 )
                 .map_err(refuse_policy)?;
-                prepared_groups.push((
-                    index,
-                    declaration,
-                    instance,
-                    signatures,
-                    providers,
-                    admission,
-                ));
+                if let Some((_, _, entries)) = policy_batches
+                    .iter_mut()
+                    .find(|(entry, _, _)| *entry == policy_entry)
+                {
+                    entries.push((index, declaration, instance, signatures, admission));
+                } else {
+                    policy_batches.push((
+                        policy_entry,
+                        providers,
+                        vec![(index, declaration, instance, signatures, admission)],
+                    ));
+                }
             }
-            let run_group = |(index, declaration, instance, signatures, providers, admission): (
-                usize,
-                _,
-                &terminal_psi::CallingPolicyInstance,
-                Vec<CallingSignatureId>,
-                psi_provider_selections::AdmittedProviderSelections,
-                super::TerminalCallingPolicyAdmission,
-            )|
-             -> Result<
-                Vec<((usize, CallingSignatureId), BoundaryCallingApplication)>,
-                Vec<Diagnostic>,
-            > {
+            for (policy_entry, providers, entries) in policy_batches {
                 let artifact = &self.calling.artifact;
-                let refuse_policy =
-                    |reason: String| refuse_at_calling_declaration(artifact, declaration, reason);
                 let local_analysis;
                 let analysis = if let Some(shared) = self
                     .shared_analyses
@@ -458,30 +476,38 @@ impl<'program, 'artifact, 'analyses> SelectedPolicies<'program, 'artifact, 'anal
                     local_analysis = self.terminal.callable_analysis(Some(&providers));
                     &local_analysis
                 };
-                let results = self
+                let request_slices: Vec<(
+                    TerminalIdentityIndex,
+                    &[CallingSignatureId],
+                    &super::TerminalCallingPolicyAdmission,
+                )> = entries
+                    .iter()
+                    .map(|(_, _, instance, signatures, admission)| {
+                        (
+                            instance.declaring_application,
+                            signatures.as_slice(),
+                            admission,
+                        )
+                    })
+                    .collect();
+                let batch_results = self
                     .calling
-                    .evaluate_batch(
+                    .evaluate_shared_policy_requests(
                         analysis,
-                        instance,
+                        policy_entry,
                         self.profile,
-                        &signatures,
+                        &request_slices,
                         &[],
-                        &admission,
                     )
-                    .map_err(refuse_policy)?;
-                Ok(signatures
-                    .into_iter()
-                    .zip(results)
-                    .map(|(signature, application)| ((index, signature), application))
-                    .collect())
-            };
-            let computed_groups: Result<
-                Vec<Vec<((usize, CallingSignatureId), BoundaryCallingApplication)>>,
-                Vec<Diagnostic>,
-            > = prepared_groups.into_iter().map(run_group).collect();
-            for entries in computed_groups? {
-                for (evaluation_key, application) in entries {
-                    self.evaluated.push((evaluation_key, application));
+                    .map_err(|(req_pos, reason)| {
+                        refuse_at_calling_declaration(artifact, entries[req_pos].1, reason)
+                    })?;
+                for ((index, _, _, signatures, _), results) in
+                    entries.into_iter().zip(batch_results)
+                {
+                    for (signature, application) in signatures.into_iter().zip(results) {
+                        self.evaluated.push(((index, signature), application));
+                    }
                 }
             }
             if self.evaluated.len() > 1 && !self.evaluated.is_sorted_by_key(|&(key, _)| key) {

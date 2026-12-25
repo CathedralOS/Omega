@@ -192,6 +192,25 @@ impl ArrayInitialization {
         Ok(())
     }
 
+    pub(crate) fn establish_zeroed_elements_funded(
+        &mut self,
+        home: StructuralRuntimePlace,
+        structural_type: StructuralTypeId,
+        budget: &mut Option<build_model::accounting::EvaluationStorageLease>,
+    ) -> Result<(), TerminalInterpretError> {
+        crate::storage::structural_storage::prune_rows(&mut self.rows, &home);
+        self.rows.insert_funded(
+            home,
+            ArrayInitializationState {
+                structural_type,
+                initialized: true,
+                value: InitialValue::ZeroedElements,
+            },
+            budget,
+        )?;
+        Ok(())
+    }
+
     pub(crate) fn zero_element_type(
         &self,
         types: &ProgramDeclarations<'_, StructuralTypeDeclaration>,

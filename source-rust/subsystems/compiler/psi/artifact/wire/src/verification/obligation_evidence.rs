@@ -716,6 +716,218 @@ fn unique_by_id<T, Id: Ord>(rows: &[T], id: Id, key: impl Fn(&T) -> Id) -> Optio
     (key(row) == id && !rows.get(position + 1).is_some_and(|next| key(next) == id)).then_some(row)
 }
 
+#[derive(Clone, Copy)]
+enum DenseTypeSlot<'a> {
+    Empty,
+    Unique(&'a terminal_psi::StructuralTypeDeclaration),
+    Duplicate,
+}
+
+#[derive(Clone, Copy)]
+enum DenseCarrierSlot {
+    Empty,
+    Unique(Option<StructuralTypeId>),
+    Duplicate,
+}
+
+enum MachineValueTypes<'a> {
+    Dense(&'a [Option<semantic_vocabulary::ScalarType>]),
+    Sorted(terminal_semantics::SortedValueTypes),
+}
+
+impl terminal_semantics::ValueTypes for MachineValueTypes<'_> {
+    #[inline]
+    fn value_type(
+        &self,
+        value: semantic_vocabulary::ValueId,
+    ) -> Option<semantic_vocabulary::ScalarType> {
+        match self {
+            Self::Dense(slots) => slots.get(value.get() as usize).copied().flatten(),
+            Self::Sorted(sorted) => sorted.value_type(value),
+        }
+    }
+}
+
+enum MachineCarrierLookup<'a> {
+    Dense(&'a [DenseCarrierSlot]),
+    Sorted(&'a [(PlaceId, Option<StructuralTypeId>)]),
+}
+
+impl MachineCarrierLookup<'_> {
+    #[inline]
+    fn lookup(&self, place: PlaceId) -> Option<StructuralTypeId> {
+        match self {
+            Self::Dense(slots) => match slots.get(place.get() as usize).copied() {
+                Some(DenseCarrierSlot::Unique(ty)) => ty,
+                Some(DenseCarrierSlot::Empty | DenseCarrierSlot::Duplicate) | None => None,
+            },
+            Self::Sorted(rows) => unique_by_id(rows, place, |(id, _)| *id).and_then(|(_, ty)| *ty),
+        }
+    }
+}
+
+const MAX_DENSE_VALUE_ID: u64 = 65_536;
+const MAX_DENSE_PLACE_ID: u64 = 65_536;
+const MAX_DENSE_TYPE_ID: u64 = 65_536;
+
+fn build_dense_structural_types<'a>(
+    rows: &[&'a terminal_psi::StructuralTypeDeclaration],
+) -> Vec<DenseTypeSlot<'a>> {
+    let max_id = rows
+        .iter()
+        .map(|row| row.id.get())
+        .filter(|&raw| raw <= MAX_DENSE_TYPE_ID)
+        .max()
+        .unwrap_or(0) as usize;
+    if max_id == 0 {
+        return Vec::new();
+    }
+    let mut dense = vec![DenseTypeSlot::Empty; max_id + 1];
+    for &row in rows {
+        let raw = row.id.get() as usize;
+        if raw < dense.len() {
+            dense[raw] = match dense[raw] {
+                DenseTypeSlot::Empty => DenseTypeSlot::Unique(row),
+                DenseTypeSlot::Unique(_) | DenseTypeSlot::Duplicate => DenseTypeSlot::Duplicate,
+            };
+        }
+    }
+    dense
+}
+
+fn populate_machine_value_types<'a>(
+    machine: &terminal_psi::TerminalMachine,
+    dense_buf: &'a mut Vec<Option<semantic_vocabulary::ScalarType>>,
+    dirty_buf: &mut Vec<usize>,
+) -> Option<MachineValueTypes<'a>> {
+    for idx in dirty_buf.drain(..) {
+        dense_buf[idx] = None;
+    }
+    let mut overflow = false;
+    for value in crate::foundation_validation::values(machine) {
+        let raw = value.id.get();
+        if raw > MAX_DENSE_VALUE_ID {
+            overflow = true;
+            break;
+        }
+        let slot = raw as usize;
+        if slot >= dense_buf.len() {
+            dense_buf.resize(slot + 1, None);
+        }
+        if dense_buf[slot].is_some() {
+            for idx in dirty_buf.drain(..) {
+                dense_buf[idx] = None;
+            }
+            return None;
+        }
+        dense_buf[slot] = Some(value.scalar_type);
+        dirty_buf.push(slot);
+    }
+    if overflow {
+        for idx in dirty_buf.drain(..) {
+            dense_buf[idx] = None;
+        }
+        return terminal_semantics::SortedValueTypes::new(
+            crate::foundation_validation::values(machine)
+                .map(|value| (value.id, value.scalar_type))
+                .collect(),
+        )
+        .map(MachineValueTypes::Sorted);
+    }
+    Some(MachineValueTypes::Dense(dense_buf.as_slice()))
+}
+
+fn populate_machine_places<'a>(
+    machine: &terminal_psi::TerminalMachine,
+    dense_buf: &'a mut Vec<DenseCarrierSlot>,
+    dirty_buf: &mut Vec<usize>,
+    sorted_buf: &'a mut Vec<(PlaceId, Option<StructuralTypeId>)>,
+) -> MachineCarrierLookup<'a> {
+    for idx in dirty_buf.drain(..) {
+        dense_buf[idx] = DenseCarrierSlot::Empty;
+    }
+    let max_place = machine
+        .structural_places
+        .iter()
+        .map(|place| place.id.get())
+        .max()
+        .unwrap_or(0);
+    if max_place == 0 || max_place > MAX_DENSE_PLACE_ID {
+        *sorted_buf = machine_place_types(machine);
+        return MachineCarrierLookup::Sorted(sorted_buf.as_slice());
+    }
+    let needs_params = machine.structural_places.iter().any(|place| {
+        matches!(
+            place.kind,
+            StructuralPlaceKind::Parameter { .. } | StructuralPlaceKind::BlockParameter { .. }
+        )
+    });
+    let mut parameters = Vec::new();
+    if needs_params {
+        parameters.reserve(machine.structural_parameters.len());
+        for parameter in &machine.structural_parameters {
+            parameters.push((
+                parameter.place,
+                StructuralPlaceKind::Parameter {
+                    position: parameter.position,
+                },
+                Some(parameter.structural_type),
+            ));
+        }
+        for block in &machine.blocks {
+            for (position, parameter) in block.structural_parameters.iter().enumerate() {
+                parameters.push((
+                    parameter.place,
+                    StructuralPlaceKind::BlockParameter {
+                        block: block.id,
+                        position: parameter.position,
+                    },
+                    (usize::try_from(parameter.position).ok() == Some(position))
+                        .then_some(parameter.structural_type),
+                ));
+            }
+        }
+        if parameters.len() > 1 && !parameters.is_sorted_by_key(|(place, _, _)| *place) {
+            parameters.sort_unstable_by_key(|(place, _, _)| *place);
+        }
+    }
+    let needed_len = max_place as usize + 1;
+    if dense_buf.len() < needed_len {
+        dense_buf.resize(needed_len, DenseCarrierSlot::Empty);
+    }
+    for place in &machine.structural_places {
+        let declaration = match place.kind {
+            StructuralPlaceKind::Parameter { .. } | StructuralPlaceKind::BlockParameter { .. } => {
+                unique_by_id(&parameters, place.id, |(id, _, _)| *id)
+                    .filter(|(_, kind, _)| *kind == place.kind)
+                    .and_then(|(_, _, ty)| *ty)
+            }
+            StructuralPlaceKind::Result => machine
+                .result
+                .structural()
+                .filter(|result| result.place == place.id)
+                .map(|result| result.structural_type),
+            StructuralPlaceKind::OperationResult { .. }
+            | StructuralPlaceKind::ByteSequenceLiteral { .. }
+            | StructuralPlaceKind::ProviderAttachment { .. }
+            | StructuralPlaceKind::TrivialAffineLocal { .. } => {
+                place.kind.produced_structural_type()
+            }
+        };
+        let slot = place.id.get() as usize;
+        match dense_buf[slot] {
+            DenseCarrierSlot::Empty => {
+                dense_buf[slot] = DenseCarrierSlot::Unique(declaration);
+                dirty_buf.push(slot);
+            }
+            DenseCarrierSlot::Unique(_) | DenseCarrierSlot::Duplicate => {
+                dense_buf[slot] = DenseCarrierSlot::Duplicate;
+            }
+        }
+    }
+    MachineCarrierLookup::Dense(dense_buf.as_slice())
+}
+
 // Evidence queries share one sorted declaration roster across machines. Each
 // view resolves only its result and element before checking their relation.
 fn structural_types_by_id<'types, 'index>(
@@ -734,6 +946,7 @@ fn structural_types_by_id<'types, 'index>(
 #[derive(Clone, Copy)]
 struct IndexedStructuralTypes<'a> {
     rows: &'a [&'a terminal_psi::StructuralTypeDeclaration],
+    dense: &'a [DenseTypeSlot<'a>],
 }
 
 impl<'a> IndexedStructuralTypes<'a> {
@@ -742,6 +955,13 @@ impl<'a> IndexedStructuralTypes<'a> {
         self,
         id: StructuralTypeId,
     ) -> Option<&'a terminal_psi::StructuralTypeDeclaration> {
+        let raw = id.get() as usize;
+        if let Some(&slot) = self.dense.get(raw) {
+            return match slot {
+                DenseTypeSlot::Unique(row) => Some(row),
+                DenseTypeSlot::Empty | DenseTypeSlot::Duplicate => None,
+            };
+        }
         if let Ok(position) = usize::try_from(id.get() - 1)
             && let Some(&row) = self.rows.get(position)
             && row.id == id
@@ -1070,10 +1290,242 @@ fn operation_safety_obligation(kind: &terminal_psi::OperationKind) -> Option<Obl
     }
 }
 
+#[inline]
+fn path_has_wanted_runtime_index(
+    path: &[terminal_psi::StructuralPathSegment],
+    wanted: WantedObligations<'_>,
+) -> bool {
+    if path.is_empty() {
+        return false;
+    }
+    path.iter().any(|segment| {
+        segment
+            .runtime_index()
+            .is_some_and(|(_, obligation)| wanted.contains(obligation))
+    })
+}
+
+/// Fast pre-filter before calling `visit_storage_uses_with_arguments`: checks
+/// directly whether `kind` has ANY non-empty projection path containing a
+/// `RuntimeIndex` obligation in `wanted`. Avoids closure dispatch on the ~99.5%
+/// of operations whose paths are empty or contain no runtime indices.
+#[inline]
+fn operation_has_wanted_runtime_index(
+    kind: &terminal_psi::OperationKind,
+    wanted: WantedObligations<'_>,
+) -> bool {
+    use terminal_psi::OperationKind;
+    let arg_has =
+        |arg: &terminal_psi::StructuralArgument| path_has_wanted_runtime_index(&arg.path, wanted);
+    let args_have = |args: &[terminal_psi::StructuralArgument]| args.iter().any(arg_has);
+    let fields_have = |fields: &[terminal_psi::RecordFieldInitializer]| {
+        fields.iter().any(|init| match &init.value {
+            terminal_psi::RecordFieldValue::Structural(arg) => arg_has(arg),
+            terminal_psi::RecordFieldValue::Scalar { .. }
+            | terminal_psi::RecordFieldValue::PendingScalar { .. }
+            | terminal_psi::RecordFieldValue::Uninitialized => false,
+        })
+    };
+    let byte_op_has = |operand: &terminal_psi::machines::ByteSequenceOperand| {
+        path_has_wanted_runtime_index(operand.storage_projection().path, wanted)
+    };
+    match kind {
+        OperationKind::CpuSupports { .. }
+        | OperationKind::ReadTaskRegister { .. }
+        | OperationKind::ReadSegmentSelector { .. }
+        | OperationKind::ReadScalarApplication { .. }
+        | OperationKind::EstablishNativeCodeLayout { .. }
+        | OperationKind::MachineAddress { .. }
+        | OperationKind::EstablishActivationClaim { .. }
+        | OperationKind::EstablishZeroedStructural { .. }
+        | OperationKind::EstablishStructuralLocal { .. }
+        | OperationKind::EstablishPrimitiveLocal { .. }
+        | OperationKind::EstablishByteSequenceLiteral { .. }
+        | OperationKind::EstablishTrivialAffineLocal { .. }
+        | OperationKind::EstablishScalarCase { .. }
+        | OperationKind::EstablishScalarArray { .. }
+        | OperationKind::Call { .. }
+        | OperationKind::PortWrite { .. }
+        | OperationKind::RegisterAccess { .. }
+        | OperationKind::IntegerConstant { .. }
+        | OperationKind::BooleanConstant { .. }
+        | OperationKind::IeeeFloatConstant { .. }
+        | OperationKind::FloatResultPolicy { .. }
+        | OperationKind::IeeeFloatCompare { .. }
+        | OperationKind::ScalarRepresentationView { .. }
+        | OperationKind::NearestIeeeFloatFusedMultiplyAdd { .. }
+        | OperationKind::BooleanNot { .. }
+        | OperationKind::BooleanEqual { .. }
+        | OperationKind::IntegerEqual { .. }
+        | OperationKind::IntegerLessThan { .. }
+        | OperationKind::IntegerLessOrEqual { .. }
+        | OperationKind::IntegerBitwiseNot { .. }
+        | OperationKind::IntegerBitOp { .. }
+        | OperationKind::IntegerWiden { .. }
+        | OperationKind::IntegerExactCast { .. }
+        | OperationKind::IntegerBitwiseAnd { .. }
+        | OperationKind::IntegerBitwiseOr { .. }
+        | OperationKind::IntegerBitwiseXor { .. }
+        | OperationKind::ExactIntegerShiftLeft { .. }
+        | OperationKind::ExactIntegerShiftRight { .. }
+        | OperationKind::WrappingIntegerShiftLeft { .. }
+        | OperationKind::WrappingIntegerShiftRight { .. }
+        | OperationKind::ExactIntegerAdd { .. }
+        | OperationKind::WrappingIntegerAdd { .. }
+        | OperationKind::SaturatingIntegerAdd { .. }
+        | OperationKind::ExactIntegerSubtract { .. }
+        | OperationKind::WrappingIntegerSubtract { .. }
+        | OperationKind::SaturatingIntegerSubtract { .. }
+        | OperationKind::ExactIntegerMultiply { .. }
+        | OperationKind::WrappingIntegerMultiply { .. }
+        | OperationKind::SaturatingIntegerMultiply { .. }
+        | OperationKind::ExactIntegerDivide { .. }
+        | OperationKind::ExactIntegerRemainder { .. }
+        | OperationKind::WrappingIntegerDivide { .. }
+        | OperationKind::WrappingIntegerRemainder { .. }
+        | OperationKind::SaturatingIntegerDivide { .. }
+        | OperationKind::SaturatingIntegerRemainder { .. }
+        | OperationKind::TrappingInteger { .. }
+        | OperationKind::AtomicFence { .. }
+        | OperationKind::BooleanStructuralField { .. }
+        | OperationKind::ScalarStructuralField { .. }
+        | OperationKind::StructuralCaseLeafCopy { .. }
+        | OperationKind::SelectMachine { .. } => false,
+        OperationKind::PrimitiveScalarRead { path, .. }
+        | OperationKind::StructuralCaseMembership { path, .. }
+        | OperationKind::StructuralLeafCopy { path, .. }
+        | OperationKind::WriteOnlyPrimitiveStore { path, .. }
+        | OperationKind::StructuralScalarFieldStore { path, .. }
+        | OperationKind::MoveStructuralField { path, .. }
+        | OperationKind::ReleaseReference { path, .. }
+        | OperationKind::StructuralByteSequenceFieldLength { path, .. }
+        | OperationKind::StructuralByteSequenceFieldByteStore { path, .. }
+        | OperationKind::StructuralByteSequenceFieldRead { path, .. }
+        | OperationKind::StructuralByteSequenceFieldStore { path, .. }
+        | OperationKind::StructuralByteViewFieldStore { path, .. }
+        | OperationKind::AtomicAccess { path, .. } => path_has_wanted_runtime_index(path, wanted),
+        OperationKind::StoreStructuralField { path, value, .. } => {
+            path_has_wanted_runtime_index(path, wanted) || arg_has(value)
+        }
+        OperationKind::ByteSequenceStore { .. } => true,
+        OperationKind::ByteSequenceWrite { destination, .. } => arg_has(destination),
+        OperationKind::EstablishByteSequenceConcatenation { left, right, .. }
+        | OperationKind::ByteSequenceEqual { left, right } => {
+            byte_op_has(left) || byte_op_has(right)
+        }
+        OperationKind::ByteSequencePredicate { operand, .. } => byte_op_has(operand),
+        OperationKind::MoveStructuralValue { source }
+        | OperationKind::DecomposeStructuralValue { subject: source }
+        | OperationKind::StorageAddress { source }
+        | OperationKind::StorageAlignment { source }
+        | OperationKind::UpgradeMutability { source }
+        | OperationKind::EstablishAccessReference { source, .. }
+        | OperationKind::EstablishReference { source, .. }
+        | OperationKind::ReleaseActivationClaim { source, .. }
+        | OperationKind::SplitActivationClaim { source, .. }
+        | OperationKind::GlobalDescriptorTable { source, .. }
+        | OperationKind::FxState { source, .. }
+        | OperationKind::FixedArrayLength { source }
+        | OperationKind::ElementViewLength { source }
+        | OperationKind::ByteSequenceLength { source }
+        | OperationKind::ByteSequenceRead { source, .. }
+        | OperationKind::ByteSequenceSubslice { source, .. }
+        | OperationKind::ElementViewSubslice { source, .. }
+        | OperationKind::ElementViewFixedArray { source, .. }
+        | OperationKind::EstablishElementView { source, .. }
+        | OperationKind::EstablishMutableElementView { source, .. }
+        | OperationKind::PackedIntegerUnary { source, .. }
+        | OperationKind::PackedFloatUnary { source, .. } => arg_has(source),
+        OperationKind::ElementViewWrite {
+            destination: descriptor,
+            ..
+        }
+        | OperationKind::ElementViewRead {
+            source: descriptor, ..
+        } => arg_has(descriptor),
+        OperationKind::PackedIntegerBinary { left, right, .. }
+        | OperationKind::PackedFloatBinary { left, right, .. }
+        | OperationKind::MergeActivationClaim {
+            lower: left,
+            upper: right,
+            ..
+        } => arg_has(left) || arg_has(right),
+        OperationKind::PackedIntegerTernary { a, b, c, .. }
+        | OperationKind::PackedFloatTernary { a, b, c, .. } => {
+            arg_has(a) || arg_has(b) || arg_has(c)
+        }
+        OperationKind::ActivateTaskRegister {
+            gdt,
+            task_state,
+            scratch,
+            ..
+        } => arg_has(gdt) || arg_has(task_state) || arg_has(scratch),
+        OperationKind::ReloadSegmentDescriptors { gdt, scratch, .. } => {
+            arg_has(gdt) || arg_has(scratch)
+        }
+        OperationKind::TransformContent {
+            source, parents, ..
+        } => arg_has(source) || args_have(parents),
+        OperationKind::EstablishStructuralArray { elements, .. } => args_have(elements),
+        OperationKind::EstablishRecord { fields }
+        | OperationKind::EstablishStructuralCase { fields, .. } => fields_have(fields),
+        OperationKind::CallMachine {
+            structural_arguments,
+            ..
+        }
+        | OperationKind::CallUnit {
+            structural_arguments,
+            ..
+        }
+        | OperationKind::CallStructuralScalar {
+            structural_arguments,
+            ..
+        }
+        | OperationKind::CallStructural {
+            structural_arguments,
+            ..
+        }
+        | OperationKind::CallStructuralWithScalarArguments {
+            structural_arguments,
+            ..
+        }
+        | OperationKind::BoundaryCall {
+            structural_arguments,
+            ..
+        } => args_have(structural_arguments),
+        OperationKind::BorrowAt { .. } => true,
+    }
+}
+
 #[derive(Clone, Copy)]
 enum WantedObligations<'a> {
     All,
     Only(&'a [ObligationId]),
+}
+
+impl WantedObligations<'_> {
+    #[inline]
+    fn contains(self, obligation: ObligationId) -> bool {
+        match self {
+            WantedObligations::All => true,
+            WantedObligations::Only(ids) => match ids.len() {
+                0 => false,
+                1 => obligation == ids[0],
+                2..=8 => {
+                    let first = ids[0];
+                    let last = ids[ids.len() - 1];
+                    obligation >= first && obligation <= last && ids.contains(&obligation)
+                }
+                _ => {
+                    let first = ids[0];
+                    let last = ids[ids.len() - 1];
+                    obligation >= first
+                        && obligation <= last
+                        && ids.binary_search(&obligation).is_ok()
+                }
+            },
+        }
+    }
 }
 
 struct MachineEvidenceGoals<'module> {
@@ -1092,23 +1544,59 @@ impl<'module> MachineEvidenceGoals<'module> {
         indexed_types: &std::sync::OnceLock<Vec<&'module terminal_psi::StructuralTypeDeclaration>>,
         wanted: WantedObligations<'_>,
     ) -> Self {
-        let is_wanted = |obligation: ObligationId| match wanted {
-            WantedObligations::All => true,
-            WantedObligations::Only(ids) => {
-                if let (Some(&first), Some(&last)) = (ids.first(), ids.last()) {
-                    obligation >= first
-                        && obligation <= last
-                        && ids.binary_search(&obligation).is_ok()
-                } else {
-                    false
-                }
-            }
-        };
+        let mut dense_value_buf = Vec::new();
+        let mut dense_value_dirty = Vec::new();
+        let mut dense_place_buf = Vec::new();
+        let mut dense_place_dirty = Vec::new();
+        let mut sorted_place_buf = Vec::new();
+        let mut sites = Vec::new();
+        let mut goals = Vec::new();
+        let sites_strictly_unique = Self::populate_into(
+            machine,
+            module,
+            indexed_types,
+            &[],
+            wanted,
+            &mut dense_value_buf,
+            &mut dense_value_dirty,
+            &mut dense_place_buf,
+            &mut dense_place_dirty,
+            &mut sorted_place_buf,
+            &mut sites,
+            &mut goals,
+        );
+        Self {
+            machine,
+            sites_strictly_unique,
+            sites,
+            goals,
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn populate_into(
+        machine: &'module terminal_psi::TerminalMachine,
+        module: &'module terminal_psi::TerminalModule,
+        indexed_types: &std::sync::OnceLock<Vec<&'module terminal_psi::StructuralTypeDeclaration>>,
+        dense_types: &[DenseTypeSlot<'module>],
+        wanted: WantedObligations<'_>,
+        dense_value_buf: &mut Vec<Option<semantic_vocabulary::ScalarType>>,
+        dense_value_dirty: &mut Vec<usize>,
+        dense_place_buf: &mut Vec<DenseCarrierSlot>,
+        dense_place_dirty: &mut Vec<usize>,
+        sorted_place_buf: &mut Vec<(PlaceId, Option<StructuralTypeId>)>,
+        sites: &mut Vec<ExecutionSite>,
+        goals: &mut Vec<ExecutionEvidenceGoal>,
+    ) -> bool {
+        sites.clear();
+        goals.clear();
         let structural_types = &module.types.structural_types;
         let structural_domains = &module.types.structural_domains;
-        let mut value_types_slot: Option<Option<terminal_semantics::SortedValueTypes>> = None;
-        let mut goals = Vec::new();
-        let mut places = None;
+        let mut value_types_built = false;
+        let mut value_types_valid = false;
+        let mut value_types_overflow: Option<terminal_semantics::SortedValueTypes> = None;
+        let mut places_built = false;
+        let mut places_use_dense = false;
         let mut prev_block_id: Option<semantic_vocabulary::BlockId> = None;
         let mut prev_op_id: Option<semantic_vocabulary::OperationId> = None;
         let mut sites_strictly_unique = true;
@@ -1128,27 +1616,41 @@ impl<'module> MachineEvidenceGoals<'module> {
                 prev_op_id = Some(operation.id);
                 let site = ExecutionSite::Operation(operation.id);
                 if let Some(safety_obligation) = operation_safety_obligation(&operation.kind)
-                    && is_wanted(safety_obligation)
+                    && wanted.contains(safety_obligation)
                 {
-                    let types = value_types_slot.get_or_insert_with(|| {
-                        terminal_semantics::SortedValueTypes::new(
-                            crate::foundation_validation::values(machine)
-                                .map(|value| (value.id, value.scalar_type))
-                                .collect(),
-                        )
-                    });
-                    if let Some(types) = types.as_ref()
-                        && let Ok(Some((obligation, proposition))) =
-                            terminal_semantics::operation_safety_goal(operation, types)
-                    {
-                        goals.push(ExecutionEvidenceGoal {
-                            site,
-                            obligation,
-                            proposition: Some(proposition),
-                        });
+                    if !value_types_built {
+                        value_types_built = true;
+                        match populate_machine_value_types(
+                            machine,
+                            dense_value_buf,
+                            dense_value_dirty,
+                        ) {
+                            Some(MachineValueTypes::Dense(_)) => {
+                                value_types_valid = true;
+                            }
+                            Some(MachineValueTypes::Sorted(sorted)) => {
+                                value_types_valid = true;
+                                value_types_overflow = Some(sorted);
+                            }
+                            None => {}
+                        }
                     }
-                }
-                if let terminal_psi::OperationKind::EstablishReference {
+                    if value_types_valid {
+                        let goal_result = if let Some(sorted) = value_types_overflow.as_ref() {
+                            terminal_semantics::operation_safety_goal(operation, sorted)
+                        } else {
+                            let dense_lookup = MachineValueTypes::Dense(dense_value_buf.as_slice());
+                            terminal_semantics::operation_safety_goal(operation, &dense_lookup)
+                        };
+                        if let Ok(Some((obligation, proposition))) = goal_result {
+                            goals.push(ExecutionEvidenceGoal {
+                                site,
+                                obligation,
+                                proposition: Some(proposition),
+                            });
+                        }
+                    }
+                } else if let terminal_psi::OperationKind::EstablishReference {
                     source,
                     storage:
                         Some(terminal_psi::ReferenceStorageView {
@@ -1156,39 +1658,72 @@ impl<'module> MachineEvidenceGoals<'module> {
                             ..
                         }),
                 } = &operation.kind
-                    && is_wanted(*obligation)
                 {
-                    use terminal_semantics::ValueTypes;
-                    let types = value_types_slot.get_or_insert_with(|| {
-                        terminal_semantics::SortedValueTypes::new(
-                            crate::foundation_validation::values(machine)
-                                .map(|value| (value.id, value.scalar_type))
-                                .collect(),
-                        )
-                    });
-                    let proposition = (|| {
-                        let places = places.get_or_insert_with(|| machine_place_types(machine));
-                        let root = unique_by_id(places, source.place, |(place, _)| *place)?.1?;
-                        let types = types.as_ref()?;
-                        terminal_semantics::reference_byte_window_goal(
-                            module,
-                            root,
-                            operation,
-                            |id| types.value_type(id),
-                        )
-                        .ok()
-                        .map(|(_, goal)| goal)
-                    })();
-                    goals.push(ExecutionEvidenceGoal {
-                        site,
-                        obligation: *obligation,
-                        proposition,
-                    });
-                }
-                // A shared whole-representation view owns its converted-count
-                // goal, which needs the source collection's element layout and an
-                // authenticated u64 count measurement.
-                if let terminal_psi::OperationKind::EstablishElementView {
+                    if wanted.contains(*obligation) {
+                        use terminal_semantics::ValueTypes;
+                        if !value_types_built {
+                            value_types_built = true;
+                            match populate_machine_value_types(
+                                machine,
+                                dense_value_buf,
+                                dense_value_dirty,
+                            ) {
+                                Some(MachineValueTypes::Dense(_)) => value_types_valid = true,
+                                Some(MachineValueTypes::Sorted(sorted)) => {
+                                    value_types_valid = true;
+                                    value_types_overflow = Some(sorted);
+                                }
+                                None => {}
+                            }
+                        }
+                        if !places_built {
+                            places_built = true;
+                            places_use_dense = matches!(
+                                populate_machine_places(
+                                    machine,
+                                    dense_place_buf,
+                                    dense_place_dirty,
+                                    sorted_place_buf,
+                                ),
+                                MachineCarrierLookup::Dense(_)
+                            );
+                        }
+                        let proposition = (|| {
+                            let place_lookup = if places_use_dense {
+                                MachineCarrierLookup::Dense(dense_place_buf.as_slice())
+                            } else {
+                                MachineCarrierLookup::Sorted(sorted_place_buf.as_slice())
+                            };
+                            let root = place_lookup.lookup(source.place)?;
+                            if !value_types_valid {
+                                return None;
+                            }
+                            let result = if let Some(sorted) = value_types_overflow.as_ref() {
+                                terminal_semantics::reference_byte_window_goal(
+                                    module,
+                                    root,
+                                    operation,
+                                    |id| sorted.value_type(id),
+                                )
+                            } else {
+                                let dense_lookup =
+                                    MachineValueTypes::Dense(dense_value_buf.as_slice());
+                                terminal_semantics::reference_byte_window_goal(
+                                    module,
+                                    root,
+                                    operation,
+                                    |id| dense_lookup.value_type(id),
+                                )
+                            };
+                            result.ok().map(|(_, goal)| goal)
+                        })();
+                        goals.push(ExecutionEvidenceGoal {
+                            site,
+                            obligation: *obligation,
+                            proposition,
+                        });
+                    }
+                } else if let terminal_psi::OperationKind::EstablishElementView {
                     source,
                     element,
                     region:
@@ -1198,70 +1733,108 @@ impl<'module> MachineEvidenceGoals<'module> {
                         },
                     ..
                 } = &operation.kind
-                    && is_wanted(*obligation)
                 {
-                    let types = value_types_slot.get_or_insert_with(|| {
-                        terminal_semantics::SortedValueTypes::new(
-                            crate::foundation_validation::values(machine)
-                                .map(|value| (value.id, value.scalar_type))
-                                .collect(),
-                        )
-                    });
-                    let proposition = (|| {
-                        use terminal_semantics::ValueTypes;
-                        let count = semantic_vocabulary::ScalarType::Integer(
-                            semantic_vocabulary::IntegerType::new(
-                                semantic_vocabulary::IntegerSign::Unsigned,
-                                64,
-                            )
-                            .ok()?,
-                        );
-                        if types.as_ref()?.value_type(*source_length) != Some(count) {
-                            return None;
+                    // A shared whole-representation view owns its converted-count
+                    // goal, which needs the source collection's element layout and an
+                    // authenticated u64 count measurement.
+                    if wanted.contains(*obligation) {
+                        if !value_types_built {
+                            value_types_built = true;
+                            match populate_machine_value_types(
+                                machine,
+                                dense_value_buf,
+                                dense_value_dirty,
+                            ) {
+                                Some(MachineValueTypes::Dense(_)) => value_types_valid = true,
+                                Some(MachineValueTypes::Sorted(sorted)) => {
+                                    value_types_valid = true;
+                                    value_types_overflow = Some(sorted);
+                                }
+                                None => {}
+                            }
                         }
-                        let declarations = IndexedStructuralTypes {
-                            rows: structural_types_by_id(structural_types, indexed_types),
-                        };
-                        let result = operation.result.as_structural()?;
-                        let result_type = declarations.unique_row(result.structural_type)?;
-                        let element_type = declarations.unique_row(*element)?;
-                        terminal_semantics::collection_backing(
-                            [result_type, element_type].into_iter(),
-                            result_type.id,
-                            element_type.id,
-                        )?;
-                        let places = places.get_or_insert_with(|| machine_place_types(machine));
-                        let root = unique_by_id(places, source.place, |(place, _)| *place)?.1?;
-                        let collection = terminal_semantics::runtime_structural_path_tip(
-                            declarations,
-                            root,
-                            &source.path,
-                        )?;
-                        terminal_semantics::whole_representation_region_goal(
-                            structural_types.iter(),
-                            &collection.shape,
-                            *element,
-                            *region,
-                            source.access,
-                        )
-                    })();
-                    goals.push(ExecutionEvidenceGoal {
-                        site,
-                        obligation: *obligation,
-                        proposition,
-                    });
-                }
-                // A primitive store into a restricted scalar owes the receiving
-                // range, stated over the stored value exactly as the checker
-                // formed it from the destination's declared qualifications.
-                if let terminal_psi::OperationKind::WriteOnlyPrimitiveStore {
+                        if !places_built {
+                            places_built = true;
+                            places_use_dense = matches!(
+                                populate_machine_places(
+                                    machine,
+                                    dense_place_buf,
+                                    dense_place_dirty,
+                                    sorted_place_buf,
+                                ),
+                                MachineCarrierLookup::Dense(_)
+                            );
+                        }
+                        let proposition = (|| {
+                            use terminal_semantics::ValueTypes;
+                            let count = semantic_vocabulary::ScalarType::Integer(
+                                semantic_vocabulary::IntegerType::new(
+                                    semantic_vocabulary::IntegerSign::Unsigned,
+                                    64,
+                                )
+                                .ok()?,
+                            );
+                            if !value_types_valid {
+                                return None;
+                            }
+                            let actual_len_type =
+                                if let Some(sorted) = value_types_overflow.as_ref() {
+                                    sorted.value_type(*source_length)
+                                } else {
+                                    MachineValueTypes::Dense(dense_value_buf.as_slice())
+                                        .value_type(*source_length)
+                                };
+                            if actual_len_type != Some(count) {
+                                return None;
+                            }
+                            let declarations = IndexedStructuralTypes {
+                                rows: structural_types_by_id(structural_types, indexed_types),
+                                dense: dense_types,
+                            };
+                            let result = operation.result.as_structural()?;
+                            let result_type = declarations.unique_row(result.structural_type)?;
+                            let element_type = declarations.unique_row(*element)?;
+                            terminal_semantics::collection_backing(
+                                [result_type, element_type].into_iter(),
+                                result_type.id,
+                                element_type.id,
+                            )?;
+                            let place_lookup = if places_use_dense {
+                                MachineCarrierLookup::Dense(dense_place_buf.as_slice())
+                            } else {
+                                MachineCarrierLookup::Sorted(sorted_place_buf.as_slice())
+                            };
+                            let root = place_lookup.lookup(source.place)?;
+                            let collection = terminal_semantics::runtime_structural_path_tip(
+                                declarations,
+                                root,
+                                &source.path,
+                            )?;
+                            terminal_semantics::whole_representation_region_goal(
+                                structural_types.iter(),
+                                &collection.shape,
+                                *element,
+                                *region,
+                                source.access,
+                            )
+                        })();
+                        goals.push(ExecutionEvidenceGoal {
+                            site,
+                            obligation: *obligation,
+                            proposition,
+                        });
+                    }
+                } else if let terminal_psi::OperationKind::WriteOnlyPrimitiveStore {
                     destination,
                     path,
                     value,
                     range_obligation: Some(obligation),
                 } = &operation.kind
-                    && is_wanted(*obligation)
+                    && wanted.contains(*obligation)
                 {
+                    // A primitive store into a restricted scalar owes the receiving
+                    // range, stated over the stored value exactly as the checker
+                    // formed it from the destination's declared qualifications.
                     goals.push(ExecutionEvidenceGoal {
                         site,
                         obligation: *obligation,
@@ -1275,54 +1848,74 @@ impl<'module> MachineEvidenceGoals<'module> {
                         ),
                     });
                 }
-                let preceding = &block.operations[..position];
-                operation.kind.visit_storage_uses_with_arguments(
-                    |_| true,
-                    |storage, _| match storage {
-                        terminal_psi::StructuralStorageUse::Projection(projection) => {
-                            if projection.path.iter().any(|segment| {
-                                segment
-                                    .runtime_index()
-                                    .is_some_and(|(_, obligation)| is_wanted(obligation))
-                            }) {
-                                Self::collect_projection_goals(
-                                    machine,
-                                    module,
-                                    indexed_types,
-                                    &mut value_types_slot,
-                                    &mut places,
-                                    &mut goals,
-                                    site,
-                                    preceding,
-                                    projection,
-                                );
+                if operation_has_wanted_runtime_index(&operation.kind, wanted) {
+                    let preceding = &block.operations[..position];
+                    operation.kind.visit_storage_uses_with_arguments(
+                        |_| true,
+                        |storage, _| match storage {
+                            terminal_psi::StructuralStorageUse::Projection(projection) => {
+                                if projection.path.iter().any(|segment| {
+                                    segment
+                                        .runtime_index()
+                                        .is_some_and(|(_, obligation)| wanted.contains(obligation))
+                                }) {
+                                    Self::collect_projection_goals(
+                                        machine,
+                                        module,
+                                        indexed_types,
+                                        dense_types,
+                                        &mut value_types_built,
+                                        &mut value_types_valid,
+                                        &mut value_types_overflow,
+                                        dense_value_buf,
+                                        dense_value_dirty,
+                                        &mut places_built,
+                                        &mut places_use_dense,
+                                        dense_place_buf,
+                                        dense_place_dirty,
+                                        sorted_place_buf,
+                                        goals,
+                                        site,
+                                        preceding,
+                                        projection,
+                                    );
+                                }
                             }
-                        }
-                        terminal_psi::StructuralStorageUse::Element { descriptor, .. } => {
-                            if descriptor.path.iter().any(|segment| {
-                                segment
-                                    .runtime_index()
-                                    .is_some_and(|(_, obligation)| is_wanted(obligation))
-                            }) {
-                                Self::collect_projection_goals(
-                                    machine,
-                                    module,
-                                    indexed_types,
-                                    &mut value_types_slot,
-                                    &mut places,
-                                    &mut goals,
-                                    site,
-                                    preceding,
-                                    descriptor,
-                                );
+                            terminal_psi::StructuralStorageUse::Element { descriptor, .. } => {
+                                if descriptor.path.iter().any(|segment| {
+                                    segment
+                                        .runtime_index()
+                                        .is_some_and(|(_, obligation)| wanted.contains(obligation))
+                                }) {
+                                    Self::collect_projection_goals(
+                                        machine,
+                                        module,
+                                        indexed_types,
+                                        dense_types,
+                                        &mut value_types_built,
+                                        &mut value_types_valid,
+                                        &mut value_types_overflow,
+                                        dense_value_buf,
+                                        dense_value_dirty,
+                                        &mut places_built,
+                                        &mut places_use_dense,
+                                        dense_place_buf,
+                                        dense_place_dirty,
+                                        sorted_place_buf,
+                                        goals,
+                                        site,
+                                        preceding,
+                                        descriptor,
+                                    );
+                                }
                             }
-                        }
-                        terminal_psi::StructuralStorageUse::Place(_)
-                        | terminal_psi::StructuralStorageUse::Canonical { .. }
-                        | terminal_psi::StructuralStorageUse::ObservedField { .. }
-                        | terminal_psi::StructuralStorageUse::Type(_) => {}
-                    },
-                );
+                            terminal_psi::StructuralStorageUse::Place(_)
+                            | terminal_psi::StructuralStorageUse::Canonical { .. }
+                            | terminal_psi::StructuralStorageUse::ObservedField { .. }
+                            | terminal_psi::StructuralStorageUse::Type(_) => {}
+                        },
+                    );
+                }
             }
             let site = ExecutionSite::Block(block.id);
             let preceding = block.operations.as_slice();
@@ -1330,15 +1923,24 @@ impl<'module> MachineEvidenceGoals<'module> {
                 if projection.path.iter().any(|segment| {
                     segment
                         .runtime_index()
-                        .is_some_and(|(_, obligation)| is_wanted(obligation))
+                        .is_some_and(|(_, obligation)| wanted.contains(obligation))
                 }) {
                     Self::collect_projection_goals(
                         machine,
                         module,
                         indexed_types,
-                        &mut value_types_slot,
-                        &mut places,
-                        &mut goals,
+                        dense_types,
+                        &mut value_types_built,
+                        &mut value_types_valid,
+                        &mut value_types_overflow,
+                        dense_value_buf,
+                        dense_value_dirty,
+                        &mut places_built,
+                        &mut places_use_dense,
+                        dense_place_buf,
+                        dense_place_dirty,
+                        sorted_place_buf,
+                        goals,
                         site,
                         preceding,
                         projection,
@@ -1346,39 +1948,31 @@ impl<'module> MachineEvidenceGoals<'module> {
                 }
             }
         }
-        let sites = if sites_strictly_unique {
-            Vec::new()
-        } else {
+        if !sites_strictly_unique {
             let site_count = machine.blocks.len()
                 + machine
                     .blocks
                     .iter()
                     .map(|block| block.operations.len())
                     .sum::<usize>();
-            let mut collected = Vec::with_capacity(site_count);
+            sites.reserve(site_count);
             for block in &machine.blocks {
-                collected.push(ExecutionSite::Block(block.id));
-                collected.extend(
+                sites.push(ExecutionSite::Block(block.id));
+                sites.extend(
                     block
                         .operations
                         .iter()
                         .map(|operation| ExecutionSite::Operation(operation.id)),
                 );
             }
-            if collected.len() > 1 && !collected.is_sorted() {
-                collected.sort_unstable();
+            if sites.len() > 1 && !sites.is_sorted() {
+                sites.sort_unstable();
             }
-            collected
-        };
+        }
         if goals.len() > 1 && !goals.is_sorted_by_key(|row| row.obligation) {
             goals.sort_unstable_by_key(|row| row.obligation);
         }
-        Self {
-            machine,
-            sites_strictly_unique,
-            sites,
-            goals,
-        }
+        sites_strictly_unique
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -1386,64 +1980,136 @@ impl<'module> MachineEvidenceGoals<'module> {
         machine: &'module terminal_psi::TerminalMachine,
         module: &'module terminal_psi::TerminalModule,
         indexed_types: &std::sync::OnceLock<Vec<&'module terminal_psi::StructuralTypeDeclaration>>,
-        value_types_slot: &mut Option<Option<terminal_semantics::SortedValueTypes>>,
-        places: &mut Option<Vec<(PlaceId, Option<StructuralTypeId>)>>,
+        dense_types: &[DenseTypeSlot<'module>],
+        value_types_built: &mut bool,
+        value_types_valid: &mut bool,
+        value_types_overflow: &mut Option<terminal_semantics::SortedValueTypes>,
+        dense_value_buf: &mut Vec<Option<semantic_vocabulary::ScalarType>>,
+        dense_value_dirty: &mut Vec<usize>,
+        places_built: &mut bool,
+        places_use_dense: &mut bool,
+        dense_place_buf: &mut Vec<DenseCarrierSlot>,
+        dense_place_dirty: &mut Vec<usize>,
+        sorted_place_buf: &mut Vec<(PlaceId, Option<StructuralTypeId>)>,
         goals: &mut Vec<ExecutionEvidenceGoal>,
         site: ExecutionSite,
         preceding: &[terminal_psi::Operation],
         projection: terminal_psi::OperationProjection<'_>,
     ) {
         let structural_types = &module.types.structural_types;
-        let scalar_applications = &module.scalars.scalar_applications;
         let indices = projection
             .path
             .iter()
             .filter_map(terminal_psi::StructuralPathSegment::runtime_index);
         let first = goals.len();
-        let places = places.get_or_insert_with(|| machine_place_types(machine));
-        let root =
-            unique_by_id(places, projection.root, |(place, _)| *place).and_then(|(_, ty)| *ty);
-        let types = value_types_slot.get_or_insert_with(|| {
-            terminal_semantics::SortedValueTypes::new(
-                crate::foundation_validation::values(machine)
-                    .map(|value| (value.id, value.scalar_type))
-                    .collect(),
-            )
-        });
-        let valid = root.zip(types.as_ref()).is_some_and(|(root, types)| {
+        if !*places_built {
+            *places_built = true;
+            *places_use_dense = matches!(
+                populate_machine_places(
+                    machine,
+                    dense_place_buf,
+                    dense_place_dirty,
+                    sorted_place_buf,
+                ),
+                MachineCarrierLookup::Dense(_)
+            );
+        }
+        let place_lookup = if *places_use_dense {
+            MachineCarrierLookup::Dense(dense_place_buf.as_slice())
+        } else {
+            MachineCarrierLookup::Sorted(sorted_place_buf.as_slice())
+        };
+        let root = place_lookup.lookup(projection.root);
+        if !*value_types_built {
+            *value_types_built = true;
+            match populate_machine_value_types(machine, dense_value_buf, dense_value_dirty) {
+                Some(MachineValueTypes::Dense(_)) => *value_types_valid = true,
+                Some(MachineValueTypes::Sorted(sorted)) => {
+                    *value_types_valid = true;
+                    *value_types_overflow = Some(sorted);
+                }
+                None => {}
+            }
+        }
+        let valid = if let Some(root) = root
+            && *value_types_valid
+        {
             let declarations = IndexedStructuralTypes {
                 rows: structural_types_by_id(structural_types, indexed_types),
+                dense: dense_types,
             };
-            terminal_semantics::visit_runtime_index_goals(
-                declarations,
-                |id| declarations.unique_row(id),
-                root,
-                projection.path,
-                types,
-                |application| {
-                    scalar_applications
-                        .declaration(application)
-                        .and_then(|declaration| declaration.scalar_type())
-                },
-                |prefix| {
-                    terminal_semantics::preceding_collection_length(
-                        preceding,
-                        projection.root,
-                        prefix,
-                        terminal_semantics::runtime_structural_field(declarations, root, prefix)
+            fn visit_with_types<'m, V: terminal_semantics::ValueTypes>(
+                declarations: IndexedStructuralTypes<'m>,
+                module: &terminal_psi::TerminalModule,
+                root: StructuralTypeId,
+                projection: terminal_psi::OperationProjection<'_>,
+                types: &V,
+                preceding: &[terminal_psi::Operation],
+                site: ExecutionSite,
+                goals: &mut Vec<ExecutionEvidenceGoal>,
+            ) -> bool {
+                let scalar_applications = &module.scalars.scalar_applications;
+                terminal_semantics::visit_runtime_index_goals(
+                    declarations,
+                    |id| declarations.unique_row(id),
+                    root,
+                    projection.path,
+                    types,
+                    |application| {
+                        scalar_applications
+                            .declaration(application)
+                            .and_then(|declaration| declaration.scalar_type())
+                    },
+                    |prefix| {
+                        terminal_semantics::preceding_collection_length(
+                            preceding,
+                            projection.root,
+                            prefix,
+                            terminal_semantics::runtime_structural_field(
+                                declarations,
+                                root,
+                                prefix,
+                            )
                             .map(|field| field.id),
-                    )
-                },
-                |obligation, proposition| {
-                    goals.push(ExecutionEvidenceGoal {
-                        site,
-                        obligation,
-                        proposition: Some(proposition),
-                    })
-                },
-            )
-            .is_ok()
-        });
+                        )
+                    },
+                    |obligation, proposition| {
+                        goals.push(ExecutionEvidenceGoal {
+                            site,
+                            obligation,
+                            proposition: Some(proposition),
+                        })
+                    },
+                )
+                .is_ok()
+            }
+            if let Some(sorted) = value_types_overflow.as_ref() {
+                visit_with_types(
+                    declarations,
+                    module,
+                    root,
+                    projection,
+                    sorted,
+                    preceding,
+                    site,
+                    goals,
+                )
+            } else {
+                let dense_lookup = MachineValueTypes::Dense(dense_value_buf.as_slice());
+                visit_with_types(
+                    declarations,
+                    module,
+                    root,
+                    projection,
+                    &dense_lookup,
+                    preceding,
+                    site,
+                    goals,
+                )
+            }
+        } else {
+            false
+        };
         if !valid {
             // A malformed path cannot corroborate a seal or disappear
             // as a competing owner of the same obligation.
@@ -1608,6 +2274,10 @@ impl<'module, 'seals> EvidenceSealValidator<'module, 'seals> {
             machines
         };
         let indexed_types = std::sync::OnceLock::new();
+        let dense_types = build_dense_structural_types(structural_types_by_id(
+            &module.types.structural_types,
+            &indexed_types,
+        ));
         let mut groups = Vec::new();
         if order.is_empty() {
             let mut start = 0;
@@ -1632,8 +2302,16 @@ impl<'module, 'seals> EvidenceSealValidator<'module, 'seals> {
                 start = end;
             }
         }
-        let prechecked_intact: Option<Vec<Result<bool, CodecError>>> = None;
-        let validate_group = |(machine_id, group): (MachineId, SealGroup<'_>)| -> Option<(usize, EvidenceSealValidationError)> {
+        let mut dense_value_buf: Vec<Option<semantic_vocabulary::ScalarType>> = Vec::new();
+        let mut dense_value_dirty: Vec<usize> = Vec::new();
+        let mut dense_place_buf: Vec<DenseCarrierSlot> = Vec::new();
+        let mut dense_place_dirty: Vec<usize> = Vec::new();
+        let mut sorted_place_buf: Vec<(PlaceId, Option<StructuralTypeId>)> = Vec::new();
+        let mut wanted_obligations: Vec<ObligationId> = Vec::new();
+        let mut goals_buf: Vec<ExecutionEvidenceGoal> = Vec::new();
+        let mut sites_buf: Vec<ExecutionSite> = Vec::new();
+        let mut first_error: Option<(usize, EvidenceSealValidationError)> = None;
+        for (machine_id, group) in groups {
             let lowered = if machines_sorted {
                 unique_by_id(&module.machines, machine_id, |m| m.id)
             } else {
@@ -1646,102 +2324,104 @@ impl<'module, 'seals> EvidenceSealValidator<'module, 'seals> {
                         positions.iter().copied().min().expect("nonempty group")
                     }
                 };
-                let seal = &seals[first_pos];
-                return Some((
-                    first_pos,
-                    EvidenceSealValidationError::UnownedSeal {
-                        machine: seal.machine,
-                        obligation: seal.obligation,
-                    },
-                ));
-            };
-            let wanted_obligations: Vec<ObligationId> = match &group {
-                SealGroup::Range(range) => seals[range.clone()]
-                    .iter()
-                    .map(|seal| seal.obligation)
-                    .collect(),
-                SealGroup::Indices(positions) => positions
-                    .iter()
-                    .map(|&position| seals[position].obligation)
-                    .collect(),
-            };
-            let goals = MachineEvidenceGoals::new(
-                lowered,
-                module,
-                &indexed_types,
-                WantedObligations::Only(&wanted_obligations),
-            );
-            let mut best_error: Option<(usize, EvidenceSealValidationError)> = None;
-            let mut check_position = |position: usize| {
-                if best_error
+                if !first_error
                     .as_ref()
-                    .is_some_and(|(best_pos, _)| *best_pos <= position)
+                    .is_some_and(|(best_pos, _)| *best_pos <= first_pos)
                 {
-                    return;
-                }
-                let seal = &seals[position];
-                let Some(goal) = goals.obligation(seal.obligation) else {
-                    best_error = Some((
-                        position,
+                    let seal = &seals[first_pos];
+                    first_error = Some((
+                        first_pos,
                         EvidenceSealValidationError::UnownedSeal {
                             machine: seal.machine,
                             obligation: seal.obligation,
                         },
                     ));
-                    return;
-                };
-                let site = goal.site;
-                let intact = if already_intact {
-                    true
-                } else if let Some(cached) = &prechecked_intact {
-                    match &cached[position] {
-                        Ok(intact) => *intact,
-                        Err(err) => {
-                            best_error = Some((position, err.clone().into()));
-                            return;
-                        }
-                    }
-                } else {
-                    match seal.intact() {
-                        Ok(intact) => intact,
-                        Err(err) => {
-                            best_error = Some((position, err.into()));
-                            return;
-                        }
-                    }
-                };
-                if !goals.names_one_site(site)
-                    || goal.proposition.as_ref() != Some(&seal.goal)
-                    || !intact
-                {
-                    best_error = Some((
-                        position,
-                        EvidenceSealValidationError::SealMismatch {
-                            machine: seal.machine,
-                            site,
-                            obligation: seal.obligation,
-                        },
-                    ));
                 }
+                continue;
             };
+            wanted_obligations.clear();
+            match &group {
+                SealGroup::Range(range) => {
+                    wanted_obligations.extend(seals[range.clone()].iter().map(|s| s.obligation));
+                }
+                SealGroup::Indices(positions) => {
+                    wanted_obligations.extend(positions.iter().map(|&p| seals[p].obligation));
+                }
+            }
+            let sites_strictly_unique = MachineEvidenceGoals::populate_into(
+                lowered,
+                module,
+                &indexed_types,
+                &dense_types,
+                WantedObligations::Only(&wanted_obligations),
+                &mut dense_value_buf,
+                &mut dense_value_dirty,
+                &mut dense_place_buf,
+                &mut dense_place_dirty,
+                &mut sorted_place_buf,
+                &mut sites_buf,
+                &mut goals_buf,
+            );
+            let check_position =
+                |position: usize,
+                 first_error: &mut Option<(usize, EvidenceSealValidationError)>| {
+                    if first_error
+                        .as_ref()
+                        .is_some_and(|(best_pos, _)| *best_pos <= position)
+                    {
+                        return;
+                    }
+                    let seal = &seals[position];
+                    let Some(goal) =
+                        unique_by_id(&goals_buf, seal.obligation, |row| row.obligation)
+                    else {
+                        *first_error = Some((
+                            position,
+                            EvidenceSealValidationError::UnownedSeal {
+                                machine: seal.machine,
+                                obligation: seal.obligation,
+                            },
+                        ));
+                        return;
+                    };
+                    let site = goal.site;
+                    let intact = if already_intact {
+                        true
+                    } else {
+                        match seal.intact() {
+                            Ok(intact) => intact,
+                            Err(err) => {
+                                *first_error = Some((position, err.into()));
+                                return;
+                            }
+                        }
+                    };
+                    let site_unique = sites_strictly_unique
+                        || unique_by_id(&sites_buf, site, |site| *site).is_some();
+                    if !site_unique || goal.proposition.as_ref() != Some(&seal.goal) || !intact {
+                        *first_error = Some((
+                            position,
+                            EvidenceSealValidationError::SealMismatch {
+                                machine: seal.machine,
+                                site,
+                                obligation: seal.obligation,
+                            },
+                        ));
+                    }
+                };
             match group {
                 SealGroup::Range(range) => {
                     for position in range {
-                        check_position(position);
+                        check_position(position, &mut first_error);
                     }
                 }
                 SealGroup::Indices(positions) => {
                     for &position in positions {
-                        check_position(position);
+                        check_position(position, &mut first_error);
                     }
                 }
             }
-            best_error
-        };
-        let first_error = groups
-            .into_iter()
-            .filter_map(validate_group)
-            .min_by_key(|(pos, _)| *pos);
+        }
         if let Some((_, error)) = first_error {
             return Err(error);
         }

@@ -75,6 +75,20 @@ public boundary trait ProgramLauncher {
         reaches |authority|::ProgramLaunch
         blocks?
         ensures !(result.outcome in RunResult::NotRun);
+
+    machine launch_captured_with_env(
+        logical_path: @[u8],
+        arguments: @[@[u8]],
+        env_overrides: @[@[u8]],
+        working_directory: @[u8],
+        clear_ambient_env: bool8,
+        timeout_ms: u64,
+        stdout_buf: @mutable [u8],
+        stderr_buf: @mutable [u8]
+    ) -> CapturedRunResult
+        reaches |authority|::ProgramLaunch
+        blocks?
+        ensures !(result.outcome in RunResult::NotRun);
 }
 
 // --- Pure grant-table and validation machines ---
@@ -186,6 +200,46 @@ public machine validate_launch_arg(
                 }
             },
             _ -> true
+        }
+    }
+}
+
+// Environment overrides must be valid UTF-8 `"KEY=VALUE"` strings with no
+// embedded NUL bytes and a non-empty key before the first `=`.
+public machine validate_env_override(
+    entry: @[u8]
+) -> bool8 {
+    transition |byte_obs|::valid_utf8(entry) && entry.length >= 2 {
+        true -> scan(entry, 0, false),
+        false -> false
+    }
+
+    machine scan(
+        bytes: @[u8],
+        index: u64,
+        saw_equals: bool8
+    ) -> bool8
+        requires index <= bytes.length
+        terminates by bytes.length - index {
+        transition index < bytes.length {
+            true -> {
+                let byte: u8 = bytes[index];
+                transition byte == 0 {
+                    true -> false,
+                    false -> {
+                        transition !saw_equals && byte == 61 {
+                            true -> {
+                                transition index == 0 {
+                                    true -> false,
+                                    false -> scan(bytes, index + 1, true)
+                                }
+                            },
+                            false -> scan(bytes, index + 1, saw_equals)
+                        }
+                    }
+                }
+            },
+            false -> saw_equals
         }
     }
 }

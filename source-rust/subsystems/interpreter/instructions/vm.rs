@@ -95,6 +95,43 @@ pub(crate) enum FastStorePathStep {
 }
 
 #[derive(Debug)]
+pub(crate) struct PrecomputedZeroedPlan {
+    pub(crate) scalar_fields: std::sync::Arc<
+        [(
+            std::sync::Arc<[StructuralPathSegment]>,
+            crate::boundary::values::StructuralFieldNamespace,
+            StructuralFieldId,
+            TerminalScalarValue,
+        )],
+    >,
+    pub(crate) cases: std::sync::Arc<
+        [(
+            std::sync::Arc<[StructuralPathSegment]>,
+            StructuralTypeId,
+            semantic_vocabulary::StructuralCaseId,
+        )],
+    >,
+    pub(crate) arrays:
+        std::sync::Arc<[(std::sync::Arc<[StructuralPathSegment]>, StructuralTypeId)]>,
+}
+
+#[derive(Debug)]
+pub(crate) enum FastPlainFieldInit {
+    Scalar {
+        namespace: crate::boundary::values::StructuralFieldNamespace,
+        field: StructuralFieldId,
+        value_slot: usize,
+        scalar_type: ScalarType,
+    },
+    Structural {
+        path: std::sync::Arc<[StructuralPathSegment]>,
+        source: PlaceId,
+        expected_type: StructuralTypeId,
+        source_is_affine: bool,
+    },
+}
+
+#[derive(Debug)]
 pub(crate) enum CompiledOp {
     IntegerConstant {
         dst: usize,
@@ -313,7 +350,44 @@ pub(crate) enum CompiledOp {
         steps: std::sync::Arc<[FastStorePathStep]>,
         source: PlaceId,
         expected_source_type: StructuralTypeId,
+        is_vacant: bool,
         source_is_affine: bool,
+    },
+    /// Pre-computed zeroed initialization plan for a plain non-linear value with no overlays.
+    FastEstablishZeroed {
+        place: PlaceId,
+        structural_type: StructuralTypeId,
+        is_affine: bool,
+        plan: std::sync::Arc<PrecomputedZeroedPlan>,
+    },
+    /// Pre-validated establishment of a plain non-linear sum case with scalar and/or owned plain inline fields.
+    FastEstablishPlainCase {
+        place: PlaceId,
+        structural_type: StructuralTypeId,
+        result_case: semantic_vocabulary::StructuralCaseId,
+        is_affine: bool,
+        fields: std::sync::Arc<[FastPlainFieldInit]>,
+    },
+    /// Pre-validated establishment of a plain non-linear record with scalar and/or owned plain inline fields.
+    FastEstablishPlainRecord {
+        place: PlaceId,
+        structural_type: StructuralTypeId,
+        is_affine: bool,
+        fields: std::sync::Arc<[FastPlainFieldInit]>,
+    },
+    /// Pre-validated O(1) whole-place affine move of a plain inline value without cloning cells.
+    FastMovePlainValue {
+        source: PlaceId,
+        result_place: PlaceId,
+        structural_type: StructuralTypeId,
+    },
+    /// Pre-validated whole or single-field copy of an unrestricted plain inline value.
+    FastCopyPlainInline {
+        source: PlaceId,
+        expected_source_type: StructuralTypeId,
+        parent_field: Option<terminal_psi::TerminalIdentityIndex>,
+        result_place: PlaceId,
+        result_type: StructuralTypeId,
     },
     /// Fallback to the general operation dispatcher.
     Generic,

@@ -434,24 +434,35 @@ fn close_program_demand(
     }
     let numeric_support = profile.numeric_source_capabilities();
     let identity = artifact.view().identity();
+    let mut normalized_roots = roots.clone();
+    if normalized_roots.len() > 1 {
+        if !normalized_roots.is_sorted() {
+            normalized_roots.sort_unstable();
+        }
+        normalized_roots.dedup();
+    }
+    let mut carried_analyses = None;
     let reused = precomputed_reach.and_then(|precomputed| {
-        let mut normalized_roots = roots.clone();
-        if normalized_roots.len() > 1 {
-            if !normalized_roots.is_sorted() {
-                normalized_roots.sort_unstable();
-            }
-            normalized_roots.dedup();
+        if precomputed.identity != identity {
+            return None;
         }
         let boundaries_match = precomputed.selected_requirements == requested_boundaries
-            || (requested_boundaries.is_empty() && precomputed.selected_covered_by_entries);
-        if precomputed.identity == identity
-            && precomputed.target.as_ref() == target_name
+            || (precomputed.selected_covered_by_entries
+                && requested_boundaries.iter().all(|boundary| {
+                    precomputed
+                        .closed
+                        .requirements()
+                        .binary_search(boundary)
+                        .is_ok()
+                }));
+        if precomputed.target.as_ref() == target_name
             && precomputed.demand_roots == normalized_roots
             && precomputed.numeric_support.as_ref() == Some(&numeric_support)
             && boundaries_match
         {
             Some((precomputed.closed, precomputed.analyses))
         } else {
+            carried_analyses = precomputed.analyses;
             None
         }
     });
@@ -459,8 +470,10 @@ fn close_program_demand(
         Some(pair) => pair,
         None => {
             let provider_reach =
-                psi_provider_selections::logical_reach::ProviderReach::with_identity(
-                    module, identity,
+                psi_provider_selections::logical_reach::ProviderReach::with_identity_and_analyses(
+                    module,
+                    identity,
+                    carried_analyses,
                 );
             let closed = provider_reach.close_roots_with_numeric_support(
                 target_name,

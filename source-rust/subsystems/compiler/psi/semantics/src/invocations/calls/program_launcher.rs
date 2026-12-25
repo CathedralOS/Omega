@@ -40,6 +40,7 @@ pub struct CapturedRunResultShape {
 pub enum HostedProgramLauncherShape {
     LaunchProgram(RunResultShape),
     LaunchCaptured(CapturedRunResultShape),
+    LaunchCapturedWithEnv(CapturedRunResultShape),
 }
 
 fn core_program_launch_service_declaration() -> &'static str {
@@ -268,12 +269,14 @@ fn has_exact_program_launch_service(
 enum LaunchOperation {
     Program,
     Captured,
+    CapturedWithEnv,
 }
 
 fn launch_operation(path: &str) -> Option<LaunchOperation> {
     match path {
         "ProgramLauncher::launch_program" => Some(LaunchOperation::Program),
         "ProgramLauncher::launch_captured" => Some(LaunchOperation::Captured),
+        "ProgramLauncher::launch_captured_with_env" => Some(LaunchOperation::CapturedWithEnv),
         _ => None,
     }
 }
@@ -285,11 +288,23 @@ fn launch_requires_the_complete_trait_path() {
         Some(LaunchOperation::Program)
     );
     assert_eq!(
+        launch_operation("ProgramLauncher::launch_captured"),
+        Some(LaunchOperation::Captured)
+    );
+    assert_eq!(
+        launch_operation("ProgramLauncher::launch_captured_with_env"),
+        Some(LaunchOperation::CapturedWithEnv)
+    );
+    assert_eq!(
         launch_operation("Other::ProgramLauncher::launch_program"),
         None
     );
     assert_eq!(
         launch_operation("Other::ProgramLauncher::launch_captured"),
+        None
+    );
+    assert_eq!(
+        launch_operation("Other::ProgramLauncher::launch_captured_with_env"),
         None
     );
 }
@@ -362,9 +377,6 @@ pub fn hosted_program_launcher(
         return None;
     }
     let u64_scalar = ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 64).ok()?);
-    if boundary.scalar_parameters != [u64_scalar] {
-        return None;
-    }
     let BoundaryMachineResult::Structural(result_decl) = &boundary.result else {
         return None;
     };
@@ -392,72 +404,121 @@ pub fn hosted_program_launcher(
     if !has_exact_program_launch_service(module, boundary) {
         return None;
     }
-    let valid_common_params =
-        |p0: &terminal_psi::StructuralParameterDeclaration,
-         p1: &terminal_psi::StructuralParameterDeclaration| {
-            p0.access == StructuralAccess::SharedBorrow
-                && p0.multiplicity == StructuralMultiplicity::Unrestricted
-                && p0.qualifications.is_empty()
-                && p0.projected_qualifications.is_empty()
-                && p0.additional_input_qualifications.is_empty()
-                && is_shared_byte_view(module, p0.structural_type)
-                && p1.access == StructuralAccess::SharedBorrow
-                && p1.multiplicity == StructuralMultiplicity::Unrestricted
-                && p1.qualifications.is_empty()
-                && p1.projected_qualifications.is_empty()
-                && p1.additional_input_qualifications.is_empty()
-                && is_byte_view_slice(module, p1.structural_type)
-        };
-    if operation == LaunchOperation::Program {
-        if boundary.parameter_order
-            != [
-                BoundaryParameterKind::Structural,
-                BoundaryParameterKind::Structural,
-                BoundaryParameterKind::Scalar,
-            ]
-        {
-            return None;
-        }
-        let [p0, p1] = boundary.structural_parameters.as_slice() else {
-            return None;
-        };
-        if !valid_common_params(p0, p1) {
-            return None;
-        }
-        let shape = match_run_result(module, result_decl.structural_type)?;
-        return Some(HostedProgramLauncherShape::LaunchProgram(shape));
-    }
-    if operation == LaunchOperation::Captured {
-        if boundary.parameter_order
-            != [
-                BoundaryParameterKind::Structural,
-                BoundaryParameterKind::Structural,
-                BoundaryParameterKind::Scalar,
-                BoundaryParameterKind::Structural,
-                BoundaryParameterKind::Structural,
-            ]
-        {
-            return None;
-        }
-        let [p0, p1, p2, p3] = boundary.structural_parameters.as_slice() else {
-            return None;
-        };
-        if !valid_common_params(p0, p1) {
-            return None;
-        }
-        for mutable_buf in [p2, p3] {
-            if mutable_buf.access != StructuralAccess::MutableBorrow
-                || mutable_buf.multiplicity != StructuralMultiplicity::Unrestricted
-                || !mutable_buf.qualifications.is_empty()
-                || !mutable_buf.projected_qualifications.is_empty()
-                || !mutable_buf.additional_input_qualifications.is_empty()
-                || !is_mutable_byte_view(module, mutable_buf.structural_type)
+    let valid_shared_bytes = |param: &terminal_psi::StructuralParameterDeclaration| {
+        param.access == StructuralAccess::SharedBorrow
+            && param.multiplicity == StructuralMultiplicity::Unrestricted
+            && param.qualifications.is_empty()
+            && param.projected_qualifications.is_empty()
+            && param.additional_input_qualifications.is_empty()
+            && is_shared_byte_view(module, param.structural_type)
+    };
+    let valid_byte_view_slice = |param: &terminal_psi::StructuralParameterDeclaration| {
+        param.access == StructuralAccess::SharedBorrow
+            && param.multiplicity == StructuralMultiplicity::Unrestricted
+            && param.qualifications.is_empty()
+            && param.projected_qualifications.is_empty()
+            && param.additional_input_qualifications.is_empty()
+            && is_byte_view_slice(module, param.structural_type)
+    };
+    let valid_mutable_bytes = |param: &terminal_psi::StructuralParameterDeclaration| {
+        param.access == StructuralAccess::MutableBorrow
+            && param.multiplicity == StructuralMultiplicity::Unrestricted
+            && param.qualifications.is_empty()
+            && param.projected_qualifications.is_empty()
+            && param.additional_input_qualifications.is_empty()
+            && is_mutable_byte_view(module, param.structural_type)
+    };
+    match operation {
+        LaunchOperation::Program => {
+            if boundary.scalar_parameters != [u64_scalar]
+                || boundary.parameter_order
+                    != [
+                        BoundaryParameterKind::Structural,
+                        BoundaryParameterKind::Structural,
+                        BoundaryParameterKind::Scalar,
+                    ]
             {
                 return None;
             }
+            let [path_param, args_param] = boundary.structural_parameters.as_slice() else {
+                return None;
+            };
+            if !valid_shared_bytes(path_param) || !valid_byte_view_slice(args_param) {
+                return None;
+            }
+            let shape = match_run_result(module, result_decl.structural_type)?;
+            Some(HostedProgramLauncherShape::LaunchProgram(shape))
         }
-        let shape = match_captured_run_result(module, result_decl.structural_type)?;
-        return Some(HostedProgramLauncherShape::LaunchCaptured(shape));
+        LaunchOperation::Captured => {
+            if boundary.scalar_parameters != [u64_scalar]
+                || boundary.parameter_order
+                    != [
+                        BoundaryParameterKind::Structural,
+                        BoundaryParameterKind::Structural,
+                        BoundaryParameterKind::Scalar,
+                        BoundaryParameterKind::Structural,
+                        BoundaryParameterKind::Structural,
+                    ]
+            {
+                return None;
+            }
+            let [path_param, args_param, stdout_param, stderr_param] =
+                boundary.structural_parameters.as_slice()
+            else {
+                return None;
+            };
+            if !valid_shared_bytes(path_param)
+                || !valid_byte_view_slice(args_param)
+                || !valid_mutable_bytes(stdout_param)
+                || !valid_mutable_bytes(stderr_param)
+            {
+                return None;
+            }
+            let shape = match_captured_run_result(module, result_decl.structural_type)?;
+            Some(HostedProgramLauncherShape::LaunchCaptured(shape))
+        }
+        LaunchOperation::CapturedWithEnv => {
+            let [clear_env_scalar, timeout_scalar] = boundary.scalar_parameters.as_slice() else {
+                return None;
+            };
+            if *clear_env_scalar != ScalarType::Boolean
+                || *timeout_scalar != u64_scalar
+                || boundary.parameter_order
+                    != [
+                        BoundaryParameterKind::Structural,
+                        BoundaryParameterKind::Structural,
+                        BoundaryParameterKind::Structural,
+                        BoundaryParameterKind::Structural,
+                        BoundaryParameterKind::Scalar,
+                        BoundaryParameterKind::Scalar,
+                        BoundaryParameterKind::Structural,
+                        BoundaryParameterKind::Structural,
+                    ]
+            {
+                return None;
+            }
+            let [
+                path_param,
+                args_param,
+                env_param,
+                cwd_param,
+                stdout_param,
+                stderr_param,
+            ] = boundary.structural_parameters.as_slice()
+            else {
+                return None;
+            };
+            if !valid_shared_bytes(path_param)
+                || !valid_byte_view_slice(args_param)
+                || !valid_byte_view_slice(env_param)
+                || !valid_shared_bytes(cwd_param)
+                || !valid_mutable_bytes(stdout_param)
+                || !valid_mutable_bytes(stderr_param)
+            {
+                return None;
+            }
+            let shape = match_captured_run_result(module, result_decl.structural_type)?;
+            Some(HostedProgramLauncherShape::LaunchCapturedWithEnv(shape))
+        }
     }
-    None
 }

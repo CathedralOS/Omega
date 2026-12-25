@@ -279,19 +279,6 @@ fn prove_token_free_entry_progress(
             .binary_search_by_key(&id, |machine| machine.id)
             .ok()
     };
-    let lookup_boundary =
-        |id: BoundaryMachineId| -> Option<&terminal_psi::BoundaryMachineDeclaration> {
-            if let Ok(index) = usize::try_from(id.get() - 1)
-                && let Some(row) = boundaries.get(index)
-                && row.id == id
-            {
-                return Some(row);
-            }
-            boundaries
-                .binary_search_by_key(&id, |row| row.id)
-                .ok()
-                .map(|index| &boundaries[index])
-        };
     let lookup_structural_type = |id: semantic_vocabulary::StructuralTypeId| -> Option<usize> {
         if let Ok(index) = usize::try_from(id.get() - 1)
             && structural_types.get(index).is_some_and(|row| row.id == id)
@@ -323,6 +310,46 @@ fn prove_token_free_entry_progress(
     let Some(entry_slot) = lookup_machine(entry) else {
         return false;
     };
+    let has_any_token_type = structural_types.iter().any(|declaration| {
+        module
+            .identities
+            .text(declaration.declaration_identity)
+            .is_some_and(is_token_or_task_declaration)
+    });
+    let boundary_forbidden: Vec<bool> = boundaries
+        .iter()
+        .map(|boundary_decl| {
+            if let Some(declaration) = &boundary_decl.declaration
+                && (matches!(
+                    declaration.execution,
+                    terminal_psi::CheckedBoundaryExecution::OwnedActivation(_)
+                ) || declaration.execution.static_interrupt_operation().is_some())
+            {
+                return true;
+            }
+            module
+                .identities
+                .text(boundary_decl.identity)
+                .is_some_and(|name| {
+                    name == "TaskRuntime::start"
+                        || name.starts_with("TaskRuntime::start#")
+                        || name == "TaskRuntime::try_start"
+                        || name.starts_with("TaskRuntime::try_start#")
+                        || name == "TaskLifecycle::finish"
+                        || name.starts_with("TaskLifecycle::finish#")
+                        || name == "TaskLifecycle::request_cancel"
+                        || name.starts_with("TaskLifecycle::request_cancel#")
+                })
+        })
+        .collect();
+    let lookup_boundary_slot = |id: BoundaryMachineId| -> Option<usize> {
+        if let Ok(index) = usize::try_from(id.get() - 1)
+            && boundaries.get(index).is_some_and(|row| row.id == id)
+        {
+            return Some(index);
+        }
+        boundaries.binary_search_by_key(&id, |row| row.id).ok()
+    };
     const SMALL_VISITED_LIMIT: usize = 32;
     let mark_visited =
         |slot: usize, small: &mut Vec<usize>, dense: &mut Vec<bool>, total: usize| -> bool {
@@ -351,7 +378,7 @@ fn prove_token_free_entry_progress(
         };
     let mut visited_machines_small: Vec<usize> = Vec::with_capacity(16);
     let mut visited_machines_dense: Vec<bool> = Vec::new();
-    let mut visited_types_small: Vec<usize> = Vec::with_capacity(32);
+    let mut visited_types_small: Vec<usize> = Vec::new();
     let mut visited_types_dense: Vec<bool> = Vec::new();
     let mut type_worklist: Vec<semantic_vocabulary::StructuralTypeId> = Vec::new();
     let mut check_types = |type_worklist: &mut Vec<semantic_vocabulary::StructuralTypeId>| -> bool {
@@ -417,76 +444,79 @@ fn prove_token_free_entry_progress(
         {
             return false;
         }
-        type_worklist.extend(
-            machine
-                .structural_parameters
-                .iter()
-                .map(|parameter| parameter.structural_type),
-        );
-        if let Some(result) = machine.result.structural() {
-            type_worklist.push(result.structural_type);
-        }
-        for block in &machine.blocks {
+        if has_any_token_type {
             type_worklist.extend(
-                block
+                machine
                     .structural_parameters
                     .iter()
                     .map(|parameter| parameter.structural_type),
             );
+            if let Some(result) = machine.result.structural() {
+                type_worklist.push(result.structural_type);
+            }
+        }
+        for block in &machine.blocks {
+            if has_any_token_type {
+                type_worklist.extend(
+                    block
+                        .structural_parameters
+                        .iter()
+                        .map(|parameter| parameter.structural_type),
+                );
+            }
             for operation in &block.operations {
-                if let Some(result) = operation.result.structural() {
+                if has_any_token_type && let Some(result) = operation.result.structural() {
                     type_worklist.push(result.structural_type);
                 }
-                if matches!(
-                    &operation.kind,
+                match &operation.kind {
                     terminal_psi::OperationKind::CallMachine { .. }
-                        | terminal_psi::OperationKind::SelectMachine { .. }
-                        | terminal_psi::OperationKind::RegisterAccess {
-                            event: terminal_psi::RegisterAccessEvent::InterruptControl { .. },
-                            ..
+                    | terminal_psi::OperationKind::SelectMachine { .. }
+                    | terminal_psi::OperationKind::RegisterAccess {
+                        event: terminal_psi::RegisterAccessEvent::InterruptControl { .. },
+                        ..
+                    } => return false,
+                    terminal_psi::OperationKind::BoundaryCall { boundary, .. } => {
+                        if has_callbacks
+                            && module
+                                .interfaces
+                                .callback_applications
+                                .iter()
+                                .any(|application| {
+                                    application.registrar_machine == machine.id
+                                        && application.registrar == operation.id
+                                })
+                        {
+                            return false;
                         }
-                ) {
-                    return false;
-                }
-                if let terminal_psi::OperationKind::BoundaryCall { boundary, .. } = &operation.kind
-                {
-                    if has_callbacks
-                        && module
-                            .interfaces
-                            .callback_applications
-                            .iter()
-                            .any(|application| {
-                                application.registrar_machine == machine.id
-                                    && application.registrar == operation.id
-                            })
-                    {
-                        return false;
+                        let Some(boundary_slot) = lookup_boundary_slot(*boundary) else {
+                            return false;
+                        };
+                        if boundary_forbidden[boundary_slot] {
+                            return false;
+                        }
+                        if let Some(callee) = local(*boundary) {
+                            let Some(callee_slot) = lookup_machine(callee) else {
+                                return false;
+                            };
+                            if mark_visited(
+                                callee_slot,
+                                &mut visited_machines_small,
+                                &mut visited_machines_dense,
+                                machines.len(),
+                            ) {
+                                worklist.push(callee_slot);
+                            }
+                        }
                     }
-                    let Some(boundary_decl) = lookup_boundary(*boundary) else {
-                        return false;
-                    };
-                    if let Some(declaration) = &boundary_decl.declaration
-                        && (matches!(
-                            declaration.execution,
-                            terminal_psi::CheckedBoundaryExecution::OwnedActivation(_)
-                        ) || declaration.execution.static_interrupt_operation().is_some())
-                    {
-                        return false;
-                    }
-                    if let Some(name) = module.identities.text(boundary_decl.identity)
-                        && (name == "TaskRuntime::start"
-                            || name.starts_with("TaskRuntime::start#")
-                            || name == "TaskRuntime::try_start"
-                            || name.starts_with("TaskRuntime::try_start#")
-                            || name == "TaskLifecycle::finish"
-                            || name.starts_with("TaskLifecycle::finish#")
-                            || name == "TaskLifecycle::request_cancel"
-                            || name.starts_with("TaskLifecycle::request_cancel#"))
-                    {
-                        return false;
-                    }
-                    if let Some(callee) = local(*boundary) {
-                        let Some(callee_slot) = lookup_machine(callee) else {
+                    terminal_psi::OperationKind::Call { callee, .. }
+                    | terminal_psi::OperationKind::CallUnit { callee, .. }
+                    | terminal_psi::OperationKind::CallStructuralScalar { callee, .. }
+                    | terminal_psi::OperationKind::CallStructural { callee, .. }
+                    | terminal_psi::OperationKind::CallStructuralWithScalarArguments {
+                        callee,
+                        ..
+                    } => {
+                        let Some(callee_slot) = lookup_machine(*callee) else {
                             return false;
                         };
                         if mark_visited(
@@ -498,43 +528,130 @@ fn prove_token_free_entry_progress(
                             worklist.push(callee_slot);
                         }
                     }
-                } else if let Some(invocation) = operation.kind.module_invocation() {
-                    let Some(callee_slot) = lookup_machine(invocation.callee) else {
-                        return false;
-                    };
-                    if mark_visited(
-                        callee_slot,
-                        &mut visited_machines_small,
-                        &mut visited_machines_dense,
-                        machines.len(),
-                    ) {
-                        worklist.push(callee_slot);
+                    terminal_psi::OperationKind::CpuSupports { .. }
+                    | terminal_psi::OperationKind::ActivateTaskRegister { .. }
+                    | terminal_psi::OperationKind::PackedIntegerUnary { .. }
+                    | terminal_psi::OperationKind::PackedIntegerBinary { .. }
+                    | terminal_psi::OperationKind::PackedIntegerTernary { .. }
+                    | terminal_psi::OperationKind::PackedFloatUnary { .. }
+                    | terminal_psi::OperationKind::PackedFloatBinary { .. }
+                    | terminal_psi::OperationKind::PackedFloatTernary { .. }
+                    | terminal_psi::OperationKind::ReadTaskRegister { .. }
+                    | terminal_psi::OperationKind::ReloadSegmentDescriptors { .. }
+                    | terminal_psi::OperationKind::ReadSegmentSelector { .. }
+                    | terminal_psi::OperationKind::ReadScalarApplication { .. }
+                    | terminal_psi::OperationKind::EstablishNativeCodeLayout { .. }
+                    | terminal_psi::OperationKind::MachineAddress { .. }
+                    | terminal_psi::OperationKind::BorrowAt { .. }
+                    | terminal_psi::OperationKind::UpgradeMutability { .. }
+                    | terminal_psi::OperationKind::StorageAddress { .. }
+                    | terminal_psi::OperationKind::StorageAlignment { .. }
+                    | terminal_psi::OperationKind::FixedArrayLength { .. }
+                    | terminal_psi::OperationKind::GlobalDescriptorTable { .. }
+                    | terminal_psi::OperationKind::FxState { .. }
+                    | terminal_psi::OperationKind::EstablishAccessReference { .. }
+                    | terminal_psi::OperationKind::EstablishReference { .. }
+                    | terminal_psi::OperationKind::ReleaseReference { .. }
+                    | terminal_psi::OperationKind::EstablishScalarArray { .. }
+                    | terminal_psi::OperationKind::EstablishActivationClaim { .. }
+                    | terminal_psi::OperationKind::ReleaseActivationClaim { .. }
+                    | terminal_psi::OperationKind::SplitActivationClaim { .. }
+                    | terminal_psi::OperationKind::MergeActivationClaim { .. }
+                    | terminal_psi::OperationKind::EstablishStructuralArray { .. }
+                    | terminal_psi::OperationKind::EstablishZeroedStructural { .. }
+                    | terminal_psi::OperationKind::EstablishStructuralLocal { .. }
+                    | terminal_psi::OperationKind::EstablishPrimitiveLocal { .. }
+                    | terminal_psi::OperationKind::PrimitiveScalarRead { .. }
+                    | terminal_psi::OperationKind::StructuralByteSequenceFieldLength { .. }
+                    | terminal_psi::OperationKind::StructuralByteSequenceFieldByteStore {
+                        ..
                     }
+                    | terminal_psi::OperationKind::WriteOnlyPrimitiveStore { .. }
+                    | terminal_psi::OperationKind::ByteSequenceStore { .. }
+                    | terminal_psi::OperationKind::StructuralByteSequenceFieldStore { .. }
+                    | terminal_psi::OperationKind::StructuralByteViewFieldStore { .. }
+                    | terminal_psi::OperationKind::StructuralByteSequenceFieldRead { .. }
+                    | terminal_psi::OperationKind::StructuralScalarFieldStore { .. }
+                    | terminal_psi::OperationKind::MoveStructuralField { .. }
+                    | terminal_psi::OperationKind::StoreStructuralField { .. }
+                    | terminal_psi::OperationKind::EstablishScalarCase { .. }
+                    | terminal_psi::OperationKind::EstablishStructuralCase { .. }
+                    | terminal_psi::OperationKind::StructuralCaseMembership { .. }
+                    | terminal_psi::OperationKind::MoveStructuralValue { .. }
+                    | terminal_psi::OperationKind::DecomposeStructuralValue { .. }
+                    | terminal_psi::OperationKind::TransformContent { .. }
+                    | terminal_psi::OperationKind::StructuralLeafCopy { .. }
+                    | terminal_psi::OperationKind::StructuralCaseLeafCopy { .. }
+                    | terminal_psi::OperationKind::EstablishByteSequenceConcatenation { .. }
+                    | terminal_psi::OperationKind::EstablishByteSequenceLiteral { .. }
+                    | terminal_psi::OperationKind::ByteSequenceLength { .. }
+                    | terminal_psi::OperationKind::ByteSequenceRead { .. }
+                    | terminal_psi::OperationKind::ByteSequenceWrite { .. }
+                    | terminal_psi::OperationKind::ByteSequenceSubslice { .. }
+                    | terminal_psi::OperationKind::ByteSequencePredicate { .. }
+                    | terminal_psi::OperationKind::ByteSequenceEqual { .. }
+                    | terminal_psi::OperationKind::EstablishElementView { .. }
+                    | terminal_psi::OperationKind::EstablishMutableElementView { .. }
+                    | terminal_psi::OperationKind::ElementViewLength { .. }
+                    | terminal_psi::OperationKind::ElementViewRead { .. }
+                    | terminal_psi::OperationKind::ElementViewSubslice { .. }
+                    | terminal_psi::OperationKind::ElementViewFixedArray { .. }
+                    | terminal_psi::OperationKind::ElementViewWrite { .. }
+                    | terminal_psi::OperationKind::EstablishTrivialAffineLocal { .. }
+                    | terminal_psi::OperationKind::EstablishRecord { .. }
+                    | terminal_psi::OperationKind::PortWrite { .. }
+                    | terminal_psi::OperationKind::RegisterAccess { .. }
+                    | terminal_psi::OperationKind::IntegerConstant { .. }
+                    | terminal_psi::OperationKind::BooleanConstant { .. }
+                    | terminal_psi::OperationKind::IeeeFloatConstant { .. }
+                    | terminal_psi::OperationKind::FloatResultPolicy { .. }
+                    | terminal_psi::OperationKind::IeeeFloatCompare { .. }
+                    | terminal_psi::OperationKind::ScalarRepresentationView { .. }
+                    | terminal_psi::OperationKind::NearestIeeeFloatFusedMultiplyAdd { .. }
+                    | terminal_psi::OperationKind::BooleanStructuralField { .. }
+                    | terminal_psi::OperationKind::ScalarStructuralField { .. }
+                    | terminal_psi::OperationKind::BooleanNot { .. }
+                    | terminal_psi::OperationKind::BooleanEqual { .. }
+                    | terminal_psi::OperationKind::IntegerEqual { .. }
+                    | terminal_psi::OperationKind::IntegerLessThan { .. }
+                    | terminal_psi::OperationKind::IntegerLessOrEqual { .. }
+                    | terminal_psi::OperationKind::IntegerBitwiseNot { .. }
+                    | terminal_psi::OperationKind::IntegerBitOp { .. }
+                    | terminal_psi::OperationKind::IntegerWiden { .. }
+                    | terminal_psi::OperationKind::IntegerExactCast { .. }
+                    | terminal_psi::OperationKind::IntegerBitwiseAnd { .. }
+                    | terminal_psi::OperationKind::IntegerBitwiseOr { .. }
+                    | terminal_psi::OperationKind::IntegerBitwiseXor { .. }
+                    | terminal_psi::OperationKind::WrappingIntegerShiftLeft { .. }
+                    | terminal_psi::OperationKind::WrappingIntegerShiftRight { .. }
+                    | terminal_psi::OperationKind::ExactIntegerShiftLeft { .. }
+                    | terminal_psi::OperationKind::ExactIntegerShiftRight { .. }
+                    | terminal_psi::OperationKind::ExactIntegerAdd { .. }
+                    | terminal_psi::OperationKind::ExactIntegerSubtract { .. }
+                    | terminal_psi::OperationKind::ExactIntegerMultiply { .. }
+                    | terminal_psi::OperationKind::ExactIntegerDivide { .. }
+                    | terminal_psi::OperationKind::ExactIntegerRemainder { .. }
+                    | terminal_psi::OperationKind::WrappingIntegerDivide { .. }
+                    | terminal_psi::OperationKind::WrappingIntegerRemainder { .. }
+                    | terminal_psi::OperationKind::SaturatingIntegerDivide { .. }
+                    | terminal_psi::OperationKind::SaturatingIntegerRemainder { .. }
+                    | terminal_psi::OperationKind::WrappingIntegerAdd { .. }
+                    | terminal_psi::OperationKind::SaturatingIntegerAdd { .. }
+                    | terminal_psi::OperationKind::WrappingIntegerSubtract { .. }
+                    | terminal_psi::OperationKind::SaturatingIntegerSubtract { .. }
+                    | terminal_psi::OperationKind::WrappingIntegerMultiply { .. }
+                    | terminal_psi::OperationKind::SaturatingIntegerMultiply { .. }
+                    | terminal_psi::OperationKind::TrappingInteger { .. }
+                    | terminal_psi::OperationKind::AtomicAccess { .. }
+                    | terminal_psi::OperationKind::AtomicFence { .. } => {}
                 }
             }
             match &block.terminator {
                 terminal_psi::Terminator::ExternalCompletion { boundary, .. } => {
-                    let Some(boundary_decl) = lookup_boundary(*boundary) else {
+                    let Some(boundary_slot) = lookup_boundary_slot(*boundary) else {
                         return false;
                     };
-                    if let Some(declaration) = &boundary_decl.declaration
-                        && (matches!(
-                            declaration.execution,
-                            terminal_psi::CheckedBoundaryExecution::OwnedActivation(_)
-                        ) || declaration.execution.static_interrupt_operation().is_some())
-                    {
-                        return false;
-                    }
-                    if let Some(name) = module.identities.text(boundary_decl.identity)
-                        && (name == "TaskRuntime::start"
-                            || name.starts_with("TaskRuntime::start#")
-                            || name == "TaskRuntime::try_start"
-                            || name.starts_with("TaskRuntime::try_start#")
-                            || name == "TaskLifecycle::finish"
-                            || name.starts_with("TaskLifecycle::finish#")
-                            || name == "TaskLifecycle::request_cancel"
-                            || name.starts_with("TaskLifecycle::request_cancel#"))
-                    {
+                    if boundary_forbidden[boundary_slot] {
                         return false;
                     }
                     if let Some(callee) = local(*boundary) {
@@ -592,7 +709,7 @@ fn prove_token_free_entry_progress(
                 }
             }
         }
-        if !check_types(&mut type_worklist) {
+        if has_any_token_type && !check_types(&mut type_worklist) {
             return false;
         }
     }

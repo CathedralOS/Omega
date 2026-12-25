@@ -389,6 +389,26 @@ impl<'m> ProviderReach<'m> {
         }
     }
 
+    /// Reuse both a verified module identity and previously built
+    /// `ReusableModuleAnalyses` over the exact same immutable module.
+    pub fn with_identity_and_analyses(
+        module: &'m TerminalModule,
+        identity: terminal_psi::TerminalPsiIdentity,
+        reusable: Option<terminal_semantics::module_analyses::ReusableModuleAnalyses>,
+    ) -> Self {
+        let analyses = OnceCell::new();
+        if let Some(bundle) = reusable
+            && let Ok(rebound) = ModuleAnalyses::from_reusable(module, bundle, &[])
+        {
+            let _ = analyses.set(Ok(rebound));
+        }
+        Self {
+            module,
+            identity: Some(identity),
+            analyses,
+        }
+    }
+
     pub(crate) fn module(&self) -> &'m TerminalModule {
         self.module
     }

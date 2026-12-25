@@ -652,6 +652,7 @@ impl TerminalExecution<'_> {
     }
 
     #[inline]
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn exec_fast_store_plain_inline(
         &mut self,
         destination: &PlaceId,
@@ -659,6 +660,7 @@ impl TerminalExecution<'_> {
         steps: &[FastStorePathStep],
         source: &PlaceId,
         expected_source_type: &StructuralTypeId,
+        is_vacant: &bool,
         source_is_affine: &bool,
     ) -> Result<Option<OperationFlow>, TerminalInterpretError> {
         if !self.live_claims.is_empty()
@@ -701,10 +703,6 @@ impl TerminalExecution<'_> {
             || dest_val.opaque_identity == source_val.opaque_identity
             || self.is_borrowed_entry_identity(dest_val.opaque_identity)
             || self.is_borrowed_entry_identity(source_val.opaque_identity)
-            || crate::storage::structural_storage::identity_has_cells(
-                &self.array_initialization.rows,
-                source_val.opaque_identity,
-            )
             || crate::storage::structural_storage::identity_has_cells(
                 &self.structural_primitive_storage,
                 source_val.opaque_identity,
@@ -788,6 +786,29 @@ impl TerminalExecution<'_> {
             opaque_identity: dest_val.opaque_identity,
             path: target_path,
         };
+        if *is_vacant
+            && (crate::storage::structural_storage::cells(&self.structural_cases, &target_place)
+                .next()
+                .is_some()
+                || crate::storage::structural_storage::cells(
+                    &self.structural_scalar_fields,
+                    &target_place,
+                )
+                .next()
+                .is_some()
+                || crate::storage::structural_storage::cells(
+                    &self.structural_primitive_storage,
+                    &target_place,
+                )
+                .next()
+                .is_some()
+                || crate::storage::structural_storage::identity_has_cells(
+                    &self.array_initialization.rows,
+                    target_place.opaque_identity,
+                ))
+        {
+            return Ok(None);
+        }
         let mut relocated_cases = Vec::new();
         for (key, case_contents) in
             crate::storage::structural_storage::cells(&self.structural_cases, &source_root)
@@ -825,10 +846,26 @@ impl TerminalExecution<'_> {
                 val.clone(),
             ));
         }
-        if relocated_cases.is_empty() && relocated_fields.is_empty() {
+        let mut relocated_arrays = Vec::new();
+        for (key, array_state) in
+            crate::storage::structural_storage::cells(&self.array_initialization.rows, &source_root)
+        {
+            let mut new_path = Vec::with_capacity(target_place.path.len() + key.path.len());
+            new_path.extend_from_slice(&target_place.path);
+            new_path.extend_from_slice(&key.path);
+            relocated_arrays.push((
+                StructuralRuntimePlace {
+                    opaque_identity: target_place.opaque_identity,
+                    path: new_path,
+                },
+                *array_state,
+            ));
+        }
+        if relocated_cases.is_empty() && relocated_fields.is_empty() && relocated_arrays.is_empty()
+        {
             return Ok(None);
         }
-        let array_retirement = if !self.array_initialization.rows.is_empty() {
+        let array_retirement = if !*is_vacant && !self.array_initialization.rows.is_empty() {
             Some(self.array_initialization.prepare_retirement(
                 &self.structural_types(),
                 self.account.as_ref(),
@@ -837,13 +874,19 @@ impl TerminalExecution<'_> {
         } else {
             None
         };
-        let mut budget =
-            self.reserve_cell_budget(relocated_cases.len() + relocated_fields.len())?;
-        self.structural_scalar_fields.prune(&target_place);
-        crate::storage::structural_storage::prune_rows(&mut self.structural_cases, &target_place);
-        self.structural_primitive_storage.prune(&target_place);
-        if let Some(retirement) = array_retirement {
-            self.array_initialization.retire(retirement)?;
+        let mut budget = self.reserve_cell_budget(
+            relocated_cases.len() + relocated_fields.len() + relocated_arrays.len(),
+        )?;
+        if !*is_vacant {
+            self.structural_scalar_fields.prune(&target_place);
+            crate::storage::structural_storage::prune_rows(
+                &mut self.structural_cases,
+                &target_place,
+            );
+            self.structural_primitive_storage.prune(&target_place);
+            if let Some(retirement) = array_retirement {
+                self.array_initialization.retire(retirement)?;
+            }
         }
         for (place_key, case_contents) in relocated_cases {
             self.structural_cases
@@ -853,6 +896,11 @@ impl TerminalExecution<'_> {
             self.structural_scalar_fields
                 .insert_funded(field_key, val, &mut budget)?;
         }
+        for (array_key, array_state) in relocated_arrays {
+            self.array_initialization
+                .rows
+                .insert_funded(array_key, array_state, &mut budget)?;
+        }
         if let Some(index) = source_frontier_idx {
             self.live_affine_frontier.remove_range(index..index + 1);
             self.structural_values.remove(source);
@@ -861,6 +909,511 @@ impl TerminalExecution<'_> {
                 &source_root,
             );
             self.structural_scalar_fields.prune(&source_root);
+            crate::storage::structural_storage::prune_rows(
+                &mut self.array_initialization.rows,
+                &source_root,
+            );
+        }
+        Ok(Some(OperationFlow::Advance))
+    }
+
+    #[inline]
+    pub(super) fn exec_fast_establish_zeroed(
+        &mut self,
+        place: &PlaceId,
+        structural_type: &StructuralTypeId,
+        is_affine: &bool,
+        plan: &PrecomputedZeroedPlan,
+    ) -> Result<Option<OperationFlow>, TerminalInterpretError> {
+        if self.result_place_in_use(*place) {
+            return Ok(None);
+        }
+        let cell_count = 1 + plan.scalar_fields.len() + plan.cases.len() + plan.arrays.len();
+        let mut budget = self.reserve_cell_budget(cell_count)?;
+        let identity = self.local_structural_identities.allocate()?;
+        let value = TerminalStructuralValue::minted(identity, *structural_type, Vec::new());
+        for (path, namespace, field_id, zero_val) in plan.scalar_fields.iter() {
+            self.structural_scalar_fields.insert_funded(
+                StructuralScalarRuntimeField {
+                    parent: StructuralRuntimePlace {
+                        opaque_identity: identity,
+                        path: path.to_vec(),
+                    },
+                    namespace: *namespace,
+                    field: *field_id,
+                },
+                zero_val.clone(),
+                &mut budget,
+            )?;
+        }
+        for (path, case_type, case_id) in plan.cases.iter() {
+            self.structural_cases.insert_funded(
+                StructuralRuntimePlace {
+                    opaque_identity: identity,
+                    path: path.to_vec(),
+                },
+                crate::embedding::boundary_inputs::case_membership::StructuralCaseContents {
+                    structural_type: *case_type,
+                    case: *case_id,
+                },
+                &mut budget,
+            )?;
+        }
+        for (path, array_type) in plan.arrays.iter() {
+            self.array_initialization.establish_zeroed_elements_funded(
+                StructuralRuntimePlace {
+                    opaque_identity: identity,
+                    path: path.to_vec(),
+                },
+                *array_type,
+                &mut budget,
+            )?;
+        }
+        self.structural_values
+            .insert_funded(*place, value, &mut budget)?;
+        if *is_affine {
+            self.live_affine_frontier
+                .insert(terminal_psi::StructuralAffineDiscard {
+                    place: *place,
+                    path: Vec::new(),
+                    structural_type: *structural_type,
+                });
+        }
+        Ok(Some(OperationFlow::Advance))
+    }
+
+    #[inline]
+    pub(super) fn exec_fast_move_plain_value(
+        &mut self,
+        source: &PlaceId,
+        result_place: &PlaceId,
+        structural_type: &StructuralTypeId,
+    ) -> Result<Option<OperationFlow>, TerminalInterpretError> {
+        if self.result_place_in_use(*result_place)
+            || !self.live_claims.is_empty()
+            || !self.linear_homes.is_empty()
+            || self.may_have_descriptor_cells()
+            || !self.reference_referents.is_empty()
+            || !self.original_storage_roots.is_empty()
+            || !self.structural_primitive_entry_places.is_empty()
+            || !self.provider_storage.descriptors.is_empty()
+            || !self.provider_storage.completed_profiles.is_empty()
+            || !self.structural_host_atoms.is_empty()
+            || !self.package_owner_storage.is_empty()
+            || !self.component_byte_arrays.is_empty()
+            || !self.component_lent_host_atoms.is_empty()
+            || !self.access_view_occurrences.is_empty()
+            || !self.aggregate_argument_backings.is_empty()
+            || !self.structural_byte_descriptors.is_empty()
+            || self.scalar_array_values.contains_key(source)
+            || self.byte_sequence_values.contains_key(source)
+            || self.element_view_values.contains_key(source)
+        {
+            return Ok(None);
+        }
+        let Some(source_val) = self.structural_values.get(source) else {
+            return Ok(None);
+        };
+        if source_val.structural_type != *structural_type
+            || !source_val.path.is_empty()
+            || !source_val.qualifications.is_empty()
+            || !source_val.projected_qualifications.is_empty()
+            || self.is_borrowed_entry_identity(source_val.opaque_identity)
+        {
+            return Ok(None);
+        }
+        let range =
+            crate::engine::custody::frontier_place_range(&self.live_affine_frontier, *source);
+        if range.len() != 1 {
+            return Ok(None);
+        }
+        let entry = &self.live_affine_frontier.as_slice()[range.start];
+        if !entry.path.is_empty() || entry.structural_type != *structural_type {
+            return Ok(None);
+        }
+        let mut budget = self.reserve_cell_budget(1)?;
+        let moved = self
+            .structural_values
+            .remove(source)
+            .expect("checked live source");
+        self.live_affine_frontier
+            .remove_range(range.start..range.start + 1);
+        self.structural_values
+            .insert_funded(*result_place, moved, &mut budget)?;
+        self.live_affine_frontier
+            .insert(terminal_psi::StructuralAffineDiscard {
+                place: *result_place,
+                path: Vec::new(),
+                structural_type: *structural_type,
+            });
+        Ok(Some(OperationFlow::Advance))
+    }
+
+    #[inline]
+    pub(super) fn exec_fast_copy_plain_inline(
+        &mut self,
+        source: &PlaceId,
+        expected_source_type: &StructuralTypeId,
+        parent_field: &Option<terminal_psi::TerminalIdentityIndex>,
+        result_place: &PlaceId,
+        result_type: &StructuralTypeId,
+    ) -> Result<Option<OperationFlow>, TerminalInterpretError> {
+        if self.result_place_in_use(*result_place)
+            || !self.live_claims.is_empty()
+            || !self.linear_homes.is_empty()
+            || self.may_have_descriptor_cells()
+            || !self.reference_referents.is_empty()
+            || !self.original_storage_roots.is_empty()
+            || !self.structural_primitive_entry_places.is_empty()
+            || !self.provider_storage.descriptors.is_empty()
+            || !self.provider_storage.completed_profiles.is_empty()
+            || !self.structural_host_atoms.is_empty()
+            || !self.package_owner_storage.is_empty()
+            || !self.component_byte_arrays.is_empty()
+            || !self.component_lent_host_atoms.is_empty()
+            || !self.access_view_occurrences.is_empty()
+            || !self.aggregate_argument_backings.is_empty()
+            || !self.structural_byte_descriptors.is_empty()
+            || self.scalar_array_values.contains_key(source)
+            || self.byte_sequence_values.contains_key(source)
+            || self.element_view_values.contains_key(source)
+        {
+            return Ok(None);
+        }
+        let Some(source_val) = self.structural_values.get(source) else {
+            return Ok(None);
+        };
+        if source_val.structural_type != *expected_source_type
+            || !source_val.qualifications.is_empty()
+            || !source_val.projected_qualifications.is_empty()
+            || crate::storage::structural_storage::identity_has_cells(
+                &self.structural_primitive_storage,
+                source_val.opaque_identity,
+            )
+        {
+            return Ok(None);
+        }
+        let mut source_path =
+            Vec::with_capacity(source_val.path.len() + usize::from(parent_field.is_some()));
+        source_path.extend_from_slice(&source_val.path);
+        if let Some(field_identity) = *parent_field {
+            source_path.push(StructuralPathSegment::Field(field_identity));
+        }
+        let prefix_len = source_path.len();
+        let source_root = StructuralRuntimePlace {
+            opaque_identity: source_val.opaque_identity,
+            path: source_path,
+        };
+        if !self.array_initialization.rows.is_empty()
+            && self
+                .array_initialization
+                .zero_element_type(&self.structural_types(), &source_root)?
+                .is_some()
+        {
+            return Ok(None);
+        }
+        let mut copied_cases = Vec::new();
+        for (key, case_contents) in
+            crate::storage::structural_storage::cells(&self.structural_cases, &source_root)
+        {
+            copied_cases.push((key.path[prefix_len..].to_vec(), *case_contents));
+        }
+        let mut copied_fields = Vec::new();
+        for (key, cell) in
+            crate::storage::structural_storage::cells(&self.structural_scalar_fields, &source_root)
+        {
+            let crate::storage::scalar_storage::ScalarCell::Local(val) = cell else {
+                return Ok(None);
+            };
+            copied_fields.push((
+                key.parent.path[prefix_len..].to_vec(),
+                key.namespace,
+                key.field,
+                val.clone(),
+            ));
+        }
+        let mut copied_arrays = Vec::new();
+        for (key, array_state) in
+            crate::storage::structural_storage::cells(&self.array_initialization.rows, &source_root)
+        {
+            copied_arrays.push((key.path[prefix_len..].to_vec(), *array_state));
+        }
+        if copied_cases.is_empty() && copied_fields.is_empty() && copied_arrays.is_empty() {
+            return Ok(None);
+        }
+        let mut budget = self.reserve_cell_budget(
+            1 + copied_cases.len() + copied_fields.len() + copied_arrays.len(),
+        )?;
+        let identity = self.local_structural_identities.allocate()?;
+        let copied = TerminalStructuralValue::minted(identity, *result_type, Vec::new());
+        for (suffix, case_contents) in copied_cases {
+            self.structural_cases.insert_funded(
+                StructuralRuntimePlace {
+                    opaque_identity: identity,
+                    path: suffix,
+                },
+                case_contents,
+                &mut budget,
+            )?;
+        }
+        for (suffix, namespace, field_id, val) in copied_fields {
+            self.structural_scalar_fields.insert_funded(
+                StructuralScalarRuntimeField {
+                    parent: StructuralRuntimePlace {
+                        opaque_identity: identity,
+                        path: suffix,
+                    },
+                    namespace,
+                    field: field_id,
+                },
+                val,
+                &mut budget,
+            )?;
+        }
+        for (suffix, array_state) in copied_arrays {
+            self.array_initialization.rows.insert_funded(
+                StructuralRuntimePlace {
+                    opaque_identity: identity,
+                    path: suffix,
+                },
+                array_state,
+                &mut budget,
+            )?;
+        }
+        self.structural_values
+            .insert_funded(*result_place, copied, &mut budget)?;
+        Ok(Some(OperationFlow::Advance))
+    }
+
+    pub(super) fn execute_fast_establish_plain_aggregate(
+        &mut self,
+        place: PlaceId,
+        structural_type: StructuralTypeId,
+        result_case: Option<semantic_vocabulary::StructuralCaseId>,
+        is_affine: bool,
+        fields: &[FastPlainFieldInit],
+    ) -> Result<Option<OperationFlow>, TerminalInterpretError> {
+        if self.result_place_in_use(place)
+            || !self.live_claims.is_empty()
+            || !self.linear_homes.is_empty()
+            || self.may_have_descriptor_cells()
+            || !self.reference_referents.is_empty()
+            || !self.original_storage_roots.is_empty()
+            || !self.structural_primitive_entry_places.is_empty()
+            || !self.provider_storage.descriptors.is_empty()
+            || !self.provider_storage.completed_profiles.is_empty()
+            || !self.structural_host_atoms.is_empty()
+            || !self.package_owner_storage.is_empty()
+            || !self.component_byte_arrays.is_empty()
+            || !self.component_lent_host_atoms.is_empty()
+            || !self.access_view_occurrences.is_empty()
+            || !self.aggregate_argument_backings.is_empty()
+            || !self.structural_byte_descriptors.is_empty()
+        {
+            return Ok(None);
+        }
+        let mut scalar_entries = Vec::new();
+        let mut relocated_cases = Vec::new();
+        let mut relocated_fields = Vec::new();
+        let mut relocated_arrays = Vec::new();
+        let mut affine_sources: Vec<(PlaceId, StructuralRuntimePlace)> = Vec::new();
+        for field in fields {
+            match field {
+                FastPlainFieldInit::Scalar {
+                    namespace,
+                    field: field_id,
+                    value_slot,
+                    scalar_type,
+                } => {
+                    let Some(val) = self.values.get_dense(*value_slot) else {
+                        return Ok(None);
+                    };
+                    if val.scalar_type() != *scalar_type || !terminal_scalar_belongs_to_type(val) {
+                        return Err(malformed());
+                    }
+                    scalar_entries.push((*namespace, *field_id, val.clone()));
+                }
+                FastPlainFieldInit::Structural {
+                    path,
+                    source,
+                    expected_type,
+                    source_is_affine,
+                } => {
+                    if self.scalar_array_values.contains_key(source)
+                        || self.byte_sequence_values.contains_key(source)
+                        || self.element_view_values.contains_key(source)
+                    {
+                        return Ok(None);
+                    }
+                    let Some(source_val) = self.structural_values.get(source) else {
+                        return Ok(None);
+                    };
+                    if source_val.structural_type != *expected_type
+                        || !source_val.path.is_empty()
+                        || !source_val.qualifications.is_empty()
+                        || !source_val.projected_qualifications.is_empty()
+                        || self.is_borrowed_entry_identity(source_val.opaque_identity)
+                        || crate::storage::structural_storage::identity_has_cells(
+                            &self.structural_primitive_storage,
+                            source_val.opaque_identity,
+                        )
+                    {
+                        return Ok(None);
+                    }
+                    let range = crate::engine::custody::frontier_place_range(
+                        &self.live_affine_frontier,
+                        *source,
+                    );
+                    if *source_is_affine {
+                        if range.len() != 1 {
+                            return Ok(None);
+                        }
+                        let entry = &self.live_affine_frontier.as_slice()[range.start];
+                        if !entry.path.is_empty() || entry.structural_type != *expected_type {
+                            return Ok(None);
+                        }
+                    } else if !range.is_empty() {
+                        return Ok(None);
+                    }
+                    let source_root = StructuralRuntimePlace::from(source_val);
+                    let mut child_had_cells = false;
+                    for (key, case_contents) in crate::storage::structural_storage::cells(
+                        &self.structural_cases,
+                        &source_root,
+                    ) {
+                        child_had_cells = true;
+                        let mut new_path = Vec::with_capacity(path.len() + key.path.len());
+                        new_path.extend_from_slice(path);
+                        new_path.extend_from_slice(&key.path);
+                        relocated_cases.push((new_path, *case_contents));
+                    }
+                    for (key, cell) in crate::storage::structural_storage::cells(
+                        &self.structural_scalar_fields,
+                        &source_root,
+                    ) {
+                        let crate::storage::scalar_storage::ScalarCell::Local(val) = cell else {
+                            return Ok(None);
+                        };
+                        child_had_cells = true;
+                        let mut new_path = Vec::with_capacity(path.len() + key.parent.path.len());
+                        new_path.extend_from_slice(path);
+                        new_path.extend_from_slice(&key.parent.path);
+                        relocated_fields.push((new_path, key.namespace, key.field, val.clone()));
+                    }
+                    for (key, array_state) in crate::storage::structural_storage::cells(
+                        &self.array_initialization.rows,
+                        &source_root,
+                    ) {
+                        child_had_cells = true;
+                        let mut new_path = Vec::with_capacity(path.len() + key.path.len());
+                        new_path.extend_from_slice(path);
+                        new_path.extend_from_slice(&key.path);
+                        relocated_arrays.push((new_path, *array_state));
+                    }
+                    if !child_had_cells {
+                        return Ok(None);
+                    }
+                    if *source_is_affine {
+                        affine_sources.push((*source, source_root));
+                    }
+                }
+            }
+        }
+        let cell_count = 1
+            + usize::from(result_case.is_some())
+            + scalar_entries.len()
+            + relocated_cases.len()
+            + relocated_fields.len()
+            + relocated_arrays.len();
+        let mut budget = self.reserve_cell_budget(cell_count)?;
+        let identity = self.local_structural_identities.allocate()?;
+        let value = TerminalStructuralValue::minted(identity, structural_type, Vec::new());
+        let root = StructuralRuntimePlace {
+            opaque_identity: identity,
+            path: Vec::new(),
+        };
+        if let Some(case_id) = result_case {
+            self.structural_cases.insert_funded(
+                root.clone(),
+                crate::embedding::boundary_inputs::case_membership::StructuralCaseContents {
+                    structural_type,
+                    case: case_id,
+                },
+                &mut budget,
+            )?;
+        }
+        for (namespace, field_id, val) in scalar_entries {
+            self.structural_scalar_fields.insert_funded(
+                StructuralScalarRuntimeField {
+                    parent: root.clone(),
+                    namespace,
+                    field: field_id,
+                },
+                val,
+                &mut budget,
+            )?;
+        }
+        for (new_path, case_contents) in relocated_cases {
+            self.structural_cases.insert_funded(
+                StructuralRuntimePlace {
+                    opaque_identity: identity,
+                    path: new_path,
+                },
+                case_contents,
+                &mut budget,
+            )?;
+        }
+        for (new_path, namespace, field_id, val) in relocated_fields {
+            self.structural_scalar_fields.insert_funded(
+                StructuralScalarRuntimeField {
+                    parent: StructuralRuntimePlace {
+                        opaque_identity: identity,
+                        path: new_path,
+                    },
+                    namespace,
+                    field: field_id,
+                },
+                val,
+                &mut budget,
+            )?;
+        }
+        for (new_path, array_state) in relocated_arrays {
+            self.array_initialization.rows.insert_funded(
+                StructuralRuntimePlace {
+                    opaque_identity: identity,
+                    path: new_path,
+                },
+                array_state,
+                &mut budget,
+            )?;
+        }
+        self.structural_values
+            .insert_funded(place, value, &mut budget)?;
+        for (source_place, source_root) in affine_sources {
+            let range = crate::engine::custody::frontier_place_range(
+                &self.live_affine_frontier,
+                source_place,
+            );
+            self.live_affine_frontier
+                .remove_range(range.start..range.start + 1);
+            self.structural_values.remove(&source_place);
+            crate::storage::structural_storage::prune_rows(
+                &mut self.structural_cases,
+                &source_root,
+            );
+            self.structural_scalar_fields.prune(&source_root);
+            crate::storage::structural_storage::prune_rows(
+                &mut self.array_initialization.rows,
+                &source_root,
+            );
+        }
+        if is_affine {
+            self.live_affine_frontier
+                .insert(terminal_psi::StructuralAffineDiscard {
+                    place,
+                    path: Vec::new(),
+                    structural_type,
+                });
         }
         Ok(Some(OperationFlow::Advance))
     }

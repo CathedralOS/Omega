@@ -245,38 +245,25 @@ impl CallingProgram {
         Ok((run_one(first)?, run_one(second)?))
     }
 
-    /// Evaluate multiple declarations against the same calling policy, target, and
-    /// provider admission, hoisting `prepare_terminal_calling_policy` once across the
-    /// batch and running per-declaration evaluation sequentially.
-    pub fn evaluate_batch(
+    /// Evaluate multiple policy requests that share the exact same calling
+    /// policy machine, target, and admitted providers, hoisting
+    /// `prepare_terminal_calling_policy` once across all requests while still
+    /// enforcing every request's own admission and declaring owner.
+    pub fn evaluate_shared_policy_requests(
         &self,
         analysis: &terminal_interpreter::TerminalCallableAnalysis<'_, '_>,
-        policy: &terminal_psi::CallingPolicyInstance,
+        policy: terminal_psi::TargetMachineCallable,
         target: target::TargetProfile,
-        declarations: &[semantic_vocabulary::CallingSignatureId],
+        requests: &[(
+            terminal_psi::TerminalIdentityIndex,
+            &[semantic_vocabulary::CallingSignatureId],
+            &super::TerminalCallingPolicyAdmission,
+        )],
         providers: &[build_providers::plans::ProviderPlan],
-        admission: &super::TerminalCallingPolicyAdmission,
-    ) -> Result<Vec<BoundaryCallingApplication>, String> {
-        if declarations.is_empty() {
+    ) -> Result<Vec<Vec<BoundaryCallingApplication>>, (usize, String)> {
+        let Some(&(_, _, first_admission)) = requests.first() else {
             return Ok(Vec::new());
-        }
-        if declarations.len() == 1 {
-            return Ok(vec![self.evaluate(
-                analysis,
-                policy,
-                target,
-                declarations[0],
-                providers,
-                admission.clone(),
-            )?]);
-        }
-        let owner = self
-            .artifact
-            .semantic_module()
-            .identities
-            .text(policy.declaring_application)
-            .ok_or("calling policy lost its exact declaring application")?;
-        let policy = *policy.policy.as_ref().map_err(Clone::clone)?;
+        };
         let measurement = EvaluationMeasurementIdentity::TerminalPsi {
             work_schedule: terminal_work::WorkSchedule::CURRENT.identity(),
             storage_schedule: TerminalStorageScheduleIdentity::CURRENT,
@@ -291,7 +278,12 @@ impl CallingProgram {
             1_000_000,
             1_000_000,
         )
-        .ok_or("invalid compiler calling-policy resource limits")?;
+        .ok_or_else(|| {
+            (
+                0,
+                "invalid compiler calling-policy resource limits".to_owned(),
+            )
+        })?;
         let new_account =
             || -> Result<build_model::accounting::EvaluationInvocationAccount, String> {
                 let sponsor = BuildEvaluationSponsor::new_with_measurement(limits, measurement)
@@ -300,9 +292,9 @@ impl CallingProgram {
                     .begin_invocation(measurement, limits.work_budget())
                     .map_err(|error| error.to_string())
             };
-        let setup_account = new_account()?;
+        let setup_account = new_account().map_err(|err| (0, err))?;
         let mut setup_meter = build_model::work::sponsored_meter(setup_account, None)
-            .map_err(|error| format!("calling policy work: {error:?}"))?;
+            .map_err(|error| (0, format!("calling policy work: {error:?}")))?;
         let selected =
             psi_target_layouts::terminal_target_context(self.artifact.view(), target.target_name());
         let selected_entry = selected
@@ -311,40 +303,82 @@ impl CallingProgram {
                 self.artifact.semantic_module(),
                 policy,
             )
-            .map_err(|error| format!("calling policy canonical selection: {error}"))?;
+            .map_err(|error| (0, format!("calling policy canonical selection: {error}")))?;
         let prepared = super::execution::prepare_terminal_calling_policy(
             &self.artifact,
             analysis,
             policy,
             target,
-            admission,
+            first_admission,
             &mut setup_meter,
-        )?;
-        let run_one = |declaration: semantic_vocabulary::CallingSignatureId| -> Result<BoundaryCallingApplication, String> {
-            let account = new_account()?;
-            let abi = self
+        )
+        .map_err(|err| (0, err))?;
+        let mut all_results = Vec::with_capacity(requests.len());
+        for (req_pos, &(declaring_application, declarations, admission)) in
+            requests.iter().enumerate()
+        {
+            let owner = self
                 .artifact
                 .semantic_module()
-                .calling_abi_signature(declaration)
-                .ok_or("calling policy lost its exact declaration ABI")?
-                .identity(&self.artifact.semantic_module().identities)?;
-            let canonical = self.materialize_storage(
-                &abi,
-                target,
-                CallingStorageScope::Policy {
-                    entry: selected_entry,
-                    account: &account,
-                    admission,
-                },
-                providers,
-            )?;
-            let mut meter = build_model::work::sponsored_meter(account.clone(), None)
-                .map_err(|error| format!("calling policy work: {error:?}"))?;
-            let (plan, dispatch_only) = prepared.execute(&canonical.policy, account, &mut meter)?;
-            canonical.validate_opaque_movements(&plan, dispatch_only)?;
-            canonical.native_application_with_owner(&plan, dispatch_only, owner)
-        };
-        declarations.iter().map(|&decl| run_one(decl)).collect()
+                .identities
+                .text(declaring_application)
+                .ok_or_else(|| {
+                    (
+                        req_pos,
+                        "calling policy lost its exact declaring application".to_owned(),
+                    )
+                })?;
+            admission
+                .require_invocation(
+                    self.artifact.view(),
+                    target.target_name(),
+                    terminal_psi::TargetMachineCallable::Machine(selected_entry),
+                )
+                .map_err(|err| (req_pos, err))?;
+            let mut results = Vec::with_capacity(declarations.len());
+            for &declaration in declarations {
+                let account = new_account().map_err(|err| (req_pos, err))?;
+                let abi = self
+                    .artifact
+                    .semantic_module()
+                    .calling_abi_signature(declaration)
+                    .ok_or_else(|| {
+                        (
+                            req_pos,
+                            "calling policy lost its exact declaration ABI".to_owned(),
+                        )
+                    })?
+                    .identity(&self.artifact.semantic_module().identities)
+                    .map_err(|err| (req_pos, err))?;
+                let canonical = self
+                    .materialize_storage(
+                        &abi,
+                        target,
+                        CallingStorageScope::Policy {
+                            entry: selected_entry,
+                            account: &account,
+                            admission,
+                        },
+                        providers,
+                    )
+                    .map_err(|err| (req_pos, err))?;
+                let mut meter = build_model::work::sponsored_meter(account.clone(), None)
+                    .map_err(|error| (req_pos, format!("calling policy work: {error:?}")))?;
+                let (plan, dispatch_only) = prepared
+                    .execute(&canonical.policy, account, &mut meter)
+                    .map_err(|err| (req_pos, err))?;
+                canonical
+                    .validate_opaque_movements(&plan, dispatch_only)
+                    .map_err(|err| (req_pos, err))?;
+                results.push(
+                    canonical
+                        .native_application_with_owner(&plan, dispatch_only, owner)
+                        .map_err(|err| (req_pos, err))?,
+                );
+            }
+            all_results.push(results);
+        }
+        Ok(all_results)
     }
 
     pub(crate) fn materialize_default(
