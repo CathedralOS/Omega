@@ -792,8 +792,7 @@ machine insert_candidate_view_loop(
     workspace: @mutable ExactSolverWorkspace,
     candidate_views: @mutable [u64]
 ) -> u64
-    requires start_offset <= cursor_index && cursor_index < 2048u64
-    requires candidate_views.length == 2048u64
+    requires start_offset <= cursor_index && cursor_index < candidate_views.length
     terminates by cursor_index - start_offset {
     match cursor_index == start_offset {
         true -> {
@@ -832,7 +831,6 @@ machine collect_domain_candidates_loop(
     candidate_views: @mutable [u64]
 ) -> u64
     requires view_index <= MAX_SOLVER_VIEWS
-    requires candidate_views.length == 2048u64
     terminates by MAX_SOLVER_VIEWS - view_index {
     match view_index < problem.view_count && view_index < MAX_SOLVER_VIEWS {
         false -> $write_cursor,
@@ -850,7 +848,7 @@ machine collect_domain_candidates_loop(
                         }
                     };
                     let current: u64 = $write_cursor;
-                    match start_offset <= current && current < 2048u64 {
+                    match start_offset <= current && current < candidate_views.length {
                         true -> {
                             _ = insert_candidate_view_loop(problem, start_offset, view_index, popcount_u64(saved_m), current, workspace, candidate_views);
                             $write_cursor = current + 1u64;
@@ -884,7 +882,6 @@ machine build_ranked_candidates_loop(
     candidate_views: @mutable [u64]
 ) -> u64
     requires pos_index <= MAX_SOLVER_DOMAINS
-    requires candidate_views.length == 2048u64
     terminates by MAX_SOLVER_DOMAINS - pos_index {
     match pos_index < problem.domain_count && pos_index < MAX_SOLVER_DOMAINS {
         false -> {
@@ -1190,7 +1187,7 @@ machine branch_and_bound_loop(
     copy_peers: @[u64]
 ) -> u64
     requires depth <= problem.domain_count && problem.domain_count <= MAX_SOLVER_DOMAINS
-    requires candidate_views.length == 2048u64 && copy_peers.length == 128u64
+    requires copy_peers.length == 128u64
     terminates by remaining_steps {
     match remaining_steps == 0u64 {
         true -> {
@@ -1251,7 +1248,7 @@ machine branch_and_bound_loop(
                         false -> {
                             let cand_idx: u64 = workspace.stack_next_cand[depth];
                             let cand_end: u64 = workspace.candidate_offsets[depth + 1u64];
-                            match cand_idx >= cand_end || cand_idx >= 2048u64 {
+                            match cand_idx >= cand_end || cand_idx >= candidate_views.length {
                                 true ->
                                     match depth == 0u64 {
                                         true -> $trials,
@@ -1371,15 +1368,63 @@ machine branch_and_bound_loop(
     }
 }
 
+const CANDIDATE_VIEWS_SMALL: u64 = 64u64;
+const CANDIDATE_VIEWS_MEDIUM: u64 = 256u64;
+const CANDIDATE_VIEWS_LARGE: u64 = 2048u64;
+
+machine solve_exact_homes_small(
+    problem: @SolverProblem,
+    max_trials: u64,
+    workspace: @mutable ExactSolverWorkspace
+) -> SolveResult {
+    mutable cv_buf: [u64; CANDIDATE_VIEWS_SMALL];
+    mutable cp_buf: [u64; 128];
+    solve_exact_homes_with_bufs(problem, max_trials, workspace, @mutable cv_buf[..], @mutable cp_buf[..])
+}
+
+machine solve_exact_homes_medium(
+    problem: @SolverProblem,
+    max_trials: u64,
+    workspace: @mutable ExactSolverWorkspace
+) -> SolveResult {
+    mutable cv_buf: [u64; CANDIDATE_VIEWS_MEDIUM];
+    mutable cp_buf: [u64; 128];
+    solve_exact_homes_with_bufs(problem, max_trials, workspace, @mutable cv_buf[..], @mutable cp_buf[..])
+}
+
+machine solve_exact_homes_large(
+    problem: @SolverProblem,
+    max_trials: u64,
+    workspace: @mutable ExactSolverWorkspace
+) -> SolveResult {
+    mutable cv_buf: [u64; CANDIDATE_VIEWS_LARGE];
+    mutable cp_buf: [u64; 128];
+    solve_exact_homes_with_bufs(problem, max_trials, workspace, @mutable cv_buf[..], @mutable cp_buf[..])
+}
+
 // Mirrors solver.rs::solve.
 public machine solve_exact_homes(
     problem: @SolverProblem,
     max_trials: u64,
     workspace: @mutable ExactSolverWorkspace
 ) -> SolveResult {
-    mutable cv_buf: [u64; 2048];
-    mutable cp_buf: [u64; 128];
-    solve_exact_homes_with_bufs(problem, max_trials, workspace, @mutable cv_buf[..], @mutable cp_buf[..])
+    match problem.domain_count > MAX_SOLVER_DOMAINS || problem.view_count > MAX_SOLVER_VIEWS || !problem_is_valid(problem) {
+        true -> SolveResult {
+                status: SOLVER_STATUS_UNSUPPORTED,
+                has_optimum: false,
+                saved_count: 0u64,
+                broken_copies: 0u64,
+                trials: 0u64
+            },
+        false -> {
+            let needed: u64 = problem.domain_count * problem.view_count;
+            transition {
+                needed <= CANDIDATE_VIEWS_SMALL -> solve_exact_homes_small(problem, max_trials, workspace),
+                needed <= CANDIDATE_VIEWS_MEDIUM -> solve_exact_homes_medium(problem, max_trials, workspace),
+                _ -> solve_exact_homes_large(problem, max_trials, workspace)
+            }
+        }
+    }
 }
 
 machine solve_exact_homes_with_bufs(
@@ -1389,7 +1434,7 @@ machine solve_exact_homes_with_bufs(
     candidate_views: @mutable [u64],
     copy_peers: @mutable [u64]
 ) -> SolveResult
-    requires candidate_views.length == 2048u64 && copy_peers.length == 128u64 {
+    requires copy_peers.length == 128u64 {
     match problem.domain_count > MAX_SOLVER_DOMAINS || !problem_is_valid(problem) {
         true -> SolveResult {
                 status: SOLVER_STATUS_UNSUPPORTED,
