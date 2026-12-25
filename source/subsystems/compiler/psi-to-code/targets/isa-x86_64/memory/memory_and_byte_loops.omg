@@ -563,29 +563,7 @@ public machine encode_packed_memory(
                                 transition !r2.ok {
                                     true -> r2,
                                     _ -> {
-                                        let r3: |sfe|::AppendResult = match load && index != 0u8 {
-                                            true -> {
-                                                let sh: u8 = ((index as u16) * 8u16) as u8;
-                                                let s0: |sfe|::AppendResult = p4(
-                                                    out,
-                                                    r2.next_len,
-                                                    |sfe|::rex64(0u8, 0u8, scratch),
-                                                    193u8,
-                                                    |sfe|::modrm(3u8, 4u8, scratch),
-                                                    sh
-                                                );
-                                                match !s0.ok {
-                                                    true -> s0,
-                                                    _ -> |sfe|::append_rr64(out, s0.next_len, 9u8, scratch, value)
-                                                }
-                                            },
-                                            _ -> {
-                                                match !load && index + 1u8 != width {
-                                                    true -> p4(out, r2.next_len, |sfe|::rex64(0u8, 0u8, scratch), 193u8, |sfe|::modrm(3u8, 5u8, scratch), 8u8),
-                                                    _ -> r2
-                                                }
-                                            }
-                                        };
+                                        let r3: |sfe|::AppendResult = emit_packed_lane_shift(out, r2, load, width, value, scratch, index);
                                         transition !r3.ok {
                                             true -> r3,
                                             _ -> packed_loop(out, r3.next_len, load, width, base, value, scratch, disp, index + 1u8)
@@ -598,6 +576,31 @@ public machine encode_packed_memory(
                 }
             },
             _ -> |sfe|::AppendResult { ok: true, next_len: position }
+        }
+    }
+
+    machine emit_packed_lane_shift(
+        out: @mutable [u8],
+        r2: |sfe|::AppendResult,
+        load: bool8,
+        width: u8,
+        value: u8,
+        scratch: u8,
+        index: u8
+    ) -> |sfe|::AppendResult
+        requires r2.next_len <= out.length && value < 16u8 && scratch < 16u8 && index < 8u8
+        ensures result.next_len <= out.length {
+        transition {
+            load && index != 0u8 -> {
+                let sh: u8 = ((index as u16) * 8u16) as u8;
+                let s0: |sfe|::AppendResult = p4(out, r2.next_len, |sfe|::rex64(0u8, 0u8, scratch), 193u8, |sfe|::modrm(3u8, 4u8, scratch), sh);
+                match !s0.ok {
+                    true -> s0,
+                    _ -> |sfe|::append_rr64(out, s0.next_len, 9u8, scratch, value)
+                }
+            },
+            !load && index + 1u8 != width -> p4(out, r2.next_len, |sfe|::rex64(0u8, 0u8, scratch), 193u8, |sfe|::modrm(3u8, 5u8, scratch), 8u8),
+            _ -> r2
         }
     }
 }
@@ -1755,20 +1758,10 @@ public machine encode_scan_byte_sequence(
                                     _ -> {
                                         p_offs[p_count] = left_value.next_len;
                                         p_targets[p_count] = st.target;
-                                        let second_register: |sfe|::AppendResult = p4(out, left_value.next_len, 0u8, 0u8, 0u8, 0u8);
-                                        transition second_register.ok {
+                                        let high_word: |sfe|::AppendResult = p4(out, left_value.next_len, 0u8, 0u8, 0u8, 0u8);
+                                        transition high_word.ok {
                                             true ->
-                                                assemble_scan(
-                                                    steps,
-                                                    index + 1u64,
-                                                    out,
-                                                    second_register.next_len,
-                                                    l_offs,
-                                                    l_set,
-                                                    p_offs,
-                                                    p_targets,
-                                                    p_count + 1u64
-                                                ),
+                                                assemble_scan(steps, index + 1u64, out, high_word.next_len, l_offs, l_set, p_offs, p_targets, p_count + 1u64),
                                             _ -> |sfe|::AppendResult { ok: false, next_len: 0u64 }
                                         }
                                     }

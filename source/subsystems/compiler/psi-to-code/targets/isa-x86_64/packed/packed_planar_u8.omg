@@ -561,46 +561,38 @@ public machine encode_interleave4_regs_to_mem(
         false -> |sfe|::AppendResult { ok: false, next_len: 0u64 },
         true -> {
             let t0: u8 = pick_next_scratch_excluding_4(range_value, group, byte, first_byte, 0u8, 7u8);
-            transition t0 < 7u8 {
+            let t1: u8 = match t0 < 7u8 {
+                true -> pick_next_scratch_excluding_4(range_value, group, byte, first_byte, t0 + 1u8, 7u8),
+                false -> 7u8
+            };
+            let t2: u8 = match t1 < 7u8 {
+                true -> pick_next_scratch_excluding_4(range_value, group, byte, first_byte, t1 + 1u8, 7u8),
+                false -> 7u8
+            };
+            transition t0 < 7u8 && t1 < 7u8 && t2 < 7u8 {
                 false -> |sfe|::AppendResult { ok: false, next_len: 0u64 },
                 true -> {
-                    let t1: u8 = pick_next_scratch_excluding_4(range_value, group, byte, first_byte, t0 + 1u8, 7u8);
-                    transition t1 < 7u8 {
-                        false -> |sfe|::AppendResult { ok: false, next_len: 0u64 },
-                        true -> {
-                            let t2: u8 = pick_next_scratch_excluding_4(range_value, group, byte, first_byte, t1 + 1u8, 7u8);
-                            transition t2 < 7u8 {
-                                false -> |sfe|::AppendResult { ok: false, next_len: 0u64 },
-                                true -> {
-                                    let low_specs: [|ps|::VexSpec; 6] = [
-                                        vex_vpunpcklbw(t0, range_value, byte),
-                                        vex_vpunpcklbw(t1, group, first_byte),
-                                        vex_vpunpcklbw(t2, t0, t1),
-                                        vex_vmovdqu_store(base_gpr, 0i32, t2),
-                                        vex_vpunpckhbw(t2, t0, t1),
-                                        vex_vmovdqu_store(base_gpr, 16i32, t2)
-                                    ];
-                                    let r_low: |sfe|::AppendResult = append_vex_sequence(output, 0u64, @low_specs[..], 0u64, 6u64);
-                                    transition r_low.ok {
-                                        false -> r_low,
-                                        true ->
-                                            match is_u8x8 {
-                                                true -> r_low,
-                                                false -> {
-                                                    let high_specs: [|ps|::VexSpec; 6] = [
-                                                        vex_vpunpckhbw(t0, range_value, byte),
-                                                        vex_vpunpckhbw(t1, group, first_byte),
-                                                        vex_vpunpcklbw(t2, t0, t1),
-                                                        vex_vmovdqu_store(base_gpr, 32i32, t2),
-                                                        vex_vpunpckhbw(t2, t0, t1),
-                                                        vex_vmovdqu_store(base_gpr, 48i32, t2)
-                                                    ];
-                                                    append_vex_sequence(output, r_low.next_len, @high_specs[..], 0u64, 6u64)
-                                                }
-                                            }
-                                    }
-                                }
-                            }
+                    let low_specs: [|ps|::VexSpec; 6] = [
+                        vex_vpunpcklbw(t0, range_value, byte),
+                        vex_vpunpcklbw(t1, group, first_byte),
+                        vex_vpunpcklbw(t2, t0, t1),
+                        vex_vmovdqu_store(base_gpr, 0i32, t2),
+                        vex_vpunpckhbw(t2, t0, t1),
+                        vex_vmovdqu_store(base_gpr, 16i32, t2)
+                    ];
+                    let r_low: |sfe|::AppendResult = append_vex_sequence(output, 0u64, @low_specs[..], 0u64, 6u64);
+                    transition {
+                        !r_low.ok || is_u8x8 -> r_low,
+                        _ -> {
+                            let high_specs: [|ps|::VexSpec; 6] = [
+                                vex_vpunpckhbw(t0, range_value, byte),
+                                vex_vpunpckhbw(t1, group, first_byte),
+                                vex_vpunpcklbw(t2, t0, t1),
+                                vex_vmovdqu_store(base_gpr, 32i32, t2),
+                                vex_vpunpckhbw(t2, t0, t1),
+                                vex_vmovdqu_store(base_gpr, 48i32, t2)
+                            ];
+                            append_vex_sequence(output, r_low.next_len, @high_specs[..], 0u64, 6u64)
                         }
                     }
                 }

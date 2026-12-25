@@ -1756,23 +1756,7 @@ public machine encode_scalar_float_compare(
                                 false -> second_value
                             };
                             transition r2.ok && r2.next_len <= out.length {
-                                true -> {
-                                    let cc_op: u8 = match rel == FREL_GT || rel == FREL_LT {
-                                        true -> 151u8,
-                                        false -> {
-                                            match rel == FREL_GE || rel == FREL_LE {
-                                                true -> 147u8,
-                                                false -> {
-                                                    match rel == FREL_EQ {
-                                                        true -> 148u8,
-                                                        false -> 149u8
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    };
-                                    emit_setcc_gpr8(out, r2.next_len, cc_op, dst_gpr)
-                                },
+                                true -> emit_setcc_gpr8(out, r2.next_len, float_rel_cc_op(rel), dst_gpr),
                                 false -> |sfe|::AppendResult { ok: false, next_len: 0u64 }
                             }
                         }
@@ -1782,6 +1766,17 @@ public machine encode_scalar_float_compare(
             }
         },
         false -> |sfe|::AppendResult { ok: false, next_len: 0u64 }
+    }
+}
+
+machine float_rel_cc_op(
+    rel: u8
+) -> u8 {
+    transition {
+        rel == FREL_GT || rel == FREL_LT -> 151u8,
+        rel == FREL_GE || rel == FREL_LE -> 147u8,
+        rel == FREL_EQ -> 148u8,
+        _ -> 149u8
     }
 }
 
