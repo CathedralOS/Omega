@@ -1,0 +1,83 @@
+use {omega}/language/core/memory/unsafe.omg as native_borrow;
+use strip_pool/strip_pool_state.omg as strip_state;
+use worker_pool/worker_pool_state.omg as pool_state;
+use {omega}/language/core/concurrency/wait_wake.omg as core_wait;
+
+public boundary trait WindowsThreadEntry {
+    machine run(
+        pool: @|pool_state|::WorkerPoolState
+    ) -> u32
+        reaches |core_wait|::WaitWake
+        blocks?
+        terminates?;
+}
+
+public boundary trait WindowsFloatSliceThreadEntry {
+    machine run(
+        pool: @|pool_state|::WorkerPoolState
+    ) -> u32
+        reaches |core_wait|::WaitWake + |native_borrow|::RawMemoryRead + |native_borrow|::RawMemoryWrite
+        blocks?
+        terminates?;
+}
+
+public boundary trait WindowsThreadIo {
+    machine create_thread_slice_worker<const Entry: WindowsFloatSliceThreadEntry::run>(
+        security_attributes: u64,
+        stack_size: u64,
+        native callback start_address from Entry,
+        parameter: @|pool_state|::WorkerPoolState,
+        creation_flags: u32,
+        thread_id: @mutable u32
+    ) -> u64
+        reaches |core_wait|::WaitWake;
+
+    machine create_thread<const Entry: WindowsThreadEntry::run>(
+        security_attributes: u64,
+        stack_size: u64,
+        native callback start_address from Entry,
+        parameter: @|pool_state|::WorkerPoolState,
+        creation_flags: u32,
+        thread_id: @mutable u32
+    ) -> u64
+        reaches |core_wait|::WaitWake;
+
+    machine wait_for_single_object(
+        handle: u64,
+        timeout_milliseconds: u32
+    ) -> u32
+        reaches |core_wait|::WaitWake
+        blocks?;
+
+    machine close_handle(
+        handle: u64
+    ) -> i32
+        reaches |core_wait|::WaitWake;
+
+    // 64-bit Windows SYSTEM_INFO is 48 bytes (8-byte aligned); `dwNumberOfProcessors`
+    // occupies bytes 32..36 (low 32 bits of element 4 in `[u64; 6]`).
+    machine get_system_info(
+        info: @mutable [u64; 6]
+    )
+        reaches |core_wait|::WaitWake;
+}
+
+public boundary trait WindowsStripThreadEntry {
+    machine run(
+        slot: @mutable |strip_state|::StripWorkerSlot
+    ) -> u32
+        reaches none
+        terminates?;
+}
+
+public boundary trait WindowsStripThreadIo {
+    machine create_strip_thread<const Entry: WindowsStripThreadEntry::run>(
+        security_attributes: u64,
+        stack_size: u64,
+        native callback start_address from Entry,
+        parameter: @mutable |strip_state|::StripWorkerSlot,
+        creation_flags: u32,
+        thread_id: @mutable u32
+    ) -> u64
+        reaches |core_wait|::WaitWake;
+}

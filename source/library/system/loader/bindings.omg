@@ -1,3 +1,4 @@
+use loader/platforms/windows/loader_io.omg as windows_loader_io;
 use {omega}/language/core/process/external_binding.omg as native;
 use loader/loader.omg;
 use loader/platforms/posix/loader.omg as posix;
@@ -171,21 +172,21 @@ machine configure(
         }
     );
     Build::select_provider::<|loader|::NativeLoader, |win|::WindowsLoader>(builder, windows_x86_64);
-    Build::bind_native::<|win|::Imports::open>(
+    Build::bind_native::<|windows_loader_io|::Imports::open>(
         builder,
         windows_x86_64,
         |native|::ForeignBinding::DllImport {
             import: |native|::DllImport::PeByName { library: "kernel32.dll", export: "LoadLibraryExW" }
         }
     );
-    Build::bind_native::<|win|::Imports::symbol>(
+    Build::bind_native::<|windows_loader_io|::Imports::symbol>(
         builder,
         windows_x86_64,
         |native|::ForeignBinding::DllImport {
             import: |native|::DllImport::PeByName { library: "kernel32.dll", export: "GetProcAddress" }
         }
     );
-    Build::bind_native::<|win|::Imports::close>(
+    Build::bind_native::<|windows_loader_io|::Imports::close>(
         builder,
         windows_x86_64,
         |native|::ForeignBinding::DllImport {
@@ -193,21 +194,21 @@ machine configure(
         }
     );
     Build::select_provider::<|loader|::NativeLoader, |win|::WindowsLoader>(builder, windows_arm64);
-    Build::bind_native::<|win|::Imports::open>(
+    Build::bind_native::<|windows_loader_io|::Imports::open>(
         builder,
         windows_arm64,
         |native|::ForeignBinding::DllImport {
             import: |native|::DllImport::PeByName { library: "kernel32.dll", export: "LoadLibraryExW" }
         }
     );
-    Build::bind_native::<|win|::Imports::symbol>(
+    Build::bind_native::<|windows_loader_io|::Imports::symbol>(
         builder,
         windows_arm64,
         |native|::ForeignBinding::DllImport {
             import: |native|::DllImport::PeByName { library: "kernel32.dll", export: "GetProcAddress" }
         }
     );
-    Build::bind_native::<|win|::Imports::close>(
+    Build::bind_native::<|windows_loader_io|::Imports::close>(
         builder,
         windows_arm64,
         |native|::ForeignBinding::DllImport {

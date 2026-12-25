@@ -1,3 +1,4 @@
+use thread/platforms/darwin/arm64/thread_io.omg as darwin_thread_io;
 use {omega}/language/core/process/external_binding.omg as native;
 use thread/platforms/darwin/arm64/thread.omg as macos_thread_impl;
 use thread/thread.omg;
@@ -25,7 +26,7 @@ machine configure(
     Build::select_provider::<|thread|::StripThreadHost, |macos_thread_impl|::DarwinStripThreadHost>(builder, ios_arm64);
     Build::select_provider::<|thread|::StripThreadHost, |macos_thread_impl|::DarwinStripThreadHost>(builder, ios_arm64_simulator);
     Build::select_provider::<|thread|::StripThreadHost, |macos_thread_impl|::DarwinStripThreadHost>(builder, macos_x86_64);
-    Build::bind_native::<|macos_thread_impl|::DarwinThreadIo::pthread_create < |macos_thread_impl|::DarwinWorkerPoolEntry::run >>(
+    Build::bind_native::<|darwin_thread_io|::DarwinThreadIo::pthread_create < |macos_thread_impl|::DarwinWorkerPoolEntry::run >>(
         builder,
         macos_arm64,
         |native|::ForeignBinding::DllImport {
@@ -35,7 +36,7 @@ machine configure(
             }
         }
     );
-    Build::bind_native::<|macos_thread_impl|::DarwinThreadIo::pthread_create < |macos_thread_impl|::DarwinWorkerPoolEntry::run >>(
+    Build::bind_native::<|darwin_thread_io|::DarwinThreadIo::pthread_create < |macos_thread_impl|::DarwinWorkerPoolEntry::run >>(
         builder,
         ios_arm64,
         |native|::ForeignBinding::DllImport {
@@ -45,7 +46,7 @@ machine configure(
             }
         }
     );
-    Build::bind_native::<|macos_thread_impl|::DarwinThreadIo::pthread_create < |macos_thread_impl|::DarwinWorkerPoolEntry::run >>(
+    Build::bind_native::<|darwin_thread_io|::DarwinThreadIo::pthread_create < |macos_thread_impl|::DarwinWorkerPoolEntry::run >>(
         builder,
         ios_arm64_simulator,
         |native|::ForeignBinding::DllImport {
@@ -55,7 +56,7 @@ machine configure(
             }
         }
     );
-    Build::bind_native::<|macos_thread_impl|::DarwinThreadIo::pthread_create < |macos_thread_impl|::DarwinWorkerPoolEntry::run >>(
+    Build::bind_native::<|darwin_thread_io|::DarwinThreadIo::pthread_create < |macos_thread_impl|::DarwinWorkerPoolEntry::run >>(
         builder,
         macos_x86_64,
         |native|::ForeignBinding::DllImport {
@@ -65,7 +66,7 @@ machine configure(
             }
         }
     );
-    Build::bind_native::<|macos_thread_impl|::DarwinThreadIo::pthread_create < |macos_thread_impl|::DarwinTaskWorkerEntry::run >>(
+    Build::bind_native::<|darwin_thread_io|::DarwinThreadIo::pthread_create < |macos_thread_impl|::DarwinTaskWorkerEntry::run >>(
         builder,
         macos_arm64,
         |native|::ForeignBinding::DllImport {
@@ -75,7 +76,7 @@ machine configure(
             }
         }
     );
-    Build::bind_native::<|macos_thread_impl|::DarwinThreadIo::pthread_create < |macos_thread_impl|::DarwinTaskWorkerEntry::run >>(
+    Build::bind_native::<|darwin_thread_io|::DarwinThreadIo::pthread_create < |macos_thread_impl|::DarwinTaskWorkerEntry::run >>(
         builder,
         ios_arm64,
         |native|::ForeignBinding::DllImport {
@@ -85,7 +86,7 @@ machine configure(
             }
         }
     );
-    Build::bind_native::<|macos_thread_impl|::DarwinThreadIo::pthread_create < |macos_thread_impl|::DarwinTaskWorkerEntry::run >>(
+    Build::bind_native::<|darwin_thread_io|::DarwinThreadIo::pthread_create < |macos_thread_impl|::DarwinTaskWorkerEntry::run >>(
         builder,
         ios_arm64_simulator,
         |native|::ForeignBinding::DllImport {
@@ -95,7 +96,7 @@ machine configure(
             }
         }
     );
-    Build::bind_native::<|macos_thread_impl|::DarwinThreadIo::pthread_create_slice_worker < |macos_thread_impl|::DarwinFloatSliceWorkerEntry::run >>(
+    Build::bind_native::<|darwin_thread_io|::DarwinThreadIo::pthread_create_slice_worker < |macos_thread_impl|::DarwinFloatSliceWorkerEntry::run >>(
         builder,
         macos_arm64,
         |native|::ForeignBinding::DllImport {
@@ -105,7 +106,7 @@ machine configure(
             }
         }
     );
-    Build::bind_native::<|macos_thread_impl|::DarwinThreadIo::pthread_create_slice_worker < |macos_thread_impl|::DarwinFloatSliceWorkerEntry::run >>(
+    Build::bind_native::<|darwin_thread_io|::DarwinThreadIo::pthread_create_slice_worker < |macos_thread_impl|::DarwinFloatSliceWorkerEntry::run >>(
         builder,
         ios_arm64,
         |native|::ForeignBinding::DllImport {
@@ -115,7 +116,7 @@ machine configure(
             }
         }
     );
-    Build::bind_native::<|macos_thread_impl|::DarwinThreadIo::pthread_create_slice_worker < |macos_thread_impl|::DarwinFloatSliceWorkerEntry::run >>(
+    Build::bind_native::<|darwin_thread_io|::DarwinThreadIo::pthread_create_slice_worker < |macos_thread_impl|::DarwinFloatSliceWorkerEntry::run >>(
         builder,
         ios_arm64_simulator,
         |native|::ForeignBinding::DllImport {
@@ -125,7 +126,7 @@ machine configure(
             }
         }
     );
-    Build::bind_native::<|macos_thread_impl|::DarwinThreadIo::pthread_create_slice_worker < |macos_thread_impl|::DarwinByteSliceWorkerEntry::run >>(
+    Build::bind_native::<|darwin_thread_io|::DarwinThreadIo::pthread_create_slice_worker < |macos_thread_impl|::DarwinByteSliceWorkerEntry::run >>(
         builder,
         macos_arm64,
         |native|::ForeignBinding::DllImport {
@@ -135,7 +136,7 @@ machine configure(
             }
         }
     );
-    Build::bind_native::<|macos_thread_impl|::DarwinThreadIo::pthread_create_slice_worker < |macos_thread_impl|::DarwinByteSliceWorkerEntry::run >>(
+    Build::bind_native::<|darwin_thread_io|::DarwinThreadIo::pthread_create_slice_worker < |macos_thread_impl|::DarwinByteSliceWorkerEntry::run >>(
         builder,
         ios_arm64,
         |native|::ForeignBinding::DllImport {
@@ -145,7 +146,7 @@ machine configure(
             }
         }
     );
-    Build::bind_native::<|macos_thread_impl|::DarwinThreadIo::pthread_create_slice_worker < |macos_thread_impl|::DarwinByteSliceWorkerEntry::run >>(
+    Build::bind_native::<|darwin_thread_io|::DarwinThreadIo::pthread_create_slice_worker < |macos_thread_impl|::DarwinByteSliceWorkerEntry::run >>(
         builder,
         ios_arm64_simulator,
         |native|::ForeignBinding::DllImport {
@@ -155,7 +156,7 @@ machine configure(
             }
         }
     );
-    Build::bind_native::<|macos_thread_impl|::DarwinThreadIo::pthread_create < |macos_thread_impl|::DarwinTaskWorkerEntry::run >>(
+    Build::bind_native::<|darwin_thread_io|::DarwinThreadIo::pthread_create < |macos_thread_impl|::DarwinTaskWorkerEntry::run >>(
         builder,
         macos_x86_64,
         |native|::ForeignBinding::DllImport {
@@ -165,7 +166,7 @@ machine configure(
             }
         }
     );
-    Build::bind_native::<|macos_thread_impl|::DarwinThreadIo::pthread_create_slice_worker < |macos_thread_impl|::DarwinFloatSliceWorkerEntry::run >>(
+    Build::bind_native::<|darwin_thread_io|::DarwinThreadIo::pthread_create_slice_worker < |macos_thread_impl|::DarwinFloatSliceWorkerEntry::run >>(
         builder,
         macos_x86_64,
         |native|::ForeignBinding::DllImport {
@@ -175,7 +176,7 @@ machine configure(
             }
         }
     );
-    Build::bind_native::<|macos_thread_impl|::DarwinThreadIo::pthread_create_slice_worker < |macos_thread_impl|::DarwinByteSliceWorkerEntry::run >>(
+    Build::bind_native::<|darwin_thread_io|::DarwinThreadIo::pthread_create_slice_worker < |macos_thread_impl|::DarwinByteSliceWorkerEntry::run >>(
         builder,
         macos_x86_64,
         |native|::ForeignBinding::DllImport {
@@ -185,7 +186,7 @@ machine configure(
             }
         }
     );
-    Build::bind_native::<|macos_thread_impl|::DarwinStripThreadIo::pthread_create_strip < |macos_thread_impl|::DarwinStripWorkerEntry::run >>(
+    Build::bind_native::<|darwin_thread_io|::DarwinStripThreadIo::pthread_create_strip < |macos_thread_impl|::DarwinStripWorkerEntry::run >>(
         builder,
         macos_arm64,
         |native|::ForeignBinding::DllImport {
@@ -195,7 +196,7 @@ machine configure(
             }
         }
     );
-    Build::bind_native::<|macos_thread_impl|::DarwinStripThreadIo::pthread_create_strip < |macos_thread_impl|::DarwinStripWorkerEntry::run >>(
+    Build::bind_native::<|darwin_thread_io|::DarwinStripThreadIo::pthread_create_strip < |macos_thread_impl|::DarwinStripWorkerEntry::run >>(
         builder,
         ios_arm64,
         |native|::ForeignBinding::DllImport {
@@ -205,7 +206,7 @@ machine configure(
             }
         }
     );
-    Build::bind_native::<|macos_thread_impl|::DarwinStripThreadIo::pthread_create_strip < |macos_thread_impl|::DarwinStripWorkerEntry::run >>(
+    Build::bind_native::<|darwin_thread_io|::DarwinStripThreadIo::pthread_create_strip < |macos_thread_impl|::DarwinStripWorkerEntry::run >>(
         builder,
         ios_arm64_simulator,
         |native|::ForeignBinding::DllImport {
@@ -215,7 +216,7 @@ machine configure(
             }
         }
     );
-    Build::bind_native::<|macos_thread_impl|::DarwinStripThreadIo::pthread_create_strip < |macos_thread_impl|::DarwinStripWorkerEntry::run >>(
+    Build::bind_native::<|darwin_thread_io|::DarwinStripThreadIo::pthread_create_strip < |macos_thread_impl|::DarwinStripWorkerEntry::run >>(
         builder,
         macos_x86_64,
         |native|::ForeignBinding::DllImport {
@@ -225,7 +226,7 @@ machine configure(
             }
         }
     );
-    Build::bind_native::<|macos_thread_impl|::DarwinThreadIo::pthread_join>(
+    Build::bind_native::<|darwin_thread_io|::DarwinThreadIo::pthread_join>(
         builder,
         macos_arm64,
         |native|::ForeignBinding::DllImport {
@@ -235,7 +236,7 @@ machine configure(
             }
         }
     );
-    Build::bind_native::<|macos_thread_impl|::DarwinThreadIo::pthread_join>(
+    Build::bind_native::<|darwin_thread_io|::DarwinThreadIo::pthread_join>(
         builder,
         ios_arm64,
         |native|::ForeignBinding::DllImport {
@@ -245,7 +246,7 @@ machine configure(
             }
         }
     );
-    Build::bind_native::<|macos_thread_impl|::DarwinThreadIo::pthread_join>(
+    Build::bind_native::<|darwin_thread_io|::DarwinThreadIo::pthread_join>(
         builder,
         ios_arm64_simulator,
         |native|::ForeignBinding::DllImport {
@@ -255,7 +256,7 @@ machine configure(
             }
         }
     );
-    Build::bind_native::<|macos_thread_impl|::DarwinThreadIo::pthread_join>(
+    Build::bind_native::<|darwin_thread_io|::DarwinThreadIo::pthread_join>(
         builder,
         macos_x86_64,
         |native|::ForeignBinding::DllImport {
@@ -265,7 +266,7 @@ machine configure(
             }
         }
     );
-    Build::bind_native::<|macos_thread_impl|::DarwinThreadIo::sysconf>(
+    Build::bind_native::<|darwin_thread_io|::DarwinThreadIo::sysconf>(
         builder,
         macos_arm64,
         |native|::ForeignBinding::DllImport {
@@ -275,7 +276,7 @@ machine configure(
             }
         }
     );
-    Build::bind_native::<|macos_thread_impl|::DarwinThreadIo::sysconf>(
+    Build::bind_native::<|darwin_thread_io|::DarwinThreadIo::sysconf>(
         builder,
         ios_arm64,
         |native|::ForeignBinding::DllImport {
@@ -285,7 +286,7 @@ machine configure(
             }
         }
     );
-    Build::bind_native::<|macos_thread_impl|::DarwinThreadIo::sysconf>(
+    Build::bind_native::<|darwin_thread_io|::DarwinThreadIo::sysconf>(
         builder,
         ios_arm64_simulator,
         |native|::ForeignBinding::DllImport {
@@ -295,7 +296,7 @@ machine configure(
             }
         }
     );
-    Build::bind_native::<|macos_thread_impl|::DarwinThreadIo::sysconf>(
+    Build::bind_native::<|darwin_thread_io|::DarwinThreadIo::sysconf>(
         builder,
         macos_x86_64,
         |native|::ForeignBinding::DllImport {
@@ -305,7 +306,7 @@ machine configure(
             }
         }
     );
-    Build::bind_native::<|macos_thread_impl|::DarwinThreadIo::pthread_set_qos_class_self_np>(
+    Build::bind_native::<|darwin_thread_io|::DarwinThreadIo::pthread_set_qos_class_self_np>(
         builder,
         macos_arm64,
         |native|::ForeignBinding::DllImport {
@@ -315,7 +316,7 @@ machine configure(
             }
         }
     );
-    Build::bind_native::<|macos_thread_impl|::DarwinThreadIo::pthread_set_qos_class_self_np>(
+    Build::bind_native::<|darwin_thread_io|::DarwinThreadIo::pthread_set_qos_class_self_np>(
         builder,
         ios_arm64,
         |native|::ForeignBinding::DllImport {
@@ -325,7 +326,7 @@ machine configure(
             }
         }
     );
-    Build::bind_native::<|macos_thread_impl|::DarwinThreadIo::pthread_set_qos_class_self_np>(
+    Build::bind_native::<|darwin_thread_io|::DarwinThreadIo::pthread_set_qos_class_self_np>(
         builder,
         ios_arm64_simulator,
         |native|::ForeignBinding::DllImport {
@@ -335,7 +336,7 @@ machine configure(
             }
         }
     );
-    Build::bind_native::<|macos_thread_impl|::DarwinThreadIo::pthread_set_qos_class_self_np>(
+    Build::bind_native::<|darwin_thread_io|::DarwinThreadIo::pthread_set_qos_class_self_np>(
         builder,
         macos_x86_64,
         |native|::ForeignBinding::DllImport {

@@ -1,35 +1,8 @@
-use calling/calling.omg as abi;
+use time/platforms/wasm/wasm64_wasi/clock_io.omg as wasm64_wasi_clock_io;
 use time/clock.omg;
-use calling/platforms/wasm/wasm64_wasi/calling.omg as wasm64_abi;
 use time/time_host.omg;
 
 // WASI Preview 1 `clock_time_get` and `poll_oneoff` under `memory64` (`i32` pointers).
-public boundary trait Wasm64WasiClockIo: |abi|::Calling<|wasm64_abi|::Wasm64WasiCalling> {
-    machine clock_time_get(
-        clock_id: u32,
-        precision: u64,
-        time: u32
-    ) -> i32
-        reaches |time_host|::TimeHost;
-
-    machine poll_oneoff_clock(
-        in_subs: u32,
-        out_events: u32,
-        nsubscriptions: u32,
-        nevents: u32
-    ) -> i32
-        reaches |clock|::Clock
-        blocks?;
-
-    machine poll_oneoff_time(
-        in_subs: u32,
-        out_events: u32,
-        nsubscriptions: u32,
-        nevents: u32
-    ) -> i32
-        reaches |time_host|::TimeHost
-        blocks?;
-}
 
 public Wasm64WasiClock satisfies |clock|::Clock {
     machine sleep(
@@ -51,7 +24,7 @@ public Wasm64WasiClock satisfies |clock|::Clock {
         let nevents_raw: u64 = address_of(@mutable nevents) as u64;
         transition sub_raw != 0u64 && sub_raw <= 4294967295u64 && events_raw != 0u64 && events_raw <= 4294967295u64 && nevents_raw != 0u64 && nevents_raw <= 4294967295u64 {
             true -> {
-                let _rc: i32 = blocks? Wasm64WasiClockIo::poll_oneoff_clock(sub_raw as u32, events_raw as u32, 1u32, nevents_raw as u32);
+                let _rc: i32 = blocks? |wasm64_wasi_clock_io|::Wasm64WasiClockIo::poll_oneoff_clock(sub_raw as u32, events_raw as u32, 1u32, nevents_raw as u32);
             },
             false -> {}
         }
@@ -67,7 +40,7 @@ public Wasm64WasiTimeHost satisfies |time_host|::TimeHost {
         transition ns_raw != 0u64 && ns_raw <= 4294967295u64 {
             false -> 0u64,
             true -> {
-                let rc: i32 = Wasm64WasiClockIo::clock_time_get(1u32, 1000u64, ns_raw as u32);
+                let rc: i32 = |wasm64_wasi_clock_io|::Wasm64WasiClockIo::clock_time_get(1u32, 1000u64, ns_raw as u32);
                 transition rc == 0i32 {
                     true -> ns[0u64],
                     false -> 0u64
@@ -90,7 +63,7 @@ public Wasm64WasiTimeHost satisfies |time_host|::TimeHost {
         transition ns_raw != 0u64 && ns_raw <= 4294967295u64 {
             false -> 0u64,
             true -> {
-                let rc: i32 = Wasm64WasiClockIo::clock_time_get(0u32, 1000u64, ns_raw as u32);
+                let rc: i32 = |wasm64_wasi_clock_io|::Wasm64WasiClockIo::clock_time_get(0u32, 1000u64, ns_raw as u32);
                 transition rc == 0i32 {
                     true -> ns[0u64],
                     false -> 0u64
@@ -131,7 +104,7 @@ public Wasm64WasiTimeHost satisfies |time_host|::TimeHost {
         let nevents_raw: u64 = address_of(@mutable nevents) as u64;
         transition sub_raw != 0u64 && sub_raw <= 4294967295u64 && events_raw != 0u64 && events_raw <= 4294967295u64 && nevents_raw != 0u64 && nevents_raw <= 4294967295u64 {
             true -> {
-                let _rc: i32 = blocks? Wasm64WasiClockIo::poll_oneoff_time(sub_raw as u32, events_raw as u32, 1u32, nevents_raw as u32);
+                let _rc: i32 = blocks? |wasm64_wasi_clock_io|::Wasm64WasiClockIo::poll_oneoff_time(sub_raw as u32, events_raw as u32, 1u32, nevents_raw as u32);
             },
             false -> {}
         }

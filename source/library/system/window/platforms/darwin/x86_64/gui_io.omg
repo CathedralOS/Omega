@@ -1,0 +1,109 @@
+use calling/calling.omg as abi;
+use calling/platforms/darwin/x86_64/calling.omg as macos_x86_abi;
+use {omega}/language/core/authority/filesystem_authority.omg as authority;
+use {omega}/language/core/authority/presentation_authority.omg as presentation;
+use {omega}/language/core/authority/process_authority.omg as process;
+use {omega}/language/core/process/process_exit.omg;
+use {omega}/language/core/authority/time_authority.omg as time;
+use {omega}/language/core/memory/unsafe.omg as trust;
+
+public data CocoaRect [copy] {
+    x: f64;
+    y: f64;
+    w: f64;
+    h: f64;
+}
+
+public boundary trait MacosX86ObjectiveCRectIo: |abi|::Calling<|macos_x86_abi|::MacosX86_64CCalling> {
+    machine send_rect(
+        recv: u64,
+        sel: u64,
+        rect: CocoaRect,
+        a: u64,
+        b: u64,
+        c: u64
+    ) -> u64
+        reaches |trust|::ForeignCodeExecution + |presentation|::WindowManagement + |presentation|::SurfacePresentation + |presentation|::WindowEventObservation + |presentation|::WindowEventDispatch + |presentation|::GlobalInputObservation + |time|::ClockObservation + |time|::ExecutionDelay + |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataQuery + |authority|::FilesystemMetadataMutation + |authority|::DirectoryEnumeration + |authority|::FilesystemNamespaceMutation + |process|::StandardInput + |process|::StandardOutput + |process_exit|::ProcessExit;
+}
+
+public boundary trait MacosX86ObjectiveCIo {
+    machine get_class(
+        name: @[u8; 256]
+    ) -> u64
+        requires name[255] == 0
+        reaches |trust|::ForeignCodeExecution + |presentation|::WindowManagement + |presentation|::SurfacePresentation + |presentation|::WindowEventObservation + |presentation|::WindowEventDispatch + |presentation|::GlobalInputObservation + |time|::ClockObservation + |time|::ExecutionDelay + |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataQuery + |authority|::FilesystemMetadataMutation + |authority|::DirectoryEnumeration + |authority|::FilesystemNamespaceMutation + |process|::StandardInput + |process|::StandardOutput + |process_exit|::ProcessExit;
+
+    machine register_selector(
+        name: @[u8; 256]
+    ) -> u64
+        requires name[255] == 0
+        reaches none;
+
+    machine send(
+        recv: u64,
+        sel: u64
+    ) -> u64
+        reaches |trust|::ForeignCodeExecution + |presentation|::WindowManagement + |presentation|::SurfacePresentation + |presentation|::WindowEventObservation + |presentation|::WindowEventDispatch + |presentation|::GlobalInputObservation + |time|::ClockObservation + |time|::ExecutionDelay + |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataQuery + |authority|::FilesystemMetadataMutation + |authority|::DirectoryEnumeration + |authority|::FilesystemNamespaceMutation + |process|::StandardInput + |process|::StandardOutput + |process_exit|::ProcessExit;
+
+    machine send_scalar(
+        recv: u64,
+        sel: u64,
+        arg: u64
+    ) -> u64
+        reaches |trust|::ForeignCodeExecution + |presentation|::WindowManagement + |presentation|::SurfacePresentation + |presentation|::WindowEventObservation + |presentation|::WindowEventDispatch + |presentation|::GlobalInputObservation + |time|::ClockObservation + |time|::ExecutionDelay + |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataQuery + |authority|::FilesystemMetadataMutation + |authority|::DirectoryEnumeration + |authority|::FilesystemNamespaceMutation + |process|::StandardInput + |process|::StandardOutput + |process_exit|::ProcessExit;
+
+    machine send_delayed(
+        recv: u64,
+        sel: u64,
+        action: u64,
+        object: u64,
+        delay: f64
+    )
+        reaches |trust|::ForeignCodeExecution + |presentation|::WindowManagement + |presentation|::SurfacePresentation + |presentation|::WindowEventObservation + |presentation|::WindowEventDispatch + |presentation|::GlobalInputObservation + |time|::ClockObservation + |time|::ExecutionDelay + |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataQuery + |authority|::FilesystemMetadataMutation + |authority|::DirectoryEnumeration + |authority|::FilesystemNamespaceMutation + |process|::StandardInput + |process|::StandardOutput + |process_exit|::ProcessExit;
+
+    machine send_image_size(
+        recv: u64,
+        sel: u64,
+        image: u64,
+        w: f64,
+        h: f64
+    ) -> u64
+        reaches |trust|::ForeignCodeExecution + |presentation|::WindowManagement + |presentation|::SurfacePresentation + |presentation|::WindowEventObservation + |presentation|::WindowEventDispatch + |presentation|::GlobalInputObservation + |time|::ClockObservation + |time|::ExecutionDelay + |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataQuery + |authority|::FilesystemMetadataMutation + |authority|::DirectoryEnumeration + |authority|::FilesystemNamespaceMutation + |process|::StandardInput + |process|::StandardOutput + |process_exit|::ProcessExit;
+
+    machine send_string<const Count: u64>(
+        recv: u64,
+        sel: u64,
+        text: @[u8; Count]
+    ) -> u64
+        requires Count > 0
+        requires text[Count - 1] == 0
+        reaches |trust|::ForeignCodeExecution + |presentation|::WindowManagement + |presentation|::SurfacePresentation + |presentation|::WindowEventObservation + |presentation|::WindowEventDispatch + |presentation|::GlobalInputObservation + |time|::ClockObservation + |time|::ExecutionDelay + |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataQuery + |authority|::FilesystemMetadataMutation + |authority|::DirectoryEnumeration + |authority|::FilesystemNamespaceMutation + |process|::StandardInput + |process|::StandardOutput + |process_exit|::ProcessExit;
+
+    machine send_byte_string<const Count: u64>(
+        recv: u64,
+        sel: u64,
+        text: @[u8; Count]
+    ) -> u64
+        requires Count > 0
+        requires text[Count - 1] == 0
+        reaches |trust|::ForeignCodeExecution + |presentation|::WindowManagement + |presentation|::SurfacePresentation + |presentation|::WindowEventObservation + |presentation|::WindowEventDispatch + |presentation|::GlobalInputObservation + |time|::ClockObservation + |time|::ExecutionDelay + |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataQuery + |authority|::FilesystemMetadataMutation + |authority|::DirectoryEnumeration + |authority|::FilesystemNamespaceMutation + |process|::StandardInput + |process|::StandardOutput + |process_exit|::ProcessExit;
+
+    machine send_scalar4(
+        recv: u64,
+        sel: u64,
+        a: u64,
+        b: u64,
+        c: u64,
+        d: u64
+    ) -> u64
+        reaches |trust|::ForeignCodeExecution + |presentation|::WindowManagement + |presentation|::SurfacePresentation + |presentation|::WindowEventObservation + |presentation|::WindowEventDispatch + |presentation|::GlobalInputObservation + |time|::ClockObservation + |time|::ExecutionDelay + |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataQuery + |authority|::FilesystemMetadataMutation + |authority|::DirectoryEnumeration + |authority|::FilesystemNamespaceMutation + |process|::StandardInput + |process|::StandardOutput + |process_exit|::ProcessExit;
+
+    machine pool_push(
+    ) -> u64
+        reaches none;
+
+    machine pool_pop(
+        pool: u64
+    ) -> u64
+        reaches |trust|::ForeignCodeExecution + |presentation|::WindowManagement + |presentation|::SurfacePresentation + |presentation|::WindowEventObservation + |presentation|::WindowEventDispatch + |presentation|::GlobalInputObservation + |time|::ClockObservation + |time|::ExecutionDelay + |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataQuery + |authority|::FilesystemMetadataMutation + |authority|::DirectoryEnumeration + |authority|::FilesystemNamespaceMutation + |process|::StandardInput + |process|::StandardOutput + |process_exit|::ProcessExit;
+}

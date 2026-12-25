@@ -1,3 +1,6 @@
+use filesystem/platforms/linux/mapping_io.omg as linux_mapping_io;
+use filesystem/platforms/darwin/mapping_io.omg as darwin_mapping_io;
+use filesystem/platforms/windows/mapping_io.omg as windows_mapping_io;
 use filesystem/mapping.omg;
 use {omega}/language/core/process/external_binding.omg as native;
 use filesystem/platforms/linux/mapping.omg as linux_map;
@@ -8,37 +11,37 @@ machine configure(
     builder: @mutable BuildPlan
 ) {
     Build::select_provider::<|mapping|::NativeMapping, |linux_map|::X86Provider>(builder, linux_x86_64);
-    Build::bind_native::<|linux_map|::X86Io::map>(builder, linux_x86_64, |native|::ForeignBinding::Syscall { number: 9 });
-    Build::bind_native::<|linux_map|::WritableX86Io::map_shared>(builder, linux_x86_64, |native|::ForeignBinding::Syscall { number: 9 });
-    Build::bind_native::<|linux_map|::X86Io::unmap>(builder, linux_x86_64, |native|::ForeignBinding::Syscall { number: 11 });
-    Build::bind_native::<|linux_map|::X86Io::pid>(builder, linux_x86_64, |native|::ForeignBinding::Syscall { number: 39 });
-    Build::bind_native::<|linux_map|::X86Io::read>(builder, linux_x86_64, |native|::ForeignBinding::Syscall { number: 310 });
-    Build::bind_native::<|linux_map|::WritableX86Io::store>(builder, linux_x86_64, |native|::ForeignBinding::Syscall { number: 311 });
-    Build::bind_native::<|linux_map|::WritableX86Io::flush>(builder, linux_x86_64, |native|::ForeignBinding::Syscall { number: 26 });
+    Build::bind_native::<|linux_mapping_io|::X86Io::map>(builder, linux_x86_64, |native|::ForeignBinding::Syscall { number: 9 });
+    Build::bind_native::<|linux_mapping_io|::WritableX86Io::map_shared>(builder, linux_x86_64, |native|::ForeignBinding::Syscall { number: 9 });
+    Build::bind_native::<|linux_mapping_io|::X86Io::unmap>(builder, linux_x86_64, |native|::ForeignBinding::Syscall { number: 11 });
+    Build::bind_native::<|linux_mapping_io|::X86Io::pid>(builder, linux_x86_64, |native|::ForeignBinding::Syscall { number: 39 });
+    Build::bind_native::<|linux_mapping_io|::X86Io::read>(builder, linux_x86_64, |native|::ForeignBinding::Syscall { number: 310 });
+    Build::bind_native::<|linux_mapping_io|::WritableX86Io::store>(builder, linux_x86_64, |native|::ForeignBinding::Syscall { number: 311 });
+    Build::bind_native::<|linux_mapping_io|::WritableX86Io::flush>(builder, linux_x86_64, |native|::ForeignBinding::Syscall { number: 26 });
     Build::select_provider::<|mapping|::NativeMapping, |linux_map|::Arm64Provider>(builder, linux_arm64);
-    Build::bind_native::<|linux_map|::Arm64Io::map>(builder, linux_arm64, |native|::ForeignBinding::Syscall { number: 222 });
-    Build::bind_native::<|linux_map|::WritableArm64Io::map_shared>(builder, linux_arm64, |native|::ForeignBinding::Syscall { number: 222 });
-    Build::bind_native::<|linux_map|::Arm64Io::unmap>(builder, linux_arm64, |native|::ForeignBinding::Syscall { number: 215 });
-    Build::bind_native::<|linux_map|::Arm64Io::pid>(builder, linux_arm64, |native|::ForeignBinding::Syscall { number: 172 });
-    Build::bind_native::<|linux_map|::Arm64Io::read>(builder, linux_arm64, |native|::ForeignBinding::Syscall { number: 270 });
-    Build::bind_native::<|linux_map|::WritableArm64Io::store>(builder, linux_arm64, |native|::ForeignBinding::Syscall { number: 271 });
-    Build::bind_native::<|linux_map|::WritableArm64Io::flush>(builder, linux_arm64, |native|::ForeignBinding::Syscall { number: 227 });
+    Build::bind_native::<|linux_mapping_io|::Arm64Io::map>(builder, linux_arm64, |native|::ForeignBinding::Syscall { number: 222 });
+    Build::bind_native::<|linux_mapping_io|::WritableArm64Io::map_shared>(builder, linux_arm64, |native|::ForeignBinding::Syscall { number: 222 });
+    Build::bind_native::<|linux_mapping_io|::Arm64Io::unmap>(builder, linux_arm64, |native|::ForeignBinding::Syscall { number: 215 });
+    Build::bind_native::<|linux_mapping_io|::Arm64Io::pid>(builder, linux_arm64, |native|::ForeignBinding::Syscall { number: 172 });
+    Build::bind_native::<|linux_mapping_io|::Arm64Io::read>(builder, linux_arm64, |native|::ForeignBinding::Syscall { number: 270 });
+    Build::bind_native::<|linux_mapping_io|::WritableArm64Io::store>(builder, linux_arm64, |native|::ForeignBinding::Syscall { number: 271 });
+    Build::bind_native::<|linux_mapping_io|::WritableArm64Io::flush>(builder, linux_arm64, |native|::ForeignBinding::Syscall { number: 227 });
     Build::select_provider::<|mapping|::NativeMapping, |darwin_map|::Provider>(builder, macos_x86_64);
-    Build::bind_native::<|darwin_map|::Views::map>(
+    Build::bind_native::<|darwin_mapping_io|::Views::map>(
         builder,
         macos_x86_64,
         |native|::ForeignBinding::DllImport {
             import: |native|::DllImport::MachODylibSymbol { install_name: "/usr/lib/libSystem.B.dylib", symbol: "_mmap" }
         }
     );
-    Build::bind_native::<|darwin_map|::WritableViews::map_shared>(
+    Build::bind_native::<|darwin_mapping_io|::WritableViews::map_shared>(
         builder,
         macos_x86_64,
         |native|::ForeignBinding::DllImport {
             import: |native|::DllImport::MachODylibSymbol { install_name: "/usr/lib/libSystem.B.dylib", symbol: "_mmap" }
         }
     );
-    Build::bind_native::<|darwin_map|::Views::unmap>(
+    Build::bind_native::<|darwin_mapping_io|::Views::unmap>(
         builder,
         macos_x86_64,
         |native|::ForeignBinding::DllImport {
@@ -48,7 +51,7 @@ machine configure(
             }
         }
     );
-    Build::bind_native::<|darwin_map|::Views::current_task>(
+    Build::bind_native::<|darwin_mapping_io|::Views::current_task>(
         builder,
         macos_x86_64,
         |native|::ForeignBinding::DllImport {
@@ -58,7 +61,7 @@ machine configure(
             }
         }
     );
-    Build::bind_native::<|darwin_map|::Views::read>(
+    Build::bind_native::<|darwin_mapping_io|::Views::read>(
         builder,
         macos_x86_64,
         |native|::ForeignBinding::DllImport {
@@ -68,7 +71,7 @@ machine configure(
             }
         }
     );
-    Build::bind_native::<|darwin_map|::WritableViews::store>(
+    Build::bind_native::<|darwin_mapping_io|::WritableViews::store>(
         builder,
         macos_x86_64,
         |native|::ForeignBinding::DllImport {
@@ -78,7 +81,7 @@ machine configure(
             }
         }
     );
-    Build::bind_native::<|darwin_map|::WritableViews::flush>(
+    Build::bind_native::<|darwin_mapping_io|::WritableViews::flush>(
         builder,
         macos_x86_64,
         |native|::ForeignBinding::DllImport {
@@ -88,49 +91,49 @@ machine configure(
     Build::select_provider::<|mapping|::NativeMapping, |darwin_map|::Provider>(builder, macos_arm64);
     Build::select_provider::<|mapping|::NativeMapping, |darwin_map|::Provider>(builder, ios_arm64);
     Build::select_provider::<|mapping|::NativeMapping, |darwin_map|::Provider>(builder, ios_arm64_simulator);
-    Build::bind_native::<|darwin_map|::Views::map>(
+    Build::bind_native::<|darwin_mapping_io|::Views::map>(
         builder,
         macos_arm64,
         |native|::ForeignBinding::DllImport {
             import: |native|::DllImport::MachODylibSymbol { install_name: "/usr/lib/libSystem.B.dylib", symbol: "_mmap" }
         }
     );
-    Build::bind_native::<|darwin_map|::Views::map>(
+    Build::bind_native::<|darwin_mapping_io|::Views::map>(
         builder,
         ios_arm64,
         |native|::ForeignBinding::DllImport {
             import: |native|::DllImport::MachODylibSymbol { install_name: "/usr/lib/libSystem.B.dylib", symbol: "_mmap" }
         }
     );
-    Build::bind_native::<|darwin_map|::Views::map>(
+    Build::bind_native::<|darwin_mapping_io|::Views::map>(
         builder,
         ios_arm64_simulator,
         |native|::ForeignBinding::DllImport {
             import: |native|::DllImport::MachODylibSymbol { install_name: "/usr/lib/libSystem.B.dylib", symbol: "_mmap" }
         }
     );
-    Build::bind_native::<|darwin_map|::WritableViews::map_shared>(
+    Build::bind_native::<|darwin_mapping_io|::WritableViews::map_shared>(
         builder,
         macos_arm64,
         |native|::ForeignBinding::DllImport {
             import: |native|::DllImport::MachODylibSymbol { install_name: "/usr/lib/libSystem.B.dylib", symbol: "_mmap" }
         }
     );
-    Build::bind_native::<|darwin_map|::WritableViews::map_shared>(
+    Build::bind_native::<|darwin_mapping_io|::WritableViews::map_shared>(
         builder,
         ios_arm64,
         |native|::ForeignBinding::DllImport {
             import: |native|::DllImport::MachODylibSymbol { install_name: "/usr/lib/libSystem.B.dylib", symbol: "_mmap" }
         }
     );
-    Build::bind_native::<|darwin_map|::WritableViews::map_shared>(
+    Build::bind_native::<|darwin_mapping_io|::WritableViews::map_shared>(
         builder,
         ios_arm64_simulator,
         |native|::ForeignBinding::DllImport {
             import: |native|::DllImport::MachODylibSymbol { install_name: "/usr/lib/libSystem.B.dylib", symbol: "_mmap" }
         }
     );
-    Build::bind_native::<|darwin_map|::Views::unmap>(
+    Build::bind_native::<|darwin_mapping_io|::Views::unmap>(
         builder,
         macos_arm64,
         |native|::ForeignBinding::DllImport {
@@ -140,7 +143,7 @@ machine configure(
             }
         }
     );
-    Build::bind_native::<|darwin_map|::Views::unmap>(
+    Build::bind_native::<|darwin_mapping_io|::Views::unmap>(
         builder,
         ios_arm64,
         |native|::ForeignBinding::DllImport {
@@ -150,7 +153,7 @@ machine configure(
             }
         }
     );
-    Build::bind_native::<|darwin_map|::Views::unmap>(
+    Build::bind_native::<|darwin_mapping_io|::Views::unmap>(
         builder,
         ios_arm64_simulator,
         |native|::ForeignBinding::DllImport {
@@ -160,7 +163,7 @@ machine configure(
             }
         }
     );
-    Build::bind_native::<|darwin_map|::Views::current_task>(
+    Build::bind_native::<|darwin_mapping_io|::Views::current_task>(
         builder,
         macos_arm64,
         |native|::ForeignBinding::DllImport {
@@ -170,7 +173,7 @@ machine configure(
             }
         }
     );
-    Build::bind_native::<|darwin_map|::Views::current_task>(
+    Build::bind_native::<|darwin_mapping_io|::Views::current_task>(
         builder,
         ios_arm64,
         |native|::ForeignBinding::DllImport {
@@ -180,7 +183,7 @@ machine configure(
             }
         }
     );
-    Build::bind_native::<|darwin_map|::Views::current_task>(
+    Build::bind_native::<|darwin_mapping_io|::Views::current_task>(
         builder,
         ios_arm64_simulator,
         |native|::ForeignBinding::DllImport {
@@ -190,7 +193,7 @@ machine configure(
             }
         }
     );
-    Build::bind_native::<|darwin_map|::Views::read>(
+    Build::bind_native::<|darwin_mapping_io|::Views::read>(
         builder,
         macos_arm64,
         |native|::ForeignBinding::DllImport {
@@ -200,7 +203,7 @@ machine configure(
             }
         }
     );
-    Build::bind_native::<|darwin_map|::Views::read>(
+    Build::bind_native::<|darwin_mapping_io|::Views::read>(
         builder,
         ios_arm64,
         |native|::ForeignBinding::DllImport {
@@ -210,7 +213,7 @@ machine configure(
             }
         }
     );
-    Build::bind_native::<|darwin_map|::Views::read>(
+    Build::bind_native::<|darwin_mapping_io|::Views::read>(
         builder,
         ios_arm64_simulator,
         |native|::ForeignBinding::DllImport {
@@ -220,7 +223,7 @@ machine configure(
             }
         }
     );
-    Build::bind_native::<|darwin_map|::WritableViews::store>(
+    Build::bind_native::<|darwin_mapping_io|::WritableViews::store>(
         builder,
         macos_arm64,
         |native|::ForeignBinding::DllImport {
@@ -230,7 +233,7 @@ machine configure(
             }
         }
     );
-    Build::bind_native::<|darwin_map|::WritableViews::store>(
+    Build::bind_native::<|darwin_mapping_io|::WritableViews::store>(
         builder,
         ios_arm64,
         |native|::ForeignBinding::DllImport {
@@ -240,7 +243,7 @@ machine configure(
             }
         }
     );
-    Build::bind_native::<|darwin_map|::WritableViews::store>(
+    Build::bind_native::<|darwin_mapping_io|::WritableViews::store>(
         builder,
         ios_arm64_simulator,
         |native|::ForeignBinding::DllImport {
@@ -250,21 +253,21 @@ machine configure(
             }
         }
     );
-    Build::bind_native::<|darwin_map|::WritableViews::flush>(
+    Build::bind_native::<|darwin_mapping_io|::WritableViews::flush>(
         builder,
         macos_arm64,
         |native|::ForeignBinding::DllImport {
             import: |native|::DllImport::MachODylibSymbol { install_name: "/usr/lib/libSystem.B.dylib", symbol: "_msync" }
         }
     );
-    Build::bind_native::<|darwin_map|::WritableViews::flush>(
+    Build::bind_native::<|darwin_mapping_io|::WritableViews::flush>(
         builder,
         ios_arm64,
         |native|::ForeignBinding::DllImport {
             import: |native|::DllImport::MachODylibSymbol { install_name: "/usr/lib/libSystem.B.dylib", symbol: "_msync" }
         }
     );
-    Build::bind_native::<|darwin_map|::WritableViews::flush>(
+    Build::bind_native::<|darwin_mapping_io|::WritableViews::flush>(
         builder,
         ios_arm64_simulator,
         |native|::ForeignBinding::DllImport {
@@ -272,63 +275,63 @@ machine configure(
         }
     );
     Build::select_provider::<|mapping|::NativeMapping, |windows_map|::Provider>(builder, windows_x86_64);
-    Build::bind_native::<|windows_map|::Views::create>(
+    Build::bind_native::<|windows_mapping_io|::Views::create>(
         builder,
         windows_x86_64,
         |native|::ForeignBinding::DllImport {
             import: |native|::DllImport::PeByName { library: "kernel32.dll", export: "CreateFileMappingW" }
         }
     );
-    Build::bind_native::<|windows_map|::WritableViews::create_shared>(
+    Build::bind_native::<|windows_mapping_io|::WritableViews::create_shared>(
         builder,
         windows_x86_64,
         |native|::ForeignBinding::DllImport {
             import: |native|::DllImport::PeByName { library: "kernel32.dll", export: "CreateFileMappingW" }
         }
     );
-    Build::bind_native::<|windows_map|::Views::view>(
+    Build::bind_native::<|windows_mapping_io|::Views::view>(
         builder,
         windows_x86_64,
         |native|::ForeignBinding::DllImport {
             import: |native|::DllImport::PeByName { library: "kernel32.dll", export: "MapViewOfFile" }
         }
     );
-    Build::bind_native::<|windows_map|::WritableViews::view_shared>(
+    Build::bind_native::<|windows_mapping_io|::WritableViews::view_shared>(
         builder,
         windows_x86_64,
         |native|::ForeignBinding::DllImport {
             import: |native|::DllImport::PeByName { library: "kernel32.dll", export: "MapViewOfFile" }
         }
     );
-    Build::bind_native::<|windows_map|::Views::close>(
+    Build::bind_native::<|windows_mapping_io|::Views::close>(
         builder,
         windows_x86_64,
         |native|::ForeignBinding::DllImport {
             import: |native|::DllImport::PeByName { library: "kernel32.dll", export: "CloseHandle" }
         }
     );
-    Build::bind_native::<|windows_map|::Views::read>(
+    Build::bind_native::<|windows_mapping_io|::Views::read>(
         builder,
         windows_x86_64,
         |native|::ForeignBinding::DllImport {
             import: |native|::DllImport::PeByName { library: "kernel32.dll", export: "ReadProcessMemory" }
         }
     );
-    Build::bind_native::<|windows_map|::WritableViews::store>(
+    Build::bind_native::<|windows_mapping_io|::WritableViews::store>(
         builder,
         windows_x86_64,
         |native|::ForeignBinding::DllImport {
             import: |native|::DllImport::PeByName { library: "kernel32.dll", export: "WriteProcessMemory" }
         }
     );
-    Build::bind_native::<|windows_map|::WritableViews::flush>(
+    Build::bind_native::<|windows_mapping_io|::WritableViews::flush>(
         builder,
         windows_x86_64,
         |native|::ForeignBinding::DllImport {
             import: |native|::DllImport::PeByName { library: "kernel32.dll", export: "FlushViewOfFile" }
         }
     );
-    Build::bind_native::<|windows_map|::Views::release>(
+    Build::bind_native::<|windows_mapping_io|::Views::release>(
         builder,
         windows_x86_64,
         |native|::ForeignBinding::DllImport {
@@ -336,63 +339,63 @@ machine configure(
         }
     );
     Build::select_provider::<|mapping|::NativeMapping, |windows_map|::Provider>(builder, windows_arm64);
-    Build::bind_native::<|windows_map|::Views::create>(
+    Build::bind_native::<|windows_mapping_io|::Views::create>(
         builder,
         windows_arm64,
         |native|::ForeignBinding::DllImport {
             import: |native|::DllImport::PeByName { library: "kernel32.dll", export: "CreateFileMappingW" }
         }
     );
-    Build::bind_native::<|windows_map|::WritableViews::create_shared>(
+    Build::bind_native::<|windows_mapping_io|::WritableViews::create_shared>(
         builder,
         windows_arm64,
         |native|::ForeignBinding::DllImport {
             import: |native|::DllImport::PeByName { library: "kernel32.dll", export: "CreateFileMappingW" }
         }
     );
-    Build::bind_native::<|windows_map|::Views::view>(
+    Build::bind_native::<|windows_mapping_io|::Views::view>(
         builder,
         windows_arm64,
         |native|::ForeignBinding::DllImport {
             import: |native|::DllImport::PeByName { library: "kernel32.dll", export: "MapViewOfFile" }
         }
     );
-    Build::bind_native::<|windows_map|::WritableViews::view_shared>(
+    Build::bind_native::<|windows_mapping_io|::WritableViews::view_shared>(
         builder,
         windows_arm64,
         |native|::ForeignBinding::DllImport {
             import: |native|::DllImport::PeByName { library: "kernel32.dll", export: "MapViewOfFile" }
         }
     );
-    Build::bind_native::<|windows_map|::Views::close>(
+    Build::bind_native::<|windows_mapping_io|::Views::close>(
         builder,
         windows_arm64,
         |native|::ForeignBinding::DllImport {
             import: |native|::DllImport::PeByName { library: "kernel32.dll", export: "CloseHandle" }
         }
     );
-    Build::bind_native::<|windows_map|::Views::read>(
+    Build::bind_native::<|windows_mapping_io|::Views::read>(
         builder,
         windows_arm64,
         |native|::ForeignBinding::DllImport {
             import: |native|::DllImport::PeByName { library: "kernel32.dll", export: "ReadProcessMemory" }
         }
     );
-    Build::bind_native::<|windows_map|::WritableViews::store>(
+    Build::bind_native::<|windows_mapping_io|::WritableViews::store>(
         builder,
         windows_arm64,
         |native|::ForeignBinding::DllImport {
             import: |native|::DllImport::PeByName { library: "kernel32.dll", export: "WriteProcessMemory" }
         }
     );
-    Build::bind_native::<|windows_map|::WritableViews::flush>(
+    Build::bind_native::<|windows_mapping_io|::WritableViews::flush>(
         builder,
         windows_arm64,
         |native|::ForeignBinding::DllImport {
             import: |native|::DllImport::PeByName { library: "kernel32.dll", export: "FlushViewOfFile" }
         }
     );
-    Build::bind_native::<|windows_map|::Views::release>(
+    Build::bind_native::<|windows_mapping_io|::Views::release>(
         builder,
         windows_arm64,
         |native|::ForeignBinding::DllImport {

@@ -1,3 +1,5 @@
+use network/platforms/linux/poll_io.omg as linux_poll_io;
+use network/platforms/darwin/poll_io.omg as darwin_poll_io;
 use network/platforms/windows/poll_io.omg as windows_poll_io;
 use network/platforms/posix/network_adapter.omg as unix_tcp;
 use network/platforms/windows/network_adapter.omg as win_tcp;
@@ -91,23 +93,23 @@ machine configure(
     Build::select_provider::<|poll|::Readiness, |posix|::SocketPoll>(builder, linux_x86_64);
     Build::select_provider::<|poll|::PollHost, |linux_poll|::X64Poll>(builder, linux_x86_64);
     Build::select_provider::<|poll|::Tcp, |unix_tcp|::TcpProvider>(builder, linux_x86_64);
-    Build::bind_native::<|linux_poll|::X64Io::socket_error>(builder, linux_x86_64, |native|::ForeignBinding::Syscall { number: 55 });
-    Build::bind_native::<|linux_poll|::X64Io::no_delay>(builder, linux_x86_64, |native|::ForeignBinding::Syscall { number: 54 });
-    Build::bind_native::<|linux_poll|::X64Io::shutdown>(builder, linux_x86_64, |native|::ForeignBinding::Syscall { number: 48 });
-    Build::bind_native::<|linux_poll|::X64Io::ioctl>(builder, linux_x86_64, |native|::ForeignBinding::Syscall { number: 16 });
-    Build::bind_native::<|linux_poll|::X64Io::poll>(builder, linux_x86_64, |native|::ForeignBinding::Syscall { number: 271 });
+    Build::bind_native::<|linux_poll_io|::X64Io::socket_error>(builder, linux_x86_64, |native|::ForeignBinding::Syscall { number: 55 });
+    Build::bind_native::<|linux_poll_io|::X64Io::no_delay>(builder, linux_x86_64, |native|::ForeignBinding::Syscall { number: 54 });
+    Build::bind_native::<|linux_poll_io|::X64Io::shutdown>(builder, linux_x86_64, |native|::ForeignBinding::Syscall { number: 48 });
+    Build::bind_native::<|linux_poll_io|::X64Io::ioctl>(builder, linux_x86_64, |native|::ForeignBinding::Syscall { number: 16 });
+    Build::bind_native::<|linux_poll_io|::X64Io::poll>(builder, linux_x86_64, |native|::ForeignBinding::Syscall { number: 271 });
     Build::select_provider::<|poll|::Readiness, |posix|::SocketPoll>(builder, linux_arm64);
     Build::select_provider::<|poll|::PollHost, |linux_poll|::Arm64Poll>(builder, linux_arm64);
     Build::select_provider::<|poll|::Tcp, |unix_tcp|::TcpProvider>(builder, linux_arm64);
-    Build::bind_native::<|linux_poll|::Arm64Io::socket_error>(builder, linux_arm64, |native|::ForeignBinding::Syscall { number: 209 });
-    Build::bind_native::<|linux_poll|::Arm64Io::no_delay>(builder, linux_arm64, |native|::ForeignBinding::Syscall { number: 208 });
-    Build::bind_native::<|linux_poll|::Arm64Io::shutdown>(builder, linux_arm64, |native|::ForeignBinding::Syscall { number: 210 });
-    Build::bind_native::<|linux_poll|::Arm64Io::ioctl>(builder, linux_arm64, |native|::ForeignBinding::Syscall { number: 29 });
-    Build::bind_native::<|linux_poll|::Arm64Io::poll>(builder, linux_arm64, |native|::ForeignBinding::Syscall { number: 73 });
+    Build::bind_native::<|linux_poll_io|::Arm64Io::socket_error>(builder, linux_arm64, |native|::ForeignBinding::Syscall { number: 209 });
+    Build::bind_native::<|linux_poll_io|::Arm64Io::no_delay>(builder, linux_arm64, |native|::ForeignBinding::Syscall { number: 208 });
+    Build::bind_native::<|linux_poll_io|::Arm64Io::shutdown>(builder, linux_arm64, |native|::ForeignBinding::Syscall { number: 210 });
+    Build::bind_native::<|linux_poll_io|::Arm64Io::ioctl>(builder, linux_arm64, |native|::ForeignBinding::Syscall { number: 29 });
+    Build::bind_native::<|linux_poll_io|::Arm64Io::poll>(builder, linux_arm64, |native|::ForeignBinding::Syscall { number: 73 });
     Build::select_provider::<|poll|::Readiness, |posix|::SocketPoll>(builder, macos_x86_64);
     Build::select_provider::<|poll|::PollHost, |darwin_poll|::X64Poll>(builder, macos_x86_64);
     Build::select_provider::<|poll|::Tcp, |unix_tcp|::TcpProvider>(builder, macos_x86_64);
-    Build::bind_native::<|darwin_poll|::X64Io::socket_error>(
+    Build::bind_native::<|darwin_poll_io|::X64Io::socket_error>(
         builder,
         macos_x86_64,
         |native|::ForeignBinding::DllImport {
@@ -117,7 +119,7 @@ machine configure(
             }
         }
     );
-    Build::bind_native::<|darwin_poll|::X64Io::no_delay>(
+    Build::bind_native::<|darwin_poll_io|::X64Io::no_delay>(
         builder,
         macos_x86_64,
         |native|::ForeignBinding::DllImport {
@@ -127,7 +129,7 @@ machine configure(
             }
         }
     );
-    Build::bind_native::<|darwin_poll|::X64Io::shutdown>(
+    Build::bind_native::<|darwin_poll_io|::X64Io::shutdown>(
         builder,
         macos_x86_64,
         |native|::ForeignBinding::DllImport {
@@ -137,7 +139,7 @@ machine configure(
             }
         }
     );
-    Build::bind_native::<|darwin_poll|::X64Io::ioctl>(
+    Build::bind_native::<|darwin_poll_io|::X64Io::ioctl>(
         builder,
         macos_x86_64,
         |native|::ForeignBinding::DllImport {
@@ -147,7 +149,7 @@ machine configure(
             }
         }
     );
-    Build::bind_native::<|darwin_poll|::X64Io::poll>(
+    Build::bind_native::<|darwin_poll_io|::X64Io::poll>(
         builder,
         macos_x86_64,
         |native|::ForeignBinding::DllImport {
@@ -163,7 +165,7 @@ machine configure(
     Build::select_provider::<|poll|::Tcp, |unix_tcp|::TcpProvider>(builder, macos_arm64);
     Build::select_provider::<|poll|::Tcp, |unix_tcp|::TcpProvider>(builder, ios_arm64);
     Build::select_provider::<|poll|::Tcp, |unix_tcp|::TcpProvider>(builder, ios_arm64_simulator);
-    Build::bind_native::<|darwin_poll|::Arm64Io::socket_error>(
+    Build::bind_native::<|darwin_poll_io|::Arm64Io::socket_error>(
         builder,
         macos_arm64,
         |native|::ForeignBinding::DllImport {
@@ -173,7 +175,7 @@ machine configure(
             }
         }
     );
-    Build::bind_native::<|darwin_poll|::Arm64Io::socket_error>(
+    Build::bind_native::<|darwin_poll_io|::Arm64Io::socket_error>(
         builder,
         ios_arm64,
         |native|::ForeignBinding::DllImport {
@@ -183,7 +185,7 @@ machine configure(
             }
         }
     );
-    Build::bind_native::<|darwin_poll|::Arm64Io::socket_error>(
+    Build::bind_native::<|darwin_poll_io|::Arm64Io::socket_error>(
         builder,
         ios_arm64_simulator,
         |native|::ForeignBinding::DllImport {
@@ -193,7 +195,7 @@ machine configure(
             }
         }
     );
-    Build::bind_native::<|darwin_poll|::Arm64Io::no_delay>(
+    Build::bind_native::<|darwin_poll_io|::Arm64Io::no_delay>(
         builder,
         macos_arm64,
         |native|::ForeignBinding::DllImport {
@@ -203,7 +205,7 @@ machine configure(
             }
         }
     );
-    Build::bind_native::<|darwin_poll|::Arm64Io::no_delay>(
+    Build::bind_native::<|darwin_poll_io|::Arm64Io::no_delay>(
         builder,
         ios_arm64,
         |native|::ForeignBinding::DllImport {
@@ -213,7 +215,7 @@ machine configure(
             }
         }
     );
-    Build::bind_native::<|darwin_poll|::Arm64Io::no_delay>(
+    Build::bind_native::<|darwin_poll_io|::Arm64Io::no_delay>(
         builder,
         ios_arm64_simulator,
         |native|::ForeignBinding::DllImport {
@@ -223,7 +225,7 @@ machine configure(
             }
         }
     );
-    Build::bind_native::<|darwin_poll|::Arm64Io::shutdown>(
+    Build::bind_native::<|darwin_poll_io|::Arm64Io::shutdown>(
         builder,
         macos_arm64,
         |native|::ForeignBinding::DllImport {
@@ -233,7 +235,7 @@ machine configure(
             }
         }
     );
-    Build::bind_native::<|darwin_poll|::Arm64Io::shutdown>(
+    Build::bind_native::<|darwin_poll_io|::Arm64Io::shutdown>(
         builder,
         ios_arm64,
         |native|::ForeignBinding::DllImport {
@@ -243,7 +245,7 @@ machine configure(
             }
         }
     );
-    Build::bind_native::<|darwin_poll|::Arm64Io::shutdown>(
+    Build::bind_native::<|darwin_poll_io|::Arm64Io::shutdown>(
         builder,
         ios_arm64_simulator,
         |native|::ForeignBinding::DllImport {
@@ -253,7 +255,7 @@ machine configure(
             }
         }
     );
-    Build::bind_native::<|darwin_poll|::Arm64Io::ioctl>(
+    Build::bind_native::<|darwin_poll_io|::Arm64Io::ioctl>(
         builder,
         macos_arm64,
         |native|::ForeignBinding::DllImport {
@@ -263,7 +265,7 @@ machine configure(
             }
         }
     );
-    Build::bind_native::<|darwin_poll|::Arm64Io::ioctl>(
+    Build::bind_native::<|darwin_poll_io|::Arm64Io::ioctl>(
         builder,
         ios_arm64,
         |native|::ForeignBinding::DllImport {
@@ -273,7 +275,7 @@ machine configure(
             }
         }
     );
-    Build::bind_native::<|darwin_poll|::Arm64Io::ioctl>(
+    Build::bind_native::<|darwin_poll_io|::Arm64Io::ioctl>(
         builder,
         ios_arm64_simulator,
         |native|::ForeignBinding::DllImport {
@@ -283,21 +285,21 @@ machine configure(
             }
         }
     );
-    Build::bind_native::<|darwin_poll|::Arm64Io::poll>(
+    Build::bind_native::<|darwin_poll_io|::Arm64Io::poll>(
         builder,
         macos_arm64,
         |native|::ForeignBinding::DllImport {
             import: |native|::DllImport::MachODylibSymbol { install_name: "/usr/lib/libSystem.B.dylib", symbol: "_poll" }
         }
     );
-    Build::bind_native::<|darwin_poll|::Arm64Io::poll>(
+    Build::bind_native::<|darwin_poll_io|::Arm64Io::poll>(
         builder,
         ios_arm64,
         |native|::ForeignBinding::DllImport {
             import: |native|::DllImport::MachODylibSymbol { install_name: "/usr/lib/libSystem.B.dylib", symbol: "_poll" }
         }
     );
-    Build::bind_native::<|darwin_poll|::Arm64Io::poll>(
+    Build::bind_native::<|darwin_poll_io|::Arm64Io::poll>(
         builder,
         ios_arm64_simulator,
         |native|::ForeignBinding::DllImport {

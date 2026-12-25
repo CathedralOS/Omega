@@ -1,0 +1,34 @@
+use process_list/process_list.omg as listing;
+use calling/calling.omg as abi;
+use calling/platforms/posix/byte_view_calling.omg as byte_views;
+
+public boundary trait Arm64ProcIo: |abi|::Calling<|byte_views|::LinuxArm64ByteViewCalling> {
+    machine getpid(
+    ) -> u32
+        reaches |listing|::ProcessListHost;
+
+    machine openat(
+        directory: i32,
+        path: @[u8; 16],
+        flags: i32,
+        mode: i32
+    ) -> i32
+        reaches |listing|::ProcessListHost;
+
+    machine getdents64(
+        directory: i32,
+        buffer: @mutable [u8]
+    ) -> i64
+        reaches |listing|::ProcessListHost;
+
+    machine read(
+        descriptor: i32,
+        buffer: @mutable [u8]
+    ) -> i64
+        reaches |listing|::ProcessListHost;
+
+    machine close(
+        descriptor: i32
+    ) -> i32
+        reaches none;
+}

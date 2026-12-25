@@ -1,0 +1,65 @@
+use {omega}/language/core/authority/filesystem_authority.omg as authority;
+
+public domain[u8; 4096]::Terminated requires self [4095] == 0;
+
+public data Timeout [copy] {
+    seconds: i64;
+    nanoseconds: i64;
+}
+
+public data Event [copy] {
+    ident: u64;
+    filter: i16;
+    flags: u16;
+    notes: u32;
+    data_word: i64;
+    user_data: u64;
+}
+
+public boundary trait Events {
+    // O_EVTONLY | O_DIRECTORY | O_CLOEXEC.
+    machine open(
+        path: @[u8; 4096] in Terminated,
+        flags: i32
+    ) -> i32
+        requires flags == 17858560
+        blocks?
+        reaches |authority|::DirectoryEnumeration + |authority|::FilesystemMetadataQuery;
+
+    machine queue(
+    ) -> i32
+        blocks?
+        reaches |authority|::DirectoryEnumeration + |authority|::FilesystemMetadataQuery;
+
+    machine cloexec(
+        fd: i32,
+        command: u64
+    ) -> i32
+        requires command == 536897025
+        blocks?
+        reaches |authority|::DirectoryEnumeration + |authority|::FilesystemMetadataQuery;
+
+    machine add(
+        queue: i32,
+        change: @Event,
+        count: i32,
+        output: u64,
+        capacity: i32,
+        timeout: u64
+    ) -> i32
+        requires count == 1 && output == 0 && capacity == 0 && timeout == 0
+        blocks?
+        reaches |authority|::DirectoryEnumeration + |authority|::FilesystemMetadataQuery;
+
+    machine wait(
+        queue: i32,
+        changes: u64,
+        count: i32,
+        output: @mutable Event,
+        capacity: i32,
+        timeout: @Timeout
+    ) -> i32
+        requires changes == 0 && count == 0 && capacity == 1
+        blocks?
+        reaches |authority|::DirectoryEnumeration + |authority|::FilesystemMetadataQuery;
+}

@@ -1,5 +1,5 @@
 use text/platforms/windows/utf8.omg;
-use filesystem/platforms/posix/filesystem_host.omg as raw_fs;
+use text/terminated.omg;
 use window/platforms/windows/gui_host.omg as gui;
 use {omega}/language/core/authority/filesystem_authority.omg as authority;
 use {omega}/language/core/memory/unsafe.omg;
@@ -267,8 +267,8 @@ machine windows_gui_native_window_create(
         requires class_name.length > 0 && title.length > 0 {
         mutable class_copy: [u8; 4096];
         mutable title_copy: [u8; 4096];
-        let class_fits: bool8 = |raw_fs|::posix_terminated_path(class_name, @mutable class_copy[..]);
-        let title_fits: bool8 = |raw_fs|::posix_terminated_path(title, @mutable title_copy[..]);
+        let class_fits: bool8 = |terminated|::copy_terminated(class_name, @mutable class_copy[..]);
+        let title_fits: bool8 = |terminated|::copy_terminated(title, @mutable title_copy[..]);
         transition class_name[class_name.length - 1] == 0 && title[title.length - 1] == 0 && class_fits && title_fits {
             true -> WindowsGuiIo::create_window(0, @class_copy, @title_copy, style, first_value, second_value, width, height, 0, 0, 0, 0),
             _ -> (0)

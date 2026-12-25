@@ -1,0 +1,31 @@
+use calling/calling.omg as abi;
+use time/clock.omg;
+use calling/platforms/wasm/wasm64_wasi/calling.omg as wasm64_abi;
+use time/time_host.omg;
+
+public boundary trait Wasm64WasiClockIo: |abi|::Calling<|wasm64_abi|::Wasm64WasiCalling> {
+    machine clock_time_get(
+        clock_id: u32,
+        precision: u64,
+        time: u32
+    ) -> i32
+        reaches |time_host|::TimeHost;
+
+    machine poll_oneoff_clock(
+        in_subs: u32,
+        out_events: u32,
+        nsubscriptions: u32,
+        nevents: u32
+    ) -> i32
+        reaches |clock|::Clock
+        blocks?;
+
+    machine poll_oneoff_time(
+        in_subs: u32,
+        out_events: u32,
+        nsubscriptions: u32,
+        nevents: u32
+    ) -> i32
+        reaches |time_host|::TimeHost
+        blocks?;
+}

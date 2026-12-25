@@ -1,3 +1,4 @@
+use cpu_topology/platforms/windows/x86_64/cpu_topology_io.omg as windows_cpu_io;
 use cpu_topology/cpu_topology.omg;
 use {omega}/language/core/concurrency/wait_wake.omg as core_wait;
 
@@ -22,21 +23,6 @@ use {omega}/language/core/concurrency/wait_wake.omg as core_wait;
 // on systems with >256 topology records), we fall back cleanly to
 // `GetSystemInfo` for `logical_cores` and safe defaults.
 
-boundary trait WindowsCpuTopologyIo {
-    machine get_logical_processor_information(
-        buffer: @mutable [u64; 1024],
-        returned_length: @mutable u32
-    ) -> i32
-        reaches |core_wait|::WaitWake;
-
-    // 64-bit Windows SYSTEM_INFO is 48 bytes (8-byte aligned); `dwNumberOfProcessors`
-    // occupies bytes 32..36 (low 32 bits of element 4 in `[u64; 6]`).
-    machine get_system_info(
-        info: @mutable [u64; 6]
-    )
-        reaches |core_wait|::WaitWake;
-}
-
 public WindowsCpuTopologyHost satisfies |cpu_topology|::CpuTopologyHost {
     machine query(
     ) -> |cpu_topology|::CpuTopology
@@ -44,7 +30,7 @@ public WindowsCpuTopologyHost satisfies |cpu_topology|::CpuTopologyHost {
         mutable buffer: [u64; 1024];
         zero_buf(@mutable buffer, 0u64, 1024u64);
         mutable returned_len: u32 = 8192u32;
-        let ok: i32 = WindowsCpuTopologyIo::get_logical_processor_information(@mutable buffer, @mutable returned_len);
+        let ok: i32 = |windows_cpu_io|::WindowsCpuTopologyIo::get_logical_processor_information(@mutable buffer, @mutable returned_len);
         transition ok != 0i32 && returned_len >= 32u32 {
             true -> parse_records(@buffer, returned_len),
             false -> fallback_system_info()
@@ -90,7 +76,7 @@ public WindowsCpuTopologyHost satisfies |cpu_topology|::CpuTopologyHost {
             info[3] = 0u64;
             info[4] = 0u64;
             info[5] = 0u64;
-            WindowsCpuTopologyIo::get_system_info(@mutable info);
+            |windows_cpu_io|::WindowsCpuTopologyIo::get_system_info(@mutable info);
             let count: u64 = info[4] & 4294967295u64;
             let logical: u64 = match count == 0u64 {
                 true -> 1u64,

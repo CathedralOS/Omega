@@ -1,0 +1,21 @@
+use random/random.omg;
+use calling/calling.omg as abi;
+use calling/platforms/posix/byte_view_calling.omg as views;
+
+public boundary trait DarwinX64Io: |abi|::Calling<|views|::SystemVByteViewCalling> {
+    machine getentropy(
+        destination: @mutable [u8]
+    ) -> i32
+        requires destination.length <= 256
+        blocks?
+        reaches |random|::Random;
+}
+
+public boundary trait DarwinArm64Io: |abi|::Calling<|views|::DarwinArm64ByteViewCalling> {
+    machine getentropy(
+        destination: @mutable [u8]
+    ) -> i32
+        requires destination.length <= 256
+        blocks?
+        reaches |random|::Random;
+}

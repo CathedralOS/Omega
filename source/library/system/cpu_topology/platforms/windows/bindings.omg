@@ -1,3 +1,4 @@
+use cpu_topology/platforms/windows/x86_64/cpu_topology_io.omg as windows_cpu_io;
 use {omega}/language/core/process/external_binding.omg as native;
 use cpu_topology/cpu_topology.omg;
 use cpu_topology/platforms/windows/x86_64/cpu_topology.omg as windows_cpu_topology_impl;
@@ -7,7 +8,7 @@ machine configure(
 ) {
     Build::select_provider::<|cpu_topology|::CpuTopologyHost, |windows_cpu_topology_impl|::WindowsCpuTopologyHost>(builder, windows_x86_64);
     Build::select_provider::<|cpu_topology|::CpuTopologyHost, |windows_cpu_topology_impl|::WindowsCpuTopologyHost>(builder, windows_arm64);
-    Build::bind_native::<|windows_cpu_topology_impl|::WindowsCpuTopologyIo::get_logical_processor_information>(
+    Build::bind_native::<|windows_cpu_io|::WindowsCpuTopologyIo::get_logical_processor_information>(
         builder,
         windows_x86_64,
         |native|::ForeignBinding::DllImport {
@@ -17,7 +18,7 @@ machine configure(
             }
         }
     );
-    Build::bind_native::<|windows_cpu_topology_impl|::WindowsCpuTopologyIo::get_logical_processor_information>(
+    Build::bind_native::<|windows_cpu_io|::WindowsCpuTopologyIo::get_logical_processor_information>(
         builder,
         windows_arm64,
         |native|::ForeignBinding::DllImport {
@@ -27,14 +28,14 @@ machine configure(
             }
         }
     );
-    Build::bind_native::<|windows_cpu_topology_impl|::WindowsCpuTopologyIo::get_system_info>(
+    Build::bind_native::<|windows_cpu_io|::WindowsCpuTopologyIo::get_system_info>(
         builder,
         windows_x86_64,
         |native|::ForeignBinding::DllImport {
             import: |native|::DllImport::PeByName { library: "kernel32.dll", export: "GetSystemInfo" }
         }
     );
-    Build::bind_native::<|windows_cpu_topology_impl|::WindowsCpuTopologyIo::get_system_info>(
+    Build::bind_native::<|windows_cpu_io|::WindowsCpuTopologyIo::get_system_info>(
         builder,
         windows_arm64,
         |native|::ForeignBinding::DllImport {

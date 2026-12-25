@@ -1,0 +1,18 @@
+use {omega}/language/core/concurrency/wait_wake.omg as core_wait;
+
+public boundary trait DarwinCpuTopologyIo {
+    machine sysctlbyname(
+        name: @[u8; 32],
+        oldp: @mutable u64,
+        oldlenp: @mutable u64,
+        newp: u64,
+        newlen: u64
+    ) -> i32
+        reaches |core_wait|::WaitWake;
+
+    // Darwin `_SC_NPROCESSORS_ONLN` is 58.
+    machine sysconf(
+        name: i32
+    ) -> i64
+        reaches |core_wait|::WaitWake;
+}

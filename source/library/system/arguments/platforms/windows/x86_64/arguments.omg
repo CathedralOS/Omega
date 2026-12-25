@@ -1,6 +1,5 @@
+use arguments/platforms/windows/x86_64/arguments_io.omg as windows_x64_args_io;
 use arguments/arguments.omg;
-use calling/calling.omg as abi;
-use calling/platforms/windows/x86_64/calling.omg as windows_abi;
 use {omega}/language/core/authority/process_authority.omg as process;
 
 // Win32 Kernel32 command-line queries.
@@ -8,19 +7,6 @@ use {omega}/language/core/authority/process_authority.omg as process;
 //   `LPSTR lstrcpynA(LPSTR lpString1, LPCSTR lpString2, int iMaxLength)`
 // `lstrcpynA` always copies at most `max_length - 1` bytes and NUL-terminates
 // `destination`, so the checked adapter never dereferences a raw address.
-boundary trait WindowsX64CommandLineIo: |abi|::Calling<|windows_abi|::WindowsX64ScalarCalling> {
-    machine get_command_line_a(
-    ) -> u64
-        reaches |process|::ProcessArguments;
-
-    machine copy_cstr_a(
-        destination: @mutable [u8; 4096],
-        source: u64,
-        max_length: i32
-    ) -> u64
-        requires max_length > 0 && max_length <= 4096
-        reaches |process|::ProcessArguments;
-}
 
 data ChunkStep {
     copied: u64;
@@ -33,7 +19,7 @@ public WindowsX64CommandLine satisfies |arguments|::CommandLine {
     ) -> u64
         ensures result <= out_line.length
         reaches |process|::ProcessArguments {
-        let cmd_ptr: u64 = WindowsX64CommandLineIo::get_command_line_a();
+        let cmd_ptr: u64 = |windows_x64_args_io|::WindowsX64CommandLineIo::get_command_line_a();
         let capacity: u64 = out_line.length;
         transition cmd_ptr != 0 && capacity > 0 {
             true -> run_copy(out_line, cmd_ptr, capacity),
@@ -118,7 +104,7 @@ public WindowsX64CommandLine satisfies |arguments|::CommandLine {
             reaches |process|::ProcessArguments {
             let max_len: i32 = (limit + 1) as i32;
             mutable chunk: [u8; 4096];
-            let copied: u64 = WindowsX64CommandLineIo::copy_cstr_a(@mutable chunk, cmd_ptr + written, max_len);
+            let copied: u64 = |windows_x64_args_io|::WindowsX64CommandLineIo::copy_cstr_a(@mutable chunk, cmd_ptr + written, max_len);
             transition copied != 0 {
                 true -> scan_chunk(@chunk, out_line, written, limit),
                 false -> (ChunkStep { copied: 0, more: false })

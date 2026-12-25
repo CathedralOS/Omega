@@ -1,3 +1,4 @@
+use virtual_memory/platforms/windows/x86_64/virtual_memory_io.omg as windows_x64_vm_io;
 use virtual_memory/pages.omg;
 use virtual_memory/virtual_memory.omg as vm;
 use {omega}/language/core/memory/backing.omg;
@@ -5,30 +6,6 @@ use {omega}/language/core/memory/region.omg;
 
 // Windows `kernel32.dll` `VirtualAlloc` / `VirtualFree`, shared by `windows_x86_64` and `windows_arm64`.
 // MEM_COMMIT | MEM_RESERVE = 0x3000 = 12288; PAGE_READWRITE = 0x04 = 4; MEM_RELEASE = 0x8000 = 32768.
-boundary trait WindowsVirtualMemoryIo {
-    machine virtual_protect(
-        base: u64,
-        length: u64,
-        protection: u32,
-        prior: @mutable u32
-    ) -> i32
-        reaches |vm|::OsPageMemory;
-
-    machine virtual_alloc(
-        address: u64,
-        size: u64,
-        allocation_type: u32,
-        protect: u32
-    ) -> u64
-        reaches |vm|::OsPageMemory;
-
-    machine virtual_free(
-        address: u64,
-        size: u64,
-        free_type: u32
-    ) -> i32
-        reaches |vm|::OsPageMemory;
-}
 
 public WindowsVirtualMemory satisfies |vm|::VirtualMemoryHost {
     machine try_allocate(
@@ -46,7 +23,7 @@ public WindowsVirtualMemory satisfies |vm|::VirtualMemoryHost {
         ) -> |vm|::VirtualMemoryResult
             requires aligned >= 4096u64
             reaches |vm|::OsPageMemory {
-            let base: u64 = WindowsVirtualMemoryIo::virtual_alloc(0u64, aligned, 12288u32, 4u32);
+            let base: u64 = |windows_x64_vm_io|::WindowsVirtualMemoryIo::virtual_alloc(0u64, aligned, 12288u32, 4u32);
             transition base != 0u64 {
                 true -> check_extent(base, aligned),
                 false -> |vm|::VirtualMemoryResult::Failed { code: -12i32 }
@@ -78,7 +55,7 @@ public WindowsVirtualMemory satisfies |vm|::VirtualMemoryHost {
             base: u64
         ) -> |vm|::VirtualMemoryResult
             reaches |vm|::OsPageMemory {
-            let _ok: i32 = WindowsVirtualMemoryIo::virtual_free(base, 0u64, 32768u32);
+            let _ok: i32 = |windows_x64_vm_io|::WindowsVirtualMemoryIo::virtual_free(base, 0u64, 32768u32);
             |vm|::VirtualMemoryResult::Failed { code: -12i32 }
         }
     }
@@ -99,20 +76,13 @@ public WindowsVirtualMemory satisfies |vm|::VirtualMemoryHost {
             base: u64
         )
             reaches |vm|::OsPageMemory {
-            let _ok: i32 = WindowsVirtualMemoryIo::virtual_free(base, 0u64, 32768u32);
+            let _ok: i32 = |windows_x64_vm_io|::WindowsVirtualMemoryIo::virtual_free(base, 0u64, 32768u32);
         }
 
         machine noop()
             reaches none {
         }
     }
-}
-
-boundary trait PageGeometry {
-    machine query(
-        info: @mutable [u64; 6]
-    )
-        reaches |vm|::OsPageMemory;
 }
 
 WindowsPages satisfies |pages|::NativePages {
@@ -128,7 +98,7 @@ WindowsPages satisfies |pages|::NativePages {
     ) -> u64
         reaches |vm|::OsPageMemory {
         mutable info: [u64; 6];
-        PageGeometry::query(@mutable info);
+        |windows_x64_vm_io|::PageGeometry::query(@mutable info);
         info[0] >> 32
     }
 
@@ -136,7 +106,7 @@ WindowsPages satisfies |pages|::NativePages {
         length: u64
     ) -> u64
         reaches |vm|::OsPageMemory {
-        WindowsVirtualMemoryIo::virtual_alloc(0, length, 8192, 1)
+        |windows_x64_vm_io|::WindowsVirtualMemoryIo::virtual_alloc(0, length, 8192, 1)
     }
 
     machine writable(
@@ -146,7 +116,12 @@ WindowsPages satisfies |pages|::NativePages {
         reaches |vm|::OsPageMemory {
         // Recommitting already committed pages need not restore their access.
         mutable prior: u32;
-        WindowsVirtualMemoryIo::virtual_alloc(base, length, 4096, 4) == base && WindowsVirtualMemoryIo::virtual_protect(base, length, 4, @mutable prior) != 0
+        |windows_x64_vm_io|::WindowsVirtualMemoryIo::virtual_alloc(base, length, 4096, 4) == base && |windows_x64_vm_io|::WindowsVirtualMemoryIo::virtual_protect(
+            base,
+            length,
+            4,
+            @mutable prior
+        ) != 0
     }
 
     machine restrict_pages(
@@ -157,9 +132,9 @@ WindowsPages satisfies |pages|::NativePages {
         reaches |vm|::OsPageMemory {
         mutable prior: u32;
         transition protection {
-            |pages|::Protection::Decommit -> WindowsVirtualMemoryIo::virtual_free(base, length, 16384) != 0,
-            |pages|::Protection::ReadOnly -> WindowsVirtualMemoryIo::virtual_protect(base, length, 2, @mutable prior) != 0,
-            |pages|::Protection::NoAccess -> WindowsVirtualMemoryIo::virtual_protect(base, length, 1, @mutable prior) != 0
+            |pages|::Protection::Decommit -> |windows_x64_vm_io|::WindowsVirtualMemoryIo::virtual_free(base, length, 16384) != 0,
+            |pages|::Protection::ReadOnly -> |windows_x64_vm_io|::WindowsVirtualMemoryIo::virtual_protect(base, length, 2, @mutable prior) != 0,
+            |pages|::Protection::NoAccess -> |windows_x64_vm_io|::WindowsVirtualMemoryIo::virtual_protect(base, length, 1, @mutable prior) != 0
         }
     }
 
@@ -168,6 +143,6 @@ WindowsPages satisfies |pages|::NativePages {
         length: u64
     ) -> bool8
         reaches |vm|::OsPageMemory {
-        WindowsVirtualMemoryIo::virtual_free(base, 0, 32768) != 0
+        |windows_x64_vm_io|::WindowsVirtualMemoryIo::virtual_free(base, 0, 32768) != 0
     }
 }

@@ -1,31 +1,9 @@
+use loader/platforms/windows/loader_io.omg as windows_loader_io;
 use {omega}/language/core/authority/native_execution_authority.omg as images;
 use {omega}/language/core/memory/unsafe.omg as trust;
 use filesystem/filesystem_host.omg as paths;
 use loader/loader.omg;
 use text/platforms/windows/utf8.omg;
-boundary trait Imports {
-    machine open<const PathUnits: u64>(
-        path: @[u16; PathUnits],
-        file: u64,
-        flags: u32
-    ) -> u64
-        requires PathUnits > 0 && path[PathUnits - 1] == 0 && file == 0 && flags == 2304
-        blocks?
-        reaches |images|::NativeImageLoad + |trust|::ForeignCodeExecution;
-
-    machine symbol(
-        handle: u64,
-        name: @[u8; 512]
-    ) -> u64
-        blocks?
-        reaches |images|::NativeImageLoad + |trust|::ForeignCodeExecution;
-
-    machine close(
-        handle: u64
-    ) -> i32
-        blocks?
-        reaches |images|::NativeImageLoad + |trust|::ForeignCodeExecution;
-}
 
 machine load_small(
     raw_path: @[u8]
@@ -36,7 +14,7 @@ machine load_small(
     let count: i64 = |utf8|::to_terminated_utf16(raw_path, @mutable wide[..]);
     wide[2047] = 0;
     transition count > 0 {
-        true -> blocks? Imports::open::<2048>(@wide, 0, 2304),
+        true -> blocks? |windows_loader_io|::Imports::open::<2048>(@wide, 0, 2304),
         false -> 0
     }
 }
@@ -50,7 +28,7 @@ machine load_large(
     let count: i64 = |utf8|::to_terminated_utf16(raw_path, @mutable wide[..]);
     wide[32767] = 0;
     transition count > 0 {
-        true -> blocks? Imports::open::<32768>(@wide, 0, 2304),
+        true -> blocks? |windows_loader_io|::Imports::open::<32768>(@wide, 0, 2304),
         false -> 0
     }
 }
@@ -79,7 +57,7 @@ WindowsLoader satisfies |loader|::NativeLoader {
     ) -> u64
         blocks?
         reaches |images|::NativeImageLoad + |trust|::ForeignCodeExecution {
-        blocks? Imports::symbol(handle, name)
+        blocks? |windows_loader_io|::Imports::symbol(handle, name)
     }
 
     machine release(
@@ -87,7 +65,7 @@ WindowsLoader satisfies |loader|::NativeLoader {
     ) -> bool8
         blocks?
         reaches |images|::NativeImageLoad + |trust|::ForeignCodeExecution {
-        let status: i32 = blocks? Imports::close(handle);
+        let status: i32 = blocks? |windows_loader_io|::Imports::close(handle);
         status != 0
     }
 }

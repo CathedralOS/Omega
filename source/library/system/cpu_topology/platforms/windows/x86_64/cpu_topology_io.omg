@@ -1,0 +1,16 @@
+use {omega}/language/core/concurrency/wait_wake.omg as core_wait;
+
+public boundary trait WindowsCpuTopologyIo {
+    machine get_logical_processor_information(
+        buffer: @mutable [u64; 1024],
+        returned_length: @mutable u32
+    ) -> i32
+        reaches |core_wait|::WaitWake;
+
+    // 64-bit Windows SYSTEM_INFO is 48 bytes (8-byte aligned); `dwNumberOfProcessors`
+    // occupies bytes 32..36 (low 32 bits of element 4 in `[u64; 6]`).
+    machine get_system_info(
+        info: @mutable [u64; 6]
+    )
+        reaches |core_wait|::WaitWake;
+}

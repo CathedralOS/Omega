@@ -1,22 +1,8 @@
+use arguments/platforms/wasm/wasm64_wasi/arguments_io.omg as wasm64_wasi_args_io;
 use arguments/arguments.omg;
-use calling/calling.omg as abi;
-use calling/platforms/wasm/wasm64_wasi/calling.omg as wasm64_abi;
 use {omega}/language/core/authority/process_authority.omg as process;
 
 // WASI Preview 1 `args_sizes_get` / `args_get` command-line and argv reader.
-public boundary trait Wasm64WasiArgumentsIo: |abi|::Calling<|wasm64_abi|::Wasm64WasiCalling> {
-    machine args_sizes_get(
-        argc: u32,
-        argv_buf_size: u32
-    ) -> i32
-        reaches |process|::ProcessArguments;
-
-    machine args_get(
-        argv: u32,
-        argv_buf: u32
-    ) -> i32
-        reaches |process|::ProcessArguments;
-}
 
 machine wasi64_read_command_line_slice(
     out_line: @mutable [u8]
@@ -30,7 +16,7 @@ machine wasi64_read_command_line_slice(
     transition argc_raw != 0u64 && argc_raw <= 4294967295u64 && size_raw != 0u64 && size_raw <= 4294967295u64 {
         false -> 0u64,
         true -> {
-            let rc_sizes: i32 = Wasm64WasiArgumentsIo::args_sizes_get(argc_raw as u32, size_raw as u32);
+            let rc_sizes: i32 = |wasm64_wasi_args_io|::Wasm64WasiArgumentsIo::args_sizes_get(argc_raw as u32, size_raw as u32);
             let argc: u32 = argc_buf[0u64];
             let buf_size: u32 = size_buf[0u64];
             transition rc_sizes != 0i32 || argc == 0u32 || buf_size == 0u32 || argc > 256u32 || buf_size > 4096u32 {
@@ -55,7 +41,7 @@ machine wasi64_read_command_line_slice(
         transition ptrs_raw != 0u64 && ptrs_raw <= 4294967295u64 && raw_raw != 0u64 && raw_raw <= 4294967295u64 {
             false -> 0u64,
             true -> {
-                let rc: i32 = Wasm64WasiArgumentsIo::args_get(ptrs_raw as u32, raw_raw as u32);
+                let rc: i32 = |wasm64_wasi_args_io|::Wasm64WasiArgumentsIo::args_get(ptrs_raw as u32, raw_raw as u32);
                 transition rc != 0i32 {
                     true -> 0u64,
                     false -> format_joined(@raw_buf, buf_size, out_line, 0u64, 0u64, false)
@@ -127,7 +113,7 @@ public Wasm64WasiArgumentReader satisfies |arguments|::ProcessArgumentReader {
         transition argc_raw != 0u64 && argc_raw <= 4294967295u64 && size_raw != 0u64 && size_raw <= 4294967295u64 {
             false -> (|arguments|::ArgumentRead::Error),
             true -> {
-                let rc_sizes: i32 = Wasm64WasiArgumentsIo::args_sizes_get(argc_raw as u32, size_raw as u32);
+                let rc_sizes: i32 = |wasm64_wasi_args_io|::Wasm64WasiArgumentsIo::args_sizes_get(argc_raw as u32, size_raw as u32);
                 let argc: u32 = argc_buf[0u64];
                 let buf_size: u32 = size_buf[0u64];
                 transition rc_sizes != 0i32 {
@@ -179,7 +165,7 @@ public Wasm64WasiArgumentReader satisfies |arguments|::ProcessArgumentReader {
             transition ptrs_raw != 0u64 && ptrs_raw <= 4294967295u64 && raw_raw != 0u64 && raw_raw <= 4294967295u64 {
                 false -> (|arguments|::ArgumentRead::Error),
                 true -> {
-                    let rc: i32 = Wasm64WasiArgumentsIo::args_get(ptrs_raw as u32, raw_raw as u32);
+                    let rc: i32 = |wasm64_wasi_args_io|::Wasm64WasiArgumentsIo::args_get(ptrs_raw as u32, raw_raw as u32);
                     transition rc != 0i32 {
                         true -> (|arguments|::ArgumentRead::Error),
                         false -> find_arg(@raw_buf, buf_size, index, output, 0u64, 0u64)

@@ -1,3 +1,5 @@
+use process_list/platforms/linux/x86_64/process_list_io.omg as linux_x86_proc_io;
+use process_list/platforms/linux/arm64/process_list_io.omg as linux_arm64_proc_io;
 use {omega}/language/core/process/external_binding.omg as native;
 use process_list/process_list.omg as listing;
 use process_list/platforms/linux/x86_64/process_list.omg as x86;
@@ -6,16 +8,16 @@ use process_list/platforms/linux/arm64/process_list.omg as arm;
 machine configure(
     builder: @mutable BuildPlan
 ) {
-    Build::bind_native::<|x86|::X86ProcIo::getpid>(builder, linux_x86_64, |native|::ForeignBinding::Syscall { number: 39 });
-    Build::bind_native::<|x86|::X86ProcIo::openat>(builder, linux_x86_64, |native|::ForeignBinding::Syscall { number: 257 });
-    Build::bind_native::<|x86|::X86ProcIo::getdents64>(builder, linux_x86_64, |native|::ForeignBinding::Syscall { number: 217 });
-    Build::bind_native::<|x86|::X86ProcIo::read>(builder, linux_x86_64, |native|::ForeignBinding::Syscall { number: 0 });
-    Build::bind_native::<|x86|::X86ProcIo::close>(builder, linux_x86_64, |native|::ForeignBinding::Syscall { number: 3 });
+    Build::bind_native::<|linux_x86_proc_io|::X86ProcIo::getpid>(builder, linux_x86_64, |native|::ForeignBinding::Syscall { number: 39 });
+    Build::bind_native::<|linux_x86_proc_io|::X86ProcIo::openat>(builder, linux_x86_64, |native|::ForeignBinding::Syscall { number: 257 });
+    Build::bind_native::<|linux_x86_proc_io|::X86ProcIo::getdents64>(builder, linux_x86_64, |native|::ForeignBinding::Syscall { number: 217 });
+    Build::bind_native::<|linux_x86_proc_io|::X86ProcIo::read>(builder, linux_x86_64, |native|::ForeignBinding::Syscall { number: 0 });
+    Build::bind_native::<|linux_x86_proc_io|::X86ProcIo::close>(builder, linux_x86_64, |native|::ForeignBinding::Syscall { number: 3 });
     Build::select_provider::<|listing|::ProcessListHost, |x86|::LinuxX86ProcessList>(builder, linux_x86_64);
-    Build::bind_native::<|arm|::Arm64ProcIo::getpid>(builder, linux_arm64, |native|::ForeignBinding::Syscall { number: 172 });
-    Build::bind_native::<|arm|::Arm64ProcIo::openat>(builder, linux_arm64, |native|::ForeignBinding::Syscall { number: 56 });
-    Build::bind_native::<|arm|::Arm64ProcIo::getdents64>(builder, linux_arm64, |native|::ForeignBinding::Syscall { number: 61 });
-    Build::bind_native::<|arm|::Arm64ProcIo::read>(builder, linux_arm64, |native|::ForeignBinding::Syscall { number: 63 });
-    Build::bind_native::<|arm|::Arm64ProcIo::close>(builder, linux_arm64, |native|::ForeignBinding::Syscall { number: 57 });
+    Build::bind_native::<|linux_arm64_proc_io|::Arm64ProcIo::getpid>(builder, linux_arm64, |native|::ForeignBinding::Syscall { number: 172 });
+    Build::bind_native::<|linux_arm64_proc_io|::Arm64ProcIo::openat>(builder, linux_arm64, |native|::ForeignBinding::Syscall { number: 56 });
+    Build::bind_native::<|linux_arm64_proc_io|::Arm64ProcIo::getdents64>(builder, linux_arm64, |native|::ForeignBinding::Syscall { number: 61 });
+    Build::bind_native::<|linux_arm64_proc_io|::Arm64ProcIo::read>(builder, linux_arm64, |native|::ForeignBinding::Syscall { number: 63 });
+    Build::bind_native::<|linux_arm64_proc_io|::Arm64ProcIo::close>(builder, linux_arm64, |native|::ForeignBinding::Syscall { number: 57 });
     Build::select_provider::<|listing|::ProcessListHost, |arm|::LinuxArm64ProcessList>(builder, linux_arm64);
 }

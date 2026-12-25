@@ -1,194 +1,13 @@
-use calling/calling.omg as abi;
+use filesystem/platforms/linux/arm64/posix_filesystem_io.omg as linux_arm64_fs_io;
 use filesystem/platforms/linux/posix_filesystem_native.omg as linux_fs;
-use calling/platforms/posix/byte_view_calling.omg as byte_views;
 use {omega}/language/core/authority/filesystem_authority.omg as authority;
 
 // Linux arm64 POSIX filesystem raw syscall boundary traits. The shared
 // adapters live in `filesystem/platforms/linux/posix_filesystem_native.omg`. `filesystem/platforms/linux/bindings.omg`
 // binds each leaf to its arm64 system call number.
 
-boundary trait PosixFilesystemLinuxArm64ByteViews: |abi|::Calling<|byte_views|::LinuxArm64ByteViewCalling> {
-    machine read(
-        fd: i32,
-        buffer: @mutable [u8]
-    ) -> i64
-        reaches |authority|::FilesystemContentRead;
-
-    machine write(
-        fd: i32,
-        bytes: @[u8]
-    ) -> i64
-        reaches |authority|::FilesystemContentWrite;
-
-    machine pread64(
-        fd: i32,
-        buffer: @mutable [u8],
-        offset: i64
-    ) -> i64
-        reaches |authority|::FilesystemContentRead;
-
-    machine pwrite64(
-        fd: i32,
-        bytes: @[u8],
-        offset: i64
-    ) -> i64
-        reaches |authority|::FilesystemContentWrite;
-
-    machine readlinkat(
-        dirfd: i32,
-        path: @[u8; 4096],
-        buffer: @mutable [u8]
-    ) -> i64
-        reaches |authority|::FilesystemMetadataQuery;
-
-    machine getdents64(
-        fd: i32,
-        buffer: @mutable [u8]
-    ) -> i64
-        reaches |authority|::DirectoryEnumeration;
-}
-
 // Linux arm64 writes its 128-byte kernel stat record into the front of
 // system's shared 144-byte stat buffer (`PosixFilesystem::stat_buf`).
-boundary trait PosixFilesystemLinuxArm64Metadata: |abi|::Calling<|byte_views|::LinuxArm64ByteViewCalling> {
-    machine newfstatat(
-        dirfd: i32,
-        path: @[u8; 4096],
-        buffer: @mutable [u8; 144],
-        flags: i32
-    ) -> i32
-        reaches |authority|::FilesystemMetadataQuery;
-
-    machine fstat(
-        fd: i32,
-        buffer: @mutable [u8; 144]
-    ) -> i32
-        reaches |authority|::FilesystemMetadataQuery;
-}
-
-boundary trait PosixFilesystemLinuxArm64: |abi|::Calling<|byte_views|::LinuxArm64ByteViewCalling> {
-    machine openat(
-        dirfd: i32,
-        path: @[u8; 4096],
-        flags: i32,
-        mode: i32
-    ) -> i32
-        reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation;
-
-    machine close(
-        fd: i32
-    ) -> i32
-        reaches none;
-
-    machine lseek(
-        fd: i32,
-        offset: i64,
-        whence: i32
-    ) -> i64
-        reaches none;
-
-    machine mkdirat(
-        dirfd: i32,
-        path: @[u8; 4096],
-        mode: i32
-    ) -> i32
-        reaches |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation;
-
-    machine unlinkat(
-        dirfd: i32,
-        path: @[u8; 4096],
-        flags: i32
-    ) -> i32
-        reaches |authority|::FilesystemNamespaceMutation;
-
-    machine fchmodat(
-        dirfd: i32,
-        path: @[u8; 4096],
-        mode: u32
-    ) -> i32
-        reaches |authority|::FilesystemMetadataMutation;
-
-    machine fchmod(
-        fd: i32,
-        mode: u32
-    ) -> i32
-        reaches |authority|::FilesystemMetadataMutation;
-
-    machine renameat(
-        from_dirfd: i32,
-        from: @[u8; 4096],
-        to_dirfd: i32,
-        to: @[u8; 4096]
-    ) -> i32
-        reaches |authority|::FilesystemNamespaceMutation;
-
-    machine linkat(
-        from_dirfd: i32,
-        from: @[u8; 4096],
-        to_dirfd: i32,
-        to: @[u8; 4096],
-        flags: i32
-    ) -> i32
-        reaches |authority|::FilesystemNamespaceMutation;
-
-    machine symlinkat(
-        target: @[u8; 4096],
-        link_dirfd: i32,
-        link: @[u8; 4096]
-    ) -> i32
-        reaches |authority|::FilesystemNamespaceMutation;
-
-    machine ftruncate(
-        fd: i32,
-        length: i64
-    ) -> i32
-        reaches |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation;
-
-    machine utimensat(
-        dirfd: i32,
-        path: u64,
-        times: @[u8; 32],
-        flags: i32
-    ) -> i32
-        reaches |authority|::FilesystemMetadataMutation;
-
-    machine fsync(
-        fd: i32
-    ) -> i32
-        reaches none;
-
-    machine fdatasync(
-        fd: i32
-    ) -> i32
-        reaches none;
-
-    machine dup(
-        fd: i32
-    ) -> i32
-        reaches none;
-
-    machine flock(
-        fd: i32,
-        operation: i32
-    ) -> i32
-        reaches none;
-
-    machine fchownat(
-        dirfd: i32,
-        path: @[u8; 4096],
-        uid: i32,
-        gid: i32,
-        flags: i32
-    ) -> i32
-        reaches |authority|::FilesystemMetadataMutation;
-
-    machine fchown(
-        fd: i32,
-        uid: i32,
-        gid: i32
-    ) -> i32
-        reaches |authority|::FilesystemMetadataMutation;
-}
 
 public LinuxArm64PosixFilesystemIo satisfies |linux_fs|::LinuxPosixFilesystemIo {
     machine read(
@@ -196,7 +15,7 @@ public LinuxArm64PosixFilesystemIo satisfies |linux_fs|::LinuxPosixFilesystemIo 
         buffer: @mutable [u8]
     ) -> i64
         reaches |authority|::FilesystemContentRead {
-        PosixFilesystemLinuxArm64ByteViews::read(fd, buffer)
+        |linux_arm64_fs_io|::PosixFilesystemLinuxArm64ByteViews::read(fd, buffer)
     }
 
     machine write(
@@ -204,7 +23,7 @@ public LinuxArm64PosixFilesystemIo satisfies |linux_fs|::LinuxPosixFilesystemIo 
         bytes: @[u8]
     ) -> i64
         reaches |authority|::FilesystemContentWrite {
-        PosixFilesystemLinuxArm64ByteViews::write(fd, bytes)
+        |linux_arm64_fs_io|::PosixFilesystemLinuxArm64ByteViews::write(fd, bytes)
     }
 
     machine pread64(
@@ -213,7 +32,7 @@ public LinuxArm64PosixFilesystemIo satisfies |linux_fs|::LinuxPosixFilesystemIo 
         offset: i64
     ) -> i64
         reaches |authority|::FilesystemContentRead {
-        PosixFilesystemLinuxArm64ByteViews::pread64(fd, buffer, offset)
+        |linux_arm64_fs_io|::PosixFilesystemLinuxArm64ByteViews::pread64(fd, buffer, offset)
     }
 
     machine pwrite64(
@@ -222,7 +41,7 @@ public LinuxArm64PosixFilesystemIo satisfies |linux_fs|::LinuxPosixFilesystemIo 
         offset: i64
     ) -> i64
         reaches |authority|::FilesystemContentWrite {
-        PosixFilesystemLinuxArm64ByteViews::pwrite64(fd, bytes, offset)
+        |linux_arm64_fs_io|::PosixFilesystemLinuxArm64ByteViews::pwrite64(fd, bytes, offset)
     }
 
     machine readlinkat(
@@ -231,7 +50,7 @@ public LinuxArm64PosixFilesystemIo satisfies |linux_fs|::LinuxPosixFilesystemIo 
         buffer: @mutable [u8]
     ) -> i64
         reaches |authority|::FilesystemMetadataQuery {
-        PosixFilesystemLinuxArm64ByteViews::readlinkat(dirfd, path, buffer)
+        |linux_arm64_fs_io|::PosixFilesystemLinuxArm64ByteViews::readlinkat(dirfd, path, buffer)
     }
 
     machine getdents64(
@@ -239,7 +58,7 @@ public LinuxArm64PosixFilesystemIo satisfies |linux_fs|::LinuxPosixFilesystemIo 
         buffer: @mutable [u8]
     ) -> i64
         reaches |authority|::DirectoryEnumeration {
-        PosixFilesystemLinuxArm64ByteViews::getdents64(fd, buffer)
+        |linux_arm64_fs_io|::PosixFilesystemLinuxArm64ByteViews::getdents64(fd, buffer)
     }
 
     machine openat(
@@ -249,14 +68,14 @@ public LinuxArm64PosixFilesystemIo satisfies |linux_fs|::LinuxPosixFilesystemIo 
         mode: i32
     ) -> i32
         reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation {
-        PosixFilesystemLinuxArm64::openat(dirfd, path, flags, mode)
+        |linux_arm64_fs_io|::PosixFilesystemLinuxArm64::openat(dirfd, path, flags, mode)
     }
 
     machine close(
         fd: i32
     ) -> i32
         reaches none {
-        PosixFilesystemLinuxArm64::close(fd)
+        |linux_arm64_fs_io|::PosixFilesystemLinuxArm64::close(fd)
     }
 
     machine lseek(
@@ -265,7 +84,7 @@ public LinuxArm64PosixFilesystemIo satisfies |linux_fs|::LinuxPosixFilesystemIo 
         whence: i32
     ) -> i64
         reaches none {
-        PosixFilesystemLinuxArm64::lseek(fd, offset, whence)
+        |linux_arm64_fs_io|::PosixFilesystemLinuxArm64::lseek(fd, offset, whence)
     }
 
     machine mkdirat(
@@ -274,7 +93,7 @@ public LinuxArm64PosixFilesystemIo satisfies |linux_fs|::LinuxPosixFilesystemIo 
         mode: i32
     ) -> i32
         reaches |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation {
-        PosixFilesystemLinuxArm64::mkdirat(dirfd, path, mode)
+        |linux_arm64_fs_io|::PosixFilesystemLinuxArm64::mkdirat(dirfd, path, mode)
     }
 
     machine unlinkat(
@@ -283,7 +102,7 @@ public LinuxArm64PosixFilesystemIo satisfies |linux_fs|::LinuxPosixFilesystemIo 
         flags: i32
     ) -> i32
         reaches |authority|::FilesystemNamespaceMutation {
-        PosixFilesystemLinuxArm64::unlinkat(dirfd, path, flags)
+        |linux_arm64_fs_io|::PosixFilesystemLinuxArm64::unlinkat(dirfd, path, flags)
     }
 
     machine fchmodat(
@@ -292,7 +111,7 @@ public LinuxArm64PosixFilesystemIo satisfies |linux_fs|::LinuxPosixFilesystemIo 
         mode: u32
     ) -> i32
         reaches |authority|::FilesystemMetadataMutation {
-        PosixFilesystemLinuxArm64::fchmodat(dirfd, path, mode)
+        |linux_arm64_fs_io|::PosixFilesystemLinuxArm64::fchmodat(dirfd, path, mode)
     }
 
     machine fchmod(
@@ -300,7 +119,7 @@ public LinuxArm64PosixFilesystemIo satisfies |linux_fs|::LinuxPosixFilesystemIo 
         mode: u32
     ) -> i32
         reaches |authority|::FilesystemMetadataMutation {
-        PosixFilesystemLinuxArm64::fchmod(fd, mode)
+        |linux_arm64_fs_io|::PosixFilesystemLinuxArm64::fchmod(fd, mode)
     }
 
     machine renameat(
@@ -310,7 +129,7 @@ public LinuxArm64PosixFilesystemIo satisfies |linux_fs|::LinuxPosixFilesystemIo 
         to: @[u8; 4096]
     ) -> i32
         reaches |authority|::FilesystemNamespaceMutation {
-        PosixFilesystemLinuxArm64::renameat(from_dirfd, from, to_dirfd, to)
+        |linux_arm64_fs_io|::PosixFilesystemLinuxArm64::renameat(from_dirfd, from, to_dirfd, to)
     }
 
     machine linkat(
@@ -321,7 +140,7 @@ public LinuxArm64PosixFilesystemIo satisfies |linux_fs|::LinuxPosixFilesystemIo 
         flags: i32
     ) -> i32
         reaches |authority|::FilesystemNamespaceMutation {
-        PosixFilesystemLinuxArm64::linkat(from_dirfd, from, to_dirfd, to, flags)
+        |linux_arm64_fs_io|::PosixFilesystemLinuxArm64::linkat(from_dirfd, from, to_dirfd, to, flags)
     }
 
     machine symlinkat(
@@ -330,7 +149,7 @@ public LinuxArm64PosixFilesystemIo satisfies |linux_fs|::LinuxPosixFilesystemIo 
         link: @[u8; 4096]
     ) -> i32
         reaches |authority|::FilesystemNamespaceMutation {
-        PosixFilesystemLinuxArm64::symlinkat(target, link_dirfd, link)
+        |linux_arm64_fs_io|::PosixFilesystemLinuxArm64::symlinkat(target, link_dirfd, link)
     }
 
     machine newfstatat(
@@ -340,7 +159,7 @@ public LinuxArm64PosixFilesystemIo satisfies |linux_fs|::LinuxPosixFilesystemIo 
         flags: i32
     ) -> i32
         reaches |authority|::FilesystemMetadataQuery {
-        PosixFilesystemLinuxArm64Metadata::newfstatat(dirfd, path, buffer, flags)
+        |linux_arm64_fs_io|::PosixFilesystemLinuxArm64Metadata::newfstatat(dirfd, path, buffer, flags)
     }
 
     machine fstat(
@@ -348,7 +167,7 @@ public LinuxArm64PosixFilesystemIo satisfies |linux_fs|::LinuxPosixFilesystemIo 
         buffer: @mutable [u8; 144]
     ) -> i32
         reaches |authority|::FilesystemMetadataQuery {
-        PosixFilesystemLinuxArm64Metadata::fstat(fd, buffer)
+        |linux_arm64_fs_io|::PosixFilesystemLinuxArm64Metadata::fstat(fd, buffer)
     }
 
     machine ftruncate(
@@ -356,7 +175,7 @@ public LinuxArm64PosixFilesystemIo satisfies |linux_fs|::LinuxPosixFilesystemIo 
         length: i64
     ) -> i32
         reaches |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation {
-        PosixFilesystemLinuxArm64::ftruncate(fd, length)
+        |linux_arm64_fs_io|::PosixFilesystemLinuxArm64::ftruncate(fd, length)
     }
 
     machine utimensat(
@@ -366,28 +185,28 @@ public LinuxArm64PosixFilesystemIo satisfies |linux_fs|::LinuxPosixFilesystemIo 
         flags: i32
     ) -> i32
         reaches |authority|::FilesystemMetadataMutation {
-        PosixFilesystemLinuxArm64::utimensat(dirfd, path, times, flags)
+        |linux_arm64_fs_io|::PosixFilesystemLinuxArm64::utimensat(dirfd, path, times, flags)
     }
 
     machine fsync(
         fd: i32
     ) -> i32
         reaches none {
-        PosixFilesystemLinuxArm64::fsync(fd)
+        |linux_arm64_fs_io|::PosixFilesystemLinuxArm64::fsync(fd)
     }
 
     machine fdatasync(
         fd: i32
     ) -> i32
         reaches none {
-        PosixFilesystemLinuxArm64::fdatasync(fd)
+        |linux_arm64_fs_io|::PosixFilesystemLinuxArm64::fdatasync(fd)
     }
 
     machine dup(
         fd: i32
     ) -> i32
         reaches none {
-        PosixFilesystemLinuxArm64::dup(fd)
+        |linux_arm64_fs_io|::PosixFilesystemLinuxArm64::dup(fd)
     }
 
     machine flock(
@@ -395,7 +214,7 @@ public LinuxArm64PosixFilesystemIo satisfies |linux_fs|::LinuxPosixFilesystemIo 
         operation: i32
     ) -> i32
         reaches none {
-        PosixFilesystemLinuxArm64::flock(fd, operation)
+        |linux_arm64_fs_io|::PosixFilesystemLinuxArm64::flock(fd, operation)
     }
 
     machine fchownat(
@@ -406,7 +225,7 @@ public LinuxArm64PosixFilesystemIo satisfies |linux_fs|::LinuxPosixFilesystemIo 
         flags: i32
     ) -> i32
         reaches |authority|::FilesystemMetadataMutation {
-        PosixFilesystemLinuxArm64::fchownat(dirfd, path, uid, gid, flags)
+        |linux_arm64_fs_io|::PosixFilesystemLinuxArm64::fchownat(dirfd, path, uid, gid, flags)
     }
 
     machine fchown(
@@ -415,6 +234,6 @@ public LinuxArm64PosixFilesystemIo satisfies |linux_fs|::LinuxPosixFilesystemIo 
         gid: i32
     ) -> i32
         reaches |authority|::FilesystemMetadataMutation {
-        PosixFilesystemLinuxArm64::fchown(fd, uid, gid)
+        |linux_arm64_fs_io|::PosixFilesystemLinuxArm64::fchown(fd, uid, gid)
     }
 }

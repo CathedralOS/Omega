@@ -1,3 +1,5 @@
+use virtual_memory/platforms/linux/arm64/virtual_memory_io.omg as linux_arm64_vm_io;
+use virtual_memory/platforms/linux/x86_64/virtual_memory_io.omg as linux_x64_vm_io;
 use virtual_memory/pages.omg;
 use {omega}/language/core/memory/backing.omg;
 use {omega}/language/core/memory/region.omg;
@@ -18,50 +20,18 @@ machine configure(
         linux_arm64
     );
     Build::select_provider::<|virtual_memory|::VirtualMemoryHost, |linux_x86_64_virtual_memory_impl|::LinuxX64VirtualMemory>(builder, linux_x86_64);
-    Build::bind_native::<|linux_x86_64_virtual_memory_impl|::LinuxX64VirtualMemoryIo::mmap>(
-        builder,
-        linux_x86_64,
-        |native|::ForeignBinding::Syscall { number: 9 }
-    );
-    Build::bind_native::<|linux_x86_64_virtual_memory_impl|::LinuxX64VirtualMemoryIo::munmap>(
-        builder,
-        linux_x86_64,
-        |native|::ForeignBinding::Syscall { number: 11 }
-    );
+    Build::bind_native::<|linux_x64_vm_io|::LinuxX64VirtualMemoryIo::mmap>(builder, linux_x86_64, |native|::ForeignBinding::Syscall { number: 9 });
+    Build::bind_native::<|linux_x64_vm_io|::LinuxX64VirtualMemoryIo::munmap>(builder, linux_x86_64, |native|::ForeignBinding::Syscall { number: 11 });
     Build::select_provider::<|virtual_memory|::VirtualMemoryHost, |linux_arm64_virtual_memory_impl|::LinuxArm64VirtualMemory>(builder, linux_arm64);
-    Build::bind_native::<|linux_arm64_virtual_memory_impl|::LinuxArm64VirtualMemoryIo::mmap>(
-        builder,
-        linux_arm64,
-        |native|::ForeignBinding::Syscall { number: 222 }
-    );
-    Build::bind_native::<|linux_arm64_virtual_memory_impl|::LinuxArm64VirtualMemoryIo::munmap>(
-        builder,
-        linux_arm64,
-        |native|::ForeignBinding::Syscall { number: 215 }
-    );
+    Build::bind_native::<|linux_arm64_vm_io|::LinuxArm64VirtualMemoryIo::mmap>(builder, linux_arm64, |native|::ForeignBinding::Syscall { number: 222 });
+    Build::bind_native::<|linux_arm64_vm_io|::LinuxArm64VirtualMemoryIo::munmap>(builder, linux_arm64, |native|::ForeignBinding::Syscall { number: 215 });
     Build::select_provider::<|pages|::NativePages, |linux_x86_64_virtual_memory_impl|::LinuxX64Pages>(builder, linux_x86_64);
-    Build::bind_native::<|linux_x86_64_virtual_memory_impl|::LinuxX64VirtualMemoryIo::mprotect>(
-        builder,
-        linux_x86_64,
-        |native|::ForeignBinding::Syscall { number: 10 }
-    );
-    Build::bind_native::<|linux_x86_64_virtual_memory_impl|::LinuxX64VirtualMemoryIo::madvise>(
-        builder,
-        linux_x86_64,
-        |native|::ForeignBinding::Syscall { number: 28 }
-    );
+    Build::bind_native::<|linux_x64_vm_io|::LinuxX64VirtualMemoryIo::mprotect>(builder, linux_x86_64, |native|::ForeignBinding::Syscall { number: 10 });
+    Build::bind_native::<|linux_x64_vm_io|::LinuxX64VirtualMemoryIo::madvise>(builder, linux_x86_64, |native|::ForeignBinding::Syscall { number: 28 });
     Build::select_provider::<|pages|::NativePages, |linux_arm64_virtual_memory_impl|::LinuxArm64Pages>(builder, linux_arm64);
-    Build::bind_native::<|linux_arm64_virtual_memory_impl|::LinuxArm64VirtualMemoryIo::mprotect>(
-        builder,
-        linux_arm64,
-        |native|::ForeignBinding::Syscall { number: 226 }
-    );
-    Build::bind_native::<|linux_arm64_virtual_memory_impl|::LinuxArm64VirtualMemoryIo::madvise>(
-        builder,
-        linux_arm64,
-        |native|::ForeignBinding::Syscall { number: 233 }
-    );
-    Build::bind_native::<|linux_arm64_virtual_memory_impl|::PageGeometry::query>(
+    Build::bind_native::<|linux_arm64_vm_io|::LinuxArm64VirtualMemoryIo::mprotect>(builder, linux_arm64, |native|::ForeignBinding::Syscall { number: 226 });
+    Build::bind_native::<|linux_arm64_vm_io|::LinuxArm64VirtualMemoryIo::madvise>(builder, linux_arm64, |native|::ForeignBinding::Syscall { number: 233 });
+    Build::bind_native::<|linux_arm64_vm_io|::PageGeometry::query>(
         builder,
         linux_arm64,
         |native|::ForeignBinding::DllImport {

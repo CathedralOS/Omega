@@ -1,3 +1,4 @@
+use virtual_memory/platforms/windows/x86_64/virtual_memory_io.omg as windows_x64_vm_io;
 use virtual_memory/pages.omg;
 use {omega}/language/core/memory/backing.omg;
 use {omega}/language/core/memory/region.omg;
@@ -18,28 +19,28 @@ machine configure(
     );
     Build::select_provider::<|virtual_memory|::VirtualMemoryHost, |windows_virtual_memory_impl|::WindowsVirtualMemory>(builder, windows_x86_64);
     Build::select_provider::<|virtual_memory|::VirtualMemoryHost, |windows_virtual_memory_impl|::WindowsVirtualMemory>(builder, windows_arm64);
-    Build::bind_native::<|windows_virtual_memory_impl|::WindowsVirtualMemoryIo::virtual_alloc>(
+    Build::bind_native::<|windows_x64_vm_io|::WindowsVirtualMemoryIo::virtual_alloc>(
         builder,
         windows_x86_64,
         |native|::ForeignBinding::DllImport {
             import: |native|::DllImport::PeByName { library: "kernel32.dll", export: "VirtualAlloc" }
         }
     );
-    Build::bind_native::<|windows_virtual_memory_impl|::WindowsVirtualMemoryIo::virtual_alloc>(
+    Build::bind_native::<|windows_x64_vm_io|::WindowsVirtualMemoryIo::virtual_alloc>(
         builder,
         windows_arm64,
         |native|::ForeignBinding::DllImport {
             import: |native|::DllImport::PeByName { library: "kernel32.dll", export: "VirtualAlloc" }
         }
     );
-    Build::bind_native::<|windows_virtual_memory_impl|::WindowsVirtualMemoryIo::virtual_free>(
+    Build::bind_native::<|windows_x64_vm_io|::WindowsVirtualMemoryIo::virtual_free>(
         builder,
         windows_x86_64,
         |native|::ForeignBinding::DllImport {
             import: |native|::DllImport::PeByName { library: "kernel32.dll", export: "VirtualFree" }
         }
     );
-    Build::bind_native::<|windows_virtual_memory_impl|::WindowsVirtualMemoryIo::virtual_free>(
+    Build::bind_native::<|windows_x64_vm_io|::WindowsVirtualMemoryIo::virtual_free>(
         builder,
         windows_arm64,
         |native|::ForeignBinding::DllImport {
@@ -47,7 +48,7 @@ machine configure(
         }
     );
     Build::select_provider::<|pages|::NativePages, |windows_virtual_memory_impl|::WindowsPages>(builder, windows_x86_64);
-    Build::bind_native::<|windows_virtual_memory_impl|::WindowsVirtualMemoryIo::virtual_protect>(
+    Build::bind_native::<|windows_x64_vm_io|::WindowsVirtualMemoryIo::virtual_protect>(
         builder,
         windows_x86_64,
         |native|::ForeignBinding::DllImport {
@@ -55,21 +56,21 @@ machine configure(
         }
     );
     Build::select_provider::<|pages|::NativePages, |windows_virtual_memory_impl|::WindowsPages>(builder, windows_arm64);
-    Build::bind_native::<|windows_virtual_memory_impl|::WindowsVirtualMemoryIo::virtual_protect>(
+    Build::bind_native::<|windows_x64_vm_io|::WindowsVirtualMemoryIo::virtual_protect>(
         builder,
         windows_arm64,
         |native|::ForeignBinding::DllImport {
             import: |native|::DllImport::PeByName { library: "kernel32.dll", export: "VirtualProtect" }
         }
     );
-    Build::bind_native::<|windows_virtual_memory_impl|::PageGeometry::query>(
+    Build::bind_native::<|windows_x64_vm_io|::PageGeometry::query>(
         builder,
         windows_arm64,
         |native|::ForeignBinding::DllImport {
             import: |native|::DllImport::PeByName { library: "kernel32.dll", export: "GetSystemInfo" }
         }
     );
-    Build::bind_native::<|windows_virtual_memory_impl|::PageGeometry::query>(
+    Build::bind_native::<|windows_x64_vm_io|::PageGeometry::query>(
         builder,
         windows_x86_64,
         |native|::ForeignBinding::DllImport {

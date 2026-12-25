@@ -1,3 +1,6 @@
+use arguments/platforms/wasm/wasm32_wasi_p2/arguments_io.omg as wasm32_wasi_p2_args_io;
+use arguments/platforms/wasm/wasm32_wasi/arguments_io.omg as wasm32_wasi_args_io;
+use arguments/platforms/wasm/wasm64_wasi/arguments_io.omg as wasm64_wasi_args_io;
 use {omega}/language/core/process/external_binding.omg as native;
 use arguments/arguments.omg;
 use arguments/platforms/wasm/wasm32_wasi_p2/arguments_impl.omg as wasm32_wasi_p2_arguments_impl;
@@ -10,14 +13,14 @@ machine configure(
     Build::select_provider::<|arguments|::CommandLine, |wasm32_wasi_arguments_impl|::Wasm32WasiCommandLine>(builder, wasm32_wasi);
     Build::select_provider::<|arguments|::ProcessArgumentReader, |wasm32_wasi_arguments_impl|::Wasm32WasiArgumentReader>(builder, wasm32_wasi);
     Build::select_provider::<|arguments|::ProcessEnvironmentReader, |arguments|::UnsupportedProcessEnvironment>(builder, wasm32_wasi);
-    Build::bind_native::<|wasm32_wasi_arguments_impl|::Wasm32WasiArgumentsIo::args_sizes_get>(
+    Build::bind_native::<|wasm32_wasi_args_io|::Wasm32WasiArgumentsIo::args_sizes_get>(
         builder,
         wasm32_wasi,
         |native|::ForeignBinding::DllImport {
             import: |native|::DllImport::WasmImport { module: "wasi_snapshot_preview1", name: "args_sizes_get" }
         }
     );
-    Build::bind_native::<|wasm32_wasi_arguments_impl|::Wasm32WasiArgumentsIo::args_get>(
+    Build::bind_native::<|wasm32_wasi_args_io|::Wasm32WasiArgumentsIo::args_get>(
         builder,
         wasm32_wasi,
         |native|::ForeignBinding::DllImport {
@@ -27,14 +30,14 @@ machine configure(
     Build::select_provider::<|arguments|::CommandLine, |wasm64_wasi_arguments_impl|::Wasm64WasiCommandLine>(builder, wasm64_wasi);
     Build::select_provider::<|arguments|::ProcessArgumentReader, |wasm64_wasi_arguments_impl|::Wasm64WasiArgumentReader>(builder, wasm64_wasi);
     Build::select_provider::<|arguments|::ProcessEnvironmentReader, |arguments|::UnsupportedProcessEnvironment>(builder, wasm64_wasi);
-    Build::bind_native::<|wasm64_wasi_arguments_impl|::Wasm64WasiArgumentsIo::args_sizes_get>(
+    Build::bind_native::<|wasm64_wasi_args_io|::Wasm64WasiArgumentsIo::args_sizes_get>(
         builder,
         wasm64_wasi,
         |native|::ForeignBinding::DllImport {
             import: |native|::DllImport::WasmImport { module: "wasi_snapshot_preview1", name: "args_sizes_get" }
         }
     );
-    Build::bind_native::<|wasm64_wasi_arguments_impl|::Wasm64WasiArgumentsIo::args_get>(
+    Build::bind_native::<|wasm64_wasi_args_io|::Wasm64WasiArgumentsIo::args_get>(
         builder,
         wasm64_wasi,
         |native|::ForeignBinding::DllImport {
@@ -44,21 +47,21 @@ machine configure(
     Build::select_provider::<|arguments|::CommandLine, |wasm32_wasi_p2_arguments_impl|::Wasm32WasiP2CommandLine>(builder, wasm32_wasi_p2);
     Build::select_provider::<|arguments|::ProcessArgumentReader, |wasm32_wasi_p2_arguments_impl|::Wasm32WasiP2ArgumentReader>(builder, wasm32_wasi_p2);
     Build::select_provider::<|arguments|::ProcessEnvironmentReader, |arguments|::UnsupportedProcessEnvironment>(builder, wasm32_wasi_p2);
-    Build::bind_native::<|wasm32_wasi_p2_arguments_impl|::Wasm32WasiP2ArgumentsIo::get_arguments>(
+    Build::bind_native::<|wasm32_wasi_p2_args_io|::Wasm32WasiP2ArgumentsIo::get_arguments>(
         builder,
         wasm32_wasi_p2,
         |native|::ForeignBinding::DllImport {
             import: |native|::DllImport::WasmImport { module: "wasi:cli/environment@0.2.0", name: "get-arguments" }
         }
     );
-    Build::bind_native::<|wasm32_wasi_p2_arguments_impl|::Wasm32WasiP2ArgumentsIo::read_u32>(
+    Build::bind_native::<|wasm32_wasi_p2_args_io|::Wasm32WasiP2ArgumentsIo::read_u32>(
         builder,
         wasm32_wasi_p2,
         |native|::ForeignBinding::DllImport {
             import: |native|::DllImport::WasmImport { module: "__omega_cabi_mem", name: "read_u32" }
         }
     );
-    Build::bind_native::<|wasm32_wasi_p2_arguments_impl|::Wasm32WasiP2ArgumentsIo::copy_bytes>(
+    Build::bind_native::<|wasm32_wasi_p2_args_io|::Wasm32WasiP2ArgumentsIo::copy_bytes>(
         builder,
         wasm32_wasi_p2,
         |native|::ForeignBinding::DllImport {

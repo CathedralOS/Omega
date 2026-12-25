@@ -1,0 +1,26 @@
+use {omega}/language/core/authority/native_execution_authority.omg as images;
+use {omega}/language/core/memory/unsafe.omg as trust;
+
+public boundary trait Imports {
+    machine open<const PathUnits: u64>(
+        path: @[u16; PathUnits],
+        file: u64,
+        flags: u32
+    ) -> u64
+        requires PathUnits > 0 && path[PathUnits - 1] == 0 && file == 0 && flags == 2304
+        blocks?
+        reaches |images|::NativeImageLoad + |trust|::ForeignCodeExecution;
+
+    machine symbol(
+        handle: u64,
+        name: @[u8; 512]
+    ) -> u64
+        blocks?
+        reaches |images|::NativeImageLoad + |trust|::ForeignCodeExecution;
+
+    machine close(
+        handle: u64
+    ) -> i32
+        blocks?
+        reaches |images|::NativeImageLoad + |trust|::ForeignCodeExecution;
+}

@@ -1,0 +1,71 @@
+use {omega}/language/core/memory/unsafe.omg as native_borrow;
+use strip_pool/strip_pool_state.omg as strip_state;
+use worker_pool/worker_pool_state.omg as pool_state;
+use {omega}/language/core/concurrency/wait_wake.omg as core_wait;
+
+public boundary trait LinuxThreadEntry {
+    machine run(
+        pool: @|pool_state|::WorkerPoolState
+    ) -> u64
+        reaches |core_wait|::WaitWake
+        blocks?
+        terminates?;
+}
+
+public boundary trait LinuxFloatSliceThreadEntry {
+    machine run(
+        pool: @|pool_state|::WorkerPoolState
+    ) -> u64
+        reaches |core_wait|::WaitWake + |native_borrow|::RawMemoryRead + |native_borrow|::RawMemoryWrite
+        blocks?
+        terminates?;
+}
+
+public boundary trait LinuxThreadIo {
+    machine pthread_create_slice_worker<const Entry: LinuxFloatSliceThreadEntry::run>(
+        thread_out: @mutable u64,
+        attributes: u64,
+        native callback start_routine from Entry,
+        argument: @|pool_state|::WorkerPoolState
+    ) -> i32
+        reaches |core_wait|::WaitWake;
+
+    machine pthread_create<const Entry: LinuxThreadEntry::run>(
+        thread_out: @mutable u64,
+        attributes: u64,
+        native callback start_routine from Entry,
+        argument: @|pool_state|::WorkerPoolState
+    ) -> i32
+        reaches |core_wait|::WaitWake;
+
+    machine pthread_join(
+        handle: u64,
+        retval: u64
+    ) -> i32
+        reaches |core_wait|::WaitWake
+        blocks?;
+
+    // Linux `_SC_NPROCESSORS_ONLN` is 84.
+    machine sysconf(
+        name: i32
+    ) -> i64
+        reaches |core_wait|::WaitWake;
+}
+
+public boundary trait LinuxStripThreadEntry {
+    machine run(
+        slot: @mutable |strip_state|::StripWorkerSlot
+    ) -> u64
+        reaches none
+        terminates?;
+}
+
+public boundary trait LinuxStripThreadIo {
+    machine pthread_create_strip<const Entry: LinuxStripThreadEntry::run>(
+        thread_out: @mutable u64,
+        attributes: u64,
+        native callback start_routine from Entry,
+        argument: @mutable |strip_state|::StripWorkerSlot
+    ) -> i32
+        reaches |core_wait|::WaitWake;
+}

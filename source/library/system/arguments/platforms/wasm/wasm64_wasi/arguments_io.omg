@@ -1,0 +1,17 @@
+use calling/calling.omg as abi;
+use calling/platforms/wasm/wasm64_wasi/calling.omg as wasm64_abi;
+use {omega}/language/core/authority/process_authority.omg as process;
+
+public boundary trait Wasm64WasiArgumentsIo: |abi|::Calling<|wasm64_abi|::Wasm64WasiCalling> {
+    machine args_sizes_get(
+        argc: u32,
+        argv_buf_size: u32
+    ) -> i32
+        reaches |process|::ProcessArguments;
+
+    machine args_get(
+        argv: u32,
+        argv_buf: u32
+    ) -> i32
+        reaches |process|::ProcessArguments;
+}

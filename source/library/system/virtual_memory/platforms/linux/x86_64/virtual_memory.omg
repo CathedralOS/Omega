@@ -1,44 +1,12 @@
+use virtual_memory/platforms/linux/x86_64/virtual_memory_io.omg as linux_x64_vm_io;
 use virtual_memory/pages.omg;
-use calling/calling.omg as abi;
 use virtual_memory/platforms/linux/virtual_memory.omg as linux_vm;
-use calling/platforms/posix/byte_view_calling.omg as byte_views;
 use virtual_memory/virtual_memory.omg as vm;
 use {omega}/language/core/memory/backing.omg;
 use {omega}/language/core/memory/region.omg;
 
 // Linux x86-64 raw `mmap` (SYS 9) and `munmap` (SYS 11).
 // PROT_READ | PROT_WRITE = 3; MAP_PRIVATE | MAP_ANONYMOUS = 0x22 = 34; fd = -1.
-boundary trait LinuxX64VirtualMemoryIo: |abi|::Calling<|byte_views|::LinuxX86ByteViewCalling> {
-    machine mprotect(
-        base: u64,
-        length: u64,
-        protection: i32
-    ) -> i64
-        reaches |vm|::OsPageMemory;
-
-    machine madvise(
-        base: u64,
-        length: u64,
-        advice: i32
-    ) -> i64
-        reaches |vm|::OsPageMemory;
-
-    machine mmap(
-        addr: u64,
-        len: u64,
-        prot: u64,
-        flags: u64,
-        fd: i64,
-        offset: u64
-    ) -> i64
-        reaches |vm|::OsPageMemory;
-
-    machine munmap(
-        addr: u64,
-        len: u64
-    ) -> i64
-        reaches |vm|::OsPageMemory;
-}
 
 LinuxX64VirtualMemorySyscalls satisfies |linux_vm|::VirtualMemoryIo {
     machine mmap(
@@ -50,7 +18,7 @@ LinuxX64VirtualMemorySyscalls satisfies |linux_vm|::VirtualMemoryIo {
         offset: u64
     ) -> i64
         reaches |vm|::OsPageMemory {
-        LinuxX64VirtualMemoryIo::mmap(addr, length, prot, flags, fd, offset)
+        |linux_x64_vm_io|::LinuxX64VirtualMemoryIo::mmap(addr, length, prot, flags, fd, offset)
     }
 
     machine munmap(
@@ -58,7 +26,7 @@ LinuxX64VirtualMemorySyscalls satisfies |linux_vm|::VirtualMemoryIo {
         length: u64
     ) -> i64
         reaches |vm|::OsPageMemory {
-        LinuxX64VirtualMemoryIo::munmap(addr, length)
+        |linux_x64_vm_io|::LinuxX64VirtualMemoryIo::munmap(addr, length)
     }
 }
 
@@ -85,7 +53,7 @@ LinuxX64Pages satisfies |pages|::NativePages {
     ) -> bool8
         reaches |vm|::OsPageMemory {
         // MADV_DONTNEED restores demand-zero pages on private anonymous mappings.
-        LinuxX64VirtualMemoryIo::madvise(base, length, 4) == 0
+        |linux_x64_vm_io|::LinuxX64VirtualMemoryIo::madvise(base, length, 4) == 0
     }
 
     machine page_size(
@@ -99,7 +67,7 @@ LinuxX64Pages satisfies |pages|::NativePages {
         length: u64
     ) -> u64
         reaches |vm|::OsPageMemory {
-        let mapped: i64 = LinuxX64VirtualMemoryIo::mmap(0, length, 0, 34, -1, 0);
+        let mapped: i64 = |linux_x64_vm_io|::LinuxX64VirtualMemoryIo::mmap(0, length, 0, 34, -1, 0);
         transition mapped > 0 {
             true -> mapped as u64,
             false -> 0
@@ -111,7 +79,7 @@ LinuxX64Pages satisfies |pages|::NativePages {
         length: u64
     ) -> bool8
         reaches |vm|::OsPageMemory {
-        LinuxX64VirtualMemoryIo::mprotect(base, length, 3) == 0
+        |linux_x64_vm_io|::LinuxX64VirtualMemoryIo::mprotect(base, length, 3) == 0
     }
 
     machine restrict_pages(
@@ -121,9 +89,14 @@ LinuxX64Pages satisfies |pages|::NativePages {
     ) -> bool8
         reaches |vm|::OsPageMemory {
         transition protection {
-            |pages|::Protection::Decommit -> LinuxX64VirtualMemoryIo::mprotect(base, length, 0) == 0 && LinuxX64VirtualMemoryIo::madvise(base, length, 4) == 0,
-            |pages|::Protection::ReadOnly -> LinuxX64VirtualMemoryIo::mprotect(base, length, 1) == 0,
-            |pages|::Protection::NoAccess -> LinuxX64VirtualMemoryIo::mprotect(base, length, 0) == 0
+            |pages|::Protection::Decommit ->
+                |linux_x64_vm_io|::LinuxX64VirtualMemoryIo::mprotect(base, length, 0) == 0 && |linux_x64_vm_io|::LinuxX64VirtualMemoryIo::madvise(
+                    base,
+                    length,
+                    4
+                ) == 0,
+            |pages|::Protection::ReadOnly -> |linux_x64_vm_io|::LinuxX64VirtualMemoryIo::mprotect(base, length, 1) == 0,
+            |pages|::Protection::NoAccess -> |linux_x64_vm_io|::LinuxX64VirtualMemoryIo::mprotect(base, length, 0) == 0
         }
     }
 
@@ -132,6 +105,6 @@ LinuxX64Pages satisfies |pages|::NativePages {
         length: u64
     ) -> bool8
         reaches |vm|::OsPageMemory {
-        LinuxX64VirtualMemoryIo::munmap(base, length) == 0
+        |linux_x64_vm_io|::LinuxX64VirtualMemoryIo::munmap(base, length) == 0
     }
 }

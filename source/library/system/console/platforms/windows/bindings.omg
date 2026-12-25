@@ -1,3 +1,5 @@
+use console/platforms/windows/arm64/console_io.omg as windows_arm64_console_io;
+use console/platforms/windows/x86_64/console_io.omg as windows_x64_console_io;
 use console/stderr_io.omg;
 use console/terminal.omg;
 use console/platforms/windows/terminal.omg as tty;
@@ -93,126 +95,126 @@ machine configure(
         }
     );
 
-    Build::bind_native::<|windows_x86_64_console_impl|::WindowsConsoleIo::write>(
+    Build::bind_native::<|windows_x64_console_io|::WindowsConsoleIo::write>(
         builder,
         windows_x86_64,
         |native|::ForeignBinding::DllImport {
             import: |native|::DllImport::PeByName { library: "msvcrt.dll", export: "_write" }
         }
     );
-    Build::bind_native::<|windows_x86_64_console_impl|::WindowsConsoleIo::read>(
+    Build::bind_native::<|windows_x64_console_io|::WindowsConsoleIo::read>(
         builder,
         windows_x86_64,
         |native|::ForeignBinding::DllImport {
             import: |native|::DllImport::PeByName { library: "msvcrt.dll", export: "_read" }
         }
     );
-    Build::bind_native::<|windows_x86_64_console_impl|::WindowsConsoleIo::set_input_mode>(
+    Build::bind_native::<|windows_x64_console_io|::WindowsConsoleIo::set_input_mode>(
         builder,
         windows_x86_64,
         |native|::ForeignBinding::DllImport {
             import: |native|::DllImport::PeByName { library: "msvcrt.dll", export: "_setmode" }
         }
     );
-    Build::bind_native::<|windows_x86_64_console_impl|::WindowsConsoleIo::set_output_mode>(
+    Build::bind_native::<|windows_x64_console_io|::WindowsConsoleIo::set_output_mode>(
         builder,
         windows_x86_64,
         |native|::ForeignBinding::DllImport {
             import: |native|::DllImport::PeByName { library: "msvcrt.dll", export: "_setmode" }
         }
     );
-    Build::bind_native::<|windows_x86_64_console_impl|::WindowsX64StdHandleIo::get_std_input_handle>(
+    Build::bind_native::<|windows_x64_console_io|::WindowsX64StdHandleIo::get_std_input_handle>(
         builder,
         windows_x86_64,
         |native|::ForeignBinding::DllImport {
             import: |native|::DllImport::PeByName { library: "kernel32.dll", export: "GetStdHandle" }
         }
     );
-    Build::bind_native::<|windows_x86_64_console_impl|::WindowsX64StdHandleIo::get_std_output_handle>(
+    Build::bind_native::<|windows_x64_console_io|::WindowsX64StdHandleIo::get_std_output_handle>(
         builder,
         windows_x86_64,
         |native|::ForeignBinding::DllImport {
             import: |native|::DllImport::PeByName { library: "kernel32.dll", export: "GetStdHandle" }
         }
     );
-    Build::bind_native::<|windows_x86_64_console_impl|::WindowsX64StdHandleIo::get_last_error>(
+    Build::bind_native::<|windows_x64_console_io|::WindowsX64StdHandleIo::get_last_error>(
         builder,
         windows_x86_64,
         |native|::ForeignBinding::DllImport {
             import: |native|::DllImport::PeByName { library: "kernel32.dll", export: "GetLastError" }
         }
     );
-    Build::bind_native::<|windows_x86_64_console_impl|::WindowsX64ConsoleTransferIo::read_file>(
+    Build::bind_native::<|windows_x64_console_io|::WindowsX64ConsoleTransferIo::read_file>(
         builder,
         windows_x86_64,
         |native|::ForeignBinding::DllImport {
             import: |native|::DllImport::PeByName { library: "kernel32.dll", export: "ReadFile" }
         }
     );
-    Build::bind_native::<|windows_x86_64_console_impl|::WindowsX64ConsoleTransferIo::write_file>(
+    Build::bind_native::<|windows_x64_console_io|::WindowsX64ConsoleTransferIo::write_file>(
         builder,
         windows_x86_64,
         |native|::ForeignBinding::DllImport {
             import: |native|::DllImport::PeByName { library: "kernel32.dll", export: "WriteFile" }
         }
     );
-    Build::bind_native::<|windows_arm64_console_impl|::WindowsArm64ConsoleIo::write>(
+    Build::bind_native::<|windows_arm64_console_io|::WindowsArm64ConsoleIo::write>(
         builder,
         windows_arm64,
         |native|::ForeignBinding::DllImport {
             import: |native|::DllImport::PeByName { library: "msvcrt.dll", export: "_write" }
         }
     );
-    Build::bind_native::<|windows_arm64_console_impl|::WindowsArm64ConsoleIo::read>(
+    Build::bind_native::<|windows_arm64_console_io|::WindowsArm64ConsoleIo::read>(
         builder,
         windows_arm64,
         |native|::ForeignBinding::DllImport {
             import: |native|::DllImport::PeByName { library: "msvcrt.dll", export: "_read" }
         }
     );
-    Build::bind_native::<|windows_arm64_console_impl|::WindowsArm64ConsoleIo::set_input_mode>(
+    Build::bind_native::<|windows_arm64_console_io|::WindowsArm64ConsoleIo::set_input_mode>(
         builder,
         windows_arm64,
         |native|::ForeignBinding::DllImport {
             import: |native|::DllImport::PeByName { library: "msvcrt.dll", export: "_setmode" }
         }
     );
-    Build::bind_native::<|windows_arm64_console_impl|::WindowsArm64ConsoleIo::set_output_mode>(
+    Build::bind_native::<|windows_arm64_console_io|::WindowsArm64ConsoleIo::set_output_mode>(
         builder,
         windows_arm64,
         |native|::ForeignBinding::DllImport {
             import: |native|::DllImport::PeByName { library: "msvcrt.dll", export: "_setmode" }
         }
     );
-    Build::bind_native::<|windows_arm64_console_impl|::WindowsArm64StdHandleIo::get_std_input_handle>(
+    Build::bind_native::<|windows_arm64_console_io|::WindowsArm64StdHandleIo::get_std_input_handle>(
         builder,
         windows_arm64,
         |native|::ForeignBinding::DllImport {
             import: |native|::DllImport::PeByName { library: "kernel32.dll", export: "GetStdHandle" }
         }
     );
-    Build::bind_native::<|windows_arm64_console_impl|::WindowsArm64StdHandleIo::get_std_output_handle>(
+    Build::bind_native::<|windows_arm64_console_io|::WindowsArm64StdHandleIo::get_std_output_handle>(
         builder,
         windows_arm64,
         |native|::ForeignBinding::DllImport {
             import: |native|::DllImport::PeByName { library: "kernel32.dll", export: "GetStdHandle" }
         }
     );
-    Build::bind_native::<|windows_arm64_console_impl|::WindowsArm64StdHandleIo::get_last_error>(
+    Build::bind_native::<|windows_arm64_console_io|::WindowsArm64StdHandleIo::get_last_error>(
         builder,
         windows_arm64,
         |native|::ForeignBinding::DllImport {
             import: |native|::DllImport::PeByName { library: "kernel32.dll", export: "GetLastError" }
         }
     );
-    Build::bind_native::<|windows_arm64_console_impl|::WindowsArm64StdHandleIo::read_file>(
+    Build::bind_native::<|windows_arm64_console_io|::WindowsArm64StdHandleIo::read_file>(
         builder,
         windows_arm64,
         |native|::ForeignBinding::DllImport {
             import: |native|::DllImport::PeByName { library: "kernel32.dll", export: "ReadFile" }
         }
     );
-    Build::bind_native::<|windows_arm64_console_impl|::WindowsArm64StdHandleIo::write_file>(
+    Build::bind_native::<|windows_arm64_console_io|::WindowsArm64StdHandleIo::write_file>(
         builder,
         windows_arm64,
         |native|::ForeignBinding::DllImport {

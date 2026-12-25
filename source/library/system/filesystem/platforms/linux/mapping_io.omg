@@ -1,0 +1,153 @@
+use virtual_memory/virtual_memory.omg as vm;
+use {omega}/language/core/authority/filesystem_authority.omg as authority;
+use calling/calling.omg as abi;
+use calling/platforms/posix/byte_view_calling.omg as views;
+
+public data Range [copy] {
+    base: u64;
+    length: u64;
+}
+
+public boundary trait X86Io: |abi|::Calling<|views|::LinuxX86ByteViewCalling> {
+    machine map(
+        hint: u64,
+        length: u64,
+        protection: u64,
+        flags: u64,
+        descriptor: i64,
+        offset: u64
+    ) -> i64
+        requires hint == 0 && protection == 1 && flags == 2
+        blocks?
+        reaches |vm|::OsPageMemory + |authority|::FilesystemContentRead;
+
+    machine unmap(
+        base: u64,
+        length: u64
+    ) -> i64
+        blocks?
+        reaches |vm|::OsPageMemory;
+
+    machine pid(
+    ) -> i32
+        reaches none;
+
+    machine read(
+        process: i32,
+        output: @Range,
+        outputs: u64,
+        source: @Range,
+        sources: u64,
+        flags: u64
+    ) -> i64
+        requires outputs == 1 && sources == 1 && flags == 0
+        blocks?
+        reaches |authority|::FilesystemContentRead;
+}
+
+public boundary trait WritableX86Io: |abi|::Calling<|views|::LinuxX86ByteViewCalling> {
+    machine map_shared(
+        hint: u64,
+        length: u64,
+        protection: u64,
+        flags: u64,
+        descriptor: i64,
+        offset: u64
+    ) -> i64
+        requires hint == 0 && protection == 3 && flags == 1
+        blocks?
+        reaches |vm|::OsPageMemory + |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite;
+
+    machine store(
+        process: i32,
+        source: @Range,
+        sources: u64,
+        output: @Range,
+        outputs: u64,
+        flags: u64
+    ) -> i64
+        requires outputs == 1 && sources == 1 && flags == 0
+        blocks?
+        reaches |authority|::FilesystemContentWrite;
+
+    machine flush(
+        base: u64,
+        length: u64,
+        flags: i32
+    ) -> i64
+        requires flags == 4
+        blocks?
+        reaches |authority|::FilesystemContentWrite;
+}
+
+public boundary trait Arm64Io: |abi|::Calling<|views|::LinuxArm64ByteViewCalling> {
+    machine map(
+        hint: u64,
+        length: u64,
+        protection: u64,
+        flags: u64,
+        descriptor: i64,
+        offset: u64
+    ) -> i64
+        requires hint == 0 && protection == 1 && flags == 2
+        blocks?
+        reaches |vm|::OsPageMemory + |authority|::FilesystemContentRead;
+
+    machine unmap(
+        base: u64,
+        length: u64
+    ) -> i64
+        blocks?
+        reaches |vm|::OsPageMemory;
+
+    machine pid(
+    ) -> i32
+        reaches none;
+
+    machine read(
+        process: i32,
+        output: @Range,
+        outputs: u64,
+        source: @Range,
+        sources: u64,
+        flags: u64
+    ) -> i64
+        requires outputs == 1 && sources == 1 && flags == 0
+        blocks?
+        reaches |authority|::FilesystemContentRead;
+}
+
+public boundary trait WritableArm64Io: |abi|::Calling<|views|::LinuxArm64ByteViewCalling> {
+    machine map_shared(
+        hint: u64,
+        length: u64,
+        protection: u64,
+        flags: u64,
+        descriptor: i64,
+        offset: u64
+    ) -> i64
+        requires hint == 0 && protection == 3 && flags == 1
+        blocks?
+        reaches |vm|::OsPageMemory + |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite;
+
+    machine store(
+        process: i32,
+        source: @Range,
+        sources: u64,
+        output: @Range,
+        outputs: u64,
+        flags: u64
+    ) -> i64
+        requires outputs == 1 && sources == 1 && flags == 0
+        blocks?
+        reaches |authority|::FilesystemContentWrite;
+
+    machine flush(
+        base: u64,
+        length: u64,
+        flags: i32
+    ) -> i64
+        requires flags == 4
+        blocks?
+        reaches |authority|::FilesystemContentWrite;
+}

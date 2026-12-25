@@ -1,3 +1,6 @@
+use time/platforms/wasm/wasm32_wasi_p2/clock_io.omg as wasm32_wasi_p2_clock_io;
+use time/platforms/wasm/wasm32_wasi/clock_io.omg as wasm32_wasi_clock_io;
+use time/platforms/wasm/wasm64_wasi/clock_io.omg as wasm64_wasi_clock_io;
 use {omega}/language/core/process/external_binding.omg as native;
 use time/clock.omg;
 use time/platforms/wasm/wasm32_wasi_p2/clock_impl.omg as wasm32_wasi_p2_clock_impl;
@@ -9,7 +12,7 @@ machine configure(
     builder: @mutable BuildPlan
 ) {
     Build::select_provider::<|clock|::Clock, |wasm32_wasi_clock_impl|::Wasm32WasiClock>(builder, wasm32_wasi);
-    Build::bind_native::<|wasm32_wasi_clock_impl|::Wasm32WasiClockIo::poll_oneoff_clock>(
+    Build::bind_native::<|wasm32_wasi_clock_io|::Wasm32WasiClockIo::poll_oneoff_clock>(
         builder,
         wasm32_wasi,
         |native|::ForeignBinding::DllImport {
@@ -17,7 +20,7 @@ machine configure(
         }
     );
     Build::select_provider::<|clock|::Clock, |wasm64_wasi_clock_impl|::Wasm64WasiClock>(builder, wasm64_wasi);
-    Build::bind_native::<|wasm64_wasi_clock_impl|::Wasm64WasiClockIo::poll_oneoff_clock>(
+    Build::bind_native::<|wasm64_wasi_clock_io|::Wasm64WasiClockIo::poll_oneoff_clock>(
         builder,
         wasm64_wasi,
         |native|::ForeignBinding::DllImport {
@@ -25,7 +28,7 @@ machine configure(
         }
     );
     Build::select_provider::<|clock|::Clock, |wasm32_wasi_p2_clock_impl|::Wasm32WasiP2Clock>(builder, wasm32_wasi_p2);
-    Build::bind_native::<|wasm32_wasi_p2_clock_impl|::Wasm32WasiP2ClockIo::subscribe_duration_clock>(
+    Build::bind_native::<|wasm32_wasi_p2_clock_io|::Wasm32WasiP2ClockIo::subscribe_duration_clock>(
         builder,
         wasm32_wasi_p2,
         |native|::ForeignBinding::DllImport {
@@ -35,14 +38,14 @@ machine configure(
             }
         }
     );
-    Build::bind_native::<|wasm32_wasi_p2_clock_impl|::Wasm32WasiP2ClockIo::pollable_block_clock>(
+    Build::bind_native::<|wasm32_wasi_p2_clock_io|::Wasm32WasiP2ClockIo::pollable_block_clock>(
         builder,
         wasm32_wasi_p2,
         |native|::ForeignBinding::DllImport {
             import: |native|::DllImport::WasmImport { module: "wasi:io/poll@0.2.0", name: "[method]pollable.block" }
         }
     );
-    Build::bind_native::<|wasm32_wasi_p2_clock_impl|::Wasm32WasiP2ClockIo::pollable_drop_clock>(
+    Build::bind_native::<|wasm32_wasi_p2_clock_io|::Wasm32WasiP2ClockIo::pollable_drop_clock>(
         builder,
         wasm32_wasi_p2,
         |native|::ForeignBinding::DllImport {
@@ -53,14 +56,14 @@ machine configure(
         }
     );
     Build::select_provider::<|time_host|::TimeHost, |wasm32_wasi_clock_impl|::Wasm32WasiTimeHost>(builder, wasm32_wasi);
-    Build::bind_native::<|wasm32_wasi_clock_impl|::Wasm32WasiClockIo::clock_time_get>(
+    Build::bind_native::<|wasm32_wasi_clock_io|::Wasm32WasiClockIo::clock_time_get>(
         builder,
         wasm32_wasi,
         |native|::ForeignBinding::DllImport {
             import: |native|::DllImport::WasmImport { module: "wasi_snapshot_preview1", name: "clock_time_get" }
         }
     );
-    Build::bind_native::<|wasm32_wasi_clock_impl|::Wasm32WasiClockIo::poll_oneoff_time>(
+    Build::bind_native::<|wasm32_wasi_clock_io|::Wasm32WasiClockIo::poll_oneoff_time>(
         builder,
         wasm32_wasi,
         |native|::ForeignBinding::DllImport {
@@ -68,14 +71,14 @@ machine configure(
         }
     );
     Build::select_provider::<|time_host|::TimeHost, |wasm64_wasi_clock_impl|::Wasm64WasiTimeHost>(builder, wasm64_wasi);
-    Build::bind_native::<|wasm64_wasi_clock_impl|::Wasm64WasiClockIo::clock_time_get>(
+    Build::bind_native::<|wasm64_wasi_clock_io|::Wasm64WasiClockIo::clock_time_get>(
         builder,
         wasm64_wasi,
         |native|::ForeignBinding::DllImport {
             import: |native|::DllImport::WasmImport { module: "wasi_snapshot_preview1", name: "clock_time_get" }
         }
     );
-    Build::bind_native::<|wasm64_wasi_clock_impl|::Wasm64WasiClockIo::poll_oneoff_time>(
+    Build::bind_native::<|wasm64_wasi_clock_io|::Wasm64WasiClockIo::poll_oneoff_time>(
         builder,
         wasm64_wasi,
         |native|::ForeignBinding::DllImport {
@@ -83,21 +86,21 @@ machine configure(
         }
     );
     Build::select_provider::<|time_host|::TimeHost, |wasm32_wasi_p2_clock_impl|::Wasm32WasiP2TimeHost>(builder, wasm32_wasi_p2);
-    Build::bind_native::<|wasm32_wasi_p2_clock_impl|::Wasm32WasiP2ClockIo::monotonic_now>(
+    Build::bind_native::<|wasm32_wasi_p2_clock_io|::Wasm32WasiP2ClockIo::monotonic_now>(
         builder,
         wasm32_wasi_p2,
         |native|::ForeignBinding::DllImport {
             import: |native|::DllImport::WasmImport { module: "wasi:clocks/monotonic-clock@0.2.0", name: "now" }
         }
     );
-    Build::bind_native::<|wasm32_wasi_p2_clock_impl|::Wasm32WasiP2ClockIo::wall_now>(
+    Build::bind_native::<|wasm32_wasi_p2_clock_io|::Wasm32WasiP2ClockIo::wall_now>(
         builder,
         wasm32_wasi_p2,
         |native|::ForeignBinding::DllImport {
             import: |native|::DllImport::WasmImport { module: "wasi:clocks/wall-clock@0.2.0", name: "now" }
         }
     );
-    Build::bind_native::<|wasm32_wasi_p2_clock_impl|::Wasm32WasiP2ClockIo::subscribe_duration_time>(
+    Build::bind_native::<|wasm32_wasi_p2_clock_io|::Wasm32WasiP2ClockIo::subscribe_duration_time>(
         builder,
         wasm32_wasi_p2,
         |native|::ForeignBinding::DllImport {
@@ -107,14 +110,14 @@ machine configure(
             }
         }
     );
-    Build::bind_native::<|wasm32_wasi_p2_clock_impl|::Wasm32WasiP2ClockIo::pollable_block_time>(
+    Build::bind_native::<|wasm32_wasi_p2_clock_io|::Wasm32WasiP2ClockIo::pollable_block_time>(
         builder,
         wasm32_wasi_p2,
         |native|::ForeignBinding::DllImport {
             import: |native|::DllImport::WasmImport { module: "wasi:io/poll@0.2.0", name: "[method]pollable.block" }
         }
     );
-    Build::bind_native::<|wasm32_wasi_p2_clock_impl|::Wasm32WasiP2ClockIo::pollable_drop_time>(
+    Build::bind_native::<|wasm32_wasi_p2_clock_io|::Wasm32WasiP2ClockIo::pollable_drop_time>(
         builder,
         wasm32_wasi_p2,
         |native|::ForeignBinding::DllImport {

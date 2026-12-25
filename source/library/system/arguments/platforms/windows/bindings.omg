@@ -1,3 +1,5 @@
+use arguments/platforms/windows/arm64/arguments_io.omg as windows_arm64_args_io;
+use arguments/platforms/windows/x86_64/arguments_io.omg as windows_x64_args_io;
 use arguments/platforms/windows/arguments_io.omg as windows_arguments_io;
 use {omega}/language/core/process/external_binding.omg as native;
 use arguments/arguments.omg;
@@ -96,14 +98,14 @@ machine configure(
         }
     );
     Build::select_provider::<|arguments|::ProcessEnvironmentReader, |windows_argv|::WindowsProcessEnvironment>(builder, windows_arm64);
-    Build::bind_native::<|windows_x86_64_arguments_impl|::WindowsX64CommandLineIo::get_command_line_a>(
+    Build::bind_native::<|windows_x64_args_io|::WindowsX64CommandLineIo::get_command_line_a>(
         builder,
         windows_x86_64,
         |native|::ForeignBinding::DllImport {
             import: |native|::DllImport::PeByName { library: "kernel32.dll", export: "GetCommandLineA" }
         }
     );
-    Build::bind_native::<|windows_x86_64_arguments_impl|::WindowsX64CommandLineIo::copy_cstr_a>(
+    Build::bind_native::<|windows_x64_args_io|::WindowsX64CommandLineIo::copy_cstr_a>(
         builder,
         windows_x86_64,
         |native|::ForeignBinding::DllImport {
@@ -111,14 +113,14 @@ machine configure(
         }
     );
     Build::select_provider::<|arguments|::CommandLine, |windows_x86_64_arguments_impl|::WindowsX64CommandLine>(builder, windows_x86_64);
-    Build::bind_native::<|windows_arm64_arguments_impl|::WindowsArm64CommandLineIo::get_command_line_a>(
+    Build::bind_native::<|windows_arm64_args_io|::WindowsArm64CommandLineIo::get_command_line_a>(
         builder,
         windows_arm64,
         |native|::ForeignBinding::DllImport {
             import: |native|::DllImport::PeByName { library: "kernel32.dll", export: "GetCommandLineA" }
         }
     );
-    Build::bind_native::<|windows_arm64_arguments_impl|::WindowsArm64CommandLineIo::copy_cstr_a>(
+    Build::bind_native::<|windows_arm64_args_io|::WindowsArm64CommandLineIo::copy_cstr_a>(
         builder,
         windows_arm64,
         |native|::ForeignBinding::DllImport {

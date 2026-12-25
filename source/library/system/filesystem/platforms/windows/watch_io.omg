@@ -1,0 +1,106 @@
+use {omega}/language/core/authority/filesystem_authority.omg as authority;
+
+public boundary trait Events {
+    machine open<const PathUnits: u64>(
+        path: @[u16; PathUnits],
+        access: u32,
+        sharing: u32,
+        security: u64,
+        disposition: u32,
+        flags: u32,
+        template: u64
+    ) -> u64
+        requires PathUnits > 0
+            && path[PathUnits - 1] == 0
+            && access == 1
+            && sharing == 7
+            && disposition == 3
+            && flags == 1107296256
+            && security == 0
+            && template == 0
+        blocks?
+        reaches |authority|::DirectoryEnumeration + |authority|::FilesystemMetadataQuery;
+
+    machine allocate(
+        flags: u32,
+        bytes: u64
+    ) -> u64
+        requires flags == 64 && bytes == 16416
+        reaches none;
+
+    machine release(
+        pointer: u64
+    ) -> u64
+        reaches none;
+
+    machine clear(
+        pointer: u64,
+        value: i32,
+        size: u64
+    ) -> u64
+        requires value == 0 && size == 32
+        reaches none;
+
+    machine submit(
+        handle: u64,
+        buffer: u64,
+        size: u32,
+        subtree: i32,
+        filter: u32,
+        returned: u64,
+        request: u64,
+        callback: u64
+    ) -> i32
+        requires subtree == 0 && filter == 3 && size == 16384 && returned == 0 && callback == 0
+        blocks?
+        reaches |authority|::DirectoryEnumeration + |authority|::FilesystemMetadataQuery;
+
+    machine wait(
+        handle: u64,
+        timeout_ms: u32
+    ) -> u32
+        blocks?
+        reaches |authority|::DirectoryEnumeration + |authority|::FilesystemMetadataQuery;
+
+    machine finish(
+        handle: u64,
+        request: u64,
+        count: @mutable u32,
+        wait_all: i32
+    ) -> i32
+        blocks?
+        reaches none;
+
+    machine cancel(
+        handle: u64,
+        request: u64
+    ) -> i32
+        blocks?
+        reaches none;
+
+    machine close(
+        handle: u64
+    ) -> i32
+        blocks?
+        reaches none;
+
+    machine header(
+        fields: @mutable [u32; 3],
+        pointer: u64,
+        size: u64
+    ) -> u64
+        requires size == 12
+        reaches none;
+
+    machine encode(
+        page: u32,
+        flags: u32,
+        source: u64,
+        units: i32,
+        destination: u64,
+        capacity: i32,
+        replacement: u64,
+        substituted: u64
+    ) -> i32
+        reaches none;
+}

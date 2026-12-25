@@ -1,0 +1,17 @@
+use calling/calling.omg as abi;
+use calling/platforms/windows/x86_64/calling.omg as windows_abi;
+use {omega}/language/core/authority/process_authority.omg as process;
+
+public boundary trait WindowsX64CommandLineIo: |abi|::Calling<|windows_abi|::WindowsX64ScalarCalling> {
+    machine get_command_line_a(
+    ) -> u64
+        reaches |process|::ProcessArguments;
+
+    machine copy_cstr_a(
+        destination: @mutable [u8; 4096],
+        source: u64,
+        max_length: i32
+    ) -> u64
+        requires max_length > 0 && max_length <= 4096
+        reaches |process|::ProcessArguments;
+}

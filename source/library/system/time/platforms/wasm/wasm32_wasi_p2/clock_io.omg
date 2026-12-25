@@ -1,0 +1,47 @@
+use calling/calling.omg as abi;
+use time/clock.omg;
+use calling/platforms/wasm/wasm32_wasi_p2/calling.omg as wasi_p2_abi;
+use time/time_host.omg;
+
+public boundary trait Wasm32WasiP2ClockIo: |abi|::Calling<|wasi_p2_abi|::Wasm32WasiP2Calling> {
+    machine monotonic_now(
+    ) -> u64
+        reaches |time_host|::TimeHost;
+
+    machine wall_now(
+        retptr: u32
+    )
+        reaches |time_host|::TimeHost;
+
+    machine subscribe_duration_clock(
+        duration: u64
+    ) -> u32
+        reaches |clock|::Clock;
+
+    machine pollable_block_clock(
+        pollable: u32
+    )
+        reaches |clock|::Clock
+        blocks?;
+
+    machine pollable_drop_clock(
+        pollable: u32
+    )
+        reaches |clock|::Clock;
+
+    machine subscribe_duration_time(
+        duration: u64
+    ) -> u32
+        reaches |time_host|::TimeHost;
+
+    machine pollable_block_time(
+        pollable: u32
+    )
+        reaches |time_host|::TimeHost
+        blocks?;
+
+    machine pollable_drop_time(
+        pollable: u32
+    )
+        reaches |time_host|::TimeHost;
+}

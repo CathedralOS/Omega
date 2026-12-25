@@ -4,6 +4,8 @@ use filesystem/platforms/posix/filesystem_host.omg as raw;
 use filesystem/platforms/posix/directory_records.omg as records;
 use {omega}/language/core/authority/filesystem_authority.omg as authority;
 use {omega}/language/core/numeric/numeric_conversion.omg as numeric;
+// Native libc boundary declarations used by POSIX filesystem operations.
+use filesystem/platforms/posix/posix_libc_io.omg;
 
 // Shared POSIX implementation of the portable `Filesystem` service.
 // Per-operation scratch lives in local `PosixFilesystem` values; raw OS calls
@@ -3527,28 +3529,16 @@ machine posix_filesystem_unlock(
 
 // `realpath` resolves into a private `PATH_MAX` buffer; bytes are copied into
 // the caller's slice only after verifying the resolved length fits.
-boundary trait PosixCanonicalLibc {
-    machine resolve(
-        path: @[u8; 4096],
-        output: @mutable [u8; 4096]
-    ) -> u64
-        reaches |authority|::FilesystemMetadataQuery;
-}
 
 // `libc` stores `errno` in thread-local memory and returns its address from
 // `__errno_location` (glibc) or `___error` (libSystem). This trait returns a
 // shared reference to that `i32` slot; `posix_errno` copies the value out
 // immediately so no reference outlives the next libc call.
-boundary trait PosixErrno {
-    machine slot(
-    ) -> @i32
-        reaches none;
-}
 
 // Return the `errno` set by the immediately preceding failed libc call.
 machine posix_errno(
 ) -> i32 {
-    posix_errno_value(PosixErrno::slot())
+    posix_errno_value(|posix_libc_io|::PosixErrno::slot())
 }
 
 machine posix_errno_value(
@@ -3576,7 +3566,7 @@ machine posix_canonicalize(
         destination: @mutable [u8; 4096],
         output: @mutable [u8]
     ) -> i64 {
-        let result: u64 = PosixCanonicalLibc::resolve(source, destination);
+        let result: u64 = |posix_libc_io|::PosixCanonicalLibc::resolve(source, destination);
         transition result != 0 {
             true -> count(destination, output, 0, 4096),
             false -> os_error()
