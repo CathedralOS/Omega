@@ -1,7 +1,7 @@
 // Stage 04 additive zero-copy preparation pass populating `PreparedSideTable` over frozen
 // `(&SyntaxTrees, &DenseSyntaxIndex, &ResolvedSideTable, &TypedSideTable)`.
 //
-// We never clone `SyntaxTrees` per specialization. Instead, `prepare_syntax_side_table_with_adapters`
+// We never clone `SyntaxTrees` per specialization. Instead, `prepare_syntax_side_table_with_options`
 // builds a flat `DeclarationIndex` and drives five ordered passes using sorted `Vec`s (O(log K)
 // binary search, zero `HashMap` / `BTreeMap`):
 // 1. Pass 1 (`record_provider_bindings`): install explicit Build/Product provider overrides
@@ -144,12 +144,13 @@ pub struct CallableAdapterRequest {
     pub target_symbol_id: u32,
 }
 
-/// Options controlling additive Stage 04 preparation (`specialization_requests`
-/// and Build/Product `explicit_provider_bindings`).
+/// Options controlling additive Stage 04 preparation (`specialization_requests`,
+/// Build/Product `explicit_provider_bindings`, and `callable_adapters`).
 #[derive(Debug, Clone, Default)]
 pub struct PreparationOptions<'a> {
     pub specialization_requests: &'a [SpecializationRequest],
     pub explicit_provider_bindings: &'a [ExplicitProviderBinding],
+    pub callable_adapters: &'a [CallableAdapterRequest],
 }
 
 /// Prepares an additive zero-copy [`PreparedSideTable`] directly over frozen
@@ -169,29 +170,9 @@ pub fn prepare_syntax_side_table(
     )
 }
 
-/// Prepares an additive zero-copy [`PreparedSideTable`] with additional explicit
-/// root [`SpecializationRequest`] demands.
-pub fn prepare_syntax_side_table_with_requests(
-    syntax: &SyntaxTrees,
-    dense_index: &DenseSyntaxIndex,
-    resolved: &ResolvedSideTable,
-    typed: &TypedSideTable,
-    requests: &[SpecializationRequest],
-) -> PreparedSideTable {
-    prepare_syntax_side_table_with_options(
-        syntax,
-        dense_index,
-        resolved,
-        typed,
-        PreparationOptions {
-            specialization_requests: requests,
-            explicit_provider_bindings: &[],
-        },
-    )
-}
-
 /// Prepares an additive zero-copy [`PreparedSideTable`] with explicit
-/// specialization demands and Build/Product provider bindings.
+/// specialization demands, Build/Product provider bindings, and callable-adapter
+/// specializations (`adapter::<target>()`).
 pub fn prepare_syntax_side_table_with_options(
     syntax: &SyntaxTrees,
     dense_index: &DenseSyntaxIndex,
@@ -199,29 +180,7 @@ pub fn prepare_syntax_side_table_with_options(
     typed: &TypedSideTable,
     options: PreparationOptions<'_>,
 ) -> PreparedSideTable {
-    prepare_syntax_side_table_with_adapters(syntax, dense_index, resolved, typed, options, &[])
-}
-
-/// Prepares an additive zero-copy [`PreparedSideTable`] with explicit
-/// specialization demands, Build/Product provider bindings, and callable-adapter
-/// specializations (`adapter::<target>()`).
-pub fn prepare_syntax_side_table_with_adapters(
-    syntax: &SyntaxTrees,
-    dense_index: &DenseSyntaxIndex,
-    resolved: &ResolvedSideTable,
-    typed: &TypedSideTable,
-    options: PreparationOptions<'_>,
-    callable_adapters: &[CallableAdapterRequest],
-) -> PreparedSideTable {
-    prepare_indexed(
-        syntax,
-        dense_index,
-        resolved,
-        typed,
-        options,
-        callable_adapters,
-    )
-    .0
+    prepare_indexed(syntax, dense_index, resolved, typed, options).0
 }
 
 fn prepare_indexed(
@@ -230,9 +189,9 @@ fn prepare_indexed(
     resolved: &ResolvedSideTable,
     typed: &TypedSideTable,
     options: PreparationOptions<'_>,
-    callable_adapters: &[CallableAdapterRequest],
 ) -> (PreparedSideTable, DeclarationIndex) {
     let requests = options.specialization_requests;
+    let callable_adapters = options.callable_adapters;
     let mut index = DeclarationIndex::build(syntax, dense_index, resolved, typed);
     let mut prepared = PreparedSideTable::with_capacity(
         index

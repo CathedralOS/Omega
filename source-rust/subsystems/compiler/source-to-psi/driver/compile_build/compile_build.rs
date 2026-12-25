@@ -847,14 +847,12 @@ impl SideTableBuildInterval {
         timings.record_result_counted(
             artifacts::compile_timings::source::PREPARE,
             || {
-                let prepared =
-                    typed_trees_to_prepared_typed_trees::prepare_syntax_side_table_with_requests(
-                        &program.ast,
-                        &program.dense_index,
-                        &program.resolved,
-                        &program.typed,
-                        &[],
-                    );
+                let prepared = typed_trees_to_prepared_typed_trees::prepare_syntax_side_table(
+                    &program.ast,
+                    &program.dense_index,
+                    &program.resolved,
+                    &program.typed,
+                );
                 if !prepared.is_ok() {
                     return Err(
                         crate::driver::prepare_typed_source::preparation_diagnostics(&prepared),

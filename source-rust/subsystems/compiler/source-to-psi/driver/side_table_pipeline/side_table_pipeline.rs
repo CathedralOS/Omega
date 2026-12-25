@@ -786,6 +786,7 @@ fn lower_syntax(
         typed_trees_to_prepared_typed_trees::PreparationOptions {
             specialization_requests: &request.specialization_requests,
             explicit_provider_bindings: &policies.providers,
+            ..Default::default()
         },
     );
     crate::driver::prepare_typed_source::settle_stage04_side_table_constants(

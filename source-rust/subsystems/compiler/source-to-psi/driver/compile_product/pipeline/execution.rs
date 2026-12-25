@@ -268,7 +268,7 @@ pub(in super::super) fn compile_product_for_extent_target(
     let mut prepared_side_table = timings.record_scope_counted(
         stages::PREPARE,
         |_| {
-            typed_trees_to_prepared_typed_trees::prepare_syntax_side_table_with_adapters(
+            typed_trees_to_prepared_typed_trees::prepare_syntax_side_table_with_options(
                 &typed.ast,
                 &typed.dense_index,
                 &typed.resolved,
@@ -276,8 +276,8 @@ pub(in super::super) fn compile_product_for_extent_target(
                 typed_trees_to_prepared_typed_trees::PreparationOptions {
                     specialization_requests: &request.specialization_requests,
                     explicit_provider_bindings: &extent_providers,
+                    callable_adapters: &adapters,
                 },
-                &adapters,
             )
         },
         |prepared| {

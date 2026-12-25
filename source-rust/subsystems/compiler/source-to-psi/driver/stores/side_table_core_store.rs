@@ -13,7 +13,7 @@ use symbol_resolved_trees::side_table::ResolvedSideTable;
 use syntax_trees::{DenseSyntaxIndex, SyntaxTrees};
 use syntax_trees_to_symbol_resolved_trees::{ResolutionRequest, resolve_to_side_table};
 use typed_trees::side_table::TypedSideTable;
-use typed_trees_to_prepared_typed_trees::prepare_syntax_side_table_with_requests;
+use typed_trees_to_prepared_typed_trees::prepare_syntax_side_table;
 
 use crate::driver::side_table_pipeline::{
     DEFAULT_BUNDLED_CORE_FILES, SideTablePipelineRequest, append_bundled_core_files,
@@ -183,12 +183,11 @@ pub fn build_bundled_core_snapshot(
     });
     let typed_program =
         symbol_resolved_trees_to_typed_trees::type_resolved_syntax_program(resolved_program);
-    let prepared = prepare_syntax_side_table_with_requests(
+    let prepared = prepare_syntax_side_table(
         &typed_program.ast,
         &typed_program.dense_index,
         &typed_program.resolved,
         &typed_program.typed,
-        &[],
     );
 
     Ok(SideTableCoreSnapshot {
