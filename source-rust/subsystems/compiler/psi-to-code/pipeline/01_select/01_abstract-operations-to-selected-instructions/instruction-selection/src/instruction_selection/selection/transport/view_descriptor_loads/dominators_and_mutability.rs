@@ -1184,14 +1184,33 @@ pub(super) fn reuse_in_block(
                 let key = (place, slot_opt, offset);
                 if let Some(word_pos) = available_words.iter().position(|&(k, _)| k == key) {
                     let existing = available_words[word_pos].1;
+                    let inst_reads_parameter_place = {
+                        let accesses = inst_accesses.of(inst.id);
+                        !accesses.is_empty()
+                            && accesses
+                                .iter()
+                                .all(|&idx| function.memory_accesses[idx as usize].place == place)
+                    };
+                    let entry_parameter_length_ok = slot_opt.is_none()
+                        && offset == 8
+                        && inst_reads_parameter_place
+                        && mutability.is_function_immutable(place, None)
+                        && is_entry_parameter_length_load(
+                            function,
+                            inst_accesses,
+                            base_view,
+                            place,
+                            existing,
+                            is_hoisted_vreg,
+                        );
                     if same_register_class(function, existing, dst)
                         && !inst_in_sorted_foreign_call_ops(foreign_call_ops, inst)
-                        && preserves_exact_arithmetic_provenance(
+                        && (preserves_exact_arithmetic_provenance(
                             function,
                             exact_arithmetic_operands,
                             dst,
                             existing,
-                        )
+                        ) || entry_parameter_length_ok)
                     {
                         if substitutions.is_empty() {
                             substitutions.resize(function.virtual_registers.len(), None);
@@ -1218,4 +1237,65 @@ pub(super) fn reuse_in_block(
             );
         }
     }
+}
+
+/// True when `existing` is a verified entry-block `Load64 { byte_offset: 8 }`
+/// (either hoisted by `hoist_entry_parameter_descriptor_loads` or already
+/// present as an `InstructionResult` in `function.entry_block`) reading the
+/// length word of an immutable `StructuralParameter` view descriptor `place`.
+/// Independent fact-transport verification (`entry_lengths::collect_hoisted`
+/// and `lengths::collect`) forwards repeated length observations of the same
+/// immutable parameter descriptor to that entry load, so reusing it in exact
+/// arithmetic preserves sound provenance without keeping redundant loop loads.
+fn is_entry_parameter_length_load(
+    function: &SelectedFunction,
+    inst_accesses: &InstructionAccessIndex,
+    base_view: &[Option<(PlaceId, Option<LocalStorageSlotId>)>],
+    place: PlaceId,
+    existing: VirtualRegisterId,
+    is_hoisted_vreg: &[bool],
+) -> bool {
+    let is_structural_parameter = function.virtual_registers.iter().any(|vreg| {
+        matches!(
+            vreg.origin,
+            VirtualRegisterOrigin::StructuralParameter { place: param_place, .. }
+                if param_place == place
+        )
+    });
+    if !is_structural_parameter {
+        return false;
+    }
+    if is_hoisted_vreg
+        .get(existing.0 as usize)
+        .copied()
+        .unwrap_or(false)
+    {
+        return true;
+    }
+    if !matches!(
+        function.virtual_register(existing).map(|vreg| vreg.origin),
+        Some(VirtualRegisterOrigin::InstructionResult { .. })
+    ) {
+        return false;
+    }
+    let Some(entry) = function.block(function.entry_block) else {
+        return false;
+    };
+    entry.instructions.iter().any(|inst| {
+        let accesses = inst_accesses.of(inst.id);
+        matches!(
+            inst.kind,
+            SelectedInstructionKind::Load64 { byte_offset: 8 }
+        ) && inst.operands.len() == 2
+            && inst.operands[1].virtual_register == existing
+            && !accesses.is_empty()
+            && accesses
+                .iter()
+                .all(|&idx| function.memory_accesses[idx as usize].place == place)
+            && base_view
+                .get(inst.operands[0].virtual_register.0 as usize)
+                .copied()
+                .flatten()
+                == Some((place, None))
+    })
 }

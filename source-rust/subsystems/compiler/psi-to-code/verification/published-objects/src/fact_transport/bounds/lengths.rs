@@ -56,9 +56,6 @@ pub(super) fn collect<'parameter>(
     }
     super::sort_if_needed(&mut lengths);
     for block in &function.blocks {
-        if block.id == entry.id {
-            continue;
-        }
         let reads = block
             .instructions
             .iter()
