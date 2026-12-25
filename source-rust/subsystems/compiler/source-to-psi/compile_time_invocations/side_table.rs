@@ -131,7 +131,7 @@ pub fn build_time_value_to_prepared_const(
         BuildTimeValue::Case { variant, payload } => {
             let fields = prepare_fields(prepared, payload)?;
             Some(prepared.push_payload(PreparedPayload::Case {
-                variant: variant.clone(),
+                variant: Box::from(variant.as_str()),
                 fields,
             }))
         }
@@ -140,7 +140,7 @@ pub fn build_time_value_to_prepared_const(
             Some(prepared.push_payload(PreparedPayload::Record {
                 owner: None,
                 application: None,
-                name: type_name.clone(),
+                name: Box::from(type_name.as_str()),
                 fields,
             }))
         }
@@ -166,7 +166,7 @@ pub fn build_time_value_to_prepared_const(
 fn prepare_fields(
     prepared: &mut PreparedSideTable,
     fields: &[(String, BuildTimeValue)],
-) -> Option<Box<[(String, PreparedConstValue)]>> {
+) -> Option<Box<[(Box<str>, PreparedConstValue)]>> {
     fields
         .iter()
         .map(|(name, value)| {
@@ -176,7 +176,7 @@ fn prepare_fields(
                 }
                 child => build_time_value_to_prepared_const(prepared, child)?,
             };
-            Some((name.clone(), prepared.const_value(id)?))
+            Some((Box::from(name.as_str()), prepared.const_value(id)?))
         })
         .collect()
 }
@@ -1027,7 +1027,7 @@ machine compute_extent() -> i64 {
             panic!("a case spelling cannot issue a SymbolId");
         };
         assert!(
-            matches!(prepared.payload(index), Some(PreparedPayload::Case { variant, .. }) if variant == "symbol:42")
+            matches!(prepared.payload(index), Some(PreparedPayload::Case { variant, .. }) if variant.as_ref() == "symbol:42")
         );
         let record_id = build_time_value_to_prepared_const(
             &mut prepared,

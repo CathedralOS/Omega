@@ -11,7 +11,7 @@
 /// for messages only.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ConstantRead {
-    pub name: String, // Diagnostic display name only.
+    pub name: Box<str>, // Diagnostic display name only.
     pub declaration: Option<source_admission::RetainedDeclaration>, // Source declaration to rejoin; `None` if synthetic.
     pub value: Option<numeric_literals::EvaluatedConstant>, // Evaluated constant if a prior stage folded it.
 }
@@ -23,7 +23,7 @@ impl ConstantRead {
         value: Option<numeric_literals::EvaluatedConstant>,
     ) -> Self {
         Self {
-            name: name.into(),
+            name: name.into().into_boxed_str(),
             declaration,
             value,
         }

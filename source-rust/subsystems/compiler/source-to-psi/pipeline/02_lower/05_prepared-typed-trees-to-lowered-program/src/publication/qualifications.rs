@@ -1351,7 +1351,7 @@ impl Qualifications {
                                     PolicyRegion::Field { field, .. } => {
                                         let &(_, handle, ref path) = field_coords
                                             .iter()
-                                            .find(|(name, _, _)| *name == field.as_str())
+                                            .find(|(name, _, _)| *name == field.as_ref())
                                             .ok_or_else(unsupported)?;
                                         (handle, path.clone())
                                     }
@@ -1420,7 +1420,7 @@ impl Qualifications {
                                 PolicyRegion::Field { field, .. } => {
                                     let &(_, handle, ref path) = field_coords
                                         .iter()
-                                        .find(|(name, _, _)| *name == field.as_str())
+                                        .find(|(name, _, _)| *name == field.as_ref())
                                         .ok_or_else(unsupported)?;
                                     (handle, path.clone())
                                 }

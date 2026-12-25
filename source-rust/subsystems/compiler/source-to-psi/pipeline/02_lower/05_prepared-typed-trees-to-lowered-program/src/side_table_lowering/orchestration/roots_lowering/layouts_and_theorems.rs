@@ -426,16 +426,16 @@ pub(super) fn publish_layouts_and_theorems(
                 })
                 .unwrap_or_else(|| format!("policy@{}", layout_row.policy_symbol_id));
             let plan = format!("{alias}::plan");
-            (alias, plan)
+            (alias.into_boxed_str(), plan.into_boxed_str())
         };
         let mut identities = std::mem::take(&mut elaboration.module.identities).into_builder();
-        let policy_identity = identities.intern(policy_name.as_str());
-        let plan_identity = identities.intern(plan_name.as_str());
+        let policy_identity = identities.intern(&policy_name);
+        let plan_identity = identities.intern(&plan_name);
         elaboration.module.identities = identities.build();
         let mut target_inputs = Vec::with_capacity(matching_entries.len());
         let mut realizations = Vec::with_capacity(matching_entries.len());
         for entry in &matching_entries {
-            let target: std::sync::Arc<str> = entry.target_name.as_str().into();
+            let target: std::sync::Arc<str> = entry.target_name.as_ref().into();
             target_inputs.push(terminal_psi::TargetLayoutInput {
                 target: std::sync::Arc::clone(&target),
                 pointer_size: entry.pointer_size,
