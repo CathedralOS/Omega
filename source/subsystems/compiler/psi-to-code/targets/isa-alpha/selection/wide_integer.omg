@@ -15,8 +15,6 @@ public const ALPHA_WIDE_BIT_XOR: u8 = 2u8;
 const ALPHA_SIGN_BIT: u64 = 9223372036854775808u64;
 const ALPHA_ALL_ONES: u64 = 18446744073709551615u64;
 const ALPHA_TWO_POW_32: u64 = 4294967296u64;
-const ALPHA_TWO_POW_62: u64 = 4611686018427387904u64;
-const ALPHA_ARITH_SHR1_NEG_ADDEND: u64 = 13835058055282163712u64; // 0xC000_0000_0000_0000
 
 machine is_alloc_reg(
     reg: u8
@@ -56,52 +54,6 @@ machine emit_high_bit(
     let done: u64 = |tape|::forward(t, out);
     |tape|::resolve(t, out, is_neg);
     |tape|::immediate(t, out, dst, 1u64);
-    |tape|::resolve(t, out, done);
-}
-
-// Unsigned right shift by 1 on `reg` in place (`reg != 3 && reg != 4`).
-// Clobbers `R3` and `R4`.
-machine emit_shr1_u64_in_place(
-    t: @mutable |tape|::Tape,
-    out: @mutable [u8],
-    reg: u8
-) {
-    |tape|::immediate(t, out, 3u8, 0u64);
-    |tape|::immediate(t, out, 4u8, 2u64);
-    |tape|::pair(t, out, |tape|::JLT, reg, 3u8);
-    let is_neg: u64 = |tape|::forward(t, out);
-    |tape|::pair(t, out, |tape|::DIV, reg, 4u8);
-    |tape|::byte(t, out, |tape|::JMP);
-    let done: u64 = |tape|::forward(t, out);
-    |tape|::resolve(t, out, is_neg);
-    |tape|::immediate(t, out, 3u8, ALPHA_SIGN_BIT);
-    |tape|::pair(t, out, |tape|::ADD, reg, 3u8);
-    |tape|::pair(t, out, |tape|::DIV, reg, 4u8);
-    |tape|::immediate(t, out, 3u8, ALPHA_TWO_POW_62);
-    |tape|::pair(t, out, |tape|::ADD, reg, 3u8);
-    |tape|::resolve(t, out, done);
-}
-
-// Arithmetic (signed) right shift by 1 on `reg` in place (`reg != 3 && reg != 4`).
-// Clobbers `R3` and `R4`.
-machine emit_shr1_i64_in_place(
-    t: @mutable |tape|::Tape,
-    out: @mutable [u8],
-    reg: u8
-) {
-    |tape|::immediate(t, out, 3u8, 0u64);
-    |tape|::immediate(t, out, 4u8, 2u64);
-    |tape|::pair(t, out, |tape|::JLT, reg, 3u8);
-    let is_neg: u64 = |tape|::forward(t, out);
-    |tape|::pair(t, out, |tape|::DIV, reg, 4u8);
-    |tape|::byte(t, out, |tape|::JMP);
-    let done: u64 = |tape|::forward(t, out);
-    |tape|::resolve(t, out, is_neg);
-    |tape|::immediate(t, out, 3u8, ALPHA_SIGN_BIT);
-    |tape|::pair(t, out, |tape|::ADD, reg, 3u8);
-    |tape|::pair(t, out, |tape|::DIV, reg, 4u8);
-    |tape|::immediate(t, out, 3u8, ALPHA_ARITH_SHR1_NEG_ADDEND);
-    |tape|::pair(t, out, |tape|::ADD, reg, 3u8);
     |tape|::resolve(t, out, done);
 }
 
@@ -651,38 +603,47 @@ public machine emit_wide_shift(
             };
             |tape|::resolve(t, out, less_than_64);
 
-            let loop_head: u64 = t.length;
+            // O(log n) cross-word shift for remaining `1 <= R12 <= 63` using 64-bit
+            // binary-exponentiation `|ops|::shift_64` (preserves `R10..R13`).
             |tape|::byte(t, out, |tape|::JZ);
             |tape|::byte(t, out, 12u8);
             let done_shift: u64 = |tape|::forward(t, out);
+            |tape|::immediate(t, out, 13u8, 64u64);
+            |tape|::pair(t, out, |tape|::SUB, 13u8, 12u8);
             match right {
                 false -> {
-                    emit_high_bit(t, out, 13u8, 10u8);
-                    |tape|::pair(t, out, |tape|::ADD, 10u8, 10u8);
-                    |tape|::pair(t, out, |tape|::ADD, 11u8, 11u8);
-                    |tape|::pair(t, out, |tape|::ADD, 11u8, 13u8);
+                    |tape|::pair(t, out, |tape|::MOV, 7u8, 11u8);
+                    |tape|::pair(t, out, |tape|::MOV, 6u8, 12u8);
+                    |ops|::shift_64(t, out, 0u8);
+                    |tape|::pair(t, out, |tape|::MOV, 11u8, 7u8);
+                    |tape|::pair(t, out, |tape|::MOV, 7u8, 10u8);
+                    |tape|::pair(t, out, |tape|::MOV, 6u8, 13u8);
+                    |ops|::shift_64(t, out, 1u8);
+                    |tape|::pair(t, out, |tape|::ADD, 11u8, 7u8);
+                    |tape|::pair(t, out, |tape|::MOV, 7u8, 10u8);
+                    |tape|::pair(t, out, |tape|::MOV, 6u8, 12u8);
+                    |ops|::shift_64(t, out, 0u8);
+                    |tape|::pair(t, out, |tape|::MOV, 10u8, 7u8);
                 },
                 true -> {
-                    emit_shr1_u64_in_place(t, out, 10u8);
-                    |tape|::pair(t, out, |tape|::MOV, 13u8, 11u8);
-                    |tape|::immediate(t, out, 3u8, 2u64);
-                    |tape|::pair(t, out, |tape|::MOD, 13u8, 3u8);
-                    |tape|::byte(t, out, |tape|::JZ);
-                    |tape|::byte(t, out, 13u8);
-                    let bit_zero: u64 = |tape|::forward(t, out);
-                    |tape|::immediate(t, out, 3u8, ALPHA_SIGN_BIT);
-                    |tape|::pair(t, out, |tape|::ADD, 10u8, 3u8);
-                    |tape|::resolve(t, out, bit_zero);
-                    match signed {
-                        true -> emit_shr1_i64_in_place(t, out, 11u8),
-                        false -> emit_shr1_u64_in_place(t, out, 11u8)
+                    |tape|::pair(t, out, |tape|::MOV, 7u8, 10u8);
+                    |tape|::pair(t, out, |tape|::MOV, 6u8, 12u8);
+                    |ops|::shift_64(t, out, 1u8);
+                    |tape|::pair(t, out, |tape|::MOV, 10u8, 7u8);
+                    |tape|::pair(t, out, |tape|::MOV, 7u8, 11u8);
+                    |tape|::pair(t, out, |tape|::MOV, 6u8, 13u8);
+                    |ops|::shift_64(t, out, 0u8);
+                    |tape|::pair(t, out, |tape|::ADD, 10u8, 7u8);
+                    |tape|::pair(t, out, |tape|::MOV, 7u8, 11u8);
+                    |tape|::pair(t, out, |tape|::MOV, 6u8, 12u8);
+                    let hi_kind: u8 = match signed {
+                        true -> 2u8,
+                        false -> 1u8
                     };
+                    |ops|::shift_64(t, out, hi_kind);
+                    |tape|::pair(t, out, |tape|::MOV, 11u8, 7u8);
                 }
             };
-            |tape|::immediate(t, out, 3u8, 1u64);
-            |tape|::pair(t, out, |tape|::SUB, 12u8, 3u8);
-            |tape|::byte(t, out, |tape|::JMP);
-            |tape|::word(t, out, loop_head);
             |tape|::resolve(t, out, done_shift);
             |tape|::pair(t, out, |tape|::MOV, dst_lo, 10u8);
             |tape|::pair(t, out, |tape|::MOV, dst_hi, 11u8);

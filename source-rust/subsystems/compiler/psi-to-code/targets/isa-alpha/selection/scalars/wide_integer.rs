@@ -488,6 +488,63 @@ impl Selector<'_> {
     ) -> Result<(), String> {
         let signed = integer.sign() == IntegerSign::Signed;
         self.load_wide_pair(value, W0, W1)?;
+        // O(1) constant shift fast path when `count` is a known compile-time constant.
+        if !self.is_wide_value(count)
+            && let Some(raw_count) = self.known_constant(count)
+            && (wrapping || raw_count < 128)
+        {
+            let shift = if wrapping {
+                (raw_count & 127) as u8
+            } else {
+                raw_count as u8
+            };
+            if shift == 0 {
+                return self.store_wide_pair(result, W0, W1);
+            }
+            if shift >= 64 {
+                let rem = shift - 64;
+                if !right {
+                    self.code.push(Instruction::Mov(SCRATCH, W0));
+                    if rem > 0 {
+                        self.shift_left_const(rem);
+                    }
+                    self.code
+                        .extend([Instruction::Mov(W1, SCRATCH), Instruction::Imm(W0, 0)]);
+                } else {
+                    self.code.push(Instruction::Mov(SCRATCH, W1));
+                    if rem > 0 {
+                        self.shift_right_const(rem, signed);
+                    }
+                    self.code.push(Instruction::Mov(W0, SCRATCH));
+                    self.emit_extend_u64_to_wide_hi(W0, W1, signed);
+                }
+                return self.store_wide_pair(result, W0, W1);
+            }
+            // `1 <= shift <= 63`: pure O(1) cross-word constant shift.
+            let inv = 64 - shift;
+            if !right {
+                self.code.push(Instruction::Mov(SCRATCH, W1));
+                self.shift_left_const(shift);
+                self.code.push(Instruction::Mov(W1, SCRATCH));
+                self.code.push(Instruction::Mov(SCRATCH, W0));
+                self.shift_right_const(inv, false);
+                self.code.push(Instruction::Add(W1, SCRATCH));
+                self.code.push(Instruction::Mov(SCRATCH, W0));
+                self.shift_left_const(shift);
+                self.code.push(Instruction::Mov(W0, SCRATCH));
+            } else {
+                self.code.push(Instruction::Mov(SCRATCH, W0));
+                self.shift_right_const(shift, false);
+                self.code.push(Instruction::Mov(W0, SCRATCH));
+                self.code.push(Instruction::Mov(SCRATCH, W1));
+                self.shift_left_const(inv);
+                self.code.push(Instruction::Add(W0, SCRATCH));
+                self.code.push(Instruction::Mov(SCRATCH, W1));
+                self.shift_right_const(shift, signed);
+                self.code.push(Instruction::Mov(W1, SCRATCH));
+            }
+            return self.store_wide_pair(result, W0, W1);
+        }
         // Extract shift count into W2.
         if self.is_wide_value(count) {
             let slot = self.wide_value_slot(count)?;
@@ -549,94 +606,59 @@ impl Selector<'_> {
         }
         self.code.push(Instruction::Label(less_than_64));
 
-        let loop_head = self.label();
+        // O(log n) cross-word shift for remaining `1 <= W2 <= 63` via 64-bit
+        // binary-exponentiation shift helpers (`W0..W3` are preserved across helpers).
         let done = self.label();
         self.code.extend([
-            Instruction::Label(loop_head),
             Instruction::JumpZero(W2, done),
+            Instruction::Imm(W3, 64),
+            Instruction::Sub(W3, W2),
         ]);
         if !right {
-            // Shift left by 1: carry = msb(lo), lo = lo + lo, hi = hi + hi + carry.
-            self.emit_high_bit(W3, W0);
             self.code.extend([
-                Instruction::Add(W0, W0),
-                Instruction::Add(W1, W1),
-                Instruction::Add(W1, W3),
+                Instruction::Mov(SCRATCH, W1),
+                Instruction::Mov(RIGHT_SCRATCH, W2),
             ]);
+            self.call_helper(AlphaRuntimeHelper::ShiftLeft64);
+            self.code.extend([
+                Instruction::Mov(W1, SCRATCH),
+                Instruction::Mov(SCRATCH, W0),
+                Instruction::Mov(RIGHT_SCRATCH, W3),
+            ]);
+            self.call_helper(AlphaRuntimeHelper::ShiftRightU64);
+            self.code.extend([
+                Instruction::Add(W1, SCRATCH),
+                Instruction::Mov(SCRATCH, W0),
+                Instruction::Mov(RIGHT_SCRATCH, W2),
+            ]);
+            self.call_helper(AlphaRuntimeHelper::ShiftLeft64);
+            self.code.push(Instruction::Mov(W0, SCRATCH));
         } else {
-            // Shift right by 1:
-            // bit0_hi = W1 & 1; lo = (lo >>u 1) | (bit0_hi << 63); hi = hi >>(s/u) 1.
-            self.emit_shift_right_1_u64(W0);
-            // Extract bit 0 of W1 into W3 (handles negative W1 too: W1 % 2 is -1, 0, or 1).
-            let bit_zero = self.label();
             self.code.extend([
-                Instruction::Mov(W3, W1),
-                Instruction::Imm(SCRATCH, 2),
-                Instruction::Mod(W3, SCRATCH),
-                Instruction::JumpZero(W3, bit_zero),
-                Instruction::Imm(SCRATCH, 1u64 << 63),
-                Instruction::Add(W0, SCRATCH),
-                Instruction::Label(bit_zero),
+                Instruction::Mov(SCRATCH, W0),
+                Instruction::Mov(RIGHT_SCRATCH, W2),
             ]);
-            if signed {
-                self.emit_shift_right_1_i64(W1);
+            self.call_helper(AlphaRuntimeHelper::ShiftRightU64);
+            self.code.extend([
+                Instruction::Mov(W0, SCRATCH),
+                Instruction::Mov(SCRATCH, W1),
+                Instruction::Mov(RIGHT_SCRATCH, W3),
+            ]);
+            self.call_helper(AlphaRuntimeHelper::ShiftLeft64);
+            self.code.extend([
+                Instruction::Add(W0, SCRATCH),
+                Instruction::Mov(SCRATCH, W1),
+                Instruction::Mov(RIGHT_SCRATCH, W2),
+            ]);
+            self.call_helper(if signed {
+                AlphaRuntimeHelper::ShiftRightI64
             } else {
-                self.emit_shift_right_1_u64(W1);
-            }
+                AlphaRuntimeHelper::ShiftRightU64
+            });
+            self.code.push(Instruction::Mov(W1, SCRATCH));
         }
-        self.code.extend([
-            Instruction::Imm(SCRATCH, 1),
-            Instruction::Sub(W2, SCRATCH),
-            Instruction::Jump(loop_head),
-            Instruction::Label(done),
-        ]);
+        self.code.push(Instruction::Label(done));
         self.store_wide_pair(result, W0, W1)
-    }
-
-    // Unsigned right shift by 1 on a 64-bit register `reg` in place.
-    // Clobbers `SCRATCH`, `RIGHT_SCRATCH`.
-    fn emit_shift_right_1_u64(&mut self, reg: Register) {
-        let neg = self.label();
-        let done = self.label();
-        self.code.extend([
-            Instruction::Imm(SCRATCH, 0),
-            Instruction::JumpLess(reg, SCRATCH, neg),
-            Instruction::Imm(RIGHT_SCRATCH, 2),
-            Instruction::Div(reg, RIGHT_SCRATCH),
-            Instruction::Jump(done),
-            Instruction::Label(neg),
-            Instruction::Imm(SCRATCH, 1u64 << 63),
-            Instruction::Sub(reg, SCRATCH),
-            Instruction::Imm(RIGHT_SCRATCH, 2),
-            Instruction::Div(reg, RIGHT_SCRATCH),
-            Instruction::Imm(SCRATCH, 1u64 << 62),
-            Instruction::Add(reg, SCRATCH),
-            Instruction::Label(done),
-        ]);
-    }
-
-    // Arithmetic (signed) right shift by 1 on a 64-bit register `reg` in place.
-    // Clobbers `SCRATCH`, `RIGHT_SCRATCH`.
-    fn emit_shift_right_1_i64(&mut self, reg: Register) {
-        let neg = self.label();
-        let done = self.label();
-        self.code.extend([
-            Instruction::Imm(SCRATCH, 0),
-            Instruction::JumpLess(reg, SCRATCH, neg),
-            Instruction::Imm(RIGHT_SCRATCH, 2),
-            Instruction::Div(reg, RIGHT_SCRATCH),
-            Instruction::Jump(done),
-            Instruction::Label(neg),
-            // Floor division by 2 for negative `reg`:
-            // clear bit 63 -> divide by 2 -> add 2^62 + 2^63 (= 0xc000_0000_0000_0000).
-            Instruction::Imm(SCRATCH, 1u64 << 63),
-            Instruction::Sub(reg, SCRATCH),
-            Instruction::Imm(RIGHT_SCRATCH, 2),
-            Instruction::Div(reg, RIGHT_SCRATCH),
-            Instruction::Imm(SCRATCH, 0xc000_0000_0000_0000),
-            Instruction::Add(reg, SCRATCH),
-            Instruction::Label(done),
-        ]);
     }
 
     pub(super) fn wide_saturating_binary(
