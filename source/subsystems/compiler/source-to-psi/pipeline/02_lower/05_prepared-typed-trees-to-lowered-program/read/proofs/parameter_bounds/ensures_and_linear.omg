@@ -113,14 +113,22 @@ public machine subject(
                                 |exprs|::ExpressionNode::Call { slot as call_slot } ->
                                     dyn_len_call_subject(tables, resolved, typed, prepared, target, program, call_slot, slot),
                                 _ -> {
-                                    transition |data_bounds|::param_projection(tables, resolved, typed, prepared, slot, row, program, @mutable path)
-                                            && path.depth == 1 && !path.has_index && path.offsets[0] < 4294967295u32 {
-                                        true -> |ir|::GuardSubject {
+                                    let has_proj: bool8 = |data_bounds|::param_projection(tables, resolved, typed, prepared, slot, row, program, @mutable path)
+                                        && !path.has_index;
+                                    match {
+                                        has_proj && path.depth == 1u64 && path.offsets[0] < 4294967295u32 ->
+                                            |ir|::GuardSubject {
                                                 local: path.param_local,
-                                                field: path.offsets[0] + 1,
+                                                field: path.offsets[0] + 1u32,
                                                 is_length: false
                                             },
-                                        false -> |ir|::GuardSubject { .. }
+                                        has_proj && path.depth == 2u64 && path.offsets[0] < 65535u32 && path.offsets[1] < 65535u32 ->
+                                            |ir|::GuardSubject {
+                                                local: path.param_local,
+                                                field: (path.offsets[1] + 1u32) | ((path.offsets[0] + 1u32) << 16u32),
+                                                is_length: false
+                                            },
+                                        _ -> |ir|::GuardSubject { .. }
                                     }
                                 }
                             }
@@ -787,9 +795,17 @@ machine record_parameter_or_ref(
     typed: @|tside|::TypedSyntaxSideTable,
     value: |ir|::GuardSubject
 ) -> bool8 {
+    !value.is_length && record_parameter_or_ref_allow_len(program, typed, value)
+}
+
+machine record_parameter_or_ref_allow_len(
+    program: @|ir|::LoweredProgram,
+    typed: @|tside|::TypedSyntaxSideTable,
+    value: |ir|::GuardSubject
+) -> bool8 {
     let id: u64 = value.local as u64;
     transition {
-        id == 0 || id >(program.local_count as u64) || id > program.locals.length || value.field == 0 || value.is_length -> false,
+        id == 0 || id >(program.local_count as u64) || id > program.locals.length || value.field == 0 -> false,
         _ -> {
             let row: |ir|::LoweredLocal = program.locals[id - 1];
             let kind: u8 = |tside|::type_kind(@typed.pool, row.type_id as u32);
@@ -805,6 +821,7 @@ machine try_strict_field_or_dyn_len_bound(
     typed: @|tside|::TypedSyntaxSideTable,
     prepared: @|pside|::PreparedSyntaxSideTable,
     target: |pb_root|::Target,
+    carrier: u32,
     comparison: u8,
     left_slot: u64,
     right_slot: u64,
@@ -823,7 +840,7 @@ machine try_strict_field_or_dyn_len_bound(
     let has_field: bool8 = lo.field != 0u32 || hi.field != 0u32;
     let lo_ok: bool8 = lo.local != 0u32 && !lo.is_length && (lo.field == 0u32 || lo.field >= 65536u32 || record_parameter_or_ref(program, typed, lo));
     let hi_ok: bool8 = hi.local != 0u32 && !hi.is_length && (hi.field == 0u32 || hi.field >= 65536u32 || record_parameter_or_ref(program, typed, hi));
-    has_field && lo_ok && hi_ok && retain_guard(program, target, |tside|::TYPE_U64, |ir|::ScalarGuard::SubConstUpper { value: lo, upper: hi, delta: 1u64 })
+    has_field && lo_ok && hi_ok && retain_guard(program, target, carrier, |ir|::ScalarGuard::SubConstUpper { value: lo, upper: hi, delta: 1u64 })
 }
 
 public machine compound(
@@ -861,7 +878,7 @@ public machine compound(
         // The same shape on result must be proved at every normal exit.
         ordered && typed.expr_types[lower_slot] == |tside|::TYPE_U64 && typed.expr_types[upper_slot] == |tside|::TYPE_U64 && lower_slot < typed.member_fields.length && typed.member_fields[lower_slot] != 0 && upper_slot < tables.expressions.nodes.length && tables.expressions.nodes[upper_slot] in |exprs|::ExpressionNode::Member && (match target { |pb_root|::Target::Machine { postcondition,.. } -> postcondition, _ -> false }) ->
             retain_ensures_field_bound_param(tables, resolved, typed, prepared, target, lower_slot, upper_slot, false, true, false, program),
-        !ordered && (comparison == |ir|::OP_LT || comparison == |ir|::OP_GT) && typed.expr_types[test.left] == |tside|::TYPE_U64 && typed.expr_types[test.right] == |tside|::TYPE_U64 && (match target { |pb_root|::Target::Machine { postcondition,.. } -> !postcondition, _ -> false }) && try_strict_field_or_dyn_len_bound(tables, resolved, typed, prepared, target, comparison, test.left, test.right, program) ->
+        !ordered && (comparison == |ir|::OP_LT || comparison == |ir|::OP_GT) && typed.expr_types[test.left] == typed.expr_types[test.right] && |tside|::type_kind(@typed.pool, typed.expr_types[test.left]) == |tside|::TY_KIND_INT && |tside|::type_data_a(@typed.pool, typed.expr_types[test.left]) == 0 && |tside|::type_data_b(@typed.pool, typed.expr_types[test.left]) <= 64 && (match target { |pb_root|::Target::Machine { postcondition,.. } -> !postcondition, _ -> false }) && try_strict_field_or_dyn_len_bound(tables, resolved, typed, prepared, target, typed.expr_types[test.left], comparison, test.left, test.right, program) ->
             true,
         ordered && typed.expr_types[lower_slot] == |tside|::TYPE_U64 && typed.expr_types[upper_slot] == |tside|::TYPE_U64 && lower_slot < typed.member_fields.length && typed.member_fields[lower_slot] != 0 && upper_slot < tables.expressions.nodes.length && tables.expressions.nodes[upper_slot] in |exprs|::ExpressionNode::Name -> {
             transition target {
@@ -1007,7 +1024,7 @@ public machine compound(
                 program,
                 typed,
                 lower
-            )) && (upper.field == 0 || record_parameter_or_ref(program, typed, upper));
+            )) && (upper.field == 0 || record_parameter_or_ref_allow_len(program, typed, upper));
             let span: bool8 = diff.suffix == 0 && typed.expr_types[test.left] == |tside|::TYPE_U64 && upper.is_length && value.local == lower.local
                 && lower.field != 0 && !lower.is_length && value.field != lower.field && record_parameter(program, typed, value);
             let left_const: i128 = fixed_or_natural(tables, typed, prepared, diff.left);
@@ -1070,7 +1087,7 @@ public machine compound(
                 program,
                 typed,
                 lower
-            )) && (upper.field == 0 || record_parameter_or_ref(program, typed, upper));
+            )) && (upper.field == 0 || record_parameter_or_ref_allow_len(program, typed, upper));
             let span: bool8 = diff.suffix == 0 && typed.expr_types[test.left] == |tside|::TYPE_U64 && upper.is_length && value.local == lower.local
                 && lower.field != 0 && !lower.is_length && value.field != lower.field && record_parameter(program, typed, value);
             let left_const: i128 = fixed_or_natural(tables, typed, prepared, diff.left);
