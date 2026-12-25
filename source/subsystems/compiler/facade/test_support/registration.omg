@@ -1,6 +1,5 @@
 // Negative registration tests invalidate checked facts. No fixture operation can grant a verdict.
 use {compiler_source_to_psi}/driver/source_batch/entry/test_entry.omg as driver;
-use {lowered_program_names}/lowered_program_ir.omg as lpir;
 
 public machine revoke(
     product: @mutable |driver|::CheckedProduct
@@ -18,26 +17,14 @@ public machine published_symbol(
     product: @|driver|::CheckedProduct,
     machine_id: u64
 ) -> u32 {
-    let machines: @[|lpir|::LoweredMachine] = |lpir|::machines_slice(@product.lowered);
-    transition machine_id > 0 && machine_id <= machines.length {
-        true -> machines[machine_id - 1].sym_id,
-        false -> 0
-    }
+    |driver|::checked_product_published_symbol(product, machine_id)
 }
 
 public machine remove_requirement(
     product: @mutable |driver|::CheckedProduct,
     machine_id: u64
 ) -> bool8 {
-    let rows: @mutable [|lpir|::MachineContractRow] = |lpir|::machine_meta_mut_slice(@mutable product.lowered);
-    transition machine_id > 0 && machine_id <= rows.length {
-        false -> false,
-        true -> {
-            let present: bool8 = rows[machine_id - 1].machine_requirement != 0;
-            rows[machine_id - 1].machine_requirement = 0;
-            present
-        }
-    }
+    |driver|::checked_product_remove_requirement(product, machine_id)
 }
 
 public data Clause [copy] {
@@ -50,19 +37,8 @@ public machine leave_obligation(
     machine_id: u64,
     clause: Clause
 ) -> bool8 {
-    let rows: @mutable [|lpir|::MachineContractRow] = |lpir|::machine_meta_mut_slice(@mutable product.lowered);
-    transition machine_id > 0 && machine_id <= rows.length {
-        false -> false,
-        true -> {
-            match clause {
-                Clause::Precondition -> {
-                    rows[machine_id - 1].residual_requires = true;
-                },
-                Clause::Postcondition -> {
-                    rows[machine_id - 1].residual_ensures = true;
-                }
-            };
-            true
-        }
+    transition clause {
+        Clause::Precondition -> |driver|::checked_product_leave_precondition(product, machine_id),
+        Clause::Postcondition -> |driver|::checked_product_leave_postcondition(product, machine_id)
     }
 }

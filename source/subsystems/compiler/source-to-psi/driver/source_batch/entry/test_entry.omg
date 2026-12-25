@@ -720,3 +720,57 @@ public machine discover_imported(
         }
     }
 }
+
+public machine checked_product_published_symbol(
+    product: @CheckedProduct,
+    machine_id: u64
+) -> u32 {
+    let machines: @[|ir|::LoweredMachine] = |ir|::machines_slice(@product.lowered);
+    transition machine_id > 0 && machine_id <= machines.length {
+        true -> machines[machine_id - 1].sym_id,
+        false -> 0
+    }
+}
+
+public machine checked_product_remove_requirement(
+    product: @mutable CheckedProduct,
+    machine_id: u64
+) -> bool8 {
+    let rows: @mutable [|ir|::MachineContractRow] = |ir|::machine_meta_mut_slice(@mutable product.lowered);
+    transition machine_id > 0 && machine_id <= rows.length {
+        false -> false,
+        true -> {
+            let present: bool8 = rows[machine_id - 1].machine_requirement != 0;
+            rows[machine_id - 1].machine_requirement = 0;
+            present
+        }
+    }
+}
+
+public machine checked_product_leave_precondition(
+    product: @mutable CheckedProduct,
+    machine_id: u64
+) -> bool8 {
+    let rows: @mutable [|ir|::MachineContractRow] = |ir|::machine_meta_mut_slice(@mutable product.lowered);
+    transition machine_id > 0 && machine_id <= rows.length {
+        false -> false,
+        true -> {
+            rows[machine_id - 1].residual_requires = true;
+            true
+        }
+    }
+}
+
+public machine checked_product_leave_postcondition(
+    product: @mutable CheckedProduct,
+    machine_id: u64
+) -> bool8 {
+    let rows: @mutable [|ir|::MachineContractRow] = |ir|::machine_meta_mut_slice(@mutable product.lowered);
+    transition machine_id > 0 && machine_id <= rows.length {
+        false -> false,
+        true -> {
+            rows[machine_id - 1].residual_ensures = true;
+            true
+        }
+    }
+}
