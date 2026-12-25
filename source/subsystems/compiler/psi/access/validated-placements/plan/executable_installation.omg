@@ -1,0 +1,353 @@
+// Sealed `Artifact::AdmittedExecutable` qualification, linear `CodePlacement`
+// lifecycle, and W^X provider enforcement (`wiki/spec/build/executable_installation.md`).
+//
+// An immutable reusable artifact becomes eligible for installation only through
+// `admit_executable_artifact`, binding exact content digest, qualification
+// identity, relocation count, required evidence digest, footprint, and
+// validated placement identity. `CodePlacement` progresses strictly through
+// `Writable -> Materialized -> Frozen -> Validated -> Installed -> Writable`
+// (or `Quarantined` on incomplete retirement drain), enforcing
+// `HardwareEnforced` or `ConventionOnly` W^X while rejecting `Unsupported`.
+
+public const WX_MODE_HARDWARE_ENFORCED: u8 = 0u8;
+public const WX_MODE_CONVENTION_ONLY: u8 = 1u8;
+public const WX_MODE_UNSUPPORTED: u8 = 2u8;
+
+public const AUDIENCE_DORMANT_OR_LOCAL: u8 = 0u8;
+public const AUDIENCE_FUTURE_REMOTE_FETCHER: u8 = 1u8;
+public const AUDIENCE_ACTIVE_EXECUTOR_REPLACEMENT: u8 = 2u8;
+
+public const PLACEMENT_PHASE_WRITABLE: u8 = 0u8;
+public const PLACEMENT_PHASE_MATERIALIZED: u8 = 1u8;
+public const PLACEMENT_PHASE_FROZEN: u8 = 2u8;
+public const PLACEMENT_PHASE_VALIDATED: u8 = 3u8;
+public const PLACEMENT_PHASE_INSTALLED: u8 = 4u8;
+public const PLACEMENT_PHASE_QUARANTINED: u8 = 5u8;
+
+public const INSTALL_OK: u8 = 0u8;
+public const INSTALL_ERR_ZERO_IDENTITY: u8 = 1u8;
+public const INSTALL_ERR_ZERO_CONTENT_DIGEST: u8 = 2u8;
+public const INSTALL_ERR_ZERO_EVIDENCE_DIGEST: u8 = 3u8;
+public const INSTALL_ERR_ZERO_FOOTPRINT: u8 = 4u8;
+public const INSTALL_ERR_INVALID_PHASE: u8 = 5u8;
+public const INSTALL_ERR_MUTATED_ARTIFACT: u8 = 6u8;
+public const INSTALL_ERR_PLACEMENT_MISMATCH: u8 = 7u8;
+public const INSTALL_ERR_FOOTPRINT_EXCEEDS_CAPACITY: u8 = 8u8;
+public const INSTALL_ERR_FINAL_BYTES_MISMATCH: u8 = 9u8;
+public const INSTALL_ERR_WX_UNSUPPORTED: u8 = 10u8;
+public const INSTALL_ERR_INVALID_AUDIENCE: u8 = 11u8;
+public const INSTALL_ERR_AUDIENCE_GATE_UNMET: u8 = 12u8;
+public const INSTALL_ERR_RETIREMENT_QUARANTINED: u8 = 13u8;
+
+public data AdmittedExecutableQualification [copy] {
+    qualification_id: u64;
+    content_digest: u64;
+    evidence_digest: u64;
+    relocation_count: u32;
+    footprint_bytes: u64;
+    placement_fingerprint: u64;
+    mutated: bool8;
+}
+
+public data AdmitExecutableResult [copy] {
+    status: u8;
+    qualification: AdmittedExecutableQualification;
+}
+
+public data CodePlacement [copy] {
+    placement_fingerprint: u64;
+    capacity_bytes: u64;
+    phase: u8;
+    artifact_identity: u64;
+    materialized_bytes_digest: u64;
+    validated_footprint_bytes: u64;
+    wx_mode: u8;
+    audience: u8;
+}
+
+public data CodePlacementTransition [copy] {
+    status: u8;
+    placement: CodePlacement;
+}
+
+public data InstallationProviderReport [copy] {
+    wx_mode: u8;
+    audience: u8;
+    local_installation_complete: bool8;
+    visibility_complete: bool8;
+    replacement_quiescence_proved: bool8;
+}
+
+public data RetirementCompletionFacts [copy] {
+    quiescent: bool8;
+    execute_removed: bool8;
+    write_restored: bool8;
+    provider_completed: bool8;
+}
+
+public machine admit_executable_artifact(
+    qualification_id: u64,
+    content_digest: u64,
+    evidence_digest: u64,
+    relocation_count: u32,
+    footprint_bytes: u64,
+    placement_fingerprint: u64
+) -> AdmitExecutableResult
+    reaches none {
+    transition {
+        qualification_id == 0u64 || placement_fingerprint == 0u64 ->
+            AdmitExecutableResult {
+                status: INSTALL_ERR_ZERO_IDENTITY,
+                qualification: zero_value::<AdmittedExecutableQualification>()
+            },
+        content_digest == 0u64 ->
+            AdmitExecutableResult {
+                status: INSTALL_ERR_ZERO_CONTENT_DIGEST,
+                qualification: zero_value::<AdmittedExecutableQualification>()
+            },
+        evidence_digest == 0u64 ->
+            AdmitExecutableResult {
+                status: INSTALL_ERR_ZERO_EVIDENCE_DIGEST,
+                qualification: zero_value::<AdmittedExecutableQualification>()
+            },
+        footprint_bytes == 0u64 -> AdmitExecutableResult {
+                status: INSTALL_ERR_ZERO_FOOTPRINT,
+                qualification: zero_value::<AdmittedExecutableQualification>()
+            },
+        _ ->
+            AdmitExecutableResult {
+                status: INSTALL_OK,
+                qualification: AdmittedExecutableQualification {
+                    qualification_id: qualification_id,
+                    content_digest: content_digest,
+                    evidence_digest: evidence_digest,
+                    relocation_count: relocation_count,
+                    footprint_bytes: footprint_bytes,
+                    placement_fingerprint: placement_fingerprint,
+                    mutated: false
+                }
+            }
+    }
+}
+
+public machine invalidate_artifact_on_mutation(
+    artifact: AdmittedExecutableQualification
+) -> AdmittedExecutableQualification
+    reaches none {
+    AdmittedExecutableQualification {
+        qualification_id: artifact.qualification_id,
+        content_digest: artifact.content_digest,
+        evidence_digest: artifact.evidence_digest,
+        relocation_count: artifact.relocation_count,
+        footprint_bytes: artifact.footprint_bytes,
+        placement_fingerprint: artifact.placement_fingerprint,
+        mutated: true
+    }
+}
+
+public machine new_writable_code_placement(
+    placement_fingerprint: u64,
+    capacity_bytes: u64
+) -> CodePlacementTransition
+    reaches none {
+    transition {
+        placement_fingerprint == 0u64 -> CodePlacementTransition {
+                status: INSTALL_ERR_ZERO_IDENTITY,
+                placement: zero_value::<CodePlacement>()
+            },
+        capacity_bytes == 0u64 -> CodePlacementTransition {
+                status: INSTALL_ERR_ZERO_FOOTPRINT,
+                placement: zero_value::<CodePlacement>()
+            },
+        _ ->
+            CodePlacementTransition {
+                status: INSTALL_OK,
+                placement: CodePlacement {
+                    placement_fingerprint: placement_fingerprint,
+                    capacity_bytes: capacity_bytes,
+                    phase: PLACEMENT_PHASE_WRITABLE,
+                    artifact_identity: 0u64,
+                    materialized_bytes_digest: 0u64,
+                    validated_footprint_bytes: 0u64,
+                    wx_mode: WX_MODE_UNSUPPORTED,
+                    audience: AUDIENCE_DORMANT_OR_LOCAL
+                }
+            }
+    }
+}
+
+public machine materialize_code_placement(
+    placement: CodePlacement,
+    artifact: AdmittedExecutableQualification,
+    materialized_bytes_digest: u64
+) -> CodePlacementTransition
+    reaches none {
+    transition {
+        placement.phase != PLACEMENT_PHASE_WRITABLE -> CodePlacementTransition { status: INSTALL_ERR_INVALID_PHASE, placement: placement },
+        artifact.mutated || artifact.qualification_id == 0u64 -> CodePlacementTransition { status: INSTALL_ERR_MUTATED_ARTIFACT, placement: placement },
+        artifact.placement_fingerprint != placement.placement_fingerprint ->
+            CodePlacementTransition { status: INSTALL_ERR_PLACEMENT_MISMATCH, placement: placement },
+        artifact.footprint_bytes == 0u64 || artifact.footprint_bytes > placement.capacity_bytes ->
+            CodePlacementTransition {
+                status: INSTALL_ERR_FOOTPRINT_EXCEEDS_CAPACITY,
+                placement: placement
+            },
+        materialized_bytes_digest == 0u64 -> CodePlacementTransition {
+                status: INSTALL_ERR_ZERO_CONTENT_DIGEST,
+                placement: placement
+            },
+        _ ->
+            CodePlacementTransition {
+                status: INSTALL_OK,
+                placement: CodePlacement {
+                    placement_fingerprint: placement.placement_fingerprint,
+                    capacity_bytes: placement.capacity_bytes,
+                    phase: PLACEMENT_PHASE_MATERIALIZED,
+                    artifact_identity: artifact.qualification_id,
+                    materialized_bytes_digest: materialized_bytes_digest,
+                    validated_footprint_bytes: 0u64,
+                    wx_mode: WX_MODE_UNSUPPORTED,
+                    audience: AUDIENCE_DORMANT_OR_LOCAL
+                }
+            }
+    }
+}
+
+public machine freeze_code_placement(
+    placement: CodePlacement
+) -> CodePlacementTransition
+    reaches none {
+    match placement.phase != PLACEMENT_PHASE_MATERIALIZED {
+        true -> CodePlacementTransition { status: INSTALL_ERR_INVALID_PHASE, placement: placement },
+        false ->
+            CodePlacementTransition {
+                status: INSTALL_OK,
+                placement: CodePlacement {
+                    placement_fingerprint: placement.placement_fingerprint,
+                    capacity_bytes: placement.capacity_bytes,
+                    phase: PLACEMENT_PHASE_FROZEN,
+                    artifact_identity: placement.artifact_identity,
+                    materialized_bytes_digest: placement.materialized_bytes_digest,
+                    validated_footprint_bytes: 0u64,
+                    wx_mode: WX_MODE_UNSUPPORTED,
+                    audience: AUDIENCE_DORMANT_OR_LOCAL
+                }
+            }
+    }
+}
+
+public machine validate_code_placement_final_bytes(
+    placement: CodePlacement,
+    expected_final_bytes_digest: u64,
+    footprint_bytes: u64
+) -> CodePlacementTransition
+    reaches none {
+    transition {
+        placement.phase != PLACEMENT_PHASE_FROZEN -> CodePlacementTransition { status: INSTALL_ERR_INVALID_PHASE, placement: placement },
+        expected_final_bytes_digest == 0u64 || expected_final_bytes_digest != placement.materialized_bytes_digest ->
+            CodePlacementTransition {
+                status: INSTALL_ERR_FINAL_BYTES_MISMATCH,
+                placement: placement
+            },
+        footprint_bytes == 0u64 || footprint_bytes > placement.capacity_bytes ->
+            CodePlacementTransition {
+                status: INSTALL_ERR_FOOTPRINT_EXCEEDS_CAPACITY,
+                placement: placement
+            },
+        _ ->
+            CodePlacementTransition {
+                status: INSTALL_OK,
+                placement: CodePlacement {
+                    placement_fingerprint: placement.placement_fingerprint,
+                    capacity_bytes: placement.capacity_bytes,
+                    phase: PLACEMENT_PHASE_VALIDATED,
+                    artifact_identity: placement.artifact_identity,
+                    materialized_bytes_digest: placement.materialized_bytes_digest,
+                    validated_footprint_bytes: footprint_bytes,
+                    wx_mode: WX_MODE_UNSUPPORTED,
+                    audience: AUDIENCE_DORMANT_OR_LOCAL
+                }
+            }
+    }
+}
+
+public machine install_code_placement(
+    placement: CodePlacement,
+    report: InstallationProviderReport
+) -> CodePlacementTransition
+    reaches none {
+    transition {
+        placement.phase != PLACEMENT_PHASE_VALIDATED -> CodePlacementTransition { status: INSTALL_ERR_INVALID_PHASE, placement: placement },
+        report.wx_mode != WX_MODE_HARDWARE_ENFORCED && report.wx_mode != WX_MODE_CONVENTION_ONLY ->
+            CodePlacementTransition { status: INSTALL_ERR_WX_UNSUPPORTED, placement: placement },
+        report.audience > AUDIENCE_ACTIVE_EXECUTOR_REPLACEMENT -> CodePlacementTransition { status: INSTALL_ERR_INVALID_AUDIENCE, placement: placement },
+        _ -> {
+            let audience_ok: bool8 = match report.audience == AUDIENCE_DORMANT_OR_LOCAL {
+                true -> report.local_installation_complete,
+                false ->
+                    match report.audience == AUDIENCE_FUTURE_REMOTE_FETCHER {
+                        true -> report.local_installation_complete && report.visibility_complete,
+                        false -> report.local_installation_complete && report.visibility_complete && report.replacement_quiescence_proved
+                    }
+            };
+            match audience_ok {
+                false -> CodePlacementTransition {
+                        status: INSTALL_ERR_AUDIENCE_GATE_UNMET,
+                        placement: placement
+                    },
+                true ->
+                    CodePlacementTransition {
+                        status: INSTALL_OK,
+                        placement: CodePlacement {
+                            placement_fingerprint: placement.placement_fingerprint,
+                            capacity_bytes: placement.capacity_bytes,
+                            phase: PLACEMENT_PHASE_INSTALLED,
+                            artifact_identity: placement.artifact_identity,
+                            materialized_bytes_digest: placement.materialized_bytes_digest,
+                            validated_footprint_bytes: placement.validated_footprint_bytes,
+                            wx_mode: report.wx_mode,
+                            audience: report.audience
+                        }
+                    }
+            }
+        }
+    }
+}
+
+public machine retire_code_placement(
+    placement: CodePlacement,
+    facts: RetirementCompletionFacts
+) -> CodePlacementTransition
+    reaches none {
+    transition {
+        placement.phase != PLACEMENT_PHASE_INSTALLED -> CodePlacementTransition { status: INSTALL_ERR_INVALID_PHASE, placement: placement },
+        !(facts.quiescent && facts.execute_removed && facts.write_restored && facts.provider_completed) ->
+            CodePlacementTransition {
+                status: INSTALL_ERR_RETIREMENT_QUARANTINED,
+                placement: CodePlacement {
+                    placement_fingerprint: placement.placement_fingerprint,
+                    capacity_bytes: placement.capacity_bytes,
+                    phase: PLACEMENT_PHASE_QUARANTINED,
+                    artifact_identity: placement.artifact_identity,
+                    materialized_bytes_digest: placement.materialized_bytes_digest,
+                    validated_footprint_bytes: placement.validated_footprint_bytes,
+                    wx_mode: placement.wx_mode,
+                    audience: placement.audience
+                }
+            },
+        _ ->
+            CodePlacementTransition {
+                status: INSTALL_OK,
+                placement: CodePlacement {
+                    placement_fingerprint: placement.placement_fingerprint,
+                    capacity_bytes: placement.capacity_bytes,
+                    phase: PLACEMENT_PHASE_WRITABLE,
+                    artifact_identity: 0u64,
+                    materialized_bytes_digest: 0u64,
+                    validated_footprint_bytes: 0u64,
+                    wx_mode: WX_MODE_UNSUPPORTED,
+                    audience: AUDIENCE_DORMANT_OR_LOCAL
+                }
+            }
+    }
+}

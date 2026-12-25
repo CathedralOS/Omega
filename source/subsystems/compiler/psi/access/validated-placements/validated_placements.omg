@@ -9,6 +9,7 @@
 
 use access/access_fields.omg as af;
 use access/resources.omg as res;
+use plan/executable_installation.omg as ei;
 use plan/plan.omg as pl;
 use plan/plan_policy.omg as pp;
 
@@ -168,4 +169,65 @@ public machine vp_validate_dma_ordering_event(
     publication_invalidated: bool8
 ) -> u8 {
     |pl|::validate_dma_ordering_event(event, expected_role, expected_device_id, expected_scope_id, expected_mapping_era, publication_invalidated)
+}
+
+// 5. executable_installation.omg (`BA1-14`)
+public machine vp_admit_executable_artifact(
+    qualification_id: u64,
+    content_digest: u64,
+    evidence_digest: u64,
+    relocation_count: u32,
+    footprint_bytes: u64,
+    placement_fingerprint: u64
+) -> |ei|::AdmitExecutableResult {
+    |ei|::admit_executable_artifact(qualification_id, content_digest, evidence_digest, relocation_count, footprint_bytes, placement_fingerprint)
+}
+
+public machine vp_invalidate_artifact_on_mutation(
+    artifact: |ei|::AdmittedExecutableQualification
+) -> |ei|::AdmittedExecutableQualification {
+    |ei|::invalidate_artifact_on_mutation(artifact)
+}
+
+public machine vp_new_writable_code_placement(
+    placement_fingerprint: u64,
+    capacity_bytes: u64
+) -> |ei|::CodePlacementTransition {
+    |ei|::new_writable_code_placement(placement_fingerprint, capacity_bytes)
+}
+
+public machine vp_materialize_code_placement(
+    placement: |ei|::CodePlacement,
+    artifact: |ei|::AdmittedExecutableQualification,
+    materialized_bytes_digest: u64
+) -> |ei|::CodePlacementTransition {
+    |ei|::materialize_code_placement(placement, artifact, materialized_bytes_digest)
+}
+
+public machine vp_freeze_code_placement(
+    placement: |ei|::CodePlacement
+) -> |ei|::CodePlacementTransition {
+    |ei|::freeze_code_placement(placement)
+}
+
+public machine vp_validate_code_placement_final_bytes(
+    placement: |ei|::CodePlacement,
+    expected_final_bytes_digest: u64,
+    footprint_bytes: u64
+) -> |ei|::CodePlacementTransition {
+    |ei|::validate_code_placement_final_bytes(placement, expected_final_bytes_digest, footprint_bytes)
+}
+
+public machine vp_install_code_placement(
+    placement: |ei|::CodePlacement,
+    report: |ei|::InstallationProviderReport
+) -> |ei|::CodePlacementTransition {
+    |ei|::install_code_placement(placement, report)
+}
+
+public machine vp_retire_code_placement(
+    placement: |ei|::CodePlacement,
+    facts: |ei|::RetirementCompletionFacts
+) -> |ei|::CodePlacementTransition {
+    |ei|::retire_code_placement(placement, facts)
 }
