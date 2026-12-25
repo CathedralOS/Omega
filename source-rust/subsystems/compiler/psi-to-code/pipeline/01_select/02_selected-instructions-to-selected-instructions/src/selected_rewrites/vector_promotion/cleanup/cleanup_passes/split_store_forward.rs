@@ -160,11 +160,24 @@ pub(in crate::selected_rewrites::vector_promotion) fn forward_split_store32_to_l
             f2b_row,
         ))
     })();
+    let vec_copy128 = (|| {
+        let copy_key =
+            keys.for_semantic(selected_instructions::MachineSemanticKind::PackedCopy128Reg)?;
+        let copy_row = environment.constraint(copy_key)?;
+        if !is_untied(copy_row, 2)
+            || copy_row.operands[0].class != vec128_class
+            || copy_row.operands[1].class != vec128_class
+        {
+            return None;
+        }
+        Some((copy_key, copy_row))
+    })();
     if !gpr_combine_ok
         && xmm_combine.is_none()
         && vec_to_gpr64.is_none()
         && vec_to_gpr32.is_none()
         && vec_hi_to_gpr64.is_none()
+        && vec_copy128.is_none()
     {
         return forwarded_slots;
     }
@@ -188,6 +201,7 @@ pub(in crate::selected_rewrites::vector_promotion) fn forward_split_store32_to_l
                     | SelectedInstructionKind::Load64Frame { .. }
                     | SelectedInstructionKind::Load32 { .. }
                     | SelectedInstructionKind::Load32Frame { .. }
+                    | SelectedInstructionKind::PackedLoad64ZeroExtend { .. }
             ) {
                 has_forward_load = true;
             }
@@ -438,8 +452,10 @@ pub(in crate::selected_rewrites::vector_promotion) fn forward_split_store32_to_l
             true
         };
 
+    let is_aarch64 = environment.target().architecture == target::Architecture::Aarch64;
     let mut zero_gpr_vregs = StampSet::new();
     let mut zero_vec_vregs = StampSet::new();
+    let mut zero_high64_vec_vregs = StampSet::new();
     let mut has_zero_init = false;
     for block in &function.blocks {
         for inst in &block.instructions {
@@ -460,8 +476,35 @@ pub(in crate::selected_rewrites::vector_promotion) fn forward_split_store32_to_l
                     if inst.operands.len() == 1
                         && !is_multi_def(inst.operands[0].virtual_register) =>
                 {
-                    zero_vec_vregs.insert(inst.operands[0].virtual_register.0);
+                    let dst = inst.operands[0].virtual_register;
+                    zero_vec_vregs.insert(dst.0);
+                    zero_high64_vec_vregs.insert(dst.0);
                     has_zero_init = true;
+                }
+                SelectedInstructionKind::PackedFromGpr64ZeroExtend
+                | SelectedInstructionKind::PackedLoad32ZeroExtend { .. }
+                | SelectedInstructionKind::PackedLoad64ZeroExtend { .. }
+                    if inst.operands.len() == 2
+                        && !is_multi_def(inst.operands[1].virtual_register) =>
+                {
+                    zero_high64_vec_vregs.insert(inst.operands[1].virtual_register.0);
+                }
+                SelectedInstructionKind::PackedLoad32ZeroExtendIndexed
+                | SelectedInstructionKind::PackedLoad32ScaledIndexed { .. }
+                | SelectedInstructionKind::PackedLoad64ZeroExtendIndexed { .. }
+                    if inst.operands.len() == 3
+                        && !is_multi_def(inst.operands[2].virtual_register) =>
+                {
+                    zero_high64_vec_vregs.insert(inst.operands[2].virtual_register.0);
+                }
+                SelectedInstructionKind::PackedBroadcastGpr {
+                    half_width: true, ..
+                } if is_aarch64
+                    && inst.operands.len() == 2
+                    && !is_multi_def(inst.operands[1].virtual_register) =>
+                {
+                    // AArch64 `dup.{8b,4h,2s}` (Q=0) clears bits 64..127.
+                    zero_high64_vec_vregs.insert(inst.operands[1].virtual_register.0);
                 }
                 _ => {}
             }
@@ -803,6 +846,60 @@ pub(in crate::selected_rewrites::vector_promotion) fn forward_split_store32_to_l
                     }
                     SplitStore32Val::Gpr(_) | SplitStore32Val::Xmm(_) | SplitStore32Val::Zero => {}
                 }
+            }
+
+            // 0b. Forward `PackedStore64` / `PackedStore128` directly into
+            //     `PackedLoad64ZeroExtend` when the stored vector is already
+            //     zero-extended in bits 64..127 (for example AArch64 `dup.8b`).
+            if let SelectedInstructionKind::PackedLoad64ZeroExtend { byte_offset } = inst.kind
+                && let Some((copy_key, copy_row)) = vec_copy128
+                && inst.operands.len() == 2
+                && inst.operands[0].fixed_view.is_none()
+                && inst.operands[0].tied_to.is_none()
+                && inst.operands[1].fixed_view.is_none()
+                && inst.operands[1].tied_to.is_none()
+                && inst.operands[1].class == vec128_class
+                && !inst.operands[1].early_clobber
+                && inst.implicit_uses.is_empty()
+                && inst.implicit_defs.is_empty()
+                && !inst.provenance.has_any_obligations()
+                && inst.provenance.edges.is_empty()
+                && !obligation_read_insts.contains(inst.id.0)
+                && let Some(&(slot, base_off)) = frame_ptr.get(inst.operands[0].virtual_register.0)
+                && !escaped_local.contains(&slot)
+                && let Some(off) = base_off.checked_add(byte_offset)
+                && let Some(&StoredVec64::Low(v_src)) = stores64_vec.get(&(slot, off))
+                && zero_high64_vec_vregs.contains(v_src.0)
+                && replacement_units_dead_after(
+                    iter.as_slice(),
+                    &block.terminator,
+                    &inst,
+                    &[copy_row],
+                )
+            {
+                let dst = inst.operands[1].virtual_register;
+                out.push(SelectedInstruction {
+                    id: inst.id,
+                    kind: SelectedInstructionKind::PackedCopy128Reg,
+                    constraint: copy_key,
+                    operands: make_operands(copy_row, &[v_src, dst]).into(),
+                    implicit_uses: (copy_row.implicit_uses.as_slice()).into(),
+                    implicit_defs: (copy_row.implicit_defs.as_slice()).into(),
+                    clobbers: (copy_row.clobbers.as_slice()).into(),
+                    provenance: inst.provenance,
+                });
+                on_delete_mem(inst.id);
+                if !edge_only_escaped.contains(&slot) && !forwarded_slots.contains(&slot) {
+                    forwarded_slots.push(slot);
+                }
+                stores32.retain(|_, v| match *v {
+                    SplitStore32Val::Gpr(r) | SplitStore32Val::Xmm(r) => r != dst,
+                    SplitStore32Val::Zero => true,
+                });
+                stores64_vec.retain(|_, v| match *v {
+                    StoredVec64::Low(r) | StoredVec64::High(r) => r != dst,
+                });
+                continue;
             }
 
             // 1. Check `Load64 { byte_offset }` / `Load64Frame { slot, byte_offset }`

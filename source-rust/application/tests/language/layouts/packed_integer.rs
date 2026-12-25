@@ -3784,7 +3784,6 @@ fn hardware_saturating_128bit_integer_ops_match_psi_and_native() {
     let source = r#"
 use {hardware}/simd/simd.omg as simd;
 use {hardware}/simd/mask.omg as mask;
-use {hardware}/simd/u8x8.omg as u8x8;
 use {hardware}/simd/u8x16.omg as u8x16;
 use {hardware}/simd/i8x16.omg as i8x16;
 use {hardware}/simd/i16x8.omg as i16x8;
@@ -7413,8 +7412,9 @@ public machine main() crashes? Trap {
     mutable scratch_out: [u8; 8] = [0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8];
     |u8x8|::store_slice(@mutable scratch_out[..], 0u64, @|u8x8|::load(@sat8));
 
-    // 3. Runtime ubfx check (fed from dst2 so it is not constant-folded).
-    let rng: u64 = ((dst2[0] as u64) << 8u64) | ((dst2[1] as u64) << 6u64) | 19u64;
+    // 3. Runtime ubfx check (fed from dst2 so it is not constant-folded, with
+    //    bits above bit 15 populated so `& 255u64` is not elided as redundant).
+    let rng: u64 = ((dst2[2] as u64) << 16u64) | ((dst2[0] as u64) << 8u64) | ((dst2[1] as u64) << 6u64) | 19u64;
     let u: u64 = cabac_ubfx(rng);
     let expected_u: u64 = ((dst2[1] as u64) & 3u64) + (((dst2[0] as u64) | ((dst2[1] as u64) >> 2u64)) & 255u64);
 

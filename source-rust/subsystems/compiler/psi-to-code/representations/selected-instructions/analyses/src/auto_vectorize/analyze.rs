@@ -402,6 +402,14 @@ pub(super) fn analyze_loop_at_header(
                 {
                     destination_bytes = byte_size;
                 }
+                SelectedInstructionKind::PackedStore32 { byte_offset }
+                    if byte_offset == 0 || promoted =>
+                {
+                    destination_bytes = 4;
+                }
+                SelectedInstructionKind::PackedStore32Indexed => {
+                    destination_bytes = 4;
+                }
                 SelectedInstructionKind::MaterializeI64 { .. } => has_uniform_definition = true,
                 SelectedInstructionKind::CopyI64
                 | SelectedInstructionKind::BitsToFloat32
@@ -2107,6 +2115,24 @@ pub(super) fn analyze_loop_at_header(
                         };
                         store_info = Some((base, place, val_node, byte_size, inst.id));
                     }
+                    SelectedInstructionKind::PackedStore32Indexed => {
+                        if store_info.is_some() || inst.operands.len() != 3 {
+                            return None;
+                        }
+                        if !check_elem_size(&mut inferred_elem_size, 4) {
+                            return None;
+                        }
+                        let base_reg = inst.operands[0].virtual_register;
+                        let idx_reg = inst.operands[1].virtual_register;
+                        let val_reg = inst.operands[2].virtual_register;
+                        if !iv_aliases.contains(&idx_reg) {
+                            return None;
+                        }
+                        let (base, desc_place) = resolve_base(base_reg, &desc_loads)?;
+                        let place = access_place(base, desc_place, inst.id)?;
+                        let val_node = *dag_of.get(&val_reg)?;
+                        store_info = Some((base, place, val_node, 4, inst.id));
+                    }
                     SelectedInstructionKind::Store {
                         byte_offset,
                         byte_size,
@@ -2142,6 +2168,41 @@ pub(super) fn analyze_loop_at_header(
                         let place = access_place(base, addr_place, inst.id)?;
                         let val_node = *dag_of.get(&val_reg)?;
                         store_info = Some((base, place, val_node, byte_size, inst.id));
+                    }
+                    SelectedInstructionKind::PackedStore32 { byte_offset }
+                        if byte_offset == 0 || promoted =>
+                    {
+                        if store_info.is_some() || inst.operands.len() != 2 {
+                            return None;
+                        }
+                        if !check_elem_size(&mut inferred_elem_size, 4) {
+                            return None;
+                        }
+                        let addr = inst.operands[0].virtual_register;
+                        let val_reg = inst.operands[1].virtual_register;
+                        let (base, addr_place, shift, tap_elements, _) =
+                            *indexed_addr.get(&addr)?;
+                        if tap_elements != 0 {
+                            return None;
+                        }
+                        let base = if byte_offset != 0 {
+                            constraints.address_offset?;
+                            let BasePointerSource::Direct { ptr_vreg } = base else {
+                                return None;
+                            };
+                            BasePointerSource::Field {
+                                root: ptr_vreg,
+                                byte_offset,
+                            }
+                        } else {
+                            base
+                        };
+                        if Some(shift) != shift_for_size(4) {
+                            return None;
+                        }
+                        let place = access_place(base, addr_place, inst.id)?;
+                        let val_node = *dag_of.get(&val_reg)?;
+                        store_info = Some((base, place, val_node, 4, inst.id));
                     }
 
                     // Anything else (calls, traps, atomics, barriers, unknown ops): fail closed!
