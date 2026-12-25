@@ -203,10 +203,10 @@ pub(crate) fn validate(module: &TerminalModule) -> Result<(), CodecError> {
                         slot.slot_application.application_report_fingerprint,
                     )
                     || slot.layout_subject_identity != policy
-                    || slot.slot_application.layout_identity != policy
-                    || slot.slot_application.semantic_identity != semantic_identity
-                    || slot.callback_requirement_identity
-                        != slot.slot_application.requirement_identity
+                    || slot.slot_application.layout_identity.as_ref() != policy
+                    || slot.slot_application.semantic_identity.as_ref() != semantic_identity
+                    || slot.callback_requirement_identity.as_str()
+                        != slot.slot_application.requirement_identity.as_ref()
                 {
                     return Err(fail(
                         "native layout slot changed its selected nominal application or roles",

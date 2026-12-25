@@ -101,7 +101,7 @@ pub(super) fn publish_layouts_and_theorems(
             let commitment = requirement_application_commitment(
                 base_callable,
                 &[MachineOperandSelectionIdentity::Const(
-                    boundary_id.get().to_string(),
+                    boundary_id.get().to_string().into(),
                 )],
             )
             .unwrap_or([1; 32]);
