@@ -829,17 +829,17 @@ machine ordered_relation_holds(
                             (value != 0u32 && (value == mid_val || (|branches|::stable_local(program, value) != 0u32 && |branches|::stable_local(program, value) == |branches|::stable_local(
                                 program,
                                 mid_val
-                            )))) || ordered_values(program, pool, value as u64, mid_val as u64, verdict) || ordered_branch_proves(
+                            )))) || ordered_values(program, pool, value as u64, mid_val as u64, verdict) || ordered_from_source_record(
                                 program,
-                                workspace,
-                                block_local_slot,
+                                pool,
+                                owner,
                                 value,
                                 mid_val,
-                                0u32,
+                                bound.offsets[0] as u64,
+                                root_raw - 1u64,
                                 0u64,
-                                false,
-                                0u64
-                            ),
+                                false
+                            ) || ordered_branch_proves(program, workspace, block_local_slot, value, mid_val, 0u32, 0u64, false, 0u64),
                         false -> {
                             let child_off: u64 = child_raw -| 1u64;
                             let mid_inst: |ir|::LoweredInst = program.insts[mid_slot];
@@ -874,19 +874,180 @@ machine ordered_relation_holds(
                             };
                             let via_init: bool8 = child_val != 0u32 && child_val < id && (ordered_values(program, pool, value as u64, child_val as u64, verdict)
                                 || ordered_branch_proves(program, workspace, block_local_slot, value, child_val, 0u32, 0u64, false, 0u64));
-                            zero_le_unsigned || via_init || ordered_branch_proves(
+                            zero_le_unsigned || via_init || ordered_from_source_record(
                                 program,
-                                workspace,
-                                block_local_slot,
+                                pool,
+                                owner,
                                 value,
-                                0u32,
                                 mid_val,
+                                bound.offsets[0] as u64,
+                                root_raw - 1u64,
                                 child_off,
-                                true,
-                                0u64
-                            )
+                                true
+                            ) || ordered_branch_proves(program, workspace, block_local_slot, value, 0u32, mid_val, child_off, true, 0u64)
                         }
                     }
+                }
+            }
+        }
+    }
+}
+
+machine ordered_from_source_record(
+    program: @|ir|::LoweredProgram,
+    pool: @|types|::TypePool,
+    owner: u32,
+    value: u32,
+    mid_val: u32,
+    lhs_off: u64,
+    rhs_off: u64,
+    child_off: u64,
+    use_nested: bool8
+) -> bool8 {
+    let lv: u32 = |branches|::unique_immutable_init(program, value);
+    let ls: u64 = (lv as u64) -| 1u64;
+    transition lv == 0u32 || ls >= program.insts.length {
+        true -> false,
+        false -> {
+            let lrow: |ir|::LoweredInst = program.insts[ls];
+            transition lrow.op != |ir|::OP_FIELD_READ || lrow.imm_u64 != 0u64 || (lrow.arg_b as u64) != lhs_off {
+                true -> false,
+                false -> {
+                    let direct: u32 = match_source_field(program, pool, owner, lrow.arg_a, mid_val, rhs_off);
+                    transition direct != 0u32 {
+                        true -> true,
+                        false -> use_nested && match_via_preserving_call(program, pool, owner, lrow.arg_a, mid_val, rhs_off, child_off)
+                    }
+                }
+            }
+        }
+    }
+
+    machine same_src(
+        program: @|ir|::LoweredProgram,
+        a: u32,
+        b: u32
+    ) -> bool8 {
+        let pa: u32 = |branches|::unique_immutable_init(program, a);
+        let pb: u32 = |branches|::unique_immutable_init(program, b);
+        let la: u32 = |branches|::stable_local(program, a);
+        let lb: u32 = |branches|::stable_local(program, b);
+        a != 0u32 && b != 0u32 && (a == b || (pa != 0u32 && pa == pb) || (la != 0u32 && la == lb))
+    }
+
+    machine match_source_field(
+        program: @|ir|::LoweredProgram,
+        pool: @|types|::TypePool,
+        owner: u32,
+        src_base: u32,
+        cand: u32,
+        rhs_off: u64
+    ) -> u32 {
+        let cv: u32 = |branches|::unique_immutable_init(program, cand);
+        let cs: u64 = (cv as u64) -| 1u64;
+        let ss: u64 = (src_base as u64) -| 1u64;
+        transition cv == 0u32 || cs >= program.insts.length || src_base == 0u32 || ss >= program.insts.length {
+            true -> 0u32,
+            false -> {
+                let crow: |ir|::LoweredInst = program.insts[cs];
+                let srow: |ir|::LoweredInst = program.insts[ss];
+                let sty: u32 = |types|::reference_carrier(pool, srow.type_id as u32);
+                let skind: u8 = |types|::type_kind(pool, sty);
+                let owner_ok: bool8 = (skind == |types|::TY_KIND_DATA || skind == |types|::TY_KIND_GENERIC_INSTANCE) && |types|::type_data_a(pool, sty) == owner;
+                match owner_ok && crow.op == |ir|::OP_FIELD_READ && crow.imm_u64 == 0u64 && (crow.arg_b as u64) == rhs_off && same_src(
+                        program,
+                        src_base,
+                        crow.arg_a
+                    ) {
+                    true -> 1u32,
+                    false -> 0u32
+                }
+            }
+        }
+    }
+
+    machine match_via_preserving_call(
+        program: @|ir|::LoweredProgram,
+        pool: @|types|::TypePool,
+        owner: u32,
+        src_base: u32,
+        mid_val: u32,
+        rhs_off: u64,
+        child_off: u64
+    ) -> bool8 {
+        let mv: u32 = |branches|::unique_immutable_init(program, mid_val);
+        let ms: u64 = (mv as u64) -| 1u64;
+        transition mv == 0u32 || ms >= program.insts.length || program.result_field_identity_count == 0u64 {
+            true -> false,
+            false -> {
+                let mrow: |ir|::LoweredInst = program.insts[ms];
+                transition mrow.op != |ir|::OP_CALL {
+                    true -> false,
+                    false -> {
+                        let callee_id: u64 = |ir|::find_machine_by_spec(program, mrow.arg_a) as u64;
+                        transition callee_id == 0u64 || callee_id > program.machines.length || callee_id >(program.machine_count as u64) || callee_id > program.residual_ensures.length
+                                || program.residual_ensures[callee_id - 1u64] {
+                            true -> false,
+                            false -> {
+                                let lim: u64 = match program.result_field_identity_count <= program.result_field_identities.length {
+                                    true -> program.result_field_identity_count,
+                                    false -> program.result_field_identities.length
+                                };
+                                scan_ids(
+                                    program,
+                                    pool,
+                                    owner,
+                                    src_base,
+                                    mrow,
+                                    program.machines[callee_id - 1u64],
+                                    callee_id - 1u64,
+                                    rhs_off,
+                                    child_off,
+                                    0u64,
+                                    lim
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine scan_ids(
+        program: @|ir|::LoweredProgram,
+        pool: @|types|::TypePool,
+        owner: u32,
+        src_base: u32,
+        call_inst: |ir|::LoweredInst,
+        callee: |ir|::LoweredMachine,
+        callee_slot: u64,
+        rhs_off: u64,
+        child_off: u64,
+        idx: u64,
+        lim: u64
+    ) -> bool8
+        requires idx <= lim && lim <= program.result_field_identities.length
+        terminates by lim - idx {
+        transition idx >= lim {
+            true -> false,
+            false -> {
+                let id_row: |ir|::ResultFieldIdentity = program.result_field_identities[idx];
+                let ok: bool8 = match id_row.owner == callee_slot && !id_row.result_is_length && id_row.source_has_field && (id_row.position as u64) == child_off +| 1u64
+                        && child_off < 65535u64 && (id_row.source_position as u64) == child_off {
+                    false -> false,
+                    true -> {
+                        let p_id: u64 = id_row.parameter as u64;
+                        let pstart: u64 = callee.param_start as u64;
+                        let arg_off: u64 = (p_id -| pstart) -| 1u64;
+                        let arg_pos: u64 = (call_inst.arg_b as u64) +| arg_off;
+                        p_id > pstart && arg_off < (callee.param_count as u64) && arg_off < call_inst.imm_u64 && arg_pos < (program.arg_count as u64)
+                            && arg_pos < program.args.length && match_source_field(program, pool, owner, src_base, program.args[arg_pos], rhs_off) != 0u32
+                    }
+                };
+                transition ok {
+                    true -> true,
+                    false -> scan_ids(program, pool, owner, src_base, call_inst, callee, callee_slot, rhs_off, child_off, idx + 1u64, lim)
                 }
             }
         }
@@ -903,15 +1064,67 @@ machine ordered_pair(
 ) -> bool8 {
     let root_raw: u64 = bound.ordered_field & 65535u64;
     let child_raw: u64 = (bound.ordered_field >> 16u64) & 65535u64;
-    transition partner == 0 || partner > program.insts.length || !ordered_relation(bound) || child_raw != 0u64 {
+    let first: u64 = bound.offsets[0] as u64;
+    let second: u64 = root_raw -| 1u64;
+    transition !ordered_relation(bound) {
         true -> false,
         false -> {
-            let other: |ir|::LoweredInst = program.insts[partner - 1];
-            let first: u64 = bound.offsets[0] as u64;
-            let second: u64 = root_raw -| 1u64;
-            other.op == |ir|::OP_FIELD_WRITE && same_place(program, store.arg_a, other.arg_a, |ir|::MAX_LOWERED_INSTS) && ((store.imm_u64 == first
-                && other.imm_u64 == second && ordered_values(program, pool, store.arg_b as u64, other.arg_b as u64, verdict)) || (store.imm_u64 == second
-                && other.imm_u64 == first && ordered_values(program, pool, other.arg_b as u64, store.arg_b as u64, verdict)))
+            let zero_write: bool8 = partner == 0u64 && child_raw == 0u64 && store.imm_u64 == first && zero_le_unsigned_field(
+                program,
+                pool,
+                bound.owner,
+                second,
+                store.arg_b,
+                verdict
+            );
+            transition zero_write {
+                true -> true,
+                false ->
+                    partner != 0u64 && partner <= program.insts.length && child_raw == 0u64 && program.insts[partner - 1u64].op == |ir|::OP_FIELD_WRITE
+                        && same_place(program, store.arg_a, program.insts[partner - 1u64].arg_a, |ir|::MAX_LOWERED_INSTS) && ((store.imm_u64 == first
+                        && program.insts[partner - 1u64].imm_u64 == second && ordered_values(
+                        program,
+                        pool,
+                        store.arg_b as u64,
+                        program.insts[partner - 1u64].arg_b as u64,
+                        verdict
+                    )) || (store.imm_u64 == second && program.insts[partner - 1u64].imm_u64 == first && ordered_values(
+                        program,
+                        pool,
+                        program.insts[partner - 1u64].arg_b as u64,
+                        store.arg_b as u64,
+                        verdict
+                    )))
+            }
+        }
+    }
+
+    machine zero_le_unsigned_field(
+        program: @|ir|::LoweredProgram,
+        pool: @|types|::TypePool,
+        owner: u32,
+        field_off: u64,
+        val_id: u32,
+        verdict: @|checks|::CheckedProgramVerdict
+    ) -> bool8 {
+        let vslot: u64 = (val_id as u64) -| 1u64;
+        let is_zero: bool8 = val_id != 0u32 && vslot < |checks|::MAX_CHECKED_VALUES && |checks|::range_known_at(verdict, vslot) && |checks|::value_range_at(
+            verdict,
+            vslot
+        ).known && |checks|::value_range_at(verdict, vslot).minimum >= 0i128 && |checks|::value_range_at(verdict, vslot).maximum <= 0i128;
+        transition !is_zero || owner == 0u32 {
+            true -> false,
+            false ->
+                match |ir|::record_for(program, owner) {
+                    |ir|::SourceRecord::Fields { first, count } -> {
+                        let fidx: u64 = (first as u64) +| field_off;
+                        field_off < (count as u64) && fidx < program.field_count && fidx < program.fields.length && unsigned_carrier(
+                            pool,
+                            program.fields[fidx].type_id
+                        )
+                    },
+                    _ -> false
+                }
         }
     }
 }

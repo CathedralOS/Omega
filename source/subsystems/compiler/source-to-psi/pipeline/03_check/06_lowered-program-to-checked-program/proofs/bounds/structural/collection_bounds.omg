@@ -805,7 +805,7 @@ machine record_ordered_field_stop_bounded(
     collection_val: u32
 ) -> bool8 {
     let stop_u: u32 = |bounds|::unique_immutable_init(program, stop_val);
-    let col_u: u32 = |bounds|::unique_immutable_init(program, collection_val);
+    let col_u: u32 = |bounds|::unique_immutable_init(program, peel_ref(program, |bounds|::unique_immutable_init(program, collection_val), 4u64));
     let stop_slot: u64 = (stop_u as u64) -| 1u64;
     let col_slot: u64 = (col_u as u64) -| 1u64;
     transition stop_u == 0u32 || col_u == 0u32 || stop_slot >= (program.inst_count as u64) || stop_slot >= program.insts.length || col_slot >= (program.inst_count as u64)
@@ -1049,7 +1049,7 @@ machine record_ordered_field_stop_bounded(
             true -> false,
             false -> {
                 let raw_arg: u32 = program.args[arg_pos];
-                let arg_u: u32 = peel_ref(program, raw_arg, 4u64);
+                let arg_u: u32 = |bounds|::unique_immutable_init(program, peel_ref(program, |bounds|::unique_immutable_init(program, raw_arg), 4u64));
                 let arg_slot: u64 = (arg_u as u64) -| 1u64;
                 transition arg_u == 0u32 || arg_slot >= (program.inst_count as u64) || arg_slot >= program.insts.length {
                     true -> false,
