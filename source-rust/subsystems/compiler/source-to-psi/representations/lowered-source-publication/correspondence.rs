@@ -55,17 +55,17 @@ pub struct SourceFormCorrespondence {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RequirementService {
     pub declaration: symbols::SymbolHandle,
-    pub application: Option<String>,
+    pub application: Option<Box<str>>,
 }
 
 pub type RequirementInvocation = semantic_vocabulary::SynchronousInvocation<RequirementService>;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RequirementReviewMetadata {
-    pub parameter_types: Vec<String>,
+    pub parameter_types: Vec<Box<str>>,
     /// Source parameter positions in the order used by borrow origins and qualifications.
     pub structural_parameter_positions: Vec<u32>,
-    pub result_type: Option<String>,
+    pub result_type: Option<Box<str>>,
     pub lifetime_parameter_count: usize,
     /// None is an open ceiling; Some(empty) is a closed empty ceiling.
     pub service_reach: Option<Vec<RequirementService>>,
@@ -87,7 +87,7 @@ pub struct RequirementReviewMetadata {
 pub struct RequirementReview {
     pub declaration: symbols::SymbolHandle,
     /// Unsupported metadata cannot turn into an empty policy claim.
-    pub metadata: Result<RequirementReviewMetadata, String>,
+    pub metadata: Result<RequirementReviewMetadata, Box<str>>,
 }
 
 /// The designated operands of one Build selection.
@@ -116,7 +116,7 @@ pub struct DesignatedOperands {
 pub struct SourceDependencyCallSummary {
     pub machine: MachineId,
     pub site: semantic_vocabulary::InvocationSite,
-    pub path: String,
+    pub path: Box<str>,
     pub span: source_text::SourceSpan,
     pub origin: Option<semantic_vocabulary::dependency_reach::DependencyCallOrigin>,
 }

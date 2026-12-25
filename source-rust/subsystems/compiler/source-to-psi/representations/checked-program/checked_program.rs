@@ -359,12 +359,12 @@ pub enum PublicationError {
     InstallationReachRefinement,
     /// Closure still contains unspecialized generic or abstract items and cannot
     /// be published as an executable program.
-    GenericCheckForm(String),
+    GenericCheckForm(Box<str>),
     /// Machine lacks a declaration identity (`Elaboration::undeclared`).
     /// product.md: "Source-produced machine bodies retain a portable checked declaration identity".
     Undeclared(MachineId, &'static str),
     /// Module fails a Terminal Psi semantic validation check.
-    Semantic(String),
+    Semantic(Box<str>),
     Artifact(terminal_codec::CanonicalTerminalArtifactError),
     Seals(terminal_codec::CodecError),
 }
@@ -409,7 +409,7 @@ impl CheckedPublicationModule {
                 identity,
                 identity,
             )
-            .map_err(|error| PublicationError::Semantic(error.to_string()))?,
+            .map_err(|error| PublicationError::Semantic(error.to_string().into_boxed_str()))?,
         };
         let artifact =
             terminal_codec::CanonicalTerminalArtifact::from_closed_parts(module, record, None)
@@ -484,17 +484,17 @@ fn finalize_publication_module(
         PublicationPurpose::Program if !waits.is_empty() => {
             module
                 .review_build_waits(waits)
-                .map_err(PublicationError::Semantic)?;
+                .map_err(|reason| PublicationError::Semantic(reason.into_boxed_str()))?;
         }
         PublicationPurpose::Program => {
             module
                 .admit_psi_preparation()
-                .map_err(PublicationError::Semantic)?;
+                .map_err(|reason| PublicationError::Semantic(reason.into_boxed_str()))?;
         }
         PublicationPurpose::PackageReview => {
             module
                 .review_package_inventory()
-                .map_err(PublicationError::Semantic)?;
+                .map_err(|reason| PublicationError::Semantic(reason.into_boxed_str()))?;
         }
     }
     let seals = terminal_codec::EvidenceSeals {
@@ -777,28 +777,31 @@ fn validate(elaboration: &Elaboration) -> Result<(), PublicationError> {
         || static_count != 0
         || rigid_count != 0
     {
-        return Err(PublicationError::GenericCheckForm(format!(
-            "abstract requirements: {} (first {:?}); check-form envelopes: {} (first {:?}); open source binders: {} (first {:?}); static-value machines: {} (first {:?}); rigid values: {} (first {:?})",
-            elaboration.requirements.len(),
-            elaboration.requirements.first(),
-            elaboration.check_form_envelopes.len(),
-            elaboration
-                .check_form_envelopes
-                .first()
-                .map(|row| row.machine),
-            elaboration.generic_binders.len(),
-            elaboration.generic_binders.first(),
-            static_count,
-            first_static,
-            rigid_count,
-            first_rigid,
-        )));
+        return Err(PublicationError::GenericCheckForm(
+            format!(
+                "abstract requirements: {} (first {:?}); check-form envelopes: {} (first {:?}); open source binders: {} (first {:?}); static-value machines: {} (first {:?}); rigid values: {} (first {:?})",
+                elaboration.requirements.len(),
+                elaboration.requirements.first(),
+                elaboration.check_form_envelopes.len(),
+                elaboration
+                    .check_form_envelopes
+                    .first()
+                    .map(|row| row.machine),
+                elaboration.generic_binders.len(),
+                elaboration.generic_binders.first(),
+                static_count,
+                first_static,
+                rigid_count,
+                first_rigid,
+            )
+            .into_boxed_str(),
+        ));
     }
     if let Some((machine, reason)) = elaboration.undeclared.first() {
         return Err(PublicationError::Undeclared(*machine, reason));
     }
     terminal_semantics::activation_storage::validate_module(&elaboration.module)
-        .map_err(|reason| PublicationError::Semantic(reason.to_owned()))?;
+        .map_err(|reason| PublicationError::Semantic(Box::from(reason)))?;
     Ok(())
 }
 

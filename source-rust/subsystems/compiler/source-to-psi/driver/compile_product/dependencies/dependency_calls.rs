@@ -144,7 +144,7 @@ pub(crate) fn build_side_table_dependency_calls(
                 out.push(lowered_source_publication::SourceDependencyCallSummary {
                     machine: machine.id,
                     site,
-                    path: path.to_owned(),
+                    path: Box::from(path),
                     span,
                     origin,
                 });
