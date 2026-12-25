@@ -148,6 +148,8 @@ machine inspect_non_scalar_selected_small(
     metadata: @mutable |publication|::PublishedEntryMetadata,
     tables: @mutable |catalog|::ModuleCatalogTables
 ) -> ReportTierOutcome {
+    mutable cold_frame_guard: [u64; 513];
+    cold_frame_guard[0] = bytes.length;
     mutable identities: [|prefix|::IdentitySlot; 2048];
     mutable structural_types: [|structural|::StructuralRow; 64];
     mutable boundary_machines: [|access_calling|::BoundaryMachineRow; 64];
@@ -220,6 +222,8 @@ machine inspect_non_scalar_selected_large(
     metadata: @mutable |publication|::PublishedEntryMetadata,
     tables: @mutable |catalog|::ModuleCatalogTables
 ) -> ReportWriteResult {
+    mutable cold_frame_guard: [u64; 513];
+    cold_frame_guard[0] = bytes.length;
     mutable identities: [|prefix|::IdentitySlot; |prefix|::MAX_DECODE_IDENTITIES];
     mutable structural_types: [|structural|::StructuralRow; |catalog|::MAX_STRUCTURAL_TYPES];
     mutable boundary_machines: [|access_calling|::BoundaryMachineRow; |catalog|::MAX_MACHINES];
@@ -1083,6 +1087,8 @@ machine verify_publication_small(
     bytes: @[u8],
     scratch: @mutable ReopenWorkspace
 ) -> VerifyPubTierOutcome {
+    mutable cold_frame_guard: [u64; 513];
+    cold_frame_guard[0] = bytes.length;
     mutable identities: [|prefix|::IdentitySlot; 2048];
     mutable structural_types: [|structural|::StructuralRow; 64];
     mutable boundary_machines: [|access_calling|::BoundaryMachineRow; 64];
@@ -1139,6 +1145,8 @@ machine verify_publication_large(
     bytes: @[u8],
     scratch: @mutable ReopenWorkspace
 ) -> u64 {
+    mutable cold_frame_guard: [u64; 513];
+    cold_frame_guard[0] = bytes.length;
     mutable identities: [|prefix|::IdentitySlot; |prefix|::MAX_DECODE_IDENTITIES];
     mutable structural_types: [|structural|::StructuralRow; |catalog|::MAX_STRUCTURAL_TYPES];
     mutable boundary_machines: [|access_calling|::BoundaryMachineRow; |catalog|::MAX_MACHINES];
@@ -1306,6 +1314,8 @@ machine reopen_publication_small(
     selections: u64,
     scratch: @mutable ReopenWorkspace
 ) -> ReopenTierOutcome {
+    mutable cold_frame_guard: [u64; 513];
+    cold_frame_guard[0] = bytes.length;
     mutable identities: [|prefix|::IdentitySlot; 2048];
     mutable structural_types: [|structural|::StructuralRow; 64];
     mutable boundary_machines: [|access_calling|::BoundaryMachineRow; 64];
@@ -1390,6 +1400,8 @@ machine reopen_publication_large(
     selections: u64,
     scratch: @mutable ReopenWorkspace
 ) -> ReopenedPublication {
+    mutable cold_frame_guard: [u64; 513];
+    cold_frame_guard[0] = bytes.length;
     mutable identities: [|prefix|::IdentitySlot; |prefix|::MAX_DECODE_IDENTITIES];
     mutable structural_types: [|structural|::StructuralRow; |catalog|::MAX_STRUCTURAL_TYPES];
     mutable boundary_machines: [|access_calling|::BoundaryMachineRow; |catalog|::MAX_MACHINES];
