@@ -1173,7 +1173,7 @@ impl SideTableCallingPolicySpec {
         Some(terminal_check_tables::program::CallingOrigin {
             calling_trait: symbols::SymbolHandle::from_parts(self.calling_trait.raw(), 1),
             span: self.calling_span,
-            path: file.logical_filename().ok()?,
+            path: file.logical_filename().ok()?.into_boxed_str(),
             line: location.line,
             column: location.column,
         })

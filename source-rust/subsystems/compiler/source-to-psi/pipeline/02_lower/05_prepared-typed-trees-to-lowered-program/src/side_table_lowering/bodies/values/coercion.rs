@@ -625,7 +625,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                             clauses,
                             const_values: Vec::new(),
                             stated: terminal_check_tables::program::EstablishedCondition::DomainMembership(
-                                stated_domain,
+                                stated_domain.into_boxed_str(),
                             ),
                         },
                         result: Some(value_type),

@@ -1093,8 +1093,9 @@ pub(in crate::side_table_lowering) fn attach_static_callback_conformance_questio
                 elaboration.callback_bound_violations.push((
                     plan.owner.machine_id,
                     Some(declaration.name.source_span()),
-                    "implementation exceeds the static requirement's authored service ceiling"
-                        .to_owned(),
+                    Box::from(
+                        "implementation exceeds the static requirement's authored service ceiling",
+                    ),
                 ));
             }
             let already_queued = elaboration.static_conformances.iter().any(|question| {
@@ -1232,8 +1233,9 @@ pub(in crate::side_table_lowering) fn attach_static_callback_conformance_questio
                 elaboration.callback_bound_violations.push((
                     plan.machine_id,
                     Some(declaration.name.source_span()),
-                    "implementation exceeds the static requirement's authored service ceiling"
-                        .to_owned(),
+                    Box::from(
+                        "implementation exceeds the static requirement's authored service ceiling",
+                    ),
                 ));
             }
         }
@@ -1356,8 +1358,9 @@ pub(in crate::side_table_lowering) fn attach_static_callback_conformance_questio
                     elaboration.callback_bound_violations.push((
                         owner_plan.machine_id,
                         Some(declaration.name.source_span()),
-                        "implementation exceeds the static requirement's authored service ceiling"
-                            .to_owned(),
+                        Box::from(
+                            "implementation exceeds the static requirement's authored service ceiling",
+                        ),
                     ));
                 }
                 let already_queued = elaboration.static_conformances.iter().any(|question| {

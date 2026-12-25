@@ -150,7 +150,7 @@ pub(super) fn finalize_provider_roots(
                 if file.origin.is_toolchain() {
                     return None;
                 }
-                Some((boundary, file.logical_filename().ok()?.to_owned()))
+                Some((boundary, file.logical_filename().ok()?.into_boxed_str()))
             })
             .collect();
     }

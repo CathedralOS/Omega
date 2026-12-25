@@ -6,9 +6,9 @@ use crate::declaration_selection::product_operands::{
 };
 use terminal_check_tables::program::{LoweredBuildOperand, LoweredBuildType};
 
-fn name((text, source_span): &(String, source_text::SourceSpan)) -> ProductOperandName {
+fn name((text, source_span): &(Box<str>, source_text::SourceSpan)) -> ProductOperandName {
     ProductOperandName {
-        text: text.clone(),
+        text: text.to_string(),
         source_span: *source_span,
         ..Default::default()
     }
@@ -21,7 +21,11 @@ fn capture_type(
     let node = match lowered_type {
         LoweredBuildType::Unit => ProductOperandType::Unit,
         LoweredBuildType::Named(text, span) => {
-            let ident = graph.names.insert(name(&(text.clone(), *span)));
+            let ident = graph.names.insert(ProductOperandName {
+                text: text.to_string(),
+                source_span: *span,
+                ..Default::default()
+            });
             ProductOperandType::Named(ident)
         }
         LoweredBuildType::Generic {
@@ -133,7 +137,7 @@ fn capture(
             );
             selected.structural_type = graph.types.insert(ProductOperandType::CanonicalConst(
                 application_identity::const_value::CanonicalConstValue::new(
-                    type_name.clone(),
+                    type_name.as_ref(),
                     encoding,
                     spelling,
                 ),
@@ -177,7 +181,7 @@ pub(crate) fn publish(operand: &LoweredBuildOperand) -> Result<ProductDeclaratio
     let path = operand
         .path
         .iter()
-        .map(|(text, _)| text.as_str())
+        .map(|(text, _)| text.as_ref())
         .collect::<Vec<_>>()
         .join("::");
     let application = if operand.application.is_some() {

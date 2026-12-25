@@ -1838,7 +1838,7 @@ machine build<'storage>(plan: @mutable BuildPlan<'storage>) reaches none {
             .check_whole_subject_with_timings(&mut timings)
             .expect("whole-subject check admits valid helper + user const");
         assert_eq!(whole_constants.len(), 1);
-        assert_eq!(whole_constants[0].name, "TARGET_LIMIT");
+        assert_eq!(whole_constants[0].name.as_ref(), "TARGET_LIMIT");
         assert!(whole_constants[0].value.is_some());
 
         let judgment = stage
@@ -1853,7 +1853,7 @@ machine build<'storage>(plan: @mutable BuildPlan<'storage>) reaches none {
             .expect("compile side-table build with user const");
         assert_eq!(judgment.invocation.evaluated_constants.len(), 1);
         assert_eq!(
-            judgment.invocation.evaluated_constants[0].name,
+            judgment.invocation.evaluated_constants[0].name.as_ref(),
             "TARGET_LIMIT"
         );
         assert!(judgment.invocation.evaluated_constants[0].value.is_some());

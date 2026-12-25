@@ -77,7 +77,7 @@ pub(crate) fn declared(elaboration: &crate::Elaboration) -> Checked<()> {
         let declaration = elaboration.module.identities.text(row.declaration_identity);
         if !matches!(row.shape, StructuralTypeShape::TypeParameter)
             || source.identity.is_empty()
-            || identity != Some(source.identity.as_str())
+            || identity != Some(source.identity.as_ref())
             || declaration != identity
             || row.multiplicity != source.multiplicity
             || row.owns_linear_claim

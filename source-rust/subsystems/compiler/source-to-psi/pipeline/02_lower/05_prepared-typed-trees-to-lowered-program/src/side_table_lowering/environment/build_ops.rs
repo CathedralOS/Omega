@@ -419,8 +419,8 @@ pub(super) fn emit_root_binding(
         lowerer.context.build_selections.push(
             terminal_check_tables::program::LoweredBuildSelection::Entry {
                 source_span: call_span,
-                slot: slot_path,
-                implementation: implementation_path,
+                slot: slot_path.into_boxed_str(),
+                implementation: implementation_path.into_boxed_str(),
                 delegated,
             },
         );
@@ -617,7 +617,7 @@ pub(super) fn try_lower_designated_build_expression(
                 source_span,
                 selecting_machine,
                 operand_span,
-                path,
+                path: path.into_boxed_str(),
                 operand: description_operand,
             },
         );
@@ -674,7 +674,7 @@ pub(super) fn try_lower_designated_build_expression(
     lowerer.context.build_selections.push(
         terminal_check_tables::program::LoweredBuildSelection::DescribeService {
             source_span: call_span,
-            service_path,
+            service_path: service_path.into_boxed_str(),
         },
     );
     let designated = Some(DesignatedOperands {
@@ -797,8 +797,8 @@ fn designated_selection(
             terminal_check_tables::program::LoweredNativeAuthor {
                 author_package: source.package_identity,
                 root_scope: files.same_package(author, entry),
-                callable_identity,
-                declaration_path,
+                callable_identity: callable_identity.into_boxed_str(),
+                declaration_path: declaration_path.into_boxed_str(),
                 source_occurrence_digest: source_provenance::source_content_digest(&bytes),
                 resolution_stratum: source.resolution_stratum,
             },
@@ -856,13 +856,18 @@ fn lower_typed_id_to_build_type(
         _ => None,
     };
     if let Some(name) = primitive_name {
-        return Some(LoweredBuildType::Named(name.to_owned(), span));
+        return Some(LoweredBuildType::Named(Box::from(name), span));
     }
     let row = lowerer.context.typed.type_pool.row(ty)?;
     match row.kind {
         TypeKind::Unit => Some(LoweredBuildType::Unit),
         TypeKind::Bool => Some(LoweredBuildType::Named(
-            lowerer.context.typed.type_pool.scalar_name(ty)?,
+            lowerer
+                .context
+                .typed
+                .type_pool
+                .scalar_name(ty)?
+                .into_boxed_str(),
             span,
         )),
         TypeKind::Data => {
@@ -872,7 +877,7 @@ fn lower_typed_id_to_build_type(
                 return None;
             };
             Some(LoweredBuildType::Named(
-                data.name.as_str(lowerer.context.syntax).to_owned(),
+                Box::from(data.name.as_str(lowerer.context.syntax)),
                 span,
             ))
         }
@@ -912,7 +917,7 @@ fn lower_typed_id_to_build_type(
                 })
                 .collect::<Option<Box<[_]>>>()?;
             Some(LoweredBuildType::Generic {
-                name: (data.name.as_str(lowerer.context.syntax).to_owned(), span),
+                name: (Box::from(data.name.as_str(lowerer.context.syntax)), span),
                 lifetimes: Box::new([]),
                 arguments: args,
             })
@@ -1028,7 +1033,7 @@ fn lower_build_type(
     let syntax = lowerer.context.syntax;
     let name_pair = |identifier: &syntax_trees::identifier::Identifier| {
         (
-            identifier.as_str(syntax).to_owned(),
+            Box::from(identifier.as_str(syntax)),
             identifier.source_span(),
         )
     };
@@ -1040,7 +1045,7 @@ fn lower_build_type(
                 Some(value)
             } else {
                 Some(LoweredBuildType::Named(
-                    text.to_owned(),
+                    Box::from(text),
                     identifier.source_span(),
                 ))
             }
@@ -1147,7 +1152,7 @@ fn declaration_operand(
         let value = const_literal.value_u64()?;
         let const_unsigned_type = const_literal
             .landing()
-            .map(|landing| landing.landed_type.name().to_owned());
+            .map(|landing| Box::from(landing.landed_type.name()));
         return Some(LoweredBuildOperand {
             path: Box::new([]),
             application: None,
@@ -1158,7 +1163,7 @@ fn declaration_operand(
     }
     let name_pair = |identifier: &syntax_trees::identifier::Identifier| {
         (
-            identifier.as_str(syntax).to_owned(),
+            Box::from(identifier.as_str(syntax)),
             identifier.source_span(),
         )
     };
@@ -1229,7 +1234,7 @@ fn declaration_operand(
     } else {
         None
     };
-    let path: Box<[(String, source_text::SourceSpan)]> =
+    let path: Box<[(Box<str>, source_text::SourceSpan)]> =
         path_slice?.iter().map(name_pair).collect();
     let application = if let Some(application) = &argument.application {
         let arguments = application
@@ -1260,9 +1265,10 @@ fn declaration_operand(
     let structural_type = if !path.is_empty() {
         let combined_name = path
             .iter()
-            .map(|(text, _)| text.as_str())
+            .map(|(text, _)| text.as_ref())
             .collect::<Vec<_>>()
-            .join("::");
+            .join("::")
+            .into_boxed_str();
         let mut combined_span = path[0].1;
         if let Some((_, last_span)) = path.last() {
             combined_span.span.end = last_span.span.end;

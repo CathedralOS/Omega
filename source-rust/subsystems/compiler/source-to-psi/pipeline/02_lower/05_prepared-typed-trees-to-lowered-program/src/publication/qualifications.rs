@@ -252,7 +252,7 @@ impl Qualifications {
             self.push_scalar_domain(application.instance, id);
             let source = self.domain_sources.push(DomainSource {
                 application: application.instance,
-                label,
+                label: label.into_boxed_str(),
             });
             if source != semantic_domain {
                 return Err(foreign("scalar application source identity mismatch"));
@@ -568,7 +568,10 @@ impl Qualifications {
                     .unwrap_or_else(|| format!("domain {}", domain.semantic_domain.get()));
                 (
                     domain.semantic_domain.get(),
-                    DomainSource { application, label },
+                    DomainSource {
+                        application,
+                        label: label.into_boxed_str(),
+                    },
                 )
             })
             .collect();
@@ -1489,7 +1492,7 @@ impl Qualifications {
             }
             let source = self.domain_sources.push(DomainSource {
                 application: domain.instance,
-                label: format!("`{label}`"),
+                label: format!("`{label}`").into_boxed_str(),
             });
             if source != semantic_domain {
                 return Err(foreign("issued domain source identity mismatch"));
@@ -1879,7 +1882,7 @@ impl Qualifications {
                             declaration: symbols::SymbolHandle::invalid(),
                             identity: semantic_vocabulary::SemanticDomainId(0),
                         },
-                        label: format!("`{identity}`"),
+                        label: format!("`{identity}`").into_boxed_str(),
                     });
                     if source != semantic_domain {
                         return Err(foreign("scalar policy source identity mismatch"));

@@ -240,12 +240,12 @@ mod tests {
             folded_under_providers: false,
             read: vec![
                 source_compiler::publication::ConstantRead {
-                    name: "FIRST".to_owned(),
+                    name: Box::from("FIRST"),
                     declaration: Some(first_decl),
                     value: Some("u64:4".to_owned().into()),
                 },
                 source_compiler::publication::ConstantRead {
-                    name: "SECOND".to_owned(),
+                    name: Box::from("SECOND"),
                     declaration: Some(second_decl),
                     value: Some("u64:9".to_owned().into()),
                 },

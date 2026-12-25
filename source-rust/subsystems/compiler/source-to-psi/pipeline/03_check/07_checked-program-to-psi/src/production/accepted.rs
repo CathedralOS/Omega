@@ -262,7 +262,7 @@ fn extract_build_companions(
                                     published
                                 } else {
                                     ProductDeclarationOperand {
-                                        path: path.clone(),
+                                        path: path.to_string(),
                                         source_span: *operand_span,
                                         application: None,
                                     }
@@ -485,8 +485,8 @@ fn extract_build_companions(
                                         author: *author,
                                         author_package: metadata.author_package,
                                         root_scope: metadata.root_scope,
-                                        callable_identity: metadata.callable_identity.clone(),
-                                        declaration_path: metadata.declaration_path.clone(),
+                                        callable_identity: metadata.callable_identity.to_string(),
+                                        declaration_path: metadata.declaration_path.to_string(),
                                         source_occurrence_digest: metadata.source_occurrence_digest,
                                         resolution_stratum: metadata.resolution_stratum,
                                     };
@@ -576,12 +576,12 @@ fn extract_build_companions(
                         } => crate::declaration_selection::BuildSelectionRequest::Entry(
                             crate::declaration_selection::RootBindingRequest {
                                 source_span: *source_span,
-                                slot: slot.clone(),
+                                slot: slot.to_string(),
                                 implementation: if *delegated {
                                     crate::declaration_selection::RootBindingOperand::Description
                                 } else {
                                     crate::declaration_selection::RootBindingOperand::AuthoredPath(
-                                        implementation.clone(),
+                                        implementation.to_string(),
                                     )
                                 },
                             },
@@ -597,7 +597,7 @@ fn extract_build_companions(
                                         crate::declaration_selection::BuildOperation::ServiceDescription,
                                     operands: Box::new([
                                         crate::declaration_selection::ProductDeclarationOperand {
-                                            path: service_path.clone(),
+                                            path: service_path.to_string(),
                                             source_span: *source_span,
                                             application: None,
                                         },
@@ -800,7 +800,7 @@ fn collect_calling_locations(
             Some((
                 *row.request.declaration.as_ref().ok()?,
                 psi_publication_records::CallingRelationshipLocation {
-                    path: origin.path.as_str().into(),
+                    path: origin.path.as_ref().into(),
                     line: origin.line,
                     column: origin.column,
                 },

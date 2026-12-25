@@ -752,7 +752,7 @@ pub(super) fn publish_layouts_and_theorems(
             {
                 elaboration
                     .build_record_names
-                    .push((record, definition.name.as_str(context.syntax).to_owned()));
+                    .push((record, Box::from(definition.name.as_str(context.syntax))));
             }
         }
     }

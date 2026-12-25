@@ -872,7 +872,7 @@ pub(super) fn conclude(
         .map(|(machine, site, statement)| super::RuleViolation {
             machine: *machine,
             site: *site,
-            statement: std::sync::Arc::from(statement.as_str()),
+            statement: std::sync::Arc::from(statement.as_ref()),
         })
         .collect();
     if !violations.is_empty()

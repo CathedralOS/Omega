@@ -492,9 +492,7 @@ impl StaticRecordBinding {
         requirement: SymbolHandle,
         arguments: &[semantic_vocabulary::ScalarTerm],
     ) -> Option<MachineId> {
-        if self.parameter != record.parameter
-            || self.application.as_ref() != record.application.as_str()
-        {
+        if self.parameter != record.parameter || self.application != record.application {
             return None;
         }
         let mut matching = self
@@ -640,7 +638,7 @@ mod static_record_instance_tests {
         };
         let record = |parameter, application: &str| crate::program::SelectedStaticRecordOperand {
             parameter: symbol(parameter),
-            application: application.to_owned(),
+            application: Box::from(application),
             method_application: None,
         };
         let first = binding(4, 11);
