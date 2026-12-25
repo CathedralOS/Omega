@@ -173,6 +173,37 @@ machine push_dynamic_descriptors_loop(
     }
 }
 
+machine push_frame_call_children(
+    call_row: FrameCallRow,
+    descs: @[CallableDescRow],
+    children: @mutable [u64],
+    children_len: @mutable [u64]
+) -> u64 {
+    match {
+        call_row.kind == CALL_DIRECT_MACHINE ->
+            match children_len.length > 0u64 && children_len[0u64] < children.length {
+                false -> DEMAND_ERR_CAPACITY,
+                true -> {
+                    let position: u64 = children_len[0u64];
+                    children[position] = call_row.target_or_contract;
+                    children_len[0u64] = position + 1u64;
+                    DEMAND_OK
+                }
+            },
+        call_row.kind == CALL_OWNED_ACTIVATION_BOUNDARY -> DEMAND_OK,
+        call_row.kind == CALL_FOREIGN_BOUNDARY -> DEMAND_ERR_FOREIGN_BOUNDARY,
+        call_row.kind == CALL_DYNAMIC_CONTRACT -> push_dynamic_descriptors_loop(descs, call_row.target_or_contract, 0u64, false, children, children_len),
+        call_row.kind == CALL_LOCAL_PROVIDER_BOUNDARY -> {
+            let local_status: u64 = push_dynamic_descriptors_loop(descs, call_row.target_or_contract, 0u64, false, children, children_len);
+            match local_status == DEMAND_ERR_NO_DYNAMIC_DESC {
+                true -> DEMAND_ERR_FOREIGN_BOUNDARY,
+                false -> local_status
+            }
+        },
+        _ -> DEMAND_ERR_FOREIGN_BOUNDARY
+    }
+}
+
 machine collect_frame_calls_loop(
     calls: @[FrameCallRow],
     descs: @[CallableDescRow],
@@ -189,60 +220,10 @@ machine collect_frame_calls_loop(
     match offset < byte_length {
         false -> DEMAND_OK,
         true -> {
-            let index: u64 = start + offset;
-            let count: FrameCallRow = calls[index];
-            match count.kind == CALL_DIRECT_MACHINE {
-                true ->
-                    match children_len.length > 0u64 && children_len[0u64] < children.length {
-                        false -> DEMAND_ERR_CAPACITY,
-                        true -> {
-                            let position: u64 = children_len[0u64];
-                            children[position] = count.target_or_contract;
-                            children_len[0u64] = position + 1u64;
-                            collect_frame_calls_loop(calls, descs, start, byte_length, offset + 1u64, children, children_len)
-                        }
-                    },
-                false ->
-                    match count.kind == CALL_OWNED_ACTIVATION_BOUNDARY {
-                        true -> collect_frame_calls_loop(calls, descs, start, byte_length, offset + 1u64, children, children_len),
-                        false ->
-                            match count.kind == CALL_FOREIGN_BOUNDARY {
-                                true -> DEMAND_ERR_FOREIGN_BOUNDARY,
-                                false ->
-                                    match count.kind == CALL_DYNAMIC_CONTRACT {
-                                        true -> {
-                                            let st: u64 = push_dynamic_descriptors_loop(descs, count.target_or_contract, 0u64, false, children, children_len);
-                                            match st == DEMAND_OK {
-                                                false -> st,
-                                                true -> collect_frame_calls_loop(calls, descs, start, byte_length, offset + 1u64, children, children_len)
-                                            }
-                                        },
-                                        false ->
-                                            match count.kind == CALL_LOCAL_PROVIDER_BOUNDARY {
-                                                false -> DEMAND_ERR_FOREIGN_BOUNDARY,
-                                                true -> {
-                                                    let st_local: u64 = push_dynamic_descriptors_loop(
-                                                        descs,
-                                                        count.target_or_contract,
-                                                        0u64,
-                                                        false,
-                                                        children,
-                                                        children_len
-                                                    );
-                                                    match st_local == DEMAND_OK {
-                                                        false ->
-                                                            match st_local == DEMAND_ERR_NO_DYNAMIC_DESC {
-                                                                true -> DEMAND_ERR_FOREIGN_BOUNDARY,
-                                                                false -> st_local
-                                                            },
-                                                        true ->
-                                                            collect_frame_calls_loop(calls, descs, start, byte_length, offset + 1u64, children, children_len)
-                                                    }
-                                                }
-                                            }
-                                    }
-                            }
-                    }
+            let step_status: u64 = push_frame_call_children(calls[start + offset], descs, children, children_len);
+            match step_status == DEMAND_OK {
+                false -> step_status,
+                true -> collect_frame_calls_loop(calls, descs, start, byte_length, offset + 1u64, children, children_len)
             }
         }
     }
@@ -321,6 +302,96 @@ machine clear_seen_loop(
     }
 }
 
+machine record_demand_crossings_and_frame(
+    machine_entry: FrameMachineRow,
+    crossings: @[CrossingRow],
+    children_scratch: @[u64],
+    children_count: u64,
+    queue: @mutable [u64],
+    queue_len: @mutable [u64],
+    out_frames: @mutable [u64],
+    out_frame_len: @mutable [u64],
+    out_crossings: @mutable [u64],
+    out_crossing_len: @mutable [u64]
+) -> u64 {
+    match machine_entry.crossing_start <= crossings.length && machine_entry.crossing_len <= crossings.length - machine_entry.crossing_start {
+        false -> DEMAND_ERR_MISSING_PLAN,
+        true -> {
+            let s_cr: u64 = collect_frame_crossings_loop(
+                crossings,
+                machine_entry.crossing_start,
+                machine_entry.crossing_len,
+                0u64,
+                out_crossings,
+                out_crossing_len
+            );
+            match s_cr != DEMAND_OK {
+                true -> s_cr,
+                false ->
+                    match out_frame_len.length > 0u64 && out_frame_len[0u64] < out_frames.length {
+                        false -> DEMAND_ERR_CAPACITY,
+                        true -> {
+                            let fpos: u64 = out_frame_len[0u64];
+                            out_frames[fpos] = machine_entry.frame_identity;
+                            out_frame_len[0u64] = fpos + 1u64;
+                            push_children_rev_loop(children_scratch, children_count, queue, queue_len)
+                        }
+                    }
+            }
+        }
+    }
+}
+
+machine visit_demand_machine_entry(
+    machine_entry: FrameMachineRow,
+    calls: @[FrameCallRow],
+    descs: @[CallableDescRow],
+    crossings: @[CrossingRow],
+    queue: @mutable [u64],
+    queue_len: @mutable [u64],
+    children_scratch: @mutable [u64],
+    out_frames: @mutable [u64],
+    out_frame_len: @mutable [u64],
+    out_crossings: @mutable [u64],
+    out_crossing_len: @mutable [u64]
+) -> u64 {
+    match machine_entry.has_declaration {
+        false -> DEMAND_ERR_NO_DECL,
+        true ->
+            match machine_entry.call_start <= calls.length && machine_entry.call_len <= calls.length - machine_entry.call_start {
+                false -> DEMAND_ERR_CAPACITY,
+                true -> {
+                    mutable clen: [u64; 1] = [0u64];
+                    let s_calls: u64 = collect_frame_calls_loop(
+                        calls,
+                        descs,
+                        machine_entry.call_start,
+                        machine_entry.call_len,
+                        0u64,
+                        children_scratch,
+                        @mutable clen[..]
+                    );
+                    match s_calls == DEMAND_OK {
+                        false -> s_calls,
+                        true ->
+                            record_demand_crossings_and_frame(
+                                machine_entry,
+                                crossings,
+                                @children_scratch[..],
+                                clen[0u64],
+                                queue,
+                                queue_len,
+                                out_frames,
+                                out_frame_len,
+                                out_crossings,
+                                out_crossing_len
+                            )
+                    }
+                }
+            }
+    }
+}
+
 machine demand_dfs_loop(
     machines: @[FrameMachineRow],
     calls: @[FrameCallRow],
@@ -341,20 +412,55 @@ machine demand_dfs_loop(
     requires q_len <= queue.length
     requires steps <= max_steps
     terminates by max_steps - steps {
-    match queue_len.length == 0u64 || q_len == 0u64 {
-        true -> DEMAND_OK,
-        false ->
-            match steps < max_steps {
-                false -> DEMAND_ERR_CAPACITY,
-                true -> {
-                    let top: u64 = q_len - 1u64;
-                    queue_len[0u64] = top;
-                    let id: u64 = queue[top];
-                    match id < machines.length && id < seen.length {
-                        false -> DEMAND_ERR_NO_DECL,
+    match {
+        queue_len.length == 0u64 || q_len == 0u64 -> DEMAND_OK,
+        steps >= max_steps -> DEMAND_ERR_CAPACITY,
+        _ -> {
+            let top: u64 = q_len - 1u64;
+            queue_len[0u64] = top;
+            let id: u64 = queue[top];
+            match id < machines.length && id < seen.length {
+                false -> DEMAND_ERR_NO_DECL,
+                true ->
+                    match seen[id] {
                         true ->
-                            match seen[id] {
-                                true ->
+                            demand_dfs_loop(
+                                machines,
+                                calls,
+                                descs,
+                                crossings,
+                                seen,
+                                queue,
+                                queue_len,
+                                top,
+                                children_scratch,
+                                out_frames,
+                                out_frame_len,
+                                out_crossings,
+                                out_crossing_len,
+                                steps + 1u64,
+                                max_steps
+                            ),
+                        false -> {
+                            seen[id] = true;
+                            let visit_status: u64 = visit_demand_machine_entry(
+                                machines[id],
+                                calls,
+                                descs,
+                                crossings,
+                                queue,
+                                queue_len,
+                                children_scratch,
+                                out_frames,
+                                out_frame_len,
+                                out_crossings,
+                                out_crossing_len
+                            );
+                            let next_q_len: u64 = queue_len[0u64];
+                            match {
+                                visit_status != DEMAND_OK -> visit_status,
+                                next_q_len > queue.length -> DEMAND_ERR_CAPACITY,
+                                _ ->
                                     demand_dfs_loop(
                                         machines,
                                         calls,
@@ -363,7 +469,7 @@ machine demand_dfs_loop(
                                         seen,
                                         queue,
                                         queue_len,
-                                        top,
+                                        next_q_len,
                                         children_scratch,
                                         out_frames,
                                         out_frame_len,
@@ -371,95 +477,12 @@ machine demand_dfs_loop(
                                         out_crossing_len,
                                         steps + 1u64,
                                         max_steps
-                                    ),
-                                false -> {
-                                    seen[id] = true;
-                                    let machine_entry: FrameMachineRow = machines[id];
-                                    match machine_entry.has_declaration {
-                                        false -> DEMAND_ERR_NO_DECL,
-                                        true ->
-                                            match machine_entry.call_start <= calls.length && machine_entry.call_len <= calls.length - machine_entry.call_start {
-                                                false -> DEMAND_ERR_CAPACITY,
-                                                true -> {
-                                                    mutable clen: [u64; 1] = [0u64];
-                                                    let s_calls: u64 = collect_frame_calls_loop(
-                                                        calls,
-                                                        descs,
-                                                        machine_entry.call_start,
-                                                        machine_entry.call_len,
-                                                        0u64,
-                                                        children_scratch,
-                                                        @mutable clen[..]
-                                                    );
-                                                    match s_calls == DEMAND_OK {
-                                                        false -> s_calls,
-                                                        true ->
-                                                            match machine_entry.crossing_start <= crossings.length && machine_entry.crossing_len <= crossings.length - machine_entry.crossing_start {
-                                                                false -> DEMAND_ERR_MISSING_PLAN,
-                                                                true -> {
-                                                                    let s_cr: u64 = collect_frame_crossings_loop(
-                                                                        crossings,
-                                                                        machine_entry.crossing_start,
-                                                                        machine_entry.crossing_len,
-                                                                        0u64,
-                                                                        out_crossings,
-                                                                        out_crossing_len
-                                                                    );
-                                                                    match s_cr == DEMAND_OK {
-                                                                        false -> s_cr,
-                                                                        true ->
-                                                                            match out_frame_len.length > 0u64 && out_frame_len[0u64] < out_frames.length {
-                                                                                false -> DEMAND_ERR_CAPACITY,
-                                                                                true -> {
-                                                                                    let fpos: u64 = out_frame_len[0u64];
-                                                                                    out_frames[fpos] = machine_entry.frame_identity;
-                                                                                    out_frame_len[0u64] = fpos + 1u64;
-                                                                                    let s_push: u64 = push_children_rev_loop(
-                                                                                        @children_scratch[..],
-                                                                                        clen[0u64],
-                                                                                        queue,
-                                                                                        queue_len
-                                                                                    );
-                                                                                    let next_q_len: u64 = queue_len[0u64];
-                                                                                    match s_push == DEMAND_OK && next_q_len <= queue.length {
-                                                                                        false ->
-                                                                                            match s_push == DEMAND_OK {
-                                                                                                true -> DEMAND_ERR_CAPACITY,
-                                                                                                false -> s_push
-                                                                                            },
-                                                                                        true ->
-                                                                                            demand_dfs_loop(
-                                                                                                machines,
-                                                                                                calls,
-                                                                                                descs,
-                                                                                                crossings,
-                                                                                                seen,
-                                                                                                queue,
-                                                                                                queue_len,
-                                                                                                next_q_len,
-                                                                                                children_scratch,
-                                                                                                out_frames,
-                                                                                                out_frame_len,
-                                                                                                out_crossings,
-                                                                                                out_crossing_len,
-                                                                                                steps + 1u64,
-                                                                                                max_steps
-                                                                                            )
-                                                                                    }
-                                                                                }
-                                                                            }
-                                                                    }
-                                                                }
-                                                            }
-                                                    }
-                                                }
-                                            }
-                                    }
-                                }
+                                    )
                             }
+                        }
                     }
-                }
             }
+        }
     }
 }
 
@@ -577,38 +600,82 @@ public machine retained_backing_carrier(
     }
 }
 
-public machine check_preparation_result_shape(
-    cases: @[PrepCaseRow],
-    fields: @[PrepFieldRow],
-    input: PrepShapeInput
+machine prep_shape_err(
+    status: u64
 ) -> PrepShapeResult {
-    let err_zero: PrepShapeResult = PrepShapeResult {
-        status: PREP_ERR_FOREIGN_RESULT,
+    PrepShapeResult {
+        status: status,
         ready_case: 0u64,
         owner_field: 0u64,
         rejected_case: 0u64,
         arguments_field: 0u64,
         retained_field: 0u64,
         retained_carrier: 0u64
-    };
+    }
+}
+
+machine validate_rejected_preparation_case(
+    fields: @[PrepFieldRow],
+    ready: PrepCaseRow,
+    owner: PrepFieldRow,
+    rejected: PrepCaseRow,
+    input: PrepShapeInput
+) -> PrepShapeResult {
+    match rejected.field_len == 2u64 && fields.length >= 2u64 && rejected.field_start < fields.length - 1u64 {
+        false -> prep_shape_err(PREP_ERR_MISSING_REJECTED_FIELDS),
+        true -> {
+            let rf0: PrepFieldRow = fields[rejected.field_start];
+            let rf1: PrepFieldRow = fields[rejected.field_start + 1u64];
+            let args_is_0: bool8 = rf0.tag == FIELD_ARGUMENTS && rf1.tag == FIELD_RETAINED;
+            let args_is_1: bool8 = rf1.tag == FIELD_ARGUMENTS && rf0.tag == FIELD_RETAINED;
+            match args_is_0 || args_is_1 {
+                false -> prep_shape_err(PREP_ERR_MISSING_REJECTED_FIELDS),
+                true -> {
+                    let arguments: PrepFieldRow = match args_is_0 {
+                        true -> rf0,
+                        false -> rf1
+                    };
+                    let retained: PrepFieldRow = match args_is_0 {
+                        true -> rf1,
+                        false -> rf0
+                    };
+                    match {
+                        retained.is_erased || retained.has_storage || arguments.has_storage -> prep_shape_err(PREP_ERR_BAD_STORAGE),
+                        !(input.param_order_valid && input.backing_pos_matches) -> prep_shape_err(PREP_ERR_BAD_PARAMS),
+                        !retained_backing_carrier(input.backing_access, retained.is_erased, input.backing_input, input.retained_output) ->
+                            prep_shape_err(PREP_ERR_BAD_RETAINED_BACKING),
+                        !(input.arguments_match && input.forwarded_quals_ok) -> prep_shape_err(PREP_ERR_BAD_ARGUMENTS),
+                        _ ->
+                            PrepShapeResult {
+                                status: PREP_OK,
+                                ready_case: ready.id,
+                                owner_field: owner.id,
+                                rejected_case: rejected.id,
+                                arguments_field: arguments.id,
+                                retained_field: retained.id,
+                                retained_carrier: input.retained_output.type_id
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine check_preparation_result_shape(
+    cases: @[PrepCaseRow],
+    fields: @[PrepFieldRow],
+    input: PrepShapeInput
+) -> PrepShapeResult {
     match input.is_activation_preparation_sum && cases.length == 2u64 && input.multiplicity_matches && !input.has_result_quals {
-        false -> err_zero,
+        false -> prep_shape_err(PREP_ERR_FOREIGN_RESULT),
         true -> {
             let c0: PrepCaseRow = cases[0u64];
             let c1: PrepCaseRow = cases[1u64];
             let ready_is_0: bool8 = c0.tag == CASE_READY && c1.tag == CASE_REJECTED;
             let ready_is_1: bool8 = c1.tag == CASE_READY && c0.tag == CASE_REJECTED;
             match ready_is_0 || ready_is_1 {
-                false ->
-                    PrepShapeResult {
-                        status: PREP_ERR_MISSING_CASE,
-                        ready_case: 0u64,
-                        owner_field: 0u64,
-                        rejected_case: 0u64,
-                        arguments_field: 0u64,
-                        retained_field: 0u64,
-                        retained_carrier: 0u64
-                    },
+                false -> prep_shape_err(PREP_ERR_MISSING_CASE),
                 true -> {
                     let ready: PrepCaseRow = match ready_is_0 {
                         true -> c0,
@@ -619,137 +686,14 @@ public machine check_preparation_result_shape(
                         false -> c0
                     };
                     match ready.field_len == 1u64 && ready.field_start < fields.length {
-                        false ->
-                            PrepShapeResult {
-                                status: PREP_ERR_BAD_OWNER,
-                                ready_case: 0u64,
-                                owner_field: 0u64,
-                                rejected_case: 0u64,
-                                arguments_field: 0u64,
-                                retained_field: 0u64,
-                                retained_carrier: 0u64
-                            },
+                        false -> prep_shape_err(PREP_ERR_BAD_OWNER),
                         true -> {
                             let owner: PrepFieldRow = fields[ready.field_start];
-                            match owner.is_structural && !owner.is_erased && !owner.has_storage && owner.tag == FIELD_OWNER && input.owner_is_linear_ready_activation
-                                    && input.carries_owner {
-                                false ->
-                                    PrepShapeResult {
-                                        status: PREP_ERR_BAD_OWNER,
-                                        ready_case: 0u64,
-                                        owner_field: 0u64,
-                                        rejected_case: 0u64,
-                                        arguments_field: 0u64,
-                                        retained_field: 0u64,
-                                        retained_carrier: 0u64
-                                    },
-                                true ->
-                                    match rejected.field_len == 2u64 && fields.length >= 2u64 && rejected.field_start < fields.length - 1u64 {
-                                        false ->
-                                            PrepShapeResult {
-                                                status: PREP_ERR_MISSING_REJECTED_FIELDS,
-                                                ready_case: 0u64,
-                                                owner_field: 0u64,
-                                                rejected_case: 0u64,
-                                                arguments_field: 0u64,
-                                                retained_field: 0u64,
-                                                retained_carrier: 0u64
-                                            },
-                                        true -> {
-                                            let rf0: PrepFieldRow = fields[rejected.field_start];
-                                            let rf1: PrepFieldRow = fields[rejected.field_start + 1u64];
-                                            let args_is_0: bool8 = rf0.tag == FIELD_ARGUMENTS && rf1.tag == FIELD_RETAINED;
-                                            let args_is_1: bool8 = rf1.tag == FIELD_ARGUMENTS && rf0.tag == FIELD_RETAINED;
-                                            match args_is_0 || args_is_1 {
-                                                false ->
-                                                    PrepShapeResult {
-                                                        status: PREP_ERR_MISSING_REJECTED_FIELDS,
-                                                        ready_case: 0u64,
-                                                        owner_field: 0u64,
-                                                        rejected_case: 0u64,
-                                                        arguments_field: 0u64,
-                                                        retained_field: 0u64,
-                                                        retained_carrier: 0u64
-                                                    },
-                                                true -> {
-                                                    let arguments: PrepFieldRow = match args_is_0 {
-                                                        true -> rf0,
-                                                        false -> rf1
-                                                    };
-                                                    let retained: PrepFieldRow = match args_is_0 {
-                                                        true -> rf1,
-                                                        false -> rf0
-                                                    };
-                                                    match retained.is_erased || retained.has_storage || arguments.has_storage {
-                                                        true ->
-                                                            PrepShapeResult {
-                                                                status: PREP_ERR_BAD_STORAGE,
-                                                                ready_case: 0u64,
-                                                                owner_field: 0u64,
-                                                                rejected_case: 0u64,
-                                                                arguments_field: 0u64,
-                                                                retained_field: 0u64,
-                                                                retained_carrier: 0u64
-                                                            },
-                                                        false ->
-                                                            match input.param_order_valid && input.backing_pos_matches {
-                                                                false ->
-                                                                    PrepShapeResult {
-                                                                        status: PREP_ERR_BAD_PARAMS,
-                                                                        ready_case: 0u64,
-                                                                        owner_field: 0u64,
-                                                                        rejected_case: 0u64,
-                                                                        arguments_field: 0u64,
-                                                                        retained_field: 0u64,
-                                                                        retained_carrier: 0u64
-                                                                    },
-                                                                true ->
-                                                                    match retained_backing_carrier(
-                                                                            input.backing_access,
-                                                                            retained.is_erased,
-                                                                            input.backing_input,
-                                                                            input.retained_output
-                                                                        ) {
-                                                                        false ->
-                                                                            PrepShapeResult {
-                                                                                status: PREP_ERR_BAD_RETAINED_BACKING,
-                                                                                ready_case: 0u64,
-                                                                                owner_field: 0u64,
-                                                                                rejected_case: 0u64,
-                                                                                arguments_field: 0u64,
-                                                                                retained_field: 0u64,
-                                                                                retained_carrier: 0u64
-                                                                            },
-                                                                        true ->
-                                                                            match input.arguments_match && input.forwarded_quals_ok {
-                                                                                false ->
-                                                                                    PrepShapeResult {
-                                                                                        status: PREP_ERR_BAD_ARGUMENTS,
-                                                                                        ready_case: 0u64,
-                                                                                        owner_field: 0u64,
-                                                                                        rejected_case: 0u64,
-                                                                                        arguments_field: 0u64,
-                                                                                        retained_field: 0u64,
-                                                                                        retained_carrier: 0u64
-                                                                                    },
-                                                                                true ->
-                                                                                    PrepShapeResult {
-                                                                                        status: PREP_OK,
-                                                                                        ready_case: ready.id,
-                                                                                        owner_field: owner.id,
-                                                                                        rejected_case: rejected.id,
-                                                                                        arguments_field: arguments.id,
-                                                                                        retained_field: retained.id,
-                                                                                        retained_carrier: input.retained_output.type_id
-                                                                                    }
-                                                                            }
-                                                                    }
-                                                            }
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
+                            let owner_ok: bool8 = owner.is_structural && !owner.is_erased && !owner.has_storage && owner.tag == FIELD_OWNER && input.owner_is_linear_ready_activation
+                                && input.carries_owner;
+                            match owner_ok {
+                                false -> prep_shape_err(PREP_ERR_BAD_OWNER),
+                                true -> validate_rejected_preparation_case(fields, ready, owner, rejected, input)
                             }
                         }
                     }
