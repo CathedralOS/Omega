@@ -2117,12 +2117,15 @@ pub(in super::super) fn compile_product_for_extent_target(
             stages::CHECK,
             || {
                 lowered_program_to_checked_program::with_slow_check_timings(slow_check, || {
-                    lowered_program_to_checked_program::judge_publication(
+                    // Products always read advisories after checking the bindings. Compute
+                    // branch warnings while each machine's proof tables are still local so
+                    // those tables can be released before checking the next machine.
+                    lowered_program_to_checked_program::judge_publication_with_retry_info_eager_advisories(
                         compilation,
                         optimization,
                         proof_policy,
-                        None,
                     )
+                    .map_err(|rejection| rejection.diagnostics)
                 })
             },
             |result| match result {

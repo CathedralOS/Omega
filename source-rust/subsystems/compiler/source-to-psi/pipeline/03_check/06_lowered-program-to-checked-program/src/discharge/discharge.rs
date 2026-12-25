@@ -2109,37 +2109,22 @@ pub(crate) fn finish_discharge_with_reuse<'m>(
         } if fact_accounting.accounts_boundary()
     )
     .then(checked_program::CheckedSemanticFacts::default);
-    let capture_snapshots = matches!(pass_one_reuse, PassOneDischargeReuse::Capture(_));
-    let captured_snapshots: Option<Vec<std::sync::Mutex<Option<PassOneMachineSnapshot>>>> =
-        capture_snapshots.then(|| {
-            (0..module.machines.len())
-                .map(|_| std::sync::Mutex::new(None))
-                .collect()
-        });
-    let captured_hints: Option<Vec<std::sync::Mutex<Option<PassOneMachineHints>>>> =
-        capture_snapshots.then(|| {
-            (0..module.machines.len())
-                .map(|_| std::sync::Mutex::new(None))
-                .collect()
-        });
+    // PassOneSnapshots is consumed as a unit. If the closure exceeds the
+    // existing body storage budget, the hints and analysis copies would
+    // also be discarded without ever reaching the optimized closure.
     const MAX_BODY_STORAGE_CAPTURE_MACHINES: usize = 8_192;
-    let captured_body_storage: Option<Vec<std::sync::Mutex<Option<PassOneBodyStorage>>>> =
-        (capture_snapshots && module.machines.len() <= MAX_BODY_STORAGE_CAPTURE_MACHINES).then(
-            || {
-                (0..module.machines.len())
-                    .map(|_| std::sync::Mutex::new(None))
-                    .collect()
-            },
-        );
-    let captured_structures: Option<
-        Vec<std::sync::Mutex<Option<std::sync::Arc<MachineStructure>>>>,
-    > = (capture_snapshots && module.machines.len() <= MAX_BODY_STORAGE_CAPTURE_MACHINES).then(
-        || {
-            (0..module.machines.len())
-                .map(|_| std::sync::Mutex::new(None))
-                .collect()
-        },
-    );
+    let capture_count = (matches!(pass_one_reuse, PassOneDischargeReuse::Capture(_))
+        && module.machines.len() <= MAX_BODY_STORAGE_CAPTURE_MACHINES)
+        .then_some(module.machines.len());
+
+    fn capture_slots<T>(count: Option<usize>) -> Option<Vec<std::sync::Mutex<Option<T>>>> {
+        count.map(|n| (0..n).map(|_| std::sync::Mutex::new(None)).collect())
+    }
+
+    let captured_snapshots = capture_slots::<PassOneMachineSnapshot>(capture_count);
+    let captured_hints = capture_slots::<PassOneMachineHints>(capture_count);
+    let captured_body_storage = capture_slots::<PassOneBodyStorage>(capture_count);
+    let captured_structures = capture_slots::<std::sync::Arc<MachineStructure>>(capture_count);
     let reuse_ref = match &pass_one_reuse {
         PassOneDischargeReuse::Reuse(reuse) => Some(*reuse),
         PassOneDischargeReuse::None | PassOneDischargeReuse::Capture(_) => None,
