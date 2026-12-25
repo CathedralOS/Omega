@@ -2,7 +2,6 @@
 // Per-field access descriptors, logical bit extents, byte footprints, and region projections.
 
 use {compiler_foundation}/semantic-records/storage/region_geometry.omg as geometry;
-use {omega}/language/core/types/option.omg;
 
 public const U64_MAX: u64 = 18446744073709551615u64;
 public const MAX_LAYOUT_BYTE_FOR_BITS: u64 = 2305843009213693951u64; // u64::MAX / 8
@@ -205,7 +204,7 @@ public machine logical_field_fragment_from_layout_placement(
 ) -> LogicalFieldFragmentResult
     reaches none {
     transition |geometry|::fragment_bit_offset(container_byte_offset, destination_lsb, source_bit_offset, width_bits) {
-        |option|::Optional::None ->
+        |geometry|::BitOffset::None ->
             LogicalFieldFragmentResult {
                 valid: false,
                 fragment: LogicalFieldFragment {
@@ -214,7 +213,7 @@ public machine logical_field_fragment_from_layout_placement(
                     width_bits: 0u64
                 }
             },
-        |option|::Optional::Some { value } ->
+        |geometry|::BitOffset::Some { value } ->
             LogicalFieldFragmentResult {
                 valid: true,
                 fragment: LogicalFieldFragment {
