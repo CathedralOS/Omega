@@ -962,16 +962,12 @@
 76 source/subsystems/compiler/source-to-psi/pipeline/00_ingest/02_syntax-trees-to-symbol-resolved-trees/selections/domain_and_token_selections/machine_parameter_requirements.omg
 80 source/subsystems/compiler/source-to-psi/pipeline/00_ingest/02_syntax-trees-to-symbol-resolved-trees/selections/domain_and_token_selections/machine_token_bindings.omg
 56 source/subsystems/compiler/source-to-psi/pipeline/00_ingest/02_syntax-trees-to-symbol-resolved-trees/syntax_trees_to_symbol_resolved_trees.omg
-68 source/subsystems/compiler/source-to-psi/pipeline/01_analyze/03_symbol-resolved-trees-to-typed-trees/expressions/constructor_applications/operand_unification_and_inference.omg
-84 source/subsystems/compiler/source-to-psi/pipeline/01_analyze/03_symbol-resolved-trees-to-typed-trees/expressions/package_openings/copy_history_and_invalidation.omg
 56 source/subsystems/compiler/source-to-psi/pipeline/01_analyze/03_symbol-resolved-trees-to-typed-trees/expressions/walk/finish_expression.omg
 72 source/subsystems/compiler/source-to-psi/pipeline/01_analyze/03_symbol-resolved-trees-to-typed-trees/expressions/walk/statement_and_expression_worklist.omg
 72 source/subsystems/compiler/source-to-psi/pipeline/01_analyze/03_symbol-resolved-trees-to-typed-trees/types/access_borrow_factory/access_borrow_factory.omg
-52 source/subsystems/compiler/source-to-psi/pipeline/01_analyze/03_symbol-resolved-trees-to-typed-trees/types/checks/side_table_fnv_lookups.omg
 60 source/subsystems/compiler/source-to-psi/pipeline/01_analyze/03_symbol-resolved-trees-to-typed-trees/types/domain_casts_and_queries/domain_cast_accounting.omg
 72 source/subsystems/compiler/source-to-psi/pipeline/01_analyze/03_symbol-resolved-trees-to-typed-trees/types/domain_constraints_and_aliases/domain_aliases.omg
 80 source/subsystems/compiler/source-to-psi/pipeline/01_analyze/03_symbol-resolved-trees-to-typed-trees/types/type_declarations.omg
-52 source/subsystems/compiler/source-to-psi/pipeline/01_analyze/03_symbol-resolved-trees-to-typed-trees/types/type_reference_lowering/alias_and_operand_unification.omg
 72 source/subsystems/compiler/source-to-psi/pipeline/01_analyze/03_symbol-resolved-trees-to-typed-trees/types/typing_queries/call_and_field_queries.omg
 60 source/subsystems/compiler/source-to-psi/pipeline/01_analyze/03_symbol-resolved-trees-to-typed-trees/types/typing_queries/projection_spine_and_fields.omg
 96 source/subsystems/compiler/source-to-psi/pipeline/01_analyze/03_symbol-resolved-trees-to-typed-trees/types/typing_queries/result_types.omg

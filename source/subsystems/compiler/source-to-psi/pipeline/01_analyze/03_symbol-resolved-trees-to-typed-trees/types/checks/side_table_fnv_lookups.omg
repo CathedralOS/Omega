@@ -48,6 +48,26 @@ public machine unpack_symbol_and_type(
     }
 }
 
+machine contains_global_name_bytes(
+    header: @|fnv|::FlatFnvMapHeader,
+    entries: @[|fnv|::FlatFnvBytesEntry],
+    buckets: @[u32],
+    bytes: @[u8],
+    text_start: u64,
+    text_len: u64
+) -> bool8 {
+    match text_start <= bytes.length && text_len <= bytes.length - text_start {
+        false -> false,
+        true -> {
+            let text_end: u64 = text_start + text_len;
+            match text_start <= text_end && text_end <= bytes.length {
+                true -> |fnv|::flat_fnv_bytes_contains_key(header, entries, buckets, bytes, GLOBAL_SCOPE_ID, @bytes[text_start..text_end]),
+                false -> false
+            }
+        }
+    }
+}
+
 // Indexes all `KIND_DATA` declarations in `resolved` into a caller-owned `FlatFnvBytesEntry`
 // map borrowing name spans directly from `resolved.names.bytes`:
 // - `(parent_module, name)` records the module-local data symbol,
@@ -113,24 +133,7 @@ public machine index_resolved_data_symbols_by_name(
                         transition scoped_status != |fnv|::FNV_INSERT_OK {
                             true -> scoped_status,
                             false -> {
-                                let has_global: bool8 = match text_start <= resolved.names.bytes.length && text_len <= resolved.names.bytes.length - text_start {
-                                    true -> {
-                                        let text_end: u64 = text_start + text_len;
-                                        match text_start <= text_end && text_end <= resolved.names.bytes.length {
-                                            true ->
-                                                |fnv|::flat_fnv_bytes_contains_key(
-                                                    header,
-                                                    entries,
-                                                    buckets,
-                                                    @resolved.names.bytes[..],
-                                                    GLOBAL_SCOPE_ID,
-                                                    @resolved.names.bytes[text_start..text_end]
-                                                ),
-                                            false -> false
-                                        }
-                                    },
-                                    false -> false
-                                };
+                                let has_global: bool8 = contains_global_name_bytes(header, entries, buckets, @resolved.names.bytes[..], text_start, text_len);
                                 let global_status: u8 = match has_global {
                                     true -> |fnv|::FNV_INSERT_OK,
                                     false ->

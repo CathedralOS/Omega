@@ -217,43 +217,29 @@ public machine match_unique_constrained_domain_arguments(
                             false -> {
                                 let actual_slot_u32: u32 = find_unique_actual_domain(actual_domains, formal_entry.domain_symbol, 0u64, UNIFICATION_ABSENT);
                                 let actual_slot: u64 = actual_slot_u32 as u64;
-                                transition actual_slot_u32 == UNIFICATION_ABSENT || actual_slot >= actual_domains.length {
+                                let next_output_count: u64 = match actual_slot_u32 != UNIFICATION_ABSENT && actual_slot < actual_domains.length
+                                        && formal_entry.argument_count == actual_domains[actual_slot].argument_count {
                                     true ->
-                                        scan_formal_domains(
-                                            formal_domains,
+                                        append_aligned_pairs(
                                             formal_arguments,
-                                            actual_domains,
+                                            formal_entry.argument_start as u64,
                                             actual_arguments,
-                                            formal_index + 1u64,
+                                            actual_domains[actual_slot].argument_start as u64,
+                                            formal_entry.argument_count as u64,
                                             output_pairs,
                                             output_count
                                         ),
-                                    false -> {
-                                        let actual_entry: ConstrainedDomainEntry = actual_domains[actual_slot];
-                                        let next_output_count: u64 = match formal_entry.argument_count == actual_entry.argument_count {
-                                            true ->
-                                                append_aligned_pairs(
-                                                    formal_arguments,
-                                                    formal_entry.argument_start as u64,
-                                                    actual_arguments,
-                                                    actual_entry.argument_start as u64,
-                                                    formal_entry.argument_count as u64,
-                                                    output_pairs,
-                                                    output_count
-                                                ),
-                                            false -> output_count
-                                        };
-                                        scan_formal_domains(
-                                            formal_domains,
-                                            formal_arguments,
-                                            actual_domains,
-                                            actual_arguments,
-                                            formal_index + 1u64,
-                                            output_pairs,
-                                            next_output_count
-                                        )
-                                    }
-                                }
+                                    false -> output_count
+                                };
+                                scan_formal_domains(
+                                    formal_domains,
+                                    formal_arguments,
+                                    actual_domains,
+                                    actual_arguments,
+                                    formal_index + 1u64,
+                                    output_pairs,
+                                    next_output_count
+                                )
                             }
                         }
                     }

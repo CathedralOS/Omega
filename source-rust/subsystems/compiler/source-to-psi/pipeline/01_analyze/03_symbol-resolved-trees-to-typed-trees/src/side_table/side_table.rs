@@ -86,6 +86,8 @@ mod calls;
 mod conformance_checks;
 #[path = "declarations/conformances.rs"]
 mod conformances;
+#[path = "declarations/const_arguments.rs"]
+mod const_arguments;
 #[path = "expressions/const_eval.rs"]
 mod const_eval;
 #[path = "declarations/declarations.rs"]
@@ -100,6 +102,8 @@ mod domains_and_consts;
 mod expressions;
 #[path = "declarations/generics.rs"]
 mod generics;
+#[path = "declarations/implementation_bounds.rs"]
+mod implementation_bounds;
 #[path = "declarations/items.rs"]
 mod items;
 #[path = "declarations/machines.rs"]
