@@ -6,6 +6,7 @@ machine build(
     builder: @mutable BuildPlan
 ) {
     builder.product = BuildProduct::Package { name: "selected_instructions_to_selected_instructions" };
+    let vm_services: [BoundaryServiceReference; 1] = [Build::service::<|virtual_memory|::OsPageMemory>(builder)];
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../../../foundation/wire" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../foundation" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "selected_rewrites/vector_promotion/addressing/address-cse" }));
@@ -50,7 +51,6 @@ machine build(
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../representations/operation-evidence" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../representations/selected-instructions" }));
     _ = builder.tests.group::<|test|::SelectedRewritesTests::run, |test|::run_selected_rewrites_test>();
-    let vm_services: [BoundaryServiceReference; 1] = [Build::service::<|virtual_memory|::OsPageMemory>(builder)];
     let system_dep: DependencyDescription = |dependency|::from_source(Source::Bundled { name: "system" });
     _ = |dependency|::add(builder, system_dep, @vm_services[..]);
     _ = builder.tests.group::<|test|::SelectedProgramTests::run, |test|::with_stage02_rewrite_bufs>();

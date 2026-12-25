@@ -7,6 +7,7 @@ machine build(
 ) {
     builder.product = BuildProduct::Package { name: "emit_native_pipeline" };
     let vm_services: [BoundaryServiceReference; 1] = [Build::service::<|virtual_memory|::OsPageMemory>(builder)];
+    _ = |dependency|::add(builder, |dependency|::from_source(Source::Bundled { name: "system" }), @vm_services[..]);
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../representations/machine-forms" }));
     // hosted_stack.omg composes stack demand with the entry shim.
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../targets/runtime-abi" }));

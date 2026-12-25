@@ -6,10 +6,10 @@ machine build(
     builder: @mutable BuildPlan
 ) {
     builder.product = BuildProduct::Package { name: "compiler_psi_to_code" };
+    let vm_reach: [BoundaryServiceReference; 1] = [Build::service::<|vm|::OsPageMemory>(builder)];
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../psi/artifact/codec" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../psi/artifact/wire" }));
     _ = |dependency|::add(builder, |dependency|::from_source(Source::Path { location: "pipeline/00_admit/00_admitted-native-inputs-to-abstract-operations" }), @vm_reach[..]);
-    let vm_reach: [BoundaryServiceReference; 1] = [Build::service::<|vm|::OsPageMemory>(builder)];
     let system_dep: DependencyDescription = |dependency|::from_source(Source::Bundled { name: "system" });
     _ = |dependency|::add(builder, system_dep, @vm_reach[..]);
     let canonical_dep: DependencyDescription = |dependency|::from_source(Source::Path { location: "driver/canonical_native_pipeline" });
