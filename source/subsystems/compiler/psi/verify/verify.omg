@@ -163,6 +163,8 @@ machine inspect_artifact_manifest_medium(
     limits: |closed_module|::PsiLoadLimits,
     workspace: @mutable VerificationState
 ) -> ManifestInspection {
+    mutable cold_frame_guard: [u64; 513];
+    cold_frame_guard[0] = artifact_bytes.length;
     mutable ids: [|semantic_prefix|::IdentitySlot; 32768];
     inspect_artifact_manifest_with_slots(artifact_bytes, limits, @mutable ids[..], workspace)
 }
@@ -172,6 +174,8 @@ machine inspect_artifact_manifest_large(
     limits: |closed_module|::PsiLoadLimits,
     workspace: @mutable VerificationState
 ) -> ManifestInspection {
+    mutable cold_frame_guard: [u64; 513];
+    cold_frame_guard[0] = artifact_bytes.length;
     mutable ids: [|semantic_prefix|::IdentitySlot; |semantic_prefix|::MAX_DECODE_IDENTITIES];
     inspect_artifact_manifest_with_slots(artifact_bytes, limits, @mutable ids[..], workspace)
 }
@@ -265,6 +269,8 @@ machine verify_psiart_v4_module_medium(
     policy: @PsiVerifyPolicy,
     workspace: @mutable VerificationState
 ) -> |refusals|::ArtifactVerifyOutcome {
+    mutable cold_frame_guard: [u64; 513];
+    cold_frame_guard[0] = artifact_bytes.length;
     mutable ids: [|semantic_prefix|::IdentitySlot; 32768];
     verify_psiart_v4_module_with_slots(artifact_bytes, policy, @mutable ids[..], workspace)
 }
@@ -274,6 +280,8 @@ machine verify_psiart_v4_module_large(
     policy: @PsiVerifyPolicy,
     workspace: @mutable VerificationState
 ) -> |refusals|::ArtifactVerifyOutcome {
+    mutable cold_frame_guard: [u64; 513];
+    cold_frame_guard[0] = artifact_bytes.length;
     mutable ids: [|semantic_prefix|::IdentitySlot; |semantic_prefix|::MAX_DECODE_IDENTITIES];
     verify_psiart_v4_module_with_slots(artifact_bytes, policy, @mutable ids[..], workspace)
 }

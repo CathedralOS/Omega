@@ -973,6 +973,8 @@ machine decode_access_stage_medium(
     calling_abi_signatures: @mutable [|access_calling|::CallingAbiSignatureRow],
     calling_policy_requests: @mutable [|access_calling|::CallingPolicyRequestRow]
 ) -> |access_calling|::AccessAndCallingCatalogsResult {
+    mutable cold_frame_guard: [u64; 513];
+    cold_frame_guard[0] = section_offset;
     mutable calling_signatures: [|access_calling|::CallingSignatureRow; 1024];
     |access_calling|::decode_access_and_calling_catalogs(
         bytes,
@@ -996,6 +998,8 @@ machine decode_access_stage_large(
     calling_abi_signatures: @mutable [|access_calling|::CallingAbiSignatureRow],
     calling_policy_requests: @mutable [|access_calling|::CallingPolicyRequestRow]
 ) -> |access_calling|::AccessAndCallingCatalogsResult {
+    mutable cold_frame_guard: [u64; 513];
+    cold_frame_guard[0] = section_offset;
     mutable calling_signatures: [|access_calling|::CallingSignatureRow; MAX_MACHINES];
     |access_calling|::decode_access_and_calling_catalogs(
         bytes,
@@ -1074,6 +1078,8 @@ machine decode_callables_stage_medium(
     machine_envelopes: @mutable [|callable_contract|::OptionalEnvelopeRow],
     boundary_envelopes: @mutable [|callable_contract|::OptionalEnvelopeRow]
 ) -> |callable_contract|::CallableCatalogResult {
+    mutable cold_frame_guard: [u64; 513];
+    cold_frame_guard[0] = callables_offset;
     mutable declaration_envelopes: [|callable_contract|::DeclarationEnvelopeRow; 1024];
     |callable_contract|::decode_callable_catalog(
         bytes,
@@ -1094,6 +1100,8 @@ machine decode_callables_stage_large(
     machine_envelopes: @mutable [|callable_contract|::OptionalEnvelopeRow],
     boundary_envelopes: @mutable [|callable_contract|::OptionalEnvelopeRow]
 ) -> |callable_contract|::CallableCatalogResult {
+    mutable cold_frame_guard: [u64; 513];
+    cold_frame_guard[0] = callables_offset;
     mutable declaration_envelopes: [|callable_contract|::DeclarationEnvelopeRow; MAX_MACHINES];
     |callable_contract|::decode_callable_catalog(
         bytes,
