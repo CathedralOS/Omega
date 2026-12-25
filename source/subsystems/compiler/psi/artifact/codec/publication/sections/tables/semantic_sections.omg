@@ -64,6 +64,9 @@ public machine encode_semantic_module_with_extensions(
                 unsupported,
                 false,
                 @empty_u32[..],
+                @empty_u32[..],
+                false,
+                @empty_u32[..],
                 @empty_u32x4[..],
                 @empty_u32[..],
                 @empty_u32[..],
@@ -78,9 +81,9 @@ public machine encode_semantic_module_with_extensions(
     }
 }
 
-// Writes all 17 newly supported extension sections (qualification changes, 4 access
-// sections, calling signatures, provider exports + opaque representations, and all
-// 9 tail sections) produced by `semantic_extension_tables{,_tail,_access}.omg`.
+// Writes all 17 extension sections (qualification changes, 4 access sections,
+// calling signatures, provider exports + opaque representations, and all 9 tail
+// sections) produced by `semantic_extension_tables{,_tail,_access}.omg`.
 // Fails closed if any still-unported prelude/mid count is non-zero or if any
 // section buffer is smaller than its minimum `u32` list-count header.
 public machine encode_semantic_module_with_encoded_extensions(
@@ -99,11 +102,60 @@ public machine encode_semantic_module_with_encoded_extensions(
     let empty_opaque: [|ext_tables|::OpaqueRepresentationRow; 0] = [];
     let empty_opaque_bytes: [u8; 0] = [];
     let empty_disposals: [|mod_wire|::AssemblyLinearDisposalRow; 0] = [];
+    let empty_u32: [u8; 4] = [0u8, 0u8, 0u8, 0u8];
     encode_semantic_module_core(
         input,
         scratch,
         semantic_out,
         unsupported,
+        false,
+        @empty_u32[..],
+        @empty_u32[..],
+        true,
+        qual_changes_bytes,
+        access_four_bytes,
+        calling_sigs_bytes,
+        exports_opaque_bytes,
+        tail_nine_bytes,
+        @empty_schemas[..],
+        @empty_witnesses[..],
+        @empty_opaque[..],
+        @empty_opaque_bytes[..],
+        @empty_disposals[..]
+    )
+}
+
+// Writes all 10 prelude tables (`prelude_pre_bytes`, min 72 bytes for 18 `u32`
+// headers; `folded_and_apps_bytes`, min 21 bytes for 1 bool tag + 5 `u32`
+// headers) produced by `semantic_extension_tables_prelude{,_theorems}.omg`
+// together with all 17 Wave 4 extension sections. Fails closed if
+// `unsupported.mid_sections != 0u64` or if any section buffer is too short.
+public machine encode_semantic_module_with_prelude_and_extensions(
+    input: @|canon|::CanonicalPublishInput,
+    scratch: @mutable |canon|::CanonicalPublishScratch,
+    semantic_out: @mutable [u8],
+    unsupported: |ext_tables|::SemanticUnsupportedCounts,
+    prelude_pre_bytes: @[u8],
+    folded_and_apps_bytes: @[u8],
+    qual_changes_bytes: @[u8],
+    access_four_bytes: @[u8],
+    calling_sigs_bytes: @[u8],
+    exports_opaque_bytes: @[u8],
+    tail_nine_bytes: @[u8]
+) -> |codec_bytes|::WriteResult {
+    let empty_schemas: [|ext_tables|::PackageSchemaRow; 0] = [];
+    let empty_witnesses: [u64; 0] = [];
+    let empty_opaque: [|ext_tables|::OpaqueRepresentationRow; 0] = [];
+    let empty_opaque_bytes: [u8; 0] = [];
+    let empty_disposals: [|mod_wire|::AssemblyLinearDisposalRow; 0] = [];
+    encode_semantic_module_core(
+        input,
+        scratch,
+        semantic_out,
+        unsupported,
+        true,
+        prelude_pre_bytes,
+        folded_and_apps_bytes,
         true,
         qual_changes_bytes,
         access_four_bytes,
@@ -123,6 +175,9 @@ machine encode_semantic_module_core(
     scratch: @mutable |canon|::CanonicalPublishScratch,
     semantic_out: @mutable [u8],
     unsupported: |ext_tables|::SemanticUnsupportedCounts,
+    use_encoded_prelude: bool8,
+    prelude_pre_bytes: @[u8],
+    folded_and_apps_bytes: @[u8],
     use_encoded_sections: bool8,
     qual_changes_bytes: @[u8],
     access_four_bytes: @[u8],
@@ -137,7 +192,8 @@ machine encode_semantic_module_core(
 ) -> |codec_bytes|::WriteResult {
     let id_count: u64 = scratch.identity_count;
     let id_text_len: u64 = scratch.identity_text_len;
-    let any_early_unsupported: bool8 = unsupported.prelude != 0u64 || unsupported.folded_target || unsupported.scalar_applications != 0u64 || unsupported.mid_sections != 0u64;
+    let prelude_unsupported: bool8 = !use_encoded_prelude && (unsupported.prelude != 0u64 || unsupported.folded_target || unsupported.scalar_applications != 0u64);
+    let any_early_unsupported: bool8 = prelude_unsupported || unsupported.mid_sections != 0u64;
     transition any_early_unsupported || id_count > |canon|::CANONICAL_MAX_IDENTITIES || id_text_len > |canon|::CANONICAL_MAX_ID_TEXT || input.machine_count > |canon|::CANONICAL_MAX_MACHINES {
         true -> |codec_bytes|::WriteResult { ok: false, next_pos: 0u64 },
         _ -> {
@@ -156,6 +212,9 @@ machine encode_semantic_module_core(
                         semantic_out,
                         w_prefix.next_pos,
                         unsupported,
+                        use_encoded_prelude,
+                        prelude_pre_bytes,
+                        folded_and_apps_bytes,
                         use_encoded_sections,
                         qual_changes_bytes,
                         access_four_bytes,
@@ -179,6 +238,9 @@ machine write_after_prefix(
     semantic_out: @mutable [u8],
     offset: u64,
     unsupported: |ext_tables|::SemanticUnsupportedCounts,
+    use_encoded_prelude: bool8,
+    prelude_pre_bytes: @[u8],
+    folded_and_apps_bytes: @[u8],
     use_encoded_sections: bool8,
     qual_changes_bytes: @[u8],
     access_four_bytes: @[u8],
@@ -192,15 +254,28 @@ machine write_after_prefix(
     disposals: @[|mod_wire|::AssemblyLinearDisposalRow]
 ) -> |codec_bytes|::WriteResult
     requires input.machine_count <= |canon|::CANONICAL_MAX_MACHINES {
-    // Prelude: 18 empty lists, 0u8 (absent folded-constant target), 5 empty lists (rejected above if non-empty).
-    let w0: |codec_bytes|::WriteResult = |publication_lists|::write_zero_u32s(semantic_out, offset, 18u64);
-    let w1: |codec_bytes|::WriteResult = match w0.ok {
-        true -> |codec_bytes|::write_byte(semantic_out, w0.next_pos, 0u8),
-        _ -> w0
-    };
-    let w2: |codec_bytes|::WriteResult = match w1.ok {
-        true -> |publication_lists|::write_zero_u32s(semantic_out, w1.next_pos, 5u64),
-        _ -> w1
+    // Prelude: 18 list slots (sections 1-8), 1 folded-constant target flag (+ optional text),
+    // and 5 list slots (folded dependencies + scalar applications before proof_scope).
+    let w2: |codec_bytes|::WriteResult = match use_encoded_prelude {
+        true -> {
+            let p0: |ext_tables|::ExtensionWriteStatus = |ext_tables|::copy_encoded_sections(semantic_out, offset, prelude_pre_bytes, 72u64);
+            let p1: |ext_tables|::ExtensionWriteStatus = match p0.code == |ext_tables|::EXT_OK {
+                true -> |ext_tables|::copy_encoded_sections(semantic_out, p0.next_pos, folded_and_apps_bytes, 21u64),
+                false -> p0
+            };
+            |codec_bytes|::WriteResult { ok: p1.code == |ext_tables|::EXT_OK, next_pos: p1.next_pos }
+        },
+        false -> {
+            let w0: |codec_bytes|::WriteResult = |publication_lists|::write_zero_u32s(semantic_out, offset, 18u64);
+            let w1: |codec_bytes|::WriteResult = match w0.ok {
+                true -> |codec_bytes|::write_byte(semantic_out, w0.next_pos, 0u8),
+                _ -> w0
+            };
+            match w1.ok {
+                true -> |publication_lists|::write_zero_u32s(semantic_out, w1.next_pos, 5u64),
+                _ -> w1
+            }
+        }
     };
     // Checked declarations count + rows.
     let total: u64 = input.machine_count +| scratch.checked_boundary_count;

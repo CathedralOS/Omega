@@ -1,0 +1,734 @@
+// Round-trip wire decoder and negative fail-closed tests for all 10 prelude
+// `PSITERM\0` tables (`semantic_extension_tables_prelude{,_theorems}.omg`).
+// Decodes encoded bytes directly through `{psi_artifact_wire}` prelude catalog
+// decoders to guarantee exact byte-level parity with the Rust wire reader.
+
+use {psi_artifact_wire}/codecs/sections/contracts/prelude_and_proof_scope_catalog.omg as prelude_dec;
+use {psi_callable_encoding}/machine_declarations.omg as machine_decls;
+use {psi_declaration_encoding}/declarations/places.omg as decl_places;
+use {psi_declaration_encoding}/error.omg as decl_err;
+use {psi_declaration_encoding}/tags.omg as decl_tags;
+use {psi_declaration_encoding}/terms/integer_values.omg as decl_integers;
+use publication/sections/tables/semantic_extension_tables.omg as ext;
+use publication/sections/tables/semantic_extension_tables_prelude.omg as pre;
+use publication/sections/tables/semantic_extension_tables_prelude_theorems.omg as pre_thm;
+
+public trait SemanticExtensionPreludeTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine require_true(
+    condition: bool8
+)
+    crashes? Trap {
+    transition condition {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine make_nonzero_digest(
+) -> [u8; 32] {
+    [
+        11u8, 12u8, 13u8, 14u8, 15u8, 16u8, 17u8, 18u8, 21u8, 22u8, 23u8, 24u8, 25u8, 26u8, 27u8, 28u8, 31u8, 32u8, 33u8, 34u8, 35u8, 36u8, 37u8, 38u8, 41u8,
+        42u8, 43u8, 44u8, 45u8, 46u8, 47u8, 48u8
+    ]
+}
+
+machine make_scalar_u32(
+) -> |decl_places|::ScalarTypeWire {
+    |decl_places|::ScalarTypeWire {
+        tag: |decl_places|::SCALAR_INTEGER,
+        sub_tag: |decl_places|::INT_WIRE_UNSIGNED,
+        width_bits: 32u16,
+        contract_id: 0u64
+    }
+}
+
+machine make_scalar_bool(
+) -> |decl_places|::ScalarTypeWire {
+    |decl_places|::ScalarTypeWire {
+        tag: |decl_places|::SCALAR_BOOLEAN,
+        sub_tag: 0u8,
+        width_bits: 0u16,
+        contract_id: 0u64
+    }
+}
+
+machine make_sample_machine_decl(
+) -> |machine_decls|::CheckedMachineDeclaration {
+    mutable empty_digest: [u8; 32];
+    |machine_decls|::CheckedMachineDeclaration {
+        machine: 1u32,
+        state: 1u32,
+        semantic_declaration: 1u32,
+        parameter_count: 1u64,
+        callable: 1u32,
+        result_type: 1u32,
+        contract: make_nonzero_digest(),
+        published_may_suspend: false,
+        published_may_block: false,
+        has_specialization: false,
+        specialization: |machine_decls|::CheckedMachineSpecialization {
+            template: 0u32,
+            template_entry: 0u32,
+            template_callable: 0u32,
+            template_semantic_declaration: 0u32,
+            commitment: empty_digest,
+            has_capture: false,
+            capture: |machine_decls|::CheckedMachineCapture {
+                template_identity: 0u32,
+                template_commitment: empty_digest,
+                specialization_commitment: empty_digest
+            }
+        },
+        crypto_round: 0u8
+    }
+}
+
+// Payload pool layout:
+//   0..4   = empty list count (0u32)
+//   4..39  = minimal PSICORE v5 carrier/theorem evidence (35 bytes)
+//  39..85  = minimal PSICORE v5 formation evidence (46 bytes)
+//  85..86  = absent access policy ([0u8])
+//  86..87  = invalid access policy ([2u8])
+//  87..91  = "quot" (4 bytes)
+//  91..103 = "linux_x86_64" (12 bytes)
+// 103..107 = "pred" (4 bytes)
+machine fill_payload_pool(
+    pool: @mutable [u8; 110]
+) {
+    // 0..4: empty list count (0u32) -> 4 bytes
+    pool[0u64] = 0u8;
+    pool[1u64] = 0u8;
+    pool[2u64] = 0u8;
+    pool[3u64] = 0u8;
+    // 4..39: carrier/theorem PSICORE v5 (35 bytes)
+    //   magic "PSICORE\0" = 4..12 (8)
+    //   marker = 5u16 LE = 12..14 (2)
+    //   level_arity = 0u32 = 14..18 (4)
+    //   node_count = 1u32 = 18..22 (4)
+    //   node[0] = tag 10u8 = 22 (1)
+    //   sig_count = 0u32 = 23..27 (4)
+    //   ctx_count = 0u32 = 27..31 (4)
+    //   term_root = 0u32 = 31..35 (4)
+    //   expected_root = 0u32 = 35..39 (4)
+    pool[4u64] = 80u8;
+    pool[5u64] = 83u8;
+    pool[6u64] = 73u8;
+    pool[7u64] = 67u8;
+    pool[8u64] = 79u8;
+    pool[9u64] = 82u8;
+    pool[10u64] = 69u8;
+    pool[11u64] = 0u8;
+    pool[12u64] = 5u8;
+    pool[18u64] = 1u8;
+    pool[22u64] = 10u8;
+    // 39..85: formation PSICORE v5 (46 bytes)
+    //   magic "PSICORE\0" = 39..47 (8)
+    //   marker = 5u16 LE = 47..49 (2)
+    //   level_arity = 0u32 = 49..53 (4)
+    //   node_count = 2u32 = 53..57 (4)
+    //   node[0] = tag 10u8 = 57 (1)
+    //   node[1] = tag 11u8 = 58 (1)
+    //   sig_count = 1u32 = 59..63 (4)
+    //   sig[0]: level_arity=0 (63..67), type_root=0 (67..71), has_body=0 (71), kind_tag=0 (72)
+    //   ctx_count = 0u32 = 73..77 (4)
+    //   term_root = 1u32 = 77..81 (4)
+    //   expected_root = 0u32 = 81..85 (4)
+    pool[39u64] = 80u8;
+    pool[40u64] = 83u8;
+    pool[41u64] = 73u8;
+    pool[42u64] = 67u8;
+    pool[43u64] = 79u8;
+    pool[44u64] = 82u8;
+    pool[45u64] = 69u8;
+    pool[46u64] = 0u8;
+    pool[47u64] = 5u8;
+    pool[53u64] = 2u8;
+    pool[57u64] = 10u8;
+    pool[58u64] = 11u8;
+    pool[59u64] = 1u8;
+    pool[77u64] = 1u8;
+    // 85..86: absent access policy (0u8)
+    pool[85u64] = 0u8;
+    // 86..87: invalid access policy (2u8)
+    pool[86u64] = 2u8;
+    // 87..91: "quot" (4 bytes)
+    pool[87u64] = 113u8;
+    pool[88u64] = 117u8;
+    pool[89u64] = 111u8;
+    pool[90u64] = 116u8;
+    // 91..103: "linux_x86_64" (12 bytes)
+    pool[91u64] = 108u8;
+    pool[92u64] = 105u8;
+    pool[93u64] = 110u8;
+    pool[94u64] = 117u8;
+    pool[95u64] = 120u8;
+    pool[96u64] = 95u8;
+    pool[97u64] = 120u8;
+    pool[98u64] = 56u8;
+    pool[99u64] = 54u8;
+    pool[100u64] = 95u8;
+    pool[101u64] = 54u8;
+    pool[102u64] = 52u8;
+    // 103..107: "pred" (4 bytes)
+    pool[103u64] = 112u8;
+    pool[104u64] = 114u8;
+    pool[105u64] = 101u8;
+    pool[106u64] = 100u8;
+}
+
+machine test_theorem_sections(
+    pool: @[u8]
+) -> bool8 {
+    let empty_span: |ext|::ExtensionByteSpan = |ext|::ExtensionByteSpan { start: 0u64, len: 4u64 };
+    let val_decls: [|pre_thm|::TheoremValueDeclEntry; 1] = [|pre_thm|::TheoremValueDeclEntry { value_id: 1u64, scalar_type: make_scalar_u32(), qualification_set: 2u64 }];
+    let subjects: [|pre_thm|::TheoremDataSubjectEntry; 1] = [|pre_thm|::TheoremDataSubjectEntry { place_id: 3u64, type_id: 4u64 }];
+    let hyp: |pre_thm|::TheoremHypothesisEntry = |pre_thm|::TheoremHypothesisEntry {
+        param_start: 0u64,
+        param_len: 1u64,
+        subject_start: 0u64,
+        subject_len: 1u64,
+        requires_claims: empty_span,
+        ensures_claims: empty_span
+    };
+    let nested: [|pre_thm|::TheoremHypothesisEntry; 1] = [hyp];
+    let params: [|pre_thm|::TheoremParameterEntry; 1] = [|pre_thm|::TheoremParameterEntry { machine_id: 5u64, proof_position: 2u32, body: hyp, nested_start: 0u64, nested_len: 1u64 }];
+    mutable buf: [u8; 512];
+    let enc_p: |ext|::ExtensionWriteStatus = |pre_thm|::encode_theorem_parameters_section(
+        @mutable buf[..],
+        0u64,
+        @params[..],
+        @nested[..],
+        @val_decls[..],
+        @subjects[..],
+        pool
+    );
+    let dec_p: |prelude_dec|::SectionCountResult = |prelude_dec|::decode_theorem_parameters(@buf[..], 0u64);
+    let trunc_p: |prelude_dec|::SectionCountResult = |prelude_dec|::decode_theorem_parameters(@buf[..20u64], 0u64);
+    let p_ok: bool8 = enc_p.code == |ext|::EXT_OK && dec_p.status == |decl_err|::CODEC_OK && dec_p.count == 1u64 && dec_p.next == enc_p.next_pos
+        && trunc_p.status != |decl_err|::CODEC_OK;
+
+    // Applications
+    let ids: [u64; 2] = [10u64, 11u64];
+    let insts: [|pre_thm|::TheoremInstantiationEntry; 1] = [|pre_thm|::TheoremInstantiationEntry { source: |pre_thm|::TheoremSourceSpec { tag: |pre_thm|::THEOREM_SOURCE_HYPOTHESIS, declared_id: 0u64, hypothesis_index: 3u32 }, derivations: empty_span }];
+    let apps: [|pre_thm|::TheoremApplicationEntry; 1] = [|pre_thm|::TheoremApplicationEntry { machine_id: 1u64, edge_id: 2u64, successor_id: 3u64, source: |pre_thm|::TheoremSourceSpec { tag: |pre_thm|::THEOREM_SOURCE_DECLARED, declared_id: 9u64, hypothesis_index: 0u32 }, scalar_args: empty_span, data_arg_start: 0u64, data_arg_len: 1u64, requirement_start: 1u64, requirement_len: 1u64, instantiation_start: 0u64, instantiation_len: 1u64 }];
+    let enc_a: |ext|::ExtensionWriteStatus = |pre_thm|::encode_theorem_applications_section(@mutable buf[..], 0u64, @apps[..], @ids[..], @insts[..], pool);
+    let dec_a: |prelude_dec|::SectionCountResult = |prelude_dec|::decode_theorem_applications(@buf[..], 0u64);
+    let a_ok: bool8 = enc_a.code == |ext|::EXT_OK && dec_a.status == |decl_err|::CODEC_OK && dec_a.count == 1u64 && dec_a.next == enc_a.next_pos;
+
+    // Citations
+    let cites: [|pre_thm|::TheoremCitationEntry; 1] = [|pre_thm|::TheoremCitationEntry { machine_id: 1u64, site_tag: |pre_thm|::INVOCATION_SITE_WITH_ORDINAL, site_id: 8u64, site_ordinal: 4u32, proof_position: 1u32, source: |pre_thm|::TheoremSourceSpec { tag: |pre_thm|::THEOREM_SOURCE_DECLARED, declared_id: 7u64, hypothesis_index: 0u32 }, derivations: empty_span, instantiation_start: 0u64, instantiation_len: 1u64 }];
+    let enc_c: |ext|::ExtensionWriteStatus = |pre_thm|::encode_theorem_citations_section(@mutable buf[..], 0u64, @cites[..], @insts[..], pool);
+    let dec_c: |prelude_dec|::SectionCountResult = |prelude_dec|::decode_theorem_citations(@buf[..], 0u64);
+    let c_ok: bool8 = enc_c.code == |ext|::EXT_OK && dec_c.status == |decl_err|::CODEC_OK && dec_c.count == 1u64 && dec_c.next == enc_c.next_pos;
+
+    // Bad source tag fails closed
+    let bad_cites: [|pre_thm|::TheoremCitationEntry; 1] = [|pre_thm|::TheoremCitationEntry { machine_id: 1u64, site_tag: 9u8, site_id: 8u64, site_ordinal: 0u32, proof_position: 1u32, source: |pre_thm|::TheoremSourceSpec { tag: |pre_thm|::THEOREM_SOURCE_DECLARED, declared_id: 7u64, hypothesis_index: 0u32 }, derivations: empty_span, instantiation_start: 0u64, instantiation_len: 0u64 }];
+    let bad_c: |ext|::ExtensionWriteStatus = |pre_thm|::encode_theorem_citations_section(@mutable buf[..], 0u64, @bad_cites[..], @insts[..], pool);
+    p_ok && a_ok && c_ok && bad_c.code == |ext|::EXT_ERR_INVALID_TAG
+}
+
+machine test_indexed_carriers_formations(
+    pool: @[u8]
+) -> bool8 {
+    let carrier_ev: |ext|::ExtensionByteSpan = |ext|::ExtensionByteSpan { start: 4u64, len: 35u64 };
+    let form_ev: |ext|::ExtensionByteSpan = |ext|::ExtensionByteSpan { start: 39u64, len: 46u64 };
+    let zero_ev: |ext|::ExtensionByteSpan = |ext|::ExtensionByteSpan { start: 0u64, len: 0u64 };
+    let ptypes: [u32; 1] = [1u32];
+    let closures: [u32; 2] = [2u32, 7u32];
+    let bad_closures: [u32; 2] = [7u32, 7u32];
+    let indexed: [|pre_thm|::IndexedTheoremEntry; 1] = [|pre_thm|::IndexedTheoremEntry { source_contract: make_sample_machine_decl(), param_type_start: 0u64, param_type_len: 1u64, ensure_ordinal: 0u32, evidence_source_position: 1u32, type_identity: 1u32, proof_evidence: carrier_ev, closure_start: 0u64, closure_len: 2u64 }];
+    mutable buf: [u8; 512];
+    mutable pscratch: [u32; 8];
+    let enc_i: |ext|::ExtensionWriteStatus = |pre_thm|::encode_indexed_theorems_section(@mutable buf[..], 0u64, @indexed[..], @ptypes[..], @closures[..], pool);
+    let dec_i: |prelude_dec|::SectionCountResult = |prelude_dec|::decode_indexed_theorems(@buf[..], 0u64, 4u64, @mutable pscratch[..]);
+    let trunc_i: |prelude_dec|::SectionCountResult = |prelude_dec|::decode_indexed_theorems(@buf[..20u64], 0u64, 4u64, @mutable pscratch[..]);
+    let bad_order_i: |ext|::ExtensionWriteStatus = |pre_thm|::encode_indexed_theorems_section(
+        @mutable buf[..],
+        0u64,
+        @indexed[..],
+        @ptypes[..],
+        @bad_closures[..],
+        pool
+    );
+    let zero_id_indexed: [|pre_thm|::IndexedTheoremEntry; 1] = [|pre_thm|::IndexedTheoremEntry { source_contract: make_sample_machine_decl(), param_type_start: 0u64, param_type_len: 1u64, ensure_ordinal: 0u32, evidence_source_position: 1u32, type_identity: 0u32, proof_evidence: carrier_ev, closure_start: 0u64, closure_len: 0u64 }];
+    let bad_zid_i: |ext|::ExtensionWriteStatus = |pre_thm|::encode_indexed_theorems_section(
+        @mutable buf[..],
+        0u64,
+        @zero_id_indexed[..],
+        @ptypes[..],
+        @closures[..],
+        pool
+    );
+    let i_ok: bool8 = enc_i.code == |ext|::EXT_OK && dec_i.status == |decl_err|::CODEC_OK && dec_i.count == 1u64 && dec_i.next == enc_i.next_pos
+        && trunc_i.status != |decl_err|::CODEC_OK && bad_order_i.code == |ext|::EXT_ERR_NON_CANONICAL_ORDER && bad_zid_i.code == |ext|::EXT_ERR_ZERO_IDENTITY;
+
+    // Mathematical carriers
+    let carriers: [|pre_thm|::MathematicalCarrierEntry; 1] = [|pre_thm|::MathematicalCarrierEntry { type_identity: 2u32, carrier_key: carrier_ev }];
+    let enc_m: |ext|::ExtensionWriteStatus = |pre_thm|::encode_mathematical_carriers_section(@mutable buf[..], 0u64, @carriers[..], pool);
+    let dec_m: |prelude_dec|::SectionCountResult = |prelude_dec|::decode_mathematical_carriers(@buf[..], 0u64, 4u64);
+    let bad_carriers: [|pre_thm|::MathematicalCarrierEntry; 1] = [|pre_thm|::MathematicalCarrierEntry { type_identity: 2u32, carrier_key: zero_ev }];
+    let bad_m: |ext|::ExtensionWriteStatus = |pre_thm|::encode_mathematical_carriers_section(@mutable buf[..], 0u64, @bad_carriers[..], pool);
+    let m_ok: bool8 = enc_m.code == |ext|::EXT_OK && dec_m.status == |decl_err|::CODEC_OK && dec_m.count == 1u64 && dec_m.next == enc_m.next_pos
+        && bad_m.code == |ext|::EXT_ERR_EMPTY_REQUIRED_TEXT;
+
+    // Identity formations (empty + populated + negatives)
+    let empty_rows: [|pre_thm|::IdentityFormationRow; 0] = [];
+    let origins: [|pre_thm|::IdentityFormationOrigin; 1] = [|pre_thm|::IdentityFormationOrigin { start_pos: 2u32, end_pos: 5u32 }];
+    let bad_origins: [|pre_thm|::IdentityFormationOrigin; 1] = [|pre_thm|::IdentityFormationOrigin { start_pos: 5u32, end_pos: 2u32 }];
+    let subj_cars: [u32; 1] = [1u32];
+    let rows: [|pre_thm|::IdentityFormationRow; 1] = [|pre_thm|::IdentityFormationRow { source_owner: 1u32, source_carrier: 2u32, declaration: 0u32, origin_start: 0u64, origin_len: 1u64, carrier_start: 0u64, carrier_len: 1u64 }];
+    let enc_fe: |ext|::ExtensionWriteStatus = |pre_thm|::encode_identity_formations_section(
+        @mutable buf[..],
+        0u64,
+        @empty_rows[..],
+        @origins[..],
+        @subj_cars[..],
+        zero_ev,
+        pool
+    );
+    let dec_fe: |prelude_dec|::SectionCountResult = |prelude_dec|::decode_identity_formations(@buf[..], 0u64, 4u64);
+    let bad_fe: |ext|::ExtensionWriteStatus = |pre_thm|::encode_identity_formations_section(
+        @mutable buf[..],
+        0u64,
+        @empty_rows[..],
+        @origins[..],
+        @subj_cars[..],
+        form_ev,
+        pool
+    );
+    let enc_f: |ext|::ExtensionWriteStatus = |pre_thm|::encode_identity_formations_section(
+        @mutable buf[..],
+        0u64,
+        @rows[..],
+        @origins[..],
+        @subj_cars[..],
+        form_ev,
+        pool
+    );
+    let dec_f: |prelude_dec|::SectionCountResult = |prelude_dec|::decode_identity_formations(@buf[..], 0u64, 4u64);
+    let bad_fo: |ext|::ExtensionWriteStatus = |pre_thm|::encode_identity_formations_section(
+        @mutable buf[..],
+        0u64,
+        @rows[..],
+        @bad_origins[..],
+        @subj_cars[..],
+        form_ev,
+        pool
+    );
+    let dup_rows: [|pre_thm|::IdentityFormationRow; 2] = [rows[0u64], rows[0u64]];
+    let bad_fd: |ext|::ExtensionWriteStatus = |pre_thm|::encode_identity_formations_section(
+        @mutable buf[..],
+        0u64,
+        @dup_rows[..],
+        @origins[..],
+        @subj_cars[..],
+        form_ev,
+        pool
+    );
+    let f_ok: bool8 = enc_fe.code == |ext|::EXT_OK && dec_fe.status == |decl_err|::CODEC_OK && dec_fe.count == 0u64 && dec_fe.next == enc_fe.next_pos
+        && bad_fe.code == |ext|::EXT_ERR_INVALID_SPAN && enc_f.code == |ext|::EXT_OK && dec_f.status == |decl_err|::CODEC_OK && dec_f.count == 1u64
+        && dec_f.next == enc_f.next_pos && bad_fo.code == |ext|::EXT_ERR_NON_CANONICAL_ORDER && bad_fd.code == |ext|::EXT_ERR_NON_CANONICAL_ORDER;
+    i_ok && m_ok && f_ok
+}
+
+machine test_scalar_qualifications(
+    pool: @[u8]
+) -> bool8 {
+    let absent_pol: |ext|::ExtensionByteSpan = |ext|::ExtensionByteSpan { start: 85u64, len: 1u64 };
+    let bad_pol: |ext|::ExtensionByteSpan = |ext|::ExtensionByteSpan { start: 86u64, len: 1u64 };
+    let zero_span: |ext|::ExtensionByteSpan = |ext|::ExtensionByteSpan { start: 0u64, len: 0u64 };
+    let memberships: [u64; 1] = [5u64];
+    let routes: [|pre|::EstablishmentRouteEntry; 2] = [
+        |pre|::EstablishmentRouteEntry { tag: 4u8, declaration_identity: 1u32, route_identity: 1u32 },
+        |pre|::EstablishmentRouteEntry { tag: 5u8, declaration_identity: 0u32, route_identity: 1u32 }
+    ];
+    let domains: [|pre|::ScalarDomainEntry; 2] = [
+        |pre|::ScalarDomainEntry {
+            domain_id: 10u64,
+            semantic_domain_id: 1u64,
+            has_memberships: false,
+            membership_start: 0u64,
+            membership_len: 0u64,
+            domain_identity: 1u32,
+            carrier: make_scalar_u32(),
+            has_predicate: false,
+            predicate_subject_id: 0u64,
+            predicate_proposition: zero_span,
+            has_routes: false,
+            route_start: 0u64,
+            route_len: 0u64,
+            access_policy: absent_pol
+        },
+        |pre|::ScalarDomainEntry {
+            domain_id: 20u64,
+            semantic_domain_id: 2u64,
+            has_memberships: true,
+            membership_start: 0u64,
+            membership_len: 1u64,
+            domain_identity: 2u32,
+            carrier: make_scalar_u32(),
+            has_predicate: false,
+            predicate_subject_id: 0u64,
+            predicate_proposition: zero_span,
+            has_routes: true,
+            route_start: 0u64,
+            route_len: 2u64,
+            access_policy: absent_pol
+        }
+    ];
+    let origins: [|pre|::ReturnOriginEntry; 2] = [
+        |pre|::ReturnOriginEntry { tag: 0u8, route_ordinal: 0u32 },
+        |pre|::ReturnOriginEntry { tag: 1u8, route_ordinal: 4u32 }
+    ];
+    let returns: [|pre|::ScalarReturnEntry; 1] = [|pre|::ScalarReturnEntry { machine_id: 1u64, edge_id: 2u64, source_id: 3u64, result_id: 4u64, site_tag: 1u8, completion_ordinal: 2u32, domain_id: 10u64, origin_start: 0u64, origin_len: 2u64 }];
+    let set_doms: [u64; 2] = [10u64, 20u64];
+    let sets: [|pre|::QualificationSetEntry; 1] = [|pre|::QualificationSetEntry { set_id: 3u64, domain_start: 0u64, domain_len: 2u64 }];
+    let fields: [|pre|::QualifiedCarrierRow; 1] = [|pre|::QualifiedCarrierRow { key_id: 7u64, scalar_type: make_scalar_u32(), qualification_set: 3u64 }];
+    let prims: [|pre|::QualifiedCarrierRow; 1] = [|pre|::QualifiedCarrierRow { key_id: 8u64, scalar_type: make_scalar_bool(), qualification_set: 3u64 }];
+    let coercions: [|pre|::ScalarCoercionEntry; 2] = [
+        |pre|::ScalarCoercionEntry {
+            machine_id: 1u64,
+            edge_id: 2u64,
+            argument_ordinal: 0u32,
+            source_id: 1u64,
+            destination_id: 2u64
+        },
+        |pre|::ScalarCoercionEntry {
+            machine_id: 1u64,
+            edge_id: 2u64,
+            argument_ordinal: 1u32,
+            source_id: 1u64,
+            destination_id: 2u64
+        }
+    ];
+    let floats: [|pre|::FloatEntryRangeRow; 1] = [|pre|::FloatEntryRangeRow { machine_id: 1u64, parameter_id: 2u64, min_format: 2u8, min_bits: 0u64, max_format: 2u8, max_bits: 4607182418800017408u64, max_inclusive: true }];
+    let ints: [|pre|::IntegerEntryRangeRow; 1] = [|pre|::IntegerEntryRangeRow { machine_id: 1u64, parameter_id: 3u64, bounds: |decl_integers|::IntegerRange { integer_type: make_scalar_u32(), minimum: |decl_integers|::IntegerValue { sign_tag: 2u8, low: 1u64, high: 0u64 }, maximum: |decl_integers|::IntegerValue { sign_tag: 2u8, low: 100u64, high: 0u64 } } }];
+    mutable buf: [u8; 1024];
+    let enc_q: |ext|::ExtensionWriteStatus = |pre|::encode_scalar_qualifications_section(
+        @mutable buf[..],
+        0u64,
+        @domains[..],
+        @memberships[..],
+        @routes[..],
+        @returns[..],
+        @origins[..],
+        @sets[..],
+        @set_doms[..],
+        @fields[..],
+        @prims[..],
+        @coercions[..],
+        @floats[..],
+        @ints[..],
+        pool
+    );
+    let dec_q: |prelude_dec|::ScalarQualificationsResult = |prelude_dec|::decode_scalar_qualifications(@buf[..], 0u64, 4u64);
+    let trunc_q: |prelude_dec|::ScalarQualificationsResult = |prelude_dec|::decode_scalar_qualifications(@buf[..40u64], 0u64, 4u64);
+    let q_ok: bool8 = enc_q.code == |ext|::EXT_OK && dec_q.status == |decl_err|::CODEC_OK && dec_q.domain_count == 2u64 && dec_q.return_count == 1u64
+        && dec_q.set_count == 1u64 && dec_q.field_count == 1u64 && dec_q.primitive_count == 1u64 && dec_q.coercion_count == 2u64 && dec_q.float_entry_range_count == 1u64
+        && dec_q.integer_entry_range_count == 1u64 && dec_q.next == enc_q.next_pos && trunc_q.status != |decl_err|::CODEC_OK;
+
+    // Negatives: invalid access policy, mismatched float formats, inverted integer range
+    let bad_doms: [|pre|::ScalarDomainEntry; 1] = [|pre|::ScalarDomainEntry { domain_id: 10u64, semantic_domain_id: 1u64, has_memberships: false, membership_start: 0u64, membership_len: 0u64, domain_identity: 1u32, carrier: make_scalar_u32(), has_predicate: false, predicate_subject_id: 0u64, predicate_proposition: zero_span, has_routes: false, route_start: 0u64, route_len: 0u64, access_policy: bad_pol }];
+    let bad_floats: [|pre|::FloatEntryRangeRow; 1] = [|pre|::FloatEntryRangeRow { machine_id: 1u64, parameter_id: 2u64, min_format: 1u8, min_bits: 0u64, max_format: 2u8, max_bits: 0u64, max_inclusive: false }];
+    let bad_ints: [|pre|::IntegerEntryRangeRow; 1] = [|pre|::IntegerEntryRangeRow { machine_id: 1u64, parameter_id: 3u64, bounds: |decl_integers|::IntegerRange { integer_type: make_scalar_u32(), minimum: |decl_integers|::IntegerValue { sign_tag: 2u8, low: 50u64, high: 0u64 }, maximum: |decl_integers|::IntegerValue { sign_tag: 2u8, low: 10u64, high: 0u64 } } }];
+    let r_bad_pol: |ext|::ExtensionWriteStatus = |pre|::encode_scalar_qualifications_section(
+        @mutable buf[..],
+        0u64,
+        @bad_doms[..],
+        @memberships[..],
+        @routes[..],
+        @returns[..],
+        @origins[..],
+        @sets[..],
+        @set_doms[..],
+        @fields[..],
+        @prims[..],
+        @coercions[..],
+        @floats[..],
+        @ints[..],
+        pool
+    );
+    let r_bad_flt: |ext|::ExtensionWriteStatus = |pre|::encode_scalar_qualifications_section(
+        @mutable buf[..],
+        0u64,
+        @domains[..],
+        @memberships[..],
+        @routes[..],
+        @returns[..],
+        @origins[..],
+        @sets[..],
+        @set_doms[..],
+        @fields[..],
+        @prims[..],
+        @coercions[..],
+        @bad_floats[..],
+        @ints[..],
+        pool
+    );
+    let r_bad_int: |ext|::ExtensionWriteStatus = |pre|::encode_scalar_qualifications_section(
+        @mutable buf[..],
+        0u64,
+        @domains[..],
+        @memberships[..],
+        @routes[..],
+        @returns[..],
+        @origins[..],
+        @sets[..],
+        @set_doms[..],
+        @fields[..],
+        @prims[..],
+        @coercions[..],
+        @floats[..],
+        @bad_ints[..],
+        pool
+    );
+    q_ok && r_bad_pol.code == |ext|::EXT_ERR_INVALID_TAG && r_bad_flt.code == |ext|::EXT_ERR_INVALID_TAG && r_bad_int.code == |ext|::EXT_ERR_NON_CANONICAL_ORDER
+}
+
+machine test_quotients_and_folded(
+    pool: @[u8]
+) -> bool8 {
+    let quot_txt: |ext|::ExtensionByteSpan = |ext|::ExtensionByteSpan { start: 87u64, len: 4u64 };
+    let tgt_txt: |ext|::ExtensionByteSpan = |ext|::ExtensionByteSpan { start: 91u64, len: 12u64 };
+    let rel: |pre|::RelationIdentitySpec = |pre|::RelationIdentitySpec {
+        first: quot_txt,
+        second: quot_txt,
+        third: quot_txt,
+        fourth: quot_txt
+    };
+    let reps: [|pre|::QuotientRepresentationEntry; 1] = [|pre|::QuotientRepresentationEntry { quotient_id: 1u64, carrier_id: 2u64, quotient_identity: 1u32, carrier_identity: 2u32, relation: rel }];
+    let pos_in: [|pre|::PositionalRelationSpec; 1] = [|pre|::PositionalRelationSpec { tag: |pre|::QUOTIENT_POS_RELATION, relation: rel, public_type: quot_txt, representation_type: quot_txt }];
+    let ops: [|pre|::QuotientOperationEntry; 1] = [|pre|::QuotientOperationEntry { public_machine: 3u64, representation_machine: 4u64, call_id: 5u64, input_start: 0u64, input_len: 1u64, result: |pre|::PositionalRelationSpec { tag: |pre|::QUOTIENT_POS_EXACT, relation: rel, public_type: quot_txt, representation_type: quot_txt } }];
+    let adapts: [|decl_tags|::QuotientAdaptationRecord; 1] = [|decl_tags|::QuotientAdaptationRecord { machine_id: 1u64, copy_id: 2u64, source_id: 3u64, result_id: 4u64, source_type: 5u64, result_type: 6u64, representation: 0u32, license_tag: |decl_tags|::QUOTIENT_LICENSE_INPUT, license_operation: 1u32, license_position: 2u32 }];
+    mutable buf: [u8; 512];
+    let enc_qt: |ext|::ExtensionWriteStatus = |pre|::encode_quotient_catalog_section(
+        @mutable buf[..],
+        0u64,
+        @reps[..],
+        @ops[..],
+        @pos_in[..],
+        @adapts[..],
+        pool
+    );
+    let dec_qt: |prelude_dec|::QuotientCatalogResult = |prelude_dec|::decode_quotient_catalog(@buf[..], 0u64, 4u64);
+    let trunc_qt: |prelude_dec|::QuotientCatalogResult = |prelude_dec|::decode_quotient_catalog(@buf[..20u64], 0u64, 4u64);
+    let qt_ok: bool8 = enc_qt.code == |ext|::EXT_OK && dec_qt.status == |decl_err|::CODEC_OK && dec_qt.representation_count == 1u64 && dec_qt.operation_count == 1u64
+        && dec_qt.adaptation_count == 1u64 && dec_qt.next == enc_qt.next_pos && trunc_qt.status != |decl_err|::CODEC_OK;
+
+    // Folded constants
+    let deps: [|pre|::FoldedDependencyEntry; 1] = [|pre|::FoldedDependencyEntry { target: tgt_txt, requirement_identity: 1u32, plan_digest: make_nonzero_digest(), has_candidate: true, boundary_id: 4u64, machine_id: 5u64, declaration_identity: 2u32 }];
+    let enc_fc: |ext|::ExtensionWriteStatus = |pre|::encode_folded_constants_section(@mutable buf[..], 0u64, true, tgt_txt, @deps[..], pool);
+    let dec_fc: |prelude_dec|::FoldedConstantsResult = |prelude_dec|::decode_folded_constants(@buf[..], 0u64, 4u64);
+    let bad_deps: [|pre|::FoldedDependencyEntry; 1] = [|pre|::FoldedDependencyEntry { target: tgt_txt, requirement_identity: 0u32, plan_digest: make_nonzero_digest(), has_candidate: false, boundary_id: 0u64, machine_id: 0u64, declaration_identity: 0u32 }];
+    let bad_fc: |ext|::ExtensionWriteStatus = |pre|::encode_folded_constants_section(@mutable buf[..], 0u64, false, tgt_txt, @bad_deps[..], pool);
+    qt_ok && enc_fc.code == |ext|::EXT_OK && dec_fc.status == |decl_err|::CODEC_OK && dec_fc.has_target && dec_fc.dependency_count == 1u64 && dec_fc.next == enc_fc.next_pos
+        && bad_fc.code == |ext|::EXT_ERR_ZERO_IDENTITY
+}
+
+machine test_scalar_applications(
+    pool: @[u8]
+) -> bool8 {
+    let pred_desc: |ext|::ExtensionByteSpan = |ext|::ExtensionByteSpan { start: 103u64, len: 4u64 };
+    let words: [u64; 2] = [5u64, 10u64];
+    let bi_zero: |pre|::BigIntSpec = |pre|::BigIntSpec { negative: false, word_start: 0u64, word_len: 0u64 };
+    let bi_five: |pre|::BigIntSpec = |pre|::BigIntSpec { negative: false, word_start: 0u64, word_len: 1u64 };
+    let bi_ten: |pre|::BigIntSpec = |pre|::BigIntSpec { negative: false, word_start: 1u64, word_len: 1u64 };
+    let bi_neg_zero: |pre|::BigIntSpec = |pre|::BigIntSpec { negative: true, word_start: 0u64, word_len: 0u64 };
+    let decls: [|pre|::ScalarApplicationDeclEntry; 2] = [
+        |pre|::ScalarApplicationDeclEntry {
+            tag: |pre|::SCALAR_APP_LAYOUT,
+            subject_id: 1u64,
+            measurement_tag: 1u8,
+            semantics_version: 2u32,
+            entry_tag: 0u8,
+            entry_id: 0u64,
+            scalar_type: make_scalar_u32()
+        },
+        |pre|::ScalarApplicationDeclEntry {
+            tag: |pre|::SCALAR_APP_EVALUATE,
+            subject_id: 0u64,
+            measurement_tag: 0u8,
+            semantics_version: 0u32,
+            entry_tag: 1u8,
+            entry_id: 3u64,
+            scalar_type: make_scalar_bool()
+        }
+    ];
+    let obs_id: |pre|::RangeObservationSpec = |pre|::RangeObservationSpec {
+        tag: |pre|::RANGE_OBS_ID,
+        bigint_value: bi_zero,
+        observed_id: 7u64,
+        application_id: 0u64,
+        machine_id: 0u64,
+        result_id: 0u64,
+        scalar_type: make_scalar_u32()
+    };
+    let steps: [|pre|::BoundStepEntry; 3] = [
+        |pre|::BoundStepEntry {
+            tag: |pre|::BOUND_STEP_CONST,
+            low_bound: bi_zero,
+            high_bound: bi_five,
+            observation: obs_id
+        },
+        |pre|::BoundStepEntry {
+            tag: |pre|::BOUND_STEP_OBS,
+            low_bound: bi_zero,
+            high_bound: bi_zero,
+            observation: obs_id
+        },
+        |pre|::BoundStepEntry {
+            tag: 3u8,
+            low_bound: bi_zero,
+            high_bound: bi_zero,
+            observation: obs_id
+        }
+    ];
+    let subj_self: |pre|::ConditionSubjectSpec = |pre|::ConditionSubjectSpec {
+        tag: |pre|::COND_SUBJECT_SELF,
+        ordinal: 0u32,
+        target_id: 0u64
+    };
+    let subj_id: |pre|::ConditionSubjectSpec = |pre|::ConditionSubjectSpec { tag: |pre|::COND_SUBJECT_ID, ordinal: 0u32, target_id: 9u64 };
+    let ranges: [|pre|::RangeConditionEntry; 1] = [|pre|::RangeConditionEntry { subject: subj_self, role: 1u8, requirement_tag: |pre|::RANGE_REQ_BOUNDED, minimum: bi_zero, maximum: bi_ten, step_start: 0u64, step_len: 3u64 }];
+    let nodes: [|pre|::PredicateNodeEntry; 3] = [
+        |pre|::PredicateNodeEntry {
+            tag: |pre|::PRED_NODE_OBS,
+            bigint_value: bi_zero,
+            bool_value: false,
+            observation: obs_id,
+            child_index: 0u32,
+            op_tag: 0u8,
+            left_index: 0u32,
+            right_index: 0u32
+        },
+        |pre|::PredicateNodeEntry {
+            tag: |pre|::PRED_NODE_BIGINT,
+            bigint_value: bi_five,
+            bool_value: false,
+            observation: obs_id,
+            child_index: 0u32,
+            op_tag: 0u8,
+            left_index: 0u32,
+            right_index: 0u32
+        },
+        |pre|::PredicateNodeEntry {
+            tag: |pre|::PRED_NODE_BINOP,
+            bigint_value: bi_zero,
+            bool_value: false,
+            observation: obs_id,
+            child_index: 0u32,
+            op_tag: 5u8,
+            left_index: 0u32,
+            right_index: 1u32
+        }
+    ];
+    let preds: [|pre|::PredicateConditionEntry; 1] = [|pre|::PredicateConditionEntry { subject: subj_self, role: 2u8, description: pred_desc, node_start: 0u64, node_len: 3u64, root_index: 2u32 }];
+    let comps: [|pre|::CompletionConditionEntry; 1] = [|pre|::CompletionConditionEntry { subject: subj_id, application_id: 9u64 }];
+    mutable buf: [u8; 512];
+    mutable kind_scratch: [bool8; 8];
+    let enc_sa: |ext|::ExtensionWriteStatus = |pre|::encode_scalar_applications_section(
+        @mutable buf[..],
+        0u64,
+        @decls[..],
+        @ranges[..],
+        @steps[..],
+        @preds[..],
+        @nodes[..],
+        @mutable kind_scratch[..],
+        @comps[..],
+        @words[..],
+        pool
+    );
+    // Append minimal empty proof_scope trailer right at enc_sa.next_pos so
+    // `decode_scalar_applications` can validate end-to-end:
+    //   decls=0 (4), headers=0 (4), assoc=0 (4), has_owners=0 (1), has_deps=0 (1),
+    //   plans=0 (4), deps=0 (4), ordinals=0 (4), owners=0 (4), calls=0 (4),
+    //   summaries=0 (4), rec_components=0 (4) => 38 zero bytes.
+    // Negatives checked via encoder error codes!
+    let bad_ranges: [|pre|::RangeConditionEntry; 1] = [|pre|::RangeConditionEntry { subject: subj_self, role: 1u8, requirement_tag: |pre|::RANGE_REQ_BOUNDED, minimum: bi_ten, maximum: bi_zero, step_start: 0u64, step_len: 3u64 }];
+    let bad_preds: [|pre|::PredicateConditionEntry; 1] = [|pre|::PredicateConditionEntry { subject: subj_self, role: 2u8, description: pred_desc, node_start: 0u64, node_len: 3u64, root_index: 0u32 }];
+    let bad_neg_zero: [|pre|::PredicateNodeEntry; 1] = [|pre|::PredicateNodeEntry { tag: |pre|::PRED_NODE_BIGINT, bigint_value: bi_neg_zero, bool_value: false, observation: obs_id, child_index: 0u32, op_tag: 0u8, left_index: 0u32, right_index: 0u32 }];
+    let bad_neg_preds: [|pre|::PredicateConditionEntry; 1] = [|pre|::PredicateConditionEntry { subject: subj_self, role: 2u8, description: pred_desc, node_start: 0u64, node_len: 1u64, root_index: 0u32 }];
+    mutable bad_buf: [u8; 256];
+    let r_bad_rng: |ext|::ExtensionWriteStatus = |pre|::encode_scalar_applications_section(
+        @mutable bad_buf[..],
+        0u64,
+        @decls[..],
+        @bad_ranges[..],
+        @steps[..],
+        @preds[..],
+        @nodes[..],
+        @mutable kind_scratch[..],
+        @comps[..],
+        @words[..],
+        pool
+    );
+    let r_bad_root: |ext|::ExtensionWriteStatus = |pre|::encode_scalar_applications_section(
+        @mutable bad_buf[..],
+        0u64,
+        @decls[..],
+        @ranges[..],
+        @steps[..],
+        @bad_preds[..],
+        @nodes[..],
+        @mutable kind_scratch[..],
+        @comps[..],
+        @words[..],
+        pool
+    );
+    let r_bad_bi: |ext|::ExtensionWriteStatus = |pre|::encode_scalar_applications_section(
+        @mutable bad_buf[..],
+        0u64,
+        @decls[..],
+        @ranges[..],
+        @steps[..],
+        @bad_neg_preds[..],
+        @bad_neg_zero[..],
+        @mutable kind_scratch[..],
+        @comps[..],
+        @words[..],
+        pool
+    );
+    // Short-buffer checks for prelude header minimums in `semantic_sections.omg`.
+    mutable short_71: [u8; 71];
+    mutable short_20: [u8; 20];
+    let rej_71: |ext|::ExtensionWriteStatus = |ext|::copy_encoded_sections(@mutable bad_buf[..], 0u64, @short_71[..], 72u64);
+    let rej_20: |ext|::ExtensionWriteStatus = |ext|::copy_encoded_sections(@mutable bad_buf[..], 0u64, @short_20[..], 21u64);
+
+    // Decode scalar_applications + empty proof_scope trailer:
+    //   11 u32 counts + 2 bool flags (has_obligations, unscoped_recipe) = 46 zero bytes.
+    mutable pscratch: [u32; 8];
+    let dec_sa: |prelude_dec|::ScalarApplicationsResult = match enc_sa.code == |ext|::EXT_OK && enc_sa.next_pos <= 450u64 {
+        true -> {
+            mutable zero_trailer: [u8; 46];
+            let app_res: |ext|::ExtensionWriteStatus = |ext|::copy_encoded_sections(@mutable buf[..], enc_sa.next_pos, @zero_trailer[..], 46u64);
+            match app_res.code == |ext|::EXT_OK {
+                true -> |prelude_dec|::decode_scalar_applications(@buf[..], 0u64, 4u64, @mutable pscratch[..]),
+                false -> |prelude_dec|::ScalarApplicationsResult { status: |decl_err|::CODEC_ERR_UNEXPECTED_END, .. }
+            }
+        },
+        false -> |prelude_dec|::ScalarApplicationsResult { status: |decl_err|::CODEC_ERR_UNEXPECTED_END, .. }
+    };
+    enc_sa.code == |ext|::EXT_OK && dec_sa.status == |decl_err|::CODEC_OK && dec_sa.application_count == 2u64 && dec_sa.range_condition_count == 1u64
+        && dec_sa.predicate_condition_count == 1u64 && dec_sa.completion_condition_count == 1u64 && r_bad_rng.code == |ext|::EXT_ERR_NON_CANONICAL_ORDER
+        && r_bad_root.code == |ext|::EXT_ERR_INVALID_TAG && r_bad_bi.code == |ext|::EXT_ERR_INVALID_SPAN && rej_71.code == |ext|::EXT_ERR_TRAILING_OR_TRUNCATED
+        && rej_20.code == |ext|::EXT_ERR_TRAILING_OR_TRUNCATED
+}
+
+machine run_all_prelude_tests()
+    satisfies SemanticExtensionPreludeTests::run
+    crashes? Trap {
+    mutable pool: [u8; 110];
+    fill_payload_pool(@mutable pool);
+    require_true(test_theorem_sections(@pool[..]));
+    require_true(test_indexed_carriers_formations(@pool[..]));
+    require_true(test_scalar_qualifications(@pool[..]));
+    require_true(test_quotients_and_folded(@pool[..]));
+    require_true(test_scalar_applications(@pool[..]));
+}
