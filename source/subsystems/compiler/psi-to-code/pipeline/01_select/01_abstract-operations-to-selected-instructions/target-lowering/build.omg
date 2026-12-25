@@ -1,5 +1,6 @@
 use {omega}/build/dependency.omg;
 use target_lowering_test.omg as tltest;
+use abstract_inlining/abstract_inlining_test.omg as aitest;
 
 machine build(
     builder: @mutable BuildPlan
@@ -8,4 +9,5 @@ machine build(
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "calls/control_flow_and_calls" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "calls/function_signature_and_abi" }));
     _ = builder.tests.group::<|tltest|::TargetLoweringTests::run, |tltest|::with_tl_bufs>();
+    _ = builder.tests.group::<|aitest|::AbstractInliningTests::run, |aitest|::run_abstract_inlining_test>();
 }

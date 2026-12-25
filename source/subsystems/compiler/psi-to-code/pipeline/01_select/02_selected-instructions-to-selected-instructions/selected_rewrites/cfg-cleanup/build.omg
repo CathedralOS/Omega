@@ -1,0 +1,8 @@
+use cfg_cleanup_test.omg as test;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "cfg_cleanup" };
+    _ = builder.tests.group::<|test|::CfgCleanupTests::run, |test|::run_cfg_cleanup_test>();
+}

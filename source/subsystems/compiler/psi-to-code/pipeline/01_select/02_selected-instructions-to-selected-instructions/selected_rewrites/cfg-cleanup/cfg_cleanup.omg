@@ -1,6 +1,6 @@
 /*
 1:1 structurally total Omega port of:
-- `source-rust/subsystems/compiler/psi-to-code/pipeline/01_select/02_selected-instructions-to-selected-instructions/src/selected_rewrites/call_inlining/cfg_cleanup.rs`
+- `source-rust/subsystems/compiler/psi-to-code/pipeline/01_select/02_selected-instructions-to-selected-instructions/src/selected_rewrites/cfg_cleanup.rs`
 
 Covers:
 - `classify_edge_transfer_action` (`fold_edge_transfer_chains`): A -> E -> B
@@ -523,59 +523,70 @@ public machine classify_float_minmax_diamond_slices(
                             let f_arg: u64 = false_arm_args[diff.diff_index];
                             let direct_order: bool8 = t_arg == header.cmp_lhs_vreg && f_arg == header.cmp_rhs_vreg;
                             let swapped_order: bool8 = t_arg == header.cmp_rhs_vreg && f_arg == header.cmp_lhs_vreg;
-                            match header.cmp_op == FLOAT_CMP_LESS && direct_order {
-                                true ->
-                                    FloatMinMaxMatchResult {
-                                        matched: true,
-                                        float_op: FLOAT_OP_MINIMUM,
-                                        op0_vreg: header.cmp_lhs_vreg,
-                                        op1_vreg: header.cmp_rhs_vreg,
-                                        diff_binding_index: diff.diff_index,
-                                        pop_count: tail_pop_count
-                                    },
-                                _ ->
-                                    match header.cmp_op == FLOAT_CMP_LESS && swapped_order {
-                                        true ->
-                                            FloatMinMaxMatchResult {
-                                                matched: true,
-                                                float_op: FLOAT_OP_MAXIMUM,
-                                                op0_vreg: header.cmp_rhs_vreg,
-                                                op1_vreg: header.cmp_lhs_vreg,
-                                                diff_binding_index: diff.diff_index,
-                                                pop_count: tail_pop_count
-                                            },
-                                        _ ->
-                                            match header.cmp_op == FLOAT_CMP_GREATER && direct_order {
-                                                true ->
-                                                    FloatMinMaxMatchResult {
-                                                        matched: true,
-                                                        float_op: FLOAT_OP_MAXIMUM,
-                                                        op0_vreg: header.cmp_lhs_vreg,
-                                                        op1_vreg: header.cmp_rhs_vreg,
-                                                        diff_binding_index: diff.diff_index,
-                                                        pop_count: tail_pop_count
-                                                    },
-                                                _ ->
-                                                    match header.cmp_op == FLOAT_CMP_GREATER && swapped_order {
-                                                        true ->
-                                                            FloatMinMaxMatchResult {
-                                                                matched: true,
-                                                                float_op: FLOAT_OP_MINIMUM,
-                                                                op0_vreg: header.cmp_rhs_vreg,
-                                                                op1_vreg: header.cmp_lhs_vreg,
-                                                                diff_binding_index: diff.diff_index,
-                                                                pop_count: tail_pop_count
-                                                            },
-                                                        _ -> out
-                                                    }
-                                            }
-                                    }
-                            }
+                            select_float_minmax_result(header, diff.diff_index, tail_pop_count, direct_order, swapped_order, out)
                         }
                     }
                 }
             }
         }
+    }
+}
+
+machine select_float_minmax_result(
+    header: @FloatMinMaxDiamondHeader,
+    diff_index: u64,
+    tail_pop_count: u64,
+    direct_order: bool8,
+    swapped_order: bool8,
+    fallback: FloatMinMaxMatchResult
+) -> FloatMinMaxMatchResult {
+    transition header.cmp_op == FLOAT_CMP_LESS && direct_order {
+        true ->
+            FloatMinMaxMatchResult {
+                matched: true,
+                float_op: FLOAT_OP_MINIMUM,
+                op0_vreg: header.cmp_lhs_vreg,
+                op1_vreg: header.cmp_rhs_vreg,
+                diff_binding_index: diff_index,
+                pop_count: tail_pop_count
+            },
+        _ ->
+            match header.cmp_op == FLOAT_CMP_LESS && swapped_order {
+                true ->
+                    FloatMinMaxMatchResult {
+                        matched: true,
+                        float_op: FLOAT_OP_MAXIMUM,
+                        op0_vreg: header.cmp_rhs_vreg,
+                        op1_vreg: header.cmp_lhs_vreg,
+                        diff_binding_index: diff_index,
+                        pop_count: tail_pop_count
+                    },
+                _ ->
+                    match header.cmp_op == FLOAT_CMP_GREATER && direct_order {
+                        true ->
+                            FloatMinMaxMatchResult {
+                                matched: true,
+                                float_op: FLOAT_OP_MAXIMUM,
+                                op0_vreg: header.cmp_lhs_vreg,
+                                op1_vreg: header.cmp_rhs_vreg,
+                                diff_binding_index: diff_index,
+                                pop_count: tail_pop_count
+                            },
+                        _ ->
+                            match header.cmp_op == FLOAT_CMP_GREATER && swapped_order {
+                                true ->
+                                    FloatMinMaxMatchResult {
+                                        matched: true,
+                                        float_op: FLOAT_OP_MINIMUM,
+                                        op0_vreg: header.cmp_rhs_vreg,
+                                        op1_vreg: header.cmp_lhs_vreg,
+                                        diff_binding_index: diff_index,
+                                        pop_count: tail_pop_count
+                                    },
+                                _ -> fallback
+                            }
+                    }
+            }
     }
 }
 
@@ -609,6 +620,48 @@ machine clear_bool_slice(
     }
 }
 
+machine record_roundtrip_or_alias(
+    row: RoundtripInstRow,
+    reg_classes: @[u64],
+    vreg_limit: u64,
+    has_inverse: @[bool8],
+    inverse_val: @[u64],
+    has_same: @mutable [bool8],
+    same_val: @mutable [u64],
+    aliased_dst_vregs: @mutable [u64],
+    aliased_target_vregs: @mutable [u64],
+    alias_count: u64
+) -> bool8
+    requires row.src_vreg < vreg_limit && row.dst_vreg < vreg_limit
+    requires vreg_limit <= reg_classes.length
+    requires vreg_limit <= has_inverse.length && vreg_limit <= inverse_val.length
+    requires vreg_limit <= has_same.length && vreg_limit <= same_val.length
+    requires alias_count <= aliased_dst_vregs.length && alias_count <= aliased_target_vregs.length {
+    let can_record_alias: bool8 = alias_count < aliased_dst_vregs.length && alias_count < aliased_target_vregs.length;
+    transition has_inverse[row.src_vreg] {
+        false -> {
+            has_same[row.dst_vreg] = true;
+            same_val[row.dst_vreg] = row.src_vreg;
+            false
+        },
+        true -> {
+            let orig: u64 = inverse_val[row.src_vreg];
+            match orig < vreg_limit && reg_classes[orig] == reg_classes[row.dst_vreg] && can_record_alias {
+                true -> {
+                    aliased_dst_vregs[alias_count] = row.dst_vreg;
+                    aliased_target_vregs[alias_count] = orig;
+                    true
+                },
+                _ -> {
+                    has_same[row.dst_vreg] = true;
+                    same_val[row.dst_vreg] = row.src_vreg;
+                    false
+                }
+            }
+        }
+    }
+}
+
 machine step_roundtrip_alias(
     row: RoundtripInstRow,
     reg_classes: @[u64],
@@ -632,7 +685,6 @@ machine step_roundtrip_alias(
     requires vreg_limit <= has_f64_to_bits.length && vreg_limit <= f64_to_bits_val.length
     requires vreg_limit <= has_bits_to_f64.length && vreg_limit <= bits_to_f64_val.length
     requires alias_count <= aliased_dst_vregs.length && alias_count <= aliased_target_vregs.length {
-    let can_record_alias: bool8 = alias_count < aliased_dst_vregs.length && alias_count < aliased_target_vregs.length;
     match row.kind == INST_COPY_I64 {
         true -> {
             match has_f32_to_bits[row.src_vreg] {
@@ -654,103 +706,63 @@ machine step_roundtrip_alias(
         _ ->
             match row.kind == INST_FLOAT32_TO_BITS {
                 true ->
-                    match has_bits_to_f32[row.src_vreg] {
-                        true -> {
-                            let orig: u64 = bits_to_f32_val[row.src_vreg];
-                            match orig < vreg_limit && reg_classes[orig] == reg_classes[row.dst_vreg] && can_record_alias {
-                                true -> {
-                                    aliased_dst_vregs[alias_count] = row.dst_vreg;
-                                    aliased_target_vregs[alias_count] = orig;
-                                    true
-                                },
-                                _ -> {
-                                    has_f32_to_bits[row.dst_vreg] = true;
-                                    f32_to_bits_val[row.dst_vreg] = row.src_vreg;
-                                    false
-                                }
-                            }
-                        },
-                        _ -> {
-                            has_f32_to_bits[row.dst_vreg] = true;
-                            f32_to_bits_val[row.dst_vreg] = row.src_vreg;
-                            false
-                        }
-                    },
+                    record_roundtrip_or_alias(
+                        row,
+                        reg_classes,
+                        vreg_limit,
+                        @has_bits_to_f32[..],
+                        @bits_to_f32_val[..],
+                        has_f32_to_bits,
+                        f32_to_bits_val,
+                        aliased_dst_vregs,
+                        aliased_target_vregs,
+                        alias_count
+                    ),
                 _ ->
                     match row.kind == INST_BITS_TO_FLOAT32 {
                         true ->
-                            match has_f32_to_bits[row.src_vreg] {
-                                true -> {
-                                    let orig: u64 = f32_to_bits_val[row.src_vreg];
-                                    match orig < vreg_limit && reg_classes[orig] == reg_classes[row.dst_vreg] && can_record_alias {
-                                        true -> {
-                                            aliased_dst_vregs[alias_count] = row.dst_vreg;
-                                            aliased_target_vregs[alias_count] = orig;
-                                            true
-                                        },
-                                        _ -> {
-                                            has_bits_to_f32[row.dst_vreg] = true;
-                                            bits_to_f32_val[row.dst_vreg] = row.src_vreg;
-                                            false
-                                        }
-                                    }
-                                },
-                                _ -> {
-                                    has_bits_to_f32[row.dst_vreg] = true;
-                                    bits_to_f32_val[row.dst_vreg] = row.src_vreg;
-                                    false
-                                }
-                            },
+                            record_roundtrip_or_alias(
+                                row,
+                                reg_classes,
+                                vreg_limit,
+                                @has_f32_to_bits[..],
+                                @f32_to_bits_val[..],
+                                has_bits_to_f32,
+                                bits_to_f32_val,
+                                aliased_dst_vregs,
+                                aliased_target_vregs,
+                                alias_count
+                            ),
                         _ ->
                             match row.kind == INST_FLOAT64_TO_BITS {
                                 true ->
-                                    match has_bits_to_f64[row.src_vreg] {
-                                        true -> {
-                                            let orig: u64 = bits_to_f64_val[row.src_vreg];
-                                            match orig < vreg_limit && reg_classes[orig] == reg_classes[row.dst_vreg] && can_record_alias {
-                                                true -> {
-                                                    aliased_dst_vregs[alias_count] = row.dst_vreg;
-                                                    aliased_target_vregs[alias_count] = orig;
-                                                    true
-                                                },
-                                                _ -> {
-                                                    has_f64_to_bits[row.dst_vreg] = true;
-                                                    f64_to_bits_val[row.dst_vreg] = row.src_vreg;
-                                                    false
-                                                }
-                                            }
-                                        },
-                                        _ -> {
-                                            has_f64_to_bits[row.dst_vreg] = true;
-                                            f64_to_bits_val[row.dst_vreg] = row.src_vreg;
-                                            false
-                                        }
-                                    },
+                                    record_roundtrip_or_alias(
+                                        row,
+                                        reg_classes,
+                                        vreg_limit,
+                                        @has_bits_to_f64[..],
+                                        @bits_to_f64_val[..],
+                                        has_f64_to_bits,
+                                        f64_to_bits_val,
+                                        aliased_dst_vregs,
+                                        aliased_target_vregs,
+                                        alias_count
+                                    ),
                                 _ ->
                                     match row.kind == INST_BITS_TO_FLOAT64 {
                                         true ->
-                                            match has_f64_to_bits[row.src_vreg] {
-                                                true -> {
-                                                    let orig: u64 = f64_to_bits_val[row.src_vreg];
-                                                    match orig < vreg_limit && reg_classes[orig] == reg_classes[row.dst_vreg] && can_record_alias {
-                                                        true -> {
-                                                            aliased_dst_vregs[alias_count] = row.dst_vreg;
-                                                            aliased_target_vregs[alias_count] = orig;
-                                                            true
-                                                        },
-                                                        _ -> {
-                                                            has_bits_to_f64[row.dst_vreg] = true;
-                                                            bits_to_f64_val[row.dst_vreg] = row.src_vreg;
-                                                            false
-                                                        }
-                                                    }
-                                                },
-                                                _ -> {
-                                                    has_bits_to_f64[row.dst_vreg] = true;
-                                                    bits_to_f64_val[row.dst_vreg] = row.src_vreg;
-                                                    false
-                                                }
-                                            },
+                                            record_roundtrip_or_alias(
+                                                row,
+                                                reg_classes,
+                                                vreg_limit,
+                                                @has_f64_to_bits[..],
+                                                @f64_to_bits_val[..],
+                                                has_bits_to_f64,
+                                                bits_to_f64_val,
+                                                aliased_dst_vregs,
+                                                aliased_target_vregs,
+                                                alias_count
+                                            ),
                                         _ -> false
                                     }
                             }

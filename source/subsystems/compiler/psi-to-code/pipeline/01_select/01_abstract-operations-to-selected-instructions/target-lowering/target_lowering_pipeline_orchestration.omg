@@ -6,9 +6,27 @@ public const ARCH_AARCH64: u8 = 1u8;
 public const ARCH_WASM32: u8 = 2u8;
 
 // Optimization rules for OptimizationExecutionPhase::TargetOperations
-public const OPT_UNSIGNED_POW2_REM_MASK: u8 = 1u8;
-public const OPT_X86_SCALED_INDEXED_LOAD: u8 = 2u8;
-public const OPT_OTHER_UNCONSUMED: u8 = 3u8;
+// (canonical IDs matching `foundation/optimization-selections/catalog.omg`).
+public const OPT_UNSIGNED_POW2_REM_MASK: u8 = 47u8;
+public const OPT_X86_SCALED_INDEXED_LOAD: u8 = 48u8;
+public const OPT_SELECTED_ACYCLIC_CALL_INLINING: u8 = 49u8;
+public const OPT_LOOP_FUSION: u8 = 62u8;
+public const OPT_AUTO_VECTORIZE: u8 = 63u8;
+public const OPT_LOOP_LENGTH_HOISTING: u8 = 67u8;
+public const OPT_INVARIANT_BLOCK_PARAMETER_ELIMINATION: u8 = 68u8;
+public const OPT_TARGET_TAIL_CALL_OPTIMIZATION: u8 = 69u8;
+public const OPT_TARGET_INSTRUCTION_FUSION: u8 = 70u8;
+public const OPT_TARGET_SCALAR_CLEANUP: u8 = 71u8;
+public const OPT_WASM_POST_LOWERING_OPTIMIZATIONS: u8 = 72u8;
+public const OPT_OTHER_UNCONSUMED: u8 = 255u8;
+
+// Owning Stage 01/target handler tags for TargetOperations optimization IDs.
+public const TARGET_OPT_OWNER_UNCONSUMED: u8 = 0u8;
+public const TARGET_OPT_OWNER_INSTRUCTION_SELECTION: u8 = 1u8;
+public const TARGET_OPT_OWNER_ABSTRACT_INLINING: u8 = 2u8;
+public const TARGET_OPT_OWNER_PREPARATION: u8 = 3u8;
+public const TARGET_OPT_OWNER_LOOP_OPTIMIZATION: u8 = 4u8;
+public const TARGET_OPT_OWNER_WASM_POST_LOWERING: u8 = 5u8;
 
 // =========================================================================
 // 1. target_lowering/model.rs & preparation/legalization/model.rs
@@ -178,6 +196,32 @@ public data LoweringContext [copy] {
     runtime_evidence_ok: bool8;
 }
 
+public machine target_opt_rule_owner(
+    rule: u8
+) -> u8 {
+    match rule == OPT_UNSIGNED_POW2_REM_MASK || rule == OPT_X86_SCALED_INDEXED_LOAD || rule == OPT_TARGET_TAIL_CALL_OPTIMIZATION || rule == OPT_TARGET_INSTRUCTION_FUSION
+            || rule == OPT_TARGET_SCALAR_CLEANUP {
+        true -> TARGET_OPT_OWNER_INSTRUCTION_SELECTION,
+        false ->
+            match rule == OPT_SELECTED_ACYCLIC_CALL_INLINING {
+                true -> TARGET_OPT_OWNER_ABSTRACT_INLINING,
+                false ->
+                    match rule == OPT_INVARIANT_BLOCK_PARAMETER_ELIMINATION {
+                        true -> TARGET_OPT_OWNER_PREPARATION,
+                        false ->
+                            match rule == OPT_LOOP_FUSION || rule == OPT_AUTO_VECTORIZE || rule == OPT_LOOP_LENGTH_HOISTING {
+                                true -> TARGET_OPT_OWNER_LOOP_OPTIMIZATION,
+                                false ->
+                                    match rule == OPT_WASM_POST_LOWERING_OPTIMIZATIONS {
+                                        true -> TARGET_OPT_OWNER_WASM_POST_LOWERING,
+                                        false -> TARGET_OPT_OWNER_UNCONSUMED
+                                    }
+                            }
+                    }
+            }
+    }
+}
+
 machine check_target_opt_rules_slice_loop(
     target_arch: u8,
     rules: @[u8],
@@ -188,17 +232,14 @@ machine check_target_opt_rules_slice_loop(
     transition index < rules.length {
         false -> LERR_OK,
         true -> {
-            let range_value: u8 = rules[index];
-            match range_value == OPT_UNSIGNED_POW2_REM_MASK {
-                true -> check_target_opt_rules_slice_loop(target_arch, rules, index + 1u64),
+            let rule_id: u8 = rules[index];
+            let owner: u8 = target_opt_rule_owner(rule_id);
+            match owner == TARGET_OPT_OWNER_UNCONSUMED {
+                true -> LERR_UNCONSUMED_OPT_PHASE,
                 false ->
-                    match range_value == OPT_X86_SCALED_INDEXED_LOAD {
-                        true ->
-                            match target_arch == ARCH_X86_64 {
-                                true -> check_target_opt_rules_slice_loop(target_arch, rules, index + 1u64),
-                                false -> LERR_TARGET_OPT_ARCHITECTURE
-                            },
-                        false -> LERR_UNCONSUMED_OPT_PHASE
+                    match rule_id == OPT_X86_SCALED_INDEXED_LOAD && target_arch != ARCH_X86_64 {
+                        true -> LERR_TARGET_OPT_ARCHITECTURE,
+                        false -> check_target_opt_rules_slice_loop(target_arch, rules, index + 1u64)
                     }
             }
         }

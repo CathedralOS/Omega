@@ -495,15 +495,17 @@ public machine test_catalog_pair_rules_and_scalar_materialization(
     crashes? Trap {
     bufs.removed[0u64] = 0u32;
 
-    // 1. Catalog structure: 8 structural rows (0..7) + 23 pair-rule rows (8..30) = 31 rows, 86 total pair rules.
+    // 1. Catalog structure: 9 structural rows (0..8) + 23 pair-rule rows (9..31) = 32 rows, 86 total pair rules.
     let first_value: |prc|::CatalogRow = |prc|::catalog_row(0u64);
-    require_true(first_value.is_structural && first_value.structural_kind == |prc|::STRUCT_ACYCLIC_CALL_INLINING && first_value.pair_rule_count == 0u8);
+    require_true(first_value.is_structural && first_value.structural_kind == |prc|::STRUCT_SCALAR_CLEANUP && first_value.pair_rule_count == 0u8);
     let r7: |prc|::CatalogRow = |prc|::catalog_row(7u64);
-    require_true(r7.is_structural && r7.structural_kind == |prc|::STRUCT_PRESSURE_AWARE_SCHEDULING);
+    require_true(r7.is_structural && r7.structural_kind == |prc|::STRUCT_LOOP_OPTIMIZATION && r7.pair_rule_count == 0u8);
     let r8: |prc|::CatalogRow = |prc|::catalog_row(8u64);
-    require_true(!r8.is_structural && r8.policy_bit == |prc|::POLICY_EXACT_ADD && r8.pair_rule_count == 2u8);
-    let r30: |prc|::CatalogRow = |prc|::catalog_row(30u64);
-    require_true(!r30.is_structural && r30.policy_bit == |prc|::POLICY_SATURATING_SUBTRACT_UPPER_BOUND && r30.pair_rule_count == 4u8);
+    require_true(r8.is_structural && r8.structural_kind == |prc|::STRUCT_PRESSURE_AWARE_SCHEDULING);
+    let r9: |prc|::CatalogRow = |prc|::catalog_row(9u64);
+    require_true(!r9.is_structural && r9.policy_bit == |prc|::POLICY_EXACT_ADD && r9.pair_rule_count == 2u8);
+    let r31: |prc|::CatalogRow = |prc|::catalog_row(31u64);
+    require_true(!r31.is_structural && r31.policy_bit == |prc|::POLICY_SATURATING_SUBTRACT_UPPER_BOUND && r31.pair_rule_count == 4u8);
 
     mutable all_rules: [|prc|::SelectedInstructionPairRule; 96];
     let col_all: |prc|::CollectRulesResult = |prc|::collect_enabled_pair_rules(|prc|::POLICY_ALL, @mutable all_rules[..]);
@@ -712,9 +714,9 @@ public machine test_admitted_pair_selection_and_fixed_point_driver(
         @mutable rules_scratch[..],
         @mutable pairs[..]
     );
-    require_true(unsup_key.status == |drv|::LF_ERR_UNSUPPORTED_TARGET && unsup_key.failed_optimization_row == 12u8);
+    require_true(unsup_key.status == |drv|::LF_ERR_UNSUPPORTED_TARGET && unsup_key.failed_optimization_row == 13u8);
 
-    // Negative twin: rewritten effect surface not admitted (e.g., x86 Materialize clobbering flags) -> LF_ERR_UNSUPPORTED_TARGET at row 13.
+    // Negative twin: rewritten effect surface not admitted (e.g., x86 Materialize clobbering flags) -> LF_ERR_UNSUPPORTED_TARGET at row 14.
     rows[3u64].rewritten_effects_admitted = false;
     let unsup_eff: |drv|::SelectAdmittedPairsResult = |drv|::select_admitted_pairs(
         |prc|::POLICY_COPY,
@@ -724,10 +726,10 @@ public machine test_admitted_pair_selection_and_fixed_point_driver(
         @mutable rules_scratch[..],
         @mutable pairs[..]
     );
-    require_true(unsup_eff.status == |drv|::LF_ERR_UNSUPPORTED_TARGET && unsup_eff.failed_optimization_row == 13u8);
+    require_true(unsup_eff.status == |drv|::LF_ERR_UNSUPPORTED_TARGET && unsup_eff.failed_optimization_row == 14u8);
     rows[3u64].rewritten_effects_admitted = true;
 
-    // Negative twin: malformed constraint row (CompareImm with empty implicit_defs) -> LF_ERR_IMMEDIATE_CONSTRAINT_MISMATCH at row 10.
+    // Negative twin: malformed constraint row (CompareImm with empty implicit_defs) -> LF_ERR_IMMEDIATE_CONSTRAINT_MISMATCH at row 11.
     rows[1u64].implicit_defs_empty = true;
     let bad_row: |drv|::SelectAdmittedPairsResult = |drv|::select_admitted_pairs(
         |prc|::POLICY_COMPARE,
@@ -737,7 +739,7 @@ public machine test_admitted_pair_selection_and_fixed_point_driver(
         @mutable rules_scratch[..],
         @mutable pairs[..]
     );
-    require_true(bad_row.status == |drv|::LF_ERR_IMMEDIATE_CONSTRAINT_MISMATCH && bad_row.failed_optimization_row == 10u8);
+    require_true(bad_row.status == |drv|::LF_ERR_IMMEDIATE_CONSTRAINT_MISMATCH && bad_row.failed_optimization_row == 11u8);
     rows[1u64].implicit_defs_empty = false;
 
     // 2. Fixed-point execution driver: 2 productive iterations (10 -> 7 -> 5 vregs) + terminal 0-action check.

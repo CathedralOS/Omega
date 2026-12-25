@@ -1,0 +1,1176 @@
+// Target-neutral bottom-up acyclic call inlining over abstract operations.
+// Mirrors `source-rust/subsystems/compiler/psi-to-code/pipeline/01_select/
+// 01_abstract-operations-to-selected-instructions/target-lowering/src/abstract_inlining.rs`.
+//
+// Submodules:
+// - `compatibility.omg`: callee soundness (`BorrowAt` refusal), `<= 64B` indexed
+//   shared-borrow materialization, and call-site argument compatibility
+//   (unprojected matching root checks for reference establishments).
+// - `provenance_and_inline_site.omg`: `InlinedProvenanceOrigins` tables and
+//   chain resolution, materialized `StructuralLeafCopy` emission, splice op-delta
+//   accounting, and impossible CPU-feature probe folding.
+
+public const INLINE_MODE_OFF: u8 = 0u8;
+public const INLINE_MODE_SIMD_LEAVES_ONLY: u8 = 1u8;
+public const INLINE_MODE_FULL_ACYCLIC: u8 = 2u8;
+
+public const SIMD_LEAF_MAX_OPS: u64 = 256u64;
+public const SIMD_LEAF_MAX_BLOCKS: u64 = 20u64;
+public const SIMD_LEAF_MAX_LOCAL_BYTES: u64 = 256u64;
+public const TINY_WRAPPER_MAX_OPS: u64 = 16u64;
+public const TINY_WRAPPER_MAX_BLOCKS: u64 = 4u64;
+public const LOOP_CALLEE_MAX_OPS: u64 = 160u64;
+public const LOOP_CALLEE_MAX_BLOCKS: u64 = 24u64;
+public const LOOP_CALLEE_MAX_LOCAL_BYTES: u64 = 256u64;
+public const GENERAL_CALLEE_MAX_OPS: u64 = 180u64;
+public const GENERAL_CALLEE_MAX_BLOCKS: u64 = 32u64;
+public const SINGLE_SITE_CALLEE_MAX_OPS: u64 = 480u64;
+public const SINGLE_SITE_CALLEE_MAX_BLOCKS: u64 = 64u64;
+public const CALLER_MAX_OPS: u64 = 8192u64;
+public const SMALL_LEAF_CALLER_MAX_OPS: u64 = 32768u64;
+public const MAX_INLINED_CALLEE_FRAME_BYTES: u64 = 4096u64;
+public const MAX_INLINED_CALLEE_LOCAL_BYTES: u64 = 4096u64;
+public const MAX_REPEATED_INLINE_LOCAL_BYTES: u64 = 512u64;
+public const MAX_CALLER_LOCAL_BYTES: u64 = 8192u64;
+
+public const MAX_U64_VALUE: u64 = 18446744073709551615u64;
+public const UNVISITED_INDEX: u64 = 18446744073709551615u64;
+
+public data CalleeInlineFacts [copy] {
+    op_count: u64;
+    block_count: u64;
+    local_frame_bytes: u64;
+    local_bytes: u64;
+    is_simd_or_bitop: bool8;
+    has_cfg_loop: bool8;
+    sound: bool8;
+}
+
+public data TarjanFrame [copy] {
+    node: u64;
+    edge_cursor: u64;
+    edge_end: u64;
+}
+
+public data WaveOrderResult [copy] {
+    ok: bool8;
+    scc_count: u64;
+    max_height: u64;
+}
+
+public data CfgDfsFrame [copy] {
+    block_index: u64;
+    edge_cursor: u64;
+    edge_end: u64;
+}
+
+data TarjanState [copy] {
+    ok: bool8;
+    next_index: u64;
+    tarjan_len: u64;
+    scc_count: u64;
+}
+
+data TarjanPopResult [copy] {
+    ok: bool8;
+    new_len: u64;
+    count: u64;
+}
+
+public machine select_inline_mode(
+    acyclic_call_inlining_enabled: bool8,
+    packed_vector_promotion_enabled: bool8
+) -> u8 {
+    match acyclic_call_inlining_enabled {
+        true -> INLINE_MODE_FULL_ACYCLIC,
+        false ->
+            match packed_vector_promotion_enabled {
+                true -> INLINE_MODE_SIMD_LEAVES_ONLY,
+                false -> INLINE_MODE_OFF
+            }
+    }
+}
+
+machine saturating_add_u64(
+    left: u64,
+    right: u64
+) -> u64 {
+    match left <= MAX_U64_VALUE - right {
+        true -> left + right,
+        false -> MAX_U64_VALUE
+    }
+}
+
+machine callee_mode_budget_ok(
+    facts: CalleeInlineFacts,
+    call_sites: u64,
+    mode: u8,
+    caller_ops: u64
+) -> bool8 {
+    let is_small_simd_leaf: bool8 = facts.op_count <= SIMD_LEAF_MAX_OPS && facts.block_count <= SIMD_LEAF_MAX_BLOCKS && facts.local_bytes <= SIMD_LEAF_MAX_LOCAL_BYTES
+        && !facts.has_cfg_loop && facts.is_simd_or_bitop;
+    let is_tiny_wrapper: bool8 = facts.block_count <= TINY_WRAPPER_MAX_BLOCKS && facts.op_count <= TINY_WRAPPER_MAX_OPS && facts.local_bytes == 0u64
+        && !facts.has_cfg_loop;
+    let general_caller_ok: bool8 = caller_ops <= CALLER_MAX_OPS && facts.op_count <= CALLER_MAX_OPS - caller_ops;
+    transition mode == INLINE_MODE_SIMD_LEAVES_ONLY {
+        true -> is_small_simd_leaf,
+        false ->
+            match is_small_simd_leaf || is_tiny_wrapper {
+                true -> true,
+                false ->
+                    match general_caller_ok {
+                        false -> false,
+                        true ->
+                            match facts.has_cfg_loop {
+                                true ->
+                                    facts.op_count <= LOOP_CALLEE_MAX_OPS && facts.block_count <= LOOP_CALLEE_MAX_BLOCKS && facts.local_bytes <= LOOP_CALLEE_MAX_LOCAL_BYTES,
+                                false -> {
+                                    let single_site_ok: bool8 = call_sites <= 1u64 && facts.op_count <= SINGLE_SITE_CALLEE_MAX_OPS && facts.block_count <= SINGLE_SITE_CALLEE_MAX_BLOCKS;
+                                    let general_ok: bool8 = facts.op_count <= GENERAL_CALLEE_MAX_OPS && facts.block_count <= GENERAL_CALLEE_MAX_BLOCKS;
+                                    single_site_ok || general_ok
+                                }
+                            }
+                    }
+            }
+    }
+}
+
+public machine callee_within_budget(
+    facts: CalleeInlineFacts,
+    call_sites: u64,
+    mode: u8,
+    caller_ops: u64,
+    caller_local_bytes: u64
+) -> bool8 {
+    let mode_valid: bool8 = mode == INLINE_MODE_SIMD_LEAVES_ONLY || mode == INLINE_MODE_FULL_ACYCLIC;
+    let caller_ops_ok: bool8 = caller_ops <= SMALL_LEAF_CALLER_MAX_OPS && facts.op_count <= SMALL_LEAF_CALLER_MAX_OPS - caller_ops;
+    let frame_ok: bool8 = facts.local_frame_bytes <= MAX_INLINED_CALLEE_FRAME_BYTES;
+    let max_local_bytes: u64 = match call_sites <= 1u64 {
+        true -> MAX_INLINED_CALLEE_LOCAL_BYTES,
+        false -> MAX_REPEATED_INLINE_LOCAL_BYTES
+    };
+    let local_ok: bool8 = facts.local_bytes <= max_local_bytes;
+    let caller_local_ok: bool8 = facts.local_bytes == 0u64 || saturating_add_u64(caller_local_bytes, facts.local_bytes) <= MAX_CALLER_LOCAL_BYTES;
+    transition mode == INLINE_MODE_OFF || !mode_valid || !caller_ops_ok || !frame_ok || !local_ok || !caller_local_ok {
+        true -> false,
+        false -> callee_mode_budget_ok(facts, call_sites, mode, caller_ops)
+    }
+}
+
+public machine function_has_cfg_loop(
+    block_count: u64,
+    succ_offsets: @[u64],
+    succ_targets: @[u64],
+    visit_state: @mutable [u8],
+    dfs_stack: @mutable [CfgDfsFrame]
+) -> bool8 {
+    transition block_count == 0u64 {
+        true -> false,
+        false -> {
+            transition succ_offsets.length <= block_count || visit_state.length < block_count || dfs_stack.length < block_count {
+                true -> true,
+                false -> {
+                    clear_u8_slice(visit_state, block_count, 0u64);
+                    scan_starts(block_count, succ_offsets, succ_targets, visit_state, dfs_stack, 0u64)
+                }
+            }
+        }
+    }
+
+    machine clear_u8_slice(
+        buffer: @mutable [u8],
+        count: u64,
+        index: u64
+    )
+        requires count <= buffer.length && index <= count
+        terminates by count - index {
+        transition index < count {
+            false -> {},
+            true -> {
+                buffer[index] = 0u8;
+                clear_u8_slice(buffer, count, index + 1u64)
+            }
+        }
+    }
+
+    machine push_dfs_target(
+        block_count: u64,
+        succ_offsets: @[u64],
+        visit_state: @mutable [u8],
+        dfs_stack: @mutable [CfgDfsFrame],
+        stack_len: u64,
+        target: u64
+    ) -> bool8
+        requires block_count < succ_offsets.length
+            && block_count <= visit_state.length
+            && block_count <= dfs_stack.length
+            && stack_len <= dfs_stack.length
+            && target < block_count {
+        let next_target_offset: u64 = target + 1u64;
+        transition stack_len < dfs_stack.length && next_target_offset < succ_offsets.length {
+            false -> false,
+            true -> {
+                visit_state[target] = 1u8;
+                let start_edge: u64 = succ_offsets[target];
+                let end_edge: u64 = succ_offsets[next_target_offset];
+                dfs_stack[stack_len] = CfgDfsFrame {
+                    block_index: target,
+                    edge_cursor: start_edge,
+                    edge_end: end_edge
+                };
+                true
+            }
+        }
+    }
+
+    machine step_dfs_edge(
+        block_count: u64,
+        succ_offsets: @[u64],
+        succ_targets: @[u64],
+        visit_state: @mutable [u8],
+        dfs_stack: @mutable [CfgDfsFrame],
+        stack_len: u64,
+        top_index: u64,
+        frame: CfgDfsFrame,
+        remaining_steps: u64
+    ) -> bool8
+        requires block_count < succ_offsets.length
+            && block_count <= visit_state.length
+            && block_count <= dfs_stack.length
+            && stack_len <= dfs_stack.length
+            && top_index < dfs_stack.length
+            && frame.edge_cursor < succ_targets.length
+            && remaining_steps > 0u64
+        terminates by remaining_steps {
+        let target: u64 = succ_targets[frame.edge_cursor];
+        dfs_stack[top_index] = CfgDfsFrame {
+            block_index: frame.block_index,
+            edge_cursor: frame.edge_cursor + 1u64,
+            edge_end: frame.edge_end
+        };
+        transition target >= block_count {
+            true -> true,
+            false -> {
+                let target_state: u8 = visit_state[target];
+                transition target_state == 1u8 {
+                    true -> true,
+                    false ->
+                        match target_state == 0u8 {
+                            false -> walk_dfs(block_count, succ_offsets, succ_targets, visit_state, dfs_stack, stack_len, remaining_steps - 1u64),
+                            true -> {
+                                transition stack_len < dfs_stack.length && push_dfs_target(block_count, succ_offsets, visit_state, dfs_stack, stack_len, target) {
+                                    false -> true,
+                                    true -> walk_dfs(block_count, succ_offsets, succ_targets, visit_state, dfs_stack, stack_len + 1u64, remaining_steps - 1u64)
+                                }
+                            }
+                        }
+                }
+            }
+        }
+    }
+
+    machine walk_dfs(
+        block_count: u64,
+        succ_offsets: @[u64],
+        succ_targets: @[u64],
+        visit_state: @mutable [u8],
+        dfs_stack: @mutable [CfgDfsFrame],
+        stack_len: u64,
+        remaining_steps: u64
+    ) -> bool8
+        requires block_count < succ_offsets.length && block_count <= visit_state.length && block_count <= dfs_stack.length && stack_len <= dfs_stack.length
+        terminates by remaining_steps {
+        transition stack_len == 0u64 {
+            true -> false,
+            false -> {
+                transition remaining_steps == 0u64 {
+                    true -> true,
+                    false -> {
+                        let top_index: u64 = stack_len - 1u64;
+                        let frame: CfgDfsFrame = dfs_stack[top_index];
+                        transition frame.edge_cursor < frame.edge_end && frame.edge_cursor < succ_targets.length {
+                            true -> step_dfs_edge(block_count, succ_offsets, succ_targets, visit_state, dfs_stack, stack_len, top_index, frame, remaining_steps),
+                            false -> {
+                                match frame.block_index < block_count {
+                                    true -> {
+                                        visit_state[frame.block_index] = 2u8;
+                                    },
+                                    false -> {}
+                                };
+                                walk_dfs(block_count, succ_offsets, succ_targets, visit_state, dfs_stack, top_index, remaining_steps - 1u64)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine scan_starts(
+        block_count: u64,
+        succ_offsets: @[u64],
+        succ_targets: @[u64],
+        visit_state: @mutable [u8],
+        dfs_stack: @mutable [CfgDfsFrame],
+        start_block: u64
+    ) -> bool8
+        requires block_count < succ_offsets.length && block_count <= visit_state.length && block_count <= dfs_stack.length && start_block <= block_count
+        terminates by block_count - start_block {
+        transition start_block < block_count {
+            false -> false,
+            true ->
+                match visit_state[start_block] != 0u8 {
+                    true -> scan_starts(block_count, succ_offsets, succ_targets, visit_state, dfs_stack, start_block + 1u64),
+                    false -> {
+                        visit_state[start_block] = 1u8;
+                        let start_edge: u64 = succ_offsets[start_block];
+                        let end_edge: u64 = succ_offsets[start_block + 1u64];
+                        dfs_stack[0u64] = CfgDfsFrame {
+                            block_index: start_block,
+                            edge_cursor: start_edge,
+                            edge_end: end_edge
+                        };
+                        let step_budget: u64 = saturating_add_u64(saturating_add_u64(block_count, block_count), succ_targets.length);
+                        match walk_dfs(block_count, succ_offsets, succ_targets, visit_state, dfs_stack, 1u64, step_budget) {
+                            true -> true,
+                            false -> scan_starts(block_count, succ_offsets, succ_targets, visit_state, dfs_stack, start_block + 1u64)
+                        }
+                    }
+                }
+        }
+    }
+}
+
+// Iterative Tarjan SCC + SCC height wave assignment (callees before callers,
+// self-loops and multi-node SCCs flagged in `is_cyclic`).
+public machine compute_bottom_up_inline_waves(
+    node_count: u64,
+    edge_offsets: @[u64],
+    edge_targets: @[u64],
+    discovery: @mutable [u64],
+    lowlink: @mutable [u64],
+    on_stack: @mutable [bool8],
+    tarjan_stack: @mutable [u64],
+    dfs_stack: @mutable [TarjanFrame],
+    scc_of: @mutable [u64],
+    scc_size: @mutable [u64],
+    scc_height: @mutable [u64],
+    is_cyclic: @mutable [bool8]
+) -> WaveOrderResult {
+    let failed: WaveOrderResult = WaveOrderResult { ok: false, scc_count: 0u64, max_height: 0u64 };
+    transition node_count == 0u64 {
+        true -> WaveOrderResult { ok: true, scc_count: 0u64, max_height: 0u64 },
+        false -> {
+            transition edge_offsets.length <= node_count || discovery.length < node_count || lowlink.length < node_count || on_stack.length < node_count
+                    || tarjan_stack.length < node_count || dfs_stack.length < node_count || scc_of.length < node_count || scc_size.length < node_count
+                    || scc_height.length < node_count || is_cyclic.length < node_count {
+                true -> failed,
+                false -> {
+                    init_arrays(discovery, lowlink, on_stack, scc_of, scc_size, scc_height, is_cyclic, node_count, 0u64);
+                    let scc_step_budget: u64 = saturating_add_u64(saturating_add_u64(node_count, node_count), edge_targets.length);
+                    let tarjan_done: TarjanState = scan_nodes(
+                        node_count,
+                        edge_offsets,
+                        edge_targets,
+                        discovery,
+                        lowlink,
+                        on_stack,
+                        tarjan_stack,
+                        dfs_stack,
+                        scc_of,
+                        scc_size,
+                        0u64,
+                        TarjanState {
+                            ok: true,
+                            next_index: 0u64,
+                            tarjan_len: 0u64,
+                            scc_count: 0u64
+                        },
+                        scc_step_budget
+                    );
+                    transition !tarjan_done.ok || tarjan_done.scc_count > node_count {
+                        true -> failed,
+                        false -> {
+                            mark_cyclic_nodes(node_count, edge_offsets, edge_targets, @scc_of[..], @scc_size[..], is_cyclic, 0u64);
+                            let max_h: u64 = compute_scc_heights(
+                                node_count,
+                                tarjan_done.scc_count,
+                                edge_offsets,
+                                edge_targets,
+                                @scc_of[..],
+                                scc_height,
+                                0u64,
+                                0u64
+                            );
+                            WaveOrderResult {
+                                ok: true,
+                                scc_count: tarjan_done.scc_count,
+                                max_height: max_h
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine init_arrays(
+        discovery: @mutable [u64],
+        lowlink: @mutable [u64],
+        on_stack: @mutable [bool8],
+        scc_of: @mutable [u64],
+        scc_size: @mutable [u64],
+        scc_height: @mutable [u64],
+        is_cyclic: @mutable [bool8],
+        node_count: u64,
+        index: u64
+    )
+        requires node_count <= discovery.length
+            && node_count <= lowlink.length
+            && node_count <= on_stack.length
+            && node_count <= scc_of.length
+            && node_count <= scc_size.length
+            && node_count <= scc_height.length
+            && node_count <= is_cyclic.length
+            && index <= node_count
+        terminates by node_count - index {
+        transition index < node_count {
+            false -> {},
+            true -> {
+                discovery[index] = UNVISITED_INDEX;
+                lowlink[index] = 0u64;
+                on_stack[index] = false;
+                scc_of[index] = 0u64;
+                scc_size[index] = 0u64;
+                scc_height[index] = 0u64;
+                is_cyclic[index] = false;
+                init_arrays(discovery, lowlink, on_stack, scc_of, scc_size, scc_height, is_cyclic, node_count, index + 1u64)
+            }
+        }
+    }
+
+    machine pop_component(
+        root_node: u64,
+        scc_id: u64,
+        on_stack: @mutable [bool8],
+        tarjan_stack: @mutable [u64],
+        scc_of: @mutable [u64],
+        tarjan_len: u64,
+        count: u64
+    ) -> TarjanPopResult
+        requires tarjan_len <= tarjan_stack.length
+        ensures result.new_len <= tarjan_len
+        terminates by tarjan_len {
+        transition tarjan_len == 0u64 {
+            true -> TarjanPopResult { ok: false, new_len: 0u64, count: count },
+            false -> {
+                let next_len: u64 = tarjan_len - 1u64;
+                let member: u64 = tarjan_stack[next_len];
+                transition member < on_stack.length && member < scc_of.length {
+                    false -> TarjanPopResult { ok: false, new_len: next_len, count: count },
+                    true -> {
+                        on_stack[member] = false;
+                        scc_of[member] = scc_id;
+                        let next_count: u64 = saturating_add_u64(count, 1u64);
+                        match member == root_node {
+                            true -> TarjanPopResult { ok: true, new_len: next_len, count: next_count },
+                            false -> pop_component(root_node, scc_id, on_stack, tarjan_stack, scc_of, next_len, next_count)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine finish_tarjan_node(
+        node_count: u64,
+        discovery: @[u64],
+        lowlink: @mutable [u64],
+        on_stack: @mutable [bool8],
+        tarjan_stack: @mutable [u64],
+        dfs_stack: @[TarjanFrame],
+        scc_of: @mutable [u64],
+        scc_size: @mutable [u64],
+        node: u64,
+        top_index: u64,
+        state: TarjanState
+    ) -> TarjanState
+        requires node_count <= discovery.length
+            && node_count <= lowlink.length
+            && node_count <= on_stack.length
+            && node_count <= tarjan_stack.length
+            && node_count <= dfs_stack.length
+            && node_count <= scc_of.length
+            && node_count <= scc_size.length
+            && node < node_count
+            && top_index < dfs_stack.length
+            && state.tarjan_len <= tarjan_stack.length {
+        let node_low: u64 = lowlink[node];
+        let node_disc: u64 = discovery[node];
+        let after_pop: TarjanState = match node_low == node_disc {
+            false -> state,
+            true -> {
+                let scc_id: u64 = state.scc_count;
+                let popped: TarjanPopResult = pop_component(node, scc_id, on_stack, tarjan_stack, scc_of, state.tarjan_len, 0u64);
+                match popped.ok && scc_id < node_count {
+                    false -> TarjanState {
+                            ok: false,
+                            next_index: state.next_index,
+                            tarjan_len: popped.new_len,
+                            scc_count: state.scc_count
+                        },
+                    true -> {
+                        scc_size[scc_id] = popped.count;
+                        TarjanState {
+                            ok: true,
+                            next_index: state.next_index,
+                            tarjan_len: popped.new_len,
+                            scc_count: scc_id + 1u64
+                        }
+                    }
+                }
+            }
+        };
+        match top_index > 0u64 {
+            true -> {
+                let parent_node: u64 = dfs_stack[top_index - 1u64].node;
+                match parent_node < node_count && lowlink[node] < lowlink[parent_node] {
+                    true -> {
+                        lowlink[parent_node] = lowlink[node];
+                    },
+                    false -> {}
+                };
+            },
+            false -> {}
+        };
+        after_pop
+    }
+
+    machine push_tarjan_neighbor(
+        node_count: u64,
+        edge_offsets: @[u64],
+        discovery: @mutable [u64],
+        lowlink: @mutable [u64],
+        on_stack: @mutable [bool8],
+        tarjan_stack: @mutable [u64],
+        dfs_stack: @mutable [TarjanFrame],
+        dfs_len: u64,
+        neighbor: u64,
+        state: TarjanState
+    ) -> TarjanState
+        requires node_count < edge_offsets.length
+            && node_count <= discovery.length
+            && node_count <= lowlink.length
+            && node_count <= on_stack.length
+            && node_count <= tarjan_stack.length
+            && node_count <= dfs_stack.length
+            && dfs_len <= dfs_stack.length
+            && neighbor < node_count
+            && state.tarjan_len <= tarjan_stack.length {
+        let next_neighbor_offset: u64 = neighbor + 1u64;
+        transition dfs_len < dfs_stack.length && state.tarjan_len < tarjan_stack.length && next_neighbor_offset < edge_offsets.length {
+            false -> TarjanState {
+                    ok: false,
+                    next_index: state.next_index,
+                    tarjan_len: state.tarjan_len,
+                    scc_count: state.scc_count
+                },
+            true -> {
+                discovery[neighbor] = state.next_index;
+                lowlink[neighbor] = state.next_index;
+                on_stack[neighbor] = true;
+                tarjan_stack[state.tarjan_len] = neighbor;
+                let edge_start: u64 = edge_offsets[neighbor];
+                let edge_end: u64 = edge_offsets[next_neighbor_offset];
+                dfs_stack[dfs_len] = TarjanFrame { node: neighbor, edge_cursor: edge_start, edge_end: edge_end };
+                TarjanState {
+                    ok: true,
+                    next_index: saturating_add_u64(state.next_index, 1u64),
+                    tarjan_len: state.tarjan_len + 1u64,
+                    scc_count: state.scc_count
+                }
+            }
+        }
+    }
+
+    machine step_tarjan_edge(
+        node_count: u64,
+        edge_offsets: @[u64],
+        edge_targets: @[u64],
+        discovery: @mutable [u64],
+        lowlink: @mutable [u64],
+        on_stack: @mutable [bool8],
+        tarjan_stack: @mutable [u64],
+        dfs_stack: @mutable [TarjanFrame],
+        scc_of: @mutable [u64],
+        scc_size: @mutable [u64],
+        dfs_len: u64,
+        top_index: u64,
+        frame: TarjanFrame,
+        state: TarjanState,
+        remaining_steps: u64
+    ) -> TarjanState
+        requires node_count < edge_offsets.length
+            && node_count <= discovery.length
+            && node_count <= lowlink.length
+            && node_count <= on_stack.length
+            && node_count <= tarjan_stack.length
+            && node_count <= dfs_stack.length
+            && node_count <= scc_of.length
+            && node_count <= scc_size.length
+            && dfs_len <= dfs_stack.length
+            && top_index < dfs_stack.length
+            && frame.node < node_count
+            && frame.edge_cursor < edge_targets.length
+            && state.tarjan_len <= tarjan_stack.length
+            && remaining_steps > 0u64
+        terminates by remaining_steps {
+        let neighbor: u64 = edge_targets[frame.edge_cursor];
+        dfs_stack[top_index] = TarjanFrame {
+            node: frame.node,
+            edge_cursor: frame.edge_cursor + 1u64,
+            edge_end: frame.edge_end
+        };
+        transition neighbor < node_count {
+            false -> TarjanState {
+                    ok: false,
+                    next_index: state.next_index,
+                    tarjan_len: state.tarjan_len,
+                    scc_count: state.scc_count
+                },
+            true -> {
+                let neighbor_disc: u64 = discovery[neighbor];
+                transition neighbor_disc == UNVISITED_INDEX {
+                    false -> {
+                        match on_stack[neighbor] && neighbor_disc < lowlink[frame.node] {
+                            true -> {
+                                lowlink[frame.node] = neighbor_disc;
+                            },
+                            false -> {}
+                        };
+                        run_tarjan_stack(
+                            node_count,
+                            edge_offsets,
+                            edge_targets,
+                            discovery,
+                            lowlink,
+                            on_stack,
+                            tarjan_stack,
+                            dfs_stack,
+                            scc_of,
+                            scc_size,
+                            dfs_len,
+                            state,
+                            remaining_steps - 1u64
+                        )
+                    },
+                    true -> {
+                        let next_state: TarjanState = push_tarjan_neighbor(
+                            node_count,
+                            edge_offsets,
+                            discovery,
+                            lowlink,
+                            on_stack,
+                            tarjan_stack,
+                            dfs_stack,
+                            dfs_len,
+                            neighbor,
+                            state
+                        );
+                        transition next_state.ok && dfs_len < dfs_stack.length && next_state.tarjan_len <= tarjan_stack.length {
+                            false -> TarjanState {
+                                    ok: false,
+                                    next_index: next_state.next_index,
+                                    tarjan_len: 0u64,
+                                    scc_count: next_state.scc_count
+                                },
+                            true ->
+                                run_tarjan_stack(
+                                    node_count,
+                                    edge_offsets,
+                                    edge_targets,
+                                    discovery,
+                                    lowlink,
+                                    on_stack,
+                                    tarjan_stack,
+                                    dfs_stack,
+                                    scc_of,
+                                    scc_size,
+                                    dfs_len + 1u64,
+                                    next_state,
+                                    remaining_steps - 1u64
+                                )
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine step_tarjan_frame(
+        node_count: u64,
+        edge_offsets: @[u64],
+        edge_targets: @[u64],
+        discovery: @mutable [u64],
+        lowlink: @mutable [u64],
+        on_stack: @mutable [bool8],
+        tarjan_stack: @mutable [u64],
+        dfs_stack: @mutable [TarjanFrame],
+        scc_of: @mutable [u64],
+        scc_size: @mutable [u64],
+        dfs_len: u64,
+        top_index: u64,
+        frame: TarjanFrame,
+        state: TarjanState,
+        remaining_steps: u64
+    ) -> TarjanState
+        requires node_count < edge_offsets.length
+            && node_count <= discovery.length
+            && node_count <= lowlink.length
+            && node_count <= on_stack.length
+            && node_count <= tarjan_stack.length
+            && node_count <= dfs_stack.length
+            && node_count <= scc_of.length
+            && node_count <= scc_size.length
+            && dfs_len <= dfs_stack.length
+            && top_index < dfs_stack.length
+            && frame.node < node_count
+            && state.tarjan_len <= tarjan_stack.length
+            && remaining_steps > 0u64
+        terminates by remaining_steps {
+        transition frame.edge_cursor < frame.edge_end && frame.edge_cursor < edge_targets.length {
+            true ->
+                step_tarjan_edge(
+                    node_count,
+                    edge_offsets,
+                    edge_targets,
+                    discovery,
+                    lowlink,
+                    on_stack,
+                    tarjan_stack,
+                    dfs_stack,
+                    scc_of,
+                    scc_size,
+                    dfs_len,
+                    top_index,
+                    frame,
+                    state,
+                    remaining_steps
+                ),
+            false -> {
+                let after_pop: TarjanState = finish_tarjan_node(
+                    node_count,
+                    discovery,
+                    lowlink,
+                    on_stack,
+                    tarjan_stack,
+                    dfs_stack,
+                    scc_of,
+                    scc_size,
+                    frame.node,
+                    top_index,
+                    state
+                );
+                transition after_pop.tarjan_len <= tarjan_stack.length {
+                    false -> TarjanState {
+                            ok: false,
+                            next_index: after_pop.next_index,
+                            tarjan_len: 0u64,
+                            scc_count: after_pop.scc_count
+                        },
+                    true ->
+                        run_tarjan_stack(
+                            node_count,
+                            edge_offsets,
+                            edge_targets,
+                            discovery,
+                            lowlink,
+                            on_stack,
+                            tarjan_stack,
+                            dfs_stack,
+                            scc_of,
+                            scc_size,
+                            top_index,
+                            after_pop,
+                            remaining_steps - 1u64
+                        )
+                }
+            }
+        }
+    }
+
+    machine run_tarjan_stack(
+        node_count: u64,
+        edge_offsets: @[u64],
+        edge_targets: @[u64],
+        discovery: @mutable [u64],
+        lowlink: @mutable [u64],
+        on_stack: @mutable [bool8],
+        tarjan_stack: @mutable [u64],
+        dfs_stack: @mutable [TarjanFrame],
+        scc_of: @mutable [u64],
+        scc_size: @mutable [u64],
+        dfs_len: u64,
+        state: TarjanState,
+        remaining_steps: u64
+    ) -> TarjanState
+        requires node_count < edge_offsets.length
+            && node_count <= discovery.length
+            && node_count <= lowlink.length
+            && node_count <= on_stack.length
+            && node_count <= tarjan_stack.length
+            && node_count <= dfs_stack.length
+            && node_count <= scc_of.length
+            && node_count <= scc_size.length
+            && dfs_len <= dfs_stack.length
+            && state.tarjan_len <= tarjan_stack.length
+        terminates by remaining_steps {
+        transition !state.ok || dfs_len == 0u64 {
+            true -> state,
+            false -> {
+                transition remaining_steps == 0u64 {
+                    true -> TarjanState {
+                            ok: false,
+                            next_index: state.next_index,
+                            tarjan_len: state.tarjan_len,
+                            scc_count: state.scc_count
+                        },
+                    false -> {
+                        let top_index: u64 = dfs_len - 1u64;
+                        let frame: TarjanFrame = dfs_stack[top_index];
+                        transition frame.node < node_count {
+                            false -> TarjanState {
+                                    ok: false,
+                                    next_index: state.next_index,
+                                    tarjan_len: state.tarjan_len,
+                                    scc_count: state.scc_count
+                                },
+                            true ->
+                                step_tarjan_frame(
+                                    node_count,
+                                    edge_offsets,
+                                    edge_targets,
+                                    discovery,
+                                    lowlink,
+                                    on_stack,
+                                    tarjan_stack,
+                                    dfs_stack,
+                                    scc_of,
+                                    scc_size,
+                                    dfs_len,
+                                    top_index,
+                                    frame,
+                                    state,
+                                    remaining_steps
+                                )
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine run_tarjan_from_root(
+        node_count: u64,
+        edge_offsets: @[u64],
+        edge_targets: @[u64],
+        discovery: @mutable [u64],
+        lowlink: @mutable [u64],
+        on_stack: @mutable [bool8],
+        tarjan_stack: @mutable [u64],
+        dfs_stack: @mutable [TarjanFrame],
+        scc_of: @mutable [u64],
+        scc_size: @mutable [u64],
+        node: u64,
+        state: TarjanState,
+        step_budget: u64
+    ) -> TarjanState
+        requires node_count < edge_offsets.length
+            && node_count <= discovery.length
+            && node_count <= lowlink.length
+            && node_count <= on_stack.length
+            && node_count <= tarjan_stack.length
+            && node_count <= dfs_stack.length
+            && node_count <= scc_of.length
+            && node_count <= scc_size.length
+            && node < node_count
+            && state.tarjan_len <= tarjan_stack.length {
+        transition state.tarjan_len < tarjan_stack.length {
+            false -> TarjanState {
+                    ok: false,
+                    next_index: state.next_index,
+                    tarjan_len: state.tarjan_len,
+                    scc_count: state.scc_count
+                },
+            true -> {
+                discovery[node] = state.next_index;
+                lowlink[node] = state.next_index;
+                on_stack[node] = true;
+                tarjan_stack[state.tarjan_len] = node;
+                let edge_start: u64 = edge_offsets[node];
+                let edge_end: u64 = edge_offsets[node + 1u64];
+                dfs_stack[0u64] = TarjanFrame { node: node, edge_cursor: edge_start, edge_end: edge_end };
+                let pushed: TarjanState = TarjanState {
+                    ok: true,
+                    next_index: saturating_add_u64(state.next_index, 1u64),
+                    tarjan_len: state.tarjan_len + 1u64,
+                    scc_count: state.scc_count
+                };
+                run_tarjan_stack(
+                    node_count,
+                    edge_offsets,
+                    edge_targets,
+                    discovery,
+                    lowlink,
+                    on_stack,
+                    tarjan_stack,
+                    dfs_stack,
+                    scc_of,
+                    scc_size,
+                    1u64,
+                    pushed,
+                    step_budget
+                )
+            }
+        }
+    }
+
+    machine scan_nodes(
+        node_count: u64,
+        edge_offsets: @[u64],
+        edge_targets: @[u64],
+        discovery: @mutable [u64],
+        lowlink: @mutable [u64],
+        on_stack: @mutable [bool8],
+        tarjan_stack: @mutable [u64],
+        dfs_stack: @mutable [TarjanFrame],
+        scc_of: @mutable [u64],
+        scc_size: @mutable [u64],
+        node: u64,
+        state: TarjanState,
+        step_budget: u64
+    ) -> TarjanState
+        requires node_count < edge_offsets.length
+            && node_count <= discovery.length
+            && node_count <= lowlink.length
+            && node_count <= on_stack.length
+            && node_count <= tarjan_stack.length
+            && node_count <= dfs_stack.length
+            && node_count <= scc_of.length
+            && node_count <= scc_size.length
+            && node <= node_count
+            && state.tarjan_len <= tarjan_stack.length
+        terminates by node_count - node {
+        transition !state.ok || node >= node_count {
+            true -> state,
+            false -> {
+                let next_state: TarjanState = match discovery[node] != UNVISITED_INDEX {
+                    true -> state,
+                    false ->
+                        run_tarjan_from_root(
+                            node_count,
+                            edge_offsets,
+                            edge_targets,
+                            discovery,
+                            lowlink,
+                            on_stack,
+                            tarjan_stack,
+                            dfs_stack,
+                            scc_of,
+                            scc_size,
+                            node,
+                            state,
+                            step_budget
+                        )
+                };
+                transition next_state.tarjan_len <= tarjan_stack.length {
+                    false -> TarjanState {
+                            ok: false,
+                            next_index: next_state.next_index,
+                            tarjan_len: 0u64,
+                            scc_count: next_state.scc_count
+                        },
+                    true ->
+                        scan_nodes(
+                            node_count,
+                            edge_offsets,
+                            edge_targets,
+                            discovery,
+                            lowlink,
+                            on_stack,
+                            tarjan_stack,
+                            dfs_stack,
+                            scc_of,
+                            scc_size,
+                            node + 1u64,
+                            next_state,
+                            step_budget
+                        )
+                }
+            }
+        }
+    }
+
+    machine has_self_edge(
+        node: u64,
+        edge_targets: @[u64],
+        cursor: u64,
+        edge_end: u64
+    ) -> bool8
+        requires cursor <= edge_end
+        terminates by edge_end - cursor {
+        transition cursor < edge_end && cursor < edge_targets.length {
+            false -> false,
+            true ->
+                match edge_targets[cursor] == node {
+                    true -> true,
+                    false -> has_self_edge(node, edge_targets, cursor + 1u64, edge_end)
+                }
+        }
+    }
+
+    machine mark_cyclic_nodes(
+        node_count: u64,
+        edge_offsets: @[u64],
+        edge_targets: @[u64],
+        scc_of: @[u64],
+        scc_size: @[u64],
+        is_cyclic: @mutable [bool8],
+        node: u64
+    )
+        requires node_count < edge_offsets.length
+            && node_count <= scc_of.length
+            && node_count <= scc_size.length
+            && node_count <= is_cyclic.length
+            && node <= node_count
+        terminates by node_count - node {
+        transition node < node_count {
+            false -> {},
+            true -> {
+                let scc_id: u64 = scc_of[node];
+                let multi_node: bool8 = scc_id < node_count && scc_size[scc_id] > 1u64;
+                let edge_start: u64 = edge_offsets[node];
+                let edge_end: u64 = edge_offsets[node + 1u64];
+                let self_loop: bool8 = match edge_start <= edge_end {
+                    true -> has_self_edge(node, edge_targets, edge_start, edge_end),
+                    false -> true
+                };
+                is_cyclic[node] = multi_node || self_loop;
+                mark_cyclic_nodes(node_count, edge_offsets, edge_targets, scc_of, scc_size, is_cyclic, node + 1u64)
+            }
+        }
+    }
+
+    machine max_child_height_for_node(
+        node_count: u64,
+        caller_scc: u64,
+        edge_targets: @[u64],
+        scc_of: @[u64],
+        scc_height: @[u64],
+        cursor: u64,
+        edge_end: u64,
+        has_child: bool8,
+        best_height: u64
+    ) -> u64
+        requires node_count <= scc_of.length && node_count <= scc_height.length && cursor <= edge_end
+        terminates by edge_end - cursor {
+        transition cursor < edge_end && cursor < edge_targets.length {
+            false ->
+                match has_child {
+                    true -> saturating_add_u64(best_height, 1u64),
+                    false -> 0u64
+                },
+            true -> {
+                let callee: u64 = edge_targets[cursor];
+                let next_pair_has: bool8 = match callee < node_count {
+                    false -> has_child,
+                    true ->
+                        match scc_of[callee] != caller_scc && scc_of[callee] < node_count {
+                            true -> true,
+                            false -> has_child
+                        }
+                };
+                let next_best: u64 = match callee < node_count {
+                    false -> best_height,
+                    true ->
+                        match scc_of[callee] != caller_scc && scc_of[callee] < node_count {
+                            false -> best_height,
+                            true -> {
+                                let child_h: u64 = scc_height[scc_of[callee]];
+                                match !has_child || child_h > best_height {
+                                    true -> child_h,
+                                    false -> best_height
+                                }
+                            }
+                        }
+                };
+                max_child_height_for_node(node_count, caller_scc, edge_targets, scc_of, scc_height, cursor + 1u64, edge_end, next_pair_has, next_best)
+            }
+        }
+    }
+
+    machine compute_one_scc_height(
+        node_count: u64,
+        target_scc: u64,
+        edge_offsets: @[u64],
+        edge_targets: @[u64],
+        scc_of: @[u64],
+        scc_height: @mutable [u64],
+        node: u64,
+        current_height: u64
+    ) -> u64
+        requires node_count < edge_offsets.length && node_count <= scc_of.length && node_count <= scc_height.length && node <= node_count
+        terminates by node_count - node {
+        transition node < node_count {
+            false -> current_height,
+            true -> {
+                let updated_height: u64 = match scc_of[node] == target_scc {
+                    false -> current_height,
+                    true -> {
+                        let edge_start: u64 = edge_offsets[node];
+                        let edge_end: u64 = edge_offsets[node + 1u64];
+                        let candidate_h: u64 = match edge_start <= edge_end {
+                            true -> max_child_height_for_node(node_count, target_scc, edge_targets, scc_of, @scc_height[..], edge_start, edge_end, false, 0u64),
+                            false -> 0u64
+                        };
+                        match candidate_h > current_height {
+                            true -> candidate_h,
+                            false -> current_height
+                        }
+                    }
+                };
+                compute_one_scc_height(node_count, target_scc, edge_offsets, edge_targets, scc_of, scc_height, node + 1u64, updated_height)
+            }
+        }
+    }
+
+    machine compute_scc_heights(
+        node_count: u64,
+        scc_count: u64,
+        edge_offsets: @[u64],
+        edge_targets: @[u64],
+        scc_of: @[u64],
+        scc_height: @mutable [u64],
+        scc_id: u64,
+        max_height: u64
+    ) -> u64
+        requires node_count < edge_offsets.length
+            && node_count <= scc_of.length
+            && node_count <= scc_height.length
+            && scc_count <= node_count
+            && scc_id <= scc_count
+        terminates by scc_count - scc_id {
+        transition scc_id < scc_count {
+            false -> max_height,
+            true -> {
+                let chosen_h: u64 = compute_one_scc_height(node_count, scc_id, edge_offsets, edge_targets, scc_of, scc_height, 0u64, 0u64);
+                scc_height[scc_id] = chosen_h;
+                let updated_max: u64 = match chosen_h > max_height {
+                    true -> chosen_h,
+                    false -> max_height
+                };
+                compute_scc_heights(node_count, scc_count, edge_offsets, edge_targets, scc_of, scc_height, scc_id + 1u64, updated_max)
+            }
+        }
+    }
+}

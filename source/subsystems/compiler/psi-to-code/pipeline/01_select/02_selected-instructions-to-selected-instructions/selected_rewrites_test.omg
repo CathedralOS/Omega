@@ -7,10 +7,7 @@ use {address_mode_fold}/common_base.omg as amf_cb;
 use {address_mode_fold}/x86_memory_alu_fold.omg as amf_x86;
 use {block_promotion}/block_promotion.omg as promotion;
 use {block_state}/block_state.omg as blocks;
-use {call_inlining}/call_inlining.omg as inlining;
-use {call_inlining}/policy/baseline_simd_and_provenance.omg as provenance;
-use {call_inlining}/policy/inlining_policy.omg as ci_ip;
-use {call_inlining}/rewrite/copied_calls_audit.omg as ci_cca;
+use {cfg_cleanup}/cfg_cleanup.omg;
 use {cleanup_passes}/cleanup_passes.omg;
 use {cleanup}/cleanup.omg;
 use {compiler_foundation}/optimization-selections/catalog.omg;
@@ -262,8 +259,9 @@ machine check_asc_screen_empty(
 
 machine check_ci_empty_lookup(
 ) -> bool8 {
-    let empty_entries: [|provenance|::MachineIndexEntry; 0] = [];
-    |inlining|::ci_lookup_machine_function_in_slice(@empty_entries[..], 0u64, 42u64) == 0u64
+    let empty_next: [u64; 0] = [];
+    let empty_has: [bool8; 0] = [];
+    !|cfg_cleanup|::can_thread_fallthrough_edge(0u64, 0u64, 0u64, 0u64, @empty_next[..], @empty_has[..], 0u64)
 }
 
 machine check_cln_empty_gpr(
@@ -684,13 +682,10 @@ public machine test_structural_progress_and_call_inlining()
     require_ok(|structural|::sp_admit_applied_step(0u64, 5u64, 0u64, 10u64, 9u64, usage, delta, budget).err == |sp_pad|::PAD_ERR_NONE);
     require_ok(|structural|::sp_admit_applied_step(5u64, 5u64, 0u64, 10u64, 9u64, usage, delta, budget).err == |sp_pad|::PAD_ERR_ITERATION_BOUND_EXCEEDED);
 
-    let bud_ok: |ci_ip|::BudgetDecision = |inlining|::ci_evaluate_inline_budget(100u64, 32u64, 2u64, 0u64, 64u64, 32u64);
-    require_ok(bud_ok.admitted && bud_ok.is_small_leaf);
-    require_ok(!|inlining|::ci_evaluate_inline_budget(100u64, 2000u64, 2u64, 0u64, 64u64, 32u64).admitted);
-    require_ok(|inlining|::ci_evaluate_byte_literal_growth_budget(0u64, 8u64, 1u64, 1u64, false));
-    require_ok(!|inlining|::ci_evaluate_byte_literal_growth_budget(0u64, 2000u64, 1u64, 4u64, false));
-    require_ok(|inlining|::ci_audit_private_stack_accounting(5u64, 2u64, 3u64) == |ci_cca|::AUDIT_OK);
-    require_ok(|inlining|::ci_audit_private_stack_accounting(6u64, 2u64, 3u64) == |ci_cca|::AUDIT_ERR_STACK_ACCOUNTING);
+    let nexts: [u64; 3] = [1u64, 2u64, 0u64];
+    let has_ft: [bool8; 3] = [true, true, false];
+    require_ok(|cfg_cleanup|::can_thread_fallthrough_edge(0u64, 2u64, 0u64, 0u64, @nexts[..], @has_ft[..], 2u64));
+    require_ok(!|cfg_cleanup|::can_thread_fallthrough_edge(0u64, 0u64, 0u64, 0u64, @nexts[..], @has_ft[..], 2u64));
 }
 
 public machine test_range_progress_and_hazards()
