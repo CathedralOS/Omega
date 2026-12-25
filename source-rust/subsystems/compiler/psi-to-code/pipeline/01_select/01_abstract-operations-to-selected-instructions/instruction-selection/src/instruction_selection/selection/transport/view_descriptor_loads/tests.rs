@@ -4178,3 +4178,130 @@ fn dead_view_descriptor_load_preserves_work_on_terminator_across_total_obligatio
     );
     assert_eq!(term.provenance.work[0].units, 2);
 }
+
+#[test]
+fn pure_cse_does_not_reuse_edge_transported_argument_across_edge() {
+    use selected_instructions::{
+        SelectedBlock, SelectedBlockOrigin, SelectedSuccessor, SelectedSuccessorRole,
+        SelectedValueBinding, SelectedValueTransport,
+    };
+    use semantic_vocabulary::{BlockId, EdgeId, IntegerValue};
+    use target_vocabulary::ValueBinding;
+
+    let target_block = BlockId::new(2).unwrap();
+    let vregs = vec![
+        vreg(
+            0,
+            VirtualRegisterOrigin::InstructionResult {
+                instruction: SelectedInstructionId(0),
+                source_value: ValueId::new(1).unwrap(),
+            },
+        ),
+        vreg(
+            1,
+            VirtualRegisterOrigin::BlockParameter {
+                block: SelectedBlockId(1),
+                source_value: ValueId::new(2).unwrap(),
+                parameter_index: 0,
+            },
+        ),
+        vreg(
+            2,
+            VirtualRegisterOrigin::InstructionResult {
+                instruction: SelectedInstructionId(1),
+                source_value: ValueId::new(3).unwrap(),
+            },
+        ),
+        vreg(
+            3,
+            VirtualRegisterOrigin::InstructionResult {
+                instruction: SelectedInstructionId(2),
+                source_value: ValueId::new(4).unwrap(),
+            },
+        ),
+    ];
+    let block0_insts = vec![inst(
+        0,
+        SelectedInstructionKind::MaterializeI64 {
+            value: IntegerValue::Unsigned(42),
+        },
+        vec![op(0, 0, RegisterOperandAccess::Def)],
+    )];
+    let block1_insts = vec![
+        inst(
+            1,
+            SelectedInstructionKind::MaterializeI64 {
+                value: IntegerValue::Unsigned(42),
+            },
+            vec![op(0, 2, RegisterOperandAccess::Def)],
+        ),
+        inst(
+            2,
+            SelectedInstructionKind::WrappingAddI64,
+            vec![
+                op(0, 1, RegisterOperandAccess::Use),
+                op(1, 2, RegisterOperandAccess::Use),
+                op(2, 3, RegisterOperandAccess::Def),
+            ],
+        ),
+    ];
+
+    let mut func = make_view_function(block1_insts, vregs, Vec::new(), 3);
+    let return_term = func.blocks[0].terminator.clone();
+    let b1_insts = std::mem::take(&mut func.blocks[0].instructions);
+    func.blocks[0].instructions = block0_insts;
+    func.blocks[0].terminator = SelectedTerminator::Jump {
+        instruction: inst(90, SelectedInstructionKind::Jump, Vec::new()),
+        successor: SelectedSuccessor {
+            role: SelectedSuccessorRole::Semantic,
+            psi_edge: Some(EdgeId::new(28).unwrap()),
+            block: SelectedBlockId(1),
+            source_target: target_block,
+            bindings: vec![SelectedValueBinding {
+                semantic: ValueBinding {
+                    parameter: ValueId::new(2).unwrap(),
+                    argument: ValueId::new(1).unwrap(),
+                    scalar_type: ScalarType::Integer(
+                        semantic_vocabulary::IntegerType::new(
+                            semantic_vocabulary::IntegerSign::Unsigned,
+                            64,
+                        )
+                        .unwrap(),
+                    ),
+                },
+                transport: SelectedValueTransport::Registers {
+                    argument: VirtualRegisterId(0),
+                    parameter: VirtualRegisterId(1),
+                },
+            }],
+            structural_bindings: Vec::new(),
+            structural_case: None,
+            work: Vec::new(),
+        },
+    };
+    func.blocks.push(SelectedBlock {
+        id: SelectedBlockId(1),
+        origin: SelectedBlockOrigin::Source(target_block),
+        instructions: b1_insts,
+        terminator: return_term,
+    });
+
+    cleanup(&mut func);
+    assert!(
+        func.blocks[1]
+            .instructions
+            .iter()
+            .any(|i| matches!(i.kind, SelectedInstructionKind::MaterializeI64 { .. })),
+        "pure CSE must not reuse edge-transported argument v0 across edge 0->1 where parameter v1 is live"
+    );
+    let add = func.blocks[1]
+        .instructions
+        .iter()
+        .find(|i| i.kind == SelectedInstructionKind::WrappingAddI64)
+        .expect("consumer add must remain");
+    assert_ne!(
+        add.operands[1].virtual_register,
+        VirtualRegisterId(0),
+        "v0 must not be substituted into block 1 alongside tied parameter v1"
+    );
+}

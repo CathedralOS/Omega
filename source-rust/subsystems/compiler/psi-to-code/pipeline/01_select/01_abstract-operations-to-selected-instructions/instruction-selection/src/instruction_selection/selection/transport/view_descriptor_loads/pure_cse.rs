@@ -986,18 +986,20 @@ pub(super) fn reuse_pure_expressions_with_scratch(
                     continue;
                 }
 
-                if let Some(fp_key) = fp_const_key
-                    && !ctx.cross_call_fp_consts.iter().any(|&(k, r, _)| {
-                        k == fp_key && same_register_class_and_type(ctx.function, r, dst)
-                    })
-                {
-                    ctx.cross_call_fp_consts.push((fp_key, dst, call_epoch));
-                }
+                if ctx.edge_transported.get(dst.0 as usize) == Some(&false) {
+                    if let Some(fp_key) = fp_const_key
+                        && !ctx.cross_call_fp_consts.iter().any(|&(k, r, _)| {
+                            k == fp_key && same_register_class_and_type(ctx.function, r, dst)
+                        })
+                    {
+                        ctx.cross_call_fp_consts.push((fp_key, dst, call_epoch));
+                    }
 
-                if expr.is_same_block_only() {
-                    ctx.local_exprs.push(expr, dst);
-                } else {
-                    dom_exprs.push(expr, dst);
+                    if expr.is_same_block_only() {
+                        ctx.local_exprs.push(expr, dst);
+                    } else {
+                        dom_exprs.push(expr, dst);
+                    }
                 }
             }
         }
@@ -1226,8 +1228,13 @@ pub(super) fn fill_edge_transported_registers(
     for block in &function.blocks {
         for succ in crate::instruction_selection::selection::transport::TerminatorSuccessors::from_terminator(&block.terminator) {
             for binding in &succ.bindings {
-                if let SelectedValueTransport::Registers { argument, .. } = binding.transport {
+                if let SelectedValueTransport::Registers {
+                    argument,
+                    parameter,
+                } = binding.transport
+                {
                     mark(argument);
+                    mark(parameter);
                 }
             }
             for binding in &succ.structural_bindings {
@@ -1251,10 +1258,13 @@ pub(super) fn fill_edge_transported_registers(
                     mark(pointer);
                 }
                 for payload in &case.payloads {
-                    if let SelectedCasePayloadTransport::Registers { argument, .. } =
-                        payload.transport
+                    if let SelectedCasePayloadTransport::Registers {
+                        argument,
+                        parameter,
+                    } = payload.transport
                     {
                         mark(argument);
+                        mark(parameter);
                     }
                 }
             }

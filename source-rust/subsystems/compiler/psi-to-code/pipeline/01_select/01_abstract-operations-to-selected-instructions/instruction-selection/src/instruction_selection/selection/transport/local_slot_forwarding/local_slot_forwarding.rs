@@ -675,11 +675,11 @@ pub(super) fn forward_local_slot_loads_with_cfg_scratch(
                                 inst.operands[0].virtual_register,
                                 ctx.substitutions,
                             );
-                            if (ctx.usage.is_ssa_value(val)
-                                || ctx.usage.is_edge_only_parameter(val))
+                            if ctx.usage.is_ssa_value(val)
                                 && !is_entry_fixed(ctx.function, val)
                                 && !ctx.usage.has_tied_use(val)
                                 && !ctx.usage.has_fixed_operand(val)
+                                && ctx.edge_transported.get(val.0 as usize) == Some(&false)
                             {
                                 stored.push(TrackedLocalValue {
                                     slot,
@@ -723,11 +723,11 @@ pub(super) fn forward_local_slot_loads_with_cfg_scratch(
                                 inst.operands[1].virtual_register,
                                 ctx.substitutions,
                             );
-                            if (ctx.usage.is_ssa_value(val)
-                                || ctx.usage.is_edge_only_parameter(val))
+                            if ctx.usage.is_ssa_value(val)
                                 && !is_entry_fixed(ctx.function, val)
                                 && !ctx.usage.has_tied_use(val)
                                 && !ctx.usage.has_fixed_operand(val)
+                                && ctx.edge_transported.get(val.0 as usize) == Some(&false)
                             {
                                 stored.push(TrackedLocalValue {
                                     slot,
@@ -879,6 +879,7 @@ pub(super) fn forward_local_slot_loads_with_cfg_scratch(
                         && !is_entry_fixed(ctx.function, dst)
                         && !ctx.usage.has_tied_use(dst)
                         && !ctx.usage.has_fixed_operand(dst)
+                        && ctx.edge_transported.get(dst.0 as usize) == Some(&false)
                     {
                         if !stored.is_empty() {
                             stored.retain(|entry| {

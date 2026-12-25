@@ -2005,3 +2005,128 @@ fn forward_local_slot_loads_propagates_across_jump_with_program_counter_implicit
     assert_eq!(consumer.operands[0].virtual_register, VirtualRegisterId(0));
     assert_eq!(consumer.operands[1].virtual_register, VirtualRegisterId(0));
 }
+
+#[test]
+fn local_slot_forwarding_skips_edge_transported_stored_value_across_edge() {
+    use selected_instructions::{
+        SelectedBlock, SelectedBlockId, SelectedBlockOrigin, SelectedSuccessor,
+        SelectedSuccessorRole, SelectedValueBinding, SelectedValueTransport,
+    };
+    use semantic_vocabulary::{BlockId, EdgeId};
+    use target_vocabulary::ValueBinding;
+
+    let target_block = BlockId::new(2).unwrap();
+    let slot = LocalStorageSlotId::StructuralBlockParameter {
+        block: BlockId::new(1).unwrap(),
+        place: PlaceId::new(1).unwrap(),
+    };
+    let block0_insts = vec![
+        inst(
+            0,
+            SelectedInstructionKind::MaterializeI64 {
+                value: IntegerValue::Unsigned(42),
+            },
+            vec![op(0, 0, RegisterOperandAccess::Def)],
+        ),
+        inst(
+            1,
+            SelectedInstructionKind::Store64 {
+                slot: FrameStorageSlotId::Local(slot),
+                byte_offset: 0,
+            },
+            vec![op(0, 0, RegisterOperandAccess::Use)],
+        ),
+    ];
+    let block1_insts = vec![
+        inst(
+            2,
+            SelectedInstructionKind::FrameAddress {
+                slot: FrameStorageSlotId::Local(slot),
+                byte_offset: 0,
+            },
+            vec![op(0, 2, RegisterOperandAccess::Def)],
+        ),
+        inst(
+            3,
+            SelectedInstructionKind::Load64 { byte_offset: 0 },
+            vec![
+                op(0, 2, RegisterOperandAccess::Use),
+                op(1, 3, RegisterOperandAccess::Def),
+            ],
+        ),
+        inst(
+            4,
+            SelectedInstructionKind::WrappingAddI64,
+            vec![
+                op(0, 1, RegisterOperandAccess::Use),
+                op(1, 3, RegisterOperandAccess::Use),
+                op(2, 4, RegisterOperandAccess::Def),
+            ],
+        ),
+    ];
+    let vregs = vec![
+        vreg(0, 0, u64_ty()),
+        VirtualRegister {
+            id: VirtualRegisterId(1),
+            scalar_type: u64_ty(),
+            class: gpr_class(),
+            origin: VirtualRegisterOrigin::BlockParameter {
+                block: SelectedBlockId(1),
+                source_value: ValueId::new(2).unwrap(),
+                parameter_index: 0,
+            },
+            entry_fixed_view: None,
+            definition_site: None,
+        },
+        vreg(2, 2, u64_ty()),
+        vreg(3, 3, u64_ty()),
+        vreg(4, 4, u64_ty()),
+    ];
+    let mut func = make_view_function(block1_insts, vregs, Vec::new(), 4);
+    let return_term = func.blocks[0].terminator.clone();
+    let b1_insts = std::mem::take(&mut func.blocks[0].instructions);
+    func.blocks[0].instructions = block0_insts;
+    func.blocks[0].terminator = SelectedTerminator::Jump {
+        instruction: inst(90, SelectedInstructionKind::Jump, Vec::new()),
+        successor: SelectedSuccessor {
+            role: SelectedSuccessorRole::Semantic,
+            psi_edge: Some(EdgeId::new(28).unwrap()),
+            block: SelectedBlockId(1),
+            source_target: target_block,
+            bindings: vec![SelectedValueBinding {
+                semantic: ValueBinding {
+                    parameter: ValueId::new(2).unwrap(),
+                    argument: ValueId::new(1).unwrap(),
+                    scalar_type: u64_ty(),
+                },
+                transport: SelectedValueTransport::Registers {
+                    argument: VirtualRegisterId(0),
+                    parameter: VirtualRegisterId(1),
+                },
+            }],
+            structural_bindings: Vec::new(),
+            structural_case: None,
+            work: Vec::new(),
+        },
+    };
+    func.blocks.push(SelectedBlock {
+        id: SelectedBlockId(1),
+        origin: SelectedBlockOrigin::Source(target_block),
+        instructions: b1_insts,
+        terminator: return_term,
+    });
+    std::sync::Arc::make_mut(&mut func.contracts)
+        .local_storage_slots
+        .push(selected_instructions::SelectedLocalStorageSlot {
+            id: slot,
+            byte_size: 16,
+            alignment: 8,
+            reason: selected_instructions::StackSlotReason::for_test_slot(slot),
+        });
+
+    let mut cfg = None;
+    assert!(
+        !super::forward_local_slot_loads(&mut func, &mut cfg),
+        "edge-transported argument v0 must not be forwarded into block 1 where tied parameter v1 is live"
+    );
+}
