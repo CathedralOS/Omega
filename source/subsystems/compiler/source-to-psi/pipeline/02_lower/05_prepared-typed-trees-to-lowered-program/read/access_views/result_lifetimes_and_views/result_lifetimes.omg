@@ -696,6 +696,89 @@ machine push_record_fields_rev_loop(
     }
 }
 
+machine push_work_frame(
+    stack: @mutable [WorkFrame],
+    sp: @mutable u64,
+    next_frame: WorkFrame
+) -> bool8 {
+    let next_sp: u64 = $sp;
+    match next_sp < stack.length {
+        false -> false,
+        true -> {
+            stack[next_sp] = next_frame;
+            $sp = next_sp + 1u64;
+            true
+        }
+    }
+}
+
+machine push_member_entry(
+    members: @mutable [MemberEntry],
+    member_count: @mutable u64,
+    entry: MemberEntry
+) -> bool8 {
+    let next_count: u64 = $member_count;
+    match next_count < members.length {
+        false -> false,
+        true -> {
+            members[next_count] = entry;
+            $member_count = next_count + 1u64;
+            true
+        }
+    }
+}
+
+machine step_element_view_frame(
+    stack: @mutable [WorkFrame],
+    sp: @mutable u64,
+    members: @mutable [MemberEntry],
+    member_count: @mutable u64,
+    frame: @WorkFrame,
+    ty: @TypeShapeEntry
+) -> u64 {
+    match ty.has_access && frame.region_count == 0u64 {
+        true -> err_missing_outer_region(),
+        false -> {
+            mutable elem_regs: [RegionKey; 4] = frame.regions;
+            mutable elem_cnt: u64 = frame.region_count;
+            let access_ok: bool8 = match ty.has_access {
+                false -> true,
+                true ->
+                    match push_member_entry(members, member_count, MemberEntry { region: frame.regions[0u64], path: frame.path, access: ty.access }) {
+                        false -> false,
+                        true -> {
+                            elem_regs = shift_regions_tail(@frame.regions[..], frame.region_count);
+                            elem_cnt = frame.region_count - 1u64;
+                            true
+                        }
+                    }
+            };
+            match !access_ok {
+                true -> err_capacity(),
+                false -> {
+                    let pushed: bool8 = push_work_frame(
+                        stack,
+                        sp,
+                        WorkFrame {
+                            is_erased_check: false,
+                            record_id: ty.child_type,
+                            path: path_push(frame.path, seg_all_elements(), 0u64),
+                            region_count: elem_cnt,
+                            regions: elem_regs,
+                            members_before: 0u64,
+                            own_declared_count: 0u64
+                        }
+                    );
+                    match pushed {
+                        true -> rl_ok(),
+                        false -> err_capacity()
+                    }
+                }
+            }
+        }
+    }
+}
+
 machine step_composite_frame(
     stack: @mutable [WorkFrame],
     sp: @mutable u64,
@@ -708,121 +791,121 @@ machine step_composite_frame(
     let members_before: u64 = $member_count;
     let erased_ok: bool8 = match ty.has_erased_lifetimes {
         false -> true,
-        true -> {
-            let nsp: u64 = $sp;
-            match nsp < stack.length {
-                false -> false,
-                true -> {
-                    stack[nsp] = WorkFrame {
-                        is_erased_check: true,
-                        record_id: frame.record_id,
-                        path: frame.path,
-                        region_count: frame.region_count,
-                        regions: frame.regions,
-                        members_before: members_before,
-                        own_declared_count: ty.own_region_count
-                    };
-                    $sp = nsp + 1u64;
-                    true
+        true ->
+            push_work_frame(
+                stack,
+                sp,
+                WorkFrame {
+                    is_erased_check: true,
+                    record_id: frame.record_id,
+                    path: frame.path,
+                    region_count: frame.region_count,
+                    regions: frame.regions,
+                    members_before: members_before,
+                    own_declared_count: ty.own_region_count
                 }
+            )
+    };
+    match {
+        !erased_ok -> err_capacity(),
+        key == shape_fixed_array() && ty.zero_length_array -> rl_ok(),
+        key == shape_fixed_array() -> {
+            let pushed: bool8 = push_work_frame(
+                stack,
+                sp,
+                WorkFrame {
+                    is_erased_check: false,
+                    record_id: ty.child_type,
+                    path: path_push(frame.path, seg_all_elements(), 0u64),
+                    region_count: frame.region_count,
+                    regions: frame.regions,
+                    members_before: 0u64,
+                    own_declared_count: 0u64
+                }
+            );
+            match pushed {
+                true -> rl_ok(),
+                false -> err_capacity()
+            }
+        },
+        key == shape_element_view() -> step_element_view_frame(stack, sp, members, member_count, frame, ty),
+        !ty.canonical_matches_shape -> err_shape_changed(),
+        _ -> {
+            let segment_kind: u64 = match key == shape_sum() {
+                true -> seg_case(),
+                false -> seg_field()
+            };
+            match push_record_fields_rev_loop(ty, segment_kind, frame.path, @frame.regions[..], frame.region_count, ty.field_count, stack, sp) {
+                true -> rl_ok(),
+                false -> err_capacity()
             }
         }
-    };
-    match !erased_ok {
-        true -> err_capacity(),
+    }
+}
+
+machine step_reference_frame(
+    stack: @mutable [WorkFrame],
+    sp: @mutable u64,
+    members: @mutable [MemberEntry],
+    member_count: @mutable u64,
+    frame: @WorkFrame,
+    ty: @TypeShapeEntry
+) -> u64 {
+    match frame.region_count == 0u64 {
+        true -> err_missing_outer_region(),
         false ->
-            match key == shape_fixed_array() {
+            match push_member_entry(members, member_count, MemberEntry { region: frame.regions[0u64], path: frame.path, access: ty.access }) {
+                false -> err_capacity(),
                 true ->
-                    match ty.zero_length_array {
-                        true -> rl_ok(),
-                        false -> {
-                            let nsp: u64 = $sp;
-                            match nsp < stack.length {
-                                false -> err_capacity(),
-                                true -> {
-                                    stack[nsp] = WorkFrame {
-                                        is_erased_check: false,
-                                        record_id: ty.child_type,
-                                        path: path_push(frame.path, seg_all_elements(), 0u64),
-                                        region_count: frame.region_count,
-                                        regions: frame.regions,
-                                        members_before: 0u64,
-                                        own_declared_count: 0u64
-                                    };
-                                    $sp = nsp + 1u64;
-                                    rl_ok()
+                    match frame.region_count > 1u64 {
+                        false -> rl_ok(),
+                        true -> {
+                            let pushed: bool8 = push_work_frame(
+                                stack,
+                                sp,
+                                WorkFrame {
+                                    is_erased_check: false,
+                                    record_id: ty.child_type,
+                                    path: path_push(frame.path, seg_referent(), 0u64),
+                                    region_count: frame.region_count - 1u64,
+                                    regions: shift_regions_tail(@frame.regions[..], frame.region_count),
+                                    members_before: 0u64,
+                                    own_declared_count: 0u64
                                 }
+                            );
+                            match pushed {
+                                true -> rl_ok(),
+                                false -> err_capacity()
                             }
                         }
-                    },
-                false ->
-                    match key == shape_element_view() {
-                        true ->
-                            match ty.has_access && frame.region_count == 0u64 {
-                                true -> err_missing_outer_region(),
-                                false -> {
-                                    mutable elem_regs: [RegionKey; 4] = frame.regions;
-                                    mutable elem_cnt: u64 = frame.region_count;
-                                    let access_ok: bool8 = match ty.has_access {
-                                        false -> true,
-                                        true -> {
-                                            let mc: u64 = $member_count;
-                                            match mc < members.length {
-                                                false -> false,
-                                                true -> {
-                                                    members[mc] = MemberEntry {
-                                                        region: frame.regions[0u64],
-                                                        path: frame.path,
-                                                        access: ty.access
-                                                    };
-                                                    $member_count = mc + 1u64;
-                                                    elem_regs = shift_regions_tail(@frame.regions[..], frame.region_count);
-                                                    elem_cnt = frame.region_count - 1u64;
-                                                    true
-                                                }
-                                            }
-                                        }
-                                    };
-                                    match !access_ok {
-                                        true -> err_capacity(),
-                                        false -> {
-                                            let nsp: u64 = $sp;
-                                            match nsp < stack.length {
-                                                false -> err_capacity(),
-                                                true -> {
-                                                    stack[nsp] = WorkFrame {
-                                                        is_erased_check: false,
-                                                        record_id: ty.child_type,
-                                                        path: path_push(frame.path, seg_all_elements(), 0u64),
-                                                        region_count: elem_cnt,
-                                                        regions: elem_regs,
-                                                        members_before: 0u64,
-                                                        own_declared_count: 0u64
-                                                    };
-                                                    $sp = nsp + 1u64;
-                                                    rl_ok()
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            },
-                        false ->
-                            match !ty.canonical_matches_shape {
-                                true -> err_shape_changed(),
-                                false -> {
-                                    let sk: u64 = match key == shape_sum() {
-                                        true -> seg_case(),
-                                        false -> seg_field()
-                                    };
-                                    match push_record_fields_rev_loop(ty, sk, frame.path, @frame.regions[..], frame.region_count, ty.field_count, stack, sp) {
-                                        true -> rl_ok(),
-                                        false -> err_capacity()
-                                    }
-                                }
-                            }
                     }
             }
+    }
+}
+
+machine step_borrowing_opaque_frame(
+    allow_borrowing_opaque: bool8,
+    allow_rigid_non_reference: bool8,
+    members: @mutable [MemberEntry],
+    member_count: @mutable u64,
+    saw_borrowing_opaque: @mutable bool8,
+    frame: @WorkFrame,
+    ty: @TypeShapeEntry
+) -> u64 {
+    match ty.own_region_count != ty.lifetime_count {
+        true -> err_opaque_lifetime_count(),
+        false -> {
+            $saw_borrowing_opaque = true;
+            match {
+                allow_rigid_non_reference && !allow_borrowing_opaque ->
+                    match push_borrowing_opaque_members_loop(@frame.regions[..], frame.region_count, 0u64, frame.path, members, member_count) {
+                        true -> rl_ok(),
+                        false -> err_capacity()
+                    },
+                allow_borrowing_opaque -> rl_ok(),
+                _ -> 100u64
+            }
+        }
     }
 }
 
@@ -841,8 +924,8 @@ machine step_one_frame(
         false -> err_capacity(),
         true -> {
             let frame: WorkFrame = stack[top_idx];
-            match frame.is_erased_check {
-                true -> {
+            match {
+                frame.is_erased_check -> {
                     let limit: u64 = match frame.own_declared_count < frame.region_count {
                         true -> frame.own_declared_count,
                         false -> frame.region_count
@@ -852,128 +935,36 @@ machine step_one_frame(
                         false -> err_capacity()
                     }
                 },
-                false ->
-                    match frame.record_id >= types.length {
-                        true -> err_shape_changed(),
-                        false -> {
-                            let ty: TypeShapeEntry = types[frame.record_id];
-                            let key: u64 = ty.shape_kind;
-                            match key == shape_scalar() {
+                frame.record_id >= types.length -> err_shape_changed(),
+                _ -> {
+                    let ty: TypeShapeEntry = types[frame.record_id];
+                    let key: u64 = ty.shape_kind;
+                    match {
+                        key == shape_scalar() -> rl_ok(),
+                        key == shape_rigid() && allow_rigid_non_reference -> rl_ok(),
+                        key == shape_rigid() -> 100u64,
+                        key == shape_reference() -> step_reference_frame(stack, sp, members, member_count, @frame, @ty),
+                        key == shape_byte_view() && !(frame.region_count > 0u64 && ty.has_access) -> 100u64,
+                        key == shape_byte_view() ->
+                            match push_member_entry(members, member_count, MemberEntry { region: frame.regions[0u64], path: frame.path, access: ty.access }) {
                                 true -> rl_ok(),
-                                false ->
-                                    match key == shape_rigid() {
-                                        true ->
-                                            match allow_rigid_non_reference {
-                                                true -> rl_ok(),
-                                                false -> 100u64
-                                            },
-                                        false ->
-                                            match key == shape_reference() {
-                                                true ->
-                                                    match frame.region_count == 0u64 {
-                                                        true -> err_missing_outer_region(),
-                                                        false -> {
-                                                            let mc: u64 = $member_count;
-                                                            match mc < members.length {
-                                                                false -> err_capacity(),
-                                                                true -> {
-                                                                    members[mc] = MemberEntry {
-                                                                        region: frame.regions[0u64],
-                                                                        path: frame.path,
-                                                                        access: ty.access
-                                                                    };
-                                                                    $member_count = mc + 1u64;
-                                                                    match frame.region_count > 1u64 {
-                                                                        false -> rl_ok(),
-                                                                        true -> {
-                                                                            let nsp: u64 = $sp;
-                                                                            match nsp < stack.length {
-                                                                                false -> err_capacity(),
-                                                                                true -> {
-                                                                                    stack[nsp] = WorkFrame {
-                                                                                        is_erased_check: false,
-                                                                                        record_id: ty.child_type,
-                                                                                        path: path_push(frame.path, seg_referent(), 0u64),
-                                                                                        region_count: frame.region_count - 1u64,
-                                                                                        regions: shift_regions_tail(@frame.regions[..], frame.region_count),
-                                                                                        members_before: 0u64,
-                                                                                        own_declared_count: 0u64
-                                                                                    };
-                                                                                    $sp = nsp + 1u64;
-                                                                                    rl_ok()
-                                                                                }
-                                                                            }
-                                                                        }
-                                                                    }
-                                                                }
-                                                            }
-                                                        }
-                                                    },
-                                                false ->
-                                                    match key == shape_byte_view() {
-                                                        true ->
-                                                            match frame.region_count > 0u64 && ty.has_access {
-                                                                false -> 100u64,
-                                                                true -> {
-                                                                    let mc: u64 = $member_count;
-                                                                    match mc < members.length {
-                                                                        false -> err_capacity(),
-                                                                        true -> {
-                                                                            members[mc] = MemberEntry {
-                                                                                region: frame.regions[0u64],
-                                                                                path: frame.path,
-                                                                                access: ty.access
-                                                                            };
-                                                                            $member_count = mc + 1u64;
-                                                                            rl_ok()
-                                                                        }
-                                                                    }
-                                                                }
-                                                            },
-                                                        false ->
-                                                            match key == shape_opaque() {
-                                                                true ->
-                                                                    match frame.region_count == 0u64 {
-                                                                        true -> rl_ok(),
-                                                                        false -> 100u64
-                                                                    },
-                                                                false ->
-                                                                    match key == shape_borrowing_opaque() {
-                                                                        true ->
-                                                                            match ty.own_region_count != ty.lifetime_count {
-                                                                                true -> err_opaque_lifetime_count(),
-                                                                                false -> {
-                                                                                    $saw_borrowing_opaque = true;
-                                                                                    match allow_rigid_non_reference && !allow_borrowing_opaque {
-                                                                                        true ->
-                                                                                            match push_borrowing_opaque_members_loop(
-                                                                                                    @frame.regions[..],
-                                                                                                    frame.region_count,
-                                                                                                    0u64,
-                                                                                                    frame.path,
-                                                                                                    members,
-                                                                                                    member_count
-                                                                                                ) {
-                                                                                                true -> rl_ok(),
-                                                                                                false -> err_capacity()
-                                                                                            },
-                                                                                        false ->
-                                                                                            match allow_borrowing_opaque {
-                                                                                                true -> rl_ok(),
-                                                                                                false -> 100u64
-                                                                                            }
-                                                                                    }
-                                                                                }
-                                                                            },
-                                                                        false -> step_composite_frame(stack, sp, members, member_count, @frame, @ty)
-                                                                    }
-                                                            }
-                                                    }
-                                            }
-                                    }
-                            }
-                        }
+                                false -> err_capacity()
+                            },
+                        key == shape_opaque() && frame.region_count == 0u64 -> rl_ok(),
+                        key == shape_opaque() -> 100u64,
+                        key == shape_borrowing_opaque() ->
+                            step_borrowing_opaque_frame(
+                                allow_borrowing_opaque,
+                                allow_rigid_non_reference,
+                                members,
+                                member_count,
+                                saw_borrowing_opaque,
+                                @frame,
+                                @ty
+                            ),
+                        _ -> step_composite_frame(stack, sp, members, member_count, @frame, @ty)
                     }
+                }
             }
         }
     }

@@ -312,22 +312,36 @@ public data DirectoryDiffResult [copy] {
     pages_skipped: u64;
 }
 
+machine diff_fail(
+    out_pos: u64,
+    subtrees_skipped: u64,
+    pages_skipped: u64
+) -> DirectoryDiffResult
+    ensures !result.ok && result.written == out_pos {
+    DirectoryDiffResult {
+        ok: false,
+        written: out_pos,
+        subtrees_skipped: subtrees_skipped,
+        pages_skipped: pages_skipped
+    }
+}
+
 machine diff_page_slices_loop(
     left: @[DirectoryPageEntry],
-    l_pos: u64,
-    l_end: u64,
+    left_pos: u64,
+    left_end: u64,
     right: @[DirectoryPageEntry],
-    r_pos: u64,
-    r_end: u64,
+    right_pos: u64,
+    right_end: u64,
     out: @mutable [DirectoryPageDiff],
     out_pos: u64,
     subtrees_skipped: u64,
     pages_skipped: u64
 ) -> DirectoryDiffResult
-    requires l_pos <= l_end && l_end <= left.length && r_pos <= r_end && r_end <= right.length && out_pos <= out.length
+    requires left_pos <= left_end && left_end <= left.length && right_pos <= right_end && right_end <= right.length && out_pos <= out.length
     ensures result.written <= out.length
-    terminates by 0u128 + ((l_end - l_pos) as u128) + ((r_end - r_pos) as u128) {
-    transition l_pos >= l_end && r_pos >= r_end {
+    terminates by 0u128 + ((left_end - left_pos) as u128) + ((right_end - right_pos) as u128) {
+    transition left_pos >= left_end && right_pos >= right_end {
         true -> DirectoryDiffResult {
                 ok: true,
                 written: out_pos,
@@ -335,168 +349,142 @@ machine diff_page_slices_loop(
                 pages_skipped: pages_skipped
             },
         false ->
-            match r_pos >= r_end {
-                true ->
+            match {
+                right_pos >= right_end ->
                     match out_pos >= out.length {
-                        true -> DirectoryDiffResult {
-                                ok: false,
-                                written: out_pos,
-                                subtrees_skipped: subtrees_skipped,
-                                pages_skipped: pages_skipped
-                            },
+                        true -> diff_fail(out_pos, subtrees_skipped, pages_skipped),
                         false -> {
-                            let lp: DirectoryPageEntry = left[l_pos];
+                            let left_entry: DirectoryPageEntry = left[left_pos];
                             out[out_pos] = DirectoryPageDiff {
-                                page_number: lp.page_number,
+                                page_number: left_entry.page_number,
                                 has_left: true,
-                                left_identity: lp.page_identity,
+                                left_identity: left_entry.page_identity,
                                 has_right: false,
                                 right_identity: 0u64
                             };
-                            diff_page_slices_loop(left, l_pos + 1u64, l_end, right, r_pos, r_end, out, out_pos + 1u64, subtrees_skipped, pages_skipped)
+                            diff_page_slices_loop(
+                                left,
+                                left_pos + 1u64,
+                                left_end,
+                                right,
+                                right_pos,
+                                right_end,
+                                out,
+                                out_pos + 1u64,
+                                subtrees_skipped,
+                                pages_skipped
+                            )
                         }
                     },
-                false ->
-                    match l_pos >= l_end {
-                        true ->
-                            match out_pos >= out.length {
-                                true -> DirectoryDiffResult {
-                                        ok: false,
-                                        written: out_pos,
-                                        subtrees_skipped: subtrees_skipped,
-                                        pages_skipped: pages_skipped
-                                    },
-                                false -> {
-                                    let rp: DirectoryPageEntry = right[r_pos];
-                                    out[out_pos] = DirectoryPageDiff {
-                                        page_number: rp.page_number,
-                                        has_left: false,
-                                        left_identity: 0u64,
-                                        has_right: true,
-                                        right_identity: rp.page_identity
-                                    };
-                                    diff_page_slices_loop(left, l_pos, l_end, right, r_pos + 1u64, r_end, out, out_pos + 1u64, subtrees_skipped, pages_skipped)
-                                }
-                            },
+                left_pos >= left_end ->
+                    match out_pos >= out.length {
+                        true -> diff_fail(out_pos, subtrees_skipped, pages_skipped),
                         false -> {
-                            let lp: DirectoryPageEntry = left[l_pos];
-                            let rp: DirectoryPageEntry = right[r_pos];
-                            match lp.page_number < rp.page_number {
-                                true ->
-                                    match out_pos >= out.length {
-                                        true ->
-                                            DirectoryDiffResult {
-                                                ok: false,
-                                                written: out_pos,
-                                                subtrees_skipped: subtrees_skipped,
-                                                pages_skipped: pages_skipped
-                                            },
-                                        false -> {
-                                            out[out_pos] = DirectoryPageDiff {
-                                                page_number: lp.page_number,
-                                                has_left: true,
-                                                left_identity: lp.page_identity,
-                                                has_right: false,
-                                                right_identity: 0u64
-                                            };
-                                            diff_page_slices_loop(
-                                                left,
-                                                l_pos + 1u64,
-                                                l_end,
-                                                right,
-                                                r_pos,
-                                                r_end,
-                                                out,
-                                                out_pos + 1u64,
-                                                subtrees_skipped,
-                                                pages_skipped
-                                            )
-                                        }
-                                    },
-                                false ->
-                                    match lp.page_number > rp.page_number {
-                                        true ->
-                                            match out_pos >= out.length {
-                                                true ->
-                                                    DirectoryDiffResult {
-                                                        ok: false,
-                                                        written: out_pos,
-                                                        subtrees_skipped: subtrees_skipped,
-                                                        pages_skipped: pages_skipped
-                                                    },
-                                                false -> {
-                                                    out[out_pos] = DirectoryPageDiff {
-                                                        page_number: rp.page_number,
-                                                        has_left: false,
-                                                        left_identity: 0u64,
-                                                        has_right: true,
-                                                        right_identity: rp.page_identity
-                                                    };
-                                                    diff_page_slices_loop(
-                                                        left,
-                                                        l_pos,
-                                                        l_end,
-                                                        right,
-                                                        r_pos + 1u64,
-                                                        r_end,
-                                                        out,
-                                                        out_pos + 1u64,
-                                                        subtrees_skipped,
-                                                        pages_skipped
-                                                    )
-                                                }
-                                            },
-                                        false ->
-                                            match lp.page_identity == rp.page_identity {
-                                                true ->
-                                                    diff_page_slices_loop(
-                                                        left,
-                                                        l_pos + 1u64,
-                                                        l_end,
-                                                        right,
-                                                        r_pos + 1u64,
-                                                        r_end,
-                                                        out,
-                                                        out_pos,
-                                                        subtrees_skipped,
-                                                        pages_skipped +% 1u64
-                                                    ),
-                                                false ->
-                                                    match out_pos >= out.length {
-                                                        true ->
-                                                            DirectoryDiffResult {
-                                                                ok: false,
-                                                                written: out_pos,
-                                                                subtrees_skipped: subtrees_skipped,
-                                                                pages_skipped: pages_skipped
-                                                            },
-                                                        false -> {
-                                                            out[out_pos] = DirectoryPageDiff {
-                                                                page_number: lp.page_number,
-                                                                has_left: true,
-                                                                left_identity: lp.page_identity,
-                                                                has_right: true,
-                                                                right_identity: rp.page_identity
-                                                            };
-                                                            diff_page_slices_loop(
-                                                                left,
-                                                                l_pos + 1u64,
-                                                                l_end,
-                                                                right,
-                                                                r_pos + 1u64,
-                                                                r_end,
-                                                                out,
-                                                                out_pos + 1u64,
-                                                                subtrees_skipped,
-                                                                pages_skipped
-                                                            )
-                                                        }
-                                                    }
-                                            }
-                                    }
-                            }
+                            let right_entry: DirectoryPageEntry = right[right_pos];
+                            out[out_pos] = DirectoryPageDiff {
+                                page_number: right_entry.page_number,
+                                has_left: false,
+                                left_identity: 0u64,
+                                has_right: true,
+                                right_identity: right_entry.page_identity
+                            };
+                            diff_page_slices_loop(
+                                left,
+                                left_pos,
+                                left_end,
+                                right,
+                                right_pos + 1u64,
+                                right_end,
+                                out,
+                                out_pos + 1u64,
+                                subtrees_skipped,
+                                pages_skipped
+                            )
+                        }
+                    },
+                _ -> {
+                    let left_entry: DirectoryPageEntry = left[left_pos];
+                    let right_entry: DirectoryPageEntry = right[right_pos];
+                    match {
+                        left_entry.page_number == right_entry.page_number && left_entry.page_identity == right_entry.page_identity ->
+                            diff_page_slices_loop(
+                                left,
+                                left_pos + 1u64,
+                                left_end,
+                                right,
+                                right_pos + 1u64,
+                                right_end,
+                                out,
+                                out_pos,
+                                subtrees_skipped,
+                                pages_skipped +% 1u64
+                            ),
+                        out_pos >= out.length -> diff_fail(out_pos, subtrees_skipped, pages_skipped),
+                        left_entry.page_number < right_entry.page_number -> {
+                            out[out_pos] = DirectoryPageDiff {
+                                page_number: left_entry.page_number,
+                                has_left: true,
+                                left_identity: left_entry.page_identity,
+                                has_right: false,
+                                right_identity: 0u64
+                            };
+                            diff_page_slices_loop(
+                                left,
+                                left_pos + 1u64,
+                                left_end,
+                                right,
+                                right_pos,
+                                right_end,
+                                out,
+                                out_pos + 1u64,
+                                subtrees_skipped,
+                                pages_skipped
+                            )
+                        },
+                        left_entry.page_number > right_entry.page_number -> {
+                            out[out_pos] = DirectoryPageDiff {
+                                page_number: right_entry.page_number,
+                                has_left: false,
+                                left_identity: 0u64,
+                                has_right: true,
+                                right_identity: right_entry.page_identity
+                            };
+                            diff_page_slices_loop(
+                                left,
+                                left_pos,
+                                left_end,
+                                right,
+                                right_pos + 1u64,
+                                right_end,
+                                out,
+                                out_pos + 1u64,
+                                subtrees_skipped,
+                                pages_skipped
+                            )
+                        },
+                        _ -> {
+                            out[out_pos] = DirectoryPageDiff {
+                                page_number: left_entry.page_number,
+                                has_left: true,
+                                left_identity: left_entry.page_identity,
+                                has_right: true,
+                                right_identity: right_entry.page_identity
+                            };
+                            diff_page_slices_loop(
+                                left,
+                                left_pos + 1u64,
+                                left_end,
+                                right,
+                                right_pos + 1u64,
+                                right_end,
+                                out,
+                                out_pos + 1u64,
+                                subtrees_skipped,
+                                pages_skipped
+                            )
                         }
                     }
+                }
             }
     }
 }
@@ -543,6 +531,76 @@ data CollectResult [copy] {
     written: u64;
 }
 
+machine collect_copy_leaf(
+    pages: @[DirectoryPageEntry],
+    source: u64,
+    src_end: u64,
+    scratch: @mutable [DirectoryPageEntry],
+    destination: u64
+) -> CollectResult
+    requires source <= src_end && src_end <= pages.length && destination <= scratch.length
+    ensures result.written <= scratch.length
+    terminates by src_end - source {
+    transition source >= src_end {
+        true -> CollectResult { ok: true, written: destination },
+        false ->
+            match destination >= scratch.length {
+                true -> CollectResult { ok: false, written: destination },
+                false -> {
+                    scratch[destination] = pages[source];
+                    collect_copy_leaf(pages, source + 1u64, src_end, scratch, destination + 1u64)
+                }
+            }
+    }
+}
+
+machine collect_drain_subtree_stack(
+    nodes: @[DirectoryTreeNode],
+    pages: @[DirectoryPageEntry],
+    stack: @mutable [u64],
+    stack_len: u64,
+    scratch: @mutable [DirectoryPageEntry],
+    written: u64,
+    budget: u64
+) -> CollectResult
+    requires stack_len <= stack.length && written <= scratch.length
+    ensures result.written <= scratch.length
+    terminates by budget {
+    match {
+        stack_len == 0u64 -> CollectResult { ok: true, written: written },
+        budget == 0u64 -> CollectResult { ok: false, written: written },
+        _ -> {
+            let next_stack_len: u64 = stack_len - 1u64;
+            let current: u64 = stack[next_stack_len];
+            match current >= nodes.length {
+                true -> CollectResult { ok: false, written: written },
+                false -> {
+                    let node: DirectoryTreeNode = nodes[current];
+                    match {
+                        node.kind == DIR_NODE_LEAF ->
+                            match node.leaf_start <= pages.length && node.leaf_len <= pages.length - node.leaf_start {
+                                false -> CollectResult { ok: false, written: written },
+                                true -> {
+                                    let copied: CollectResult = collect_copy_leaf(pages, node.leaf_start, node.leaf_start + node.leaf_len, scratch, written);
+                                    match !copied.ok {
+                                        true -> copied,
+                                        false -> collect_drain_subtree_stack(nodes, pages, stack, next_stack_len, scratch, copied.written, budget - 1u64)
+                                    }
+                                }
+                            },
+                        stack.length < 2u64 || next_stack_len > stack.length - 2u64 -> CollectResult { ok: false, written: written },
+                        _ -> {
+                            stack[next_stack_len] = node.right_child;
+                            stack[next_stack_len + 1u64] = node.left_child;
+                            collect_drain_subtree_stack(nodes, pages, stack, next_stack_len + 2u64, scratch, written, budget - 1u64)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 // Tail-recursive iterative subtree flattener used ONLY by the rare
 // mismatched-split `(Branch, Branch)` fallback.
 machine collect_subtree_pages_with_stack(
@@ -561,83 +619,7 @@ machine collect_subtree_pages_with_stack(
                 true -> nodes.length * 2u64 + 2u64,
                 false -> 9223372036854775807u64
             };
-            drain(nodes, pages, stack, 1u64, scratch, 0u64, budget)
-        }
-    }
-
-    machine copy_leaf(
-        pages: @[DirectoryPageEntry],
-        source: u64,
-        src_end: u64,
-        scratch: @mutable [DirectoryPageEntry],
-        destination: u64
-    ) -> CollectResult
-        requires source <= src_end && src_end <= pages.length && destination <= scratch.length
-        ensures result.written <= scratch.length
-        terminates by src_end - source {
-        transition source >= src_end {
-            true -> CollectResult { ok: true, written: destination },
-            false ->
-                match destination >= scratch.length {
-                    true -> CollectResult { ok: false, written: destination },
-                    false -> {
-                        scratch[destination] = pages[source];
-                        copy_leaf(pages, source + 1u64, src_end, scratch, destination + 1u64)
-                    }
-                }
-        }
-    }
-
-    machine drain(
-        nodes: @[DirectoryTreeNode],
-        pages: @[DirectoryPageEntry],
-        stack: @mutable [u64],
-        sp: u64,
-        scratch: @mutable [DirectoryPageEntry],
-        written: u64,
-        budget: u64
-    ) -> CollectResult
-        requires sp <= stack.length && written <= scratch.length
-        ensures result.written <= scratch.length
-        terminates by budget {
-        transition sp == 0u64 {
-            true -> CollectResult { ok: true, written: written },
-            false ->
-                match budget == 0u64 {
-                    true -> CollectResult { ok: false, written: written },
-                    false -> {
-                        let nsp: u64 = sp - 1u64;
-                        let current: u64 = stack[nsp];
-                        match current >= nodes.length {
-                            true -> CollectResult { ok: false, written: written },
-                            false -> {
-                                let count: DirectoryTreeNode = nodes[current];
-                                match count.kind == DIR_NODE_LEAF {
-                                    true ->
-                                        match count.leaf_start <= pages.length && count.leaf_len <= pages.length - count.leaf_start {
-                                            false -> CollectResult { ok: false, written: written },
-                                            true -> {
-                                                let cp: CollectResult = copy_leaf(pages, count.leaf_start, count.leaf_start + count.leaf_len, scratch, written);
-                                                match !cp.ok {
-                                                    true -> cp,
-                                                    false -> drain(nodes, pages, stack, nsp, scratch, cp.written, budget - 1u64)
-                                                }
-                                            }
-                                        },
-                                    false ->
-                                        match stack.length < 2u64 || nsp > stack.length - 2u64 {
-                                            true -> CollectResult { ok: false, written: written },
-                                            false -> {
-                                                stack[nsp] = count.right_child;
-                                                stack[nsp + 1u64] = count.left_child;
-                                                drain(nodes, pages, stack, nsp + 2u64, scratch, written, budget - 1u64)
-                                            }
-                                        }
-                                }
-                            }
-                        }
-                    }
-                }
+            collect_drain_subtree_stack(nodes, pages, stack, 1u64, scratch, 0u64, budget)
         }
     }
 }
@@ -647,6 +629,483 @@ const DIFF_FRAME_DIR_SLICE_RIGHT: u8 = 1u8;
 const DIFF_FRAME_DIR_SLICE_LEFT: u8 = 2u8;
 const DIFF_FRAME_EMIT_LEFT: u8 = 3u8;
 const DIFF_FRAME_EMIT_RIGHT: u8 = 4u8;
+
+data DirDiffStepState [copy] {
+    ok: bool8;
+    next_sp: u64;
+    written: u64;
+    subtrees_skipped: u64;
+    pages_skipped: u64;
+}
+
+machine dir_diff_step_fail(
+    written: u64,
+    subtrees_skipped: u64,
+    pages_skipped: u64
+) -> DirDiffStepState
+    ensures !result.ok && result.written == written {
+    DirDiffStepState {
+        ok: false,
+        next_sp: 0u64,
+        written: written,
+        subtrees_skipped: subtrees_skipped,
+        pages_skipped: pages_skipped
+    }
+}
+
+machine dir_diff_step_ok(
+    next_sp: u64,
+    written: u64,
+    subtrees_skipped: u64,
+    pages_skipped: u64
+) -> DirDiffStepState
+    ensures result.ok && result.next_sp == next_sp && result.written == written {
+    DirDiffStepState {
+        ok: true,
+        next_sp: next_sp,
+        written: written,
+        subtrees_skipped: subtrees_skipped,
+        pages_skipped: pages_skipped
+    }
+}
+
+machine dir_diff_step_from_slice_result(
+    next_sp: u64,
+    slice_result: DirectoryDiffResult
+) -> DirDiffStepState
+    ensures result.ok == slice_result.ok && result.next_sp == next_sp && result.written == slice_result.written {
+    DirDiffStepState {
+        ok: slice_result.ok,
+        next_sp: next_sp,
+        written: slice_result.written,
+        subtrees_skipped: slice_result.subtrees_skipped,
+        pages_skipped: slice_result.pages_skipped
+    }
+}
+
+machine step_diff_mismatched_branches(
+    nodes: @[DirectoryTreeNode],
+    pages: @[DirectoryPageEntry],
+    left_root: u64,
+    right_root: u64,
+    next_sp: u64,
+    collect_stack: @mutable [u64],
+    left_scratch: @mutable [DirectoryPageEntry],
+    right_scratch: @mutable [DirectoryPageEntry],
+    out: @mutable [DirectoryPageDiff],
+    out_pos: u64,
+    subtrees_skipped: u64,
+    pages_skipped: u64
+) -> DirDiffStepState
+    requires out_pos <= out.length
+    ensures result.written <= out.length && (!result.ok || result.next_sp == next_sp) {
+    let got_left: CollectResult = collect_subtree_pages_with_stack(nodes, pages, left_root, collect_stack, left_scratch);
+    let got_right: CollectResult = collect_subtree_pages_with_stack(nodes, pages, right_root, collect_stack, right_scratch);
+    match !got_left.ok || !got_right.ok {
+        true -> dir_diff_step_fail(out_pos, subtrees_skipped, pages_skipped),
+        false -> {
+            let computed: DirectoryDiffResult = diff_page_slices_loop(
+                left_scratch,
+                0u64,
+                got_left.written,
+                right_scratch,
+                0u64,
+                got_right.written,
+                out,
+                out_pos,
+                subtrees_skipped,
+                pages_skipped
+            );
+            dir_diff_step_from_slice_result(next_sp, computed)
+        }
+    }
+}
+
+machine step_diff_trees_frame(
+    nodes: @[DirectoryTreeNode],
+    pages: @[DirectoryPageEntry],
+    wk_kind: @mutable [u8],
+    wk_a: @mutable [u64],
+    wk_b: @mutable [u64],
+    wk_c: @mutable [u64],
+    next_sp: u64,
+    left_root: u64,
+    right_root: u64,
+    collect_stack: @mutable [u64],
+    left_scratch: @mutable [DirectoryPageEntry],
+    right_scratch: @mutable [DirectoryPageEntry],
+    out: @mutable [DirectoryPageDiff],
+    out_pos: u64,
+    subtrees_skipped: u64,
+    pages_skipped: u64
+) -> DirDiffStepState
+    requires next_sp < wk_kind.length
+        && wk_a.length == wk_kind.length
+        && wk_b.length == wk_kind.length
+        && wk_c.length == wk_kind.length
+        && out_pos <= out.length
+    ensures result.written <= out.length && (!result.ok || result.next_sp <= wk_kind.length) {
+    match {
+        left_root >= nodes.length || right_root >= nodes.length -> dir_diff_step_fail(out_pos, subtrees_skipped, pages_skipped),
+        left_root == right_root -> dir_diff_step_ok(next_sp, out_pos, subtrees_skipped +% 1u64, pages_skipped),
+        _ -> {
+            let left_node: DirectoryTreeNode = nodes[left_root];
+            let right_node: DirectoryTreeNode = nodes[right_root];
+            match {
+                left_node.kind == DIR_NODE_LEAF && right_node.kind == DIR_NODE_LEAF ->
+                    match left_node.leaf_start <= pages.length && left_node.leaf_len <= pages.length - left_node.leaf_start && right_node.leaf_start <= pages.length
+                            && right_node.leaf_len <= pages.length - right_node.leaf_start {
+                        false -> dir_diff_step_fail(out_pos, subtrees_skipped, pages_skipped),
+                        true -> {
+                            let outcome: DirectoryDiffResult = diff_page_slices_loop(
+                                pages,
+                                left_node.leaf_start,
+                                left_node.leaf_start + left_node.leaf_len,
+                                pages,
+                                right_node.leaf_start,
+                                right_node.leaf_start + right_node.leaf_len,
+                                out,
+                                out_pos,
+                                subtrees_skipped,
+                                pages_skipped
+                            );
+                            dir_diff_step_from_slice_result(next_sp, outcome)
+                        }
+                    },
+                left_node.kind == DIR_NODE_BRANCH && right_node.kind == DIR_NODE_BRANCH && left_node.split == right_node.split ->
+                    match wk_kind.length < 2u64 || next_sp > wk_kind.length - 2u64 {
+                        true -> dir_diff_step_fail(out_pos, subtrees_skipped, pages_skipped),
+                        false -> {
+                            // Push right first so left is popped first (ascending page order).
+                            wk_kind[next_sp] = DIFF_FRAME_TREES;
+                            wk_a[next_sp] = left_node.right_child;
+                            wk_b[next_sp] = right_node.right_child;
+                            wk_c[next_sp] = 0u64;
+                            wk_kind[next_sp + 1u64] = DIFF_FRAME_TREES;
+                            wk_a[next_sp + 1u64] = left_node.left_child;
+                            wk_b[next_sp + 1u64] = right_node.left_child;
+                            wk_c[next_sp + 1u64] = 0u64;
+                            dir_diff_step_ok(next_sp + 2u64, out_pos, subtrees_skipped, pages_skipped)
+                        }
+                    },
+                left_node.kind == DIR_NODE_BRANCH && right_node.kind == DIR_NODE_LEAF ->
+                    match right_node.leaf_start <= pages.length && right_node.leaf_len <= pages.length - right_node.leaf_start {
+                        false -> dir_diff_step_fail(out_pos, subtrees_skipped, pages_skipped),
+                        true -> {
+                            wk_kind[next_sp] = DIFF_FRAME_DIR_SLICE_RIGHT;
+                            wk_a[next_sp] = left_root;
+                            wk_b[next_sp] = right_node.leaf_start;
+                            wk_c[next_sp] = right_node.leaf_start + right_node.leaf_len;
+                            dir_diff_step_ok(next_sp + 1u64, out_pos, subtrees_skipped, pages_skipped)
+                        }
+                    },
+                left_node.kind == DIR_NODE_LEAF && right_node.kind == DIR_NODE_BRANCH ->
+                    match left_node.leaf_start <= pages.length && left_node.leaf_len <= pages.length - left_node.leaf_start {
+                        false -> dir_diff_step_fail(out_pos, subtrees_skipped, pages_skipped),
+                        true -> {
+                            wk_kind[next_sp] = DIFF_FRAME_DIR_SLICE_LEFT;
+                            wk_a[next_sp] = right_root;
+                            wk_b[next_sp] = left_node.leaf_start;
+                            wk_c[next_sp] = left_node.leaf_start + left_node.leaf_len;
+                            dir_diff_step_ok(next_sp + 1u64, out_pos, subtrees_skipped, pages_skipped)
+                        }
+                    },
+                _ ->
+                    // Mismatched-split `(Branch, Branch)` fallback.
+                    step_diff_mismatched_branches(
+                        nodes,
+                        pages,
+                        left_root,
+                        right_root,
+                        next_sp,
+                        collect_stack,
+                        left_scratch,
+                        right_scratch,
+                        out,
+                        out_pos,
+                        subtrees_skipped,
+                        pages_skipped
+                    )
+            }
+        }
+    }
+}
+
+machine step_diff_dir_slice_frame(
+    nodes: @[DirectoryTreeNode],
+    pages: @[DirectoryPageEntry],
+    wk_kind: @mutable [u8],
+    wk_a: @mutable [u64],
+    wk_b: @mutable [u64],
+    wk_c: @mutable [u64],
+    next_sp: u64,
+    frame_kind: u8,
+    dir_root: u64,
+    slice_start: u64,
+    slice_end: u64,
+    out: @mutable [DirectoryPageDiff],
+    out_pos: u64,
+    subtrees_skipped: u64,
+    pages_skipped: u64
+) -> DirDiffStepState
+    requires next_sp < wk_kind.length
+        && wk_a.length == wk_kind.length
+        && wk_b.length == wk_kind.length
+        && wk_c.length == wk_kind.length
+        && out_pos <= out.length
+    ensures result.written <= out.length && (!result.ok || result.next_sp <= wk_kind.length) {
+    let is_right_slice: bool8 = frame_kind == DIFF_FRAME_DIR_SLICE_RIGHT;
+    match {
+        dir_root >= nodes.length || slice_start > slice_end || slice_end > pages.length -> dir_diff_step_fail(out_pos, subtrees_skipped, pages_skipped),
+        slice_start == slice_end -> {
+            wk_kind[next_sp] = match is_right_slice {
+                true -> DIFF_FRAME_EMIT_LEFT,
+                false -> DIFF_FRAME_EMIT_RIGHT
+            };
+            wk_a[next_sp] = dir_root;
+            wk_b[next_sp] = 0u64;
+            wk_c[next_sp] = 0u64;
+            dir_diff_step_ok(next_sp + 1u64, out_pos, subtrees_skipped, pages_skipped)
+        },
+        _ -> {
+            let node: DirectoryTreeNode = nodes[dir_root];
+            match {
+                node.kind == DIR_NODE_LEAF ->
+                    match node.leaf_start <= pages.length && node.leaf_len <= pages.length - node.leaf_start {
+                        false -> dir_diff_step_fail(out_pos, subtrees_skipped, pages_skipped),
+                        true -> {
+                            let leaf_end: u64 = node.leaf_start + node.leaf_len;
+                            let output: DirectoryDiffResult = match is_right_slice {
+                                true ->
+                                    diff_page_slices_loop(
+                                        pages,
+                                        node.leaf_start,
+                                        leaf_end,
+                                        pages,
+                                        slice_start,
+                                        slice_end,
+                                        out,
+                                        out_pos,
+                                        subtrees_skipped,
+                                        pages_skipped
+                                    ),
+                                false ->
+                                    diff_page_slices_loop(
+                                        pages,
+                                        slice_start,
+                                        slice_end,
+                                        pages,
+                                        node.leaf_start,
+                                        leaf_end,
+                                        out,
+                                        out_pos,
+                                        subtrees_skipped,
+                                        pages_skipped
+                                    )
+                            };
+                            dir_diff_step_from_slice_result(next_sp, output)
+                        }
+                    },
+                wk_kind.length < 2u64 || next_sp > wk_kind.length - 2u64 -> dir_diff_step_fail(out_pos, subtrees_skipped, pages_skipped),
+                _ -> {
+                    let part: u64 = page_partition_point(pages, slice_start, slice_end - slice_start, node.split);
+                    match part < slice_start || part > slice_end {
+                        true -> dir_diff_step_fail(out_pos, subtrees_skipped, pages_skipped),
+                        false -> {
+                            wk_kind[next_sp] = frame_kind;
+                            wk_a[next_sp] = node.right_child;
+                            wk_b[next_sp] = part;
+                            wk_c[next_sp] = slice_end;
+                            wk_kind[next_sp + 1u64] = frame_kind;
+                            wk_a[next_sp + 1u64] = node.left_child;
+                            wk_b[next_sp + 1u64] = slice_start;
+                            wk_c[next_sp + 1u64] = part;
+                            dir_diff_step_ok(next_sp + 2u64, out_pos, subtrees_skipped, pages_skipped)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine step_diff_emit_frame(
+    nodes: @[DirectoryTreeNode],
+    pages: @[DirectoryPageEntry],
+    wk_kind: @mutable [u8],
+    wk_a: @mutable [u64],
+    wk_b: @mutable [u64],
+    wk_c: @mutable [u64],
+    next_sp: u64,
+    frame_kind: u8,
+    dir_root: u64,
+    out: @mutable [DirectoryPageDiff],
+    out_pos: u64,
+    subtrees_skipped: u64,
+    pages_skipped: u64
+) -> DirDiffStepState
+    requires next_sp < wk_kind.length
+        && wk_a.length == wk_kind.length
+        && wk_b.length == wk_kind.length
+        && wk_c.length == wk_kind.length
+        && out_pos <= out.length
+    ensures result.written <= out.length && (!result.ok || result.next_sp <= wk_kind.length) {
+    match dir_root >= nodes.length {
+        true -> dir_diff_step_fail(out_pos, subtrees_skipped, pages_skipped),
+        false -> {
+            let node: DirectoryTreeNode = nodes[dir_root];
+            match {
+                node.kind == DIR_NODE_LEAF ->
+                    match node.leaf_start <= pages.length && node.leaf_len <= pages.length - node.leaf_start {
+                        false -> dir_diff_step_fail(out_pos, subtrees_skipped, pages_skipped),
+                        true -> {
+                            let leaf_end: u64 = node.leaf_start + node.leaf_len;
+                            let step_outcome: DirectoryDiffResult = match frame_kind == DIFF_FRAME_EMIT_LEFT {
+                                true ->
+                                    diff_page_slices_loop(pages, node.leaf_start, leaf_end, pages, 0u64, 0u64, out, out_pos, subtrees_skipped, pages_skipped),
+                                false ->
+                                    diff_page_slices_loop(pages, 0u64, 0u64, pages, node.leaf_start, leaf_end, out, out_pos, subtrees_skipped, pages_skipped)
+                            };
+                            dir_diff_step_from_slice_result(next_sp, step_outcome)
+                        }
+                    },
+                wk_kind.length < 2u64 || next_sp > wk_kind.length - 2u64 -> dir_diff_step_fail(out_pos, subtrees_skipped, pages_skipped),
+                _ -> {
+                    wk_kind[next_sp] = frame_kind;
+                    wk_a[next_sp] = node.right_child;
+                    wk_b[next_sp] = 0u64;
+                    wk_c[next_sp] = 0u64;
+                    wk_kind[next_sp + 1u64] = frame_kind;
+                    wk_a[next_sp + 1u64] = node.left_child;
+                    wk_b[next_sp + 1u64] = 0u64;
+                    wk_c[next_sp + 1u64] = 0u64;
+                    dir_diff_step_ok(next_sp + 2u64, out_pos, subtrees_skipped, pages_skipped)
+                }
+            }
+        }
+    }
+}
+
+machine diff_directory_trees_step(
+    nodes: @[DirectoryTreeNode],
+    pages: @[DirectoryPageEntry],
+    wk_kind: @mutable [u8],
+    wk_a: @mutable [u64],
+    wk_b: @mutable [u64],
+    wk_c: @mutable [u64],
+    sp: u64,
+    collect_stack: @mutable [u64],
+    left_scratch: @mutable [DirectoryPageEntry],
+    right_scratch: @mutable [DirectoryPageEntry],
+    out: @mutable [DirectoryPageDiff],
+    out_pos: u64,
+    subtrees_skipped: u64,
+    pages_skipped: u64,
+    budget: u64
+) -> DirectoryDiffResult
+    requires sp <= wk_kind.length && wk_a.length == wk_kind.length && wk_b.length == wk_kind.length && wk_c.length == wk_kind.length && out_pos <= out.length
+    ensures result.written <= out.length
+    terminates by budget {
+    transition sp == 0u64 {
+        true -> DirectoryDiffResult {
+                ok: true,
+                written: out_pos,
+                subtrees_skipped: subtrees_skipped,
+                pages_skipped: pages_skipped
+            },
+        false ->
+            match budget == 0u64 {
+                true -> diff_fail(out_pos, subtrees_skipped, pages_skipped),
+                false -> {
+                    let next_sp: u64 = sp - 1u64;
+                    let kind: u8 = wk_kind[next_sp];
+                    let frame_a: u64 = wk_a[next_sp];
+                    let frame_b: u64 = wk_b[next_sp];
+                    let frame_c: u64 = wk_c[next_sp];
+                    let step_state: DirDiffStepState = match kind {
+                        0u8 ->
+                            step_diff_trees_frame(
+                                nodes,
+                                pages,
+                                wk_kind,
+                                wk_a,
+                                wk_b,
+                                wk_c,
+                                next_sp,
+                                frame_a,
+                                frame_b,
+                                collect_stack,
+                                left_scratch,
+                                right_scratch,
+                                out,
+                                out_pos,
+                                subtrees_skipped,
+                                pages_skipped
+                            ),
+                        1u8 ->
+                            step_diff_dir_slice_frame(
+                                nodes,
+                                pages,
+                                wk_kind,
+                                wk_a,
+                                wk_b,
+                                wk_c,
+                                next_sp,
+                                DIFF_FRAME_DIR_SLICE_RIGHT,
+                                frame_a,
+                                frame_b,
+                                frame_c,
+                                out,
+                                out_pos,
+                                subtrees_skipped,
+                                pages_skipped
+                            ),
+                        2u8 ->
+                            step_diff_dir_slice_frame(
+                                nodes,
+                                pages,
+                                wk_kind,
+                                wk_a,
+                                wk_b,
+                                wk_c,
+                                next_sp,
+                                DIFF_FRAME_DIR_SLICE_LEFT,
+                                frame_a,
+                                frame_b,
+                                frame_c,
+                                out,
+                                out_pos,
+                                subtrees_skipped,
+                                pages_skipped
+                            ),
+                        _ ->
+                            step_diff_emit_frame(nodes, pages, wk_kind, wk_a, wk_b, wk_c, next_sp, kind, frame_a, out, out_pos, subtrees_skipped, pages_skipped)
+                    };
+                    match !step_state.ok {
+                        true -> diff_fail(step_state.written, step_state.subtrees_skipped, step_state.pages_skipped),
+                        false ->
+                            diff_directory_trees_step(
+                                nodes,
+                                pages,
+                                wk_kind,
+                                wk_a,
+                                wk_b,
+                                wk_c,
+                                step_state.next_sp,
+                                collect_stack,
+                                left_scratch,
+                                right_scratch,
+                                out,
+                                step_state.written,
+                                step_state.subtrees_skipped,
+                                step_state.pages_skipped,
+                                budget - 1u64
+                            )
+                    }
+                }
+            }
+    }
+}
 
 // Mirrors `Directory::for_each_difference` (`#20047`):
 // - Skips identical shared subtrees (`left_root == right_root`) in O(1)
@@ -671,12 +1130,7 @@ public machine diff_directory_trees_with_scratch(
 ) -> DirectoryDiffResult
     ensures result.written <= out.length {
     match wk_kind.length == 0u64 || wk_a.length != wk_kind.length || wk_b.length != wk_kind.length || wk_c.length != wk_kind.length {
-        true -> DirectoryDiffResult {
-                ok: false,
-                written: 0u64,
-                subtrees_skipped: 0u64,
-                pages_skipped: 0u64
-            },
+        true -> diff_fail(0u64, 0u64, 0u64),
         false -> {
             wk_kind[0u64] = DIFF_FRAME_TREES;
             wk_a[0u64] = left_root;
@@ -686,703 +1140,7 @@ public machine diff_directory_trees_with_scratch(
                 true -> nodes.length * 4u64 + 4u64,
                 false -> 9223372036854775807u64
             };
-            step(nodes, pages, wk_kind, wk_a, wk_b, wk_c, 1u64, collect_stack, left_scratch, right_scratch, out, 0u64, 0u64, 0u64, budget)
-        }
-    }
-
-    machine step(
-        nodes: @[DirectoryTreeNode],
-        pages: @[DirectoryPageEntry],
-        wk_kind: @mutable [u8],
-        wk_a: @mutable [u64],
-        wk_b: @mutable [u64],
-        wk_c: @mutable [u64],
-        sp: u64,
-        collect_stack: @mutable [u64],
-        left_scratch: @mutable [DirectoryPageEntry],
-        right_scratch: @mutable [DirectoryPageEntry],
-        out: @mutable [DirectoryPageDiff],
-        out_pos: u64,
-        subtrees_skipped: u64,
-        pages_skipped: u64,
-        budget: u64
-    ) -> DirectoryDiffResult
-        requires sp <= wk_kind.length
-            && wk_a.length == wk_kind.length
-            && wk_b.length == wk_kind.length
-            && wk_c.length == wk_kind.length
-            && out_pos <= out.length
-        ensures result.written <= out.length
-        terminates by budget {
-        transition sp == 0u64 {
-            true -> DirectoryDiffResult {
-                    ok: true,
-                    written: out_pos,
-                    subtrees_skipped: subtrees_skipped,
-                    pages_skipped: pages_skipped
-                },
-            false ->
-                match budget == 0u64 {
-                    true -> DirectoryDiffResult {
-                            ok: false,
-                            written: out_pos,
-                            subtrees_skipped: subtrees_skipped,
-                            pages_skipped: pages_skipped
-                        },
-                    false -> {
-                        let nsp: u64 = sp - 1u64;
-                        let kind: u8 = wk_kind[nsp];
-                        let left: u64 = wk_a[nsp];
-                        let right: u64 = wk_b[nsp];
-                        let count: u64 = wk_c[nsp];
-                        match kind {
-                            0u8 ->
-                                // DIFF_FRAME_TREES: a = l_root, b = r_root
-                                match left >= nodes.length || right >= nodes.length {
-                                    true ->
-                                        DirectoryDiffResult {
-                                            ok: false,
-                                            written: out_pos,
-                                            subtrees_skipped: subtrees_skipped,
-                                            pages_skipped: pages_skipped
-                                        },
-                                    false ->
-                                        match left == right {
-                                            true ->
-                                                step(
-                                                    nodes,
-                                                    pages,
-                                                    wk_kind,
-                                                    wk_a,
-                                                    wk_b,
-                                                    wk_c,
-                                                    nsp,
-                                                    collect_stack,
-                                                    left_scratch,
-                                                    right_scratch,
-                                                    out,
-                                                    out_pos,
-                                                    subtrees_skipped +% 1u64,
-                                                    pages_skipped,
-                                                    budget - 1u64
-                                                ),
-                                            false -> {
-                                                let ln: DirectoryTreeNode = nodes[left];
-                                                let rn: DirectoryTreeNode = nodes[right];
-                                                match ln.kind == DIR_NODE_LEAF && rn.kind == DIR_NODE_LEAF {
-                                                    true ->
-                                                        match ln.leaf_start <= pages.length && ln.leaf_len <= pages.length - ln.leaf_start && rn.leaf_start <= pages.length
-                                                                && rn.leaf_len <= pages.length - rn.leaf_start {
-                                                            false ->
-                                                                DirectoryDiffResult {
-                                                                    ok: false,
-                                                                    written: out_pos,
-                                                                    subtrees_skipped: subtrees_skipped,
-                                                                    pages_skipped: pages_skipped
-                                                                },
-                                                            true -> {
-                                                                let outcome: DirectoryDiffResult = diff_page_slices_loop(
-                                                                    pages,
-                                                                    ln.leaf_start,
-                                                                    ln.leaf_start + ln.leaf_len,
-                                                                    pages,
-                                                                    rn.leaf_start,
-                                                                    rn.leaf_start + rn.leaf_len,
-                                                                    out,
-                                                                    out_pos,
-                                                                    subtrees_skipped,
-                                                                    pages_skipped
-                                                                );
-                                                                match !outcome.ok {
-                                                                    true -> outcome,
-                                                                    false ->
-                                                                        step(
-                                                                            nodes,
-                                                                            pages,
-                                                                            wk_kind,
-                                                                            wk_a,
-                                                                            wk_b,
-                                                                            wk_c,
-                                                                            nsp,
-                                                                            collect_stack,
-                                                                            left_scratch,
-                                                                            right_scratch,
-                                                                            out,
-                                                                            outcome.written,
-                                                                            outcome.subtrees_skipped,
-                                                                            outcome.pages_skipped,
-                                                                            budget - 1u64
-                                                                        )
-                                                                }
-                                                            }
-                                                        },
-                                                    false ->
-                                                        match ln.kind == DIR_NODE_BRANCH && rn.kind == DIR_NODE_BRANCH && ln.split == rn.split {
-                                                            true ->
-                                                                match wk_kind.length < 2u64 || nsp > wk_kind.length - 2u64 {
-                                                                    true ->
-                                                                        DirectoryDiffResult {
-                                                                            ok: false,
-                                                                            written: out_pos,
-                                                                            subtrees_skipped: subtrees_skipped,
-                                                                            pages_skipped: pages_skipped
-                                                                        },
-                                                                    false -> {
-                                                                        // Push right first so left is popped first (ascending page order).
-                                                                        wk_kind[nsp] = DIFF_FRAME_TREES;
-                                                                        wk_a[nsp] = ln.right_child;
-                                                                        wk_b[nsp] = rn.right_child;
-                                                                        wk_c[nsp] = 0u64;
-                                                                        wk_kind[nsp + 1u64] = DIFF_FRAME_TREES;
-                                                                        wk_a[nsp + 1u64] = ln.left_child;
-                                                                        wk_b[nsp + 1u64] = rn.left_child;
-                                                                        wk_c[nsp + 1u64] = 0u64;
-                                                                        step(
-                                                                            nodes,
-                                                                            pages,
-                                                                            wk_kind,
-                                                                            wk_a,
-                                                                            wk_b,
-                                                                            wk_c,
-                                                                            nsp + 2u64,
-                                                                            collect_stack,
-                                                                            left_scratch,
-                                                                            right_scratch,
-                                                                            out,
-                                                                            out_pos,
-                                                                            subtrees_skipped,
-                                                                            pages_skipped,
-                                                                            budget - 1u64
-                                                                        )
-                                                                    }
-                                                                },
-                                                            false ->
-                                                                match ln.kind == DIR_NODE_BRANCH && rn.kind == DIR_NODE_LEAF {
-                                                                    true ->
-                                                                        match rn.leaf_start <= pages.length && rn.leaf_len <= pages.length - rn.leaf_start {
-                                                                            false ->
-                                                                                DirectoryDiffResult {
-                                                                                    ok: false,
-                                                                                    written: out_pos,
-                                                                                    subtrees_skipped: subtrees_skipped,
-                                                                                    pages_skipped: pages_skipped
-                                                                                },
-                                                                            true -> {
-                                                                                wk_kind[nsp] = DIFF_FRAME_DIR_SLICE_RIGHT;
-                                                                                wk_a[nsp] = left;
-                                                                                wk_b[nsp] = rn.leaf_start;
-                                                                                wk_c[nsp] = rn.leaf_start + rn.leaf_len;
-                                                                                step(
-                                                                                    nodes,
-                                                                                    pages,
-                                                                                    wk_kind,
-                                                                                    wk_a,
-                                                                                    wk_b,
-                                                                                    wk_c,
-                                                                                    nsp + 1u64,
-                                                                                    collect_stack,
-                                                                                    left_scratch,
-                                                                                    right_scratch,
-                                                                                    out,
-                                                                                    out_pos,
-                                                                                    subtrees_skipped,
-                                                                                    pages_skipped,
-                                                                                    budget - 1u64
-                                                                                )
-                                                                            }
-                                                                        },
-                                                                    false ->
-                                                                        match ln.kind == DIR_NODE_LEAF && rn.kind == DIR_NODE_BRANCH {
-                                                                            true ->
-                                                                                match ln.leaf_start <= pages.length && ln.leaf_len <= pages.length - ln.leaf_start {
-                                                                                    false ->
-                                                                                        DirectoryDiffResult {
-                                                                                            ok: false,
-                                                                                            written: out_pos,
-                                                                                            subtrees_skipped: subtrees_skipped,
-                                                                                            pages_skipped: pages_skipped
-                                                                                        },
-                                                                                    true -> {
-                                                                                        wk_kind[nsp] = DIFF_FRAME_DIR_SLICE_LEFT;
-                                                                                        wk_a[nsp] = right;
-                                                                                        wk_b[nsp] = ln.leaf_start;
-                                                                                        wk_c[nsp] = ln.leaf_start + ln.leaf_len;
-                                                                                        step(
-                                                                                            nodes,
-                                                                                            pages,
-                                                                                            wk_kind,
-                                                                                            wk_a,
-                                                                                            wk_b,
-                                                                                            wk_c,
-                                                                                            nsp + 1u64,
-                                                                                            collect_stack,
-                                                                                            left_scratch,
-                                                                                            right_scratch,
-                                                                                            out,
-                                                                                            out_pos,
-                                                                                            subtrees_skipped,
-                                                                                            pages_skipped,
-                                                                                            budget - 1u64
-                                                                                        )
-                                                                                    }
-                                                                                },
-                                                                            false -> {
-                                                                                // Mismatched-split `(Branch, Branch)` fallback.
-                                                                                let got_l: CollectResult = collect_subtree_pages_with_stack(
-                                                                                    nodes,
-                                                                                    pages,
-                                                                                    left,
-                                                                                    collect_stack,
-                                                                                    left_scratch
-                                                                                );
-                                                                                let got_r: CollectResult = collect_subtree_pages_with_stack(
-                                                                                    nodes,
-                                                                                    pages,
-                                                                                    right,
-                                                                                    collect_stack,
-                                                                                    right_scratch
-                                                                                );
-                                                                                match !got_l.ok || !got_r.ok {
-                                                                                    true ->
-                                                                                        DirectoryDiffResult {
-                                                                                            ok: false,
-                                                                                            written: out_pos,
-                                                                                            subtrees_skipped: subtrees_skipped,
-                                                                                            pages_skipped: pages_skipped
-                                                                                        },
-                                                                                    false -> {
-                                                                                        let computed: DirectoryDiffResult = diff_page_slices_loop(
-                                                                                            left_scratch,
-                                                                                            0u64,
-                                                                                            got_l.written,
-                                                                                            right_scratch,
-                                                                                            0u64,
-                                                                                            got_r.written,
-                                                                                            out,
-                                                                                            out_pos,
-                                                                                            subtrees_skipped,
-                                                                                            pages_skipped
-                                                                                        );
-                                                                                        match !computed.ok {
-                                                                                            true -> computed,
-                                                                                            false ->
-                                                                                                step(
-                                                                                                    nodes,
-                                                                                                    pages,
-                                                                                                    wk_kind,
-                                                                                                    wk_a,
-                                                                                                    wk_b,
-                                                                                                    wk_c,
-                                                                                                    nsp,
-                                                                                                    collect_stack,
-                                                                                                    left_scratch,
-                                                                                                    right_scratch,
-                                                                                                    out,
-                                                                                                    computed.written,
-                                                                                                    computed.subtrees_skipped,
-                                                                                                    computed.pages_skipped,
-                                                                                                    budget - 1u64
-                                                                                                )
-                                                                                        }
-                                                                                    }
-                                                                                }
-                                                                            }
-                                                                        }
-                                                                }
-                                                        }
-                                                }
-                                            }
-                                        }
-                                },
-                            1u8 ->
-                                // DIFF_FRAME_DIR_SLICE_RIGHT: a = left_dir, [b..c) = right_slice
-                                match left >= nodes.length || right > count || count > pages.length {
-                                    true ->
-                                        DirectoryDiffResult {
-                                            ok: false,
-                                            written: out_pos,
-                                            subtrees_skipped: subtrees_skipped,
-                                            pages_skipped: pages_skipped
-                                        },
-                                    false ->
-                                        match right == count {
-                                            true -> {
-                                                wk_kind[nsp] = DIFF_FRAME_EMIT_LEFT;
-                                                wk_a[nsp] = left;
-                                                wk_b[nsp] = 0u64;
-                                                wk_c[nsp] = 0u64;
-                                                step(
-                                                    nodes,
-                                                    pages,
-                                                    wk_kind,
-                                                    wk_a,
-                                                    wk_b,
-                                                    wk_c,
-                                                    nsp + 1u64,
-                                                    collect_stack,
-                                                    left_scratch,
-                                                    right_scratch,
-                                                    out,
-                                                    out_pos,
-                                                    subtrees_skipped,
-                                                    pages_skipped,
-                                                    budget - 1u64
-                                                )
-                                            },
-                                            false -> {
-                                                let total_count: DirectoryTreeNode = nodes[left];
-                                                match total_count.kind == DIR_NODE_LEAF {
-                                                    true ->
-                                                        match total_count.leaf_start <= pages.length && total_count.leaf_len <= pages.length - total_count.leaf_start {
-                                                            false ->
-                                                                DirectoryDiffResult {
-                                                                    ok: false,
-                                                                    written: out_pos,
-                                                                    subtrees_skipped: subtrees_skipped,
-                                                                    pages_skipped: pages_skipped
-                                                                },
-                                                            true -> {
-                                                                let output: DirectoryDiffResult = diff_page_slices_loop(
-                                                                    pages,
-                                                                    total_count.leaf_start,
-                                                                    total_count.leaf_start + total_count.leaf_len,
-                                                                    pages,
-                                                                    right,
-                                                                    count,
-                                                                    out,
-                                                                    out_pos,
-                                                                    subtrees_skipped,
-                                                                    pages_skipped
-                                                                );
-                                                                match !output.ok {
-                                                                    true -> output,
-                                                                    false ->
-                                                                        step(
-                                                                            nodes,
-                                                                            pages,
-                                                                            wk_kind,
-                                                                            wk_a,
-                                                                            wk_b,
-                                                                            wk_c,
-                                                                            nsp,
-                                                                            collect_stack,
-                                                                            left_scratch,
-                                                                            right_scratch,
-                                                                            out,
-                                                                            output.written,
-                                                                            output.subtrees_skipped,
-                                                                            output.pages_skipped,
-                                                                            budget - 1u64
-                                                                        )
-                                                                }
-                                                            }
-                                                        },
-                                                    false ->
-                                                        match wk_kind.length < 2u64 || nsp > wk_kind.length - 2u64 {
-                                                            true ->
-                                                                DirectoryDiffResult {
-                                                                    ok: false,
-                                                                    written: out_pos,
-                                                                    subtrees_skipped: subtrees_skipped,
-                                                                    pages_skipped: pages_skipped
-                                                                },
-                                                            false -> {
-                                                                let part: u64 = page_partition_point(pages, right, count - right, total_count.split);
-                                                                match part < right || part > count {
-                                                                    true ->
-                                                                        DirectoryDiffResult {
-                                                                            ok: false,
-                                                                            written: out_pos,
-                                                                            subtrees_skipped: subtrees_skipped,
-                                                                            pages_skipped: pages_skipped
-                                                                        },
-                                                                    false -> {
-                                                                        wk_kind[nsp] = DIFF_FRAME_DIR_SLICE_RIGHT;
-                                                                        wk_a[nsp] = total_count.right_child;
-                                                                        wk_b[nsp] = part;
-                                                                        wk_c[nsp] = count;
-                                                                        wk_kind[nsp + 1u64] = DIFF_FRAME_DIR_SLICE_RIGHT;
-                                                                        wk_a[nsp + 1u64] = total_count.left_child;
-                                                                        wk_b[nsp + 1u64] = right;
-                                                                        wk_c[nsp + 1u64] = part;
-                                                                        step(
-                                                                            nodes,
-                                                                            pages,
-                                                                            wk_kind,
-                                                                            wk_a,
-                                                                            wk_b,
-                                                                            wk_c,
-                                                                            nsp + 2u64,
-                                                                            collect_stack,
-                                                                            left_scratch,
-                                                                            right_scratch,
-                                                                            out,
-                                                                            out_pos,
-                                                                            subtrees_skipped,
-                                                                            pages_skipped,
-                                                                            budget - 1u64
-                                                                        )
-                                                                    }
-                                                                }
-                                                            }
-                                                        }
-                                                }
-                                            }
-                                        }
-                                },
-                            2u8 ->
-                                // DIFF_FRAME_DIR_SLICE_LEFT: a = right_dir, [b..c) = left_slice
-                                match left >= nodes.length || right > count || count > pages.length {
-                                    true ->
-                                        DirectoryDiffResult {
-                                            ok: false,
-                                            written: out_pos,
-                                            subtrees_skipped: subtrees_skipped,
-                                            pages_skipped: pages_skipped
-                                        },
-                                    false ->
-                                        match right == count {
-                                            true -> {
-                                                wk_kind[nsp] = DIFF_FRAME_EMIT_RIGHT;
-                                                wk_a[nsp] = left;
-                                                wk_b[nsp] = 0u64;
-                                                wk_c[nsp] = 0u64;
-                                                step(
-                                                    nodes,
-                                                    pages,
-                                                    wk_kind,
-                                                    wk_a,
-                                                    wk_b,
-                                                    wk_c,
-                                                    nsp + 1u64,
-                                                    collect_stack,
-                                                    left_scratch,
-                                                    right_scratch,
-                                                    out,
-                                                    out_pos,
-                                                    subtrees_skipped,
-                                                    pages_skipped,
-                                                    budget - 1u64
-                                                )
-                                            },
-                                            false -> {
-                                                let item_count: DirectoryTreeNode = nodes[left];
-                                                match item_count.kind == DIR_NODE_LEAF {
-                                                    true ->
-                                                        match item_count.leaf_start <= pages.length && item_count.leaf_len <= pages.length - item_count.leaf_start {
-                                                            false ->
-                                                                DirectoryDiffResult {
-                                                                    ok: false,
-                                                                    written: out_pos,
-                                                                    subtrees_skipped: subtrees_skipped,
-                                                                    pages_skipped: pages_skipped
-                                                                },
-                                                            true -> {
-                                                                let return_value: DirectoryDiffResult = diff_page_slices_loop(
-                                                                    pages,
-                                                                    right,
-                                                                    count,
-                                                                    pages,
-                                                                    item_count.leaf_start,
-                                                                    item_count.leaf_start + item_count.leaf_len,
-                                                                    out,
-                                                                    out_pos,
-                                                                    subtrees_skipped,
-                                                                    pages_skipped
-                                                                );
-                                                                match !return_value.ok {
-                                                                    true -> return_value,
-                                                                    false ->
-                                                                        step(
-                                                                            nodes,
-                                                                            pages,
-                                                                            wk_kind,
-                                                                            wk_a,
-                                                                            wk_b,
-                                                                            wk_c,
-                                                                            nsp,
-                                                                            collect_stack,
-                                                                            left_scratch,
-                                                                            right_scratch,
-                                                                            out,
-                                                                            return_value.written,
-                                                                            return_value.subtrees_skipped,
-                                                                            return_value.pages_skipped,
-                                                                            budget - 1u64
-                                                                        )
-                                                                }
-                                                            }
-                                                        },
-                                                    false ->
-                                                        match wk_kind.length < 2u64 || nsp > wk_kind.length - 2u64 {
-                                                            true ->
-                                                                DirectoryDiffResult {
-                                                                    ok: false,
-                                                                    written: out_pos,
-                                                                    subtrees_skipped: subtrees_skipped,
-                                                                    pages_skipped: pages_skipped
-                                                                },
-                                                            false -> {
-                                                                let part: u64 = page_partition_point(pages, right, count - right, item_count.split);
-                                                                match part < right || part > count {
-                                                                    true ->
-                                                                        DirectoryDiffResult {
-                                                                            ok: false,
-                                                                            written: out_pos,
-                                                                            subtrees_skipped: subtrees_skipped,
-                                                                            pages_skipped: pages_skipped
-                                                                        },
-                                                                    false -> {
-                                                                        wk_kind[nsp] = DIFF_FRAME_DIR_SLICE_LEFT;
-                                                                        wk_a[nsp] = item_count.right_child;
-                                                                        wk_b[nsp] = part;
-                                                                        wk_c[nsp] = count;
-                                                                        wk_kind[nsp + 1u64] = DIFF_FRAME_DIR_SLICE_LEFT;
-                                                                        wk_a[nsp + 1u64] = item_count.left_child;
-                                                                        wk_b[nsp + 1u64] = right;
-                                                                        wk_c[nsp + 1u64] = part;
-                                                                        step(
-                                                                            nodes,
-                                                                            pages,
-                                                                            wk_kind,
-                                                                            wk_a,
-                                                                            wk_b,
-                                                                            wk_c,
-                                                                            nsp + 2u64,
-                                                                            collect_stack,
-                                                                            left_scratch,
-                                                                            right_scratch,
-                                                                            out,
-                                                                            out_pos,
-                                                                            subtrees_skipped,
-                                                                            pages_skipped,
-                                                                            budget - 1u64
-                                                                        )
-                                                                    }
-                                                                }
-                                                            }
-                                                        }
-                                                }
-                                            }
-                                        }
-                                },
-                            _ ->
-                                // DIFF_FRAME_EMIT_LEFT (3u8) or DIFF_FRAME_EMIT_RIGHT (4u8): a = root
-                                match left >= nodes.length {
-                                    true ->
-                                        DirectoryDiffResult {
-                                            ok: false,
-                                            written: out_pos,
-                                            subtrees_skipped: subtrees_skipped,
-                                            pages_skipped: pages_skipped
-                                        },
-                                    false -> {
-                                        let node_index: DirectoryTreeNode = nodes[left];
-                                        match node_index.kind == DIR_NODE_LEAF {
-                                            true ->
-                                                match node_index.leaf_start <= pages.length && node_index.leaf_len <= pages.length - node_index.leaf_start {
-                                                    false ->
-                                                        DirectoryDiffResult {
-                                                            ok: false,
-                                                            written: out_pos,
-                                                            subtrees_skipped: subtrees_skipped,
-                                                            pages_skipped: pages_skipped
-                                                        },
-                                                    true -> {
-                                                        let step_outcome: DirectoryDiffResult = match kind == DIFF_FRAME_EMIT_LEFT {
-                                                            true ->
-                                                                diff_page_slices_loop(
-                                                                    pages,
-                                                                    node_index.leaf_start,
-                                                                    node_index.leaf_start + node_index.leaf_len,
-                                                                    pages,
-                                                                    0u64,
-                                                                    0u64,
-                                                                    out,
-                                                                    out_pos,
-                                                                    subtrees_skipped,
-                                                                    pages_skipped
-                                                                ),
-                                                            false ->
-                                                                diff_page_slices_loop(
-                                                                    pages,
-                                                                    0u64,
-                                                                    0u64,
-                                                                    pages,
-                                                                    node_index.leaf_start,
-                                                                    node_index.leaf_start + node_index.leaf_len,
-                                                                    out,
-                                                                    out_pos,
-                                                                    subtrees_skipped,
-                                                                    pages_skipped
-                                                                )
-                                                        };
-                                                        match !step_outcome.ok {
-                                                            true -> step_outcome,
-                                                            false ->
-                                                                step(
-                                                                    nodes,
-                                                                    pages,
-                                                                    wk_kind,
-                                                                    wk_a,
-                                                                    wk_b,
-                                                                    wk_c,
-                                                                    nsp,
-                                                                    collect_stack,
-                                                                    left_scratch,
-                                                                    right_scratch,
-                                                                    out,
-                                                                    step_outcome.written,
-                                                                    step_outcome.subtrees_skipped,
-                                                                    step_outcome.pages_skipped,
-                                                                    budget - 1u64
-                                                                )
-                                                        }
-                                                    }
-                                                },
-                                            false ->
-                                                match wk_kind.length < 2u64 || nsp > wk_kind.length - 2u64 {
-                                                    true ->
-                                                        DirectoryDiffResult {
-                                                            ok: false,
-                                                            written: out_pos,
-                                                            subtrees_skipped: subtrees_skipped,
-                                                            pages_skipped: pages_skipped
-                                                        },
-                                                    false -> {
-                                                        wk_kind[nsp] = kind;
-                                                        wk_a[nsp] = node_index.right_child;
-                                                        wk_b[nsp] = 0u64;
-                                                        wk_c[nsp] = 0u64;
-                                                        wk_kind[nsp + 1u64] = kind;
-                                                        wk_a[nsp + 1u64] = node_index.left_child;
-                                                        wk_b[nsp + 1u64] = 0u64;
-                                                        wk_c[nsp + 1u64] = 0u64;
-                                                        step(
-                                                            nodes,
-                                                            pages,
-                                                            wk_kind,
-                                                            wk_a,
-                                                            wk_b,
-                                                            wk_c,
-                                                            nsp + 2u64,
-                                                            collect_stack,
-                                                            left_scratch,
-                                                            right_scratch,
-                                                            out,
-                                                            out_pos,
-                                                            subtrees_skipped,
-                                                            pages_skipped,
-                                                            budget - 1u64
-                                                        )
-                                                    }
-                                                }
-                                        }
-                                    }
-                                }
-                        }
-                    }
-                }
+            diff_directory_trees_step(nodes, pages, wk_kind, wk_a, wk_b, wk_c, 1u64, collect_stack, left_scratch, right_scratch, out, 0u64, 0u64, 0u64, budget)
         }
     }
 }
