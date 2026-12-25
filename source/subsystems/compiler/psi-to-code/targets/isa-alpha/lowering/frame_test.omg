@@ -11909,6 +11909,123 @@ public machine test_packed_128_bit_ops_on_alpha_vm()
         19u8
     ));
     require_true(!|packed|::emit_packed_ternary(@mutable bad_t, @mutable bad_code[..], 9u8, 16u8, 17u8, 18u8, 19u8));
+
+    // 10. Packed float unary/binary/ternary (f32x4 add/cmp_lt/fma/sqrt/hsum) on the Alpha VM.
+    mutable t3: |tape|::Tape;
+    mutable c3: [u8; 32768];
+    t3.writing = true;
+    |tape|::immediate(@mutable t3, @mutable c3[..], 16u8, p_a);
+    |tape|::immediate(@mutable t3, @mutable c3[..], 17u8, p_b);
+    |tape|::immediate(@mutable t3, @mutable c3[..], 18u8, p_c);
+    |tape|::immediate(@mutable t3, @mutable c3[..], 19u8, p_d);
+    // f32x4 A = [1.5 (0x3FC00000), 4.0 (0x40800000), 9.0 (0x41100000), -2.0 (0xC0000000)]
+    |tape|::immediate(@mutable t3, @mutable c3[..], 3u8, 4647714816515899392u64);
+    |tape|::pair(@mutable t3, @mutable c3[..], |tape|::STORE, 16u8, 3u8);
+    |tape|::immediate(@mutable t3, @mutable c3[..], 4u8, 8u64);
+    |tape|::pair(@mutable t3, @mutable c3[..], |tape|::MOV, 5u8, 16u8);
+    |tape|::pair(@mutable t3, @mutable c3[..], |tape|::ADD, 5u8, 4u8);
+    |tape|::immediate(@mutable t3, @mutable c3[..], 3u8, 13835058056373731328u64);
+    |tape|::pair(@mutable t3, @mutable c3[..], |tape|::STORE, 5u8, 3u8);
+    // f32x4 B = [0.5 (0x3F000000), 2.0 (0x40000000), 1.0 (0x3F800000), 2.0 (0x40000000)]
+    |tape|::immediate(@mutable t3, @mutable c3[..], 3u8, 4611686019484352512u64);
+    |tape|::pair(@mutable t3, @mutable c3[..], |tape|::STORE, 17u8, 3u8);
+    |tape|::pair(@mutable t3, @mutable c3[..], |tape|::MOV, 5u8, 17u8);
+    |tape|::pair(@mutable t3, @mutable c3[..], |tape|::ADD, 5u8, 4u8);
+    |tape|::immediate(@mutable t3, @mutable c3[..], 3u8, 4611686019492741120u64);
+    |tape|::pair(@mutable t3, @mutable c3[..], |tape|::STORE, 5u8, 3u8);
+    // f32x4 C = [1.0, 1.0, 1.0, 1.0]
+    |tape|::immediate(@mutable t3, @mutable c3[..], 3u8, 4575657222473777152u64);
+    |tape|::pair(@mutable t3, @mutable c3[..], |tape|::STORE, 18u8, 3u8);
+    |tape|::pair(@mutable t3, @mutable c3[..], |tape|::MOV, 5u8, 18u8);
+    |tape|::pair(@mutable t3, @mutable c3[..], |tape|::ADD, 5u8, 4u8);
+    |tape|::pair(@mutable t3, @mutable c3[..], |tape|::STORE, 5u8, 3u8);
+
+    // AddF32x4(A, B): lane0 = 2.0 (0x40000000), lane1 = 6.0 (0x40C00000) -> word0 = 4665729215029575680
+    require_true(|packed|::emit_packed_float_binary(@mutable t3, @mutable c3[..], |packed|::ALPHA_PACKED_FLOAT_BIN_ADD, 0u8, 4u64, 16u8, 17u8, 19u8));
+    |tape|::pair(@mutable t3, @mutable c3[..], |tape|::LOAD, 20u8, 19u8);
+    emit_assert_reg_eq(@mutable t3, @mutable c3[..], 20u8, 4665729215029575680u64);
+
+    // CmpLtF32x4(A, B): lane3 (-2.0 < 2.0) true -> word0 = 0, word1 = 0xFFFFFFFF_00000000 = 18446744069414584320
+    require_true(|packed|::emit_packed_float_binary(@mutable t3, @mutable c3[..], |packed|::ALPHA_PACKED_FLOAT_BIN_CMP_LT, 0u8, 4u64, 16u8, 17u8, 19u8));
+    |tape|::pair(@mutable t3, @mutable c3[..], |tape|::LOAD, 20u8, 19u8);
+    emit_assert_reg_eq(@mutable t3, @mutable c3[..], 20u8, 0u64);
+    |tape|::immediate(@mutable t3, @mutable c3[..], 4u8, 8u64);
+    |tape|::pair(@mutable t3, @mutable c3[..], |tape|::MOV, 5u8, 19u8);
+    |tape|::pair(@mutable t3, @mutable c3[..], |tape|::ADD, 5u8, 4u8);
+    |tape|::pair(@mutable t3, @mutable c3[..], |tape|::LOAD, 20u8, 5u8);
+    emit_assert_reg_eq(@mutable t3, @mutable c3[..], 20u8, 18446744069414584320u64);
+
+    // HsumF32x4(A): 1.5 + 4.0 + 9.0 + (-2.0) = 12.5 (0x41480000 -> byte2 = 0x48 = 72).
+    require_true(|packed|::emit_packed_float_unary(@mutable t3, @mutable c3[..], |packed|::ALPHA_PACKED_FLOAT_UN_HSUM, 0u8, 4u64, 16u8, 19u8));
+    |tape|::immediate(@mutable t3, @mutable c3[..], 4u8, 2u64);
+    |tape|::pair(@mutable t3, @mutable c3[..], |tape|::MOV, 5u8, 19u8);
+    |tape|::pair(@mutable t3, @mutable c3[..], |tape|::ADD, 5u8, 4u8);
+    |tape|::pair(@mutable t3, @mutable c3[..], |tape|::LOADB, 20u8, 5u8);
+    emit_assert_reg_eq(@mutable t3, @mutable c3[..], 20u8, 72u64);
+
+    |tape|::immediate(@mutable t3, @mutable c3[..], 0u8, 0u64);
+    |tape|::byte(@mutable t3, @mutable c3[..], |tape|::HALT);
+    |tape|::byte(@mutable t3, @mutable c3[..], 0u8);
+    match t3.length <= c3.length {
+        true -> {
+            let ran3: AlphaFullRunOutcome = eval_alpha_full_tape(@c3[..], t3.length, @stdin[..0]);
+            require_true(ran3.halted && ran3.exit_code == 0u64);
+        },
+        false -> require_true(false)
+    };
+
+    // Separate tape for FmaF32x4 + SqrtF32x4 to stay within the 32 KiB tape buffer & 65536-step VM budget.
+    mutable t4: |tape|::Tape;
+    t4.writing = true;
+    |tape|::immediate(@mutable t4, @mutable c3[..], 16u8, p_a);
+    |tape|::immediate(@mutable t4, @mutable c3[..], 17u8, p_b);
+    |tape|::immediate(@mutable t4, @mutable c3[..], 18u8, p_c);
+    |tape|::immediate(@mutable t4, @mutable c3[..], 19u8, p_d);
+    |tape|::immediate(@mutable t4, @mutable c3[..], 3u8, 4647714816515899392u64);
+    |tape|::pair(@mutable t4, @mutable c3[..], |tape|::STORE, 16u8, 3u8);
+    |tape|::immediate(@mutable t4, @mutable c3[..], 4u8, 8u64);
+    |tape|::pair(@mutable t4, @mutable c3[..], |tape|::MOV, 5u8, 16u8);
+    |tape|::pair(@mutable t4, @mutable c3[..], |tape|::ADD, 5u8, 4u8);
+    |tape|::immediate(@mutable t4, @mutable c3[..], 3u8, 13835058056373731328u64);
+    |tape|::pair(@mutable t4, @mutable c3[..], |tape|::STORE, 5u8, 3u8);
+    |tape|::immediate(@mutable t4, @mutable c3[..], 3u8, 4611686019484352512u64);
+    |tape|::pair(@mutable t4, @mutable c3[..], |tape|::STORE, 17u8, 3u8);
+    |tape|::pair(@mutable t4, @mutable c3[..], |tape|::MOV, 5u8, 17u8);
+    |tape|::pair(@mutable t4, @mutable c3[..], |tape|::ADD, 5u8, 4u8);
+    |tape|::immediate(@mutable t4, @mutable c3[..], 3u8, 4611686019492741120u64);
+    |tape|::pair(@mutable t4, @mutable c3[..], |tape|::STORE, 5u8, 3u8);
+    |tape|::immediate(@mutable t4, @mutable c3[..], 3u8, 4575657222473777152u64);
+    |tape|::pair(@mutable t4, @mutable c3[..], |tape|::STORE, 18u8, 3u8);
+    |tape|::pair(@mutable t4, @mutable c3[..], |tape|::MOV, 5u8, 18u8);
+    |tape|::pair(@mutable t4, @mutable c3[..], |tape|::ADD, 5u8, 4u8);
+    |tape|::pair(@mutable t4, @mutable c3[..], |tape|::STORE, 5u8, 3u8);
+
+    // FmaF32x4(A, B, C): lane0 = 1.75 (0x3FE00000), lane1 = 9.0 (0x41100000) -> word0 = 4688247213164331008
+    require_true(|packed|::emit_packed_float_ternary(@mutable t4, @mutable c3[..], |packed|::ALPHA_PACKED_FLOAT_TERN_FMA, 0u8, 4u64, 16u8, 17u8, 18u8, 19u8));
+    |tape|::pair(@mutable t4, @mutable c3[..], |tape|::LOAD, 20u8, 19u8);
+    emit_assert_reg_eq(@mutable t4, @mutable c3[..], 20u8, 4688247213164331008u64);
+
+    // SqrtF32x4(A): lane2 = sqrt(9.0) = 3.0 (0x40400000 -> byte2 = 0x40 = 64).
+    require_true(|packed|::emit_packed_float_unary(@mutable t4, @mutable c3[..], |packed|::ALPHA_PACKED_FLOAT_UN_SQRT, 0u8, 4u64, 16u8, 19u8));
+    |tape|::immediate(@mutable t4, @mutable c3[..], 4u8, 10u64);
+    |tape|::pair(@mutable t4, @mutable c3[..], |tape|::MOV, 5u8, 19u8);
+    |tape|::pair(@mutable t4, @mutable c3[..], |tape|::ADD, 5u8, 4u8);
+    |tape|::pair(@mutable t4, @mutable c3[..], |tape|::LOADB, 20u8, 5u8);
+    emit_assert_reg_eq(@mutable t4, @mutable c3[..], 20u8, 64u64);
+
+    |tape|::immediate(@mutable t4, @mutable c3[..], 0u8, 0u64);
+    |tape|::byte(@mutable t4, @mutable c3[..], |tape|::HALT);
+    |tape|::byte(@mutable t4, @mutable c3[..], 0u8);
+    match t4.length <= c3.length {
+        true -> {
+            let ran4: AlphaFullRunOutcome = eval_alpha_full_tape(@c3[..], t4.length, @stdin[..0]);
+            require_true(ran4.halted && ran4.exit_code == 0u64);
+        },
+        false -> require_true(false)
+    };
+    require_true(!|packed|::emit_packed_float_binary(@mutable bad_t, @mutable bad_code[..], 9u8, 0u8, 4u64, 16u8, 17u8, 19u8));
+    require_true(!|packed|::emit_packed_float_ternary(@mutable bad_t, @mutable bad_code[..], 9u8, 0u8, 4u64, 16u8, 17u8, 18u8, 19u8));
+    require_true(!|packed|::emit_packed_float_unary(@mutable bad_t, @mutable bad_code[..], 9u8, 0u8, 4u64, 16u8, 19u8));
 }
 
 public machine test_element_view_ops_on_alpha_vm()
