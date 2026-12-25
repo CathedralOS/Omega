@@ -1697,6 +1697,7 @@ machine fast_value(
                                     ),
                                 enc_status == |st|::FAST_LEAF_REFUSED -> |st|::FAST_REFUSED,
                                 enc_status == |st|::FAST_LEAF_INCOMPLETE -> |st|::FAST_INCOMPLETE,
+                                enc_status == |st|::FAST_LEAF_HANDOFF -> |st|::FAST_HANDOFF,
                                 enc_status == |st|::FAST_LEAF_FALLBACK_ARGS -> {
                                     mutable after_cursor: |input|::ParserCursor = stack.fast_cursor;
                                     after_cursor.pos = |input|::bounded_pos(stack.fast_pos);
