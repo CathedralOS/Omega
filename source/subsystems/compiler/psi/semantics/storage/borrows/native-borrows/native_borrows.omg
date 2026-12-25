@@ -798,6 +798,67 @@ public machine visited_call_input_set_contains_slice(
     }
 }
 
+machine visited_call_input_insert_inline(
+    state: @mutable VisitedCallInputSliceState,
+    entries: @mutable [VisitedCallInputKey],
+    slots: @mutable [u64],
+    entry_count: u64,
+    key: VisitedCallInputKey
+) -> bool8
+    requires entry_count <= entries.length {
+    let duplicate: bool8 = visited_call_input_scan_inline(@entries[..], entry_count, key, 0u64);
+    transition duplicate || entry_count >= entries.length {
+        true -> false,
+        false -> {
+            let next_count: u64 = entry_count + 1u64;
+            let needs_promote: bool8 = next_count > VISITED_CALL_INPUT_INLINE_LIMIT;
+            transition needs_promote && slots.length <= next_count {
+                true -> false,
+                false -> {
+                    entries[entry_count] = key;
+                    state.entry_count = next_count;
+                    match needs_promote {
+                        true -> {
+                            visited_call_input_clear_slots_u64(slots, 0u64);
+                            state.promoted = true;
+                            visited_call_input_promote_slice_loop(@entries[..], next_count, slots, 0u64);
+                        },
+                        false -> {}
+                    };
+                    true
+                }
+            }
+        }
+    }
+}
+
+machine visited_call_input_insert_promoted(
+    state: @mutable VisitedCallInputSliceState,
+    entries: @mutable [VisitedCallInputKey],
+    slots: @mutable [u64],
+    entry_count: u64,
+    key: VisitedCallInputKey
+) -> bool8
+    requires entry_count <= entries.length && slots.length > 0u64 {
+    let start_slot: u64 = hash_call_input_key(key) % slots.length;
+    let slot: u64 = visited_call_input_probe_slot_u64(@entries[..], entry_count, @slots[..], key, start_slot, slots.length);
+    transition slot < slots.length && entry_count < entries.length {
+        false -> false,
+        true -> {
+            let next_count: u64 = entry_count + 1u64;
+            transition slots[slot] != 0u64 || slots.length <= next_count {
+                true -> false,
+                false -> {
+                    entries[entry_count] = key;
+                    state.entry_count = next_count;
+                    slots[slot] = next_count;
+                    true
+                }
+            }
+        }
+    }
+}
+
 /// Caller-owned unbounded slice variant of `visited_call_input_set_insert`,
 /// supporting arbitrary capacities and non-power-of-two `u64` open-addressing slots.
 /// Clears dirty `slots` on promotion and fails closed (`false`) without mutating state
@@ -809,65 +870,12 @@ public machine visited_call_input_set_insert_slice(
     key: VisitedCallInputKey
 ) -> bool8 {
     let entry_count: u64 = state.entry_count;
-    match entry_count > entries.length || (state.promoted && slots.length == 0u64) {
+    transition entry_count > entries.length || (state.promoted && slots.length == 0u64) {
         true -> false,
         false ->
             match !state.promoted {
-                true ->
-                    match visited_call_input_scan_inline(@entries[..], entry_count, key, 0u64) {
-                        true -> false,
-                        false ->
-                            match entry_count < entries.length {
-                                false -> false,
-                                true -> {
-                                    let next_count: u64 = entry_count + 1u64;
-                                    let needs_promote: bool8 = next_count > VISITED_CALL_INPUT_INLINE_LIMIT;
-                                    match needs_promote && slots.length <= next_count {
-                                        true -> false,
-                                        false -> {
-                                            entries[entry_count] = key;
-                                            state.entry_count = next_count;
-                                            match needs_promote {
-                                                true -> {
-                                                    visited_call_input_clear_slots_u64(slots, 0u64);
-                                                    state.promoted = true;
-                                                    visited_call_input_promote_slice_loop(@entries[..], next_count, slots, 0u64);
-                                                },
-                                                false -> {}
-                                            };
-                                            true
-                                        }
-                                    }
-                                }
-                            }
-                    },
-                false -> {
-                    let start_slot: u64 = hash_call_input_key(key) % slots.length;
-                    let slot: u64 = visited_call_input_probe_slot_u64(@entries[..], entry_count, @slots[..], key, start_slot, slots.length);
-                    match slot < slots.length {
-                        false -> false,
-                        true ->
-                            match slots[slot] != 0u64 {
-                                true -> false,
-                                false ->
-                                    match entry_count < entries.length {
-                                        false -> false,
-                                        true -> {
-                                            let next_count: u64 = entry_count + 1u64;
-                                            match slots.length <= next_count {
-                                                true -> false,
-                                                false -> {
-                                                    entries[entry_count] = key;
-                                                    state.entry_count = next_count;
-                                                    slots[slot] = next_count;
-                                                    true
-                                                }
-                                            }
-                                        }
-                                    }
-                            }
-                    }
-                }
+                true -> visited_call_input_insert_inline(state, entries, slots, entry_count, key),
+                false -> visited_call_input_insert_promoted(state, entries, slots, entry_count, key)
             }
     }
 }
