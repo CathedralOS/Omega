@@ -1,6 +1,9 @@
 // Package terminal-authority permission custody and bounded file-handle
-// release lattice/refinement mirroring `terminal_authority_permission_policy.rs`
+// release lattice/refinement/CFG verifier mirroring `terminal_authority_permission_policy.rs`
 // and `terminal_authority_policy/file_handle_release.rs`.
+
+use {backend_target}/target_profile.omg as tp;
+use receipts/mechanisms.omg as mech;
 
 public const PERM_OK: u8 = 0u8;
 public const PERM_DUP_RETAINED: u8 = 1u8;
@@ -453,51 +456,20 @@ public machine handle_state_join(
     left: HandleState,
     right: HandleState
 ) -> HandleState {
-    match left.tag >= HANDLE_INVALID || right.tag >= HANDLE_INVALID {
-        true -> handle_invalid(),
-        _ ->
-            match handle_state_eq(left, right) {
-                true -> left,
-                _ ->
-                    match left.tag == HANDLE_PENDING && right.tag == HANDLE_PENDING {
-                        true -> handle_pending(left.alias_mask & right.alias_mask, left.not_zero && right.not_zero, left.not_minus_one && right.not_minus_one),
-                        _ ->
-                            match left.tag == HANDLE_LIVE && right.tag == HANDLE_LIVE {
-                                true -> handle_with_tag(HANDLE_LIVE, left.alias_mask & right.alias_mask),
-                                _ ->
-                                    match left.tag == HANDLE_FAILED && right.tag == HANDLE_FAILED {
-                                        true -> handle_with_tag(HANDLE_FAILED, left.alias_mask | right.alias_mask),
-                                        _ ->
-                                            match left.tag == HANDLE_RELEASED && right.tag == HANDLE_RELEASED {
-                                                true -> handle_with_tag(HANDLE_RELEASED, left.alias_mask | right.alias_mask),
-                                                _ ->
-                                                    match is_terminal_settled(left.tag) && is_terminal_settled(right.tag) {
-                                                        true -> handle_with_tag(HANDLE_DONE, left.alias_mask | right.alias_mask),
-                                                        _ ->
-                                                            match left.tag == HANDLE_UNACQUIRED && right.tag == HANDLE_FAILED {
-                                                                true -> handle_with_tag(HANDLE_FAILED, right.alias_mask),
-                                                                _ ->
-                                                                    match left.tag == HANDLE_FAILED && right.tag == HANDLE_UNACQUIRED {
-                                                                        true -> handle_with_tag(HANDLE_FAILED, left.alias_mask),
-                                                                        _ ->
-                                                                            match left.tag == HANDLE_UNACQUIRED && (right.tag == HANDLE_RELEASED
-                                                                                    || right.tag == HANDLE_DONE) {
-                                                                                true -> handle_with_tag(HANDLE_DONE, right.alias_mask),
-                                                                                _ ->
-                                                                                    match (left.tag == HANDLE_RELEASED || left.tag == HANDLE_DONE)
-                                                                                            && right.tag == HANDLE_UNACQUIRED {
-                                                                                        true -> handle_with_tag(HANDLE_DONE, left.alias_mask),
-                                                                                        _ -> handle_invalid()
-                                                                                    }
-                                                                            }
-                                                                    }
-                                                            }
-                                                    }
-                                            }
-                                    }
-                            }
-                    }
-            }
+    transition {
+        left.tag >= HANDLE_INVALID || right.tag >= HANDLE_INVALID -> handle_invalid(),
+        handle_state_eq(left, right) -> left,
+        left.tag == HANDLE_PENDING && right.tag == HANDLE_PENDING ->
+            handle_pending(left.alias_mask & right.alias_mask, left.not_zero && right.not_zero, left.not_minus_one && right.not_minus_one),
+        left.tag == HANDLE_LIVE && right.tag == HANDLE_LIVE -> handle_with_tag(HANDLE_LIVE, left.alias_mask & right.alias_mask),
+        left.tag == HANDLE_FAILED && right.tag == HANDLE_FAILED -> handle_with_tag(HANDLE_FAILED, left.alias_mask | right.alias_mask),
+        left.tag == HANDLE_RELEASED && right.tag == HANDLE_RELEASED -> handle_with_tag(HANDLE_RELEASED, left.alias_mask | right.alias_mask),
+        is_terminal_settled(left.tag) && is_terminal_settled(right.tag) -> handle_with_tag(HANDLE_DONE, left.alias_mask | right.alias_mask),
+        left.tag == HANDLE_UNACQUIRED && right.tag == HANDLE_FAILED -> handle_with_tag(HANDLE_FAILED, right.alias_mask),
+        left.tag == HANDLE_FAILED && right.tag == HANDLE_UNACQUIRED -> handle_with_tag(HANDLE_FAILED, left.alias_mask),
+        left.tag == HANDLE_UNACQUIRED && (right.tag == HANDLE_RELEASED || right.tag == HANDLE_DONE) -> handle_with_tag(HANDLE_DONE, right.alias_mask),
+        (left.tag == HANDLE_RELEASED || left.tag == HANDLE_DONE) && right.tag == HANDLE_UNACQUIRED -> handle_with_tag(HANDLE_DONE, left.alias_mask),
+        _ -> handle_invalid()
     }
 }
 
@@ -700,6 +672,3019 @@ public machine collect_handle_aliases_sorted_worklist(
                 match next_head <= step.tail_index {
                     true -> bfs_aliases(edges, worklist, next_head, step.tail_index, step.alias_mask),
                     false -> step.alias_mask
+                }
+            }
+        }
+    }
+}
+
+// ============================================================================
+// Full `file_handle_release.rs` admission checks, mechanism classification,
+// comparison refinement, and CFG fixpoint dataflow verifier.
+// ============================================================================
+
+public const RELEASE_KIND_NONE: u8 = 0u8;
+public const RELEASE_KIND_LINUX_SYSCALL_CLOSE: u8 = 1u8;
+public const RELEASE_KIND_DARWIN_LIBSYSTEM_CLOSE: u8 = 2u8;
+public const RELEASE_KIND_WINDOWS_CLOSE_HANDLE: u8 = 3u8;
+
+public const HANDLE_KIND_POSIX: u8 = 0u8;
+public const HANDLE_KIND_WINDOWS_RAW: u8 = 1u8;
+
+public const HANDLE_EFFECT_NONE: u8 = 0u8;
+public const HANDLE_EFFECT_ACQUIRE: u8 = 1u8;
+public const HANDLE_EFFECT_PRESERVE: u8 = 2u8;
+public const HANDLE_EFFECT_RELEASE: u8 = 3u8;
+
+public const HANDLE_ABI_NONE: u8 = 0u8;
+public const HANDLE_ABI_DARWIN_AAPCS64: u8 = 1u8;
+public const HANDLE_ABI_SYSTEMV_AMD64: u8 = 2u8;
+public const HANDLE_ABI_MICROSOFT_X64: u8 = 3u8;
+public const HANDLE_ABI_AAPCS64: u8 = 4u8;
+
+public const INT_SIGN_UNSIGNED: u8 = 0u8;
+public const INT_SIGN_SIGNED: u8 = 1u8;
+
+public const BOUNDARY_COMPLETION_NORMAL: u8 = 0u8;
+public const RESULT_KIND_UNIT: u8 = 0u8;
+public const RESULT_KIND_SCALAR: u8 = 1u8;
+public const RESULT_KIND_OTHER: u8 = 2u8;
+
+public const SETTLEMENT_KIND_OTHER: u8 = 0u8;
+public const SETTLEMENT_KIND_NORMALIZED_FOREIGN: u8 = 1u8;
+
+public const MECH_COLLECT_OK: u8 = 0u8;
+public const MECH_COLLECT_BUFFER_TOO_SMALL: u8 = 1u8;
+
+public const CFG_NO_VALUE: u64 = 18446744073709551615u64;
+public const CFG_NO_BLOCK: u64 = 18446744073709551615u64;
+
+public const CFG_OP_NOOP: u8 = 0u8;
+public const CFG_OP_ACQUIRE: u8 = 1u8;
+public const CFG_OP_RELEASE: u8 = 2u8;
+public const CFG_OP_PRESERVE: u8 = 3u8;
+public const CFG_OP_VIEW: u8 = 4u8;
+public const CFG_OP_INT_EQ: u8 = 5u8;
+public const CFG_OP_INT_LT: u8 = 6u8;
+public const CFG_OP_INT_LE: u8 = 7u8;
+public const CFG_OP_BIT_AND: u8 = 8u8;
+public const CFG_OP_BIT_OR: u8 = 9u8;
+public const CFG_OP_BOOL_NOT: u8 = 10u8;
+public const CFG_OP_BOOL_EQ: u8 = 11u8;
+public const CFG_OP_CONST_INT: u8 = 12u8;
+public const CFG_OP_CONST_BOOL: u8 = 13u8;
+public const CFG_OP_OTHER_USE: u8 = 14u8;
+
+public const CFG_TERM_RETURN: u8 = 0u8;
+public const CFG_TERM_RETURN_UNIT: u8 = 1u8;
+public const CFG_TERM_JUMP: u8 = 2u8;
+public const CFG_TERM_COND: u8 = 3u8;
+public const CFG_TERM_CRASH: u8 = 4u8;
+public const CFG_TERM_INVOKE_NO_NORMAL: u8 = 5u8;
+public const CFG_TERM_STRUCTURAL_CASE: u8 = 6u8;
+
+public const BOOL_FACT_UNKNOWN: u8 = 0u8;
+public const BOOL_FACT_FALSE: u8 = 1u8;
+public const BOOL_FACT_TRUE: u8 = 2u8;
+
+public const HVER_OK: u8 = 0u8;
+public const HVER_ERR_EMPTY_CFG: u8 = 1u8;
+public const HVER_ERR_BAD_BLOCK_RANGE: u8 = 2u8;
+public const HVER_ERR_UNKNOWN_OP: u8 = 3u8;
+public const HVER_ERR_UNKNOWN_TERM: u8 = 4u8;
+public const HVER_ERR_BUFFER_TOO_SMALL: u8 = 5u8;
+public const HVER_ERR_VALUE_OUT_OF_RANGE: u8 = 6u8;
+public const HVER_ERR_DELETE_ON_CLOSE_UNPROVED: u8 = 7u8;
+public const HVER_ERR_RELEASE_NOT_LIVE: u8 = 8u8;
+public const HVER_ERR_RELEASE_AMBIGUOUS: u8 = 9u8;
+public const HVER_ERR_USE_AFTER_RELEASE: u8 = 10u8;
+public const HVER_ERR_LEAKED_HANDLE: u8 = 11u8;
+public const HVER_ERR_ESCAPED_HANDLE: u8 = 12u8;
+public const HVER_ERR_HANDLE_INVALID: u8 = 13u8;
+public const HVER_ERR_UNVERIFIED_RELEASE: u8 = 14u8;
+public const HVER_ERR_STEP_LIMIT: u8 = 15u8;
+public const HVER_ERR_BAD_TARGET: u8 = 16u8;
+public const HVER_ERR_UNEXPECTED_RELEASE_ARGS: u8 = 17u8;
+
+public const MAX_HANDLE_VALUE_SLOTS: u64 = 64u64;
+
+public data HandleBoundaryDecl [copy] {
+    boundary_id: u64;
+    scalar_param_count: u64;
+    structural_param_count: u64;
+    first_param_is_scalar: bool8;
+    handle_is_address: bool8;
+    handle_sign: u8;
+    handle_bits: u16;
+    completion_kind: u8;
+    result_kind: u8;
+    result_is_address: bool8;
+    result_sign: u8;
+    result_bits: u16;
+    param_order_count: u64;
+    param_order_slot5_is_scalar: bool8;
+    flags_param_present: bool8;
+    flags_scalar_index: u64;
+    flags_is_address: bool8;
+    flags_bits: u16;
+}
+
+public data HandleForeignSettlement [copy] {
+    boundary_id: u64;
+    realization_kind: u8;
+    has_foreign_locator: bool8;
+    locator_identity: [u8; 32];
+    entry_plan_commitment: [u8; 32];
+    entry_plan_abi: u8;
+    entry_plan_matches_signature: bool8;
+}
+
+public data MechanismAdmissionRow [copy] {
+    boundary_id: u64;
+    mechanism: |mech|::TerminalMechanismHeader;
+    host_handle_effect: u8;
+    declaration: HandleBoundaryDecl;
+}
+
+public data TargetMechanismEntry [copy] {
+    boundary_id: u64;
+    handle_kind: u8;
+    has_flags_index: bool8;
+    flags_scalar_index: u64;
+    row_index: u64;
+}
+
+public data MechanismCollectResult [copy] {
+    status: u8;
+    acquisition_count: u64;
+    preserving_count: u64;
+}
+
+public data CfgHandleOp [copy] {
+    op_id: u64;
+    kind: u8;
+    result_id: u64;
+    result_bits: u16;
+    left_id: u64;
+    left_bits: u16;
+    right_id: u64;
+    boundary_id: u64;
+    handle_kind: u8;
+    has_flags_value: bool8;
+    flags_value_id: u64;
+    structural_arg_count: u64;
+    scalar_arg_count: u64;
+    const_is_signed: bool8;
+    const_u64: u64;
+    const_i64: i64;
+    const_bool: bool8;
+    extra_arg_id: u64;
+}
+
+public data CfgHandleBlock [copy] {
+    block_id: u64;
+    op_start: u64;
+    op_count: u64;
+    param_id: u64;
+    term_kind: u8;
+    cond_or_ret_value: u64;
+    true_target: u64;
+    true_arg: u64;
+    false_target: u64;
+    false_arg: u64;
+}
+
+public data CfgVerifyResult [copy] {
+    status: u8;
+    verified_release_count: u64;
+    acquisition_count: u64;
+    failed_block: u64;
+    failed_op: u64;
+}
+
+public data AcquireSiteInfo [copy] {
+    block_index: u64;
+    op_index: u64;
+    handle_kind: u8;
+}
+
+public machine darwin_abi(
+    target_profile: u8
+) -> u8 {
+    match target_profile {
+        |tp|::PROFILE_MACOS_ARM64 -> HANDLE_ABI_DARWIN_AAPCS64,
+        |tp|::PROFILE_IOS_ARM64 -> HANDLE_ABI_DARWIN_AAPCS64,
+        |tp|::PROFILE_IOS_ARM64_SIMULATOR -> HANDLE_ABI_DARWIN_AAPCS64,
+        |tp|::PROFILE_MACOS_X64 -> HANDLE_ABI_SYSTEMV_AMD64,
+        _ -> HANDLE_ABI_NONE
+    }
+}
+
+public machine windows_abi(
+    target_profile: u8
+) -> u8 {
+    match target_profile {
+        |tp|::PROFILE_WINDOWS_X64 -> HANDLE_ABI_MICROSOFT_X64,
+        |tp|::PROFILE_WINDOWS_ARM64 -> HANDLE_ABI_AAPCS64,
+        _ -> HANDLE_ABI_NONE
+    }
+}
+
+machine is_linux_handle_target(
+    target_profile: u8
+) -> bool8 {
+    target_profile == |tp|::PROFILE_LINUX_X64 || target_profile == |tp|::PROFILE_LINUX_ARM64
+}
+
+machine is_linux_close_syscall(
+    target_profile: u8,
+    number: u32
+) -> bool8 {
+    match target_profile {
+        |tp|::PROFILE_LINUX_X64 -> number == 3u32,
+        |tp|::PROFILE_LINUX_ARM64 -> number == 57u32,
+        _ -> false
+    }
+}
+
+machine is_linux_openat_syscall(
+    target_profile: u8,
+    number: u32
+) -> bool8 {
+    match target_profile {
+        |tp|::PROFILE_LINUX_X64 -> number == 257u32,
+        |tp|::PROFILE_LINUX_ARM64 -> number == 56u32,
+        _ -> false
+    }
+}
+
+// 1:1 with `file_handle_release.rs::is_linux_preserving_syscall` and
+// `runtime_abi::descriptor_system_call`. Excludes `dup`, `close`, and `openat`.
+public machine is_linux_preserving_syscall(
+    target_profile: u8,
+    number: u32
+) -> bool8 {
+    match target_profile {
+        |tp|::PROFILE_LINUX_X64 ->
+            number == 0u32 || number == 1u32 || number == 5u32 || number == 8u32 || number == 17u32 || number == 18u32 || number == 73u32 || number == 74u32
+                || number == 75u32 || number == 77u32 || number == 91u32 || number == 93u32 || number == 217u32,
+        |tp|::PROFILE_LINUX_ARM64 ->
+            number == 63u32 || number == 64u32 || number == 32u32 || number == 46u32 || number == 52u32 || number == 55u32 || number == 61u32
+                || number == 62u32 || number == 67u32 || number == 68u32 || number == 80u32 || number == 82u32 || number == 83u32,
+        _ -> false
+    }
+}
+
+machine is_matching_integer(
+    is_address: bool8,
+    require_signed: bool8,
+    actual_sign: u8,
+    actual_bits: u16,
+    expected_bits: u16
+) -> bool8 {
+    !is_address && actual_bits == expected_bits && (!require_signed || actual_sign == INT_SIGN_SIGNED)
+}
+
+public machine release_kind_for_mechanism(
+    mechanism: |mech|::TerminalMechanismHeader,
+    host_handle_effect: u8
+) -> u8 {
+    match mechanism.kind {
+        |mech|::MECH_KIND_SYSCALL -> {
+            transition is_linux_handle_target(mechanism.target_profile) && !|mech|::digest32_is_zero(@mechanism.contract_digest) && is_linux_close_syscall(
+                    mechanism.target_profile,
+                    mechanism.number_or_offset
+                ) {
+                true -> RELEASE_KIND_LINUX_SYSCALL_CLOSE,
+                false -> RELEASE_KIND_NONE
+            }
+        },
+        |mech|::MECH_KIND_NORMALIZED_FOREIGN -> {
+            transition mechanism.sub_kind == |mech|::FOREIGN_ARG_ADMITTED_PLAN && !|mech|::digest32_is_zero(@mechanism.secondary_digest) && host_handle_effect == HANDLE_EFFECT_RELEASE {
+                true -> {
+                    transition darwin_abi(mechanism.target_profile) != HANDLE_ABI_NONE {
+                        true -> RELEASE_KIND_DARWIN_LIBSYSTEM_CLOSE,
+                        false -> {
+                            transition windows_abi(mechanism.target_profile) != HANDLE_ABI_NONE {
+                                true -> RELEASE_KIND_WINDOWS_CLOSE_HANDLE,
+                                false -> RELEASE_KIND_NONE
+                            }
+                        }
+                    }
+                },
+                false -> RELEASE_KIND_NONE
+            }
+        },
+        |mech|::MECH_KIND_COMPILER_INTRINSIC -> RELEASE_KIND_NONE,
+        |mech|::MECH_KIND_CHECKED_PHYSICAL -> RELEASE_KIND_NONE,
+        |mech|::MECH_KIND_TABLE -> RELEASE_KIND_NONE,
+        _ -> RELEASE_KIND_NONE
+    }
+}
+
+public machine admits_call_plan(
+    declaration: HandleBoundaryDecl,
+    entry_plan_abi: u8,
+    expected_abi: u8,
+    entry_plan_matches_signature: bool8
+) -> bool8 {
+    declaration.scalar_param_count == 1u64 && expected_abi != HANDLE_ABI_NONE && entry_plan_abi == expected_abi && entry_plan_matches_signature
+}
+
+public machine admits_foreign_plan(
+    declaration: HandleBoundaryDecl,
+    raw_mechanism: |mech|::TerminalMechanismHeader,
+    settlement: HandleForeignSettlement,
+    expected_abi: u8
+) -> bool8 {
+    transition settlement.realization_kind == SETTLEMENT_KIND_NORMALIZED_FOREIGN && settlement.has_foreign_locator && settlement.boundary_id == declaration.boundary_id
+            && |mech|::digest32_eq(@settlement.locator_identity, @raw_mechanism.primary_digest) && |mech|::digest32_eq(
+            @settlement.entry_plan_commitment,
+            @raw_mechanism.secondary_digest
+        ) {
+        true -> admits_call_plan(declaration, settlement.entry_plan_abi, expected_abi, settlement.entry_plan_matches_signature),
+        false -> false
+    }
+}
+
+public machine admits_declaration(
+    release_kind: u8,
+    declaration: HandleBoundaryDecl,
+    raw_mechanism: |mech|::TerminalMechanismHeader,
+    settlement: HandleForeignSettlement
+) -> bool8 {
+    let base_shape_ok: bool8 = declaration.scalar_param_count == 1u64 && declaration.structural_param_count == 0u64 && declaration.param_order_count == 1u64
+        && declaration.first_param_is_scalar && declaration.completion_kind == BOUNDARY_COMPLETION_NORMAL;
+    transition base_shape_ok {
+        false -> false,
+        true -> {
+            transition {
+                release_kind == RELEASE_KIND_LINUX_SYSCALL_CLOSE -> {
+                    let handle_ok: bool8 = is_matching_integer(declaration.handle_is_address, true, declaration.handle_sign, declaration.handle_bits, 32u16);
+                    let result_ok: bool8 = declaration.result_kind == RESULT_KIND_UNIT || (declaration.result_kind == RESULT_KIND_SCALAR && is_matching_integer(
+                        declaration.result_is_address,
+                        true,
+                        declaration.result_sign,
+                        declaration.result_bits,
+                        32u16
+                    ));
+                    handle_ok && result_ok
+                },
+                release_kind == RELEASE_KIND_DARWIN_LIBSYSTEM_CLOSE -> {
+                    let handle_ok: bool8 = is_matching_integer(declaration.handle_is_address, true, declaration.handle_sign, declaration.handle_bits, 32u16);
+                    let result_ok: bool8 = declaration.result_kind == RESULT_KIND_UNIT || (declaration.result_kind == RESULT_KIND_SCALAR && is_matching_integer(
+                        declaration.result_is_address,
+                        true,
+                        declaration.result_sign,
+                        declaration.result_bits,
+                        32u16
+                    ));
+                    let expected_abi: u8 = darwin_abi(raw_mechanism.target_profile);
+                    handle_ok && result_ok && expected_abi != HANDLE_ABI_NONE && admits_foreign_plan(declaration, raw_mechanism, settlement, expected_abi)
+                },
+                release_kind == RELEASE_KIND_WINDOWS_CLOSE_HANDLE -> {
+                    let handle_ok: bool8 = is_matching_integer(declaration.handle_is_address, false, declaration.handle_sign, declaration.handle_bits, 64u16);
+                    let result_ok: bool8 = declaration.result_kind == RESULT_KIND_UNIT || (declaration.result_kind == RESULT_KIND_SCALAR && is_matching_integer(
+                        declaration.result_is_address,
+                        false,
+                        declaration.result_sign,
+                        declaration.result_bits,
+                        32u16
+                    ));
+                    let expected_abi: u8 = windows_abi(raw_mechanism.target_profile);
+                    handle_ok && result_ok && expected_abi != HANDLE_ABI_NONE && admits_foreign_plan(declaration, raw_mechanism, settlement, expected_abi)
+                },
+                _ -> false
+            }
+        }
+    }
+}
+
+machine insert_mechanism_keeping_first(
+    table: @mutable [TargetMechanismEntry],
+    count: u64,
+    entry: TargetMechanismEntry
+) -> MechanismCollectResult
+    requires count <= table.length {
+    transition has_boundary(table, count, entry.boundary_id, 0u64) {
+        true -> MechanismCollectResult {
+                status: MECH_COLLECT_OK,
+                acquisition_count: count,
+                preserving_count: 0u64
+            },
+        false -> {
+            transition count < table.length {
+                false -> MechanismCollectResult {
+                        status: MECH_COLLECT_BUFFER_TOO_SMALL,
+                        acquisition_count: count,
+                        preserving_count: 0u64
+                    },
+                true -> {
+                    shift_entry_right(table, count, entry);
+                    MechanismCollectResult {
+                        status: MECH_COLLECT_OK,
+                        acquisition_count: count + 1u64,
+                        preserving_count: 0u64
+                    }
+                }
+            }
+        }
+    }
+
+    machine has_boundary(
+        entries: @mutable [TargetMechanismEntry],
+        limit: u64,
+        target_id: u64,
+        index: u64
+    ) -> bool8
+        requires limit <= entries.length && index <= limit
+        terminates by limit - index {
+        transition index < limit {
+            false -> false,
+            true -> {
+                transition entries[index].boundary_id == target_id {
+                    true -> true,
+                    false -> has_boundary(entries, limit, target_id, index + 1u64)
+                }
+            }
+        }
+    }
+
+    machine shift_entry_right(
+        entries: @mutable [TargetMechanismEntry],
+        position: u64,
+        new_entry: TargetMechanismEntry
+    )
+        requires position < entries.length
+        terminates by position {
+        transition position > 0u64 && entries[position - 1u64].boundary_id > new_entry.boundary_id {
+            true -> {
+                entries[position] = entries[position - 1u64];
+                shift_entry_right(entries, position - 1u64, new_entry)
+            },
+            false -> {
+                entries[position] = new_entry;
+            }
+        }
+    }
+}
+
+public machine lookup_target_mechanism(
+    sorted_entries: @[TargetMechanismEntry],
+    boundary_id: u64
+) -> u64
+    ensures result <= sorted_entries.length {
+    search(sorted_entries, 0u64, sorted_entries.length, boundary_id)
+
+    machine search(
+        entries: @[TargetMechanismEntry],
+        low_index: u64,
+        span_length: u64,
+        target_id: u64
+    ) -> u64
+        requires low_index <= entries.length && span_length <= entries.length - low_index
+        ensures result <= entries.length
+        terminates by span_length {
+        transition span_length == 0u64 {
+            true -> entries.length,
+            false -> {
+                let half: u64 = span_length / 2u64;
+                transition half < span_length && half <= entries.length - low_index {
+                    false -> entries.length,
+                    true -> {
+                        let mid: u64 = low_index + half;
+                        transition entries[mid].boundary_id == target_id {
+                            true -> mid,
+                            false -> {
+                                transition entries[mid].boundary_id < target_id {
+                                    true -> {
+                                        let next_low: u64 = mid + 1u64;
+                                        let step: u64 = half + 1u64;
+                                        let rem_span: u64 = span_length - step;
+                                        transition next_low <= entries.length && rem_span <= entries.length - next_low {
+                                            true -> search(entries, next_low, rem_span, target_id),
+                                            false -> entries.length
+                                        }
+                                    },
+                                    false -> search(entries, low_index, half, target_id)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine collect_target_mechanisms_into(
+    target_profile: u8,
+    rows: @[MechanismAdmissionRow],
+    acquisitions_out: @mutable [TargetMechanismEntry],
+    preservings_out: @mutable [TargetMechanismEntry]
+) -> MechanismCollectResult
+    ensures result.acquisition_count <= acquisitions_out.length && result.preserving_count <= preservings_out.length {
+    walk_rows(target_profile, rows, 0u64, acquisitions_out, 0u64, preservings_out, 0u64)
+
+    machine walk_rows(
+        profile: u8,
+        input_rows: @[MechanismAdmissionRow],
+        row_index: u64,
+        acq_out: @mutable [TargetMechanismEntry],
+        acq_count: u64,
+        pres_out: @mutable [TargetMechanismEntry],
+        pres_count: u64
+    ) -> MechanismCollectResult
+        requires row_index <= input_rows.length && acq_count <= acq_out.length && pres_count <= pres_out.length
+        ensures result.acquisition_count <= acq_out.length && result.preserving_count <= pres_out.length
+        terminates by input_rows.length - row_index {
+        transition row_index < input_rows.length {
+            false -> MechanismCollectResult {
+                    status: MECH_COLLECT_OK,
+                    acquisition_count: acq_count,
+                    preserving_count: pres_count
+                },
+            true -> {
+                let row: MechanismAdmissionRow = input_rows[row_index];
+                let decl: HandleBoundaryDecl = row.declaration;
+                let mask: |mech|::TerminalMechanismHeader = row.mechanism;
+                let is_linux: bool8 = is_linux_handle_target(profile);
+                let is_darwin: bool8 = profile == |tp|::PROFILE_MACOS_ARM64 || profile == |tp|::PROFILE_MACOS_X64;
+                let is_windows: bool8 = profile == |tp|::PROFILE_WINDOWS_X64 || profile == |tp|::PROFILE_WINDOWS_ARM64;
+                transition {
+                    is_linux && mask.kind == |mech|::MECH_KIND_SYSCALL && mask.target_profile == profile && !|mech|::digest32_is_zero(@mask.contract_digest) -> {
+                        transition is_linux_openat_syscall(profile, mask.number_or_offset) && decl.result_kind == RESULT_KIND_SCALAR && is_matching_integer(
+                                decl.result_is_address,
+                                true,
+                                decl.result_sign,
+                                decl.result_bits,
+                                32u16
+                            ) {
+                            true -> {
+                                let entry: TargetMechanismEntry = TargetMechanismEntry {
+                                    boundary_id: row.boundary_id,
+                                    handle_kind: HANDLE_KIND_POSIX,
+                                    has_flags_index: false,
+                                    flags_scalar_index: 0u64,
+                                    row_index: row_index
+                                };
+                                let inserted: MechanismCollectResult = insert_mechanism_keeping_first(acq_out, acq_count, entry);
+                                transition inserted.status == MECH_COLLECT_OK && inserted.acquisition_count <= acq_out.length {
+                                    true -> walk_rows(profile, input_rows, row_index + 1u64, acq_out, inserted.acquisition_count, pres_out, pres_count),
+                                    false ->
+                                        MechanismCollectResult {
+                                            status: MECH_COLLECT_BUFFER_TOO_SMALL,
+                                            acquisition_count: acq_count,
+                                            preserving_count: pres_count
+                                        }
+                                }
+                            },
+                            false -> {
+                                transition is_linux_preserving_syscall(profile, mask.number_or_offset) {
+                                    true -> {
+                                        let entry: TargetMechanismEntry = TargetMechanismEntry {
+                                            boundary_id: row.boundary_id,
+                                            handle_kind: HANDLE_KIND_POSIX,
+                                            has_flags_index: false,
+                                            flags_scalar_index: 0u64,
+                                            row_index: row_index
+                                        };
+                                        let inserted: MechanismCollectResult = insert_mechanism_keeping_first(pres_out, pres_count, entry);
+                                        transition inserted.status == MECH_COLLECT_OK && inserted.acquisition_count <= pres_out.length {
+                                            true -> walk_rows(profile, input_rows, row_index + 1u64, acq_out, acq_count, pres_out, inserted.acquisition_count),
+                                            false ->
+                                                MechanismCollectResult {
+                                                    status: MECH_COLLECT_BUFFER_TOO_SMALL,
+                                                    acquisition_count: acq_count,
+                                                    preserving_count: pres_count
+                                                }
+                                        }
+                                    },
+                                    false -> walk_rows(profile, input_rows, row_index + 1u64, acq_out, acq_count, pres_out, pres_count)
+                                }
+                            }
+                        }
+                    },
+                    is_darwin && mask.kind == |mech|::MECH_KIND_NORMALIZED_FOREIGN && mask.target_profile == profile && !|mech|::digest32_is_zero(@mask.secondary_digest) -> {
+                        transition row.host_handle_effect == HANDLE_EFFECT_ACQUIRE && decl.result_kind == RESULT_KIND_SCALAR && is_matching_integer(
+                                decl.result_is_address,
+                                true,
+                                decl.result_sign,
+                                decl.result_bits,
+                                32u16
+                            ) {
+                            true -> {
+                                let entry: TargetMechanismEntry = TargetMechanismEntry {
+                                    boundary_id: row.boundary_id,
+                                    handle_kind: HANDLE_KIND_POSIX,
+                                    has_flags_index: false,
+                                    flags_scalar_index: 0u64,
+                                    row_index: row_index
+                                };
+                                let inserted: MechanismCollectResult = insert_mechanism_keeping_first(acq_out, acq_count, entry);
+                                transition inserted.status == MECH_COLLECT_OK && inserted.acquisition_count <= acq_out.length {
+                                    true -> walk_rows(profile, input_rows, row_index + 1u64, acq_out, inserted.acquisition_count, pres_out, pres_count),
+                                    false ->
+                                        MechanismCollectResult {
+                                            status: MECH_COLLECT_BUFFER_TOO_SMALL,
+                                            acquisition_count: acq_count,
+                                            preserving_count: pres_count
+                                        }
+                                }
+                            },
+                            false -> {
+                                transition row.host_handle_effect == HANDLE_EFFECT_PRESERVE {
+                                    true -> {
+                                        let entry: TargetMechanismEntry = TargetMechanismEntry {
+                                            boundary_id: row.boundary_id,
+                                            handle_kind: HANDLE_KIND_POSIX,
+                                            has_flags_index: false,
+                                            flags_scalar_index: 0u64,
+                                            row_index: row_index
+                                        };
+                                        let inserted: MechanismCollectResult = insert_mechanism_keeping_first(pres_out, pres_count, entry);
+                                        transition inserted.status == MECH_COLLECT_OK && inserted.acquisition_count <= pres_out.length {
+                                            true -> walk_rows(profile, input_rows, row_index + 1u64, acq_out, acq_count, pres_out, inserted.acquisition_count),
+                                            false ->
+                                                MechanismCollectResult {
+                                                    status: MECH_COLLECT_BUFFER_TOO_SMALL,
+                                                    acquisition_count: acq_count,
+                                                    preserving_count: pres_count
+                                                }
+                                        }
+                                    },
+                                    false -> walk_rows(profile, input_rows, row_index + 1u64, acq_out, acq_count, pres_out, pres_count)
+                                }
+                            }
+                        }
+                    },
+                    is_windows && mask.kind == |mech|::MECH_KIND_NORMALIZED_FOREIGN && mask.target_profile == profile && !|mech|::digest32_is_zero(@mask.secondary_digest) -> {
+                        transition row.host_handle_effect == HANDLE_EFFECT_ACQUIRE && decl.result_kind == RESULT_KIND_SCALAR && is_matching_integer(
+                                decl.result_is_address,
+                                false,
+                                decl.result_sign,
+                                decl.result_bits,
+                                64u16
+                            ) && decl.param_order_count == 7u64 && decl.param_order_slot5_is_scalar && decl.flags_param_present && is_matching_integer(
+                                decl.flags_is_address,
+                                false,
+                                INT_SIGN_UNSIGNED,
+                                decl.flags_bits,
+                                32u16
+                            ) {
+                            true -> {
+                                let entry: TargetMechanismEntry = TargetMechanismEntry {
+                                    boundary_id: row.boundary_id,
+                                    handle_kind: HANDLE_KIND_WINDOWS_RAW,
+                                    has_flags_index: true,
+                                    flags_scalar_index: decl.flags_scalar_index,
+                                    row_index: row_index
+                                };
+                                let inserted: MechanismCollectResult = insert_mechanism_keeping_first(acq_out, acq_count, entry);
+                                transition inserted.status == MECH_COLLECT_OK && inserted.acquisition_count <= acq_out.length {
+                                    true -> walk_rows(profile, input_rows, row_index + 1u64, acq_out, inserted.acquisition_count, pres_out, pres_count),
+                                    false ->
+                                        MechanismCollectResult {
+                                            status: MECH_COLLECT_BUFFER_TOO_SMALL,
+                                            acquisition_count: acq_count,
+                                            preserving_count: pres_count
+                                        }
+                                }
+                            },
+                            false -> {
+                                transition row.host_handle_effect == HANDLE_EFFECT_PRESERVE {
+                                    true -> {
+                                        let entry: TargetMechanismEntry = TargetMechanismEntry {
+                                            boundary_id: row.boundary_id,
+                                            handle_kind: HANDLE_KIND_WINDOWS_RAW,
+                                            has_flags_index: false,
+                                            flags_scalar_index: 0u64,
+                                            row_index: row_index
+                                        };
+                                        let inserted: MechanismCollectResult = insert_mechanism_keeping_first(pres_out, pres_count, entry);
+                                        transition inserted.status == MECH_COLLECT_OK && inserted.acquisition_count <= pres_out.length {
+                                            true -> walk_rows(profile, input_rows, row_index + 1u64, acq_out, acq_count, pres_out, inserted.acquisition_count),
+                                            false ->
+                                                MechanismCollectResult {
+                                                    status: MECH_COLLECT_BUFFER_TOO_SMALL,
+                                                    acquisition_count: acq_count,
+                                                    preserving_count: pres_count
+                                                }
+                                        }
+                                    },
+                                    false -> walk_rows(profile, input_rows, row_index + 1u64, acq_out, acq_count, pres_out, pres_count)
+                                }
+                            }
+                        }
+                    },
+                    _ -> walk_rows(profile, input_rows, row_index + 1u64, acq_out, acq_count, pres_out, pres_count)
+                }
+            }
+        }
+    }
+}
+
+public machine refine_handle_equality_typed(
+    state: HandleState,
+    handle_kind: u8,
+    is_zero: bool8,
+    is_minus_one: bool8,
+    is_equal: bool8
+) -> HandleState {
+    transition state.tag > HANDLE_INVALID {
+        true -> handle_invalid(),
+        false -> {
+            transition state.tag != HANDLE_PENDING {
+                true -> state,
+                false -> {
+                    transition {
+                        handle_kind == HANDLE_KIND_WINDOWS_RAW -> refine_windows_eq(state, is_zero, is_minus_one, is_equal),
+                        handle_kind == HANDLE_KIND_POSIX -> {
+                            transition is_zero && is_equal {
+                                true -> handle_with_tag(HANDLE_LIVE, state.alias_mask),
+                                false -> state
+                            }
+                        },
+                        _ -> handle_invalid()
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine refine_handle_lt(
+    state: HandleState,
+    handle_kind: u8,
+    const_on_left: bool8,
+    const_value: i64,
+    is_lt: bool8
+) -> HandleState {
+    transition state.tag > HANDLE_INVALID {
+        true -> handle_invalid(),
+        false -> {
+            transition state.tag != HANDLE_PENDING {
+                true -> state,
+                false -> {
+                    transition {
+                        !const_on_left && const_value == 0i64 && handle_kind == HANDLE_KIND_POSIX -> refine_posix_lt_zero(state, is_lt),
+                        const_on_left && const_value == -1i64 && handle_kind == HANDLE_KIND_POSIX -> {
+                            transition is_lt {
+                                true -> handle_with_tag(HANDLE_LIVE, state.alias_mask),
+                                false -> handle_with_tag(HANDLE_FAILED, state.alias_mask)
+                            }
+                        },
+                        const_on_left && const_value == 0i64 && is_lt && (handle_kind == HANDLE_KIND_POSIX || handle_kind == HANDLE_KIND_WINDOWS_RAW) ->
+                            handle_with_tag(HANDLE_LIVE, state.alias_mask),
+                        handle_kind != HANDLE_KIND_POSIX && handle_kind != HANDLE_KIND_WINDOWS_RAW -> handle_invalid(),
+                        _ -> state
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine refine_handle_le(
+    state: HandleState,
+    handle_kind: u8,
+    const_on_left: bool8,
+    const_value: i64,
+    is_le: bool8
+) -> HandleState {
+    transition state.tag > HANDLE_INVALID {
+        true -> handle_invalid(),
+        false -> {
+            transition state.tag != HANDLE_PENDING {
+                true -> state,
+                false -> {
+                    transition {
+                        const_on_left && const_value == 0i64 && handle_kind == HANDLE_KIND_POSIX -> {
+                            transition is_le {
+                                true -> handle_with_tag(HANDLE_LIVE, state.alias_mask),
+                                false -> handle_with_tag(HANDLE_FAILED, state.alias_mask)
+                            }
+                        },
+                        !const_on_left && const_value == -1i64 && handle_kind == HANDLE_KIND_POSIX -> {
+                            transition is_le {
+                                true -> handle_with_tag(HANDLE_FAILED, state.alias_mask),
+                                false -> handle_with_tag(HANDLE_LIVE, state.alias_mask)
+                            }
+                        },
+                        handle_kind != HANDLE_KIND_POSIX && handle_kind != HANDLE_KIND_WINDOWS_RAW -> handle_invalid(),
+                        _ -> state
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine handle_state_contains(
+    state: HandleState,
+    value_id: u64
+) -> bool8 {
+    match state.tag == HANDLE_UNACQUIRED || state.tag >= HANDLE_INVALID || value_id >= MAX_HANDLE_VALUE_SLOTS {
+        true -> false,
+        false -> (state.alias_mask & (1u64 << value_id)) != 0u64
+    }
+}
+
+machine is_handle_released_or_done(
+    tag: u8
+) -> bool8 {
+    tag == HANDLE_RELEASED || tag == HANDLE_DONE
+}
+
+machine is_op_zero_const(
+    ops: @[CfgHandleOp],
+    value_id: u64
+) -> bool8 {
+    let def_index: u64 = find_value_def(ops, value_id, 0u64);
+    transition def_index < ops.length {
+        false -> false,
+        true -> {
+            let def_op: CfgHandleOp = ops[def_index];
+            def_op.kind == CFG_OP_CONST_INT && ((!def_op.const_is_signed && def_op.const_u64 == 0u64) || (def_op.const_is_signed && def_op.const_i64 == 0i64))
+        }
+    }
+}
+
+machine is_op_minus_one_const(
+    ops: @[CfgHandleOp],
+    value_id: u64
+) -> bool8 {
+    let def_index: u64 = find_value_def(ops, value_id, 0u64);
+    transition def_index < ops.length {
+        false -> false,
+        true -> {
+            let def_op: CfgHandleOp = ops[def_index];
+            def_op.kind == CFG_OP_CONST_INT && ((def_op.const_is_signed && def_op.const_i64 == -1i64) || (!def_op.const_is_signed && ((def_op.result_bits == 64u16
+                && def_op.const_u64 == 18446744073709551615u64) || (def_op.result_bits == 32u16 && def_op.const_u64 == 4294967295u64))))
+        }
+    }
+}
+
+machine find_value_def(
+    ops: @[CfgHandleOp],
+    value_id: u64,
+    index: u64
+) -> u64
+    requires index <= ops.length
+    ensures result <= ops.length
+    terminates by ops.length - index {
+    transition value_id == CFG_NO_VALUE || index >= ops.length {
+        true -> ops.length,
+        false -> {
+            transition ops[index].result_id == value_id {
+                true -> index,
+                false -> find_value_def(ops, value_id, index + 1u64)
+            }
+        }
+    }
+}
+
+machine proves_bit_clear_in_ops(
+    ops: @[CfgHandleOp],
+    bits_clear: @[u64],
+    value_id: u64,
+    bit_mask: u64,
+    depth: u8
+) -> bool8
+    requires depth <= 9u8
+    terminates by 9u8 - depth {
+    transition depth > 8u8 || value_id >= MAX_HANDLE_VALUE_SLOTS || value_id >= bits_clear.length {
+        true -> false,
+        false -> {
+            transition (bits_clear[value_id] & bit_mask) == bit_mask {
+                true -> true,
+                false -> {
+                    let def_index: u64 = find_value_def(ops, value_id, 0u64);
+                    transition def_index < ops.length {
+                        false -> false,
+                        true -> {
+                            let def_op: CfgHandleOp = ops[def_index];
+                            transition {
+                                def_op.kind == CFG_OP_CONST_INT -> {
+                                    transition def_op.const_is_signed {
+                                        true -> {
+                                            transition def_op.const_i64 >= 0i64 {
+                                                true -> ((def_op.const_i64 as u64) & bit_mask) == 0u64,
+                                                false -> false
+                                            }
+                                        },
+                                        false -> (def_op.const_u64 & bit_mask) == 0u64
+                                    }
+                                },
+                                def_op.kind == CFG_OP_BIT_AND ->
+                                    proves_bit_clear_in_ops(ops, bits_clear, def_op.left_id, bit_mask, depth + 1u8) || proves_bit_clear_in_ops(
+                                        ops,
+                                        bits_clear,
+                                        def_op.right_id,
+                                        bit_mask,
+                                        depth + 1u8
+                                    ),
+                                def_op.kind == CFG_OP_BIT_OR ->
+                                    proves_bit_clear_in_ops(ops, bits_clear, def_op.left_id, bit_mask, depth + 1u8) && proves_bit_clear_in_ops(
+                                        ops,
+                                        bits_clear,
+                                        def_op.right_id,
+                                        bit_mask,
+                                        depth + 1u8
+                                    ),
+                                def_op.kind == CFG_OP_VIEW -> proves_bit_clear_in_ops(ops, bits_clear, def_op.left_id, bit_mask, depth + 1u8),
+                                _ -> false
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine record_and_zero_fact_into(
+    ops: @[CfgHandleOp],
+    bits_clear: @mutable [u64],
+    value_id: u64
+) {
+    let def_index: u64 = find_value_def(ops, value_id, 0u64);
+    transition def_index < ops.length {
+        false -> {},
+        true -> {
+            let def_op: CfgHandleOp = ops[def_index];
+            transition def_op.kind == CFG_OP_BIT_AND {
+                false -> {},
+                true -> {
+                    let right_def: u64 = find_value_def(ops, def_op.right_id, 0u64);
+                    let left_def: u64 = find_value_def(ops, def_op.left_id, 0u64);
+                    let right_is_u64_const: bool8 = right_def < ops.length && ops[right_def].kind == CFG_OP_CONST_INT && !ops[right_def].const_is_signed
+                        && def_op.left_id < bits_clear.length && def_op.left_id < MAX_HANDLE_VALUE_SLOTS;
+                    transition right_is_u64_const {
+                        true -> {
+                            bits_clear[def_op.left_id] = bits_clear[def_op.left_id] | ops[right_def].const_u64;
+                        },
+                        false -> {
+                            let left_is_u64_const: bool8 = left_def < ops.length && ops[left_def].kind == CFG_OP_CONST_INT && !ops[left_def].const_is_signed
+                                && def_op.right_id < bits_clear.length && def_op.right_id < MAX_HANDLE_VALUE_SLOTS;
+                            transition left_is_u64_const {
+                                true -> {
+                                    bits_clear[def_op.right_id] = bits_clear[def_op.right_id] | ops[left_def].const_u64;
+                                },
+                                false -> {}
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine refine_condition_into(
+    ops: @[CfgHandleOp],
+    acq_meta: @[AcquireSiteInfo],
+    acq_count: u64,
+    handles: @mutable [HandleState],
+    bits_clear: @mutable [u64],
+    condition_id: u64,
+    truth: bool8,
+    depth: u8
+)
+    requires acq_count <= acq_meta.length && acq_count <= handles.length && depth <= 9u8
+    terminates by 9u8 - depth {
+    transition depth > 8u8 {
+        true -> {},
+        false -> {
+            let def_index: u64 = find_value_def(ops, condition_id, 0u64);
+            transition def_index < ops.length {
+                false -> {},
+                true -> {
+                    let def_op: CfgHandleOp = ops[def_index];
+                    transition {
+                        def_op.kind == CFG_OP_BOOL_NOT ->
+                            refine_condition_into(ops, acq_meta, acq_count, handles, bits_clear, def_op.left_id, !truth, depth + 1u8),
+                        def_op.kind == CFG_OP_BOOL_EQ -> {
+                            let left_def: u64 = find_value_def(ops, def_op.left_id, 0u64);
+                            let right_def: u64 = find_value_def(ops, def_op.right_id, 0u64);
+                            let left_is_bool_const: bool8 = left_def < ops.length && ops[left_def].kind == CFG_OP_CONST_BOOL;
+                            transition left_is_bool_const {
+                                true ->
+                                    refine_condition_into(
+                                        ops,
+                                        acq_meta,
+                                        acq_count,
+                                        handles,
+                                        bits_clear,
+                                        def_op.right_id,
+                                        truth == ops[left_def].const_bool,
+                                        depth + 1u8
+                                    ),
+                                false -> {
+                                    let right_is_bool_const: bool8 = right_def < ops.length && ops[right_def].kind == CFG_OP_CONST_BOOL;
+                                    transition right_is_bool_const {
+                                        true ->
+                                            refine_condition_into(
+                                                ops,
+                                                acq_meta,
+                                                acq_count,
+                                                handles,
+                                                bits_clear,
+                                                def_op.left_id,
+                                                truth == ops[right_def].const_bool,
+                                                depth + 1u8
+                                            ),
+                                        false -> {}
+                                    }
+                                }
+                            }
+                        },
+                        def_op.kind == CFG_OP_INT_EQ -> {
+                            let left_zero: bool8 = is_op_zero_const(ops, def_op.left_id);
+                            let right_zero: bool8 = is_op_zero_const(ops, def_op.right_id);
+                            let left_neg1: bool8 = is_op_minus_one_const(ops, def_op.left_id);
+                            let right_neg1: bool8 = is_op_minus_one_const(ops, def_op.right_id);
+                            maybe_record_and_zero(ops, bits_clear, truth, left_zero, right_zero, def_op.left_id, def_op.right_id);
+                            refine_eq_all(acq_meta, acq_count, handles, def_op.left_id, right_zero, right_neg1, truth, 0u64);
+                            refine_eq_all(acq_meta, acq_count, handles, def_op.right_id, left_zero, left_neg1, truth, 0u64);
+                        },
+                        def_op.kind == CFG_OP_INT_LT -> {
+                            let left_def: u64 = find_value_def(ops, def_op.left_id, 0u64);
+                            let right_def: u64 = find_value_def(ops, def_op.right_id, 0u64);
+                            maybe_refine_lt(ops, acq_meta, acq_count, handles, right_def, def_op.left_id, false, truth);
+                            maybe_refine_lt(ops, acq_meta, acq_count, handles, left_def, def_op.right_id, true, truth);
+                        },
+                        def_op.kind == CFG_OP_INT_LE -> {
+                            let left_def: u64 = find_value_def(ops, def_op.left_id, 0u64);
+                            let right_def: u64 = find_value_def(ops, def_op.right_id, 0u64);
+                            maybe_refine_le(ops, acq_meta, acq_count, handles, left_def, def_op.right_id, true, truth);
+                            maybe_refine_le(ops, acq_meta, acq_count, handles, right_def, def_op.left_id, false, truth);
+                        },
+                        def_op.kind <= CFG_OP_OTHER_USE -> {},
+                        def_op.kind > CFG_OP_OTHER_USE -> {}
+                    }
+                }
+            }
+        }
+    }
+
+    machine maybe_record_and_zero(
+        all_ops: @[CfgHandleOp],
+        clear_out: @mutable [u64],
+        truth: bool8,
+        left_zero: bool8,
+        right_zero: bool8,
+        left_id: u64,
+        right_id: u64
+    ) {
+        transition truth && right_zero {
+            true -> record_and_zero_fact_into(all_ops, clear_out, left_id),
+            false -> {
+                transition truth && left_zero {
+                    true -> record_and_zero_fact_into(all_ops, clear_out, right_id),
+                    false -> {}
+                }
+            }
+        }
+    }
+
+    machine maybe_refine_lt(
+        all_ops: @[CfgHandleOp],
+        meta: @[AcquireSiteInfo],
+        count: u64,
+        st_handles: @mutable [HandleState],
+        const_def: u64,
+        candidate_id: u64,
+        const_on_left: bool8,
+        is_lt: bool8
+    )
+        requires count <= meta.length && count <= st_handles.length {
+        transition const_def < all_ops.length && all_ops[const_def].kind == CFG_OP_CONST_INT && all_ops[const_def].const_is_signed {
+            true -> refine_lt_all(meta, count, st_handles, candidate_id, const_on_left, all_ops[const_def].const_i64, is_lt, 0u64),
+            false -> {}
+        }
+    }
+
+    machine maybe_refine_le(
+        all_ops: @[CfgHandleOp],
+        meta: @[AcquireSiteInfo],
+        count: u64,
+        st_handles: @mutable [HandleState],
+        const_def: u64,
+        candidate_id: u64,
+        const_on_left: bool8,
+        is_le: bool8
+    )
+        requires count <= meta.length && count <= st_handles.length {
+        transition const_def < all_ops.length && all_ops[const_def].kind == CFG_OP_CONST_INT && all_ops[const_def].const_is_signed {
+            true -> refine_le_all(meta, count, st_handles, candidate_id, const_on_left, all_ops[const_def].const_i64, is_le, 0u64),
+            false -> {}
+        }
+    }
+
+    machine refine_eq_all(
+        meta: @[AcquireSiteInfo],
+        count: u64,
+        st_handles: @mutable [HandleState],
+        candidate_id: u64,
+        is_zero: bool8,
+        is_minus_one: bool8,
+        is_equal: bool8,
+        index: u64
+    )
+        requires count <= meta.length && count <= st_handles.length && index <= count
+        terminates by count - index {
+        transition index < count {
+            false -> {},
+            true -> {
+                let current: HandleState = st_handles[index];
+                st_handles[index] = match handle_state_contains(current, candidate_id) {
+                    true -> refine_handle_equality_typed(current, meta[index].handle_kind, is_zero, is_minus_one, is_equal),
+                    false -> current
+                };
+                refine_eq_all(meta, count, st_handles, candidate_id, is_zero, is_minus_one, is_equal, index + 1u64)
+            }
+        }
+    }
+
+    machine refine_lt_all(
+        meta: @[AcquireSiteInfo],
+        count: u64,
+        st_handles: @mutable [HandleState],
+        candidate_id: u64,
+        const_on_left: bool8,
+        const_val: i64,
+        is_lt: bool8,
+        index: u64
+    )
+        requires count <= meta.length && count <= st_handles.length && index <= count
+        terminates by count - index {
+        transition index < count {
+            false -> {},
+            true -> {
+                let current: HandleState = st_handles[index];
+                st_handles[index] = match handle_state_contains(current, candidate_id) {
+                    true -> refine_handle_lt(current, meta[index].handle_kind, const_on_left, const_val, is_lt),
+                    false -> current
+                };
+                refine_lt_all(meta, count, st_handles, candidate_id, const_on_left, const_val, is_lt, index + 1u64)
+            }
+        }
+    }
+
+    machine refine_le_all(
+        meta: @[AcquireSiteInfo],
+        count: u64,
+        st_handles: @mutable [HandleState],
+        candidate_id: u64,
+        const_on_left: bool8,
+        const_val: i64,
+        is_le: bool8,
+        index: u64
+    )
+        requires count <= meta.length && count <= st_handles.length && index <= count
+        terminates by count - index {
+        transition index < count {
+            false -> {},
+            true -> {
+                let current: HandleState = st_handles[index];
+                st_handles[index] = match handle_state_contains(current, candidate_id) {
+                    true -> refine_handle_le(current, meta[index].handle_kind, const_on_left, const_val, is_le),
+                    false -> current
+                };
+                refine_le_all(meta, count, st_handles, candidate_id, const_on_left, const_val, is_le, index + 1u64)
+            }
+        }
+    }
+}
+
+machine verify_cfg_file_handle_releases_error(
+    status: u8,
+    acq_count: u64,
+    block_id: u64,
+    op_id: u64
+) -> CfgVerifyResult {
+    CfgVerifyResult {
+        status: status,
+        verified_release_count: 0u64,
+        acquisition_count: acq_count,
+        failed_block: block_id,
+        failed_op: op_id
+    }
+}
+
+machine count_acquire_and_release_ops(
+    ops: @[CfgHandleOp],
+    target_release_boundary: u64,
+    acq_meta: @mutable [AcquireSiteInfo],
+    acq_count: u64,
+    rel_count: u64,
+    op_index: u64,
+    blocks: @[CfgHandleBlock],
+    block_index: u64
+) -> MechanismCollectResult
+    requires op_index <= ops.length && block_index <=
+    blocks.length && acq_count <= acq_meta.length
+    ensures result.acquisition_count <= acq_meta.length
+    terminates by
+    blocks.length - block_index {
+    transition block_index < blocks.length {
+        false -> MechanismCollectResult {
+                status: MECH_COLLECT_OK,
+                acquisition_count: acq_count,
+                preserving_count: rel_count
+            },
+        true -> {
+            let block: CfgHandleBlock = blocks[block_index];
+            transition block.op_start <= ops.length && block.op_count <= ops.length - block.op_start {
+                false -> MechanismCollectResult {
+                        status: MECH_COLLECT_BUFFER_TOO_SMALL,
+                        acquisition_count: acq_count,
+                        preserving_count: rel_count
+                    },
+                true -> {
+                    let block_res: MechanismCollectResult = scan_block_ops(
+                        ops,
+                        target_release_boundary,
+                        acq_meta,
+                        block_index,
+                        block.op_start,
+                        block.op_start + block.op_count,
+                        acq_count,
+                        rel_count
+                    );
+                    transition block_res.status == MECH_COLLECT_OK && block_res.acquisition_count <= acq_meta.length {
+                        true ->
+                            count_acquire_and_release_ops(
+                                ops,
+                                target_release_boundary,
+                                acq_meta,
+                                block_res.acquisition_count,
+                                block_res.preserving_count,
+                                op_index,
+                                blocks,
+                                block_index + 1u64
+                            ),
+                        false -> block_res
+                    }
+                }
+            }
+        }
+    }
+
+    machine scan_block_ops(
+        all_ops: @[CfgHandleOp],
+        target_boundary: u64,
+        meta_out: @mutable [AcquireSiteInfo],
+        owner_block: u64,
+        cur_index: u64,
+        end_index: u64,
+        acqs: u64,
+        rels: u64
+    ) -> MechanismCollectResult
+        requires cur_index <= end_index && end_index <= all_ops.length && acqs <= meta_out.length
+        ensures result.acquisition_count <= meta_out.length
+        terminates by end_index - cur_index {
+        transition cur_index < end_index {
+            false -> MechanismCollectResult {
+                    status: MECH_COLLECT_OK,
+                    acquisition_count: acqs,
+                    preserving_count: rels
+                },
+            true -> {
+                let current_op: CfgHandleOp = all_ops[cur_index];
+                transition current_op.kind == CFG_OP_ACQUIRE {
+                    true -> {
+                        transition acqs < meta_out.length {
+                            false -> MechanismCollectResult {
+                                    status: MECH_COLLECT_BUFFER_TOO_SMALL,
+                                    acquisition_count: acqs,
+                                    preserving_count: rels
+                                },
+                            true -> {
+                                meta_out[acqs] = AcquireSiteInfo {
+                                    block_index: owner_block,
+                                    op_index: cur_index,
+                                    handle_kind: current_op.handle_kind
+                                };
+                                scan_block_ops(all_ops, target_boundary, meta_out, owner_block, cur_index + 1u64, end_index, acqs + 1u64, rels)
+                            }
+                        }
+                    },
+                    false -> {
+                        let next_rels: u64 = match current_op.kind == CFG_OP_RELEASE && current_op.boundary_id == target_boundary && rels < 18446744073709551615u64 {
+                            true -> rels + 1u64,
+                            false -> rels
+                        };
+                        scan_block_ops(all_ops, target_boundary, meta_out, owner_block, cur_index + 1u64, end_index, acqs, next_rels)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine find_acquire_slot(
+    acq_meta: @[AcquireSiteInfo],
+    acq_count: u64,
+    block_index: u64,
+    op_index: u64,
+    scan: u64
+) -> u64
+    requires acq_count <= acq_meta.length && scan <= acq_count
+    ensures result <= acq_count
+    terminates by acq_count - scan {
+    transition scan < acq_count {
+        false -> acq_count,
+        true -> {
+            let info: AcquireSiteInfo = acq_meta[scan];
+            transition info.block_index == block_index && info.op_index == op_index {
+                true -> scan,
+                false -> find_acquire_slot(acq_meta, acq_count, block_index, op_index, scan + 1u64)
+            }
+        }
+    }
+}
+
+// Verifies bounded occurrence-specific file-handle release over a flat CFG:
+// - Caller supplies dynamic slabs sized to the actual CFG (`block_handles` of
+//   length `>= blocks.length * acq_count`, `block_bits` of length
+//   `>= blocks.length * value_count`, `block_bools` of length
+//   `>= blocks.length * value_count`, `block_visited` of length `>= blocks.length`,
+//   `worklist` of length `>= blocks.length * 16 + 64`, `release_seen` of length
+//   `>= ops.length`, and scratch arrays sized `>= acq_count` / `>= value_count`).
+// - Fails closed on unknown op/terminator tags, buffer shortfalls, values `>= 64`,
+//   unproved `FILE_FLAG_DELETE_ON_CLOSE`, double/ambiguous/non-live releases,
+//   use-after-release, escaped handles, leaked handles, invalid handles, or
+//   unreached target release sites.
+public machine verify_cfg_file_handle_releases(
+    blocks: @[CfgHandleBlock],
+    ops: @[CfgHandleOp],
+    entry_block: u64,
+    target_release_boundary: u64,
+    value_count: u64,
+    acq_meta: @mutable [AcquireSiteInfo],
+    block_visited: @mutable [bool8],
+    block_handles: @mutable [HandleState],
+    block_bits: @mutable [u64],
+    block_bools: @mutable [u8],
+    worklist: @mutable [u64],
+    release_seen: @mutable [bool8],
+    cur_handles: @mutable [HandleState],
+    cur_bits: @mutable [u64],
+    cur_bools: @mutable [u8],
+    edge_handles: @mutable [HandleState],
+    edge_bits: @mutable [u64],
+    edge_bools: @mutable [u8]
+) -> CfgVerifyResult {
+    transition blocks.length == 0u64 {
+        true -> verify_cfg_file_handle_releases_error(HVER_ERR_EMPTY_CFG, 0u64, 0u64, 0u64),
+        false -> {
+            transition entry_block >= blocks.length {
+                true -> verify_cfg_file_handle_releases_error(HVER_ERR_BAD_TARGET, 0u64, entry_block, 0u64),
+                false -> {
+                    transition value_count > MAX_HANDLE_VALUE_SLOTS {
+                        true -> verify_cfg_file_handle_releases_error(HVER_ERR_VALUE_OUT_OF_RANGE, 0u64, 0u64, 0u64),
+                        false -> {
+                            let counted: MechanismCollectResult = count_acquire_and_release_ops(
+                                ops,
+                                target_release_boundary,
+                                acq_meta,
+                                0u64,
+                                0u64,
+                                0u64,
+                                blocks,
+                                0u64
+                            );
+                            transition counted.status != MECH_COLLECT_OK {
+                                true -> verify_cfg_file_handle_releases_error(HVER_ERR_BUFFER_TOO_SMALL, counted.acquisition_count, 0u64, 0u64),
+                                false -> {
+                                    let acq_count: u64 = counted.acquisition_count;
+                                    let target_release_count: u64 = counted.preserving_count;
+                                    transition target_release_count == 0u64 {
+                                        true ->
+                                            CfgVerifyResult {
+                                                status: HVER_OK,
+                                                verified_release_count: 0u64,
+                                                acquisition_count: acq_count,
+                                                failed_block: 0u64,
+                                                failed_op: 0u64
+                                            },
+                                        false -> {
+                                            let handles_fit: bool8 = acq_count == 0u64 || (blocks.length > 0u64 && acq_count <= block_handles.length / blocks.length);
+                                            let vals_fit: bool8 = value_count == 0u64 || (blocks.length > 0u64 && value_count <= block_bits.length / blocks.length
+                                                && value_count <= block_bools.length / blocks.length);
+                                            transition handles_fit && vals_fit && blocks.length <= 65536u64 && acq_count <= acq_meta.length && blocks.length <= block_visited.length
+                                                    && ops.length <= release_seen.length && acq_count <= cur_handles.length && acq_count <= edge_handles.length
+                                                    && value_count <= cur_bits.length && value_count <= edge_bits.length && value_count <= cur_bools.length
+                                                    && value_count <= edge_bools.length {
+                                                false -> verify_cfg_file_handle_releases_error(HVER_ERR_BUFFER_TOO_SMALL, acq_count, 0u64, 0u64),
+                                                true -> {
+                                                    let max_steps: u64 = blocks.length * 16u64 + 64u64;
+                                                    transition worklist.length >= max_steps {
+                                                        false -> verify_cfg_file_handle_releases_error(HVER_ERR_BUFFER_TOO_SMALL, acq_count, 0u64, 0u64),
+                                                        true -> {
+                                                            init_bools(block_visited, 0u64, false);
+                                                            init_bools(release_seen, 0u64, false);
+                                                            init_handles(block_handles, 0u64);
+                                                            init_u64s(block_bits, 0u64, 0u64);
+                                                            init_u8s(block_bools, 0u64, BOOL_FACT_UNKNOWN);
+                                                            block_visited[entry_block] = true;
+                                                            worklist[0u64] = entry_block;
+                                                            let loop_status: CfgVerifyResult = run_worklist(
+                                                                blocks,
+                                                                ops,
+                                                                value_count,
+                                                                target_release_boundary,
+                                                                @acq_meta[..],
+                                                                acq_count,
+                                                                block_visited,
+                                                                block_handles,
+                                                                block_bits,
+                                                                block_bools,
+                                                                worklist,
+                                                                0u64,
+                                                                1u64,
+                                                                0u64,
+                                                                max_steps,
+                                                                release_seen,
+                                                                cur_handles,
+                                                                cur_bits,
+                                                                cur_bools,
+                                                                edge_handles,
+                                                                edge_bits,
+                                                                edge_bools
+                                                            );
+                                                            transition loop_status.status != HVER_OK {
+                                                                true -> loop_status,
+                                                                false -> {
+                                                                    let verified: u64 = count_true_bools(@release_seen[..], 0u64, 0u64);
+                                                                    transition verified == target_release_count {
+                                                                        true ->
+                                                                            CfgVerifyResult {
+                                                                                status: HVER_OK,
+                                                                                verified_release_count: verified,
+                                                                                acquisition_count: acq_count,
+                                                                                failed_block: 0u64,
+                                                                                failed_op: 0u64
+                                                                            },
+                                                                        false ->
+                                                                            CfgVerifyResult {
+                                                                                status: HVER_ERR_UNVERIFIED_RELEASE,
+                                                                                verified_release_count: verified,
+                                                                                acquisition_count: acq_count,
+                                                                                failed_block: 0u64,
+                                                                                failed_op: 0u64
+                                                                            }
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine slab_offset_checked(
+        block_index: u64,
+        stride: u64,
+        limit: u64
+    ) -> u64
+        ensures result <= limit {
+        transition block_index == 0u64 || stride == 0u64 {
+            true -> 0u64,
+            false -> mul_bounded(block_index, stride, 0u64, limit)
+        }
+
+        machine mul_bounded(
+            factor: u64,
+            addend: u64,
+            acc: u64,
+            cap: u64
+        ) -> u64
+            requires acc <= cap
+            ensures result <= cap
+            terminates by factor {
+            transition factor == 0u64 {
+                true -> acc,
+                false -> {
+                    let next_acc: u64 = match (factor & 1u64) != 0u64 {
+                        true ->
+                            match addend <= cap - acc {
+                                true -> acc + addend,
+                                false -> cap
+                            },
+                        false -> acc
+                    };
+                    let half_factor: u64 = factor / 2u64;
+                    transition half_factor == 0u64 || next_acc == cap {
+                        true -> next_acc,
+                        false -> {
+                            transition addend <= cap {
+                                false -> cap,
+                                true -> {
+                                    transition addend <= cap - addend {
+                                        true -> mul_bounded(half_factor, addend + addend, next_acc, cap),
+                                        false -> cap
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine init_bools(
+        slice: @mutable [bool8],
+        index: u64,
+        value: bool8
+    )
+        requires index <= slice.length
+        terminates by slice.length - index {
+        transition index < slice.length {
+            false -> {},
+            true -> {
+                slice[index] = value;
+                init_bools(slice, index + 1u64, value)
+            }
+        }
+    }
+
+    machine init_handles(
+        slice: @mutable [HandleState],
+        index: u64
+    )
+        requires index <= slice.length
+        terminates by slice.length - index {
+        transition index < slice.length {
+            false -> {},
+            true -> {
+                slice[index] = handle_unacquired();
+                init_handles(slice, index + 1u64)
+            }
+        }
+    }
+
+    machine init_u64s(
+        slice: @mutable [u64],
+        index: u64,
+        value: u64
+    )
+        requires index <= slice.length
+        terminates by slice.length - index {
+        transition index < slice.length {
+            false -> {},
+            true -> {
+                slice[index] = value;
+                init_u64s(slice, index + 1u64, value)
+            }
+        }
+    }
+
+    machine init_u8s(
+        slice: @mutable [u8],
+        index: u64,
+        value: u8
+    )
+        requires index <= slice.length
+        terminates by slice.length - index {
+        transition index < slice.length {
+            false -> {},
+            true -> {
+                slice[index] = value;
+                init_u8s(slice, index + 1u64, value)
+            }
+        }
+    }
+
+    machine count_true_bools(
+        slice: @[bool8],
+        index: u64,
+        total: u64
+    ) -> u64
+        requires index <= slice.length && total <= index
+        terminates by slice.length - index {
+        transition index < slice.length {
+            false -> total,
+            true -> {
+                let next_total: u64 = match slice[index] {
+                    true -> total + 1u64,
+                    false -> total
+                };
+                count_true_bools(slice, index + 1u64, next_total)
+            }
+        }
+    }
+
+    machine copy_handle_slot(
+        slab: @[HandleState],
+        block_index: u64,
+        acq_count: u64,
+        dest: @mutable [HandleState],
+        index: u64
+    )
+        requires index < dest.length {
+        let base: u64 = slab_offset_checked(block_index, acq_count, slab.length);
+        transition base < slab.length && index < slab.length - base {
+            true -> {
+                dest[index] = slab[base + index];
+            },
+            false -> {}
+        }
+    }
+
+    machine load_block_handles(
+        block_handles_slab: @[HandleState],
+        block_index: u64,
+        acq_count: u64,
+        dest: @mutable [HandleState],
+        index: u64
+    )
+        requires acq_count <= dest.length && index <= acq_count
+        terminates by acq_count - index {
+        transition index < acq_count {
+            false -> {},
+            true -> {
+                copy_handle_slot(block_handles_slab, block_index, acq_count, dest, index);
+                load_block_handles(block_handles_slab, block_index, acq_count, dest, index + 1u64)
+            }
+        }
+    }
+
+    machine copy_u64_slot(
+        slab: @[u64],
+        block_index: u64,
+        val_count: u64,
+        dest: @mutable [u64],
+        index: u64
+    )
+        requires index < dest.length {
+        let base: u64 = slab_offset_checked(block_index, val_count, slab.length);
+        transition base < slab.length && index < slab.length - base {
+            true -> {
+                dest[index] = slab[base + index];
+            },
+            false -> {}
+        }
+    }
+
+    machine load_block_u64s(
+        slab: @[u64],
+        block_index: u64,
+        val_count: u64,
+        dest: @mutable [u64],
+        index: u64
+    )
+        requires val_count <= dest.length && index <= val_count
+        terminates by val_count - index {
+        transition index < val_count {
+            false -> {},
+            true -> {
+                copy_u64_slot(slab, block_index, val_count, dest, index);
+                load_block_u64s(slab, block_index, val_count, dest, index + 1u64)
+            }
+        }
+    }
+
+    machine copy_u8_slot(
+        slab: @[u8],
+        block_index: u64,
+        val_count: u64,
+        dest: @mutable [u8],
+        index: u64
+    )
+        requires index < dest.length {
+        let base: u64 = slab_offset_checked(block_index, val_count, slab.length);
+        transition base < slab.length && index < slab.length - base {
+            true -> {
+                dest[index] = slab[base + index];
+            },
+            false -> {}
+        }
+    }
+
+    machine load_block_u8s(
+        slab: @[u8],
+        block_index: u64,
+        val_count: u64,
+        dest: @mutable [u8],
+        index: u64
+    )
+        requires val_count <= dest.length && index <= val_count
+        terminates by val_count - index {
+        transition index < val_count {
+            false -> {},
+            true -> {
+                copy_u8_slot(slab, block_index, val_count, dest, index);
+                load_block_u8s(slab, block_index, val_count, dest, index + 1u64)
+            }
+        }
+    }
+
+    machine copy_handles(
+        src: @[HandleState],
+        dest: @mutable [HandleState],
+        count: u64,
+        index: u64
+    )
+        requires count <= src.length && count <= dest.length && index <= count
+        terminates by count - index {
+        transition index < count {
+            false -> {},
+            true -> {
+                dest[index] = src[index];
+                copy_handles(src, dest, count, index + 1u64)
+            }
+        }
+    }
+
+    machine copy_u64s(
+        src: @[u64],
+        dest: @mutable [u64],
+        count: u64,
+        index: u64
+    )
+        requires count <= src.length && count <= dest.length && index <= count
+        terminates by count - index {
+        transition index < count {
+            false -> {},
+            true -> {
+                dest[index] = src[index];
+                copy_u64s(src, dest, count, index + 1u64)
+            }
+        }
+    }
+
+    machine copy_u8s(
+        src: @[u8],
+        dest: @mutable [u8],
+        count: u64,
+        index: u64
+    )
+        requires count <= src.length && count <= dest.length && index <= count
+        terminates by count - index {
+        transition index < count {
+            false -> {},
+            true -> {
+                dest[index] = src[index];
+                copy_u8s(src, dest, count, index + 1u64)
+            }
+        }
+    }
+
+    machine add_param_alias(
+        handles: @mutable [HandleState],
+        acq_count: u64,
+        bits_clear: @mutable [u64],
+        arg_id: u64,
+        param_id: u64,
+        index: u64
+    )
+        requires acq_count <= handles.length && index <= acq_count
+        terminates by acq_count - index {
+        transition arg_id == CFG_NO_VALUE || param_id == CFG_NO_VALUE || arg_id >= MAX_HANDLE_VALUE_SLOTS || param_id >= MAX_HANDLE_VALUE_SLOTS {
+            true -> {},
+            false -> {
+                transition index < acq_count {
+                    false -> {
+                        transition arg_id < bits_clear.length && param_id < bits_clear.length {
+                            true -> {
+                                bits_clear[param_id] = bits_clear[param_id] | bits_clear[arg_id];
+                            },
+                            false -> {}
+                        }
+                    },
+                    true -> {
+                        let current: HandleState = handles[index];
+                        handles[index] = match handle_state_contains(current, arg_id) {
+                            true ->
+                                HandleState {
+                                    tag: current.tag,
+                                    alias_mask: current.alias_mask | (1u64 << param_id),
+                                    not_zero: current.not_zero,
+                                    not_minus_one: current.not_minus_one
+                                },
+                            false -> current
+                        };
+                        add_param_alias(handles, acq_count, bits_clear, arg_id, param_id, index + 1u64)
+                    }
+                }
+            }
+        }
+    }
+
+    machine merge_into_block(
+        target_block: u64,
+        acq_count: u64,
+        val_count: u64,
+        visited: @mutable [bool8],
+        handles_slab: @mutable [HandleState],
+        bits_slab: @mutable [u64],
+        bools_slab: @mutable [u8],
+        in_handles: @[HandleState],
+        in_bits: @[u64],
+        in_bools: @[u8]
+    ) -> bool8
+        requires target_block < visited.length && acq_count <= in_handles.length && val_count <= in_bits.length && val_count <= in_bools.length {
+        transition !visited[target_block] {
+            true -> {
+                visited[target_block] = true;
+                store_handles(handles_slab, target_block, acq_count, in_handles, 0u64);
+                store_u64s(bits_slab, target_block, val_count, in_bits, 0u64);
+                store_u8s(bools_slab, target_block, val_count, in_bools, 0u64);
+                true
+            },
+            false -> {
+                let changed_handles: bool8 = join_handles(handles_slab, target_block, acq_count, in_handles, 0u64, false);
+                let changed_bits: bool8 = join_bits(bits_slab, target_block, val_count, in_bits, 0u64, false);
+                let changed_bools: bool8 = join_bools(bools_slab, target_block, val_count, in_bools, 0u64, false);
+                changed_handles || changed_bits || changed_bools
+            }
+        }
+
+        machine store_handle_slot(
+            slab: @mutable [HandleState],
+            blk: u64,
+            count: u64,
+            src: @[HandleState],
+            index: u64
+        )
+            requires index < src.length {
+            let base: u64 = slab_offset_checked(blk, count, slab.length);
+            transition base < slab.length && index < slab.length - base {
+                true -> {
+                    slab[base + index] = src[index];
+                },
+                false -> {}
+            }
+        }
+
+        machine store_handles(
+            slab: @mutable [HandleState],
+            blk: u64,
+            count: u64,
+            src: @[HandleState],
+            index: u64
+        )
+            requires count <= src.length && index <= count
+            terminates by count - index {
+            transition index < count {
+                false -> {},
+                true -> {
+                    store_handle_slot(slab, blk, count, src, index);
+                    store_handles(slab, blk, count, src, index + 1u64)
+                }
+            }
+        }
+
+        machine store_u64_slot(
+            slab: @mutable [u64],
+            blk: u64,
+            count: u64,
+            src: @[u64],
+            index: u64
+        )
+            requires index < src.length {
+            let base: u64 = slab_offset_checked(blk, count, slab.length);
+            transition base < slab.length && index < slab.length - base {
+                true -> {
+                    slab[base + index] = src[index];
+                },
+                false -> {}
+            }
+        }
+
+        machine store_u64s(
+            slab: @mutable [u64],
+            blk: u64,
+            count: u64,
+            src: @[u64],
+            index: u64
+        )
+            requires count <= src.length && index <= count
+            terminates by count - index {
+            transition index < count {
+                false -> {},
+                true -> {
+                    store_u64_slot(slab, blk, count, src, index);
+                    store_u64s(slab, blk, count, src, index + 1u64)
+                }
+            }
+        }
+
+        machine store_u8_slot(
+            slab: @mutable [u8],
+            blk: u64,
+            count: u64,
+            src: @[u8],
+            index: u64
+        )
+            requires index < src.length {
+            let base: u64 = slab_offset_checked(blk, count, slab.length);
+            transition base < slab.length && index < slab.length - base {
+                true -> {
+                    slab[base + index] = src[index];
+                },
+                false -> {}
+            }
+        }
+
+        machine store_u8s(
+            slab: @mutable [u8],
+            blk: u64,
+            count: u64,
+            src: @[u8],
+            index: u64
+        )
+            requires count <= src.length && index <= count
+            terminates by count - index {
+            transition index < count {
+                false -> {},
+                true -> {
+                    store_u8_slot(slab, blk, count, src, index);
+                    store_u8s(slab, blk, count, src, index + 1u64)
+                }
+            }
+        }
+
+        machine join_handles(
+            slab: @mutable [HandleState],
+            blk: u64,
+            count: u64,
+            src: @[HandleState],
+            index: u64,
+            changed: bool8
+        ) -> bool8
+            requires count <= src.length && index <= count
+            terminates by count - index {
+            transition index < count {
+                false -> changed,
+                true -> {
+                    let base: u64 = slab_offset_checked(blk, count, slab.length);
+                    let next_changed: bool8 = match base < slab.length && index < slab.length - base {
+                        false -> changed,
+                        true -> {
+                            let existing: HandleState = slab[base + index];
+                            let joined: HandleState = handle_state_join(existing, src[index]);
+                            match !handle_state_eq(existing, joined) {
+                                true -> {
+                                    slab[base + index] = joined;
+                                    true
+                                },
+                                false -> changed
+                            }
+                        }
+                    };
+                    join_handles(slab, blk, count, src, index + 1u64, next_changed)
+                }
+            }
+        }
+
+        machine join_bits(
+            slab: @mutable [u64],
+            blk: u64,
+            count: u64,
+            src: @[u64],
+            index: u64,
+            changed: bool8
+        ) -> bool8
+            requires count <= src.length && index <= count
+            terminates by count - index {
+            transition index < count {
+                false -> changed,
+                true -> {
+                    let base: u64 = slab_offset_checked(blk, count, slab.length);
+                    let next_changed: bool8 = match base < slab.length && index < slab.length - base {
+                        false -> changed,
+                        true -> {
+                            let existing: u64 = slab[base + index];
+                            let joined: u64 = existing & src[index];
+                            match joined != existing {
+                                true -> {
+                                    slab[base + index] = joined;
+                                    true
+                                },
+                                false -> changed
+                            }
+                        }
+                    };
+                    join_bits(slab, blk, count, src, index + 1u64, next_changed)
+                }
+            }
+        }
+
+        machine join_bools(
+            slab: @mutable [u8],
+            blk: u64,
+            count: u64,
+            src: @[u8],
+            index: u64,
+            changed: bool8
+        ) -> bool8
+            requires count <= src.length && index <= count
+            terminates by count - index {
+            transition index < count {
+                false -> changed,
+                true -> {
+                    let base: u64 = slab_offset_checked(blk, count, slab.length);
+                    let next_changed: bool8 = match base < slab.length && index < slab.length - base {
+                        false -> changed,
+                        true -> {
+                            let existing: u8 = slab[base + index];
+                            let joined: u8 = match existing == src[index] {
+                                true -> existing,
+                                false -> BOOL_FACT_UNKNOWN
+                            };
+                            match joined != existing {
+                                true -> {
+                                    slab[base + index] = joined;
+                                    true
+                                },
+                                false -> changed
+                            }
+                        }
+                    };
+                    join_bools(slab, blk, count, src, index + 1u64, next_changed)
+                }
+            }
+        }
+    }
+
+    machine set_bool_fact(
+        bools: @mutable [u8],
+        value_id: u64,
+        fact: u8
+    ) {
+        transition value_id < bools.length {
+            true -> {
+                bools[value_id] = fact;
+            },
+            false -> {}
+        }
+    }
+
+    machine push_edge(
+        all_blocks: @[CfgHandleBlock],
+        target_block: u64,
+        arg_id: u64,
+        acq_count: u64,
+        val_count: u64,
+        visited: @mutable [bool8],
+        handles_slab: @mutable [HandleState],
+        bits_slab: @mutable [u64],
+        bools_slab: @mutable [u8],
+        in_handles: @mutable [HandleState],
+        in_bits: @mutable [u64],
+        in_bools: @mutable [u8],
+        wl: @mutable [u64],
+        tail: u64
+    ) -> u64
+        requires acq_count <= in_handles.length && val_count <= in_bits.length && val_count <= in_bools.length && tail <= wl.length
+        ensures result >= tail && result <= wl.length {
+        transition target_block < all_blocks.length && target_block < visited.length {
+            false -> tail,
+            true -> {
+                let param_id: u64 = all_blocks[target_block].param_id;
+                add_param_alias(in_handles, acq_count, in_bits, arg_id, param_id, 0u64);
+                let changed: bool8 = merge_into_block(
+                    target_block,
+                    acq_count,
+                    val_count,
+                    visited,
+                    handles_slab,
+                    bits_slab,
+                    bools_slab,
+                    @in_handles[..],
+                    @in_bits[..],
+                    @in_bools[..]
+                );
+                transition changed && tail < wl.length {
+                    true -> {
+                        wl[tail] = target_block;
+                        tail + 1u64
+                    },
+                    false -> tail
+                }
+            }
+        }
+    }
+
+    machine find_unique_matching_handle(
+        handles: @[HandleState],
+        acq_count: u64,
+        value_id: u64,
+        index: u64,
+        found_slot: u64,
+        found_count: u64
+    ) -> u64
+        requires acq_count <= handles.length && index <= acq_count && found_count <= index
+        terminates by acq_count - index {
+        // Returns slot index if unique match, acq_count if 0 matches, acq_count + 1 if ambiguous (> 1).
+        transition index < acq_count {
+            false -> {
+                match found_count {
+                    1u64 -> found_slot,
+                    0u64 -> acq_count,
+                    _ ->
+                        match acq_count < 18446744073709551615u64 {
+                            true -> acq_count + 1u64,
+                            false -> acq_count
+                        }
+                }
+            },
+            true -> {
+                transition handle_state_contains(handles[index], value_id) {
+                    true -> find_unique_matching_handle(handles, acq_count, value_id, index + 1u64, index, found_count + 1u64),
+                    false -> find_unique_matching_handle(handles, acq_count, value_id, index + 1u64, found_slot, found_count)
+                }
+            }
+        }
+    }
+
+    machine check_op_view(
+        handles: @mutable [HandleState],
+        acq_count: u64,
+        operand_id: u64,
+        operand_bits: u16,
+        result_id: u64,
+        result_bits: u16,
+        index: u64
+    ) -> u8
+        requires acq_count <= handles.length && index <= acq_count
+        terminates by acq_count - index {
+        transition index < acq_count {
+            false -> HVER_OK,
+            true -> {
+                let current: HandleState = handles[index];
+                transition !handle_state_contains(current, operand_id) {
+                    true -> check_op_view(handles, acq_count, operand_id, operand_bits, result_id, result_bits, index + 1u64),
+                    false -> {
+                        transition is_handle_released_or_done(current.tag) {
+                            true -> HVER_ERR_USE_AFTER_RELEASE,
+                            false -> {
+                                transition operand_bits != result_bits || result_id >= MAX_HANDLE_VALUE_SLOTS {
+                                    true -> {
+                                        handles[index] = handle_invalid();
+                                        check_op_view(handles, acq_count, operand_id, operand_bits, result_id, result_bits, index + 1u64)
+                                    },
+                                    false -> {
+                                        handles[index] = match current.tag == HANDLE_PENDING || current.tag == HANDLE_LIVE || current.tag == HANDLE_FAILED {
+                                            true ->
+                                                HandleState {
+                                                    tag: current.tag,
+                                                    alias_mask: current.alias_mask | (1u64 << result_id),
+                                                    not_zero: current.not_zero,
+                                                    not_minus_one: current.not_minus_one
+                                                },
+                                            false -> handle_invalid()
+                                        };
+                                        check_op_view(handles, acq_count, operand_id, operand_bits, result_id, result_bits, index + 1u64)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine check_op_compare(
+        handles: @[HandleState],
+        acq_count: u64,
+        left_id: u64,
+        right_id: u64,
+        index: u64
+    ) -> u8
+        requires acq_count <= handles.length && index <= acq_count
+        terminates by acq_count - index {
+        transition index < acq_count {
+            false -> HVER_OK,
+            true -> {
+                let current: HandleState = handles[index];
+                transition is_handle_released_or_done(current.tag) && (handle_state_contains(current, left_id) || handle_state_contains(current, right_id)) {
+                    true -> HVER_ERR_USE_AFTER_RELEASE,
+                    false -> check_op_compare(handles, acq_count, left_id, right_id, index + 1u64)
+                }
+            }
+        }
+    }
+
+    machine check_op_preserve(
+        handles: @mutable [HandleState],
+        acq_count: u64,
+        first_arg: u64,
+        second_arg: u64,
+        index: u64
+    ) -> u8
+        requires acq_count <= handles.length && index <= acq_count
+        terminates by acq_count - index {
+        transition index < acq_count {
+            false -> HVER_OK,
+            true -> {
+                let current: HandleState = handles[index];
+                transition handle_state_contains(current, first_arg) || handle_state_contains(current, second_arg) {
+                    false -> check_op_preserve(handles, acq_count, first_arg, second_arg, index + 1u64),
+                    true -> {
+                        transition current.tag == HANDLE_LIVE {
+                            true -> check_op_preserve(handles, acq_count, first_arg, second_arg, index + 1u64),
+                            false -> {
+                                transition is_handle_released_or_done(current.tag) {
+                                    true -> HVER_ERR_USE_AFTER_RELEASE,
+                                    false -> {
+                                        handles[index] = handle_invalid();
+                                        check_op_preserve(handles, acq_count, first_arg, second_arg, index + 1u64)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine check_op_other_use(
+        handles: @mutable [HandleState],
+        acq_count: u64,
+        first_arg: u64,
+        second_arg: u64,
+        third_arg: u64,
+        index: u64
+    ) -> u8
+        requires acq_count <= handles.length && index <= acq_count
+        terminates by acq_count - index {
+        transition index < acq_count {
+            false -> HVER_OK,
+            true -> {
+                let current: HandleState = handles[index];
+                transition handle_state_contains(current, first_arg) || handle_state_contains(current, second_arg) || handle_state_contains(current, third_arg) {
+                    false -> check_op_other_use(handles, acq_count, first_arg, second_arg, third_arg, index + 1u64),
+                    true -> {
+                        transition is_handle_released_or_done(current.tag) {
+                            true -> HVER_ERR_USE_AFTER_RELEASE,
+                            false -> {
+                                handles[index] = handle_invalid();
+                                check_op_other_use(handles, acq_count, first_arg, second_arg, third_arg, index + 1u64)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine check_return_handles(
+        handles: @[HandleState],
+        acq_count: u64,
+        check_return_value: bool8,
+        return_value: u64,
+        index: u64
+    ) -> u8
+        requires acq_count <= handles.length && index <= acq_count
+        terminates by acq_count - index {
+        transition index < acq_count {
+            false -> HVER_OK,
+            true -> {
+                let current: HandleState = handles[index];
+                transition check_return_value && handle_state_contains(current, return_value) {
+                    true -> HVER_ERR_ESCAPED_HANDLE,
+                    false -> {
+                        transition current.tag == HANDLE_LIVE || current.tag == HANDLE_PENDING {
+                            true -> HVER_ERR_LEAKED_HANDLE,
+                            false -> {
+                                transition current.tag == HANDLE_INVALID || current.tag > HANDLE_INVALID {
+                                    true -> HVER_ERR_HANDLE_INVALID,
+                                    false -> check_return_handles(handles, acq_count, check_return_value, return_value, index + 1u64)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine check_invoke_no_normal_handles(
+        handles: @[HandleState],
+        acq_count: u64,
+        arg0: u64,
+        arg1: u64,
+        index: u64
+    ) -> u8
+        requires acq_count <= handles.length && index <= acq_count
+        terminates by acq_count - index {
+        transition index < acq_count {
+            false -> HVER_OK,
+            true -> {
+                let current: HandleState = handles[index];
+                transition handle_state_contains(current, arg0) || handle_state_contains(current, arg1) {
+                    true -> HVER_ERR_ESCAPED_HANDLE,
+                    false -> check_invoke_no_normal_handles(handles, acq_count, arg0, arg1, index + 1u64)
+                }
+            }
+        }
+    }
+
+    machine step_block_ops(
+        all_ops: @[CfgHandleOp],
+        target_boundary: u64,
+        meta: @[AcquireSiteInfo],
+        acq_count: u64,
+        block_index: u64,
+        op_index: u64,
+        end_index: u64,
+        handles: @mutable [HandleState],
+        bits: @[u64],
+        rel_seen: @mutable [bool8]
+    ) -> CfgVerifyResult
+        requires op_index <= end_index
+            && end_index <= all_ops.length
+            && acq_count <= meta.length
+            && acq_count <= handles.length
+            && all_ops.length <= rel_seen.length
+        terminates by end_index - op_index {
+        transition op_index < end_index {
+            false -> CfgVerifyResult {
+                    status: HVER_OK,
+                    verified_release_count: 0u64,
+                    acquisition_count: acq_count,
+                    failed_block: 0u64,
+                    failed_op: 0u64
+                },
+            true -> {
+                let current_op: CfgHandleOp = all_ops[op_index];
+                transition {
+                    current_op.kind == CFG_OP_NOOP ->
+                        step_block_ops(all_ops, target_boundary, meta, acq_count, block_index, op_index + 1u64, end_index, handles, bits, rel_seen),
+                    current_op.kind == CFG_OP_CONST_INT ->
+                        step_block_ops(all_ops, target_boundary, meta, acq_count, block_index, op_index + 1u64, end_index, handles, bits, rel_seen),
+                    current_op.kind == CFG_OP_CONST_BOOL ->
+                        step_block_ops(all_ops, target_boundary, meta, acq_count, block_index, op_index + 1u64, end_index, handles, bits, rel_seen),
+                    current_op.kind == CFG_OP_RELEASE -> {
+                        transition current_op.boundary_id == target_boundary {
+                            false -> {
+                                let status: u8 = check_op_other_use(handles, acq_count, current_op.left_id, current_op.right_id, current_op.extra_arg_id, 0u64);
+                                transition status == HVER_OK {
+                                    true ->
+                                        step_block_ops(
+                                            all_ops,
+                                            target_boundary,
+                                            meta,
+                                            acq_count,
+                                            block_index,
+                                            op_index + 1u64,
+                                            end_index,
+                                            handles,
+                                            bits,
+                                            rel_seen
+                                        ),
+                                    false -> verify_cfg_file_handle_releases_error(status, acq_count, block_index, current_op.op_id)
+                                }
+                            },
+                            true -> {
+                                transition current_op.structural_arg_count != 0u64 || current_op.scalar_arg_count != 1u64 {
+                                    true -> verify_cfg_file_handle_releases_error(HVER_ERR_UNEXPECTED_RELEASE_ARGS, acq_count, block_index, current_op.op_id),
+                                    false -> {
+                                        let slot: u64 = find_unique_matching_handle(@handles[..], acq_count, current_op.left_id, 0u64, 0u64, 0u64);
+                                        transition {
+                                            slot > acq_count ->
+                                                verify_cfg_file_handle_releases_error(HVER_ERR_RELEASE_AMBIGUOUS, acq_count, block_index, current_op.op_id),
+                                            slot == acq_count ->
+                                                verify_cfg_file_handle_releases_error(HVER_ERR_RELEASE_NOT_LIVE, acq_count, block_index, current_op.op_id),
+                                            handles[slot].tag == HANDLE_LIVE -> {
+                                                let aliases: u64 = handles[slot].alias_mask;
+                                                handles[slot] = handle_with_tag(HANDLE_RELEASED, aliases);
+                                                rel_seen[op_index] = true;
+                                                step_block_ops(
+                                                    all_ops,
+                                                    target_boundary,
+                                                    meta,
+                                                    acq_count,
+                                                    block_index,
+                                                    op_index + 1u64,
+                                                    end_index,
+                                                    handles,
+                                                    bits,
+                                                    rel_seen
+                                                )
+                                            },
+                                            is_handle_released_or_done(handles[slot].tag) ->
+                                                verify_cfg_file_handle_releases_error(HVER_ERR_USE_AFTER_RELEASE, acq_count, block_index, current_op.op_id),
+                                            _ -> verify_cfg_file_handle_releases_error(HVER_ERR_RELEASE_NOT_LIVE, acq_count, block_index, current_op.op_id)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    },
+                    current_op.kind == CFG_OP_ACQUIRE -> {
+                        transition current_op.result_id >= MAX_HANDLE_VALUE_SLOTS {
+                            true -> verify_cfg_file_handle_releases_error(HVER_ERR_VALUE_OUT_OF_RANGE, acq_count, block_index, current_op.op_id),
+                            false -> {
+                                transition current_op.has_flags_value && !proves_bit_clear_in_ops(
+                                        all_ops,
+                                        bits,
+                                        current_op.flags_value_id,
+                                        FILE_FLAG_DELETE_ON_CLOSE,
+                                        0u8
+                                    ) {
+                                    true -> verify_cfg_file_handle_releases_error(HVER_ERR_DELETE_ON_CLOSE_UNPROVED, acq_count, block_index, current_op.op_id),
+                                    false -> {
+                                        let slot: u64 = find_acquire_slot(meta, acq_count, block_index, op_index, 0u64);
+                                        transition slot < acq_count {
+                                            false -> verify_cfg_file_handle_releases_error(HVER_ERR_HANDLE_INVALID, acq_count, block_index, current_op.op_id),
+                                            true -> {
+                                                let existing: HandleState = handles[slot];
+                                                handles[slot] = match existing.tag == HANDLE_LIVE || existing.tag == HANDLE_PENDING {
+                                                    true -> handle_invalid(),
+                                                    false -> handle_pending(1u64 << current_op.result_id, false, false)
+                                                };
+                                                step_block_ops(
+                                                    all_ops,
+                                                    target_boundary,
+                                                    meta,
+                                                    acq_count,
+                                                    block_index,
+                                                    op_index + 1u64,
+                                                    end_index,
+                                                    handles,
+                                                    bits,
+                                                    rel_seen
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    },
+                    current_op.kind == CFG_OP_VIEW -> {
+                        let status: u8 = check_op_view(
+                            handles,
+                            acq_count,
+                            current_op.left_id,
+                            current_op.left_bits,
+                            current_op.result_id,
+                            current_op.result_bits,
+                            0u64
+                        );
+                        transition status == HVER_OK {
+                            true -> step_block_ops(all_ops, target_boundary, meta, acq_count, block_index, op_index + 1u64, end_index, handles, bits, rel_seen),
+                            false -> verify_cfg_file_handle_releases_error(status, acq_count, block_index, current_op.op_id)
+                        }
+                    },
+                    current_op.kind == CFG_OP_INT_EQ -> {
+                        let status: u8 = check_op_compare(@handles[..], acq_count, current_op.left_id, current_op.right_id, 0u64);
+                        transition status == HVER_OK {
+                            true -> step_block_ops(all_ops, target_boundary, meta, acq_count, block_index, op_index + 1u64, end_index, handles, bits, rel_seen),
+                            false -> verify_cfg_file_handle_releases_error(status, acq_count, block_index, current_op.op_id)
+                        }
+                    },
+                    current_op.kind == CFG_OP_INT_LT -> {
+                        let status: u8 = check_op_compare(@handles[..], acq_count, current_op.left_id, current_op.right_id, 0u64);
+                        transition status == HVER_OK {
+                            true -> step_block_ops(all_ops, target_boundary, meta, acq_count, block_index, op_index + 1u64, end_index, handles, bits, rel_seen),
+                            false -> verify_cfg_file_handle_releases_error(status, acq_count, block_index, current_op.op_id)
+                        }
+                    },
+                    current_op.kind == CFG_OP_INT_LE -> {
+                        let status: u8 = check_op_compare(@handles[..], acq_count, current_op.left_id, current_op.right_id, 0u64);
+                        transition status == HVER_OK {
+                            true -> step_block_ops(all_ops, target_boundary, meta, acq_count, block_index, op_index + 1u64, end_index, handles, bits, rel_seen),
+                            false -> verify_cfg_file_handle_releases_error(status, acq_count, block_index, current_op.op_id)
+                        }
+                    },
+                    current_op.kind == CFG_OP_PRESERVE -> {
+                        let status: u8 = check_op_preserve(handles, acq_count, current_op.left_id, current_op.extra_arg_id, 0u64);
+                        transition status == HVER_OK {
+                            true -> step_block_ops(all_ops, target_boundary, meta, acq_count, block_index, op_index + 1u64, end_index, handles, bits, rel_seen),
+                            false -> verify_cfg_file_handle_releases_error(status, acq_count, block_index, current_op.op_id)
+                        }
+                    },
+                    current_op.kind == CFG_OP_BIT_AND -> {
+                        let status: u8 = check_op_other_use(handles, acq_count, current_op.left_id, current_op.right_id, current_op.extra_arg_id, 0u64);
+                        transition status == HVER_OK {
+                            true -> step_block_ops(all_ops, target_boundary, meta, acq_count, block_index, op_index + 1u64, end_index, handles, bits, rel_seen),
+                            false -> verify_cfg_file_handle_releases_error(status, acq_count, block_index, current_op.op_id)
+                        }
+                    },
+                    current_op.kind == CFG_OP_BIT_OR -> {
+                        let status: u8 = check_op_other_use(handles, acq_count, current_op.left_id, current_op.right_id, current_op.extra_arg_id, 0u64);
+                        transition status == HVER_OK {
+                            true -> step_block_ops(all_ops, target_boundary, meta, acq_count, block_index, op_index + 1u64, end_index, handles, bits, rel_seen),
+                            false -> verify_cfg_file_handle_releases_error(status, acq_count, block_index, current_op.op_id)
+                        }
+                    },
+                    current_op.kind == CFG_OP_BOOL_NOT -> {
+                        let status: u8 = check_op_other_use(handles, acq_count, current_op.left_id, current_op.right_id, current_op.extra_arg_id, 0u64);
+                        transition status == HVER_OK {
+                            true -> step_block_ops(all_ops, target_boundary, meta, acq_count, block_index, op_index + 1u64, end_index, handles, bits, rel_seen),
+                            false -> verify_cfg_file_handle_releases_error(status, acq_count, block_index, current_op.op_id)
+                        }
+                    },
+                    current_op.kind == CFG_OP_BOOL_EQ -> {
+                        let status: u8 = check_op_other_use(handles, acq_count, current_op.left_id, current_op.right_id, current_op.extra_arg_id, 0u64);
+                        transition status == HVER_OK {
+                            true -> step_block_ops(all_ops, target_boundary, meta, acq_count, block_index, op_index + 1u64, end_index, handles, bits, rel_seen),
+                            false -> verify_cfg_file_handle_releases_error(status, acq_count, block_index, current_op.op_id)
+                        }
+                    },
+                    current_op.kind == CFG_OP_OTHER_USE -> {
+                        let status: u8 = check_op_other_use(handles, acq_count, current_op.left_id, current_op.right_id, current_op.extra_arg_id, 0u64);
+                        transition status == HVER_OK {
+                            true -> step_block_ops(all_ops, target_boundary, meta, acq_count, block_index, op_index + 1u64, end_index, handles, bits, rel_seen),
+                            false -> verify_cfg_file_handle_releases_error(status, acq_count, block_index, current_op.op_id)
+                        }
+                    },
+                    _ -> verify_cfg_file_handle_releases_error(HVER_ERR_UNKNOWN_OP, acq_count, block_index, current_op.op_id)
+                }
+            }
+        }
+    }
+
+    machine run_worklist(
+        all_blocks: @[CfgHandleBlock],
+        all_ops: @[CfgHandleOp],
+        val_count: u64,
+        target_boundary: u64,
+        meta: @[AcquireSiteInfo],
+        acq_count: u64,
+        visited: @mutable [bool8],
+        handles_slab: @mutable [HandleState],
+        bits_slab: @mutable [u64],
+        bools_slab: @mutable [u8],
+        wl: @mutable [u64],
+        head: u64,
+        tail: u64,
+        steps: u64,
+        max_steps: u64,
+        rel_seen: @mutable [bool8],
+        ch: @mutable [HandleState],
+        cb: @mutable [u64],
+        cf: @mutable [u8],
+        eh: @mutable [HandleState],
+        eb: @mutable [u64],
+        ef: @mutable [u8]
+    ) -> CfgVerifyResult
+        requires head <= tail
+            && tail <= wl.length
+            && steps <= max_steps
+            && all_blocks.length <= visited.length
+            && acq_count <= meta.length
+            && acq_count <= ch.length
+            && acq_count <= eh.length
+            && val_count <= cb.length
+            && val_count <= eb.length
+            && val_count <= cf.length
+            && val_count <= ef.length
+            && all_ops.length <= rel_seen.length
+        terminates by max_steps - steps {
+        transition head < tail {
+            false -> CfgVerifyResult {
+                    status: HVER_OK,
+                    verified_release_count: 0u64,
+                    acquisition_count: acq_count,
+                    failed_block: 0u64,
+                    failed_op: 0u64
+                },
+            true -> {
+                transition steps >= max_steps {
+                    true -> verify_cfg_file_handle_releases_error(HVER_ERR_STEP_LIMIT, acq_count, 0u64, 0u64),
+                    false -> {
+                        let block_index: u64 = wl[head];
+                        transition block_index < all_blocks.length && block_index < visited.length {
+                            false -> verify_cfg_file_handle_releases_error(HVER_ERR_BAD_TARGET, acq_count, block_index, 0u64),
+                            true -> {
+                                transition visited[block_index] {
+                                    false -> verify_cfg_file_handle_releases_error(HVER_ERR_BAD_TARGET, acq_count, block_index, 0u64),
+                                    true -> {
+                                        let block: CfgHandleBlock = all_blocks[block_index];
+                                        let op_start: u64 = block.op_start;
+                                        let op_count: u64 = block.op_count;
+                                        transition op_start <= all_ops.length {
+                                            false -> verify_cfg_file_handle_releases_error(HVER_ERR_BAD_BLOCK_RANGE, acq_count, block_index, 0u64),
+                                            true -> {
+                                                let remaining_ops: u64 = all_ops.length - op_start;
+                                                transition op_count <= remaining_ops {
+                                                    false -> verify_cfg_file_handle_releases_error(HVER_ERR_BAD_BLOCK_RANGE, acq_count, block_index, 0u64),
+                                                    true -> {
+                                                        let op_end: u64 = op_start + op_count;
+                                                        load_block_handles(@handles_slab[..], block_index, acq_count, ch, 0u64);
+                                                        load_block_u64s(@bits_slab[..], block_index, val_count, cb, 0u64);
+                                                        load_block_u8s(@bools_slab[..], block_index, val_count, cf, 0u64);
+                                                        let op_res: CfgVerifyResult = step_block_ops(
+                                                            all_ops,
+                                                            target_boundary,
+                                                            meta,
+                                                            acq_count,
+                                                            block_index,
+                                                            op_start,
+                                                            op_end,
+                                                            ch,
+                                                            @cb[..],
+                                                            rel_seen
+                                                        );
+                                                        transition op_res.status != HVER_OK {
+                                                            true -> op_res,
+                                                            false -> {
+                                                                transition {
+                                                                    block.term_kind == CFG_TERM_RETURN -> {
+                                                                        let ret_status: u8 = check_return_handles(
+                                                                            @ch[..],
+                                                                            acq_count,
+                                                                            true,
+                                                                            block.cond_or_ret_value,
+                                                                            0u64
+                                                                        );
+                                                                        transition ret_status == HVER_OK {
+                                                                            true ->
+                                                                                run_worklist(
+                                                                                    all_blocks,
+                                                                                    all_ops,
+                                                                                    val_count,
+                                                                                    target_boundary,
+                                                                                    meta,
+                                                                                    acq_count,
+                                                                                    visited,
+                                                                                    handles_slab,
+                                                                                    bits_slab,
+                                                                                    bools_slab,
+                                                                                    wl,
+                                                                                    head + 1u64,
+                                                                                    tail,
+                                                                                    steps + 1u64,
+                                                                                    max_steps,
+                                                                                    rel_seen,
+                                                                                    ch,
+                                                                                    cb,
+                                                                                    cf,
+                                                                                    eh,
+                                                                                    eb,
+                                                                                    ef
+                                                                                ),
+                                                                            false ->
+                                                                                verify_cfg_file_handle_releases_error(ret_status, acq_count, block_index, 0u64)
+                                                                        }
+                                                                    },
+                                                                    block.term_kind == CFG_TERM_RETURN_UNIT -> {
+                                                                        let ret_status: u8 = check_return_handles(@ch[..], acq_count, false, CFG_NO_VALUE, 0u64);
+                                                                        transition ret_status == HVER_OK {
+                                                                            true ->
+                                                                                run_worklist(
+                                                                                    all_blocks,
+                                                                                    all_ops,
+                                                                                    val_count,
+                                                                                    target_boundary,
+                                                                                    meta,
+                                                                                    acq_count,
+                                                                                    visited,
+                                                                                    handles_slab,
+                                                                                    bits_slab,
+                                                                                    bools_slab,
+                                                                                    wl,
+                                                                                    head + 1u64,
+                                                                                    tail,
+                                                                                    steps + 1u64,
+                                                                                    max_steps,
+                                                                                    rel_seen,
+                                                                                    ch,
+                                                                                    cb,
+                                                                                    cf,
+                                                                                    eh,
+                                                                                    eb,
+                                                                                    ef
+                                                                                ),
+                                                                            false ->
+                                                                                verify_cfg_file_handle_releases_error(ret_status, acq_count, block_index, 0u64)
+                                                                        }
+                                                                    },
+                                                                    block.term_kind == CFG_TERM_CRASH ->
+                                                                        run_worklist(
+                                                                            all_blocks,
+                                                                            all_ops,
+                                                                            val_count,
+                                                                            target_boundary,
+                                                                            meta,
+                                                                            acq_count,
+                                                                            visited,
+                                                                            handles_slab,
+                                                                            bits_slab,
+                                                                            bools_slab,
+                                                                            wl,
+                                                                            head + 1u64,
+                                                                            tail,
+                                                                            steps + 1u64,
+                                                                            max_steps,
+                                                                            rel_seen,
+                                                                            ch,
+                                                                            cb,
+                                                                            cf,
+                                                                            eh,
+                                                                            eb,
+                                                                            ef
+                                                                        ),
+                                                                    block.term_kind == CFG_TERM_INVOKE_NO_NORMAL -> {
+                                                                        let inv_status: u8 = check_invoke_no_normal_handles(
+                                                                            @ch[..],
+                                                                            acq_count,
+                                                                            block.cond_or_ret_value,
+                                                                            block.true_arg,
+                                                                            0u64
+                                                                        );
+                                                                        transition inv_status == HVER_OK {
+                                                                            true ->
+                                                                                run_worklist(
+                                                                                    all_blocks,
+                                                                                    all_ops,
+                                                                                    val_count,
+                                                                                    target_boundary,
+                                                                                    meta,
+                                                                                    acq_count,
+                                                                                    visited,
+                                                                                    handles_slab,
+                                                                                    bits_slab,
+                                                                                    bools_slab,
+                                                                                    wl,
+                                                                                    head + 1u64,
+                                                                                    tail,
+                                                                                    steps + 1u64,
+                                                                                    max_steps,
+                                                                                    rel_seen,
+                                                                                    ch,
+                                                                                    cb,
+                                                                                    cf,
+                                                                                    eh,
+                                                                                    eb,
+                                                                                    ef
+                                                                                ),
+                                                                            false ->
+                                                                                verify_cfg_file_handle_releases_error(inv_status, acq_count, block_index, 0u64)
+                                                                        }
+                                                                    },
+                                                                    block.term_kind == CFG_TERM_JUMP -> {
+                                                                        copy_handles(@ch[..], eh, acq_count, 0u64);
+                                                                        copy_u64s(@cb[..], eb, val_count, 0u64);
+                                                                        copy_u8s(@cf[..], ef, val_count, 0u64);
+                                                                        let next_tail: u64 = push_edge(
+                                                                            all_blocks,
+                                                                            block.true_target,
+                                                                            block.true_arg,
+                                                                            acq_count,
+                                                                            val_count,
+                                                                            visited,
+                                                                            handles_slab,
+                                                                            bits_slab,
+                                                                            bools_slab,
+                                                                            eh,
+                                                                            eb,
+                                                                            ef,
+                                                                            wl,
+                                                                            tail
+                                                                        );
+                                                                        transition head + 1u64 <= next_tail {
+                                                                            true ->
+                                                                                run_worklist(
+                                                                                    all_blocks,
+                                                                                    all_ops,
+                                                                                    val_count,
+                                                                                    target_boundary,
+                                                                                    meta,
+                                                                                    acq_count,
+                                                                                    visited,
+                                                                                    handles_slab,
+                                                                                    bits_slab,
+                                                                                    bools_slab,
+                                                                                    wl,
+                                                                                    head + 1u64,
+                                                                                    next_tail,
+                                                                                    steps + 1u64,
+                                                                                    max_steps,
+                                                                                    rel_seen,
+                                                                                    ch,
+                                                                                    cb,
+                                                                                    cf,
+                                                                                    eh,
+                                                                                    eb,
+                                                                                    ef
+                                                                                ),
+                                                                            false ->
+                                                                                verify_cfg_file_handle_releases_error(
+                                                                                    HVER_ERR_STEP_LIMIT,
+                                                                                    acq_count,
+                                                                                    block_index,
+                                                                                    0u64
+                                                                                )
+                                                                        }
+                                                                    },
+                                                                    block.term_kind == CFG_TERM_COND -> {
+                                                                        copy_handles(@ch[..], eh, acq_count, 0u64);
+                                                                        copy_u64s(@cb[..], eb, val_count, 0u64);
+                                                                        copy_u8s(@cf[..], ef, val_count, 0u64);
+                                                                        set_bool_fact(ef, block.cond_or_ret_value, BOOL_FACT_TRUE);
+                                                                        refine_condition_into(
+                                                                            all_ops,
+                                                                            meta,
+                                                                            acq_count,
+                                                                            eh,
+                                                                            eb,
+                                                                            block.cond_or_ret_value,
+                                                                            true,
+                                                                            0u8
+                                                                        );
+                                                                        let tail_after_true: u64 = push_edge(
+                                                                            all_blocks,
+                                                                            block.true_target,
+                                                                            block.true_arg,
+                                                                            acq_count,
+                                                                            val_count,
+                                                                            visited,
+                                                                            handles_slab,
+                                                                            bits_slab,
+                                                                            bools_slab,
+                                                                            eh,
+                                                                            eb,
+                                                                            ef,
+                                                                            wl,
+                                                                            tail
+                                                                        );
+                                                                        copy_handles(@ch[..], eh, acq_count, 0u64);
+                                                                        copy_u64s(@cb[..], eb, val_count, 0u64);
+                                                                        copy_u8s(@cf[..], ef, val_count, 0u64);
+                                                                        set_bool_fact(ef, block.cond_or_ret_value, BOOL_FACT_FALSE);
+                                                                        refine_condition_into(
+                                                                            all_ops,
+                                                                            meta,
+                                                                            acq_count,
+                                                                            eh,
+                                                                            eb,
+                                                                            block.cond_or_ret_value,
+                                                                            false,
+                                                                            0u8
+                                                                        );
+                                                                        let next_tail: u64 = push_edge(
+                                                                            all_blocks,
+                                                                            block.false_target,
+                                                                            block.false_arg,
+                                                                            acq_count,
+                                                                            val_count,
+                                                                            visited,
+                                                                            handles_slab,
+                                                                            bits_slab,
+                                                                            bools_slab,
+                                                                            eh,
+                                                                            eb,
+                                                                            ef,
+                                                                            wl,
+                                                                            tail_after_true
+                                                                        );
+                                                                        transition head + 1u64 <= next_tail {
+                                                                            true ->
+                                                                                run_worklist(
+                                                                                    all_blocks,
+                                                                                    all_ops,
+                                                                                    val_count,
+                                                                                    target_boundary,
+                                                                                    meta,
+                                                                                    acq_count,
+                                                                                    visited,
+                                                                                    handles_slab,
+                                                                                    bits_slab,
+                                                                                    bools_slab,
+                                                                                    wl,
+                                                                                    head + 1u64,
+                                                                                    next_tail,
+                                                                                    steps + 1u64,
+                                                                                    max_steps,
+                                                                                    rel_seen,
+                                                                                    ch,
+                                                                                    cb,
+                                                                                    cf,
+                                                                                    eh,
+                                                                                    eb,
+                                                                                    ef
+                                                                                ),
+                                                                            false ->
+                                                                                verify_cfg_file_handle_releases_error(
+                                                                                    HVER_ERR_STEP_LIMIT,
+                                                                                    acq_count,
+                                                                                    block_index,
+                                                                                    0u64
+                                                                                )
+                                                                        }
+                                                                    },
+                                                                    block.term_kind == CFG_TERM_STRUCTURAL_CASE -> {
+                                                                        copy_handles(@ch[..], eh, acq_count, 0u64);
+                                                                        copy_u64s(@cb[..], eb, val_count, 0u64);
+                                                                        copy_u8s(@cf[..], ef, val_count, 0u64);
+                                                                        let tail_after_first: u64 = match block.true_target != CFG_NO_BLOCK {
+                                                                            true ->
+                                                                                push_edge(
+                                                                                    all_blocks,
+                                                                                    block.true_target,
+                                                                                    CFG_NO_VALUE,
+                                                                                    acq_count,
+                                                                                    val_count,
+                                                                                    visited,
+                                                                                    handles_slab,
+                                                                                    bits_slab,
+                                                                                    bools_slab,
+                                                                                    eh,
+                                                                                    eb,
+                                                                                    ef,
+                                                                                    wl,
+                                                                                    tail
+                                                                                ),
+                                                                            false -> tail
+                                                                        };
+                                                                        copy_handles(@ch[..], eh, acq_count, 0u64);
+                                                                        copy_u64s(@cb[..], eb, val_count, 0u64);
+                                                                        copy_u8s(@cf[..], ef, val_count, 0u64);
+                                                                        let next_tail: u64 = match block.false_target != CFG_NO_BLOCK {
+                                                                            true ->
+                                                                                push_edge(
+                                                                                    all_blocks,
+                                                                                    block.false_target,
+                                                                                    CFG_NO_VALUE,
+                                                                                    acq_count,
+                                                                                    val_count,
+                                                                                    visited,
+                                                                                    handles_slab,
+                                                                                    bits_slab,
+                                                                                    bools_slab,
+                                                                                    eh,
+                                                                                    eb,
+                                                                                    ef,
+                                                                                    wl,
+                                                                                    tail_after_first
+                                                                                ),
+                                                                            false -> tail_after_first
+                                                                        };
+                                                                        transition head + 1u64 <= next_tail {
+                                                                            true ->
+                                                                                run_worklist(
+                                                                                    all_blocks,
+                                                                                    all_ops,
+                                                                                    val_count,
+                                                                                    target_boundary,
+                                                                                    meta,
+                                                                                    acq_count,
+                                                                                    visited,
+                                                                                    handles_slab,
+                                                                                    bits_slab,
+                                                                                    bools_slab,
+                                                                                    wl,
+                                                                                    head + 1u64,
+                                                                                    next_tail,
+                                                                                    steps + 1u64,
+                                                                                    max_steps,
+                                                                                    rel_seen,
+                                                                                    ch,
+                                                                                    cb,
+                                                                                    cf,
+                                                                                    eh,
+                                                                                    eb,
+                                                                                    ef
+                                                                                ),
+                                                                            false ->
+                                                                                verify_cfg_file_handle_releases_error(
+                                                                                    HVER_ERR_STEP_LIMIT,
+                                                                                    acq_count,
+                                                                                    block_index,
+                                                                                    0u64
+                                                                                )
+                                                                        }
+                                                                    },
+                                                                    _ ->
+                                                                        verify_cfg_file_handle_releases_error(
+                                                                            HVER_ERR_UNKNOWN_TERM,
+                                                                            acq_count,
+                                                                            block_index,
+                                                                            0u64
+                                                                        )
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
                 }
             }
         }

@@ -93,7 +93,7 @@ public machine vex_spec_of(
     let r2: u8 = insn.r2;
     let imm: u8 = insn.imm8;
     let disp: i32 = insn.disp;
-    transition operation <= 189u16 {
+    transition operation <= 189u16 || operation == |pt|::OP_VPSLLW_UNIFORM {
         true -> vex_spec_128(operation, first_value, second_value, r2, imm, disp),
         false -> vex_spec_256(operation, first_value, second_value, r2, imm, disp)
     }
@@ -120,6 +120,7 @@ public machine vex_spec_of(
             |pt|::OP_VPXOR -> vex_reg(1u8, 1u8, false, false, 239u8, first_value, second_value, r2),
             |pt|::OP_VPADDW -> vex_reg(1u8, 1u8, false, false, 253u8, first_value, second_value, r2),
             |pt|::OP_VPSUBW -> vex_reg(1u8, 1u8, false, false, 249u8, first_value, second_value, r2),
+            |pt|::OP_VPSLLW_UNIFORM -> vex_reg(1u8, 1u8, false, false, 241u8, first_value, second_value, r2),
             |pt|::OP_VPMULLW -> vex_reg(1u8, 1u8, false, false, 213u8, first_value, second_value, r2),
             |pt|::OP_VPMULHW -> vex_reg(1u8, 1u8, false, false, 229u8, first_value, second_value, r2),
             |pt|::OP_VPMULHRSW -> vex_reg(2u8, 1u8, false, false, 11u8, first_value, second_value, r2),
@@ -342,6 +343,30 @@ public machine vex_spec_of(
             |pt|::OP_VCVTDQ2PS_YMM -> vex_reg(1u8, 0u8, false, true, 91u8, first_value, 0u8, second_value),
             |pt|::OP_VCVTTPS2DQ_YMM -> vex_reg(1u8, 2u8, false, true, 91u8, first_value, 0u8, second_value),
             |pt|::OP_VPMOVMSKB_YMM -> vex_reg(1u8, 1u8, false, true, 215u8, first_value, 0u8, second_value),
+            |pt|::OP_VMOVDQU_YMM_LOAD -> vex_mem(1u8, 2u8, true, 111u8, first_value, second_value, disp),
+            |pt|::OP_VMOVDQU_YMM_STORE -> vex_mem(1u8, 2u8, true, 127u8, second_value, first_value, disp),
+            |pt|::OP_VPMINUW_YMM -> vex_reg(2u8, 1u8, false, true, 58u8, first_value, second_value, r2),
+            |pt|::OP_VPMAXUW_YMM -> vex_reg(2u8, 1u8, false, true, 62u8, first_value, second_value, r2),
+            |pt|::OP_VPMINUD_YMM -> vex_reg(2u8, 1u8, false, true, 59u8, first_value, second_value, r2),
+            |pt|::OP_VPMAXUD_YMM -> vex_reg(2u8, 1u8, false, true, 63u8, first_value, second_value, r2),
+            |pt|::OP_VPSADBW_YMM -> vex_reg(1u8, 1u8, false, true, 246u8, first_value, second_value, r2),
+            |pt|::OP_VPABSB_YMM -> vex_reg(2u8, 1u8, false, true, 28u8, first_value, 0u8, second_value),
+            |pt|::OP_VPABSW_YMM -> vex_reg(2u8, 1u8, false, true, 29u8, first_value, 0u8, second_value),
+            |pt|::OP_VPABSD_YMM -> vex_reg(2u8, 1u8, false, true, 30u8, first_value, 0u8, second_value),
+            |pt|::OP_VPADDSB_YMM -> vex_reg(1u8, 1u8, false, true, 236u8, first_value, second_value, r2),
+            |pt|::OP_VPADDUSW_YMM -> vex_reg(1u8, 1u8, false, true, 221u8, first_value, second_value, r2),
+            |pt|::OP_VPSUBUSW_YMM -> vex_reg(1u8, 1u8, false, true, 217u8, first_value, second_value, r2),
+            |pt|::OP_VPADDQ_YMM -> vex_reg(1u8, 1u8, false, true, 212u8, first_value, second_value, r2),
+            |pt|::OP_VPSUBQ_YMM -> vex_reg(1u8, 1u8, false, true, 251u8, first_value, second_value, r2),
+            |pt|::OP_VPCMPEQQ_YMM -> vex_reg(2u8, 1u8, false, true, 41u8, first_value, second_value, r2),
+            |pt|::OP_VPCMPGTQ_YMM -> vex_reg(2u8, 1u8, false, true, 55u8, first_value, second_value, r2),
+            |pt|::OP_VPSUBSB_YMM -> vex_reg(1u8, 1u8, false, true, 232u8, first_value, second_value, r2),
+            |pt|::OP_VPMINSB_YMM -> vex_reg(2u8, 1u8, false, true, 56u8, first_value, second_value, r2),
+            |pt|::OP_VPMAXSB_YMM -> vex_reg(2u8, 1u8, false, true, 60u8, first_value, second_value, r2),
+            |pt|::OP_VPADDUSB_YMM -> vex_reg(1u8, 1u8, false, true, 220u8, first_value, second_value, r2),
+            |pt|::OP_VPSUBUSB_YMM -> vex_reg(1u8, 1u8, false, true, 216u8, first_value, second_value, r2),
+            |pt|::OP_VPADDSW_YMM -> vex_reg(1u8, 1u8, false, true, 237u8, first_value, second_value, r2),
+            |pt|::OP_VPSUBSW_YMM -> vex_reg(1u8, 1u8, false, true, 233u8, first_value, second_value, r2),
             _ -> |pt|::vex_none()
         }
     }

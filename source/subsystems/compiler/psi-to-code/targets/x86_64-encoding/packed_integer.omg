@@ -11,7 +11,7 @@ use packed_integer/vex_decode.omg as vd;
 public machine encode_instruction(
     insn: |pt|::PackedInstruction
 ) -> |pt|::EncodedInsn {
-    transition |evex|::is_evex_opcode(insn.op) {
+    transition |evex|::should_encode_evex(insn) {
         true -> |evex|::encode_evex_instruction(insn),
         _ -> {
             transition insn.op == |pt|::OP_CRYPTO {

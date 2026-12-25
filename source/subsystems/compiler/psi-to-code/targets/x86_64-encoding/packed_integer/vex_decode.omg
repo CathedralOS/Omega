@@ -74,6 +74,17 @@ machine decode_vex256_map1_pp1_rrr(
         250u8 -> |pt|::OP_VPSUBD_YMM,
         107u8 -> |pt|::OP_VPACKSSDW_YMM,
         103u8 -> |pt|::OP_VPACKUSWB_YMM,
+        236u8 -> |pt|::OP_VPADDSB_YMM,
+        221u8 -> |pt|::OP_VPADDUSW_YMM,
+        217u8 -> |pt|::OP_VPSUBUSW_YMM,
+        212u8 -> |pt|::OP_VPADDQ_YMM,
+        251u8 -> |pt|::OP_VPSUBQ_YMM,
+        232u8 -> |pt|::OP_VPSUBSB_YMM,
+        220u8 -> |pt|::OP_VPADDUSB_YMM,
+        216u8 -> |pt|::OP_VPSUBUSB_YMM,
+        237u8 -> |pt|::OP_VPADDSW_YMM,
+        233u8 -> |pt|::OP_VPSUBSW_YMM,
+        246u8 -> |pt|::OP_VPSADBW_YMM,
         _ -> 0u16
     }
 }
@@ -86,9 +97,17 @@ machine decode_vex256_map2_pp1_rrr(
         4u8 -> |pt|::OP_VPMADDUBSW_YMM,
         8u8 -> |pt|::OP_VPSIGNB_YMM,
         11u8 -> |pt|::OP_VPMULHRSW_YMM,
+        41u8 -> |pt|::OP_VPCMPEQQ_YMM,
         54u8 -> |pt|::OP_VPERMD_YMM,
+        55u8 -> |pt|::OP_VPCMPGTQ_YMM,
+        56u8 -> |pt|::OP_VPMINSB_YMM,
         57u8 -> |pt|::OP_VPMINSD_YMM,
+        58u8 -> |pt|::OP_VPMINUW_YMM,
+        59u8 -> |pt|::OP_VPMINUD_YMM,
+        60u8 -> |pt|::OP_VPMAXSB_YMM,
         61u8 -> |pt|::OP_VPMAXSD_YMM,
+        62u8 -> |pt|::OP_VPMAXUW_YMM,
+        63u8 -> |pt|::OP_VPMAXUD_YMM,
         64u8 -> |pt|::OP_VPMULLD_YMM,
         80u8 -> |pt|::OP_VPDPBUSD_YMM,
         152u8 -> |pt|::OP_VFMADD132PS_YMM,
@@ -103,6 +122,9 @@ machine decode_vex256_map2_pp1_unary(
     match opcode {
         19u8 -> |pt|::OP_VCVTPH2PS_YMM,
         24u8 -> |pt|::OP_VBROADCASTSS_YMM,
+        28u8 -> |pt|::OP_VPABSB_YMM,
+        29u8 -> |pt|::OP_VPABSW_YMM,
+        30u8 -> |pt|::OP_VPABSD_YMM,
         35u8 -> |pt|::OP_VPMOVSXWD_YMM,
         48u8 -> |pt|::OP_VPMOVZXBW_YMM,
         49u8 -> |pt|::OP_VPMOVZXBD_YMM,
@@ -138,6 +160,7 @@ machine decode_vex128_map1_pp1_rrr(
         212u8 -> |pt|::OP_VPADDQ,
         251u8 -> |pt|::OP_VPSUBQ,
         249u8 -> |pt|::OP_VPSUBW,
+        241u8 -> |pt|::OP_VPSLLW_UNIFORM,
         213u8 -> |pt|::OP_VPMULLW,
         229u8 -> |pt|::OP_VPMULHW,
         117u8 -> |pt|::OP_VPCMPEQW,
@@ -1297,7 +1320,27 @@ public machine decode_vex(
                                                             insn: |pt|::insn_mem(|pt|::OP_VMOVNTPS_YMM_STORE, rm, register, disp),
                                                             consumed: consumed
                                                         },
-                                                    false -> |pt|::decoded_fail()
+                                                    false -> {
+                                                        transition map == 1u8 && pp == 2u8 && opcode == 111u8 {
+                                                            true ->
+                                                                |pt|::DecodedInsn {
+                                                                    ok: true,
+                                                                    insn: |pt|::insn_mem(|pt|::OP_VMOVDQU_YMM_LOAD, register, rm, disp),
+                                                                    consumed: consumed
+                                                                },
+                                                            false -> {
+                                                                transition map == 1u8 && pp == 2u8 && opcode == 127u8 {
+                                                                    true ->
+                                                                        |pt|::DecodedInsn {
+                                                                            ok: true,
+                                                                            insn: |pt|::insn_mem(|pt|::OP_VMOVDQU_YMM_STORE, rm, register, disp),
+                                                                            consumed: consumed
+                                                                        },
+                                                                    false -> |pt|::decoded_fail()
+                                                                }
+                                                            }
+                                                        }
+                                                    }
                                                 }
                                             }
                                         }

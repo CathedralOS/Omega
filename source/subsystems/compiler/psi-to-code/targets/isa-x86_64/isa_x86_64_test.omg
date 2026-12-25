@@ -2549,8 +2549,21 @@ public machine test_wired_all_isa_x86_64_entrypoints(
 
     // 14. packed/packed_avx2_vector256
     let avx_ok: |sfe|::AppendResult = |x86_entry|::x86_encode_avx2_zero_or_copy_256(true, 0u8, 0u8, @mutable bufs.sel_buf[..]);
-    let avx_bad: |sfe|::AppendResult = |x86_entry|::x86_encode_avx2_zero_or_copy_256(true, 16u8, 0u8, @mutable bufs.sel_buf[..]);
-    assert_true(avx_ok.ok && avx_ok.next_len > 0u64 && !avx_bad.ok);
+    let avx_hi: |sfe|::AppendResult = |x86_entry|::x86_encode_avx2_zero_or_copy_256(true, 0u8, 16u8, @mutable bufs.sel_buf[..]);
+    let avx_bad: |sfe|::AppendResult = |x86_entry|::x86_encode_avx2_zero_or_copy_256(true, 32u8, 0u8, @mutable bufs.sel_buf[..]);
+    assert_true(avx_ok.ok && avx_ok.next_len > 0u64 && avx_hi.ok && avx_hi.next_len == 6u64 && bufs.sel_buf[0u64] == 98u8 && !avx_bad.ok);
+    let st_hi: |sfe|::AppendResult = |pa256|::encode_avx2_load_store_256(false, 4u8, 16u8, -64i32, @mutable bufs.sel_buf[..]);
+    assert_true(st_hi.ok && st_hi.next_len == 8u64 && bufs.sel_buf[0u64] == 0x62u8 && bufs.sel_buf[7u64] == 0xfeu8);
+    let add_hi: |sfe|::AppendResult = |pa256|::encode_avx2_binary_reg(|pa256|::Avx2BinaryRegKind::AddI16x16, 2u8, 3u8, 16u8, 0u8, @mutable bufs.sel_buf[..]);
+    assert_true(add_hi.ok && add_hi.next_len == 6u64 && bufs.sel_buf[0u64] == 0x62u8);
+    assert_true(!|pa256|::encode_avx2_binary_reg(|pa256|::Avx2BinaryRegKind::CmpEqI16x16, 2u8, 3u8, 16u8, 0u8, @mutable bufs.sel_buf[..]).ok);
+    let ld128_hi: |sfe|::AppendResult = |pro|::encode_packed_vector_memory_128(true, 16u8, 4u8, 17u8, 32i32, @mutable bufs.sel_buf[..]);
+    assert_true(ld128_hi.ok && ld128_hi.next_len == 8u64 && bufs.sel_buf[0u64] == 0x62u8);
+    let bin128_hi: |sfe|::AppendResult = |pro|::encode_packed_binary_128_reg(|pro|::PACKED_BIN128_ADD_F64X2, 1u8, 2u8, 25u8, 0u8, @mutable bufs.sel_buf[..]);
+    assert_true(bin128_hi.ok && bin128_hi.next_len == 6u64 && bufs.sel_buf[0u64] == 0x62u8 && (bufs.sel_buf[2u64] & 128u8) != 0u8);
+    assert_true(!|pro|::encode_packed_binary_128_reg(|pro|::PACKED_BIN128_CMP_EQ_I16X8, 1u8, 2u8, 25u8, 0u8, @mutable bufs.sel_buf[..]).ok);
+    let copy128_hi: |sfe|::AppendResult = |pro|::encode_packed_copy_128_reg(3u8, 16u8, @mutable bufs.sel_buf[..]);
+    assert_true(copy128_hi.ok && copy128_hi.next_len == 6u64 && bufs.sel_buf[0u64] == 0x62u8);
 
     // 15. packed/packed_memory_ops
     let cry_ok: |sfe|::AppendResult = |x86_entry|::x86_append_crypto_instruction(@mutable bufs.sel_buf[..], 0u64, 0u8, 0u8, 1u8);
@@ -2994,7 +3007,7 @@ public machine test_packed_128_reg_catalog_and_composites(
     assert_true(alignr.ok && alignr.next_len == 6u64 && bytes_eq(@bufs.sel_buf[0u64..6u64], @alignr_exp[..]));
     assert_true(!|pro|::encode_packed_binary_128_reg(|pro|::PACKED_BIN128_ALIGN_RIGHT_BYTES_U8X16, 1u8, 2u8, 0u8, 16u8, @mutable bufs.sel_buf[..]).ok);
     assert_true(!|pro|::encode_packed_binary_128_reg(71u8, 1u8, 2u8, 0u8, 0u8, @mutable bufs.sel_buf[..]).ok);
-    assert_true(!|pro|::encode_packed_binary_128_reg(|pro|::PACKED_BIN128_ADD_I16X8, 16u8, 2u8, 0u8, 0u8, @mutable bufs.sel_buf[..]).ok);
+    assert_true(!|pro|::encode_packed_binary_128_reg(|pro|::PACKED_BIN128_ADD_I16X8, 32u8, 2u8, 0u8, 0u8, @mutable bufs.sel_buf[..]).ok);
 
     // 2. XMM <-> GPR, zero, copy, movemask, uniform shift
     let zero0_exp: [u8; 4] = [0xc5u8, 0xf9u8, 0xefu8, 0xc0u8];
@@ -3003,7 +3016,7 @@ public machine test_packed_128_reg_catalog_and_composites(
     let zero15_exp: [u8; 5] = [0xc4u8, 0x41u8, 0x01u8, 0xefu8, 0xffu8];
     let zero15: |sfe|::AppendResult = |pro|::encode_packed_materialize_zero_128(15u8, @mutable bufs.sel_buf[..]);
     assert_true(zero15.ok && zero15.next_len == 5u64 && bytes_eq(@bufs.sel_buf[0u64..5u64], @zero15_exp[..]));
-    assert_true(!|pro|::encode_packed_materialize_zero_128(16u8, @mutable bufs.sel_buf[..]).ok);
+    assert_true(!|pro|::encode_packed_materialize_zero_128(32u8, @mutable bufs.sel_buf[..]).ok);
 
     let copy_same: |sfe|::AppendResult = |pro|::encode_packed_copy_128_reg(3u8, 3u8, @mutable bufs.sel_buf[..]);
     assert_true(copy_same.ok && copy_same.next_len == 0u64);
@@ -3013,7 +3026,7 @@ public machine test_packed_128_reg_catalog_and_composites(
     let copy_hi_exp: [u8; 5] = [0x66u8, 0x45u8, 0x0fu8, 0x6fu8, 0xd1u8];
     let copy_hi: |sfe|::AppendResult = |pro|::encode_packed_copy_128_reg(9u8, 10u8, @mutable bufs.sel_buf[..]);
     assert_true(copy_hi.ok && copy_hi.next_len == 5u64 && bytes_eq(@bufs.sel_buf[0u64..5u64], @copy_hi_exp[..]));
-    assert_true(!|pro|::encode_packed_copy_128_reg(16u8, 0u8, @mutable bufs.sel_buf[..]).ok);
+    assert_true(!|pro|::encode_packed_copy_128_reg(32u8, 0u8, @mutable bufs.sel_buf[..]).ok);
 
     let from_gpr_exp: [u8; 5] = [0x66u8, 0x48u8, 0x0fu8, 0x6eu8, 0xc7u8];
     let from_gpr: |sfe|::AppendResult = |pro|::encode_packed_from_gpr64_zext(7u8, 0u8, @mutable bufs.sel_buf[..]);
