@@ -34,7 +34,7 @@ directory. The Delta source and its application's stdin have separate limits.
 | Source profile | Delta source | Syntax storage | Guest input | Guest output |
 | --- | ---: | ---: | ---: | ---: |
 | Conformance | 4 MiB | 114,294,752 bytes | 4 MiB | 4 MiB |
-| Construction | 64 MiB | 2 GiB | 8 MiB | 128 MiB |
+| Construction | 64 MiB | 2 GiB | 256 MiB | 128 MiB |
 | Epsilon deployment | 64 MiB | 2 GiB | 64 MiB | 128 MiB |
 
 `--profile construction` selects [construction.gamma](construction.gamma).

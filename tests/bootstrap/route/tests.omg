@@ -575,7 +575,7 @@ public machine test_transform_deployment_source()
     crashes? Abort {
     // transform_deployment_source positive + negative
     let dep_good: |byte_buffer|::BufferGrowOutcome = |route_plan|::transform_deployment_source(
-        "(def i_input_capacity () Int 137363456)\n(def i_image_limit () Int 65536)\n",
+        "(def i_input_capacity () Int 268435455)\n(def i_image_limit () Int 65536)\n",
         open_test_buffer(256u64)
     );
     let dep_bad: |byte_buffer|::BufferGrowOutcome = |route_plan|::transform_deployment_source("(def other () Int 1)\n", open_test_buffer(64u64));
@@ -980,7 +980,7 @@ public machine test_fixed_point_materialize_and_deployment_helpers()
                 }
             };
 
-            // Verify `{epsilon_deployment_evaluator}::deployment_input_gamma` updates `(lt 134217728 (input))` and rejects invalid input.
+            // Verify `{epsilon_deployment_evaluator}::deployment_input_gamma` updates `(lt 268435456 (input))` and rejects invalid input.
             let loaded_construction: |source_files|::ReadFileOutcome = blocks? |compiled_requests|::append_repo_relative_file(
                 repo_root,
                 "bootstrap/delta/compiler/support/construction.gamma",
@@ -1019,7 +1019,7 @@ public machine test_fixed_point_materialize_and_deployment_helpers()
                                         true -> {
                                             let deployed_bytes: @[u8] = @deployed_slice[0..deployed_buffer.length];
                                             require_true(|byte_buffer|::bytes_find_from(deployed_bytes, "(lt 201326592 (input))", 0u64) in |byte_buffer|::FindOutcome::Found);
-                                            require_true(|byte_buffer|::bytes_find_from(deployed_bytes, "(lt 134217728 (input))", 0u64) in |byte_buffer|::FindOutcome::Missing)
+                                            require_true(|byte_buffer|::bytes_find_from(deployed_bytes, "(lt 268435456 (input))", 0u64) in |byte_buffer|::FindOutcome::Missing)
                                         }
                                     };
                                     |epsilon_bytes|::buffer_close(move deployed_buffer);

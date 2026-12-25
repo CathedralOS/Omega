@@ -26,7 +26,7 @@
               (/ 1 0))))))))
 
 (def main () Int
-  (if (lt 134217728 (input))
+  (if (lt 268435456 (input))
     (pair 253 0)
     (let v Int (__d_main ($pbi))
       (if (lt 134217728 (first v))

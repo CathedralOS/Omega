@@ -206,7 +206,7 @@ limits for compiler-sized programs:
 | DCREQ ID | Delta source | Emitted Gamma | Application input | Application output |
 | --- | ---: | ---: | ---: | ---: |
 | 1 | 4 MiB | 16,777,212 bytes | 4 MiB | 4 MiB |
-| 2 | 64 MiB | 128 MiB | 8 MiB | 128 MiB |
+| 2 | 64 MiB | 128 MiB | 256 MiB | 128 MiB |
 
 The construction adapter checks input length before calling `main` and returned
 rope length before writing, walking concatenation children in order, skipping

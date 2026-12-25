@@ -108,7 +108,7 @@ machine Main::namespace_fits(@mutable self, source: @[u8], path: OmegaRelativeSp
 // the guest input budget, and its approved frame bounds the complete arena.
 machine Main::source_payload_fits(@mutable self, remaining: @[u8], table_bytes: i32, deployment: @[u8]) -> i32 {
     return (table_bytes <= remaining.len) && (remaining.len - table_bytes == self.length) &&
-        ((self.length <= 134217728) || ((self.has_builds == 1) && (self.length <= deployment.len)));
+        ((self.length <= 268435456) || ((self.has_builds == 1) && (self.length <= deployment.len)));
 }
 
 machine Main::main(@mutable self) {
@@ -327,10 +327,9 @@ machine Main::run_deployment(@mutable self, deployment: @[u8], roots: @[u8], pur
         self.length = self.word();
         let edges: i32 = self.compiler.parser.sources.dependency_count;
         let units: i32 = self.compiler.parser.sources.unit_count;
-        transition (packages > 0) &&
-            (((self.has_builds == 0) && (packages <= 2048) && (edges <= 4096) && (units <= 16384)) ||
-            ((packages <= 64) && (edges <= 256) && (units <= 512)) ||
-            ((self.has_builds == 1) && (bound.len > 0) && (packages <= 2048) && (edges <= 4096) && (units < 16384))) {
+        transition (packages > 0) && (packages <= 2048) && (edges <= 4096) &&
+            (((self.has_builds == 0) && (units <= 16384)) ||
+            ((self.has_builds == 1) && (units < 16384))) {
             true -> build_layout(bound)
             _ -> self.console.exit_process(3)
         }
@@ -343,7 +342,7 @@ machine Main::run_deployment(@mutable self, deployment: @[u8], roots: @[u8], pur
     }
     machine build_count(bound: @[u8], count: i32) {
         self.build_count = count;
-        transition (count > 0) && ((count <= 512) || ((bound.len > 0) && (count <= 2048))) &&
+        transition (count > 0) && (count <= 2048) &&
             (self.compiler.parser.sources.unit_count <= 16384 - count) && (self.entry_unit < self.compiler.parser.sources.unit_count) {
             true -> rows(bound, self.compiler.parser.sources.package_count * 8 + count * 20)
             _ -> self.console.exit_process(3)
@@ -492,7 +491,7 @@ machine Main::run_deployment(@mutable self, deployment: @[u8], roots: @[u8], pur
         }
     }
     machine replay(source: @[u8], requester: i32) {
-        transition (self.bundled[requester] == 0) && ((self.compiler.parser.sources.unit_count < 512) || (deployment.len > 0)) {
+        transition (self.bundled[requester] == 0) && (self.compiler.parser.sources.unit_count < 16384) {
             true -> activated(source, requester)
             _ -> pending(requester)
         }

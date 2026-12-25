@@ -360,14 +360,14 @@
 (def i_ret ((s Int)) Int (i_field s 4 3596551104)) ; ret
 
 ; Seal stdin directly into [x20+268435456] with bulk BSD read(0, buf, remaining).
-; Reads up to 137363457 bytes so exceeding 137363456 jumps to label 4 (overflow).
+; Reads up to 268435456 bytes so exceeding 268435455 jumps to label 4 (overflow).
 ; Retries EINTR (4); any other error (C=1) exits 3.
 (def i_read_input ((s Int)) Int
   (let ((r0 Int (i_field s 4 3531603989)) ; movz x21, #0
         (r1 Int (i_field r0 4 3533832214)) ; movz x22, #0x1000, lsl #16
         (r2 Int (i_field r1 4 2333475478)) ; add x22, x20, x22
-        (r3 Int (i_field r2 4 3531604023)) ; movz x23, #1
-        (r4 Int (i_field r3 4 4070639127)) ; movk x23, #0x830, lsl #16
+        (r3 Int (i_field r2 4 3531603991)) ; movz x23, #0
+        (r4 Int (i_field r3 4 4070703127)) ; movk x23, #0x1000, lsl #16
         (r5 Int (i_field r4 4 3531603968)) ; movz x0, #0
         (r6 Int (i_field r5 4 2333409985)) ; add x1, x22, x21
         (r7 Int (i_field r6 4 3407151842)) ; sub x2, x23, x21

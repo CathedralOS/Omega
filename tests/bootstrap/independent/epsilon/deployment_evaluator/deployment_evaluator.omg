@@ -309,7 +309,7 @@ public machine deployment_input_gamma(
             |bytes_mod|::BufferOpenOutcome::Ok { buffer as r_init } -> {
                 let rep_h: |bytes_mod|::BufferGrowOutcome = |wide_mod|::replace_member(
                     helper_slice,
-                    "(lt 134217728 (input))",
+                    "(lt 268435456 (input))",
                     @np_raw[0..np_length],
                     move r_init
                 );

@@ -19,6 +19,7 @@
 The Alpha backend emits one flat, directly executable tape. The current
 compiler's 128 MiB output buffer bounds its code generation. At runtime
 the tape starts at zero, the return stack grows down from 256 MiB, sealed
-input occupies up to 256–387 MiB, and the 96 MiB value stack grows up from
-416 MiB to the output buffer at 512 MiB. Native backends keep their own
+input occupies up to 256–512 MiB (268,435,455 bytes), the 128 MiB output
+buffer sits at 512–640 MiB, and the 96 MiB value stack sits at 640–736 MiB
+below the pair heap at 768 MiB. Native backends keep their own
 value stack base. [Constructor replay](../../../wiki/development/bootstrap/compiled-alpha.md#running-the-whole-omega-constructor-on-one-tape)

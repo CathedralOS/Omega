@@ -2112,7 +2112,7 @@ machine run_gate(
             "Delta compiler",
             @delta_raw[0..delta_compiler.length],
             153076u64,
-            "44e0b1624e481806d63ce11566e52e884bee9ff78341d701aaf958c915e6eb51"
+            "4cb0cc4b61d92a02de2a3c536223004a5659f29c872f8863b86c6f320484ce5d"
         );
         transition delta_ok {
             false -> {

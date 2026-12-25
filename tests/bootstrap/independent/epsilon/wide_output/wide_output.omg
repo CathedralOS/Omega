@@ -440,7 +440,7 @@ public machine deployment_input_gamma(
                 |bytes_mod|::BufferGrowOutcome::Failed { buffer: move output }
             },
             |bytes_mod|::BufferOpenOutcome::Ok { buffer as rh_init } -> {
-                let rep_helper_res: |bytes_mod|::BufferGrowOutcome = replace_member(helper, "(lt 134217728 (input))", @rp_raw[0..rp_len], move rh_init);
+                let rep_helper_res: |bytes_mod|::BufferGrowOutcome = replace_member(helper, "(lt 268435456 (input))", @rp_raw[0..rp_len], move rh_init);
                 |bytes_mod|::buffer_close(move rep_pat);
                 match rep_helper_res {
                     |bytes_mod|::BufferGrowOutcome::Failed { buffer as kept_h } -> {
