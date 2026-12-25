@@ -33,7 +33,7 @@ materialize_omega_compiler "$OUTPUT_DIR/omega_compiler.epsilon"
 require_omega_executable_entries_identity
 require_beta_compiler_identity
 if [ "$IDENTITY_ONLY" = 1 ]; then
-    materialize_gamma_evaluator "$OUTPUT_DIR/evaluator.exe" >/dev/null
+    require_gamma_evaluator_identity
     # The executing path delegates its remaining pins to the Omega gate binary; this leg
     # covers the execution-adapter record through its shared env-file
     # identity instead.
@@ -41,17 +41,7 @@ if [ "$IDENTITY_ONLY" = 1 ]; then
     echo "Omega executable: identity legs green; execution legs need a seed host"
     exit 0
 fi
-# Start from the audited Alpha container and admitted Beta tape. Successor
-# execution uses the constructed bytes, with every native status checked by
-# set -e before comparison or publication as the next executable.
-materialize_beta_compiler "$OUTPUT_DIR/beta-seed.exe" >/dev/null
-"$OUTPUT_DIR/beta-seed.exe" < "$OMEGA_PATH_BETA_COMPILER_SOURCE" > "$OUTPUT_DIR/beta.tape"
-cmp "$OUTPUT_DIR/beta.tape" "$OMEGA_PATH_BETA_COMPILER_TAPE"
-stamp_seed "$OUTPUT_DIR/beta.tape" "$OMEGA_PATH_ALPHA/$ALPHA_SEED" "$OUTPUT_DIR/beta.exe" >/dev/null
-require_gamma_evaluator_identity
-"$OUTPUT_DIR/beta.exe" < "$OMEGA_PATH_GAMMA_EVALUATOR_SOURCE" > "$OUTPUT_DIR/gamma.tape"
-cmp "$OUTPUT_DIR/gamma.tape" "$OMEGA_PATH_GAMMA_EVALUATOR_TAPE"
-stamp_seed "$OUTPUT_DIR/gamma.tape" "$OMEGA_PATH_ALPHA/$ALPHA_SEED" "$OUTPUT_DIR/evaluator.exe" >/dev/null
+materialize_gamma_evaluator "$OUTPUT_DIR/evaluator.exe" >/dev/null
 echo "Beta self-reconstruction and Gamma source construction: byte-exact"
 # Native Omega gate executable receives host paths, including any path options supplied by the caller.
 GATE_BIN=$(ensure_bootstrap_tool omega_executable "$GATE_DIR/cli") || exit $?

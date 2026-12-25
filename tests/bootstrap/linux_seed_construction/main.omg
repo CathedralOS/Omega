@@ -1,3 +1,4 @@
+use {compiled_bootstrap}/requests.omg as request_lib;
 use {compiled_bootstrap}/process.omg as process_lib;
 use {compiler_cases}/alpha_stamp.omg as stamp_lib;
 use {compiler_cases}/buffer.omg as buffer_lib;
@@ -536,7 +537,7 @@ machine check_construction(
             false
         },
         |source_lib|::ReadFileOutcome::Ok { buffer as beta_bytes } -> {
-            transition blocks? join_and_read_exact(repository_root, "bootstrap/gamma/interpreter/gamma_evaluator_bytecode.tape", open_buffer_or_trap(65536u64)) {
+            transition blocks? join_and_read_exact(out_directory, "gamma.tape", open_buffer_or_trap(65536u64)) {
                 |source_lib|::ReadFileOutcome::Failed { buffer as kept } -> {
                     |buffer_lib|::buffer_close(move kept);
                     |buffer_lib|::buffer_close(move beta_bytes);
@@ -597,12 +598,8 @@ machine check_construction(
             out_directory,
             "beta.tape",
             beta_tape
-        ) && blocks? file_equals_bytes(out_directory, "gamma.tape", gamma_tape) && blocks? check_stamped_executable(
-            seed_bytes,
-            out_directory,
-            "beta-seed",
-            beta_tape
-        ) && blocks? check_stamped_executable(seed_bytes, out_directory, "beta", beta_tape) && blocks? check_stamped_executable(
+        ) && |request_lib|::gamma_tape_matches(gamma_tape) && blocks? check_stamped_executable(seed_bytes, out_directory, "beta-seed", beta_tape)
+            && blocks? check_stamped_executable(seed_bytes, out_directory, "beta", beta_tape) && blocks? check_stamped_executable(
             seed_bytes,
             out_directory,
             "gamma-evaluator",
@@ -637,16 +634,12 @@ machine check_construction(
                                 transition !request_matches {
                                     true -> false,
                                     false -> {
-                                        let gen_ok: bool8 = blocks? two_files_equal(out_directory, "gamma0", out_directory, "gamma-compiler") && blocks? two_files_equal(
+                                        let gen_ok: bool8 = blocks? two_files_equal(out_directory, "gamma0", out_directory, "gamma-compiler")
+                                            && blocks? two_files_equal(out_directory, "gamma1", out_directory, "gamma-compiler") && !blocks? join_and_exists(
                                             out_directory,
-                                            "gamma1",
-                                            out_directory,
-                                            "gamma-compiler"
-                                        ) && !blocks? join_and_exists(out_directory, "stage.partial") && blocks? check_native_elf(bootstrap_path)
-                                            && blocks? check_native_elf_relative(out_directory, "gamma-compiler") && blocks? check_native_elf_relative(
-                                            out_directory,
-                                            "program"
-                                        );
+                                            "stage.partial"
+                                        ) && blocks? check_native_elf(bootstrap_path) && blocks? check_native_elf_relative(out_directory, "gamma-compiler")
+                                            && blocks? check_native_elf_relative(out_directory, "program");
                                         transition !gen_ok {
                                             true -> false,
                                             false -> {
@@ -2034,15 +2027,7 @@ machine run_all_seed_construction_checks(
             true -> fail_seed_step("manifest edits crlf edited-output failed"),
             false -> {
                 let boundary_lengths: [u64; 9] = [
-                    0u64,
-                    55u64,
-                    56u64,
-                    63u64,
-                    64u64,
-                    65u64,
-                    16383u64,
-                    16384u64,
-                    16385u64
+                    0u64, 55u64, 56u64, 63u64, 64u64, 65u64, 16383u64, 16384u64, 16385u64
                 ];
                 transition !blocks? check_sha256_boundaries(
                         bootstrap_path,
@@ -4051,8 +4036,11 @@ machine run_all_seed_construction_checks(
                                 let customer_slice: @[u8] = @customer_storage[0..customer_path.length];
                                 let wrote: bool8 = blocks? write_executable_0700(customer_slice, @compiled_storage[0..compiled.stdout_buffer.length]);
                                 |process_lib|::process_run_result_close(move compiled);
-                                let ok: bool8 = wrote && blocks? check_native_elf(customer_slice) && blocks? probe_increment_byte(customer_slice, 1u8, increment)
-                                    && blocks? probe_increment_byte(customer_slice, 38u8, increment);
+                                let ok: bool8 = wrote && blocks? check_native_elf(customer_slice) && blocks? probe_increment_byte(
+                                    customer_slice,
+                                    1u8,
+                                    increment
+                                ) && blocks? probe_increment_byte(customer_slice, 38u8, increment);
                                 |buffer_lib|::buffer_close(move customer_path);
                                 ok
                             }

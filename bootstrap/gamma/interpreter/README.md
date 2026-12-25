@@ -7,7 +7,7 @@ Beta evaluator; there is no selected Gamma compiler or concatenative machine.
 ```text
 Beta compiler
   -> gamma_evaluator.beta
-  -> gamma_evaluator_bytecode.tape
+  -> gamma.tape
   -> Gamma-authored source transformers
   -> richer Gamma or Delta source
 ```
@@ -34,13 +34,13 @@ The [Gamma-written derivation checker](../../../tests/bootstrap/proofs/README.md
 | `EVALUATOR_PROFILE.md` | Request, observation, and private resource profile. | Replace atomically with the evaluator and gates. |
 | `COMPOSED_ARTIFACT.md` | Exact evaluator-tape plus Gamma-source executable identity and atomic publication rule. | Replace only with an equally explicit executable composition. |
 | `gamma_evaluator.beta` | Readable immediate-prior-rung implementation. | Replace atomically with a checked smaller or more complete Beta implementation. |
-| `gamma_evaluator_bytecode.tape` | Platform-independent executable derived from the Beta source. | Regenerate atomically when the evaluator source changes. |
+| `gamma.tape` | Platform-independent executable derived from the Beta source. | Generate in the run directory with the rebuilt Beta assembler. |
 
 ## Gamma evaluator
 
 `gamma_evaluator.beta` is the selected immediate-prior-rung implementation of
 typed scalar/effect Gamma. The trusted Beta compiler assembles it directly into
-`gamma_evaluator_bytecode.tape`; no host compiler or retired concatenative
+`gamma.tape`; no host compiler or retired concatenative
 language participates.
 
 The evaluator censuses function declarations and evaluates reached expressions

@@ -19,7 +19,6 @@ use {system}/virtual_memory/virtual_memory.omg;
 
 // Differential compiled-Gamma checks and the real Delta/Epsilon/Omega customers
 // matching `tests/bootstrap/compiled_vm/test.py`.
-const GAMMA_EVALUATOR_TAPE_SIZE: u64 = 8447u64;
 const MODE_RUNNER: u8 = 0u8;
 const MODE_INTERNAL_GAMMA_CLI: u8 = 1u8;
 const MODE_INTERNAL_GAMMA_STDIO: u8 = 2u8;
@@ -1623,112 +1622,6 @@ machine run_host_compiler_controls(
     }
 }
 
-machine materialize_reference_evaluator(
-    repository_root: @[u8],
-    work_directory: @[u8],
-    timeout_seconds: u64
-) -> bool8
-    blocks?
-    terminates?
-    reaches |virtual_memory|::OsPageMemory + |process_auth|::ProcessArguments + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation
-    crashes? Trap
-    crashes? Abort {
-    let tape_path_init: |buffer_lib|::ByteBuffer = open_buffer_or_trap(4096u64);
-    transition |source_lib|::join_path(repository_root, "bootstrap/gamma/interpreter/gamma_evaluator_bytecode.tape", move tape_path_init) {
-        |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> {
-            |buffer_lib|::buffer_close(move kept);
-            false
-        },
-        |buffer_lib|::BufferGrowOutcome::Ok { buffer as tape_path } -> {
-            let tape_path_storage: @[u8] = |pages|::as_slice::<u8>(@tape_path.run);
-            transition tape_path.length <= tape_path_storage.length {
-                false -> {
-                    |buffer_lib|::buffer_close(move tape_path);
-                    false
-                },
-                true -> {
-                    let read_init: |buffer_lib|::ByteBuffer = open_buffer_or_trap(16384u64);
-                    let verify_outcome: |source_lib|::ReadFileOutcome = blocks? |request_lib|::verify_file_identity(
-                        @tape_path_storage[0..tape_path.length],
-                        GAMMA_EVALUATOR_TAPE_SIZE,
-                        "b2d35f99f8886985306dba1c5bc5309fb2c389b1c80b1fe79b79ed69f7042a0a",
-                        move read_init
-                    );
-                    |buffer_lib|::buffer_close(move tape_path);
-                    transition verify_outcome {
-                        |source_lib|::ReadFileOutcome::Failed { buffer as kept } -> {
-                            |buffer_lib|::buffer_close(move kept);
-                            false
-                        },
-                        |source_lib|::ReadFileOutcome::Ok { buffer as verified_tape } -> {
-                            let ok: bool8 = blocks? stamp_reference_path(repository_root, work_directory, @verified_tape);
-                            |buffer_lib|::buffer_close(move verified_tape);
-                            ok
-                        }
-                    }
-                }
-            }
-        }
-    }
-
-    machine stamp_reference_path(
-        repository_root: @[u8],
-        work_directory: @[u8],
-        verified_tape: @|buffer_lib|::ByteBuffer
-    ) -> bool8
-        blocks?
-        terminates?
-        reaches |virtual_memory|::OsPageMemory + |process_auth|::ProcessArguments + |launch_auth|::ProgramLaunch + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation
-        crashes? Trap
-        crashes? Abort {
-        let verified_storage: @[u8] = |pages|::as_slice::<u8>(@verified_tape.run);
-        transition verified_tape.length <= verified_storage.length {
-            false -> false,
-            true -> {
-                let reference_init: |buffer_lib|::ByteBuffer = open_buffer_or_trap(4096u64);
-                transition |case_lib|::build_work_file_path(work_directory, "reference", "", move reference_init) {
-                    |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> {
-                        |buffer_lib|::buffer_close(move kept);
-                        false
-                    },
-                    |buffer_lib|::BufferGrowOutcome::Ok { buffer as reference_path } -> {
-                        let reference_storage: @[u8] = |pages|::as_slice::<u8>(@reference_path.run);
-                        transition reference_path.length <= reference_storage.length {
-                            false -> {
-                                |buffer_lib|::buffer_close(move reference_path);
-                                false
-                            },
-                            true -> {
-                                let stamped: bool8 = match |stamp_lib|::seed_cache_open() {
-                                    |stamp_lib|::SeedCacheOutcome::Failed -> false,
-                                    |stamp_lib|::SeedCacheOutcome::Ok { cache } ->
-                                        match blocks? |request_lib|::stamp_alpha_tape_bytes(
-                                                repository_root,
-                                                move cache,
-                                                @verified_storage[0..verified_tape.length],
-                                                @reference_storage[0..reference_path.length]
-                                            ) {
-                                            |stamp_lib|::StampOutcome::Ok { cache as returned } -> {
-                                                |stamp_lib|::seed_cache_close(move returned);
-                                                true
-                                            },
-                                            |stamp_lib|::StampOutcome::Failed { cache as returned } -> {
-                                                |stamp_lib|::seed_cache_close(move returned);
-                                                false
-                                            }
-                                        }
-                                };
-                                |buffer_lib|::buffer_close(move reference_path);
-                                stamped
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
 machine run_runner_suite(
     options: @TestOptions
 ) -> i32
@@ -1814,7 +1707,7 @@ machine run_runner_suite(
             },
             false -> {
                 let target_kind: u8 = blocks? |request_lib|::detect_native_target();
-                transition !blocks? materialize_reference_evaluator(repository_root, work_directory, options.timeout_seconds) {
+                transition !blocks? |request_lib|::reconstruct_evaluators(repository_root, work_directory, options.timeout_seconds) {
                     true -> {
                         |error_console|::ErrorConsole::write_line("compiled_vm_test: failed to materialize Gamma reference evaluator");
                         false
@@ -2246,8 +2139,8 @@ machine run_runner_suite(
             },
             false -> {}
         };
-        let need_epsilon: bool8 = options.epsilon || options.omega || options.omega_controls || options.omega_values || options.omega_control || options.omega_storage
-            || options.omega_utf8;
+        let need_epsilon: bool8 = options.epsilon || options.omega || options.omega_controls || options.omega_values || options.omega_control
+            || options.omega_storage || options.omega_utf8;
         match ok && !options.controls_only {
             true -> {
                 ok = blocks? |case_lib|::run_delta_customer_with_compiler_mode(

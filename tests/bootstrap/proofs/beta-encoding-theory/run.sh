@@ -128,7 +128,7 @@ case "$MODE" in
         trap '' PIPE
         "$GATE_EXE" --subject-shape "$PREPARED_HOST" "$GATE_HOST" "$CHECKING_HOST" \
             "$(to_host_path "$OMEGA_PATH_GAMMA_EVALUATOR_SOURCE")" \
-            "$(to_host_path "$OMEGA_PATH_GAMMA_EVALUATOR_TAPE")"
+            "$(to_host_path "$ENCODING_TMP/gamma.tape")"
         ;;
     --counter-cost)
         trap '' PIPE

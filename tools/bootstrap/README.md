@@ -23,8 +23,9 @@ audited Alpha container chosen in `bootstrap/alpha/README.md`;
 `tools/bootstrap/beta/artifact_env.sh` pins `beta_compiler.beta` and
 `beta_compiler_bytecode.tape` the same way; those files are audited in
 `bootstrap/beta/AUDIT.md` and decoded by `tests/bootstrap/interpreted/beta/compiler/root_audit/`.
-`tools/bootstrap/gamma/evaluator_env.sh` pins `gamma_evaluator.beta` and
-`gamma_evaluator_bytecode.tape` against
+`tools/bootstrap/gamma/evaluator_env.sh` rebuilds Beta and uses it to
+assemble `gamma_evaluator.beta` into `gamma.tape` in the run directory.
+It verifies the source and output against
 `bootstrap/gamma/interpreter/EVALUATOR_PROFILE.md`. Matching digests check file
 identity, not correctness.
 
@@ -127,18 +128,14 @@ and controls, and Omega parser, outcome, request and executable inputs.
 These checks establish byte identity only. Retire a helper when its last
 consumer disappears or takes over its checks and packing directly.
 
-## Adding a compiler tape
+## Reproducing compiler tapes
 
-The tape inventory covers all of `bootstrap/`. Only the Beta compiler and
-Gamma evaluator have bound tapes today. Keep generated outputs outside that
-tree. For each [bootstrap contract](../../bootstrap/CONTRACT.md) step, record the exact
-product source set, producer, tape, semantics, resource limits, observations,
-construction evidence and trust assumptions with the edge. Extend the existing
-Omega environment helper to verify that binding before materialization, add
-the path to the inventory and test substitution and truncation at the consuming
-gate. Omega-in-Epsilon produces the first Alpha-hosted Omega-in-Omega compiler,
-which then compiles Omega-in-Omega itself. The self-rebuild and product
-acceptance and refusal runs supply separate evidence.
+The only tape admitted under `bootstrap/` is the Beta compiler. Generate
+all successor tapes in a separate work directory. Record the producer,
+inputs, resource profile, output identity and behavior for each
+[construction step](../../bootstrap/CONTRACT.md). Verify the output before
+passing it to the next stage. Product self-rebuild and rejection tests
+supply separate evidence for the final step.
 
 The retired `verify-lattice.sh`, `test-paths.sh`, old bootstrap-role wrapper,
 future-artifact paths, root compiler cache, and receipt profiles tested nothing

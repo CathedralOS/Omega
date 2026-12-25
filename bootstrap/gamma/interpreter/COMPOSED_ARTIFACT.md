@@ -18,8 +18,8 @@ support-sha256 HEX
 support-length DECIMAL
 ```
 
-The evaluator identity must name the selected
-`gamma_evaluator_bytecode.tape`. The source identity covers the exact
+The evaluator identity binds the bytes of `gamma.tape`
+produced by running Beta on `gamma_evaluator.beta`. The source identity covers the exact
 Gamma source bytes, including comments and whitespace. The support identity
 covers the exact packed bytes of the artifact's bound support-member
 closure - an ordered source-closure manifest whose members the program may
