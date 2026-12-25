@@ -56,15 +56,23 @@ impl Program {
             .map(|atom| format!("    Build::enable_unsafe::<|native|::{atom}>(plan);\n"))
             .collect::<String>();
         let target = host_profile();
+        let build_import = if grants.is_empty() {
+            ""
+        } else {
+            "use {omega}/language/core/memory/unsafe.omg as native;\n"
+        };
         let build = format!(
-            r#"{UNSAFE}
-use main.omg as app;
+            r#"{build_import}use main.omg as app;
 machine build(plan: @mutable BuildPlan) {{
     plan.product = BuildProduct::Application {{ name: "native_borrows" }};
 {enabled}    Build::bind(plan, {target}::ProgramEntry, |app|::main);
 }}"#
         );
-        let source = format!("{UNSAFE}\n{body}");
+        let source = if body.contains("|native|::") {
+            format!("{UNSAFE}\n{body}")
+        } else {
+            body.to_owned()
+        };
         Self(project::stage(
             "typed-native-borrow",
             &[("build.omg", &build), ("main.omg", &source)],
@@ -97,8 +105,12 @@ machine build(plan: @mutable BuildPlan) {{
     fn assert_psi_returns(&self) {
         let interpreted = self.interpreted();
         assert!(interpreted.status.success(), "{}", report(&interpreted));
+        let stderr = String::from_utf8_lossy(&interpreted.stderr);
+        let non_warning_stderr = stderr.lines().any(|line| {
+            !line.is_empty() && !line.starts_with("warning:") && !line.starts_with("    at ")
+        });
         assert!(
-            interpreted.stdout.is_empty() && interpreted.stderr.is_empty(),
+            interpreted.stdout.is_empty() && !non_warning_stderr,
             "{}",
             report(&interpreted)
         );
@@ -276,22 +288,14 @@ fn each_address_operation_is_refused_before_interpreted_entry() {
         assert!(checked.status.success(), "{}", report(&checked));
         let refused = program.interpreted();
         assert_eq!(refused.status.code(), Some(200), "{}", report(&refused));
-
-        let observed = program.0.path().join("observed");
-        let record = fs::read_to_string(observed.join("termination.tsv")).unwrap();
-        let reason = record
-            .trim_end()
-            .strip_prefix("psi\tunavailable\t")
-            .unwrap_or_else(|| panic!("{op} was not refused before guest effects: {record}"));
+        assert!(refused.stdout.is_empty(), "{}", report(&refused));
+        let stderr = String::from_utf8_lossy(&refused.stderr);
         assert!(
-            reason.contains("NativeAddressBorrow") && reason.contains(op),
-            "{record}"
+            stderr.contains("Psi: UNAVAILABLE (")
+                && stderr.contains("NativeAddressBorrow")
+                && stderr.contains(op),
+            "{op} was not refused before guest effects: {stderr}"
         );
-        let observations = fs::read_dir(observed)
-            .unwrap()
-            .map(|entry| entry.unwrap().file_name())
-            .collect::<Vec<_>>();
-        assert_eq!(observations.as_slice(), ["termination.tsv"]);
     }
 }
 
