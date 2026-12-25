@@ -1330,3 +1330,99 @@ public machine test_plan_package_graph_slices_above_257_packages(
         }
     }
 }
+
+public machine test_plan_build_manifest_handles_300_deps_and_long_path(
+    tb: @mutable TestBuffers
+)
+    satisfies ManifestPlannerTests::run
+    reaches |vm|::OsPageMemory
+    crashes? Trap {
+    mutable manifest: |planner|::ParsedBuildManifest;
+    init_single_product_manifest(@mutable manifest, @mutable tb.manifest, |planner|::PRODUCT_KIND_APPLICATION, "big_app");
+    // 1. Add 300 distinct dependencies (exceeding legacy MAX_MANIFEST_DEPS = 256 and ALIAS_TABLE_SLOTS / 2).
+    add_many_deps(@mutable manifest, @mutable tb.manifest, 0u64, 300u64);
+    // 2. Also add a dependency whose normalized relative path exceeds 512 bytes (exercises dynamic path buffer).
+    mutable long_loc: [u8; 600];
+    fill_long_path(@mutable long_loc[..], 0u64);
+    require_true(|planner|::manifest_add_dependency(
+        @mutable manifest,
+        @mutable tb.manifest,
+        |planner|::DEP_SOURCE_PATH,
+        |build_decls|::PURPOSE_PRODUCT,
+        @long_loc[..],
+        true,
+        "deep_dep"
+    ));
+
+    mutable plan: |planner|::ValidatedBuildPlan;
+    let req: |planner|::BuildPlanRequest = |planner|::default_plan_request();
+    |planner|::plan_build_manifest(@manifest, @tb.manifest, "app/build.omg", "linux_x86_64", req, @mutable plan, @mutable tb.plan);
+    require_true(plan.status == |planner|::PLAN_OK && plan.dependency_count == 301u64);
+
+    // Negative twin: adding a duplicate alias at dep #302 fails closed in the dynamic alias hash table.
+    require_true(|planner|::manifest_add_dependency(
+        @mutable manifest,
+        @mutable tb.manifest,
+        |planner|::DEP_SOURCE_PATH,
+        |build_decls|::PURPOSE_PRODUCT,
+        "pkgs/dup_target",
+        true,
+        "dep_000"
+    ));
+    |planner|::plan_build_manifest(@manifest, @tb.manifest, "app/build.omg", "linux_x86_64", req, @mutable plan, @mutable tb.plan);
+    require_true(plan.status == |planner|::PLAN_ERR_DUPLICATE_DEPENDENCY);
+
+    machine add_many_deps(
+        manifest: @mutable |planner|::ParsedBuildManifest,
+        mb: @mutable |planner|::DynamicManifestBuffers,
+        index: u64,
+        limit: u64
+    )
+        requires index <= limit && limit <= 500u64
+        reaches |vm|::OsPageMemory
+        crashes? Trap
+        terminates by limit - index {
+        transition index < limit {
+            false -> {},
+            true -> {
+                mutable name: [u8; 7];
+                name[0] = 100u8;
+                name[1] = 101u8;
+                name[2] = 112u8;
+                name[3] = 95u8;
+                name[4] = (48u64 + (index / 100u64) % 10u64) as u8;
+                name[5] = (48u64 + (index / 10u64) % 10u64) as u8;
+                name[6] = (48u64 + index % 10u64) as u8;
+                require_true(|planner|::manifest_add_dependency(
+                    manifest,
+                    mb,
+                    |planner|::DEP_SOURCE_PATH,
+                    |build_decls|::PURPOSE_PRODUCT,
+                    @name[..],
+                    true,
+                    @name[..]
+                ));
+                add_many_deps(manifest, mb, index + 1u64, limit)
+            }
+        }
+    }
+
+    machine fill_long_path(
+        buf: @mutable [u8],
+        index: u64
+    )
+        requires buf.length == 600u64 && index <= 600u64
+        terminates by 600u64 - index {
+        transition index < 600u64 {
+            false -> {},
+            true -> {
+                let rem: u64 = index % 10u64;
+                buf[index] = match rem == 9u64 && index + 1u64 < 600u64 {
+                    true -> 47u8,
+                    false -> 97u8
+                };
+                fill_long_path(buf, index + 1u64)
+            }
+        }
+    }
+}

@@ -1614,3 +1614,104 @@ public machine test_aud5_boundary_acceptance_and_representation_selection_ticket
         }
     }
 }
+
+public machine test_binding_tickets_grows_sites_beyond_legacy_8192_slots()
+    satisfies BindingTests::run
+    reaches |vm|::OsPageMemory
+    crashes? Trap {
+    mutable host: |tickets|::Activation;
+    transition |tickets|::allocate_activation_buffers() {
+        |tickets|::ActivationBuffersOutcome::Failed -> {
+            crash Trap;
+        },
+        |tickets|::ActivationBuffersOutcome::Ok { buffers as allocated_buffers } -> {
+            mutable buffers: |tickets|::ActivationBuffers = move allocated_buffers;
+            mutable fp: [u8; 32];
+            fp[0] = 17u8;
+            let owner: |tickets|::Owner = |tickets|::Owner { invocation: 41u64, fingerprint: fp };
+            let original: |tickets|::Receiver = |tickets|::Receiver { root: 3u64, record_type: 9u64 };
+            let receiver: |tickets|::Arguments = |tickets|::Arguments::Original { receiver: original };
+            |tickets|::begin(@mutable host, @mutable buffers, owner, original);
+
+            // Exceeds both legacy MAX_BINDING_PAIRS (2048) and SITE_SLOTS / 2 (4096).
+            let total_pairs: u64 = 5000u64;
+            install_many_unsafe(@mutable host, @mutable buffers, 0u64, total_pairs);
+            check(host.count == total_pairs);
+
+            // Negative twin: duplicate operation fails closed even after multiple rehashes.
+            let dup_prep: |tickets|::Site = |tickets|::Site { machine_id: 1u64, operation_id: 1u64, boundary_id: 1u64 };
+            let dup_commit: |tickets|::Site = |tickets|::Site { machine_id: 1u64, operation_id: 99999u64, boundary_id: 2u64 };
+            check(!|tickets|::install_unsafe(@mutable host, @mutable buffers, dup_prep, dup_commit, 7u32, 0u8));
+            check(host.count == total_pairs);
+
+            // Positive twin: dispatch resolves first, middle, and last pairs after rehash.
+            check_pair_dispatch(@mutable host, @mutable buffers, owner, receiver, 0u64, 0u64);
+            check_pair_dispatch(@mutable host, @mutable buffers, owner, receiver, 2500u64, 1u64);
+            check_pair_dispatch(@mutable host, @mutable buffers, owner, receiver, 4999u64, 2u64);
+            check(host.unsafe_enables == 3u64);
+
+            // Resetting via begin clears all 5,000 pairs cleanly.
+            let next_owner: |tickets|::Owner = |tickets|::Owner { invocation: 42u64, fingerprint: fp };
+            |tickets|::begin(@mutable host, @mutable buffers, next_owner, original);
+            check(host.count == 0u64);
+            check(|tickets|::install_unsafe(@mutable host, @mutable buffers, dup_prep, dup_commit, 7u32, 0u8));
+            check(host.count == 1u64);
+            |tickets|::release_activation_buffers(move buffers);
+        }
+    }
+
+    machine install_many_unsafe(
+        host: @mutable |tickets|::Activation,
+        buffers: @mutable |tickets|::ActivationBuffers,
+        index: u64,
+        limit: u64
+    )
+        requires index <= limit && limit <= 10000u64
+        reaches |vm|::OsPageMemory
+        crashes? Trap
+        terminates by limit - index {
+        transition index < limit {
+            false -> {},
+            true -> {
+                let op_base: u64 = index * 2u64 + 1u64;
+                let prep: |tickets|::Site = |tickets|::Site { machine_id: 1u64, operation_id: op_base, boundary_id: 1u64 };
+                let commit: |tickets|::Site = |tickets|::Site {
+                    machine_id: 1u64,
+                    operation_id: op_base + 1u64,
+                    boundary_id: 2u64
+                };
+                check(|tickets|::install_unsafe(host, buffers, prep, commit, (index + 1u64) as u32, (index % 4u64) as u8));
+                install_many_unsafe(host, buffers, index + 1u64, limit)
+            }
+        }
+    }
+
+    machine check_pair_dispatch(
+        host: @mutable |tickets|::Activation,
+        buffers: @mutable |tickets|::ActivationBuffers,
+        owner: |tickets|::Owner,
+        receiver: |tickets|::Arguments,
+        pair_index: u64,
+        expected_ticket: u64
+    )
+        requires pair_index <= 10000u64
+        reaches |vm|::OsPageMemory
+        crashes? Trap {
+        let op_base: u64 = pair_index * 2u64 + 1u64;
+        let prep: |tickets|::Site = |tickets|::Site { machine_id: 1u64, operation_id: op_base, boundary_id: 1u64 };
+        let commit: |tickets|::Site = |tickets|::Site {
+            machine_id: 1u64,
+            operation_id: op_base + 1u64,
+            boundary_id: 2u64
+        };
+        let issued: |tickets|::Result = |tickets|::dispatch(host, buffers, owner, prep, receiver);
+        check(
+            match issued {
+                |tickets|::Result::Ticket { value } -> value == expected_ticket,
+                _ -> false
+            }
+        );
+        let done: |tickets|::Result = |tickets|::dispatch(host, buffers, owner, commit, |tickets|::Arguments::Unsigned { ticket: expected_ticket });
+        check(done in |tickets|::Result::Unit);
+    }
+}

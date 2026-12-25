@@ -20,6 +20,7 @@ use policy_and_preparations.omg as pp;
 use declaration-review/representations_review.omg as rr;
 use declaration-review/telescope_and_traits_review.omg as tt;
 use authority-review/terminal_permissions_review.omg as tp;
+use {system}/virtual_memory/virtual_memory.omg as vm;
 
 public data PackageReviewTestBufs {
     vertices: [|ar|::CallVertex; 71];
@@ -33,12 +34,14 @@ public trait PackageReviewTests {
     machine run(
         bufs: @mutable PackageReviewTestBufs
     )
+        reaches |vm|::OsPageMemory
         crashes? Trap;
 }
 
-public data PackageReviewTestFn = machine(bufs: @mutable PackageReviewTestBufs) crashes? Trap;
+public data PackageReviewTestFn = machine(bufs: @mutable PackageReviewTestBufs) reaches |vm|::OsPageMemory crashes? Trap;
 
 public machine with_package_review_bufs<const Test: PackageReviewTestFn>()
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     mutable bufs: PackageReviewTestBufs;
     Test(@mutable bufs);
@@ -1934,6 +1937,7 @@ public machine test_instruction_service_reach_closure_and_missing_decl(
     _bufs: @mutable PackageReviewTestBufs
 )
     satisfies PackageReviewTests::run
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     // Diamond service parent graph:
     //   10 -> [20, 30]
@@ -1994,6 +1998,7 @@ public machine test_callable_body_effects_and_crashes(
     _bufs: @mutable PackageReviewTestBufs
 )
     satisfies PackageReviewTests::run
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     // Body effect inventory validation & aggregation (`callables.rs`).
     let known_services: [u32; 3] = [10u32, 20u32, 30u32];
@@ -3758,6 +3763,7 @@ public machine test_expand_service_reach_and_merge_scopes_indexed(
     bufs: @mutable PackageReviewTestBufs
 )
     satisfies PackageReviewTests::run
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     // 1. Service reach closure beyond legacy 256-service / 512-pending caps (300 services, 599 edges, cycle).
     mutable services_300: [|dc|::ServiceParentNode; 300];
@@ -3876,6 +3882,29 @@ public machine test_expand_service_reach_and_merge_scopes_indexed(
         @mutable out_300[..]
     );
     require_true(r_short_slots.status == |dc|::DC_ERR_CAPACITY && out_300[0u64] == 424242u32);
+
+    // 1e. Unbounded expand_instruction_service_reach beyond legacy 256/512 caps (300 services, 600 pending).
+    mutable pending_600: [u32; 600];
+    mutable out_dfs_300: [u32; 300];
+    let r_dfs_300: |dc|::ServiceReachOutcome = |dc|::expand_instruction_service_reach(
+        @services_300[..],
+        @parent_pool_600[..],
+        @direct_leaf[..],
+        @mutable pending_600[..],
+        @mutable out_dfs_300[..]
+    );
+    require_true(r_dfs_300.status == |dc|::DC_OK && r_dfs_300.reach_count == 300u64);
+    require_true(out_dfs_300[0u64] == 1000u32 && out_dfs_300[299u64] == 1299u32);
+    // Negative twin beyond 256: missing declaration leaves out_dfs_300 untouched.
+    out_dfs_300[0u64] = 515151u32;
+    let r_dfs_miss: |dc|::ServiceReachOutcome = |dc|::expand_instruction_service_reach(
+        @services_300[..],
+        @parent_pool_600[..],
+        @missing_direct[..],
+        @mutable pending_600[..],
+        @mutable out_dfs_300[..]
+    );
+    require_true(r_dfs_miss.status == |dc|::DC_ERR_MISSING_SERVICE_DECL && r_dfs_miss.reach_count == 0u64 && out_dfs_300[0u64] == 515151u32);
 
     // 2. Indexed O((P+B) log(P+B)) merge_declaration_scopes_indexed on 120 product + 120 build (60 shared -> 180).
     mutable prod_120: [|dc|::ScopedPolicyRow; 120];

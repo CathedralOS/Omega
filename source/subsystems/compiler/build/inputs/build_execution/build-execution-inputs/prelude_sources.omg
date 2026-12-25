@@ -594,17 +594,55 @@ public machine extend_supplied(
         bytes: @mutable [u8],
         selection: @mutable |sources|::SourceSelection,
         prepared: @mutable PreparedSources
-    ) -> u8 {
-        mutable chosen: |imports|::Selection;
-        transition !|imports|::select(requests, @mutable chosen) {
-            true -> PRELUDE_INCOMPLETE,
-            false -> {
-                let chosen_hdr: |imports|::SelectionHeader = |imports|::SelectionHeader {
-                    product: chosen.product,
-                    additional: chosen.additional,
-                    count: chosen.count
+    ) -> u8
+        reaches |vm|::OsPageMemory {
+        let edge_capacity: u64 = match requests.count > |imports|::IMPORT_CAPACITY {
+            true -> requests.count,
+            false -> |imports|::IMPORT_CAPACITY
+        };
+        match |dynamic_buffer|::allocate_zeroed::<|imports|::Occurrence>(edge_capacity) {
+            |dynamic_buffer|::CreateOutcome::Failed -> PRELUDE_CAPACITY,
+            |dynamic_buffer|::CreateOutcome::Ok { buffer as edges_init } -> {
+                mutable large_edges: |dynamic_buffer|::DynamicBuffer<|imports|::Occurrence> = move edges_init;
+                mutable large_active: [bool8; |imports|::CATALOG_FILE_COUNT];
+                mutable large_expanded: [bool8; |imports|::CATALOG_FILE_COUNT];
+                mutable chosen_hdr: |imports|::SelectionHeader = |imports|::selection_header_empty();
+                let imp_hdr: |imports|::EntryImportsHeader = |imports|::EntryImportsHeader {
+                    capture_only: requests.capture_only,
+                    count: requests.count,
+                    used: requests.used,
+                    entry_length: requests.entry_length,
+                    local_count: requests.local_count,
+                    package_count: requests.package_count
                 };
-                finish_extend_supplied(requests.count, chosen_hdr, @chosen.active[..], @chosen.edges[..], first, end, start, files, bytes, selection, prepared)
+                let selected: bool8 = |imports|::select_slices(
+                    imp_hdr,
+                    @requests.edges[..],
+                    requests.packages.length,
+                    @mutable chosen_hdr,
+                    @mutable large_active[..],
+                    |dynamic_buffer|::as_mut_slice::<|imports|::Occurrence>(@mutable large_edges),
+                    @mutable large_expanded[..]
+                );
+                let status: u8 = match selected {
+                    false -> PRELUDE_INCOMPLETE,
+                    true ->
+                        finish_extend_supplied(
+                            requests.count,
+                            chosen_hdr,
+                            @large_active[..],
+                            |dynamic_buffer|::as_slice::<|imports|::Occurrence>(@large_edges),
+                            first,
+                            end,
+                            start,
+                            files,
+                            bytes,
+                            selection,
+                            prepared
+                        )
+                };
+                |dynamic_buffer|::release::<|imports|::Occurrence>(move large_edges);
+                status
             }
         }
     }
@@ -1608,7 +1646,11 @@ machine prepare_sources_large_edges_into(
     out: @mutable PreparedSources
 ) -> u8
     reaches |vm|::OsPageMemory {
-    match |dynamic_buffer|::allocate_zeroed::<|imports|::Occurrence>(|imports|::IMPORT_CAPACITY) {
+    let edge_capacity: u64 = match imp_hdr.count > |imports|::IMPORT_CAPACITY {
+        true -> imp_hdr.count,
+        false -> |imports|::IMPORT_CAPACITY
+    };
+    match |dynamic_buffer|::allocate_zeroed::<|imports|::Occurrence>(edge_capacity) {
         |dynamic_buffer|::CreateOutcome::Failed -> {
             reset_prepared_sources(out);
             out.units.status = PRELUDE_CAPACITY;
@@ -1630,6 +1672,7 @@ machine prepare_sources_large_edges_into(
                 scratch_flags,
                 selected_buf,
                 @mutable selection_edges,
+                edge_capacity,
                 out
             );
             |dynamic_buffer|::release::<|imports|::Occurrence>(move selection_edges);
@@ -1651,10 +1694,11 @@ machine prepare_sources_large_edges_into(
         scratch_flags: @mutable [bool8],
         selected_buf: @mutable [|bindings|::SelectedSourceEntry],
         selection_edges: @mutable |dynamic_buffer|::DynamicBuffer<|imports|::Occurrence>,
+        edge_capacity: u64,
         out: @mutable PreparedSources
     ) -> u8
         reaches |vm|::OsPageMemory {
-        match |dynamic_buffer|::allocate_zeroed::<|bindings|::ResolvedImportRow>(|imports|::IMPORT_CAPACITY) {
+        match |dynamic_buffer|::allocate_zeroed::<|bindings|::ResolvedImportRow>(edge_capacity) {
             |dynamic_buffer|::CreateOutcome::Failed -> {
                 reset_prepared_sources(out);
                 out.units.status = PRELUDE_CAPACITY;
@@ -1677,6 +1721,7 @@ machine prepare_sources_large_edges_into(
                     selected_buf,
                     selection_edges,
                     @mutable requests_buf,
+                    edge_capacity,
                     out
                 );
                 |dynamic_buffer|::release::<|bindings|::ResolvedImportRow>(move requests_buf);
@@ -1700,10 +1745,11 @@ machine prepare_sources_large_edges_into(
         selected_buf: @mutable [|bindings|::SelectedSourceEntry],
         selection_edges: @mutable |dynamic_buffer|::DynamicBuffer<|imports|::Occurrence>,
         requests_buf: @mutable |dynamic_buffer|::DynamicBuffer<|bindings|::ResolvedImportRow>,
+        edge_capacity: u64,
         out: @mutable PreparedSources
     ) -> u8
         reaches |vm|::OsPageMemory {
-        match |dynamic_buffer|::allocate_zeroed::<|bindings|::RetainedImportBinding>(|imports|::IMPORT_CAPACITY) {
+        match |dynamic_buffer|::allocate_zeroed::<|bindings|::RetainedImportBinding>(edge_capacity) {
             |dynamic_buffer|::CreateOutcome::Failed -> {
                 reset_prepared_sources(out);
                 out.units.status = PRELUDE_CAPACITY;
@@ -1736,7 +1782,7 @@ machine prepare_sources_large_edges_into(
     }
 }
 
-// Demand-zeroed DynamicBuffer fallback keeps the ~168 KiB file arrays off the stack.
+// Demand-zeroed DynamicBuffer fallback keeps large file arrays off the stack with no arbitrary file ceiling.
 machine prepare_sources_large_files_into(
     imp_hdr: |imports|::EntryImportsHeader,
     imports_in: @|imports|::EntryImports,
@@ -1750,7 +1796,8 @@ machine prepare_sources_large_files_into(
     out: @mutable PreparedSources
 ) -> u8
     reaches |vm|::OsPageMemory {
-    match |dynamic_buffer|::allocate_zeroed::<bool8>(|sources|::SRC_MAX_FILES) {
+    let needed_files: u64 = file_count +| CATALOG_COUNT;
+    match |dynamic_buffer|::allocate_zeroed::<bool8>(needed_files) {
         |dynamic_buffer|::CreateOutcome::Failed -> {
             reset_prepared_sources(out);
             out.units.status = PRELUDE_CAPACITY;
@@ -1769,6 +1816,7 @@ machine prepare_sources_large_files_into(
                 byte_count,
                 selection,
                 @mutable pending_flags,
+                needed_files,
                 out
             );
             |dynamic_buffer|::release::<bool8>(move pending_flags);
@@ -1787,10 +1835,11 @@ machine prepare_sources_large_files_into(
         byte_count: u64,
         selection: @mutable |sources|::SourceSelection,
         pending_flags: @mutable |dynamic_buffer|::DynamicBuffer<bool8>,
+        needed_files: u64,
         out: @mutable PreparedSources
     ) -> u8
         reaches |vm|::OsPageMemory {
-        match |dynamic_buffer|::allocate_zeroed::<bool8>(|sources|::SRC_MAX_FILES) {
+        match |dynamic_buffer|::allocate_zeroed::<bool8>(needed_files) {
             |dynamic_buffer|::CreateOutcome::Failed -> {
                 reset_prepared_sources(out);
                 out.units.status = PRELUDE_CAPACITY;
@@ -1810,6 +1859,7 @@ machine prepare_sources_large_files_into(
                     selection,
                     pending_flags,
                     @mutable scratch_flags,
+                    needed_files,
                     out
                 );
                 |dynamic_buffer|::release::<bool8>(move scratch_flags);
@@ -1830,10 +1880,11 @@ machine prepare_sources_large_files_into(
         selection: @mutable |sources|::SourceSelection,
         pending_flags: @mutable |dynamic_buffer|::DynamicBuffer<bool8>,
         scratch_flags: @mutable |dynamic_buffer|::DynamicBuffer<bool8>,
+        needed_files: u64,
         out: @mutable PreparedSources
     ) -> u8
         reaches |vm|::OsPageMemory {
-        match |dynamic_buffer|::allocate_zeroed::<|bindings|::SelectedSourceEntry>(FILE_CAPACITY) {
+        match |dynamic_buffer|::allocate_zeroed::<|bindings|::SelectedSourceEntry>(needed_files) {
             |dynamic_buffer|::CreateOutcome::Failed -> {
                 reset_prepared_sources(out);
                 out.units.status = PRELUDE_CAPACITY;

@@ -7,6 +7,8 @@
 
 use authority-review/authority_review.omg as ar;
 use declaration-review/declaration_review.omg as dr;
+use {system}/virtual_memory/dynamic_buffer.omg;
+use {system}/virtual_memory/virtual_memory.omg as vm;
 
 // Symbol kind tags relevant to `require_declaration_dependencies`.
 public const SYM_KIND_NOMINAL: u8 = 0u8;
@@ -1109,6 +1111,8 @@ machine find_service_parent_node(
     }
 }
 
+const DC_MAX_REACH_EXTENT: u64 = 2147483647u64;
+
 machine expand_service_reach_dfs(
     services: @[ServiceParentNode],
     parent_pool: @[u32],
@@ -1117,12 +1121,12 @@ machine expand_service_reach_dfs(
     out_reach: @mutable [u32],
     out_len: u64
 ) -> ServiceReachOutcome
-    requires pending.length <= 512u64
+    requires pending.length <= DC_MAX_REACH_EXTENT
     requires stack_len <= pending.length
-    requires out_reach.length <= 256u64
+    requires out_reach.length <= DC_MAX_REACH_EXTENT
     requires out_len <= out_reach.length
     ensures result.reach_count <= out_reach.length
-    terminates by 0u64 + (out_reach.length - out_len) * 513u64 + stack_len {
+    terminates by 0u64 + (out_reach.length - out_len) * (pending.length + 1u64) + stack_len {
     match stack_len == 0u64 {
         true -> ServiceReachOutcome { status: DC_OK, reach_count: out_len },
         false -> {
@@ -1146,8 +1150,9 @@ machine expand_service_reach_dfs(
                                     copy_u32_slice(parent_pool, node.parents_start, pending, popped_stack_len, node.parents_len, 0u64);
                                     let next_out_len: u64 = out_len + 1u64;
                                     let next_stack_len: u64 = popped_stack_len + node.parents_len;
-                                    let cur_measure: u64 = 0u64 + (out_reach.length - out_len) * 513u64 + stack_len;
-                                    let next_measure: u64 = 0u64 + (out_reach.length - next_out_len) * 513u64 + next_stack_len;
+                                    let stride: u64 = pending.length + 1u64;
+                                    let cur_measure: u64 = 0u64 + (out_reach.length - out_len) * stride + stack_len;
+                                    let next_measure: u64 = 0u64 + (out_reach.length - next_out_len) * stride + next_stack_len;
                                     match next_measure < cur_measure {
                                         true -> expand_service_reach_dfs(services, parent_pool, pending, next_stack_len, out_reach, next_out_len),
                                         false -> ServiceReachOutcome { status: DC_ERR_CAPACITY, reach_count: 0u64 }
@@ -1162,38 +1167,78 @@ machine expand_service_reach_dfs(
     }
 }
 
+const DC_STAGED_STACK_FAST_PATH: u64 = 256u64;
+
+machine expand_service_reach_with_staged(
+    services: @[ServiceParentNode],
+    parent_pool: @[u32],
+    direct_services: @[u32],
+    pending_scratch: @mutable [u32],
+    staged: @mutable [u32],
+    out_reach: @mutable [u32]
+) -> ServiceReachOutcome
+    requires pending_scratch.length <= DC_MAX_REACH_EXTENT
+    requires out_reach.length <= DC_MAX_REACH_EXTENT
+    requires direct_services.length <= pending_scratch.length
+    requires staged.length >= out_reach.length {
+    copy_u32_slice(direct_services, 0u64, pending_scratch, 0u64, direct_services.length, 0u64);
+    let outcome: ServiceReachOutcome = expand_service_reach_dfs(
+        services,
+        parent_pool,
+        pending_scratch,
+        direct_services.length,
+        @mutable staged[0u64..out_reach.length],
+        0u64
+    );
+    match outcome.status == DC_OK && outcome.reach_count <= out_reach.length {
+        false -> ServiceReachOutcome { status: outcome.status, reach_count: 0u64 },
+        true -> {
+            copy_u32_slice(@staged[0u64..out_reach.length], 0u64, out_reach, 0u64, outcome.reach_count, 0u64);
+            outcome
+        }
+    }
+}
+
 // Mirrors `callables.rs::body_effects` instruction parent-service DFS closure:
 // expands `direct_services` through each service's parent declarations into a
 // sorted deduplicated `out_reach` slice, refusing missing service declarations.
+// Uses a 256-slot stack fast-path and spills to a demand-zeroed DynamicBuffer
+// for larger closures with no arbitrary 256/512 capacity ceiling.
 public machine expand_instruction_service_reach(
     services: @[ServiceParentNode],
     parent_pool: @[u32],
     direct_services: @[u32],
     pending_scratch: @mutable [u32],
     out_reach: @mutable [u32]
-) -> ServiceReachOutcome {
-    match pending_scratch.length <= 512u64 && out_reach.length <= 256u64 && direct_services.length <= pending_scratch.length {
+) -> ServiceReachOutcome
+    reaches |vm|::OsPageMemory {
+    match pending_scratch.length <= DC_MAX_REACH_EXTENT && out_reach.length <= DC_MAX_REACH_EXTENT && direct_services.length <= pending_scratch.length {
         false -> ServiceReachOutcome { status: DC_ERR_CAPACITY, reach_count: 0u64 },
-        true -> {
-            // Stage into a local buffer so errors never leave caller's out_reach partially mutated.
-            mutable staged: [u32; 256];
-            copy_u32_slice(direct_services, 0u64, pending_scratch, 0u64, direct_services.length, 0u64);
-            let outcome: ServiceReachOutcome = expand_service_reach_dfs(
-                services,
-                parent_pool,
-                pending_scratch,
-                direct_services.length,
-                @mutable staged[0u64..out_reach.length],
-                0u64
-            );
-            match outcome.status == DC_OK && outcome.reach_count <= out_reach.length {
-                false -> ServiceReachOutcome { status: outcome.status, reach_count: 0u64 },
+        true ->
+            match out_reach.length <= DC_STAGED_STACK_FAST_PATH {
                 true -> {
-                    copy_u32_slice(@staged[0u64..out_reach.length], 0u64, out_reach, 0u64, outcome.reach_count, 0u64);
-                    outcome
-                }
+                    mutable staged: [u32; DC_STAGED_STACK_FAST_PATH];
+                    expand_service_reach_with_staged(services, parent_pool, direct_services, pending_scratch, @mutable staged[..], out_reach)
+                },
+                false ->
+                    match |dynamic_buffer|::allocate_zeroed::<u32>(out_reach.length) {
+                        |dynamic_buffer|::CreateOutcome::Failed -> ServiceReachOutcome { status: DC_ERR_CAPACITY, reach_count: 0u64 },
+                        |dynamic_buffer|::CreateOutcome::Ok { buffer as owned_staged } -> {
+                            mutable staged_buf: |dynamic_buffer|::DynamicBuffer<u32> = move owned_staged;
+                            let staged_slice: @mutable [u32] = |dynamic_buffer|::as_mut_slice::<u32>(@mutable staged_buf);
+                            let outcome: ServiceReachOutcome = expand_service_reach_with_staged(
+                                services,
+                                parent_pool,
+                                direct_services,
+                                pending_scratch,
+                                staged_slice,
+                                out_reach
+                            );
+                            |dynamic_buffer|::release::<u32>(move staged_buf);
+                            outcome
+                        }
+                    }
             }
-        }
     }
 }
 

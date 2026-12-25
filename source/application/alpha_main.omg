@@ -127,7 +127,7 @@ machine activate_with_artifact(
     crashes? Abort
     terminates? {
     let artifact: @mutable [u8] = |alpha_entry|::byte_buffer_mut_slice(artifact_buf);
-    transition |standalone|::activate(request, subject, @workspace.builds, @workspace.activation_order[..], artifact) {
+    transition |standalone|::activate(request, subject, @workspace.builds, |alpha_entry|::activation_order_slice(@workspace), artifact) {
         |standalone|::Result::MissingEntry -> |alpha_entry|::missing_entry(response),
         |standalone|::Result::Published { written } -> |alpha_entry|::emit_published(@artifact[..], written, @mutable workspace.compilation, response),
         |standalone|::Result::Incomplete -> |alpha_entry|::unsupported_request(response)

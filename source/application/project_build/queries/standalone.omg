@@ -114,9 +114,11 @@ public machine activate(
     terminates? {
     // Keep the bound application separate from the per-file storage.
     mutable application: |bound|::Workspace;
+    let source_owners: @[|request|::BuildRange] = |request|::owners_slice(sources);
+    let source_members: @[|member|::Entry] = |request|::members_slice(sources);
     transition {
-        subject.package_count == 0 || subject.package_count > order.length || subject.package_count > sources.owners.length -> Result::Incomplete,
-        subject.member_count == 0 || subject.member_count > sources.members.length || order[subject.package_count - 1] != subject.root -> Result::Incomplete,
+        subject.package_count == 0 || subject.package_count > order.length || subject.package_count > source_owners.length -> Result::Incomplete,
+        subject.member_count == 0 || subject.member_count > source_members.length || order[subject.package_count - 1] != subject.root -> Result::Incomplete,
         _ ->
             match allocate_standalone_buffers() {
                 StandaloneBuffersOutcome::Failed -> Result::Incomplete,
@@ -743,46 +745,53 @@ machine evaluate_with_artifact(
     crashes? Trap
     terminates? {
     let arguments: |capture|::BuildArguments = |capture|::BuildArguments { .. };
-    mutable returns: |staged|::Returns;
     mutable pages: |build_sources|::Workspace;
     |packages|::reset(@mutable pages.packages);
     mutable candidates: |children|::Workspace;
-    transition |child_selections|::retained_create() {
-        |child_selections|::RetainedOutcome::Failed -> Result::Incomplete,
-        |child_selections|::RetainedOutcome::Ok { retained as owned_selections } -> {
-            mutable selections: |child_selections|::Retained = move owned_selections;
-            let selected: Selection = owners(
-                bytes,
-                subject,
-                sources,
-                order,
-                @mutable returns,
-                @mutable pages,
-                @mutable selections,
-                @mutable candidates,
-                0,
-                @arguments,
-                inputs,
-                additional,
-                additional_bindings,
-                typed_pages,
-                prepared_pages,
-                scratch,
-                product_pool,
-                successor_pool,
-                original_pool,
-                bound_pool,
-                dec_scratch,
-                checked,
-                publication,
-                artifact,
-                execution,
-                application,
-                buffers,
-                bound_checked
-            );
-            |child_selections|::retained_release(move selections);
-            finish_selected(selected, @pages.packages, application, @bound_pool[..], bound_checked, publication, output)
+    transition |staged|::allocate_returns(subject.package_count) {
+        |staged|::ReturnsOutcome::Failed -> Result::Incomplete,
+        |staged|::ReturnsOutcome::Ok { returns as owned_returns } -> {
+            mutable returns: |staged|::Returns = move owned_returns;
+            let outcome: Result = match |child_selections|::retained_create() {
+                |child_selections|::RetainedOutcome::Failed -> Result::Incomplete,
+                |child_selections|::RetainedOutcome::Ok { retained as owned_selections } -> {
+                    mutable selections: |child_selections|::Retained = move owned_selections;
+                    let selected: Selection = owners(
+                        bytes,
+                        subject,
+                        sources,
+                        order,
+                        @mutable returns,
+                        @mutable pages,
+                        @mutable selections,
+                        @mutable candidates,
+                        0,
+                        @arguments,
+                        inputs,
+                        additional,
+                        additional_bindings,
+                        typed_pages,
+                        prepared_pages,
+                        scratch,
+                        product_pool,
+                        successor_pool,
+                        original_pool,
+                        bound_pool,
+                        dec_scratch,
+                        checked,
+                        publication,
+                        artifact,
+                        execution,
+                        application,
+                        buffers,
+                        bound_checked
+                    );
+                    |child_selections|::retained_release(move selections);
+                    finish_selected(selected, @pages.packages, application, @bound_pool[..], bound_checked, publication, output)
+                }
+            };
+            |staged|::release_returns(move returns);
+            outcome
         }
     }
 }
@@ -875,58 +884,64 @@ machine evaluate_and_resume_owner(
     reaches |vm|::OsPageMemory
     crashes? Trap
     terminates?
-    requires range.first < range.end && range.end <= subject.member_count && subject.member_count <= sources.members.length {
-    transition |storage|::create_interpreter_state() {
-        |storage|::CreateStateOutcome::Failed -> |receiver|::Invocation::Capacity,
-        |storage|::CreateStateOutcome::Ok { vm as live_vm } -> {
-            mutable owner_vm: |storage|::InterpreterState = move live_vm;
-            let result: |project|::BuildInputResult = evaluate_owner(
-                bytes,
-                sources,
-                owner,
-                range,
-                @sources.members[range.first..range.end],
-                @sources.members[..subject.member_count],
-                returns,
-                candidates,
-                arguments,
-                inputs,
-                additional,
-                additional_bindings,
-                typed_pages,
-                prepared_pages,
-                scratch,
-                product_pool,
-                successor_pool,
-                original_pool,
-                dec_scratch,
-                checked,
-                publication,
-                artifact,
-                execution,
-                @mutable owner_vm,
-                @mutable application.planning,
-                buffers
-            );
-            let invocation: |receiver|::Invocation = finish_owner_invocation(
-                result,
-                bytes,
-                subject,
-                sources,
-                range,
-                inputs,
-                additional,
-                @typed_pages[..],
-                @product_pool[..],
-                checked,
-                publication,
-                artifact,
-                execution,
-                @mutable owner_vm,
-                @mutable buffers.session
-            );
-            |storage|::release_interpreter_state(move owner_vm);
-            invocation
+    requires range.first < range.end && range.end <= subject.member_count {
+    let members: @[|member|::Entry] = |request|::members_slice(sources);
+    transition subject.member_count > members.length {
+        true -> |receiver|::Invocation::InvalidReceiver,
+        false -> {
+            transition |storage|::create_interpreter_state() {
+                |storage|::CreateStateOutcome::Failed -> |receiver|::Invocation::Capacity,
+                |storage|::CreateStateOutcome::Ok { vm as live_vm } -> {
+                    mutable owner_vm: |storage|::InterpreterState = move live_vm;
+                    let result: |project|::BuildInputResult = evaluate_owner(
+                        bytes,
+                        sources,
+                        owner,
+                        range,
+                        @members[range.first..range.end],
+                        @members[..subject.member_count],
+                        returns,
+                        candidates,
+                        arguments,
+                        inputs,
+                        additional,
+                        additional_bindings,
+                        typed_pages,
+                        prepared_pages,
+                        scratch,
+                        product_pool,
+                        successor_pool,
+                        original_pool,
+                        dec_scratch,
+                        checked,
+                        publication,
+                        artifact,
+                        execution,
+                        @mutable owner_vm,
+                        @mutable application.planning,
+                        buffers
+                    );
+                    let invocation: |receiver|::Invocation = finish_owner_invocation(
+                        result,
+                        bytes,
+                        subject,
+                        sources,
+                        range,
+                        inputs,
+                        additional,
+                        @typed_pages[..],
+                        @product_pool[..],
+                        checked,
+                        publication,
+                        artifact,
+                        execution,
+                        @mutable owner_vm,
+                        @mutable buffers.session
+                    );
+                    |storage|::release_interpreter_state(move owner_vm);
+                    invocation
+                }
+            }
         }
     }
 }
@@ -950,34 +965,39 @@ machine finish_owner_invocation(
 ) -> |receiver|::Invocation
     reaches |vm|::OsPageMemory
     crashes? Trap
-    terminates?
-    requires subject.member_count <= sources.members.length {
-    transition result {
-        |project|::BuildInputResult::Activation { result as started, machine_id, written } -> {
-            transition started in |receiver|::Invocation::Query {
-                false -> started,
-                true ->
-                    resume_supplier(
-                        started,
-                        machine_id as u64,
-                        written,
-                        artifact,
-                        publication,
-                        checked,
-                        inputs,
-                        additional,
-                        typed_pages,
-                        product_pool,
-                        bytes,
-                        @sources.members[..subject.member_count],
-                        range,
-                        execution,
-                        owner_vm,
-                        session_buffers
-                    )
+    terminates? {
+    let members: @[|member|::Entry] = |request|::members_slice(sources);
+    transition subject.member_count > members.length {
+        true -> |receiver|::Invocation::InvalidReceiver,
+        false -> {
+            transition result {
+                |project|::BuildInputResult::Activation { result as started, machine_id, written } -> {
+                    transition started in |receiver|::Invocation::Query {
+                        false -> started,
+                        true ->
+                            resume_supplier(
+                                started,
+                                machine_id as u64,
+                                written,
+                                artifact,
+                                publication,
+                                checked,
+                                inputs,
+                                additional,
+                                typed_pages,
+                                product_pool,
+                                bytes,
+                                @members[..subject.member_count],
+                                range,
+                                execution,
+                                owner_vm,
+                                session_buffers
+                            )
+                    }
+                },
+                _ -> |receiver|::Invocation::InvalidReceiver
             }
-        },
-        _ -> |receiver|::Invocation::InvalidReceiver
+        }
     }
 }
 
@@ -1014,14 +1034,16 @@ machine owners(
     reaches |vm|::OsPageMemory
     crashes? Trap
     terminates? {
+    let source_owners: @[|request|::BuildRange] = |request|::owners_slice(sources);
+    let source_members: @[|member|::Entry] = |request|::members_slice(sources);
     transition {
-        index >= order.length || (order[index] as u64) >= sources.owners.length -> Selection::Incomplete,
+        index >= order.length || (order[index] as u64) >= source_owners.length -> Selection::Incomplete,
         _ -> {
             let owner: u32 = order[index];
-            let range: |request|::BuildRange = sources.owners[owner as u64];
+            let range: |request|::BuildRange = source_owners[owner as u64];
             transition {
-                (owner as u64) >= returns.owners.length -> Selection::Incomplete,
-                range.first >= range.end || range.end > subject.member_count || subject.member_count > sources.members.length -> Selection::Incomplete,
+                (owner as u64) >= |staged|::returns_len(returns) -> Selection::Incomplete,
+                range.first >= range.end || range.end > subject.member_count || subject.member_count > source_members.length -> Selection::Incomplete,
                 _ -> {
                     let invocation: |receiver|::Invocation = evaluate_and_resume_owner(
                         bytes,
@@ -1066,7 +1088,7 @@ machine owners(
                                 execution,
                                 bytes,
                                 range,
-                                @sources.members[..subject.member_count],
+                                @source_members[..subject.member_count],
                                 pages,
                                 selections,
                                 application,

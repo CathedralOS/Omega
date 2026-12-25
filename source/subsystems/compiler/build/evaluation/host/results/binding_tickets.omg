@@ -155,7 +155,10 @@ public data ActivationBuffers [linear] {
     service_audit_paths: |dynamic_buffer|::DynamicBuffer<|paths|::PathSpan>;
     service_exclusion_paths: |dynamic_buffer|::DynamicBuffer<|paths|::PathSpan>;
     streams: |group_streams|::Expectations;
+    sites: |dynamic_buffer|::DynamicBuffer<u32>;
 }
+
+const INITIAL_SITE_SLOTS: u64 = 256u64;
 
 public data ActivationBuffersOutcome {
     case Ok(buffers: ActivationBuffers);
@@ -253,6 +256,30 @@ public machine allocate_activation_buffers(
                 ActivationBuffersOutcome::Failed
             },
             |group_streams|::ExpectationsOutcome::Ok { expectations } ->
+                allocate_sites(pairs, pending, native_rows, service_audit_paths, service_exclusion_paths, expectations)
+        }
+    }
+
+    machine allocate_sites(
+        pairs: |dynamic_buffer|::DynamicBuffer<Pair>,
+        pending: |dynamic_buffer|::DynamicBuffer<u64>,
+        native_rows: |dynamic_buffer|::DynamicBuffer<Native>,
+        service_audit_paths: |dynamic_buffer|::DynamicBuffer<|paths|::PathSpan>,
+        service_exclusion_paths: |dynamic_buffer|::DynamicBuffer<|paths|::PathSpan>,
+        expectations: |group_streams|::Expectations
+    ) -> ActivationBuffersOutcome
+        reaches |vm|::OsPageMemory {
+        transition |dynamic_buffer|::allocate_zeroed::<u32>(INITIAL_SITE_SLOTS) {
+            |dynamic_buffer|::CreateOutcome::Failed -> {
+                |group_streams|::release(move expectations);
+                |dynamic_buffer|::release::<|paths|::PathSpan>(move service_exclusion_paths);
+                |dynamic_buffer|::release::<|paths|::PathSpan>(move service_audit_paths);
+                |dynamic_buffer|::release::<Native>(move native_rows);
+                |dynamic_buffer|::release::<u64>(move pending);
+                |dynamic_buffer|::release::<Pair>(move pairs);
+                ActivationBuffersOutcome::Failed
+            },
+            |dynamic_buffer|::CreateOutcome::Ok { buffer as sites } ->
                 ActivationBuffersOutcome::Ok {
                     buffers: ActivationBuffers {
                         pairs: move pairs,
@@ -260,7 +287,8 @@ public machine allocate_activation_buffers(
                         native_rows: move native_rows,
                         service_audit_paths: move service_audit_paths,
                         service_exclusion_paths: move service_exclusion_paths,
-                        streams: move expectations
+                        streams: move expectations,
+                        sites: move sites
                     }
                 }
         }
@@ -277,8 +305,10 @@ public machine release_activation_buffers(
         native_rows,
         service_audit_paths,
         service_exclusion_paths,
-        streams
+        streams,
+        sites
     } = move buffers;
+    |dynamic_buffer|::release::<u32>(move sites);
     |dynamic_buffer|::release::<Pair>(move pairs);
     |dynamic_buffer|::release::<u64>(move pending);
     |dynamic_buffer|::release::<Native>(move native_rows);
@@ -331,7 +361,7 @@ public machine native_mut(
 
 public data DynamicActivationBuffers [linear] {
     pairs: |dynamic_buffer|::DynamicBuffer<Pair>;
-    sites: |dynamic_buffer|::DynamicBuffer<u16>;
+    sites: |dynamic_buffer|::DynamicBuffer<u32>;
     pending: |dynamic_buffer|::DynamicBuffer<u64>;
     roots: |dynamic_buffer|::DynamicBuffer<Request>;
     executed: |dynamic_buffer|::DynamicBuffer<u64>;
@@ -369,7 +399,7 @@ public machine release_dynamic_activation_buffers(
         catalog
     } = move buffers;
     |dynamic_buffer|::release::<Pair>(move pairs);
-    |dynamic_buffer|::release::<u16>(move sites);
+    |dynamic_buffer|::release::<u32>(move sites);
     |dynamic_buffer|::release::<u64>(move pending);
     |dynamic_buffer|::release::<Request>(move roots);
     |dynamic_buffer|::release::<u64>(move executed);
@@ -416,15 +446,12 @@ public data Pair [copy] {
 // One Build shares the ticket space across native, provider and other
 // selections. Each pair contributes two distinct machine operations.
 public const MAX_BINDING_PAIRS: u64 = 2048;
-const SITE_SLOTS: u64 = 8192;
 
 public data Activation {
     owner: Owner;
     original: Receiver;
     active: bool8;
     returned: bool8;
-    // A slot holds a one-based pair index. At most half the slots are used.
-    sites: [u16; SITE_SLOTS];
     count: u64;
     // Tickets are zero-based and are never recycled during an activation.
     // Each slot holds a one-based pair index. Zero denotes retirement.
@@ -492,40 +519,100 @@ public data Result [copy] {
     case Refused;
 }
 
+machine zero_u32_slice(
+    items: @mutable [u32],
+    index: u64,
+    limit: u64
+)
+    requires index <= limit && limit <= items.length
+    terminates by limit - index {
+    transition index < limit {
+        false -> {},
+        true -> {
+            items[index] = 0u32;
+            zero_u32_slice(items, index + 1u64, limit)
+        }
+    }
+}
+
+machine site_hash_slot(
+    site: Site,
+    table_len: u64
+) -> u64
+    requires table_len > 0u64
+    ensures result < table_len {
+    ((site.operation_id *% 2654435761u64) +% site.machine_id) % table_len
+}
+
 // Clears one registered operation's hash slot without touching unused slots.
 // Must only be called in reverse registration order so earlier probe chains stay intact.
+// Each non-zero `sites` entry encodes `(one_based_row << 1) | is_commit_bit` so a pair's
+// `prepare` and `commit` operations stay distinguishable even when they collide.
 machine clear_operation_slot(
-    host: @mutable Activation,
-    buffers: @ActivationBuffers,
-    site: Site
+    pair_count: u64,
+    pairs: @[Pair],
+    sites: @mutable [u32],
+    site: Site,
+    is_commit: bool8
 ) {
-    let pairs: @[Pair] = |dynamic_buffer|::as_slice::<Pair>(@buffers.pairs);
-    let hash: u64 = (site.operation_id *% 2654435761u64) +% site.machine_id;
-    let slot: u64 = find_existing(host, pairs, site, hash % SITE_SLOTS, SITE_SLOTS);
-    transition slot < host.sites.length {
-        true -> {
-            host.sites[slot] = 0u16;
-        },
-        false -> {}
+    let table_len: u64 = sites.length;
+    transition table_len == 0u64 {
+        true -> {},
+        false -> {
+            let start: u64 = site_hash_slot(site, table_len);
+            let slot: u64 = find_existing(pair_count, pairs, @sites[..], site, is_commit, start, table_len);
+            transition slot < sites.length {
+                true -> {
+                    sites[slot] = 0u32;
+                },
+                false -> {}
+            }
+        }
     }
 
     machine find_existing(
-        host: @Activation,
+        pair_count: u64,
         pairs: @[Pair],
+        sites: @[u32],
         site: Site,
+        is_commit: bool8,
         slot: u64,
         remaining: u64
     ) -> u64
+        requires sites.length > 0u64
         terminates by remaining {
+        let table_len: u64 = sites.length;
         transition {
-            remaining == 0 || slot >= host.sites.length -> SITE_SLOTS,
+            remaining == 0 || slot >= table_len -> table_len,
             _ -> {
-                let row: u64 = host.sites[slot] as u64;
-                transition {
-                    row == 0 -> SITE_SLOTS,
-                    row > host.count || row > pairs.length -> SITE_SLOTS,
-                    same_operation(pairs[row - 1].prepare, site) || same_operation(pairs[row - 1].commit, site) -> slot,
-                    _ -> find_existing(host, pairs, site, (slot + 1) % SITE_SLOTS, remaining - 1)
+                let entry: u32 = sites[slot];
+                let next_slot: u64 = match slot < table_len - 1u64 {
+                    true -> slot + 1u64,
+                    false -> 0u64
+                };
+                match entry < 2u32 {
+                    true -> table_len,
+                    false -> {
+                        let pair_index: u64 = ((entry >> 1u32) - 1u32) as u64;
+                        let entry_is_commit: bool8 = (entry & 1u32) != 0u32;
+                        match pair_index < pair_count {
+                            false -> table_len,
+                            true ->
+                                match pair_index < pairs.length {
+                                    false -> table_len,
+                                    true -> {
+                                        let stored_site: Site = match entry_is_commit {
+                                            true -> pairs[pair_index].commit,
+                                            false -> pairs[pair_index].prepare
+                                        };
+                                        match entry_is_commit == is_commit && same_operation(stored_site, site) {
+                                            true -> slot,
+                                            false -> find_existing(pair_count, pairs, sites, site, is_commit, next_slot, remaining - 1u64)
+                                        }
+                                    }
+                                }
+                        }
+                    }
                 }
             }
         }
@@ -533,27 +620,29 @@ machine clear_operation_slot(
 }
 
 machine clear_registered_sites_reverse(
-    host: @mutable Activation,
-    buffers: @ActivationBuffers,
+    host: @Activation,
+    buffers: @mutable ActivationBuffers,
     retained: u64
 ) {
-    step(host, buffers, retained, host.count)
+    let pairs: @[Pair] = |dynamic_buffer|::as_slice::<Pair>(@buffers.pairs);
+    let sites: @mutable [u32] = |dynamic_buffer|::as_mut_slice::<u32>(@mutable buffers.sites);
+    step(host.count, pairs, sites, retained, host.count)
 
     machine step(
-        host: @mutable Activation,
-        buffers: @ActivationBuffers,
+        pair_count: u64,
+        pairs: @[Pair],
+        sites: @mutable [u32],
         retained: u64,
         remaining: u64
     )
         terminates by remaining {
-        let pairs: @[Pair] = |dynamic_buffer|::as_slice::<Pair>(@buffers.pairs);
         transition remaining > retained && remaining <= pairs.length && remaining > 0u64 {
             true -> {
                 let pair_index: u64 = remaining - 1u64;
                 let pair: Pair = pairs[pair_index];
-                clear_operation_slot(host, buffers, pair.commit);
-                clear_operation_slot(host, buffers, pair.prepare);
-                step(host, buffers, retained, pair_index)
+                clear_operation_slot(pair_count, pairs, sites, pair.commit, true);
+                clear_operation_slot(pair_count, pairs, sites, pair.prepare, false);
+                step(pair_count, pairs, sites, retained, pair_index)
             },
             false -> {}
         }
@@ -569,10 +658,12 @@ public machine begin(
     host.owner = owner;
     host.original = original;
     let pair_len: u64 = |dynamic_buffer|::len::<Pair>(@buffers.pairs);
-    match host.count <= pair_len {
-        true -> clear_registered_sites_reverse(host, @($buffers), 0u64),
+    let sites_len: u64 = |dynamic_buffer|::len::<u32>(@buffers.sites);
+    match host.count <= pair_len && sites_len > 0u64 {
+        true -> clear_registered_sites_reverse(@($host), buffers, 0u64),
         false -> {
-            host.sites = zero_value::<[u16; SITE_SLOTS]>();
+            let sites_mut: @mutable [u32] = |dynamic_buffer|::as_mut_slice::<u32>(@mutable buffers.sites);
+            zero_u32_slice(sites_mut, 0u64, sites_mut.length);
         }
     };
     |dynamic_buffer|::clear::<Pair>(@mutable buffers.pairs);
@@ -631,32 +722,180 @@ machine matches(
 machine locate(
     host: @Activation,
     pairs: @[Pair],
+    sites: @[u32],
     site: Site,
     reserved: u64
 ) -> u64 {
-    let hash: u64 = (site.operation_id *% 2654435761u64) +% site.machine_id;
-    probe(host, pairs, site, reserved, hash % SITE_SLOTS, SITE_SLOTS)
+    let table_len: u64 = sites.length;
+    transition table_len == 0u64 {
+        true -> 0u64,
+        false -> probe(host, pairs, sites, site, reserved, site_hash_slot(site, table_len), table_len)
+    }
 
     machine probe(
         host: @Activation,
         pairs: @[Pair],
+        sites: @[u32],
         site: Site,
         reserved: u64,
         slot: u64,
         remaining: u64
     ) -> u64
+        requires sites.length > 0u64
         terminates by remaining {
+        let table_len: u64 = sites.length;
         transition {
-            remaining == 0 || slot >= host.sites.length -> SITE_SLOTS,
+            remaining == 0 || slot >= table_len -> table_len,
             _ -> {
-                let row: u64 = host.sites[slot] as u64;
-                transition {
-                    row == 0 && slot != reserved -> slot,
-                    row > host.count || row > pairs.length -> SITE_SLOTS,
-                    row != 0 && (same_operation(pairs[row - 1].prepare, site) || same_operation(pairs[row - 1].commit, site)) -> slot,
-                    _ -> probe(host, pairs, site, reserved, (slot + 1) % SITE_SLOTS, remaining - 1)
+                let entry: u32 = sites[slot];
+                let next_slot: u64 = match slot < table_len - 1u64 {
+                    true -> slot + 1u64,
+                    false -> 0u64
+                };
+                match entry < 2u32 {
+                    true ->
+                        match slot != reserved {
+                            true -> slot,
+                            false -> probe(host, pairs, sites, site, reserved, next_slot, remaining - 1u64)
+                        },
+                    false -> {
+                        let pair_index: u64 = ((entry >> 1u32) - 1u32) as u64;
+                        let stored_site: Site = match pair_index < pairs.length {
+                            false -> Site { .. },
+                            true ->
+                                match (entry & 1u32) != 0u32 {
+                                    true -> pairs[pair_index].commit,
+                                    false -> pairs[pair_index].prepare
+                                }
+                        };
+                        match pair_index < host.count {
+                            false -> table_len,
+                            true ->
+                                match pair_index < pairs.length {
+                                    false -> table_len,
+                                    true ->
+                                        match same_operation(stored_site, site) {
+                                            true -> slot,
+                                            false -> probe(host, pairs, sites, site, reserved, next_slot, remaining - 1u64)
+                                        }
+                                }
+                        }
+                    }
                 }
             }
+        }
+    }
+}
+
+machine insert_rehash_site(
+    sites: @mutable [u32],
+    site: Site,
+    row_value: u32
+) -> bool8 {
+    let table_len: u64 = sites.length;
+    transition table_len == 0u64 {
+        true -> false,
+        false -> step(sites, site_hash_slot(site, table_len), row_value, table_len)
+    }
+
+    machine step(
+        sites: @mutable [u32],
+        slot: u64,
+        row_value: u32,
+        remaining: u64
+    ) -> bool8
+        requires sites.length > 0u64
+        terminates by remaining {
+        let table_len: u64 = sites.length;
+        transition {
+            remaining == 0u64 || slot >= table_len -> false,
+            sites[slot] == 0u32 -> {
+                sites[slot] = row_value;
+                true
+            },
+            _ -> {
+                let next_slot: u64 = match slot < table_len - 1u64 {
+                    true -> slot + 1u64,
+                    false -> 0u64
+                };
+                step(sites, next_slot, row_value, remaining - 1u64)
+            }
+        }
+    }
+}
+
+machine rehash_existing_pairs(
+    pairs: @[Pair],
+    sites: @mutable [u32],
+    pair_index: u64,
+    pair_count: u64
+) -> bool8
+    requires pair_index <= pair_count && pair_count <= pairs.length && pair_count <= 2147483646u64
+    terminates by pair_count - pair_index {
+    transition pair_index < pair_count {
+        false -> true,
+        true -> {
+            let pair: Pair = pairs[pair_index];
+            let prep_entry: u32 = ((pair_index + 1u64) << 1u64) as u32;
+            let commit_entry: u32 = prep_entry | 1u32;
+            transition insert_rehash_site(sites, pair.prepare, prep_entry) && insert_rehash_site(sites, pair.commit, commit_entry) {
+                false -> false,
+                true -> rehash_existing_pairs(pairs, sites, pair_index + 1u64, pair_count)
+            }
+        }
+    }
+}
+
+machine ensure_site_capacity(
+    buffers: @mutable ActivationBuffers,
+    pair_count: u64
+) -> bool8
+    requires pair_count <= 2147483646u64
+    reaches |vm|::OsPageMemory {
+    let old_len: u64 = |dynamic_buffer|::len::<u32>(@buffers.sites);
+    let min_needed: u64 = (pair_count + 1u64) * 4u64;
+    transition old_len >= INITIAL_SITE_SLOTS && old_len > min_needed {
+        true -> true,
+        false -> {
+            let next_len: u64 = next_site_capacity(old_len, min_needed);
+            transition next_len == 0u64 || !|dynamic_buffer|::ensure_len_zeroed_in_place::<u32>(@mutable buffers.sites, next_len) {
+                true -> false,
+                false -> {
+                    let pairs_view: @[Pair] = |dynamic_buffer|::as_slice::<Pair>(@buffers.pairs);
+                    let sites_mut: @mutable [u32] = |dynamic_buffer|::as_mut_slice::<u32>(@mutable buffers.sites);
+                    transition pair_count <= pairs_view.length && old_len <= sites_mut.length {
+                        false -> false,
+                        true -> {
+                            zero_u32_slice(sites_mut, 0u64, old_len);
+                            rehash_existing_pairs(pairs_view, sites_mut, 0u64, pair_count)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine next_site_capacity(
+        current: u64,
+        min_needed: u64
+    ) -> u64 {
+        let start: u64 = match current < INITIAL_SITE_SLOTS {
+            true -> INITIAL_SITE_SLOTS,
+            false -> current
+        };
+        grow_step(start, min_needed, 64u64)
+    }
+
+    machine grow_step(
+        capacity: u64,
+        min_needed: u64,
+        steps: u64
+    ) -> u64
+        terminates by steps {
+        transition {
+            capacity > min_needed -> capacity,
+            steps == 0u64 || capacity > 1073741824u64 -> 0u64,
+            _ -> grow_step(capacity * 2u64, min_needed, steps - 1u64)
         }
     }
 }
@@ -671,26 +910,31 @@ machine register(
     let first: Site = pair.prepare;
     let last: Site = pair.commit;
     transition {
-        !host.active || host.issued != 0 || index >= 65534u64 -> false,
+        !host.active || host.issued != 0 || index >= 2147483646u64 -> false,
         first.machine_id == 0 || first.machine_id != last.machine_id || first.operation_id == 0 || last.operation_id == 0 || first.operation_id == last.operation_id ->
             false,
         first.boundary_id == 0 || last.boundary_id == 0 || first.boundary_id == last.boundary_id -> false,
+        !ensure_site_capacity(buffers, index) -> false,
         _ -> {
             let pairs_view: @[Pair] = |dynamic_buffer|::as_slice::<Pair>(@buffers.pairs);
-            let left: u64 = locate(host, pairs_view, first, SITE_SLOTS);
-            let right: u64 = locate(host, pairs_view, last, left);
+            let sites_view: @[u32] = |dynamic_buffer|::as_slice::<u32>(@buffers.sites);
+            let table_len: u64 = sites_view.length;
+            let left: u64 = locate(@($host), pairs_view, sites_view, first, table_len);
+            let right: u64 = locate(@($host), pairs_view, sites_view, last, left);
             transition {
-                left >= host.sites.length || right >= host.sites.length -> false,
-                host.sites[left] != 0 || host.sites[right] != 0 -> false,
+                left >= table_len || right >= table_len -> false,
+                sites_view[left] != 0u32 || sites_view[right] != 0u32 -> false,
                 _ -> {
                     let row: u64 = index + 1u64;
                     transition |dynamic_buffer|::ensure_len_zeroed_in_place::<Pair>(@mutable buffers.pairs, row) {
                         false -> false,
                         true -> {
                             let pairs_mut: @mutable [Pair] = |dynamic_buffer|::as_mut_slice::<Pair>(@mutable buffers.pairs);
+                            let sites_mut: @mutable [u32] = |dynamic_buffer|::as_mut_slice::<u32>(@mutable buffers.sites);
+                            let prep_entry: u32 = (row << 1u64) as u32;
                             pairs_mut[index] = pair;
-                            host.sites[left] = row as u16;
-                            host.sites[right] = row as u16;
+                            sites_mut[left] = prep_entry;
+                            sites_mut[right] = prep_entry | 1u32;
                             host.count = row;
                             true
                         }
@@ -713,7 +957,7 @@ public machine discard_unissued_pairs(
     let pair_len: u64 = |dynamic_buffer|::len::<Pair>(@buffers.pairs);
     transition host.active && host.issued == 0 && retained < host.count && host.count <= pair_len {
         true -> {
-            clear_registered_sites_reverse(host, @($buffers), retained);
+            clear_registered_sites_reverse(@($host), buffers, retained);
             |dynamic_buffer|::truncate::<Pair>(@mutable buffers.pairs, retained);
             host.count = retained;
         },
@@ -1054,11 +1298,13 @@ public machine dispatch(
     transition !host.active || host.count > pairs_len || !matches_owner(host, owner) {
         true -> Result::Refused,
         false -> {
-            let slot: u64 = locate(host, |dynamic_buffer|::as_slice::<Pair>(@buffers.pairs), site, SITE_SLOTS);
-            transition slot < host.sites.length {
+            let pairs_view: @[Pair] = |dynamic_buffer|::as_slice::<Pair>(@buffers.pairs);
+            let sites_view: @[u32] = |dynamic_buffer|::as_slice::<u32>(@buffers.sites);
+            let slot: u64 = locate(@($host), pairs_view, sites_view, site, sites_view.length);
+            transition slot < sites_view.length {
                 false -> Result::Refused,
                 true -> {
-                    let row: u64 = host.sites[slot] as u64;
+                    let row: u64 = (sites_view[slot] >> 1u32) as u64;
                     select(host, buffers, site, arguments, row)
                 }
             }

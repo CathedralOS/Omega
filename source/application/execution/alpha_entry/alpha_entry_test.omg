@@ -585,7 +585,10 @@ machine check_framing_and_single_file(
 
     let expected_files: [|tree|::TreeEntryRef; 1] = [|tree|::TreeEntryRef { path_start: 0, path_len: 8, kind: |tree|::ENTRY_FILE, executable: false, payload_start: 8, payload_len: 27 }];
     let expected_edges: [|content|::ResolvedDependencyEdgeRow; 0] = [];
-    check_expected_owner(@workspace.builds.owners[0].key, "main.omgmachine main() -> u8 { 42 }", @expected_files[..], @expected_edges[..]);
+    let single_owners: @[|entry|::BuildRange] = |entry|::owners_slice(@workspace.builds);
+    require_ok(single_owners.length >= 1u64);
+    let single_owner: |entry|::BuildRange = single_owners[0u64];
+    check_expected_owner(@single_owner.key, "main.omgmachine main() -> u8 { 42 }", @expected_files[..], @expected_edges[..]);
 
     // A changed commitment must prevent even a well-formed subject from compiling.
     require_ok(valid_length > 32u64);
@@ -721,7 +724,9 @@ machine check_build_members(
     let rooted: u64 = build_two_snapshot_ocreq(request_buffer, |standalone|::BUILD_LOCAL, |standalone|::SNAPSHOT_DIRECTORY, "", "", "build.omg", "build");
     let accepted: |entry|::BuildSubject = authored_subject(@request_buffer[..rooted], workspace, response);
     require_ok(accepted.root == 0 && accepted.package_count == 1 && accepted.member_count == 2);
-    require_ok(workspace.builds.members[0u64].directory);
+    let rooted_members: @[|member|::Entry] = |entry|::members_slice(@workspace.builds);
+    require_ok(rooted_members.length >= 1u64);
+    require_ok(rooted_members[0u64].directory);
 
     // A real local Build belongs to activation. A runnable main beside
     // it cannot bypass activation.
@@ -736,17 +741,23 @@ machine check_build_members(
     );
     let pending: |entry|::BuildSubject = authored_subject(@request_buffer[..authored], workspace, response);
     require_ok(pending.root == 0 && pending.package_count == 1 && pending.member_count == 2 && pending.file_count == 1);
-    let local: |entry|::BuildRange = workspace.builds.owners[0u64];
+    let authored_owners: @[|entry|::BuildRange] = |entry|::owners_slice(@workspace.builds);
+    let authored_members: @[|member|::Entry] = |entry|::members_slice(@workspace.builds);
+    let authored_catalog: @[|compiler|::SourceFile] = |entry|::catalog_files_slice(workspace);
+    require_ok(authored_owners.length >= 1u64);
+    require_ok(authored_members.length >= 2u64);
+    require_ok(authored_catalog.length >= 1u64);
+    let local: |entry|::BuildRange = authored_owners[0u64];
     require_ok(local.first == 0u64 && local.end == 2u64);
     require_ok(
         match local.entry {
-            |member|::EntryPath::Build { file } -> file.body == workspace.builds.members[0u64].body,
+            |member|::EntryPath::Build { file } -> file.body == authored_members[0u64].body,
             _ -> false
         }
     );
-    require_ok(workspace.builds.members[0u64].end == workspace.builds.members[0u64].start +| 9u64);
-    require_ok(|compiler|::has_source_range(workspace.catalog_files[0u64], 8u64, workspace.builds.members[1u64].body));
-    require_ok(workspace.builds.members[0u64].limit < workspace.builds.members[1u64].body);
+    require_ok(authored_members[0u64].end == authored_members[0u64].start +| 9u64);
+    require_ok(|compiler|::has_source_range(authored_catalog[0u64], 8u64, authored_members[1u64].body));
+    require_ok(authored_members[0u64].limit < authored_members[1u64].body);
 
     // The Build may read non-source members before its own entry.
     let nested: u64 = build_two_snapshot_ocreq(
@@ -760,14 +771,19 @@ machine check_build_members(
     );
     let directory_first: |entry|::BuildSubject = authored_subject(@request_buffer[..nested], workspace, response);
     require_ok(directory_first.root == 0 && directory_first.package_count == 1 && directory_first.member_count == 2);
+    let nested_owners: @[|entry|::BuildRange] = |entry|::owners_slice(@workspace.builds);
+    let nested_members: @[|member|::Entry] = |entry|::members_slice(@workspace.builds);
+    require_ok(nested_owners.length >= 1u64);
+    require_ok(nested_members.length >= 2u64);
+    let nested_owner: |entry|::BuildRange = nested_owners[0u64];
     require_ok(
-        match workspace.builds.owners[0u64].entry {
-            |member|::EntryPath::Build { file } -> file.body == workspace.builds.members[1u64].body,
+        match nested_owner.entry {
+            |member|::EntryPath::Build { file } -> file.body == nested_members[1u64].body,
             _ -> false
         }
     );
-    require_ok(workspace.builds.members[0u64].directory && !workspace.builds.members[1u64].directory);
-    require_ok(workspace.builds.members[0u64].body == workspace.builds.members[0u64].limit);
+    require_ok(nested_members[0u64].directory && !nested_members[1u64].directory);
+    require_ok(nested_members[0u64].body == nested_members[0u64].limit);
 
     let asset: u64 = build_two_snapshot_ocreq(
         request_buffer,
@@ -780,7 +796,9 @@ machine check_build_members(
     );
     let captured: |entry|::BuildSubject = authored_subject(@request_buffer[..asset], workspace, response);
     require_ok(captured.root == 0 && captured.package_count == 1 && captured.member_count == 2);
-    require_ok(!workspace.builds.members[0u64].directory && workspace.builds.members[0u64].limit == workspace.builds.members[0u64].body +| 4u64);
+    let asset_members: @[|member|::Entry] = |entry|::members_slice(@workspace.builds);
+    require_ok(asset_members.length >= 1u64);
+    require_ok(!asset_members[0u64].directory && asset_members[0u64].limit == asset_members[0u64].body +| 4u64);
 
     // Reuse the same workspace for a default owner. It has no authored members.
     // Missing main.omg rejects the request before the Product compiler runs.
@@ -795,8 +813,11 @@ machine check_build_members(
     );
     let no_main_out: |entry|::StandaloneDispatchOutcome = response_for(@request_buffer[..no_main_len], false, workspace, response);
     require_ok(no_main_out.encoded && no_main_out.exit_code == |entry|::ALPHA_EXIT_REJECT);
-    require_ok(workspace.builds.owners[0u64].first == 0u64 && workspace.builds.owners[0u64].end == 0u64);
-    require_ok(workspace.builds.owners[0u64].entry in |member|::EntryPath::Missing);
+    let no_main_owners: @[|entry|::BuildRange] = |entry|::owners_slice(@workspace.builds);
+    require_ok(no_main_owners.length >= 1u64);
+    let no_main_owner: |entry|::BuildRange = no_main_owners[0u64];
+    require_ok(no_main_owner.first == 0u64 && no_main_owner.end == 0u64);
+    require_ok(no_main_owner.entry in |member|::EntryPath::Missing);
 
     let undeclared: u64 = build_two_snapshot_ocreq(
         request_buffer,
@@ -896,20 +917,26 @@ machine check_owner_graph(
     let diamond: u64 = build_owner_graph(buffer, 0u32, 0u32, 2u32);
     let valid: |entry|::BuildSubject = authored_subject(@buffer[..diamond], workspace, response);
     require_ok(valid.root == 3 && valid.package_count == 4 && valid.member_count == 4 && valid.build_edge_count == 2 && valid.product_edge_count == 2);
-    require_ok(workspace.activation_order[0u64] == 0u32 && workspace.activation_order[1u64] == 2u32);
-    require_ok(workspace.activation_order[2u64] == 1u32 && workspace.activation_order[3u64] == 3u32);
+    let order: @[u32] = |entry|::activation_order_slice(workspace);
+    let owners: @[|entry|::BuildRange] = |entry|::owners_slice(@workspace.builds);
+    let members: @[|member|::Entry] = |entry|::members_slice(@workspace.builds);
+    require_ok(order.length >= 4u64);
+    require_ok(owners.length >= 4u64);
+    require_ok(members.length >= 4u64);
+    require_ok(order[0u64] == 0u32 && order[1u64] == 2u32);
+    require_ok(order[2u64] == 1u32 && order[3u64] == 3u32);
 
-    require_ok(workspace.builds.owners[0u64].first == 0u64 && workspace.builds.owners[0u64].end == 1u64);
-    require_ok(workspace.builds.owners[3u64].first == 3u64 && workspace.builds.owners[3u64].end == 4u64);
-    require_ok(workspace.builds.members[0u64].limit < workspace.builds.members[3u64].start);
+    require_ok(owners[0u64].first == 0u64 && owners[0u64].end == 1u64);
+    require_ok(owners[3u64].first == 3u64 && owners[3u64].end == 4u64);
+    require_ok(members[0u64].limit < members[3u64].start);
 
-    require_ok(|entry|::matches_supplier(@buffer[..diamond], workspace.builds.owners[0u64], "shared"));
-    require_ok(!|entry|::matches_supplier(@buffer[..diamond], workspace.builds.owners[0u64], "left"));
-    require_ok(!|entry|::matches_supplier(@buffer[..diamond], workspace.builds.owners[0u64], "share"));
-    require_ok(!|entry|::matches_supplier(@buffer[..0u64], workspace.builds.owners[0u64], "shared"));
+    require_ok(|entry|::matches_supplier(@buffer[..diamond], owners[0u64], "shared"));
+    require_ok(!|entry|::matches_supplier(@buffer[..diamond], owners[0u64], "left"));
+    require_ok(!|entry|::matches_supplier(@buffer[..diamond], owners[0u64], "share"));
+    require_ok(!|entry|::matches_supplier(@buffer[..0u64], owners[0u64], "shared"));
 
     check_suppliers(@buffer[..diamond], @workspace.builds);
-    let shared: |entry|::BuildRange = workspace.builds.owners[0u64];
+    let shared: |entry|::BuildRange = owners[0u64];
     // Computed independently from the encoded workspace lineage.
     let expected: [u8; 32] = [
         54, 25, 213, 7, 237, 235, 95, 11, 149, 98, 216, 98, 233, 35, 246, 21, 43, 149, 203, 41, 116, 66, 158, 254, 30, 34, 80, 181, 253, 10, 226, 99
@@ -1036,7 +1063,15 @@ machine check_cross_package_and_refusals(
     let workspace_key: [u8; 32] = [
         55, 233, 9, 154, 215, 245, 175, 240, 12, 41, 141, 207, 70, 38, 168, 92, 35, 226, 238, 222, 199, 106, 66, 124, 71, 173, 19, 39, 100, 69, 128, 239
     ];
-    require_ok(|entry|::equal_bytes(@workspace.builds.owners[0].key[..], @workspace_key[..]));
+    let xp_owners: @[|entry|::BuildRange] = |entry|::owners_slice(@workspace.builds);
+    let xp_product_edges: @[|compiler|::ProductEdge] = |entry|::product_edges_slice(@workspace.builds);
+    let xp_build_edges: @[|compiler|::ProductEdge] = |entry|::build_edges_slice(@workspace.builds);
+    require_ok(xp_owners.length >= 2u64);
+    require_ok(xp_product_edges.length >= 1u64);
+    require_ok(xp_build_edges.length >= 1u64);
+    let xp_owner0: |entry|::BuildRange = xp_owners[0u64];
+    let xp_owner1: |entry|::BuildRange = xp_owners[1u64];
+    require_ok(|entry|::equal_bytes(@xp_owner0.key[..], @workspace_key[..]));
     let expected_files: [|tree|::TreeEntryRef; 2] = [
         |tree|::TreeEntryRef {
             path_start: 0,
@@ -1075,14 +1110,14 @@ machine check_cross_package_and_refusals(
         }
     ];
     check_expected_owner(
-        @workspace.builds.owners[1].key,
+        @xp_owner1.key,
         "helper.omguse {pkg}/sub/mod.omg; machine add_ten() -> u8 { |mod|::base() +% 10u8 }main.omguse helper.omg; machine main() -> u8 { |helper|::add_ten() +% 2u8 }pkg",
         @expected_files[..],
         @expected_edges[..]
     );
-    let supplier: |compiler|::Supplier = |compiler|::supplier(workspace.builds.build_edges[0u64]);
+    let supplier: |compiler|::Supplier = |compiler|::supplier(xp_build_edges[0u64]);
     require_ok(supplier.requester_package == 1u32 && supplier.target_package == 0u32);
-    require_ok(|compiler|::precedes(workspace.builds.product_edges[0u64], workspace.builds.build_edges[0u64]));
+    require_ok(|compiler|::precedes(xp_product_edges[0u64], xp_build_edges[0u64]));
 
     // Repeating the same Build alias is invalid even when the Product
     // would run without importing it.
