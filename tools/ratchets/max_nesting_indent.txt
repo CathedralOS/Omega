@@ -916,8 +916,6 @@
 68 source/subsystems/compiler/source-to-psi/pipeline/02_lower/05_prepared-typed-trees-to-lowered-program/read/clauses/contract_reading/reading.omg
 88 source/subsystems/compiler/source-to-psi/pipeline/02_lower/05_prepared-typed-trees-to-lowered-program/read/clauses/operands_and_logical_inputs/inputs.omg
 76 source/subsystems/compiler/source-to-psi/pipeline/02_lower/05_prepared-typed-trees-to-lowered-program/read/clauses/terms_helpers_and_applied/helpers.omg
-76 source/subsystems/compiler/source-to-psi/pipeline/02_lower/05_prepared-typed-trees-to-lowered-program/read/invocations/interrupts_quotients_and_math_callees/installed_interrupts.omg
-60 source/subsystems/compiler/source-to-psi/pipeline/02_lower/05_prepared-typed-trees-to-lowered-program/read/invocations/interrupts_quotients_and_math_callees/quotients.omg
 64 source/subsystems/compiler/source-to-psi/pipeline/02_lower/05_prepared-typed-trees-to-lowered-program/read/invocations/primitives/collections.omg
 80 source/subsystems/compiler/source-to-psi/pipeline/02_lower/05_prepared-typed-trees-to-lowered-program/read/invocations/primitives/layout_and_borrows.omg
 56 source/subsystems/compiler/source-to-psi/pipeline/02_lower/05_prepared-typed-trees-to-lowered-program/read/invocations/statements_and_selection/selection.omg

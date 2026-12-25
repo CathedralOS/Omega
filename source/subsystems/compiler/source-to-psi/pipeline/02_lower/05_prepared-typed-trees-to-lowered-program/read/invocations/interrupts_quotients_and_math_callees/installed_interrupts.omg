@@ -143,6 +143,46 @@ public machine empty_registry(
     }
 }
 
+machine validate_and_record_callback(
+    register: @mutable InterruptRegistry,
+    state: InstalledCallbackSpec,
+    ordinal: u64
+) -> u64 {
+    match !state.has_selected_machine || !state.is_nominal_contract || !state.owner_trait_found {
+        true -> 2u64,
+        false -> {
+            let owner: CallbackOwner = nominal_callback_owner(state.receiving_trait, state.receiving_arg_count, state.trait_definition, state.trait_arg_count);
+            match (owner.arg_count > 0u64) && !state.owner_scope_ok {
+                true -> 2u64,
+                false ->
+                    match state.owner_is_boundary && !state.parent_contract_ok {
+                        true -> 1u64,
+                        false ->
+                            match !state.calling_owner_app_ok || (state.inbound_boundary_id == 0u64) || (state.body_machine_id == 0u64) {
+                                true -> 2u64,
+                                false -> {
+                                    let out_idx: u64 = register.last_callback_count;
+                                    match out_idx < 4u64 {
+                                        false -> 2u64,
+                                        true -> {
+                                            register.last_callbacks[out_idx] = InstalledCallbackRow {
+                                                ordinal: ordinal,
+                                                boundary_id: state.inbound_boundary_id,
+                                                owner_symbol: owner.owner_symbol,
+                                                body_id: state.body_machine_id
+                                            };
+                                            register.last_callback_count = out_idx + 1u64;
+                                            0u64
+                                        }
+                                    }
+                                }
+                            }
+                    }
+            }
+        }
+    }
+}
+
 machine collect_callbacks_loop(
     register: @mutable InterruptRegistry,
     specs: @[InstalledCallbackSpec],
@@ -150,57 +190,21 @@ machine collect_callbacks_loop(
     index: u64,
     ordinal: u64
 ) -> u64
-    requires index <= specs.length
-    terminates by specs.length - index {
-    match (index < spec_count) && (index < specs.length) {
+    requires spec_count <= specs.length && index <= spec_count
+    terminates by spec_count - index {
+    match index < spec_count {
         false -> 0u64,
         true -> {
             let state: InstalledCallbackSpec = specs[index];
             match state.is_machine_param {
                 false -> collect_callbacks_loop(register, specs, spec_count, index + 1u64, ordinal),
-                true ->
-                    match !state.has_selected_machine || !state.is_nominal_contract || !state.owner_trait_found {
-                        true -> 2u64,
-                        false -> {
-                            let owner: CallbackOwner = nominal_callback_owner(
-                                state.receiving_trait,
-                                state.receiving_arg_count,
-                                state.trait_definition,
-                                state.trait_arg_count
-                            );
-                            match (owner.arg_count > 0u64) && !state.owner_scope_ok {
-                                true -> 2u64,
-                                false ->
-                                    match state.owner_is_boundary && !state.parent_contract_ok {
-                                        true -> 1u64,
-                                        false ->
-                                            match !state.calling_owner_app_ok || (state.inbound_boundary_id == 0u64) || (state.body_machine_id == 0u64) {
-                                                true -> 2u64,
-                                                false -> {
-                                                    let out_idx: u64 = register.last_callback_count;
-                                                    match out_idx < 4u64 {
-                                                        true -> {
-                                                            register.last_callbacks[out_idx] = InstalledCallbackRow {
-                                                                ordinal: ordinal,
-                                                                boundary_id: state.inbound_boundary_id,
-                                                                owner_symbol: owner.owner_symbol,
-                                                                body_id: state.body_machine_id
-                                                            };
-                                                            register.last_callback_count = out_idx + 1u64;
-                                                        },
-                                                        false -> {}
-                                                    };
-                                                    let next_ord: u64 = match ordinal < 1000u64 {
-                                                        true -> ordinal + 1u64,
-                                                        false -> ordinal
-                                                    };
-                                                    collect_callbacks_loop(register, specs, spec_count, index + 1u64, next_ord)
-                                                }
-                                            }
-                                    }
-                            }
-                        }
+                true -> {
+                    let rc: u64 = validate_and_record_callback(register, state, ordinal);
+                    match rc == 0u64 {
+                        true -> collect_callbacks_loop(register, specs, spec_count, index + 1u64, ordinal +| 1u64),
+                        false -> rc
                     }
+                }
             }
         }
     }
@@ -210,51 +214,36 @@ machine check_install_registrar(
     register: @mutable InterruptRegistry,
     spec: InterruptInstallSpec
 ) -> u64 {
-    match !spec.receiving_scope_found {
+    match !spec.receiving_scope_found || !spec.registrar_app_ok {
         true -> 2u64,
         false ->
             match spec.receiving_is_boundary && !spec.parent_contract_ok {
                 true -> 1u64,
-                false ->
-                    match !spec.registrar_app_ok {
+                false -> {
+                    match spec.registrar_arg_count > 0u64 {
+                        true -> {
+                            register.arg_vecs_allocated = register.arg_vecs_allocated +| 1u64;
+                        },
+                        false -> {}
+                    };
+                    let invalid_args: bool8 = (spec.registrar_arg_count > 0u64) && !spec.registrar_args_ok;
+                    let invalid_lifetimes: bool8 = (spec.registrar_lifetime_count > 0u64) && !spec.registrar_lifetimes_ok;
+                    let missing_decl: bool8 = !spec.has_closed_requirement || !spec.declaring_scope_ok || !spec.declaring_app_ok || (spec.registrar_boundary_id == 0u64);
+                    match invalid_args || invalid_lifetimes || missing_decl {
                         true -> 2u64,
-                        false -> {
-                            match spec.registrar_arg_count > 0u64 {
-                                true ->
-                                    match register.arg_vecs_allocated < 1000u64 {
-                                        true -> {
-                                            register.arg_vecs_allocated = register.arg_vecs_allocated + 1u64;
-                                        },
-                                        false -> {}
-                                    },
-                                false -> {}
-                            };
-                            match (spec.registrar_arg_count > 0u64) && !spec.registrar_args_ok {
-                                true -> 2u64,
-                                false ->
-                                    match (spec.registrar_lifetime_count > 0u64) && !spec.registrar_lifetimes_ok {
-                                        true -> 2u64,
-                                        false ->
-                                            match !spec.has_closed_requirement || !spec.declaring_scope_ok || !spec.declaring_app_ok || (spec.registrar_boundary_id == 0u64) {
-                                                true -> 2u64,
-                                                false ->
-                                                    match spec.callbacks_conform {
-                                                        false -> 1u64,
-                                                        true -> 0u64
-                                                    }
-                                            }
-                                    }
+                        false ->
+                            match spec.callbacks_conform {
+                                false -> 1u64,
+                                true -> 0u64
                             }
-                        }
                     }
+                }
             }
     }
 }
 
-public machine read_installed_interrupt(
-    register: @mutable InterruptRegistry,
-    spec: InterruptInstallSpec,
-    cb_specs: @[InstalledCallbackSpec]
+machine check_install_spec_header(
+    spec: InterruptInstallSpec
 ) -> u64 {
     match !spec.is_static_installer || !spec.registrar_trait_found {
         true -> 2u64,
@@ -270,36 +259,47 @@ public machine read_installed_interrupt(
                                 false ->
                                     match !spec.timer_slot_valid {
                                         true -> 2u64,
-                                        false -> {
-                                            let reg_st: u64 = check_install_registrar(register, spec);
-                                            match reg_st != 0u64 {
-                                                true -> reg_st,
-                                                false -> {
-                                                    register.last_callback_count = 0u64;
-                                                    let cb_st: u64 = collect_callbacks_loop(register, cb_specs, spec.spec_count, 0u64, 0u64);
-                                                    match cb_st != 0u64 {
-                                                        true -> cb_st,
-                                                        false ->
-                                                            match register.last_callback_count == 0u64 {
-                                                                true -> 2u64,
-                                                                false -> {
-                                                                    match register.installed_count < 1000u64 {
-                                                                        true -> {
-                                                                            register.installed_count = register.installed_count + 1u64;
-                                                                        },
-                                                                        false -> {}
-                                                                    };
-                                                                    0u64
-                                                                }
-                                                            }
-                                                    }
-                                                }
-                                            }
-                                        }
+                                        false -> 0u64
                                     }
                             }
                     }
             }
+    }
+}
+
+public machine read_installed_interrupt(
+    register: @mutable InterruptRegistry,
+    spec: InterruptInstallSpec,
+    cb_specs: @[InstalledCallbackSpec]
+) -> u64 {
+    let header_st: u64 = check_install_spec_header(spec);
+    match header_st != 0u64 {
+        true -> header_st,
+        false -> {
+            let reg_st: u64 = check_install_registrar(register, spec);
+            match reg_st != 0u64 || spec.spec_count > cb_specs.length {
+                true ->
+                    match reg_st != 0u64 {
+                        true -> reg_st,
+                        false -> 2u64
+                    },
+                false -> {
+                    register.last_callback_count = 0u64;
+                    let cb_st: u64 = collect_callbacks_loop(register, cb_specs, spec.spec_count, 0u64, 0u64);
+                    match cb_st != 0u64 {
+                        true -> cb_st,
+                        false ->
+                            match register.last_callback_count == 0u64 {
+                                true -> 2u64,
+                                false -> {
+                                    register.installed_count = register.installed_count +| 1u64;
+                                    0u64
+                                }
+                            }
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -309,9 +309,9 @@ public machine record_native_callback_boundary(
     cb_specs: @[InstalledCallbackSpec],
     spec_count: u64
 ) -> u64 {
-    match has_closed_requirement {
-        false -> 2u64,
-        true -> {
+    match !has_closed_requirement || spec_count > cb_specs.length {
+        true -> 2u64,
+        false -> {
             register.last_callback_count = 0u64;
             let cb_st: u64 = collect_callbacks_loop(register, cb_specs, spec_count, 0u64, 0u64);
             match cb_st != 0u64 {
@@ -320,12 +320,7 @@ public machine record_native_callback_boundary(
                     match register.last_callback_count == 0u64 {
                         true -> 2u64,
                         false -> {
-                            match register.native_callback_boundary_count < 1000u64 {
-                                true -> {
-                                    register.native_callback_boundary_count = register.native_callback_boundary_count + 1u64;
-                                },
-                                false -> {}
-                            };
+                            register.native_callback_boundary_count = register.native_callback_boundary_count +| 1u64;
                             0u64
                         }
                     }

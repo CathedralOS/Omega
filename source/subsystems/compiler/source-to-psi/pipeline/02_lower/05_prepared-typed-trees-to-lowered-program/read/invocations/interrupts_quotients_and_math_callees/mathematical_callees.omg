@@ -167,9 +167,9 @@ machine domain_tests_loop(
     index: u64,
     summary: @mutable DomainTestSummary
 ) -> u64
-    requires index <= tests.length
-    terminates by tests.length - index {
-    match (index < count) && (index < tests.length) {
+    requires count <= tests.length && index <= count
+    terminates by count - index {
+    match index < count {
         false -> 0u64,
         true -> {
             let target: DomainTestItem = tests[index];
@@ -180,15 +180,10 @@ machine domain_tests_loop(
                     match target.carrier_ok {
                         false -> 2u64,
                         true -> {
-                            match summary.checked_count < 10u64 {
+                            summary.checked_count = summary.checked_count +| 1u64;
+                            match target.has_application {
                                 true -> {
-                                    summary.checked_count = summary.checked_count + 1u64;
-                                },
-                                false -> {}
-                            };
-                            match target.has_application && (summary.formed_count < 10u64) {
-                                true -> {
-                                    summary.formed_count = summary.formed_count + 1u64;
+                                    summary.formed_count = summary.formed_count +| 1u64;
                                 },
                                 false -> {}
                             };
@@ -205,11 +200,18 @@ public machine check_executable_domain_tests(
     count: u64
 ) -> DomainTestSummary {
     mutable summary: DomainTestSummary = DomainTestSummary { status: 0u64, checked_count: 0u64, formed_count: 0u64 };
-    match count == 0u64 {
-        true -> summary,
-        false -> {
-            summary.status = domain_tests_loop(tests, count, 0u64, @mutable summary);
+    match count > tests.length {
+        true -> {
+            summary.status = 2u64;
             summary
-        }
+        },
+        false ->
+            match count == 0u64 {
+                true -> summary,
+                false -> {
+                    summary.status = domain_tests_loop(tests, count, 0u64, @mutable summary);
+                    summary
+                }
+            }
     }
 }
