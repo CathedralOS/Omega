@@ -240,10 +240,8 @@
 76 source/subsystems/compiler/psi-to-code/pipeline/01_select/02_selected-instructions-to-selected-instructions/aegraph/bridge/bytes/byte_capture_and_dag_profile.omg
 56 source/subsystems/compiler/psi-to-code/pipeline/01_select/02_selected-instructions-to-selected-instructions/aegraph/bridge/bytes/byte_sites_and_invocations.omg
 92 source/subsystems/compiler/psi-to-code/pipeline/01_select/02_selected-instructions-to-selected-instructions/aegraph/bridge/bytes/copy_transfer_replay.omg
-96 source/subsystems/compiler/psi-to-code/pipeline/01_select/02_selected-instructions-to-selected-instructions/aegraph/bridge/bytes/correspondence_checks.omg
 64 source/subsystems/compiler/psi-to-code/pipeline/01_select/02_selected-instructions-to-selected-instructions/aegraph/bridge/schedule/placement.omg
 72 source/subsystems/compiler/psi-to-code/pipeline/01_select/02_selected-instructions-to-selected-instructions/aegraph/dp-extract/bytes/byte_cost.omg
-96 source/subsystems/compiler/psi-to-code/pipeline/01_select/02_selected-instructions-to-selected-instructions/aegraph/dp-extract/bytes/byte_oracle.omg
 88 source/subsystems/compiler/psi-to-code/pipeline/01_select/02_selected-instructions-to-selected-instructions/aegraph/dp-extract/bytes/byte_placement.omg
 88 source/subsystems/compiler/psi-to-code/pipeline/01_select/02_selected-instructions-to-selected-instructions/aegraph/dp-extract/oracles/schedule_oracle.omg
 96 source/subsystems/compiler/psi-to-code/pipeline/01_select/02_selected-instructions-to-selected-instructions/aegraph/dp-extract/passes/bounded.omg
@@ -556,7 +554,6 @@
 84 source/subsystems/compiler/psi-to-code/verification/behavior-exclusions/receipt.omg
 96 source/subsystems/compiler/psi-to-code/verification/checks/published_object_and_isa_verifier.omg
 64 source/subsystems/compiler/psi-to-code/verification/checks/stage_and_policy_verifier.omg
-96 source/subsystems/compiler/psi-to-code/verification/component-description/retained_plan/retained_plan.omg
 52 source/subsystems/compiler/psi-to-code/verification/component-description/verification.omg
 88 source/subsystems/compiler/psi-to-code/verification/component-description/wire_format.omg
 56 source/subsystems/compiler/psi-to-code/verification/installation-admission/conditions/environment.omg
