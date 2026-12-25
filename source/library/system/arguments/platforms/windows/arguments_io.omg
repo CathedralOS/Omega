@@ -1,0 +1,43 @@
+use {omega}/language/core/authority/process_authority.omg as process;
+
+boundary trait WindowsWideCommandLine {
+    machine get(
+    ) -> u64
+        reaches |process|::ProcessArguments;
+
+    machine copy(
+        destination: @mutable [u16; 2048],
+        source: u64,
+        capacity: i32
+    ) -> u64
+        requires source != 0 && capacity == 2048
+        reaches |process|::ProcessArguments;
+}
+
+boundary trait WindowsWideEnvironment {
+    machine get_variable<const NameCap: u64, const ValCap: u64>(
+        name: @[u16; NameCap],
+        output: @mutable [u16; ValCap],
+        capacity: u32
+    ) -> u32
+        requires NameCap > 0 && ValCap > 0 && capacity > 0 && (capacity as u64) == ValCap
+        reaches |process|::ProcessArguments;
+
+    machine get_module_file_name<const Cap: u64>(
+        module: u64,
+        output: @mutable [u16; Cap],
+        capacity: u32
+    ) -> u32
+        requires module == 0 && Cap > 0 && capacity > 0 && (capacity as u64) == Cap
+        reaches |process|::ProcessArguments;
+
+    machine set_last_error(
+        code: u32
+    )
+        requires code == 0
+        reaches none;
+
+    machine get_last_error(
+    ) -> u32
+        reaches none;
+}

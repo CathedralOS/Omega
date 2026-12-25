@@ -1,3 +1,4 @@
+use console/stderr_io.omg;
 use console/terminal.omg;
 use console/platforms/windows/terminal.omg as tty;
 use {omega}/language/core/process/external_binding.omg as native;
@@ -222,35 +223,35 @@ machine configure(
     Build::select_provider::<|windows_console_host|::WindowsConsoleHost, |windows_arm64_console_impl|::WindowsArm64ConsoleHost>(builder, windows_arm64);
     Build::select_provider::<|console|::Console, |console|::WindowsConsole>(builder, windows_x86_64);
     Build::select_provider::<|console|::Console, |console|::WindowsConsole>(builder, windows_arm64);
-    Build::bind_native::<|stderr|::WindowsX64ErrorIo::write>(
+    Build::bind_native::<|stderr_io|::WindowsX64ErrorIo::write>(
         builder,
         windows_x86_64,
         |native|::ForeignBinding::DllImport {
             import: |native|::DllImport::PeByName { library: "msvcrt.dll", export: "_write" }
         }
     );
-    Build::bind_native::<|stderr|::WindowsX64ErrorIo::set_error_mode>(
+    Build::bind_native::<|stderr_io|::WindowsX64ErrorIo::set_error_mode>(
         builder,
         windows_x86_64,
         |native|::ForeignBinding::DllImport {
             import: |native|::DllImport::PeByName { library: "msvcrt.dll", export: "_setmode" }
         }
     );
-    Build::bind_native::<|stderr|::WindowsX64ErrorIo::get_std_handle>(
+    Build::bind_native::<|stderr_io|::WindowsX64ErrorIo::get_std_handle>(
         builder,
         windows_x86_64,
         |native|::ForeignBinding::DllImport {
             import: |native|::DllImport::PeByName { library: "kernel32.dll", export: "GetStdHandle" }
         }
     );
-    Build::bind_native::<|stderr|::WindowsX64ErrorIo::get_last_error>(
+    Build::bind_native::<|stderr_io|::WindowsX64ErrorIo::get_last_error>(
         builder,
         windows_x86_64,
         |native|::ForeignBinding::DllImport {
             import: |native|::DllImport::PeByName { library: "kernel32.dll", export: "GetLastError" }
         }
     );
-    Build::bind_native::<|stderr|::WindowsX64ErrorTransferIo::write_file>(
+    Build::bind_native::<|stderr_io|::WindowsX64ErrorTransferIo::write_file>(
         builder,
         windows_x86_64,
         |native|::ForeignBinding::DllImport {
@@ -258,35 +259,35 @@ machine configure(
         }
     );
     Build::select_provider::<|stderr|::ErrorConsole, |stderr|::WindowsX64ErrorConsole>(builder, windows_x86_64);
-    Build::bind_native::<|stderr|::WindowsArm64ErrorIo::write>(
+    Build::bind_native::<|stderr_io|::WindowsArm64ErrorIo::write>(
         builder,
         windows_arm64,
         |native|::ForeignBinding::DllImport {
             import: |native|::DllImport::PeByName { library: "msvcrt.dll", export: "_write" }
         }
     );
-    Build::bind_native::<|stderr|::WindowsArm64ErrorIo::set_error_mode>(
+    Build::bind_native::<|stderr_io|::WindowsArm64ErrorIo::set_error_mode>(
         builder,
         windows_arm64,
         |native|::ForeignBinding::DllImport {
             import: |native|::DllImport::PeByName { library: "msvcrt.dll", export: "_setmode" }
         }
     );
-    Build::bind_native::<|stderr|::WindowsArm64ErrorIo::get_std_handle>(
+    Build::bind_native::<|stderr_io|::WindowsArm64ErrorIo::get_std_handle>(
         builder,
         windows_arm64,
         |native|::ForeignBinding::DllImport {
             import: |native|::DllImport::PeByName { library: "kernel32.dll", export: "GetStdHandle" }
         }
     );
-    Build::bind_native::<|stderr|::WindowsArm64ErrorIo::get_last_error>(
+    Build::bind_native::<|stderr_io|::WindowsArm64ErrorIo::get_last_error>(
         builder,
         windows_arm64,
         |native|::ForeignBinding::DllImport {
             import: |native|::DllImport::PeByName { library: "kernel32.dll", export: "GetLastError" }
         }
     );
-    Build::bind_native::<|stderr|::WindowsArm64ErrorIo::write_file>(
+    Build::bind_native::<|stderr_io|::WindowsArm64ErrorIo::write_file>(
         builder,
         windows_arm64,
         |native|::ForeignBinding::DllImport {

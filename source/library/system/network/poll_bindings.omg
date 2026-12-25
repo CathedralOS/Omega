@@ -1,3 +1,4 @@
+use network/platforms/windows/poll_io.omg as windows_poll_io;
 use network/platforms/posix/network_adapter.omg as unix_tcp;
 use network/platforms/windows/network_adapter.omg as win_tcp;
 use network/readiness.omg as poll;
@@ -14,35 +15,35 @@ machine configure(
     Build::select_provider::<|poll|::Readiness, |win|::SocketPoll>(builder, windows_x86_64);
     Build::select_provider::<|poll|::PollHost, |windows_poll|::X64Poll>(builder, windows_x86_64);
     Build::select_provider::<|poll|::Tcp, |win_tcp|::TcpProvider>(builder, windows_x86_64);
-    Build::bind_native::<|windows_poll|::TcpIo::socket_error>(
+    Build::bind_native::<|windows_poll_io|::TcpIo::socket_error>(
         builder,
         windows_x86_64,
         |native|::ForeignBinding::DllImport {
             import: |native|::DllImport::PeByName { library: "ws2_32.dll", export: "getsockopt" }
         }
     );
-    Build::bind_native::<|windows_poll|::TcpIo::no_delay>(
+    Build::bind_native::<|windows_poll_io|::TcpIo::no_delay>(
         builder,
         windows_x86_64,
         |native|::ForeignBinding::DllImport {
             import: |native|::DllImport::PeByName { library: "ws2_32.dll", export: "setsockopt" }
         }
     );
-    Build::bind_native::<|windows_poll|::TcpIo::shutdown>(
+    Build::bind_native::<|windows_poll_io|::TcpIo::shutdown>(
         builder,
         windows_x86_64,
         |native|::ForeignBinding::DllImport {
             import: |native|::DllImport::PeByName { library: "ws2_32.dll", export: "shutdown" }
         }
     );
-    Build::bind_native::<|windows_poll|::X64Io::ioctl>(
+    Build::bind_native::<|windows_poll_io|::X64Io::ioctl>(
         builder,
         windows_x86_64,
         |native|::ForeignBinding::DllImport {
             import: |native|::DllImport::PeByName { library: "ws2_32.dll", export: "ioctlsocket" }
         }
     );
-    Build::bind_native::<|windows_poll|::X64Io::poll>(
+    Build::bind_native::<|windows_poll_io|::X64Io::poll>(
         builder,
         windows_x86_64,
         |native|::ForeignBinding::DllImport {
@@ -52,35 +53,35 @@ machine configure(
     Build::select_provider::<|poll|::Readiness, |win|::SocketPoll>(builder, windows_arm64);
     Build::select_provider::<|poll|::PollHost, |windows_poll|::Arm64Poll>(builder, windows_arm64);
     Build::select_provider::<|poll|::Tcp, |win_tcp|::TcpProvider>(builder, windows_arm64);
-    Build::bind_native::<|windows_poll|::TcpIo::socket_error>(
+    Build::bind_native::<|windows_poll_io|::TcpIo::socket_error>(
         builder,
         windows_arm64,
         |native|::ForeignBinding::DllImport {
             import: |native|::DllImport::PeByName { library: "ws2_32.dll", export: "getsockopt" }
         }
     );
-    Build::bind_native::<|windows_poll|::TcpIo::no_delay>(
+    Build::bind_native::<|windows_poll_io|::TcpIo::no_delay>(
         builder,
         windows_arm64,
         |native|::ForeignBinding::DllImport {
             import: |native|::DllImport::PeByName { library: "ws2_32.dll", export: "setsockopt" }
         }
     );
-    Build::bind_native::<|windows_poll|::TcpIo::shutdown>(
+    Build::bind_native::<|windows_poll_io|::TcpIo::shutdown>(
         builder,
         windows_arm64,
         |native|::ForeignBinding::DllImport {
             import: |native|::DllImport::PeByName { library: "ws2_32.dll", export: "shutdown" }
         }
     );
-    Build::bind_native::<|windows_poll|::Arm64Io::ioctl>(
+    Build::bind_native::<|windows_poll_io|::Arm64Io::ioctl>(
         builder,
         windows_arm64,
         |native|::ForeignBinding::DllImport {
             import: |native|::DllImport::PeByName { library: "ws2_32.dll", export: "ioctlsocket" }
         }
     );
-    Build::bind_native::<|windows_poll|::Arm64Io::poll>(
+    Build::bind_native::<|windows_poll_io|::Arm64Io::poll>(
         builder,
         windows_arm64,
         |native|::ForeignBinding::DllImport {

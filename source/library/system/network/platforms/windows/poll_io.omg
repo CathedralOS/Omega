@@ -1,0 +1,70 @@
+use calling/calling.omg as abi;
+use calling/platforms/windows/arm64/calling.omg as arm;
+use {omega}/language/core/authority/network_authority.omg as authority;
+use network/readiness.omg as poll;
+use calling/platforms/windows/x86_64/byte_view_calling.omg as x64;
+
+boundary trait TcpIo {
+    machine socket_error(
+        socket: u64,
+        level: i32,
+        option: i32,
+        error: @mutable i32,
+        length: @mutable u32
+    ) -> i32
+        requires level == 65535 && option == 4103 && $length == 4
+        reaches |authority|::Network;
+
+    machine no_delay(
+        socket: u64,
+        level: i32,
+        option: i32,
+        flag: @i32,
+        length: u32
+    ) -> i32
+        requires level == 6 && option == 1 && length == 4
+        reaches |authority|::Network;
+
+    machine shutdown(
+        socket: u64,
+        direction: i32
+    ) -> i32
+        requires direction == 1
+        reaches |authority|::NetworkSend;
+}
+
+boundary trait X64Io: |abi|::Calling<|x64|::WindowsX64ByteViewCalling> {
+    machine ioctl(
+        socket: u64,
+        command: u32,
+        mode: @mutable u32
+    ) -> i32
+        requires command == 2147772030
+        reaches |authority|::Network;
+
+    machine poll(
+        slots: @mutable [|poll|::Slot],
+        timeout: i32
+    ) -> i32
+        requires slots.length > 0 && slots.length <= 2147483647 && timeout >= 0
+        blocks?
+        reaches |authority|::Network;
+}
+
+boundary trait Arm64Io: |abi|::Calling<|arm|::WindowsArm64ByteViewCalling> {
+    machine ioctl(
+        socket: u64,
+        command: u32,
+        mode: @mutable u32
+    ) -> i32
+        requires command == 2147772030
+        reaches |authority|::Network;
+
+    machine poll(
+        slots: @mutable [|poll|::Slot],
+        timeout: i32
+    ) -> i32
+        requires slots.length > 0 && slots.length <= 2147483647 && timeout >= 0
+        blocks?
+        reaches |authority|::Network;
+}

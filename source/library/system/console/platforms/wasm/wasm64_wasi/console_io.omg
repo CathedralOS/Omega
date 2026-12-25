@@ -1,0 +1,33 @@
+use calling/calling.omg as abi;
+use {omega}/language/core/authority/process_authority.omg as process;
+use calling/platforms/wasm/wasm64_wasi/calling.omg as wasm64_abi;
+
+public boundary trait Wasm64WasiConsoleIo: |abi|::Calling<|wasm64_abi|::Wasm64WasiCalling> {
+    machine fd_write_stdout(
+        fd: i32,
+        iovs: u32,
+        iovs_len: u32,
+        nwritten: u32
+    ) -> i32
+        requires fd == 1i32
+        reaches |process|::StandardOutput;
+
+    machine fd_write_stderr(
+        fd: i32,
+        iovs: u32,
+        iovs_len: u32,
+        nwritten: u32
+    ) -> i32
+        requires fd == 2i32
+        reaches |process|::StandardError;
+
+    machine fd_read(
+        fd: i32,
+        iovs: u32,
+        iovs_len: u32,
+        nread: u32
+    ) -> i32
+        requires fd == 0i32
+        reaches |process|::StandardInput
+        blocks?;
+}

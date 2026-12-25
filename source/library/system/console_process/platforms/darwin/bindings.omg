@@ -1,3 +1,5 @@
+use console_process/platforms/darwin/x86_64/posix_console_process_io.omg as darwin_x86_cp_io;
+use console_process/platforms/darwin/arm64/posix_console_process_io.omg as darwin_arm64_cp_io;
 use {omega}/language/core/process/external_binding.omg as native;
 use console_process/console_process.omg;
 use console_process/platforms/darwin/posix_console_process_native.omg as darwin_console_process;
@@ -11,14 +13,14 @@ use console_process/platforms/darwin/x86_64/posix_console_process.omg as macos_x
 machine configure(
     builder: @mutable BuildPlan
 ) {
-    Build::bind_native::<|macos_arm64_posix_console_process_impl|::PosixConsoleProcessDarwinArm64::poll>(
+    Build::bind_native::<|darwin_arm64_cp_io|::PosixConsoleProcessDarwinArm64::poll>(
         builder,
         macos_arm64,
         |native|::ForeignBinding::DllImport {
             import: |native|::DllImport::MachODylibSymbol { install_name: "/usr/lib/libSystem.B.dylib", symbol: "_poll" }
         }
     );
-    Build::bind_native::<|macos_x86_64_posix_console_process_impl|::PosixConsoleProcessDarwinX86::poll>(
+    Build::bind_native::<|darwin_x86_cp_io|::PosixConsoleProcessDarwinX86::poll>(
         builder,
         macos_x86_64,
         |native|::ForeignBinding::DllImport {
@@ -44,7 +46,7 @@ machine configure(
         builder,
         macos_x86_64
     );
-    Build::bind_native::<|macos_arm64_posix_console_process_impl|::PosixConsoleProcessDarwinArm64::pipe>(
+    Build::bind_native::<|darwin_arm64_cp_io|::PosixConsoleProcessDarwinArm64::pipe>(
         builder,
         macos_arm64,
         |native|::ForeignBinding::DllImport {
@@ -53,7 +55,7 @@ machine configure(
     );
     // Both targets use libSystem's fixed-arity __ioctl(fd, request, arg).
     // The public variadic wrapper takes its third argument on the stack on arm64.
-    Build::bind_native::<|macos_arm64_posix_console_process_impl|::PosixConsoleProcessDarwinArm64::ioctl>(
+    Build::bind_native::<|darwin_arm64_cp_io|::PosixConsoleProcessDarwinArm64::ioctl>(
         builder,
         macos_arm64,
         |native|::ForeignBinding::DllImport {
@@ -63,7 +65,7 @@ machine configure(
             }
         }
     );
-    Build::bind_native::<|macos_arm64_posix_console_process_impl|::PosixConsoleProcessDarwinArm64::fcntl>(
+    Build::bind_native::<|darwin_arm64_cp_io|::PosixConsoleProcessDarwinArm64::fcntl>(
         builder,
         macos_arm64,
         |native|::ForeignBinding::DllImport {
@@ -73,14 +75,14 @@ machine configure(
             }
         }
     );
-    Build::bind_native::<|macos_arm64_posix_console_process_impl|::PosixConsoleProcessDarwinArm64::fork>(
+    Build::bind_native::<|darwin_arm64_cp_io|::PosixConsoleProcessDarwinArm64::fork>(
         builder,
         macos_arm64,
         |native|::ForeignBinding::DllImport {
             import: |native|::DllImport::MachODylibSymbol { install_name: "/usr/lib/libSystem.B.dylib", symbol: "_fork" }
         }
     );
-    Build::bind_native::<|macos_arm64_posix_console_process_impl|::PosixConsoleProcessDarwinArm64::setpgid>(
+    Build::bind_native::<|darwin_arm64_cp_io|::PosixConsoleProcessDarwinArm64::setpgid>(
         builder,
         macos_arm64,
         |native|::ForeignBinding::DllImport {
@@ -90,7 +92,7 @@ machine configure(
             }
         }
     );
-    Build::bind_native::<|macos_arm64_posix_console_process_impl|::PosixConsoleProcessDarwinArm64::set_cpu_limit>(
+    Build::bind_native::<|darwin_arm64_cp_io|::PosixConsoleProcessDarwinArm64::set_cpu_limit>(
         builder,
         macos_arm64,
         |native|::ForeignBinding::DllImport {
@@ -100,35 +102,35 @@ machine configure(
             }
         }
     );
-    Build::bind_native::<|macos_arm64_posix_console_process_impl|::PosixConsoleProcessDarwinArm64::chdir>(
+    Build::bind_native::<|darwin_arm64_cp_io|::PosixConsoleProcessDarwinArm64::chdir>(
         builder,
         macos_arm64,
         |native|::ForeignBinding::DllImport {
             import: |native|::DllImport::MachODylibSymbol { install_name: "/usr/lib/libSystem.B.dylib", symbol: "_chdir" }
         }
     );
-    Build::bind_native::<|macos_arm64_posix_console_process_impl|::PosixConsoleProcessDarwinArm64::open>(
+    Build::bind_native::<|darwin_arm64_cp_io|::PosixConsoleProcessDarwinArm64::open>(
         builder,
         macos_arm64,
         |native|::ForeignBinding::DllImport {
             import: |native|::DllImport::MachODylibSymbol { install_name: "/usr/lib/libSystem.B.dylib", symbol: "_open" }
         }
     );
-    Build::bind_native::<|macos_arm64_posix_console_process_impl|::PosixConsoleProcessDarwinArm64::dup2>(
+    Build::bind_native::<|darwin_arm64_cp_io|::PosixConsoleProcessDarwinArm64::dup2>(
         builder,
         macos_arm64,
         |native|::ForeignBinding::DllImport {
             import: |native|::DllImport::MachODylibSymbol { install_name: "/usr/lib/libSystem.B.dylib", symbol: "_dup2" }
         }
     );
-    Build::bind_native::<|macos_arm64_posix_console_process_impl|::PosixConsoleProcessDarwinArm64::execv>(
+    Build::bind_native::<|darwin_arm64_cp_io|::PosixConsoleProcessDarwinArm64::execv>(
         builder,
         macos_arm64,
         |native|::ForeignBinding::DllImport {
             import: |native|::DllImport::MachODylibSymbol { install_name: "/usr/lib/libSystem.B.dylib", symbol: "_execv" }
         }
     );
-    Build::bind_native::<|macos_arm64_posix_console_process_impl|::PosixConsoleProcessDarwinArm64::execve>(
+    Build::bind_native::<|darwin_arm64_cp_io|::PosixConsoleProcessDarwinArm64::execve>(
         builder,
         macos_arm64,
         |native|::ForeignBinding::DllImport {
@@ -138,7 +140,7 @@ machine configure(
             }
         }
     );
-    Build::bind_native::<|macos_arm64_posix_console_process_impl|::PosixConsoleProcessDarwinArm64::waitpid>(
+    Build::bind_native::<|darwin_arm64_cp_io|::PosixConsoleProcessDarwinArm64::waitpid>(
         builder,
         macos_arm64,
         |native|::ForeignBinding::DllImport {
@@ -148,42 +150,42 @@ machine configure(
             }
         }
     );
-    Build::bind_native::<|macos_arm64_posix_console_process_impl|::PosixConsoleProcessDarwinArm64::kill>(
+    Build::bind_native::<|darwin_arm64_cp_io|::PosixConsoleProcessDarwinArm64::kill>(
         builder,
         macos_arm64,
         |native|::ForeignBinding::DllImport {
             import: |native|::DllImport::MachODylibSymbol { install_name: "/usr/lib/libSystem.B.dylib", symbol: "_kill" }
         }
     );
-    Build::bind_native::<|macos_arm64_posix_console_process_impl|::PosixConsoleProcessDarwinArm64::read>(
+    Build::bind_native::<|darwin_arm64_cp_io|::PosixConsoleProcessDarwinArm64::read>(
         builder,
         macos_arm64,
         |native|::ForeignBinding::DllImport {
             import: |native|::DllImport::MachODylibSymbol { install_name: "/usr/lib/libSystem.B.dylib", symbol: "_read" }
         }
     );
-    Build::bind_native::<|macos_arm64_posix_console_process_impl|::PosixConsoleProcessDarwinArm64::write>(
+    Build::bind_native::<|darwin_arm64_cp_io|::PosixConsoleProcessDarwinArm64::write>(
         builder,
         macos_arm64,
         |native|::ForeignBinding::DllImport {
             import: |native|::DllImport::MachODylibSymbol { install_name: "/usr/lib/libSystem.B.dylib", symbol: "_write" }
         }
     );
-    Build::bind_native::<|macos_arm64_posix_console_process_impl|::PosixConsoleProcessDarwinArm64::close>(
+    Build::bind_native::<|darwin_arm64_cp_io|::PosixConsoleProcessDarwinArm64::close>(
         builder,
         macos_arm64,
         |native|::ForeignBinding::DllImport {
             import: |native|::DllImport::MachODylibSymbol { install_name: "/usr/lib/libSystem.B.dylib", symbol: "_close" }
         }
     );
-    Build::bind_native::<|macos_arm64_posix_console_process_impl|::PosixConsoleProcessDarwinArm64::exit_now>(
+    Build::bind_native::<|darwin_arm64_cp_io|::PosixConsoleProcessDarwinArm64::exit_now>(
         builder,
         macos_arm64,
         |native|::ForeignBinding::DllImport {
             import: |native|::DllImport::MachODylibSymbol { install_name: "/usr/lib/libSystem.B.dylib", symbol: "__exit" }
         }
     );
-    Build::bind_native::<|macos_arm64_posix_console_process_impl|::PosixConsoleProcessDarwinArm64::slab_addr>(
+    Build::bind_native::<|darwin_arm64_cp_io|::PosixConsoleProcessDarwinArm64::slab_addr>(
         builder,
         macos_arm64,
         |native|::ForeignBinding::DllImport {
@@ -193,14 +195,14 @@ machine configure(
             }
         }
     );
-    Build::bind_native::<|macos_x86_64_posix_console_process_impl|::PosixConsoleProcessDarwinX86::pipe>(
+    Build::bind_native::<|darwin_x86_cp_io|::PosixConsoleProcessDarwinX86::pipe>(
         builder,
         macos_x86_64,
         |native|::ForeignBinding::DllImport {
             import: |native|::DllImport::MachODylibSymbol { install_name: "/usr/lib/libSystem.B.dylib", symbol: "_pipe" }
         }
     );
-    Build::bind_native::<|macos_x86_64_posix_console_process_impl|::PosixConsoleProcessDarwinX86::ioctl>(
+    Build::bind_native::<|darwin_x86_cp_io|::PosixConsoleProcessDarwinX86::ioctl>(
         builder,
         macos_x86_64,
         |native|::ForeignBinding::DllImport {
@@ -210,7 +212,7 @@ machine configure(
             }
         }
     );
-    Build::bind_native::<|macos_x86_64_posix_console_process_impl|::PosixConsoleProcessDarwinX86::fcntl>(
+    Build::bind_native::<|darwin_x86_cp_io|::PosixConsoleProcessDarwinX86::fcntl>(
         builder,
         macos_x86_64,
         |native|::ForeignBinding::DllImport {
@@ -220,14 +222,14 @@ machine configure(
             }
         }
     );
-    Build::bind_native::<|macos_x86_64_posix_console_process_impl|::PosixConsoleProcessDarwinX86::fork>(
+    Build::bind_native::<|darwin_x86_cp_io|::PosixConsoleProcessDarwinX86::fork>(
         builder,
         macos_x86_64,
         |native|::ForeignBinding::DllImport {
             import: |native|::DllImport::MachODylibSymbol { install_name: "/usr/lib/libSystem.B.dylib", symbol: "_fork" }
         }
     );
-    Build::bind_native::<|macos_x86_64_posix_console_process_impl|::PosixConsoleProcessDarwinX86::setpgid>(
+    Build::bind_native::<|darwin_x86_cp_io|::PosixConsoleProcessDarwinX86::setpgid>(
         builder,
         macos_x86_64,
         |native|::ForeignBinding::DllImport {
@@ -237,7 +239,7 @@ machine configure(
             }
         }
     );
-    Build::bind_native::<|macos_x86_64_posix_console_process_impl|::PosixConsoleProcessDarwinX86::set_cpu_limit>(
+    Build::bind_native::<|darwin_x86_cp_io|::PosixConsoleProcessDarwinX86::set_cpu_limit>(
         builder,
         macos_x86_64,
         |native|::ForeignBinding::DllImport {
@@ -247,35 +249,35 @@ machine configure(
             }
         }
     );
-    Build::bind_native::<|macos_x86_64_posix_console_process_impl|::PosixConsoleProcessDarwinX86::chdir>(
+    Build::bind_native::<|darwin_x86_cp_io|::PosixConsoleProcessDarwinX86::chdir>(
         builder,
         macos_x86_64,
         |native|::ForeignBinding::DllImport {
             import: |native|::DllImport::MachODylibSymbol { install_name: "/usr/lib/libSystem.B.dylib", symbol: "_chdir" }
         }
     );
-    Build::bind_native::<|macos_x86_64_posix_console_process_impl|::PosixConsoleProcessDarwinX86::open>(
+    Build::bind_native::<|darwin_x86_cp_io|::PosixConsoleProcessDarwinX86::open>(
         builder,
         macos_x86_64,
         |native|::ForeignBinding::DllImport {
             import: |native|::DllImport::MachODylibSymbol { install_name: "/usr/lib/libSystem.B.dylib", symbol: "_open" }
         }
     );
-    Build::bind_native::<|macos_x86_64_posix_console_process_impl|::PosixConsoleProcessDarwinX86::dup2>(
+    Build::bind_native::<|darwin_x86_cp_io|::PosixConsoleProcessDarwinX86::dup2>(
         builder,
         macos_x86_64,
         |native|::ForeignBinding::DllImport {
             import: |native|::DllImport::MachODylibSymbol { install_name: "/usr/lib/libSystem.B.dylib", symbol: "_dup2" }
         }
     );
-    Build::bind_native::<|macos_x86_64_posix_console_process_impl|::PosixConsoleProcessDarwinX86::execv>(
+    Build::bind_native::<|darwin_x86_cp_io|::PosixConsoleProcessDarwinX86::execv>(
         builder,
         macos_x86_64,
         |native|::ForeignBinding::DllImport {
             import: |native|::DllImport::MachODylibSymbol { install_name: "/usr/lib/libSystem.B.dylib", symbol: "_execv" }
         }
     );
-    Build::bind_native::<|macos_x86_64_posix_console_process_impl|::PosixConsoleProcessDarwinX86::execve>(
+    Build::bind_native::<|darwin_x86_cp_io|::PosixConsoleProcessDarwinX86::execve>(
         builder,
         macos_x86_64,
         |native|::ForeignBinding::DllImport {
@@ -285,7 +287,7 @@ machine configure(
             }
         }
     );
-    Build::bind_native::<|macos_x86_64_posix_console_process_impl|::PosixConsoleProcessDarwinX86::waitpid>(
+    Build::bind_native::<|darwin_x86_cp_io|::PosixConsoleProcessDarwinX86::waitpid>(
         builder,
         macos_x86_64,
         |native|::ForeignBinding::DllImport {
@@ -295,42 +297,42 @@ machine configure(
             }
         }
     );
-    Build::bind_native::<|macos_x86_64_posix_console_process_impl|::PosixConsoleProcessDarwinX86::kill>(
+    Build::bind_native::<|darwin_x86_cp_io|::PosixConsoleProcessDarwinX86::kill>(
         builder,
         macos_x86_64,
         |native|::ForeignBinding::DllImport {
             import: |native|::DllImport::MachODylibSymbol { install_name: "/usr/lib/libSystem.B.dylib", symbol: "_kill" }
         }
     );
-    Build::bind_native::<|macos_x86_64_posix_console_process_impl|::PosixConsoleProcessDarwinX86::read>(
+    Build::bind_native::<|darwin_x86_cp_io|::PosixConsoleProcessDarwinX86::read>(
         builder,
         macos_x86_64,
         |native|::ForeignBinding::DllImport {
             import: |native|::DllImport::MachODylibSymbol { install_name: "/usr/lib/libSystem.B.dylib", symbol: "_read" }
         }
     );
-    Build::bind_native::<|macos_x86_64_posix_console_process_impl|::PosixConsoleProcessDarwinX86::write>(
+    Build::bind_native::<|darwin_x86_cp_io|::PosixConsoleProcessDarwinX86::write>(
         builder,
         macos_x86_64,
         |native|::ForeignBinding::DllImport {
             import: |native|::DllImport::MachODylibSymbol { install_name: "/usr/lib/libSystem.B.dylib", symbol: "_write" }
         }
     );
-    Build::bind_native::<|macos_x86_64_posix_console_process_impl|::PosixConsoleProcessDarwinX86::close>(
+    Build::bind_native::<|darwin_x86_cp_io|::PosixConsoleProcessDarwinX86::close>(
         builder,
         macos_x86_64,
         |native|::ForeignBinding::DllImport {
             import: |native|::DllImport::MachODylibSymbol { install_name: "/usr/lib/libSystem.B.dylib", symbol: "_close" }
         }
     );
-    Build::bind_native::<|macos_x86_64_posix_console_process_impl|::PosixConsoleProcessDarwinX86::exit_now>(
+    Build::bind_native::<|darwin_x86_cp_io|::PosixConsoleProcessDarwinX86::exit_now>(
         builder,
         macos_x86_64,
         |native|::ForeignBinding::DllImport {
             import: |native|::DllImport::MachODylibSymbol { install_name: "/usr/lib/libSystem.B.dylib", symbol: "__exit" }
         }
     );
-    Build::bind_native::<|macos_x86_64_posix_console_process_impl|::PosixConsoleProcessDarwinX86::slab_addr>(
+    Build::bind_native::<|darwin_x86_cp_io|::PosixConsoleProcessDarwinX86::slab_addr>(
         builder,
         macos_x86_64,
         |native|::ForeignBinding::DllImport {

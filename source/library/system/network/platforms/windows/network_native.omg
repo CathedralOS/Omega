@@ -1,3 +1,4 @@
+use network/platforms/windows/network_io.omg as windows_network_io;
 // Native Win32 Winsock2 (`ws2_32.dll`) implementation of `WindowsNetworkHost`
 // shared by `windows_x86_64` and `windows_arm64`.
 //
@@ -12,138 +13,6 @@ const INVALID_SOCKET: u64 = 18446744073709551615;
 const SOL_SOCKET: i32 = 65535;
 const SO_REUSEADDR: i32 = 4;
 const WSA_VERSION_2_2: u16 = 514;
-
-boundary trait WindowsNetworkIo {
-    machine wsa_startup(
-        version_requested: u16,
-        wsa_data: @mutable [u8; 512]
-    ) -> i32
-        reaches |authority|::Network
-        blocks?;
-
-    machine wsa_cleanup(
-    ) -> i32
-        reaches none
-        blocks?;
-
-    machine wsa_get_last_error(
-    ) -> i32
-        reaches none;
-
-    machine socket(
-        af: i32,
-        sock_type: i32,
-        protocol: i32
-    ) -> u64
-        reaches |authority|::Network
-        blocks?;
-
-    machine connect(
-        sock: u64,
-        addr: @[u8; 110],
-        addrlen: i32
-    ) -> i32
-        reaches |authority|::NetworkInitiateContact
-        blocks?;
-
-    machine bind(
-        sock: u64,
-        addr: @[u8; 110],
-        addrlen: i32
-    ) -> i32
-        reaches |authority|::Network
-        blocks?;
-
-    machine listen(
-        sock: u64,
-        backlog: i32
-    ) -> i32
-        reaches |authority|::NetworkServe
-        blocks?;
-
-    machine accept(
-        sock: u64,
-        addr: @mutable [u8; 28],
-        addrlen: @mutable i32
-    ) -> u64
-        reaches |authority|::NetworkServe
-        blocks?;
-
-    machine getsockname(
-        sock: u64,
-        addr: @mutable [u8; 28],
-        addrlen: @mutable i32
-    ) -> i32
-        reaches none
-        blocks?;
-
-    machine setsockopt(
-        sock: u64,
-        level: i32,
-        optname: i32,
-        optval: @[u8; 4],
-        optlen: i32
-    ) -> i32
-        reaches none
-        blocks?;
-
-    machine send<const Cap: u64>(
-        sock: u64,
-        buf: @[u8; Cap],
-        len: i32,
-        flags: i32
-    ) -> i32
-        requires len >= 0 && (len as u64) <= Cap
-        reaches |authority|::NetworkSend
-        blocks?;
-
-    machine recv<const Cap: u64>(
-        sock: u64,
-        buf: @mutable [u8; Cap],
-        len: i32,
-        flags: i32
-    ) -> i32
-        requires len >= 0 && (len as u64) <= Cap
-        reaches |authority|::NetworkReceive
-        blocks?;
-
-    machine sendto<const Cap: u64>(
-        sock: u64,
-        buf: @[u8; Cap],
-        len: i32,
-        flags: i32,
-        to: @[u8; 28],
-        tolen: i32
-    ) -> i32
-        requires len >= 0 && (len as u64) <= Cap
-        reaches |authority|::NetworkInitiateContact + |authority|::NetworkSend
-        blocks?;
-
-    machine recvfrom<const Cap: u64>(
-        sock: u64,
-        buf: @mutable [u8; Cap],
-        len: i32,
-        flags: i32,
-        from: @mutable [u8; 28],
-        fromlen: @mutable i32
-    ) -> i32
-        requires len >= 0 && (len as u64) <= Cap
-        reaches |authority|::NetworkReceive
-        blocks?;
-
-    machine shutdown(
-        sock: u64,
-        how: i32
-    ) -> i32
-        reaches none
-        blocks?;
-
-    machine closesocket(
-        sock: u64
-    ) -> i32
-        reaches none
-        blocks?;
-}
 
 machine clamp_u64(
     value: u64,
@@ -160,7 +29,7 @@ machine clamp_u64(
 machine neg_wsa_error(
 ) -> i32
     reaches none {
-    let entry: i32 = WindowsNetworkIo::wsa_get_last_error();
+    let entry: i32 = |windows_network_io|::WindowsNetworkIo::wsa_get_last_error();
     transition entry > 0 {
         true -> (0 - entry),
         false -> (0 - |raw_net|::WSA_EINVAL)
@@ -326,7 +195,7 @@ public NativeWindowsNetwork satisfies |raw_net|::WindowsNetworkHost {
         reaches |authority|::Network
         blocks? {
         mutable wsa_data: [u8; 512];
-        let rc: i32 = blocks? WindowsNetworkIo::wsa_startup(version_requested, @mutable wsa_data);
+        let rc: i32 = blocks? |windows_network_io|::WindowsNetworkIo::wsa_startup(version_requested, @mutable wsa_data);
         transition rc == 0 {
             true -> 0,
             false ->
@@ -341,7 +210,7 @@ public NativeWindowsNetwork satisfies |raw_net|::WindowsNetworkHost {
     ) -> i32
         reaches none
         blocks? {
-        let rc: i32 = blocks? WindowsNetworkIo::wsa_cleanup();
+        let rc: i32 = blocks? |windows_network_io|::WindowsNetworkIo::wsa_cleanup();
         transition rc == 0 {
             true -> 0,
             false -> neg_wsa_error()
@@ -356,7 +225,7 @@ public NativeWindowsNetwork satisfies |raw_net|::WindowsNetworkHost {
         reaches |authority|::Network
         blocks? {
         mutable wsa_data: [u8; 512];
-        let init: i32 = blocks? WindowsNetworkIo::wsa_startup(WSA_VERSION_2_2, @mutable wsa_data);
+        let init: i32 = blocks? |windows_network_io|::WindowsNetworkIo::wsa_startup(WSA_VERSION_2_2, @mutable wsa_data);
         transition init == 0 {
             true -> blocks? open_after_init(af, sock_type, protocol),
             false -> 0
@@ -369,11 +238,11 @@ public NativeWindowsNetwork satisfies |raw_net|::WindowsNetworkHost {
         ) -> u64
             reaches |authority|::Network
             blocks? {
-            let slice: u64 = blocks? WindowsNetworkIo::socket(af, sock_type, protocol);
+            let slice: u64 = blocks? |windows_network_io|::WindowsNetworkIo::socket(af, sock_type, protocol);
             transition slice != INVALID_SOCKET && slice != 0 {
                 true -> slice,
                 false -> {
-                    _ = blocks? WindowsNetworkIo::wsa_cleanup();
+                    _ = blocks? |windows_network_io|::WindowsNetworkIo::wsa_cleanup();
                     0
                 }
             }
@@ -390,7 +259,7 @@ public NativeWindowsNetwork satisfies |raw_net|::WindowsNetworkHost {
             true -> {
                 mutable buffer: [u8; 110];
                 let byte_length: i32 = copy_address(sockaddr, @mutable buffer[..]);
-                let rc: i32 = blocks? WindowsNetworkIo::connect(sock, @buffer, byte_length);
+                let rc: i32 = blocks? |windows_network_io|::WindowsNetworkIo::connect(sock, @buffer, byte_length);
                 transition rc == 0 {
                     true -> 0,
                     false -> neg_wsa_error()
@@ -410,7 +279,7 @@ public NativeWindowsNetwork satisfies |raw_net|::WindowsNetworkHost {
             true -> {
                 mutable buffer: [u8; 110];
                 let byte_length: i32 = copy_address(sockaddr, @mutable buffer[..]);
-                let rc: i32 = blocks? WindowsNetworkIo::bind(sock, @buffer, byte_length);
+                let rc: i32 = blocks? |windows_network_io|::WindowsNetworkIo::bind(sock, @buffer, byte_length);
                 transition rc == 0 {
                     true -> 0,
                     false -> neg_wsa_error()
@@ -426,7 +295,7 @@ public NativeWindowsNetwork satisfies |raw_net|::WindowsNetworkHost {
     ) -> i32
         reaches |authority|::NetworkServe
         blocks? {
-        let rc: i32 = blocks? WindowsNetworkIo::listen(sock, backlog);
+        let rc: i32 = blocks? |windows_network_io|::WindowsNetworkIo::listen(sock, backlog);
         transition rc == 0 {
             true -> 0,
             false -> neg_wsa_error()
@@ -441,12 +310,12 @@ public NativeWindowsNetwork satisfies |raw_net|::WindowsNetworkHost {
         blocks? {
         mutable peer: [u8; 28];
         mutable peer_len: i32 = 28;
-        let accepted: u64 = blocks? WindowsNetworkIo::accept(sock, @mutable peer, @mutable peer_len);
+        let accepted: u64 = blocks? |windows_network_io|::WindowsNetworkIo::accept(sock, @mutable peer, @mutable peer_len);
         transition accepted != INVALID_SOCKET && accepted != 0 {
             true -> {
                 // Hold an independent Winsock refcount for the accepted socket.
                 mutable wsa_data: [u8; 512];
-                _ = blocks? WindowsNetworkIo::wsa_startup(WSA_VERSION_2_2, @mutable wsa_data);
+                _ = blocks? |windows_network_io|::WindowsNetworkIo::wsa_startup(WSA_VERSION_2_2, @mutable wsa_data);
                 copy_from_28(@peer, peer_out);
                 accepted
             },
@@ -478,7 +347,7 @@ public NativeWindowsNetwork satisfies |raw_net|::WindowsNetworkHost {
             blocks? {
             mutable buffer: [u8; 4096];
             copy_to_slice(bytes, @mutable buffer[..], bytes.length);
-            let sent: i32 = blocks? WindowsNetworkIo::send::<4096>(sock, @buffer, bytes.length as i32, flags);
+            let sent: i32 = blocks? |windows_network_io|::WindowsNetworkIo::send::<4096>(sock, @buffer, bytes.length as i32, flags);
             transition sent >= 0 {
                 true -> sent,
                 false -> neg_wsa_error()
@@ -495,7 +364,7 @@ public NativeWindowsNetwork satisfies |raw_net|::WindowsNetworkHost {
             blocks? {
             mutable buffer: [u8; 16384];
             copy_to_slice(bytes, @mutable buffer[..], bytes.length);
-            let sent: i32 = blocks? WindowsNetworkIo::send::<16384>(sock, @buffer, bytes.length as i32, flags);
+            let sent: i32 = blocks? |windows_network_io|::WindowsNetworkIo::send::<16384>(sock, @buffer, bytes.length as i32, flags);
             transition sent >= 0 {
                 true -> sent,
                 false -> neg_wsa_error()
@@ -512,7 +381,7 @@ public NativeWindowsNetwork satisfies |raw_net|::WindowsNetworkHost {
             blocks? {
             mutable buffer: [u8; 65536];
             copy_to_slice(bytes, @mutable buffer[..], bytes.length);
-            let sent: i32 = blocks? WindowsNetworkIo::send::<65536>(sock, @buffer, bytes.length as i32, flags);
+            let sent: i32 = blocks? |windows_network_io|::WindowsNetworkIo::send::<65536>(sock, @buffer, bytes.length as i32, flags);
             transition sent >= 0 {
                 true -> sent,
                 false -> neg_wsa_error()
@@ -531,7 +400,7 @@ public NativeWindowsNetwork satisfies |raw_net|::WindowsNetworkHost {
         let capacity: u64 = clamp_u64(count, buffer.length);
         let total_count: u64 = clamp_u64(capacity, 4096);
         mutable byte_buffer: [u8; 4096];
-        let rc: i32 = blocks? WindowsNetworkIo::recv::<4096>(sock, @mutable byte_buffer, total_count as i32, flags);
+        let rc: i32 = blocks? |windows_network_io|::WindowsNetworkIo::recv::<4096>(sock, @mutable byte_buffer, total_count as i32, flags);
         transition rc >= 0 {
             true -> {
                 let got: u64 = clamp_u64(rc as u64, capacity);
@@ -571,7 +440,7 @@ public NativeWindowsNetwork satisfies |raw_net|::WindowsNetworkHost {
             copy_to_slice(bytes, @mutable buffer[..], bytes.length);
             mutable to: [u8; 28];
             let tolen: i32 = copy_address(dest_addr, @mutable to[..]);
-            let rc: i32 = blocks? WindowsNetworkIo::sendto::<4096>(sock, @buffer, bytes.length as i32, flags, @to, tolen);
+            let rc: i32 = blocks? |windows_network_io|::WindowsNetworkIo::sendto::<4096>(sock, @buffer, bytes.length as i32, flags, @to, tolen);
             transition rc >= 0 {
                 true -> rc,
                 false -> neg_wsa_error()
@@ -591,7 +460,7 @@ public NativeWindowsNetwork satisfies |raw_net|::WindowsNetworkHost {
             copy_to_slice(bytes, @mutable buffer[..], bytes.length);
             mutable to: [u8; 28];
             let tolen: i32 = copy_address(dest_addr, @mutable to[..]);
-            let rc: i32 = blocks? WindowsNetworkIo::sendto::<16384>(sock, @buffer, bytes.length as i32, flags, @to, tolen);
+            let rc: i32 = blocks? |windows_network_io|::WindowsNetworkIo::sendto::<16384>(sock, @buffer, bytes.length as i32, flags, @to, tolen);
             transition rc >= 0 {
                 true -> rc,
                 false -> neg_wsa_error()
@@ -611,7 +480,7 @@ public NativeWindowsNetwork satisfies |raw_net|::WindowsNetworkHost {
             copy_to_slice(bytes, @mutable buffer[..], bytes.length);
             mutable to: [u8; 28];
             let tolen: i32 = copy_address(dest_addr, @mutable to[..]);
-            let rc: i32 = blocks? WindowsNetworkIo::sendto::<65536>(sock, @buffer, bytes.length as i32, flags, @to, tolen);
+            let rc: i32 = blocks? |windows_network_io|::WindowsNetworkIo::sendto::<65536>(sock, @buffer, bytes.length as i32, flags, @to, tolen);
             transition rc >= 0 {
                 true -> rc,
                 false -> neg_wsa_error()
@@ -648,7 +517,14 @@ public NativeWindowsNetwork satisfies |raw_net|::WindowsNetworkHost {
             mutable byte_buffer: [u8; 4096];
             mutable from: [u8; 28];
             mutable fromlen: i32 = 28;
-            let rc: i32 = blocks? WindowsNetworkIo::recvfrom::<4096>(sock, @mutable byte_buffer, capacity as i32, flags, @mutable from, @mutable fromlen);
+            let rc: i32 = blocks? |windows_network_io|::WindowsNetworkIo::recvfrom::<4096>(
+                sock,
+                @mutable byte_buffer,
+                capacity as i32,
+                flags,
+                @mutable from,
+                @mutable fromlen
+            );
             transition rc >= 0 {
                 true -> {
                     let safe_got: u64 = clamp_u64(rc as u64, capacity);
@@ -673,7 +549,14 @@ public NativeWindowsNetwork satisfies |raw_net|::WindowsNetworkHost {
             mutable byte_buffer: [u8; 16384];
             mutable from: [u8; 28];
             mutable fromlen: i32 = 28;
-            let rc: i32 = blocks? WindowsNetworkIo::recvfrom::<16384>(sock, @mutable byte_buffer, capacity as i32, flags, @mutable from, @mutable fromlen);
+            let rc: i32 = blocks? |windows_network_io|::WindowsNetworkIo::recvfrom::<16384>(
+                sock,
+                @mutable byte_buffer,
+                capacity as i32,
+                flags,
+                @mutable from,
+                @mutable fromlen
+            );
             transition rc >= 0 {
                 true -> {
                     let safe_got: u64 = clamp_u64(rc as u64, capacity);
@@ -699,7 +582,14 @@ public NativeWindowsNetwork satisfies |raw_net|::WindowsNetworkHost {
             mutable byte_buffer: [u8; 65536];
             mutable from: [u8; 28];
             mutable fromlen: i32 = 28;
-            let rc: i32 = blocks? WindowsNetworkIo::recvfrom::<65536>(sock, @mutable byte_buffer, count as i32, flags, @mutable from, @mutable fromlen);
+            let rc: i32 = blocks? |windows_network_io|::WindowsNetworkIo::recvfrom::<65536>(
+                sock,
+                @mutable byte_buffer,
+                count as i32,
+                flags,
+                @mutable from,
+                @mutable fromlen
+            );
             transition rc >= 0 {
                 true -> {
                     let safe_got: u64 = clamp_u64(clamp_u64(rc as u64, capacity), 65536);
@@ -730,7 +620,7 @@ public NativeWindowsNetwork satisfies |raw_net|::WindowsNetworkHost {
         reaches none
         blocks? {
         mutable addrlen: i32 = 28;
-        let rc: i32 = blocks? WindowsNetworkIo::getsockname(sock, addr_out, @mutable addrlen);
+        let rc: i32 = blocks? |windows_network_io|::WindowsNetworkIo::getsockname(sock, addr_out, @mutable addrlen);
         transition rc == 0 {
             true -> 0,
             false -> neg_wsa_error()
@@ -743,7 +633,7 @@ public NativeWindowsNetwork satisfies |raw_net|::WindowsNetworkHost {
         reaches none
         blocks? {
         let one: [u8; 4] = [1, 0, 0, 0];
-        let rc: i32 = blocks? WindowsNetworkIo::setsockopt(sock, SOL_SOCKET, SO_REUSEADDR, @one, 4);
+        let rc: i32 = blocks? |windows_network_io|::WindowsNetworkIo::setsockopt(sock, SOL_SOCKET, SO_REUSEADDR, @one, 4);
         transition rc == 0 {
             true -> 0,
             false -> neg_wsa_error()
@@ -756,7 +646,7 @@ public NativeWindowsNetwork satisfies |raw_net|::WindowsNetworkHost {
     ) -> i32
         reaches none
         blocks? {
-        let rc: i32 = blocks? WindowsNetworkIo::shutdown(sock, how);
+        let rc: i32 = blocks? |windows_network_io|::WindowsNetworkIo::shutdown(sock, how);
         transition rc == 0 {
             true -> 0,
             false -> neg_wsa_error()
@@ -768,8 +658,8 @@ public NativeWindowsNetwork satisfies |raw_net|::WindowsNetworkHost {
     ) -> i32
         reaches none
         blocks? {
-        let rc: i32 = blocks? WindowsNetworkIo::closesocket(sock);
-        _ = blocks? WindowsNetworkIo::wsa_cleanup();
+        let rc: i32 = blocks? |windows_network_io|::WindowsNetworkIo::closesocket(sock);
+        _ = blocks? |windows_network_io|::WindowsNetworkIo::wsa_cleanup();
         transition rc == 0 {
             true -> 0,
             false -> neg_wsa_error()
@@ -779,6 +669,6 @@ public NativeWindowsNetwork satisfies |raw_net|::WindowsNetworkHost {
     machine wsa_get_last_error(
     ) -> i32
         reaches none {
-        WindowsNetworkIo::wsa_get_last_error()
+        |windows_network_io|::WindowsNetworkIo::wsa_get_last_error()
     }
 }

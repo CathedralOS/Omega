@@ -1,7 +1,6 @@
-use calling/calling.omg as abi;
+use filesystem/platforms/darwin/arm64/posix_filesystem_io.omg as darwin_arm64_fs_io;
 use filesystem/filesystem_host.omg as paths;
 use filesystem/platforms/darwin/filesystem_abi.omg as darwin;
-use calling/platforms/posix/byte_view_calling.omg as byte_views;
 use filesystem/platforms/posix/filesystem_adapter.omg as adapter;
 use filesystem/platforms/posix/filesystem_host.omg as raw_fs;
 use {omega}/language/core/authority/filesystem_authority.omg as authority;
@@ -27,46 +26,6 @@ use {omega}/language/core/numeric/numeric_policy.omg;
 // shared `PosixErrno` view that `___error` provides.
 
 // The explicit policy exports the borrowed view as pointer/count, not one byte.
-boundary trait PosixFilesystemDarwinByteViews: |abi|::Calling<|byte_views|::DarwinArm64ByteViewCalling> {
-    machine c_read(
-        fd: i32,
-        buffer: @mutable [u8]
-    ) -> i64
-        reaches |authority|::FilesystemContentRead;
-
-    machine c_write(
-        fd: i32,
-        bytes: @[u8]
-    ) -> i64
-        reaches |authority|::FilesystemContentWrite;
-
-    machine c_read_at(
-        fd: i32,
-        buffer: @mutable [u8],
-        offset: i64
-    ) -> i64
-        reaches |authority|::FilesystemContentRead;
-
-    machine c_write_at(
-        fd: i32,
-        bytes: @[u8],
-        offset: i64
-    ) -> i64
-        reaches |authority|::FilesystemContentWrite;
-
-    machine c_read_link(
-        path: @[u8; 4096],
-        buffer: @mutable [u8]
-    ) -> i64
-        reaches |authority|::FilesystemMetadataQuery;
-
-    machine c_read_dir(
-        fd: i32,
-        buffer: @mutable [u8],
-        position: @mutable i64
-    ) -> i64
-        reaches |authority|::DirectoryEnumeration;
-}
 
 // Unlike raw Linux byte views, libc consumes an aligned timespec[2]. The
 // shared target ABI selects C storage for both complete timestamp elements.
@@ -85,182 +44,6 @@ machine darwin_timestamp_word(
 
 // Providers call the exact `PosixFilesystemDarwin` leaves; each
 // `PosixFilesystemHost` requirement publishes this trait through `invokes`.
-boundary trait PosixFilesystemDarwin {
-    machine c_open(
-        path: @[u8; 4096],
-        flags: i32
-    ) -> i32
-        reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation;
-
-    machine c_open_create(
-        path: @[u8; 4096],
-        flags: i32,
-        mode: u16
-    ) -> i32
-        reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation;
-
-    machine c_create(
-        path: @[u8; 4096],
-        mode: u16
-    ) -> i32
-        reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation;
-
-    machine c_close(
-        fd: i32
-    ) -> i32
-        reaches none;
-
-    machine c_remove(
-        path: @[u8; 4096]
-    ) -> i32
-        reaches |authority|::FilesystemNamespaceMutation;
-
-    machine c_seek(
-        fd: i32,
-        offset: i64,
-        whence: i32
-    ) -> i64
-        reaches none;
-
-    machine c_create_dir(
-        path: @[u8; 4096],
-        mode: u16
-    ) -> i32
-        reaches |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation;
-
-    machine c_remove_dir(
-        path: @[u8; 4096]
-    ) -> i32
-        reaches |authority|::FilesystemNamespaceMutation;
-
-    machine c_create_dir_name(
-        name: @[u8; 4096],
-        mode: u16
-    ) -> i32
-        reaches |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation;
-
-    machine c_open_at(
-        dirfd: i32,
-        name: @[u8; 4096],
-        flags: i32
-    ) -> i32
-        reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation;
-
-    machine c_unlink_at(
-        dirfd: i32,
-        name: @[u8; 4096],
-        flags: i32
-    ) -> i32
-        reaches |authority|::FilesystemNamespaceMutation;
-
-    machine c_set_permissions(
-        path: @[u8; 4096],
-        mode: u16
-    ) -> i32
-        reaches |authority|::FilesystemMetadataMutation;
-
-    machine c_set_file_permissions(
-        fd: i32,
-        mode: u16
-    ) -> i32
-        reaches |authority|::FilesystemMetadataMutation;
-
-    machine c_rename(
-        from: @[u8; 4096],
-        to: @[u8; 4096]
-    ) -> i32
-        reaches |authority|::FilesystemNamespaceMutation;
-
-    machine c_hard_link(
-        original: @[u8; 4096],
-        link: @[u8; 4096]
-    ) -> i32
-        reaches |authority|::FilesystemNamespaceMutation;
-
-    machine c_symlink(
-        target: @[u8; 4096],
-        link: @[u8; 4096]
-    ) -> i32
-        reaches |authority|::FilesystemNamespaceMutation;
-
-    machine c_remove_name(
-        path: @[u8; 4096]
-    ) -> i32
-        reaches |authority|::FilesystemNamespaceMutation;
-
-    machine c_remove_dir_name(
-        path: @[u8; 4096]
-    ) -> i32
-        reaches |authority|::FilesystemNamespaceMutation;
-
-    machine c_read_file_metadata(
-        fd: i32,
-        buffer: @mutable [u8; 144]
-    ) -> i32
-        reaches |authority|::FilesystemMetadataQuery;
-
-    machine c_read_metadata_at(
-        directory_descriptor: i32,
-        name: @[u8; 4096],
-        buffer: @mutable [u8; 144],
-        flags: i32
-    ) -> i32
-        reaches |authority|::FilesystemMetadataQuery;
-
-    machine c_set_len(
-        fd: i32,
-        length: i64
-    ) -> i32
-        reaches |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation;
-
-    machine c_set_file_times(
-        fd: i32,
-        times: @|darwin|::DarwinFileTimes
-    ) -> i32
-        reaches |authority|::FilesystemMetadataMutation;
-
-    machine c_sync(
-        fd: i32
-    ) -> i32
-        reaches none;
-
-    machine c_sync_data(
-        fd: i32
-    ) -> i32
-        reaches none;
-
-    machine c_duplicate(
-        fd: i32
-    ) -> i32
-        reaches none;
-
-    machine c_lock_file(
-        fd: i32,
-        operation: i32
-    ) -> i32
-        reaches none;
-
-    machine c_change_owner(
-        path: @[u8; 4096],
-        uid: u32,
-        gid: u32
-    ) -> i32
-        reaches |authority|::FilesystemMetadataMutation;
-
-    machine c_change_owner_no_follow(
-        path: @[u8; 4096],
-        uid: u32,
-        gid: u32
-    ) -> i32
-        reaches |authority|::FilesystemMetadataMutation;
-
-    machine c_change_file_owner(
-        fd: i32,
-        uid: u32,
-        gid: u32
-    ) -> i32
-        reaches |authority|::FilesystemMetadataMutation;
-}
 
 // The negated `errno` of the call that just failed, read through system's
 // shared `PosixErrno` view of the thread's slot.
@@ -299,7 +82,7 @@ machine macos_arm64_posix_open(
     reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation {
     mutable terminated: [u8; 4096];
     let fits: bool8 = |raw_fs|::posix_terminated_path(path as - |paths|::Path, @mutable terminated[..]);
-    let outcome: i32 = PosixFilesystemDarwin::c_open(@terminated, flags);
+    let outcome: i32 = |darwin_arm64_fs_io|::PosixFilesystemDarwin::c_open(@terminated, flags);
     transition fits {
         true -> settle(outcome),
         _ -> (darwin_name_too_long_i32())
@@ -323,7 +106,7 @@ machine macos_arm64_posix_open_create(
     reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation {
     mutable terminated: [u8; 4096];
     let fits: bool8 = |raw_fs|::posix_terminated_path(path as - |paths|::Path, @mutable terminated[..]);
-    let outcome: i32 = PosixFilesystemDarwin::c_open_create(@terminated, flags, |numeric|::narrow_i32_to_u16_wrapping(mode));
+    let outcome: i32 = |darwin_arm64_fs_io|::PosixFilesystemDarwin::c_open_create(@terminated, flags, |numeric|::narrow_i32_to_u16_wrapping(mode));
     transition fits {
         true -> settle(outcome),
         _ -> (darwin_name_too_long_i32())
@@ -346,7 +129,7 @@ machine macos_arm64_posix_create(
     reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation {
     mutable terminated: [u8; 4096];
     let fits: bool8 = |raw_fs|::posix_terminated_path(path as - |paths|::Path, @mutable terminated[..]);
-    let outcome: i32 = PosixFilesystemDarwin::c_create(@terminated, |numeric|::narrow_i32_to_u16_wrapping(mode));
+    let outcome: i32 = |darwin_arm64_fs_io|::PosixFilesystemDarwin::c_create(@terminated, |numeric|::narrow_i32_to_u16_wrapping(mode));
     transition fits {
         true -> settle(outcome),
         _ -> (darwin_name_too_long_i32())
@@ -369,7 +152,7 @@ machine macos_arm64_posix_read(
 ) -> i64 satisfies |raw_fs|::PosixFilesystemHost::read
     reaches |authority|::FilesystemContentRead {
     let capacity: u64 = |math|::min_u64(count, buffer.length);
-    let outcome: i64 = PosixFilesystemDarwinByteViews::c_read(fd, @mutable buffer[0..capacity]);
+    let outcome: i64 = |darwin_arm64_fs_io|::PosixFilesystemDarwinByteViews::c_read(fd, @mutable buffer[0..capacity]);
     darwin_normalize_i64(outcome)
 }
 
@@ -378,7 +161,7 @@ machine macos_arm64_posix_write(
     bytes: @[u8]
 ) -> i64 satisfies |raw_fs|::PosixFilesystemHost::write
     reaches |authority|::FilesystemContentWrite {
-    let outcome: i64 = PosixFilesystemDarwinByteViews::c_write(fd, bytes);
+    let outcome: i64 = |darwin_arm64_fs_io|::PosixFilesystemDarwinByteViews::c_write(fd, bytes);
     darwin_normalize_i64(outcome)
 }
 
@@ -390,7 +173,7 @@ machine macos_arm64_posix_read_at(
 ) -> i64 satisfies |raw_fs|::PosixFilesystemHost::read_at
     reaches |authority|::FilesystemContentRead {
     let capacity: u64 = |math|::min_u64(count, buffer.length);
-    let outcome: i64 = PosixFilesystemDarwinByteViews::c_read_at(fd, @mutable buffer[0..capacity], offset);
+    let outcome: i64 = |darwin_arm64_fs_io|::PosixFilesystemDarwinByteViews::c_read_at(fd, @mutable buffer[0..capacity], offset);
     darwin_normalize_i64(outcome)
 }
 
@@ -400,14 +183,14 @@ machine macos_arm64_posix_write_at(
     offset: i64
 ) -> i64 satisfies |raw_fs|::PosixFilesystemHost::write_at
     reaches |authority|::FilesystemContentWrite {
-    let outcome: i64 = PosixFilesystemDarwinByteViews::c_write_at(fd, bytes, offset);
+    let outcome: i64 = |darwin_arm64_fs_io|::PosixFilesystemDarwinByteViews::c_write_at(fd, bytes, offset);
     darwin_normalize_i64(outcome)
 }
 
 machine macos_arm64_posix_close(
     fd: i32
 ) -> i32 satisfies |raw_fs|::PosixFilesystemHost::close {
-    let outcome: i32 = PosixFilesystemDarwin::c_close(fd);
+    let outcome: i32 = |darwin_arm64_fs_io|::PosixFilesystemDarwin::c_close(fd);
     transition outcome < 0 {
         true -> (darwin_failure_i32()),
         _ -> (outcome)
@@ -420,7 +203,7 @@ machine macos_arm64_posix_remove(
     reaches |authority|::FilesystemNamespaceMutation {
     mutable terminated: [u8; 4096];
     let fits: bool8 = |raw_fs|::posix_terminated_path(path as - |paths|::Path, @mutable terminated[..]);
-    let outcome: i32 = PosixFilesystemDarwin::c_remove(@terminated);
+    let outcome: i32 = |darwin_arm64_fs_io|::PosixFilesystemDarwin::c_remove(@terminated);
     transition fits {
         true -> settle(outcome),
         _ -> (darwin_name_too_long_i32())
@@ -441,7 +224,7 @@ machine macos_arm64_posix_seek(
     offset: i64,
     whence: i32
 ) -> i64 satisfies |raw_fs|::PosixFilesystemHost::seek {
-    let outcome: i64 = PosixFilesystemDarwin::c_seek(fd, offset, whence);
+    let outcome: i64 = |darwin_arm64_fs_io|::PosixFilesystemDarwin::c_seek(fd, offset, whence);
     transition outcome < 0 {
         true -> (darwin_failure_i64()),
         _ -> (outcome)
@@ -455,7 +238,7 @@ machine macos_arm64_posix_create_dir(
     reaches |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation {
     mutable terminated: [u8; 4096];
     let fits: bool8 = |raw_fs|::posix_terminated_path(path as - |paths|::Path, @mutable terminated[..]);
-    let outcome: i32 = PosixFilesystemDarwin::c_create_dir(@terminated, |numeric|::narrow_i32_to_u16_wrapping(mode));
+    let outcome: i32 = |darwin_arm64_fs_io|::PosixFilesystemDarwin::c_create_dir(@terminated, |numeric|::narrow_i32_to_u16_wrapping(mode));
     transition fits {
         true -> settle(outcome),
         _ -> (darwin_name_too_long_i32())
@@ -477,7 +260,7 @@ machine macos_arm64_posix_remove_dir(
     reaches |authority|::FilesystemNamespaceMutation {
     mutable terminated: [u8; 4096];
     let fits: bool8 = |raw_fs|::posix_terminated_path(path as - |paths|::Path, @mutable terminated[..]);
-    let outcome: i32 = PosixFilesystemDarwin::c_remove_dir(@terminated);
+    let outcome: i32 = |darwin_arm64_fs_io|::PosixFilesystemDarwin::c_remove_dir(@terminated);
     transition fits {
         true -> settle(outcome),
         _ -> (darwin_name_too_long_i32())
@@ -500,7 +283,7 @@ machine macos_arm64_posix_create_dir_name(
     reaches |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation {
     mutable terminated: [u8; 4096];
     let fits: bool8 = |raw_fs|::posix_terminated_path(name, @mutable terminated[..]);
-    let outcome: i32 = PosixFilesystemDarwin::c_create_dir_name(@terminated, |numeric|::narrow_i32_to_u16_wrapping(mode));
+    let outcome: i32 = |darwin_arm64_fs_io|::PosixFilesystemDarwin::c_create_dir_name(@terminated, |numeric|::narrow_i32_to_u16_wrapping(mode));
     transition fits {
         true -> settle(outcome),
         _ -> (darwin_name_too_long_i32())
@@ -524,7 +307,7 @@ machine macos_arm64_posix_open_at(
     reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation {
     mutable terminated: [u8; 4096];
     let fits: bool8 = |raw_fs|::posix_terminated_path(name, @mutable terminated[..]);
-    let outcome: i32 = PosixFilesystemDarwin::c_open_at(dirfd, @terminated, flags);
+    let outcome: i32 = |darwin_arm64_fs_io|::PosixFilesystemDarwin::c_open_at(dirfd, @terminated, flags);
     transition fits {
         true -> settle(outcome),
         _ -> (darwin_name_too_long_i32())
@@ -548,7 +331,7 @@ machine macos_arm64_posix_unlink_at(
     reaches |authority|::FilesystemNamespaceMutation {
     mutable terminated: [u8; 4096];
     let fits: bool8 = |raw_fs|::posix_terminated_path(name, @mutable terminated[..]);
-    let outcome: i32 = PosixFilesystemDarwin::c_unlink_at(dirfd, @terminated, flags);
+    let outcome: i32 = |darwin_arm64_fs_io|::PosixFilesystemDarwin::c_unlink_at(dirfd, @terminated, flags);
     transition fits {
         true -> settle(outcome),
         _ -> (darwin_name_too_long_i32())
@@ -571,7 +354,7 @@ machine macos_arm64_posix_set_permissions(
     reaches |authority|::FilesystemMetadataMutation {
     mutable terminated: [u8; 4096];
     let fits: bool8 = |raw_fs|::posix_terminated_path(path as - |paths|::Path, @mutable terminated[..]);
-    let outcome: i32 = PosixFilesystemDarwin::c_set_permissions(@terminated, |numeric|::narrow_u32_to_u16_wrapping(mode));
+    let outcome: i32 = |darwin_arm64_fs_io|::PosixFilesystemDarwin::c_set_permissions(@terminated, |numeric|::narrow_u32_to_u16_wrapping(mode));
     transition fits {
         true -> settle(outcome),
         _ -> (darwin_name_too_long_i32())
@@ -592,7 +375,7 @@ machine macos_arm64_posix_set_file_permissions(
     mode: u32
 ) -> i32 satisfies |raw_fs|::PosixFilesystemHost::set_file_permissions
     reaches |authority|::FilesystemMetadataMutation {
-    let outcome: i32 = PosixFilesystemDarwin::c_set_file_permissions(fd, |numeric|::narrow_u32_to_u16_wrapping(mode));
+    let outcome: i32 = |darwin_arm64_fs_io|::PosixFilesystemDarwin::c_set_file_permissions(fd, |numeric|::narrow_u32_to_u16_wrapping(mode));
     transition outcome < 0 {
         true -> (darwin_failure_i32()),
         _ -> (outcome)
@@ -608,7 +391,7 @@ machine macos_arm64_posix_rename(
     mutable second: [u8; 4096];
     let first_fits: bool8 = |raw_fs|::posix_terminated_path(from as - |paths|::Path, @mutable first[..]);
     let second_fits: bool8 = |raw_fs|::posix_terminated_path(to as - |paths|::Path, @mutable second[..]);
-    let outcome: i32 = PosixFilesystemDarwin::c_rename(@first, @second);
+    let outcome: i32 = |darwin_arm64_fs_io|::PosixFilesystemDarwin::c_rename(@first, @second);
     transition first_fits && second_fits {
         true -> settle(outcome),
         _ -> (darwin_name_too_long_i32())
@@ -633,7 +416,7 @@ machine macos_arm64_posix_hard_link(
     mutable second: [u8; 4096];
     let first_fits: bool8 = |raw_fs|::posix_terminated_path(original as - |paths|::Path, @mutable first[..]);
     let second_fits: bool8 = |raw_fs|::posix_terminated_path(link as - |paths|::Path, @mutable second[..]);
-    let outcome: i32 = PosixFilesystemDarwin::c_hard_link(@first, @second);
+    let outcome: i32 = |darwin_arm64_fs_io|::PosixFilesystemDarwin::c_hard_link(@first, @second);
     transition first_fits && second_fits {
         true -> settle(outcome),
         _ -> (darwin_name_too_long_i32())
@@ -658,7 +441,7 @@ machine macos_arm64_posix_symlink(
     mutable second: [u8; 4096];
     let first_fits: bool8 = |raw_fs|::posix_terminated_path(target as - |paths|::Path, @mutable first[..]);
     let second_fits: bool8 = |raw_fs|::posix_terminated_path(link as - |paths|::Path, @mutable second[..]);
-    let outcome: i32 = PosixFilesystemDarwin::c_symlink(@first, @second);
+    let outcome: i32 = |darwin_arm64_fs_io|::PosixFilesystemDarwin::c_symlink(@first, @second);
     transition first_fits && second_fits {
         true -> settle(outcome),
         _ -> (darwin_name_too_long_i32())
@@ -693,7 +476,7 @@ machine macos_arm64_posix_read_link(
         count: u64
     ) -> i64 {
         let capacity: u64 = |math|::min_u64(count, buffer.length);
-        let outcome: i64 = PosixFilesystemDarwinByteViews::c_read_link(@terminated, @mutable buffer[0..capacity]);
+        let outcome: i64 = |darwin_arm64_fs_io|::PosixFilesystemDarwinByteViews::c_read_link(@terminated, @mutable buffer[0..capacity]);
         darwin_normalize_i64(outcome)
     }
 }
@@ -726,7 +509,7 @@ machine macos_arm64_posix_read_dir(
         buffer: @mutable [u8],
         position: @mutable i64
     ) -> i64 {
-        let outcome: i64 = PosixFilesystemDarwinByteViews::c_read_dir(fd, buffer, position);
+        let outcome: i64 = |darwin_arm64_fs_io|::PosixFilesystemDarwinByteViews::c_read_dir(fd, buffer, position);
         darwin_normalize_i64(outcome)
     }
 
@@ -747,7 +530,7 @@ machine macos_arm64_posix_read_dir(
         let second: u8 = buffer[second_index];
         let third: u8 = buffer[third_index];
         let fourth: u8 = buffer[fourth_index];
-        let outcome: i64 = PosixFilesystemDarwinByteViews::c_read_dir(fd, buffer, position);
+        let outcome: i64 = |darwin_arm64_fs_io|::PosixFilesystemDarwinByteViews::c_read_dir(fd, buffer, position);
         // Capture errno before restoring bytes, including on a failed read.
         let normalized: i64 = darwin_normalize_i64(outcome);
         buffer[first_index] = first;
@@ -764,7 +547,7 @@ machine macos_arm64_posix_remove_name(
     reaches |authority|::FilesystemNamespaceMutation {
     mutable terminated: [u8; 4096];
     let fits: bool8 = |raw_fs|::posix_terminated_path(path, @mutable terminated[..]);
-    let outcome: i32 = PosixFilesystemDarwin::c_remove_name(@terminated);
+    let outcome: i32 = |darwin_arm64_fs_io|::PosixFilesystemDarwin::c_remove_name(@terminated);
     transition fits {
         true -> settle(outcome),
         _ -> (darwin_name_too_long_i32())
@@ -786,7 +569,7 @@ machine macos_arm64_posix_remove_dir_name(
     reaches |authority|::FilesystemNamespaceMutation {
     mutable terminated: [u8; 4096];
     let fits: bool8 = |raw_fs|::posix_terminated_path(path, @mutable terminated[..]);
-    let outcome: i32 = PosixFilesystemDarwin::c_remove_dir_name(@terminated);
+    let outcome: i32 = |darwin_arm64_fs_io|::PosixFilesystemDarwin::c_remove_dir_name(@terminated);
     transition fits {
         true -> settle(outcome),
         _ -> (darwin_name_too_long_i32())
@@ -821,7 +604,7 @@ machine macos_arm64_posix_read_file_metadata(
         fd: i32,
         buffer: @mutable [u8; 144]
     ) -> i32 {
-        let outcome: i32 = PosixFilesystemDarwin::c_read_file_metadata(fd, buffer);
+        let outcome: i32 = |darwin_arm64_fs_io|::PosixFilesystemDarwin::c_read_file_metadata(fd, buffer);
         transition outcome < 0 {
             true -> darwin_failure_i32(),
             _ -> outcome
@@ -878,7 +661,7 @@ machine macos_arm64_posix_query_metadata_at(
         buffer: @mutable [u8; 144],
         flags: i32
     ) -> i32 {
-        let outcome: i32 = PosixFilesystemDarwin::c_read_metadata_at(directory_descriptor, @terminated, buffer, flags);
+        let outcome: i32 = |darwin_arm64_fs_io|::PosixFilesystemDarwin::c_read_metadata_at(directory_descriptor, @terminated, buffer, flags);
         transition outcome < 0 {
             true -> darwin_failure_i32(),
             _ -> outcome
@@ -891,7 +674,7 @@ machine macos_arm64_posix_set_len(
     length: i64
 ) -> i32 satisfies |raw_fs|::PosixFilesystemHost::set_len
     reaches |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation {
-    let outcome: i32 = PosixFilesystemDarwin::c_set_len(fd, length);
+    let outcome: i32 = |darwin_arm64_fs_io|::PosixFilesystemDarwin::c_set_len(fd, length);
     transition outcome < 0 {
         true -> (darwin_failure_i32()),
         _ -> (outcome)
@@ -914,7 +697,7 @@ machine macos_arm64_posix_set_file_times(
         native[0].nanoseconds = darwin_timestamp_word(@times[8..16]);
         native[1].seconds = darwin_timestamp_word(@times[16..24]);
         native[1].nanoseconds = darwin_timestamp_word(@times[24..32]);
-        let outcome: i32 = PosixFilesystemDarwin::c_set_file_times(fd, @native);
+        let outcome: i32 = |darwin_arm64_fs_io|::PosixFilesystemDarwin::c_set_file_times(fd, @native);
         transition outcome < 0 {
             true -> darwin_failure_i32(),
             _ -> outcome
@@ -925,7 +708,7 @@ machine macos_arm64_posix_set_file_times(
 machine macos_arm64_posix_sync(
     fd: i32
 ) -> i32 satisfies |raw_fs|::PosixFilesystemHost::sync {
-    let outcome: i32 = PosixFilesystemDarwin::c_sync(fd);
+    let outcome: i32 = |darwin_arm64_fs_io|::PosixFilesystemDarwin::c_sync(fd);
     transition outcome < 0 {
         true -> (darwin_failure_i32()),
         _ -> (outcome)
@@ -935,7 +718,7 @@ machine macos_arm64_posix_sync(
 machine macos_arm64_posix_sync_data(
     fd: i32
 ) -> i32 satisfies |raw_fs|::PosixFilesystemHost::sync_data {
-    let outcome: i32 = PosixFilesystemDarwin::c_sync_data(fd);
+    let outcome: i32 = |darwin_arm64_fs_io|::PosixFilesystemDarwin::c_sync_data(fd);
     transition outcome < 0 {
         true -> (darwin_failure_i32()),
         _ -> (outcome)
@@ -945,7 +728,7 @@ machine macos_arm64_posix_sync_data(
 machine macos_arm64_posix_duplicate(
     fd: i32
 ) -> i32 satisfies |raw_fs|::PosixFilesystemHost::duplicate {
-    let outcome: i32 = PosixFilesystemDarwin::c_duplicate(fd);
+    let outcome: i32 = |darwin_arm64_fs_io|::PosixFilesystemDarwin::c_duplicate(fd);
     transition outcome < 0 {
         true -> (darwin_failure_i32()),
         _ -> (outcome)
@@ -956,7 +739,7 @@ machine macos_arm64_posix_lock_file(
     fd: i32,
     operation: i32
 ) -> i32 satisfies |raw_fs|::PosixFilesystemHost::lock_file {
-    let outcome: i32 = PosixFilesystemDarwin::c_lock_file(fd, operation);
+    let outcome: i32 = |darwin_arm64_fs_io|::PosixFilesystemDarwin::c_lock_file(fd, operation);
     transition outcome < 0 {
         true -> (darwin_failure_i32()),
         _ -> (outcome)
@@ -971,7 +754,7 @@ machine macos_arm64_posix_change_owner(
     reaches |authority|::FilesystemMetadataMutation {
     mutable terminated: [u8; 4096];
     let fits: bool8 = |raw_fs|::posix_terminated_path(path as - |paths|::Path, @mutable terminated[..]);
-    let outcome: i32 = PosixFilesystemDarwin::c_change_owner(
+    let outcome: i32 = |darwin_arm64_fs_io|::PosixFilesystemDarwin::c_change_owner(
         @terminated,
         |numeric|::narrow_i32_to_u32_wrapping(uid),
         |numeric|::narrow_i32_to_u32_wrapping(gid)
@@ -999,7 +782,7 @@ machine macos_arm64_posix_change_owner_no_follow(
     reaches |authority|::FilesystemMetadataMutation {
     mutable terminated: [u8; 4096];
     let fits: bool8 = |raw_fs|::posix_terminated_path(path as - |paths|::Path, @mutable terminated[..]);
-    let outcome: i32 = PosixFilesystemDarwin::c_change_owner_no_follow(
+    let outcome: i32 = |darwin_arm64_fs_io|::PosixFilesystemDarwin::c_change_owner_no_follow(
         @terminated,
         |numeric|::narrow_i32_to_u32_wrapping(uid),
         |numeric|::narrow_i32_to_u32_wrapping(gid)
@@ -1025,7 +808,11 @@ machine macos_arm64_posix_change_file_owner(
     gid: i32
 ) -> i32 satisfies |raw_fs|::PosixFilesystemHost::change_file_owner
     reaches |authority|::FilesystemMetadataMutation {
-    let outcome: i32 = PosixFilesystemDarwin::c_change_file_owner(fd, |numeric|::narrow_i32_to_u32_wrapping(uid), |numeric|::narrow_i32_to_u32_wrapping(gid));
+    let outcome: i32 = |darwin_arm64_fs_io|::PosixFilesystemDarwin::c_change_file_owner(
+        fd,
+        |numeric|::narrow_i32_to_u32_wrapping(uid),
+        |numeric|::narrow_i32_to_u32_wrapping(gid)
+    );
     transition outcome < 0 {
         true -> (darwin_failure_i32()),
         _ -> (outcome)

@@ -1,0 +1,133 @@
+use {omega}/language/core/authority/network_authority.omg as authority;
+
+boundary trait WindowsNetworkIo {
+    machine wsa_startup(
+        version_requested: u16,
+        wsa_data: @mutable [u8; 512]
+    ) -> i32
+        reaches |authority|::Network
+        blocks?;
+
+    machine wsa_cleanup(
+    ) -> i32
+        reaches none
+        blocks?;
+
+    machine wsa_get_last_error(
+    ) -> i32
+        reaches none;
+
+    machine socket(
+        af: i32,
+        sock_type: i32,
+        protocol: i32
+    ) -> u64
+        reaches |authority|::Network
+        blocks?;
+
+    machine connect(
+        sock: u64,
+        addr: @[u8; 110],
+        addrlen: i32
+    ) -> i32
+        reaches |authority|::NetworkInitiateContact
+        blocks?;
+
+    machine bind(
+        sock: u64,
+        addr: @[u8; 110],
+        addrlen: i32
+    ) -> i32
+        reaches |authority|::Network
+        blocks?;
+
+    machine listen(
+        sock: u64,
+        backlog: i32
+    ) -> i32
+        reaches |authority|::NetworkServe
+        blocks?;
+
+    machine accept(
+        sock: u64,
+        addr: @mutable [u8; 28],
+        addrlen: @mutable i32
+    ) -> u64
+        reaches |authority|::NetworkServe
+        blocks?;
+
+    machine getsockname(
+        sock: u64,
+        addr: @mutable [u8; 28],
+        addrlen: @mutable i32
+    ) -> i32
+        reaches none
+        blocks?;
+
+    machine setsockopt(
+        sock: u64,
+        level: i32,
+        optname: i32,
+        optval: @[u8; 4],
+        optlen: i32
+    ) -> i32
+        reaches none
+        blocks?;
+
+    machine send<const Cap: u64>(
+        sock: u64,
+        buf: @[u8; Cap],
+        len: i32,
+        flags: i32
+    ) -> i32
+        requires len >= 0 && (len as u64) <= Cap
+        reaches |authority|::NetworkSend
+        blocks?;
+
+    machine recv<const Cap: u64>(
+        sock: u64,
+        buf: @mutable [u8; Cap],
+        len: i32,
+        flags: i32
+    ) -> i32
+        requires len >= 0 && (len as u64) <= Cap
+        reaches |authority|::NetworkReceive
+        blocks?;
+
+    machine sendto<const Cap: u64>(
+        sock: u64,
+        buf: @[u8; Cap],
+        len: i32,
+        flags: i32,
+        to: @[u8; 28],
+        tolen: i32
+    ) -> i32
+        requires len >= 0 && (len as u64) <= Cap
+        reaches |authority|::NetworkInitiateContact + |authority|::NetworkSend
+        blocks?;
+
+    machine recvfrom<const Cap: u64>(
+        sock: u64,
+        buf: @mutable [u8; Cap],
+        len: i32,
+        flags: i32,
+        from: @mutable [u8; 28],
+        fromlen: @mutable i32
+    ) -> i32
+        requires len >= 0 && (len as u64) <= Cap
+        reaches |authority|::NetworkReceive
+        blocks?;
+
+    machine shutdown(
+        sock: u64,
+        how: i32
+    ) -> i32
+        reaches none
+        blocks?;
+
+    machine closesocket(
+        sock: u64
+    ) -> i32
+        reaches none
+        blocks?;
+}

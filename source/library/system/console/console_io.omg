@@ -1,0 +1,139 @@
+use calling/calling.omg as abi;
+use calling/platforms/posix/byte_view_calling.omg as byte_views;
+use {omega}/language/core/authority/process_authority.omg as process;
+
+boundary trait LinuxX86ConsoleIo: |abi|::Calling<|byte_views|::LinuxX86ByteViewCalling> {
+    machine read(
+        descriptor: i32,
+        buffer: @mutable i32,
+        count: u64
+    ) -> i64
+        requires descriptor == 0 && count <= 4
+        reaches |process|::StandardInput
+        blocks?;
+
+    machine write(
+        descriptor: i32,
+        buffer: @mutable i32,
+        count: u64
+    ) -> i64
+        requires descriptor == 1 && count <= 4
+        reaches |process|::StandardOutput;
+
+    machine read_slice(
+        descriptor: i32,
+        buffer: @mutable [u8]
+    ) -> i64
+        requires descriptor == 0 && buffer.length <= 2147479552
+        reaches |process|::StandardInput
+        blocks?;
+
+    machine write_slice(
+        descriptor: i32,
+        buffer: @[u8]
+    ) -> i64
+        requires descriptor == 1 && buffer.length <= 2147479552
+        reaches |process|::StandardOutput;
+}
+
+boundary trait LinuxArm64ConsoleIo: |abi|::Calling<|byte_views|::LinuxArm64ByteViewCalling> {
+    machine read(
+        descriptor: i32,
+        buffer: @mutable i32,
+        count: u64
+    ) -> i64
+        requires descriptor == 0 && count <= 4
+        reaches |process|::StandardInput
+        blocks?;
+
+    machine write(
+        descriptor: i32,
+        buffer: @mutable i32,
+        count: u64
+    ) -> i64
+        requires descriptor == 1 && count <= 4
+        reaches |process|::StandardOutput;
+
+    machine read_slice(
+        descriptor: i32,
+        buffer: @mutable [u8]
+    ) -> i64
+        requires descriptor == 0 && buffer.length <= 2147479552
+        reaches |process|::StandardInput
+        blocks?;
+
+    machine write_slice(
+        descriptor: i32,
+        buffer: @[u8]
+    ) -> i64
+        requires descriptor == 1 && buffer.length <= 2147479552
+        reaches |process|::StandardOutput;
+}
+
+boundary trait DarwinArm64ConsoleIo: |abi|::Calling<|byte_views|::DarwinArm64ByteViewCalling> {
+    machine read(
+        descriptor: i32,
+        buffer: @mutable i32,
+        count: u64
+    ) -> i64
+        requires descriptor == 0 && count <= 4
+        reaches |process|::StandardInput
+        blocks?;
+
+    machine write(
+        descriptor: i32,
+        buffer: @mutable i32,
+        count: u64
+    ) -> i64
+        requires descriptor == 1 && count <= 4
+        reaches |process|::StandardOutput;
+
+    machine read_slice(
+        descriptor: i32,
+        buffer: @mutable [u8]
+    ) -> i64
+        requires descriptor == 0 && buffer.length <= 2147479552
+        reaches |process|::StandardInput
+        blocks?;
+
+    machine write_slice(
+        descriptor: i32,
+        buffer: @[u8]
+    ) -> i64
+        requires descriptor == 1 && buffer.length <= 2147479552
+        reaches |process|::StandardOutput;
+}
+
+boundary trait DarwinX86ConsoleIo: |abi|::Calling<|byte_views|::SystemVByteViewCalling> {
+    machine read(
+        descriptor: i32,
+        buffer: @mutable i32,
+        count: u64
+    ) -> i64
+        requires descriptor == 0 && count <= 4
+        reaches |process|::StandardInput
+        blocks?;
+
+    machine write(
+        descriptor: i32,
+        buffer: @mutable i32,
+        count: u64
+    ) -> i64
+        requires descriptor == 1 && count <= 4
+        reaches |process|::StandardOutput;
+
+    machine read_slice(
+        descriptor: i32,
+        buffer: @mutable [u8]
+    ) -> i64
+        requires descriptor == 0 && buffer.length <= 2147479552
+        reaches |process|::StandardInput
+        blocks?;
+
+    machine write_slice(
+        descriptor: i32,
+        buffer: @[u8]
+    ) -> i64
+        requires descriptor == 1 && buffer.length <= 2147479552
+        reaches |process|::StandardOutput;
+}

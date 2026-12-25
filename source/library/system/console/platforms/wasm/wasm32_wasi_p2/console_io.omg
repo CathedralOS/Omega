@@ -1,0 +1,78 @@
+use calling/calling.omg as abi;
+use {omega}/language/core/authority/process_authority.omg as process;
+use calling/platforms/wasm/wasm32_wasi_p2/calling.omg as wasi_p2_abi;
+
+public boundary trait Wasm32WasiP2ConsoleIo: |abi|::Calling<|wasi_p2_abi|::Wasm32WasiP2Calling> {
+    machine get_stdout(
+    ) -> u32
+        reaches |process|::StandardOutput;
+
+    machine get_stderr(
+    ) -> u32
+        reaches |process|::StandardError;
+
+    machine get_stdin(
+    ) -> u32
+        reaches |process|::StandardInput;
+
+    machine blocking_write_and_flush_stdout(
+        stream: u32,
+        ptr: u32,
+        len: u32,
+        retptr: u32
+    )
+        reaches |process|::StandardOutput;
+
+    machine blocking_write_and_flush_stderr(
+        stream: u32,
+        ptr: u32,
+        len: u32,
+        retptr: u32
+    )
+        reaches |process|::StandardError;
+
+    machine drop_output_stream_stdout(
+        stream: u32
+    )
+        reaches |process|::StandardOutput;
+
+    machine drop_output_stream_stderr(
+        stream: u32
+    )
+        reaches |process|::StandardError;
+
+    machine drop_error_stdout(
+        err: u32
+    )
+        reaches |process|::StandardOutput;
+
+    machine drop_error_stderr(
+        err: u32
+    )
+        reaches |process|::StandardError;
+
+    machine blocking_read_stdin(
+        stream: u32,
+        len: u64,
+        retptr: u32
+    )
+        reaches |process|::StandardInput
+        blocks?;
+
+    machine drop_input_stream_stdin(
+        stream: u32
+    )
+        reaches |process|::StandardInput;
+
+    machine drop_error_stdin(
+        err: u32
+    )
+        reaches |process|::StandardInput;
+
+    machine copy_bytes_stdin(
+        dst: u32,
+        src: u32,
+        len: u32
+    )
+        reaches |process|::StandardInput;
+}

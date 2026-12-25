@@ -1,0 +1,124 @@
+use calling/calling.omg as abi;
+use {omega}/language/core/process/program_launch.omg as authority;
+use calling/platforms/posix/byte_view_calling.omg as byte_views;
+use console_process/platforms/posix/console_process_host.omg as posix;
+
+boundary trait PosixConsoleProcessLinuxArm64: |abi|::Calling<|byte_views|::LinuxArm64ByteViewCalling> {
+    machine pipe2(
+        fds: @mutable [i32; 2],
+        flags: i32
+    ) -> i32
+        reaches none;
+
+    machine clone_fork(
+        flags: u64,
+        stack: u64,
+        ptid: u64,
+        ctid: u64,
+        tls: u64
+    ) -> i32
+        reaches |authority|::ProgramLaunch;
+
+    machine setpgid(
+        pid: i32,
+        pgid: i32
+    ) -> i32
+        reaches none;
+
+    machine set_cpu_limit(
+        resource: i32,
+        limits: @[u64; 2]
+    ) -> i32
+        requires resource == 0
+        reaches |authority|::ProgramLaunch;
+
+    machine chdir(
+        path: @[u8; 4096]
+    ) -> i32
+        reaches |authority|::ProgramLaunch;
+
+    machine openat(
+        dirfd: i32,
+        path: @[u8; 4096],
+        flags: i32,
+        mode: i32
+    ) -> i32
+        reaches |authority|::ProgramLaunch;
+
+    machine dup3(
+        oldfd: i32,
+        newfd: i32,
+        flags: i32
+    ) -> i32
+        reaches none;
+
+    machine fcntl(
+        fd: i32,
+        cmd: i32,
+        arg: i32
+    ) -> i32
+        reaches none;
+
+    machine execve(
+        path: @[u8; 4096],
+        argv: @[u64; 129],
+        envp: @[u64; 513]
+    ) -> i32
+        reaches |authority|::ProgramLaunch;
+
+    machine wait4(
+        pid: i32,
+        wstatus: @mutable i32,
+        options: i32,
+        rusage: u64
+    ) -> i32
+        reaches none;
+
+    machine kill(
+        pid: i32,
+        sig: i32
+    ) -> i32
+        reaches none;
+
+    machine read(
+        fd: i32,
+        buffer: @mutable [u8]
+    ) -> i64
+        reaches none;
+
+    machine write(
+        fd: i32,
+        bytes: @[u8]
+    ) -> i64
+        reaches none;
+
+    machine close(
+        fd: i32
+    ) -> i32
+        reaches none;
+
+    machine exit_group(
+        status: i32
+    ) -> i32
+        reaches none;
+}
+
+boundary trait LinuxArm64PipeIo: |abi|::Calling<|byte_views|::LinuxArm64ByteViewCalling> {
+    machine ppoll(
+        descriptors: @mutable [|posix|::PollDescriptor; 3],
+        count: u64,
+        timeout: @mutable |posix|::PollTimeout,
+        mask: u64,
+        mask_size: u64
+    ) -> i64
+        requires count == 3 && mask == 0 && mask_size == 0
+        blocks?
+        reaches none;
+
+    machine ioctl(
+        fd: i32,
+        request: u32,
+        count: @mutable i32
+    ) -> i64
+        reaches none;
+}
