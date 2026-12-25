@@ -77,7 +77,7 @@ pub fn validate_placement(
                 access_vocabulary::extent_contracts::ExtentContentInterpretationId::from_normalized_identity(
                     identity.compatibility_fingerprint(),
                 )
-                .map_err(|diagnostic| AccessPlanDiagnostic(diagnostic.to_string()))?,
+                .map_err(|diagnostic| AccessPlanDiagnostic(diagnostic.0))?,
                 // Seeded with a zero commitment; overwritten immediately below once `validated`
                 // is assembled so `authoritative_access_interpretation` can hash the full struct.
                 [0; 32],

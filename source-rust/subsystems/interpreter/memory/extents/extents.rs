@@ -222,10 +222,13 @@ mod loans {
             .checked_add(length)
             .ok_or_else(|| ExtentDiagnostic("extent loan range overflows".into()))?;
         if end > extent.length {
-            return Err(ExtentDiagnostic(format!(
-                "extent loan {offset}..{end} exceeds {}-byte parent",
-                extent.length
-            )));
+            return Err(ExtentDiagnostic(
+                format!(
+                    "extent loan {offset}..{end} exceeds {}-byte parent",
+                    extent.length
+                )
+                .into(),
+            ));
         }
         extent
             .base

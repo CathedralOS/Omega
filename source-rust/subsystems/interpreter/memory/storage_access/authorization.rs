@@ -55,7 +55,7 @@ fn validate_descriptor_authorization(
         Err(AccessPlanDiagnostic(format!(
             "field `{}` does not permit {operation:?} through a {current_borrow:?} current borrow over a {source_loan:?} source loan",
             descriptor.field(),
-        )))
+        ).into()))
     }
 }
 
@@ -93,9 +93,9 @@ pub(crate) fn validate_operation_ordering(
     if legal {
         Ok(())
     } else {
-        Err(AccessPlanDiagnostic(format!(
-            "atomic access carries an invalid ordering plan: {ordering:?}"
-        )))
+        Err(AccessPlanDiagnostic(
+            format!("atomic access carries an invalid ordering plan: {ordering:?}").into(),
+        ))
     }
 }
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -155,14 +155,17 @@ impl AccessAuthorization for ValidatedAccessFields {
             AccessPlanDiagnostic("field key does not belong to the validated access plan".into())
         })?;
         let descriptor = self.field_descriptor(key).ok_or_else(|| {
-            AccessPlanDiagnostic(if self.field_region(key).is_some() {
-                format!(
-                    "field `{}` requires a checked structural projection before primitive access",
-                    entry.field()
-                )
-            } else {
-                format!("field `{}` is inaccessible", entry.field())
-            })
+            AccessPlanDiagnostic(
+                if self.field_region(key).is_some() {
+                    format!(
+                        "field `{}` requires a checked structural projection before primitive access",
+                        entry.field()
+                    )
+                } else {
+                    format!("field `{}` is inaccessible", entry.field())
+                }
+                .into(),
+            )
         })?;
         validate_descriptor_authorization(descriptor, current_borrow, source_loan, operation)?;
         Ok(AuthorizedFieldAccess {

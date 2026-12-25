@@ -118,9 +118,12 @@ impl AccessFields {
                 if unique_len > 0 && canonical_fields[unique_len - 1].0 == identity {
                     let prior = canonical_fields[unique_len - 1].1;
                     if prior != field_name {
-                        return Err(AccessPlanDiagnostic(format!(
-                            "layout field identity names both `{prior}` and `{field_name}`"
-                        )));
+                        return Err(AccessPlanDiagnostic(
+                            format!(
+                                "layout field identity names both `{prior}` and `{field_name}`"
+                            )
+                            .into(),
+                        ));
                     }
                 } else {
                     canonical_fields[unique_len] = (identity, field_name);
@@ -156,11 +159,14 @@ impl AccessFields {
             }
             if names_non_decreasing {
                 if let Some((prior_id, next_id, next_name)) = first_adjacent_conflict {
-                    return Err(AccessPlanDiagnostic(format!(
-                        "layout field `{next_name}` identifies both {} and {}",
-                        canonical_field_identity_label(&prior_id),
-                        canonical_field_identity_label(&next_id),
-                    )));
+                    return Err(AccessPlanDiagnostic(
+                        format!(
+                            "layout field `{next_name}` identifies both {} and {}",
+                            canonical_field_identity_label(&prior_id),
+                            canonical_field_identity_label(&next_id),
+                        )
+                        .into(),
+                    ));
                 }
             } else {
                 let mut presentation_identities: Vec<(&str, CanonicalFieldIdentity<'_>)> =
@@ -177,11 +183,14 @@ impl AccessFields {
                     let (prior_name, prior_id) = pair[0];
                     let (next_name, next_id) = pair[1];
                     if prior_name == next_name && prior_id != next_id {
-                        return Err(AccessPlanDiagnostic(format!(
-                            "layout field `{next_name}` identifies both {} and {}",
-                            canonical_field_identity_label(&prior_id),
-                            canonical_field_identity_label(&next_id),
-                        )));
+                        return Err(AccessPlanDiagnostic(
+                            format!(
+                                "layout field `{next_name}` identifies both {} and {}",
+                                canonical_field_identity_label(&prior_id),
+                                canonical_field_identity_label(&next_id),
+                            )
+                            .into(),
+                        ));
                     }
                 }
             }
