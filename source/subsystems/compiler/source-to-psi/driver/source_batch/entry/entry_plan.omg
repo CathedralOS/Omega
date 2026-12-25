@@ -1013,14 +1013,20 @@ machine reset_binding_page_storage(
     page.source_id = 0u64;
     page.generation = 0u32;
     page.module_scope = 0u32;
-    |typed|::clear_u32_range(@mutable page.root_syms[..], 0u64, page.root_syms.length);
-    |typed|::clear_u32_range(@mutable page.static_syms[..], 0u64, page.static_syms.length);
-    |typed|::clear_u32_range(@mutable page.type_syms[..], 0u64, page.type_syms.length);
-    |typed|::clear_u32_range(@mutable page.local_syms[..], 0u64, page.local_syms.length);
+    let root_len: u64 = page.root_syms.length;
+    |typed|::clear_u32_range(@mutable page.root_syms[..], 0u64, root_len);
+    let static_len: u64 = page.static_syms.length;
+    |typed|::clear_u32_range(@mutable page.static_syms[..], 0u64, static_len);
+    let type_len: u64 = page.type_syms.length;
+    |typed|::clear_u32_range(@mutable page.type_syms[..], 0u64, type_len);
+    let local_len: u64 = page.local_syms.length;
+    |typed|::clear_u32_range(@mutable page.local_syms[..], 0u64, local_len);
     page.occurrence_start = 0u64;
     page.occurrence_count = 0u64;
-    |typed|::clear_u32_range(@mutable page.scalar_guarantee_owner[..], 0u64, page.scalar_guarantee_owner.length);
-    |typed|::clear_u32_range(@mutable page.fact_syms[..], 0u64, page.fact_syms.length);
+    let guarantee_len: u64 = page.scalar_guarantee_owner.length;
+    |typed|::clear_u32_range(@mutable page.scalar_guarantee_owner[..], 0u64, guarantee_len);
+    let fact_len: u64 = page.fact_syms.length;
+    |typed|::clear_u32_range(@mutable page.fact_syms[..], 0u64, fact_len);
     page.syntax_extent = |symbols|::SyntaxExtent::Rows { rows: |symbols|::SyntaxRows { .. } };
 }
 
@@ -1240,6 +1246,16 @@ machine type_shapes_in(
     }
 }
 
+machine index_helpers_into_page(
+    source: @[u8],
+    roots: @|parser|::ParsedRootItems,
+    count: u64,
+    binding: @mutable |bindings|::ResolvedPage,
+    table: @mutable |symbols|::ResolvedSyntaxSideTable
+) -> bool8 {
+    index_helpers(source, roots, count, @mutable binding.root_syms[..], table, 0)
+}
+
 machine bind_imports(
     importer: u64,
     source: @[u8],
@@ -1262,7 +1278,7 @@ machine bind_imports(
             table.active_module = scope;
             table.deferred_bodies = |selection|::DeferredBodies::Installed;
             |spelled_integers|::install(source, @page.parsed.roots.tables, table);
-            let indexed: bool8 = index_helpers(source, @page.parsed.roots, page.parsed.roots.count, @mutable binding_slice[0u64].root_syms[..], table, 0);
+            let indexed: bool8 = index_helpers_into_page(source, @page.parsed.roots, page.parsed.roots.count, @mutable binding_slice[0u64], table);
             table.active_module = owner;
             transition scope > |symbols|::ROOT_SYMBOL && indexed {
                 false -> false,

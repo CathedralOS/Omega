@@ -156,10 +156,12 @@ machine enqueue_missing_operand(
                     let root: |custody|::TextSpan = pending.root;
                     let path: |custody|::TextSpan = pending.path;
                     let closure: @|packages|::Closure = @pages.packages;
+                    let root_end: u64 = root.start +| root.len;
                     transition {
                         root.len == 0 || path.len <= 4 || selected_header.used > selected_paths.length -> true,
                         root.start > selected_header.used || root.len > selected_header.used - root.start || path.start > selected_header.used || path.len > selected_header.used - path.start ->
                             false,
+                        root.start > root_end || root_end > selected_paths.length -> false,
                         !(closure.status in |packages|::Status::Closed) || closure.requires_admission -> false,
                         closure.length > closure.edges.length || closure.used > closure.aliases.length || closure.count > closure.packages.length -> false,
                         _ -> {
@@ -167,14 +169,14 @@ machine enqueue_missing_operand(
                                 @closure.edges[..closure.length],
                                 @closure.aliases[..closure.used],
                                 @closure.root,
-                                @selected_paths[root.start..root.start + root.len]
+                                @selected_paths[root.start..root_end]
                             );
                             transition at >= closure.length || at >= closure.edges.length {
                                 true -> false,
                                 false -> {
                                     let target: |graph|::PackageKeyDigest = closure.edges[at].target;
                                     let owner: u64 = 1 +| |graph|::binary_search_package(@closure.packages[..closure.count], @target);
-                                    let stem_len: u64 = path.len - 4;
+                                    let stem_len: u64 = path.len -| 4;
                                     let stem_end: u64 = path.start +| stem_len;
                                     transition owner > closure.count || stem_end < path.start || stem_end > selected_paths.length {
                                         true -> false,
@@ -707,10 +709,13 @@ machine find_operand_page(
                     let root: |custody|::TextSpan = pending.root;
                     let path: |custody|::TextSpan = pending.path;
                     let closure: @|packages|::Closure = @pages.packages;
+                    let root_end: u64 = root.start +| root.len;
+                    let path_end: u64 = path.start +| path.len;
                     transition {
                         root.len == 0 || path.len == 0 || selected_header.used > selected_paths.length -> limit,
                         root.start > selected_header.used || root.len > selected_header.used - root.start || path.start > selected_header.used || path.len > selected_header.used - path.start ->
                             limit,
+                        root.start > root_end || root_end > selected_paths.length || path.start > path_end || path_end > selected_paths.length -> limit,
                         !(closure.status in |packages|::Status::Closed) || closure.requires_admission -> limit,
                         closure.length > closure.edges.length || closure.used > closure.aliases.length -> limit,
                         _ -> {
@@ -718,7 +723,7 @@ machine find_operand_page(
                                 @closure.edges[..closure.length],
                                 @closure.aliases[..closure.used],
                                 @closure.root,
-                                @selected_paths[root.start..root.start + root.len]
+                                @selected_paths[root.start..root_end]
                             );
                             transition at >= closure.length || at >= closure.edges.length {
                                 true -> limit,
@@ -726,7 +731,7 @@ machine find_operand_page(
                                     let target_key: |provenance|::PackageKeyIdentity = |provenance|::PackageKeyIdentity {
                                         digest: closure.edges[at].target.bytes
                                     };
-                                    find_unique_page(pages, pages_pool, limit, target_key, false, @selected_paths[path.start..path.start + path.len], 0, limit)
+                                    find_unique_page(pages, pages_pool, limit, target_key, false, @selected_paths[path.start..path_end], 0, limit)
                                 }
                             }
                         }
