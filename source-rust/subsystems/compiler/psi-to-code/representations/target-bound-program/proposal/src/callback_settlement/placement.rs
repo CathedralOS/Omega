@@ -144,7 +144,7 @@ pub(super) fn place_callback(
     Ok(NativeCallbackPlacement {
         application_index: application.application_index,
         static_machine_ordinal: application.static_machine_ordinal,
-        canonical_requirement_overload: std::sync::Arc::from(application.requirement.as_str()),
+        canonical_requirement_overload: std::sync::Arc::clone(&application.requirement),
         contract_commitment: application.body.contract,
         boundary_entry_plan: inbound.plan.plan().clone(),
         entry_parameters,
@@ -214,7 +214,7 @@ fn private_materialization(
 ) -> Result<Option<BoundCallbackPrivateMaterialization>, String> {
     let mut matching = telescope.binders.iter().filter(|binding| {
         binding.static_machine_ordinal == application.static_machine_ordinal
-            && *binding.requirement_identity == application.requirement
+            && *binding.requirement_identity == *application.requirement
     });
     let (Some(binding), None) = (matching.next(), matching.next()) else {
         return Err(

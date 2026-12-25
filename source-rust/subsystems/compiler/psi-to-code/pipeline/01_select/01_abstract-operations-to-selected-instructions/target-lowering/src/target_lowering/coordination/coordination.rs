@@ -158,7 +158,7 @@ pub(crate) fn lower_to_target_operations_with_settlements_and_installation(
                 let module = input.module();
                 for registration in module.interfaces.installed_interrupt_registrations.iter().filter(|registration| registration.installer == *boundary) {
                     let helpers = module.interfaces.callback_applications.iter().filter(|application| application.registrar_machine == registration.machine && application.registrar == registration.operation)
-                        .map(|application| (application.static_machine_ordinal, application.entry_admitted, application.requirement.as_str(), &application.body)).collect::<Vec<_>>();
+                        .map(|application| (application.static_machine_ordinal, application.entry_admitted, application.requirement.as_ref(), &application.body)).collect::<Vec<_>>();
                     eprintln!("installed operation helper selections: {helpers:?}");
                     eprintln!("installed registrar ABI: {:?}", module.calling_abi_identity(registration.registrar_boundary));
                 }

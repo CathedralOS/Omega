@@ -652,7 +652,7 @@ fn callback_occurrence(
             ]
         })?;
     if application.static_machine_ordinal != placement.static_machine_ordinal
-        || application.requirement.as_str() != placement.canonical_requirement_overload.as_ref()
+        || application.requirement != placement.canonical_requirement_overload
         || application.body.contract != placement.contract_commitment
     {
         return Err(vec![

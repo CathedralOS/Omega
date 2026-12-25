@@ -703,7 +703,7 @@ pub(super) fn publish_conformers(
             .type_references
             .type_reference_handles(conformance.trait_arguments)
             .iter()
-            .map(|&reference| context.format_schema_type_reference(reference))
+            .map(|&reference| context.format_schema_type_reference(reference).into())
             .collect();
         publish_realization(
             module,
@@ -725,7 +725,7 @@ fn publish_realization(
     name: &str,
     owner: &str,
     schema: &[u8],
-    arguments: Vec<String>,
+    arguments: Vec<std::sync::Arc<str>>,
 ) -> Checked<()> {
     use terminal_psi::{ClosedConformanceCallableResult as ResultKind, TerminalMachineResult};
     let requirement = identities.intern(name);

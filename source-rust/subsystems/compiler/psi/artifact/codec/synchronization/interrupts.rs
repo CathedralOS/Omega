@@ -156,7 +156,7 @@ pub(super) fn reviewed(module: &TerminalModule) -> bool {
             if local(cb).is_none()
                 || cb.static_machine_ordinal as usize != ordinal
                 || !entries.next().is_some_and(|arg| selected(arg, cb))
-                || module.identities.text(inbound.identity) != Some(cb.requirement.as_str())
+                || module.identities.text(inbound.identity) != Some(cb.requirement.as_ref())
                 || !inbound
                     .declaration
                     .as_ref()

@@ -202,7 +202,7 @@ fn callback_inventory() -> TerminalModule {
         registrar_machine: module.machines[0].id,
         registrar: module.machines[0].blocks[0].operations[0].id,
         static_machine_ordinal: 0,
-        requirement,
+        requirement: requirement.into(),
         calling_owner_application: module.identities.text(owner).unwrap().into(),
         boundary: Some(inbound.id),
         published_contract: inbound.declaration.as_ref().unwrap().source.contract,
@@ -421,8 +421,8 @@ fn review_checks_both_sides_of_the_registrar_binding() {
     reject(|a| a.registrar_machine = semantic_vocabulary::MachineId::new(2).unwrap());
     reject(|a| a.registrar = semantic_vocabulary::OperationId::new(2).unwrap());
     reject(|a| a.static_machine_ordinal += 1);
-    reject(|a| a.requirement.push('x'));
-    reject(|a| a.calling_owner_application.push('x'));
+    reject(|a| a.requirement = format!("{}x", a.requirement).into());
+    reject(|a| a.calling_owner_application = format!("{}x", a.calling_owner_application).into());
     reject(|a| a.entry_admitted = false);
     reject(|a| a.boundary = None);
     reject(|a| a.published_contract[0] ^= 1);

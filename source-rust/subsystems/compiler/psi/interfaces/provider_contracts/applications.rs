@@ -20,14 +20,14 @@ impl BoundaryTypeIdentity {
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct BoundaryOperatorRequirement {
     declaration: NominalDeclarationIdentity,
-    overload: String, // Always non-empty; enforced by `new`.
+    overload: std::sync::Arc<str>, // Always non-empty; enforced by `new`.
     package: Option<semantic_vocabulary::PackageKeyIdentity>,
 }
 
 impl BoundaryOperatorRequirement {
     pub fn new(
         declaration: NominalDeclarationIdentity,
-        overload: String,
+        overload: std::sync::Arc<str>,
         package: Option<semantic_vocabulary::PackageKeyIdentity>,
     ) -> Result<Self, &'static str> {
         if overload.is_empty() {
@@ -59,7 +59,7 @@ pub struct BoundaryApplicationCandidate {
     pub application: BoundaryApplication,
     pub selection_identity: TerminalIdentityIndex,
     pub selection_package: Option<semantic_vocabulary::PackageKeyIdentity>,
-    pub target: Option<String>,
+    pub target: Option<std::sync::Arc<str>>,
     pub body: CheckedMachineDeclaration,
 }
 
@@ -102,8 +102,8 @@ pub enum BoundaryApplicationArgument {
     Const {
         binder_ordinal: u32,
         declared_carrier: BoundaryTypeIdentity,
-        value_type: String, // Non-empty canonical type identity; enforced by `const_argument`.
-        value_encoding: String, // Non-empty canonical value encoding; enforced by `const_argument`.
+        value_type: std::sync::Arc<str>, // Non-empty canonical type identity; enforced by `const_argument`.
+        value_encoding: std::sync::Arc<str>, // Non-empty canonical value encoding; enforced by `const_argument`.
     },
 }
 
@@ -118,8 +118,8 @@ impl BoundaryApplicationArgument {
     pub fn const_argument(
         binder_ordinal: u32,
         declared_carrier: BoundaryTypeIdentity,
-        value_type: String,
-        value_encoding: String,
+        value_type: std::sync::Arc<str>,
+        value_encoding: std::sync::Arc<str>,
     ) -> Result<Self, &'static str> {
         if value_type.is_empty() || value_encoding.is_empty() {
             return Err("boundary const application has an empty canonical value identity");

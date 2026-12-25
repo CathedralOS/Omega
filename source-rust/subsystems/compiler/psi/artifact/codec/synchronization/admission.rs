@@ -650,8 +650,8 @@ pub(super) fn review_registrations(module: &TerminalModule) -> Result<(), &'stat
                 if !app.entry_admitted
                     || app.requirement.is_empty()
                     || module.identities.text(binder.requirement_identity)
-                        != Some(app.requirement.as_str())
-                    || module.identities.text(inbound.identity) != Some(app.requirement.as_str())
+                        != Some(app.requirement.as_ref())
+                    || module.identities.text(inbound.identity) != Some(app.requirement.as_ref())
                     || callable.source.contract != app.published_contract
                     || app.published_contract == [0; 32]
                 {
@@ -662,7 +662,7 @@ pub(super) fn review_registrations(module: &TerminalModule) -> Result<(), &'stat
                     .map_err(|_| "missing inbound calling application")?;
                 if app.calling_owner_application.is_empty()
                     || module.identities.text(inbound_abi.declaring_application)
-                        != Some(app.calling_owner_application.as_str())
+                        != Some(app.calling_owner_application.as_ref())
                 {
                     return Err("callback owner differs");
                 }

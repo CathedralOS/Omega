@@ -75,8 +75,8 @@ mod tests {
             BoundaryApplicationArgument::const_argument(
                 1,
                 BoundaryTypeIdentity::new(crate::TerminalIdentityIndex(5)),
-                "u64".to_owned(),
-                "integer(u64,4)".to_owned(),
+                "u64".into(),
+                "integer(u64,4)".into(),
             )
             .unwrap(),
         ])
@@ -101,7 +101,7 @@ mod tests {
                 OperationId::new(index).unwrap(),
                 BoundaryOperatorRequirement::new(
                     NominalDeclarationIdentity::new(TerminalIdentityIndex(1)),
-                    "operator::call()->unit".to_owned(),
+                    "operator::call()->unit".into(),
                     None,
                 )
                 .unwrap(),

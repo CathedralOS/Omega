@@ -1288,7 +1288,7 @@ pub(super) fn project(
                 .any(|(registrar, ordinal, requirement)| {
                     *registrar == boundary
                         && *ordinal == application.static_machine_ordinal
-                        && **requirement == application.requirement
+                        && **requirement == *application.requirement
                 })
         });
     // Exclusions constrain executable admission without narrowing the package's

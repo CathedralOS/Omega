@@ -9,8 +9,8 @@ pub struct ClosedConformanceApplication {
     pub declaration_identity: TerminalIdentityIndex,
     pub telescope: Vec<ClosedConformanceParameterBinding>,
     pub trait_identity: TerminalIdentityIndex,
-    pub trait_lifetime_arguments: Vec<String>,
-    pub trait_arguments: Vec<String>,
+    pub trait_lifetime_arguments: Vec<std::sync::Arc<str>>,
+    pub trait_arguments: Vec<std::sync::Arc<str>>,
     pub realization_callables: Vec<ClosedConformanceRealizationCallable>,
     pub schemas: Vec<ClosedConformanceSchema>,
     pub static_applications: Vec<ClosedConformanceStaticApplication>,
@@ -87,9 +87,9 @@ pub enum ClosedConformanceParameterKind {
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct ClosedConformanceParameterBinding {
-    pub parameter: String,
+    pub parameter: std::sync::Arc<str>,
     pub kind: ClosedConformanceParameterKind,
-    pub argument: String,
+    pub argument: std::sync::Arc<str>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
