@@ -6,6 +6,7 @@ use proofs/bounds/structural/record_limits.omg;
 use proofs/bounds/ordering/parameter_order.omg as order_proof;
 use bounds/embed_equations.omg;
 use invocations/entry_guards.omg as guards;
+use invocations/entry_guards_ext.omg as eg_ext;
 use proofs/bounds/arithmetic/branch_bounds.omg;
 use proofs/bounds/arithmetic/integer_bounds.omg;
 use borrows/field_restoration.omg;
@@ -126,6 +127,11 @@ machine check_preconditions(
                                 program.param_field_bound_count,
                                 verdict
                             )
+                    };
+                    let cond_fail: u32 = |eg_ext|::prove_entry_cond_orders(program, facts, workspace, verdict, machine_idx, block, base, index - 1, callee_id);
+                    match cond_fail != 0u32 {
+                        true -> refuse(verdict, machine_idx, block_idx, inst_id, callee_id, cond_fail, 0),
+                        false -> {}
                     }
                 }
             }

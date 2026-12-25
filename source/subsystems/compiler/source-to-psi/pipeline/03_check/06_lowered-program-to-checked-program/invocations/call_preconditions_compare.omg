@@ -2797,7 +2797,33 @@ machine comparison_pass4_holds(
         && !eff_left_length && !eff_right_length && cp_prefix_bp_all_arms_le(program, facts, workspace, verdict, caller_machine_idx, eff_left, eff_right, is_lt);
     let plus1_lt_ok: bool8 = !conj_ok && !lt_add_ok && !lower_efb_ok && !lt_plus1_le_ok && !win_col_ok && !len_len_ok && !min_bp_ok && !bp_prefix_ok
         && is_le && !eff_left_length && !eff_right_length && has_dom && cp_plus1_lt_implies_le(program, facts, workspace, verdict, block, eff_left, eff_right);
-    conj_ok || lt_add_ok || lower_efb_ok || lt_plus1_le_ok || win_col_ok || len_len_ok || min_bp_ok || bp_prefix_ok || plus1_lt_ok
+    let mono_ok: bool8 = !conj_ok && !lt_add_ok && !lower_efb_ok && !lt_plus1_le_ok && !win_col_ok && !len_len_ok && !min_bp_ok && !bp_prefix_ok
+        && !plus1_lt_ok && !is_eq && !eff_left_length && cp_unsigned_monotone_cmp_holds(
+        program,
+        facts,
+        workspace,
+        verdict,
+        caller_machine_idx,
+        block,
+        eff_left,
+        eff_right,
+        eff_right_length,
+        is_lt
+    );
+    let right_add_ok: bool8 = !conj_ok && !lt_add_ok && !lower_efb_ok && !lt_plus1_le_ok && !win_col_ok && !len_len_ok && !min_bp_ok && !bp_prefix_ok
+        && !plus1_lt_ok && !mono_ok && !is_eq && !eff_left_length && !eff_right_length && cp_right_add_monotone_holds(
+        program,
+        facts,
+        workspace,
+        verdict,
+        caller_machine_idx,
+        block,
+        eff_left,
+        eff_right,
+        is_lt
+    );
+    conj_ok || lt_add_ok || lower_efb_ok || lt_plus1_le_ok || win_col_ok || len_len_ok || min_bp_ok || bp_prefix_ok || plus1_lt_ok || mono_ok
+        || right_add_ok
 }
 
 machine cp_conj_branch_proves_cmp(
@@ -4832,6 +4858,467 @@ machine cp_plus1_lt_implies_le(
             false -> {
                 let iv: |cp_shared|::CpInterval = |cp_shared|::cp_const_i128(verdict, val);
                 iv.has_min && iv.has_max && iv.min_val == 1i128 && iv.max_val == 1i128
+            }
+        }
+    }
+}
+
+// P15-3: Unsigned monotone upper-bound discharge for `OP_BIT_AND(a, b)`,
+// `OP_DIV(a, d)` (`d >= 1`), and `OP_SHR(a, s)` in `ParameterComparison`:
+// mathematically `0 <= (a & b) <= min(a, b)`, `(a / d) <= a`, `(a >> s) <= a`.
+machine cp_unsigned_monotone_cmp_holds(
+    program: @|lpir|::LoweredProgram,
+    facts: @|lowered_types|::LoweredTypes,
+    workspace: @|check_workspace|::MachineCheckWorkspace,
+    verdict: @|cverdict|::CheckedProgramVerdict,
+    caller_machine_idx: u32,
+    block: u64,
+    eff_left: u32,
+    eff_right: u32,
+    eff_right_length: bool8,
+    strict: bool8
+) -> bool8 {
+    let peeled_left: u32 = |branch_bounds|::unique_immutable_init(program, |cp_shared|::cp_peel_widening(program, facts, eff_left));
+    let left_inst: |lpir|::LoweredInst = |cp_shared|::cp_inst(program, peeled_left);
+    let lty: u32 = |branch_bounds|::unwrap_integer_carrier(facts, left_inst.type_id as u32);
+    let is_unsigned: bool8 = |lowered_types|::type_kind(@facts.pool, lty) == |lowered_types|::TY_KIND_INT && |lowered_types|::type_data_a(@facts.pool, lty) == 0u32;
+    let is_and: bool8 = is_unsigned && left_inst.op == |lpir|::OP_BIT_AND && left_inst.arg_a != 0u32 && left_inst.arg_b != 0u32;
+    let is_div: bool8 = match is_unsigned && left_inst.op == |lpir|::OP_DIV && left_inst.arg_a != 0u32 && left_inst.arg_b != 0u32 {
+        false -> false,
+        true -> {
+            let div_iv: |cp_shared|::CpInterval = |cp_shared|::cp_const_i128(verdict, left_inst.arg_b);
+            div_iv.has_min && div_iv.min_val >= 1i128
+        }
+    };
+    let is_shr: bool8 = is_unsigned && left_inst.op == |lpir|::OP_SHR && left_inst.arg_a != 0u32 && left_inst.arg_b != 0u32;
+    let is_mod: bool8 = match is_unsigned && left_inst.op == |lpir|::OP_MOD && left_inst.arg_a != 0u32 && left_inst.arg_b != 0u32 {
+        false -> false,
+        true -> {
+            let mod_iv: |cp_shared|::CpInterval = |cp_shared|::cp_const_i128(verdict, left_inst.arg_b);
+            let exact_mod: bool8 = peeled_left > 0u32 && ((peeled_left - 1u32) as u64) < |cverdict|::exact_arithmetic_proved_len(verdict) && |cverdict|::exact_arithmetic_proved_at(
+                verdict,
+                (peeled_left - 1u32) as u64
+            );
+            exact_mod || (mod_iv.has_min && mod_iv.min_val >= 1i128)
+        }
+    };
+    let is_sub: bool8 = is_unsigned && left_inst.op == |lpir|::OP_SUB && (left_inst.imm_u64 == 0u64 || left_inst.imm_u64 == 3u64) && left_inst.arg_a != 0u32
+        && left_inst.arg_b != 0u32;
+    transition !is_and && !is_div && !is_shr && !is_mod && !is_sub {
+        true -> false,
+        false ->
+            match {
+                is_and ->
+                    operand_bounded_by_right(
+                        program,
+                        facts,
+                        workspace,
+                        verdict,
+                        caller_machine_idx,
+                        block,
+                        left_inst.arg_a,
+                        eff_right,
+                        eff_right_length,
+                        strict
+                    ) || operand_bounded_by_right(
+                        program,
+                        facts,
+                        workspace,
+                        verdict,
+                        caller_machine_idx,
+                        block,
+                        left_inst.arg_b,
+                        eff_right,
+                        eff_right_length,
+                        strict
+                    ),
+                is_mod ->
+                    operand_bounded_by_right(program, facts, workspace, verdict, caller_machine_idx, block, left_inst.arg_b, eff_right, eff_right_length, false),
+                is_sub -> {
+                    let sub_b_pos: bool8 = match strict && left_inst.imm_u64 == 0u64 {
+                        false -> false,
+                        true -> {
+                            let biv: |cp_shared|::CpInterval = |cp_shared|::cp_const_i128(verdict, left_inst.arg_b);
+                            biv.has_min && biv.min_val >= 1i128
+                        }
+                    };
+                    (sub_b_pos && operand_bounded_by_right(
+                        program,
+                        facts,
+                        workspace,
+                        verdict,
+                        caller_machine_idx,
+                        block,
+                        left_inst.arg_a,
+                        eff_right,
+                        eff_right_length,
+                        false
+                    )) || operand_bounded_by_right(
+                        program,
+                        facts,
+                        workspace,
+                        verdict,
+                        caller_machine_idx,
+                        block,
+                        left_inst.arg_a,
+                        eff_right,
+                        eff_right_length,
+                        strict
+                    )
+                },
+                _ -> {
+                    let strict_shrink: bool8 = match strict && !eff_right_length && |cp_shared|::cp_same_scalar(
+                            program,
+                            facts,
+                            workspace,
+                            left_inst.arg_a,
+                            eff_right
+                        ) {
+                        false -> false,
+                        true -> {
+                            let a_iv: |cp_shared|::CpInterval = |cp_shared|::cp_const_i128(verdict, left_inst.arg_a);
+                            let b_iv: |cp_shared|::CpInterval = |cp_shared|::cp_const_i128(verdict, left_inst.arg_b);
+                            let min_b: i128 = match is_div {
+                                true -> 2i128,
+                                false -> 1i128
+                            };
+                            a_iv.has_min && a_iv.min_val >= 1i128 && b_iv.has_min && b_iv.min_val >= min_b
+                        }
+                    };
+                    strict_shrink || operand_bounded_by_right(
+                        program,
+                        facts,
+                        workspace,
+                        verdict,
+                        caller_machine_idx,
+                        block,
+                        left_inst.arg_a,
+                        eff_right,
+                        eff_right_length,
+                        strict
+                    )
+                }
+            }
+    }
+
+    machine same_right_target(
+        program: @|lpir|::LoweredProgram,
+        facts: @|lowered_types|::LoweredTypes,
+        workspace: @|check_workspace|::MachineCheckWorkspace,
+        val: u32,
+        eff_right: u32,
+        eff_right_length: bool8
+    ) -> bool8 {
+        match eff_right_length {
+            false -> |cp_shared|::cp_same_scalar(program, facts, workspace, val, eff_right),
+            true -> {
+                let pval: u32 = |branch_bounds|::unique_immutable_init(program, |cp_shared|::cp_peel_widening(program, facts, val));
+                let row: |lpir|::LoweredInst = |cp_shared|::cp_inst(program, pval);
+                let col_r: u32 = |branch_bounds|::stable_collection_local(program, facts, eff_right);
+                let col_v: u32 = match row.op == |lpir|::OP_COLLECTION_LENGTH {
+                    true -> |branch_bounds|::stable_collection_local(program, facts, row.arg_a),
+                    false -> 0u32
+                };
+                row.op == |lpir|::OP_COLLECTION_LENGTH && (row.arg_a == eff_right || (col_r != 0u32 && col_v == col_r))
+            }
+        }
+    }
+
+    machine sub_strict_below_right(
+        program: @|lpir|::LoweredProgram,
+        facts: @|lowered_types|::LoweredTypes,
+        workspace: @|check_workspace|::MachineCheckWorkspace,
+        verdict: @|cverdict|::CheckedProgramVerdict,
+        cand: u32,
+        eff_right: u32,
+        eff_right_length: bool8
+    ) -> bool8 {
+        let p_cand: u32 = |branch_bounds|::unique_immutable_init(program, |cp_shared|::cp_peel_widening(program, facts, cand));
+        let ci: |lpir|::LoweredInst = |cp_shared|::cp_inst(program, p_cand);
+        let d_iv: |cp_shared|::CpInterval = |cp_shared|::cp_const_i128(verdict, ci.arg_b);
+        let is_exact_sub: bool8 = ci.op == |lpir|::OP_SUB && ci.imm_u64 == 0u64 && d_iv.has_min && d_iv.min_val >= 1i128;
+        is_exact_sub && same_right_target(program, facts, workspace, ci.arg_a, eff_right, eff_right_length)
+    }
+
+    machine caller_cmp_proves_operand(
+        program: @|lpir|::LoweredProgram,
+        caller_owner: u64,
+        cand_loc: u32,
+        right_loc: u32,
+        eff_right_length: bool8,
+        strict: bool8,
+        idx: u64,
+        lim: u64
+    ) -> bool8
+        requires idx <= lim && lim <= program.comparisons.length
+        terminates by lim - idx {
+        transition idx >= lim || cand_loc == 0u32 || right_loc == 0u32 {
+            true -> false,
+            false -> {
+                let cmp: |lpir|::ParameterComparison = |lpir|::comparisons_at(program, idx);
+                let rel_ok: bool8 = match cmp.relation {
+                    |lpir|::ParameterRelation::Less -> true,
+                    |lpir|::ParameterRelation::LessOrEqual -> !strict,
+                    |lpir|::ParameterRelation::Equal -> !strict
+                };
+                let hit: bool8 = cmp.owner == caller_owner && !cmp.left_length && cmp.right_length == eff_right_length && cmp.left == cand_loc
+                    && cmp.right == right_loc && rel_ok;
+                transition hit {
+                    true -> true,
+                    false -> caller_cmp_proves_operand(program, caller_owner, cand_loc, right_loc, eff_right_length, strict, idx + 1u64, lim)
+                }
+            }
+        }
+    }
+
+    machine caller_guard_proves_operand(
+        program: @|lpir|::LoweredProgram,
+        caller_machine_idx: u32,
+        cand_loc: u32,
+        right_loc: u32,
+        eff_right_length: bool8,
+        strict: bool8,
+        idx: u64,
+        lim: u64
+    ) -> bool8
+        requires idx <= lim && lim <= |lpir|::MAX_ENTRY_GUARDS
+        terminates by lim - idx {
+        transition idx >= lim || cand_loc == 0u32 || right_loc == 0u32 {
+            true -> false,
+            false -> {
+                let g: |lpir|::EntryGuard = |lpir|::guards_at(program, idx);
+                let hit: bool8 = g.machine_id == caller_machine_idx && match g.predicate {
+                    |lpir|::ScalarGuard::SubConstUpper { value, upper, delta } ->
+                        value.local == cand_loc && value.field == 0u32 && !value.is_length && upper.local == right_loc && upper.field == 0u32
+                            && upper.is_length == eff_right_length && (!strict || delta >= 1u64),
+                    |lpir|::ScalarGuard::LengthBound { value, collection, strict as gs } ->
+                        eff_right_length && value.local == cand_loc && value.field == 0u32 && !value.is_length && collection.local == right_loc
+                            && collection.field == 0u32 && !collection.is_length && (!strict || gs),
+                    |lpir|::ScalarGuard::Ordered { lower, upper, upper_prefix } ->
+                        !strict && upper_prefix == 0u32 && lower.local == cand_loc && lower.field == 0u32 && !lower.is_length && upper.local == right_loc
+                            && upper.field == 0u32 && upper.is_length == eff_right_length,
+                    _ -> false
+                };
+                transition hit {
+                    true -> true,
+                    false -> caller_guard_proves_operand(program, caller_machine_idx, cand_loc, right_loc, eff_right_length, strict, idx + 1u64, lim)
+                }
+            }
+        }
+    }
+
+    machine operand_bounded_by_right(
+        program: @|lpir|::LoweredProgram,
+        facts: @|lowered_types|::LoweredTypes,
+        workspace: @|check_workspace|::MachineCheckWorkspace,
+        verdict: @|cverdict|::CheckedProgramVerdict,
+        caller_machine_idx: u32,
+        block: u64,
+        cand: u32,
+        eff_right: u32,
+        eff_right_length: bool8,
+        strict: bool8
+    ) -> bool8 {
+        let same_ok: bool8 = !strict && same_right_target(program, facts, workspace, cand, eff_right, eff_right_length);
+        let iv_ok: bool8 = match !same_ok {
+            false -> false,
+            true -> {
+                let c_iv: |cp_shared|::CpInterval = |cp_shared|::cp_const_i128(verdict, cand);
+                let r_iv: |cp_shared|::CpInterval = match eff_right_length {
+                    false -> |cp_shared|::cp_const_i128(verdict, eff_right),
+                    true -> {
+                        let r_slot: u64 = (eff_right as u64) -| 1u64;
+                        match eff_right != 0u32 && r_slot < |lpir|::MAX_LOWERED_INSTS && |check_workspace|::collection_length_at(workspace, r_slot).known {
+                            true -> {
+                                let lv: |cverdict|::Interval = |check_workspace|::collection_length_at(workspace, r_slot);
+                                |cp_shared|::CpInterval {
+                                    has_min: true,
+                                    has_max: true,
+                                    min_val: lv.minimum,
+                                    max_val: lv.maximum
+                                }
+                            },
+                            false -> |cp_shared|::CpInterval { .. }
+                        }
+                    }
+                };
+                c_iv.has_max && r_iv.has_min && match strict {
+                    true -> c_iv.max_val < r_iv.min_val,
+                    false -> c_iv.max_val <= r_iv.min_val
+                }
+            }
+        };
+        let sub_ok: bool8 = !same_ok && !iv_ok && sub_strict_below_right(program, facts, workspace, verdict, cand, eff_right, eff_right_length);
+        let branch_ok: bool8 = !same_ok && !iv_ok && !sub_ok && block < workspace.dominators.length && cp_conj_branch_proves_cmp(
+            program,
+            facts,
+            workspace,
+            verdict,
+            block,
+            cand,
+            false,
+            eff_right,
+            eff_right_length,
+            strict
+        );
+        let caller_ok: bool8 = match !same_ok && !iv_ok && !sub_ok && !branch_ok && caller_machine_idx != 0u32 {
+            false -> false,
+            true -> {
+                let cand_loc: u32 = |branch_bounds|::stable_local(program, |cp_shared|::cp_peel_widening(program, facts, cand));
+                let right_loc: u32 = match eff_right_length {
+                    true -> |branch_bounds|::stable_collection_local(program, facts, eff_right),
+                    false -> |branch_bounds|::stable_local(program, |cp_shared|::cp_peel_widening(program, facts, eff_right))
+                };
+                let caller_owner: u64 = (caller_machine_idx as u64) -| 1u64;
+                let clim: u64 = match program.comparison_count <= program.comparisons.length {
+                    true -> program.comparison_count,
+                    false -> program.comparisons.length
+                };
+                let glim: u64 = match program.guard_count <= |lpir|::MAX_ENTRY_GUARDS {
+                    true -> program.guard_count,
+                    false -> |lpir|::MAX_ENTRY_GUARDS
+                };
+                caller_cmp_proves_operand(program, caller_owner, cand_loc, right_loc, eff_right_length, strict, 0u64, clim) || caller_guard_proves_operand(
+                    program,
+                    caller_machine_idx,
+                    cand_loc,
+                    right_loc,
+                    eff_right_length,
+                    strict,
+                    0u64,
+                    glim
+                )
+            }
+        };
+        same_ok || iv_ok || sub_ok || branch_ok || caller_ok
+    }
+}
+
+// P16-4: Right-hand exact unsigned `OP_ADD(a, b)` monotone comparison discharge:
+// for non-wrapping unsigned `a + b`, `x <= a || x <= b` implies `x <= a + b`,
+// and `(x <= a && b >= 1) || (x <= b && a >= 1) || x < a || x < b` implies `x < a + b`.
+machine cp_right_add_monotone_holds(
+    program: @|lpir|::LoweredProgram,
+    facts: @|lowered_types|::LoweredTypes,
+    workspace: @|check_workspace|::MachineCheckWorkspace,
+    verdict: @|cverdict|::CheckedProgramVerdict,
+    caller_machine_idx: u32,
+    block: u64,
+    eff_left: u32,
+    eff_right: u32,
+    strict: bool8
+) -> bool8 {
+    let peeled_right: u32 = |branch_bounds|::unique_immutable_init(program, |cp_shared|::cp_peel_widening(program, facts, eff_right));
+    let r_inst: |lpir|::LoweredInst = |cp_shared|::cp_inst(program, peeled_right);
+    let rty: u32 = |branch_bounds|::unwrap_integer_carrier(facts, r_inst.type_id as u32);
+    let is_unsigned: bool8 = |lowered_types|::type_kind(@facts.pool, rty) == |lowered_types|::TY_KIND_INT && |lowered_types|::type_data_a(@facts.pool, rty) == 0u32;
+    let exact_add: bool8 = peeled_right > 0u32 && ((peeled_right - 1u32) as u64) < |cverdict|::exact_arithmetic_proved_len(verdict) && |cverdict|::exact_arithmetic_proved_at(
+        verdict,
+        (peeled_right - 1u32) as u64
+    );
+    transition !is_unsigned || r_inst.op != |lpir|::OP_ADD || r_inst.imm_u64 != 0u64 || !exact_add || r_inst.arg_a == 0u32 || r_inst.arg_b == 0u32 {
+        true -> false,
+        false -> {
+            let a_iv: |cp_shared|::CpInterval = |cp_shared|::cp_const_i128(verdict, r_inst.arg_a);
+            let b_iv: |cp_shared|::CpInterval = |cp_shared|::cp_const_i128(verdict, r_inst.arg_b);
+            let a_pos: bool8 = a_iv.has_min && a_iv.min_val >= 1i128;
+            let b_pos: bool8 = b_iv.has_min && b_iv.min_val >= 1i128;
+            let le_a: bool8 = left_bounded_by_addend(program, facts, workspace, verdict, caller_machine_idx, block, eff_left, r_inst.arg_a, false);
+            let le_b: bool8 = !le_a && left_bounded_by_addend(program, facts, workspace, verdict, caller_machine_idx, block, eff_left, r_inst.arg_b, false);
+            match strict {
+                false -> le_a || le_b,
+                true ->
+                    (le_a && b_pos) || (le_b && a_pos) || left_bounded_by_addend(
+                        program,
+                        facts,
+                        workspace,
+                        verdict,
+                        caller_machine_idx,
+                        block,
+                        eff_left,
+                        r_inst.arg_a,
+                        true
+                    ) || left_bounded_by_addend(program, facts, workspace, verdict, caller_machine_idx, block, eff_left, r_inst.arg_b, true)
+            }
+        }
+    }
+
+    machine left_bounded_by_addend(
+        program: @|lpir|::LoweredProgram,
+        facts: @|lowered_types|::LoweredTypes,
+        workspace: @|check_workspace|::MachineCheckWorkspace,
+        verdict: @|cverdict|::CheckedProgramVerdict,
+        caller_machine_idx: u32,
+        block: u64,
+        lhs: u32,
+        addend: u32,
+        strict: bool8
+    ) -> bool8 {
+        let same_ok: bool8 = !strict && |cp_shared|::cp_same_scalar(program, facts, workspace, lhs, addend);
+        let iv_ok: bool8 = match !same_ok {
+            false -> false,
+            true -> {
+                let l_iv: |cp_shared|::CpInterval = |cp_shared|::cp_const_i128(verdict, lhs);
+                let a_iv: |cp_shared|::CpInterval = |cp_shared|::cp_const_i128(verdict, addend);
+                l_iv.has_max && a_iv.has_min && match strict {
+                    true -> l_iv.max_val < a_iv.min_val,
+                    false -> l_iv.max_val <= a_iv.min_val
+                }
+            }
+        };
+        let br_ok: bool8 = !same_ok && !iv_ok && block < workspace.dominators.length && cp_conj_branch_proves_cmp(
+            program,
+            facts,
+            workspace,
+            verdict,
+            block,
+            lhs,
+            false,
+            addend,
+            false,
+            strict
+        );
+        let cmp_ok: bool8 = match !same_ok && !iv_ok && !br_ok && caller_machine_idx != 0u32 {
+            false -> false,
+            true -> {
+                let l_loc: u32 = |branch_bounds|::stable_local(program, |cp_shared|::cp_peel_widening(program, facts, lhs));
+                let a_loc: u32 = |branch_bounds|::stable_local(program, |cp_shared|::cp_peel_widening(program, facts, addend));
+                let clim: u64 = match program.comparison_count <= program.comparisons.length {
+                    true -> program.comparison_count,
+                    false -> program.comparisons.length
+                };
+                scan_addend_cmp(program, (caller_machine_idx as u64) -| 1u64, l_loc, a_loc, strict, 0u64, clim)
+            }
+        };
+        same_ok || iv_ok || br_ok || cmp_ok
+    }
+
+    machine scan_addend_cmp(
+        program: @|lpir|::LoweredProgram,
+        caller_owner: u64,
+        l_loc: u32,
+        a_loc: u32,
+        strict: bool8,
+        idx: u64,
+        lim: u64
+    ) -> bool8
+        requires idx <= lim && lim <= program.comparisons.length
+        terminates by lim - idx {
+        transition idx >= lim || l_loc == 0u32 || a_loc == 0u32 {
+            true -> false,
+            false -> {
+                let cmp: |lpir|::ParameterComparison = |lpir|::comparisons_at(program, idx);
+                let rel_ok: bool8 = match cmp.relation {
+                    |lpir|::ParameterRelation::Less -> true,
+                    |lpir|::ParameterRelation::LessOrEqual -> !strict,
+                    |lpir|::ParameterRelation::Equal -> !strict
+                };
+                let hit: bool8 = cmp.owner == caller_owner && !cmp.left_length && !cmp.right_length && cmp.left == l_loc && cmp.right == a_loc
+                    && rel_ok;
+                transition hit {
+                    true -> true,
+                    false -> scan_addend_cmp(program, caller_owner, l_loc, a_loc, strict, idx + 1u64, lim)
+                }
             }
         }
     }

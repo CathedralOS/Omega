@@ -75,11 +75,17 @@ machine call_param_field_bound_extra(
             };
             // Path 2: Dominating compound branch conjuncts on exact unmodified field chain
             let root_loc: u32 = root_local_of_arg(program, arg_val);
-            let unmodified: bool8 = !init_ok && root_loc != 0u32 && block < workspace.dominators.length && local_unmodified_in_machine(
+            let unmodified: bool8 = !init_ok && root_loc != 0u32 && block < workspace.dominators.length && (local_unmodified_in_machine(
                 program,
                 caller_machine_idx,
                 root_loc
-            );
+            ) || (bound.depth == 1u64 && !bound.has_index && pfb_depth1_field_untouched_in_machine(
+                program,
+                caller_machine_idx,
+                call_inst_id,
+                root_loc,
+                bound.offsets[0]
+            )));
             let br_ok: bool8 = unmodified && (pfb_branch_holds(
                 program,
                 facts,
@@ -2531,6 +2537,125 @@ machine pfb_mut_param_slice_len_preserved(
                                 )
                         }
                     }
+                }
+            }
+        }
+    }
+}
+
+// P16-5: Fail-closed depth-1 field non-mutation scan across `caller_machine_idx`.
+// Allows dominating branch PFB discharge (`if state.count <= 64 { state.other = 1; callee(state) }`)
+// on `@mutable` struct locals when `bound.offsets[0]` is never written, mutably
+// borrowed, or passed to any call other than `call_inst_id` itself.
+machine pfb_depth1_field_untouched_in_machine(
+    program: @|lpir|::LoweredProgram,
+    caller_machine_idx: u32,
+    call_inst_id: u32,
+    root_loc: u32,
+    target_field_off: u32
+) -> bool8 {
+    let midx: u64 = (caller_machine_idx as u64) -| 1u64;
+    transition caller_machine_idx == 0u32 || midx >= program.machines.length || root_loc == 0u32 {
+        true -> false,
+        false -> {
+            let m: |lpir|::LoweredMachine = |lpir|::machines_at(program, midx);
+            let b_start: u64 = m.block_start as u64;
+            let b_end: u64 = b_start +| (m.block_count as u64);
+            b_end <= program.blocks.length && scan_blocks(program, call_inst_id, root_loc, target_field_off, b_start, b_end)
+        }
+    }
+
+    machine derives_from_root(
+        program: @|lpir|::LoweredProgram,
+        val: u32,
+        root_loc: u32,
+        fuel: u8
+    ) -> bool8
+        terminates by fuel {
+        transition fuel == 0u8 || val == 0u32 {
+            true -> false,
+            false -> {
+                let row: |lpir|::LoweredInst = |cp_shared|::cp_inst(program, val);
+                match {
+                    (row.op == |lpir|::OP_PARAM || row.op == |lpir|::OP_LOAD_LOCAL) && row.arg_a == root_loc -> true,
+                    row.op == |lpir|::OP_BORROW || row.op == |lpir|::OP_DEREF -> derives_from_root(program, row.arg_a, root_loc, fuel - 1u8),
+                    _ -> false
+                }
+            }
+        }
+    }
+
+    machine args_use_root(
+        program: @|lpir|::LoweredProgram,
+        base: u64,
+        count: u64,
+        root_loc: u32,
+        pos: u64
+    ) -> bool8
+        requires pos <= count
+        terminates by count - pos {
+        transition pos >= count || (base +| pos) >= program.args.length {
+            true -> false,
+            false -> {
+                let a: u32 = |lpir|::args_at(program, base +| pos);
+                let hit: bool8 = derives_from_root(program, a, root_loc, 4u8);
+                transition hit {
+                    true -> true,
+                    false -> args_use_root(program, base, count, root_loc, pos + 1u64)
+                }
+            }
+        }
+    }
+
+    machine scan_insts(
+        program: @|lpir|::LoweredProgram,
+        call_inst_id: u32,
+        root_loc: u32,
+        target_field_off: u32,
+        idx: u64,
+        end_idx: u64
+    ) -> bool8
+        requires idx <= end_idx && end_idx <= program.insts.length
+        terminates by end_idx - idx {
+        transition idx >= end_idx {
+            true -> true,
+            false -> {
+                let inst: |lpir|::LoweredInst = |lpir|::insts_at(program, idx);
+                let cur_id: u32 = (idx + 1u64) as u32;
+                let bad_store: bool8 = inst.op == |lpir|::OP_STORE_LOCAL && inst.arg_a == root_loc;
+                let bad_write: bool8 = inst.op == |lpir|::OP_FIELD_WRITE && derives_from_root(program, inst.arg_a, root_loc, 4u8) && (inst.imm_u64 == (target_field_off as u64));
+                let bad_borrow: bool8 = inst.op == |lpir|::OP_BORROW && inst.imm_u64 != 0u64 && derives_from_root(program, inst.arg_a, root_loc, 4u8);
+                let bad_call: bool8 = cur_id != call_inst_id && (inst.op == |lpir|::OP_CALL || inst.op == |lpir|::OP_BOUNDARY_CALL || inst.op == |lpir|::OP_INDIRECT_CALL)
+                    && args_use_root(program, inst.arg_b as u64, inst.imm_u64, root_loc, 0u64);
+                transition bad_store || bad_write || bad_borrow || bad_call {
+                    true -> false,
+                    false -> scan_insts(program, call_inst_id, root_loc, target_field_off, idx + 1u64, end_idx)
+                }
+            }
+        }
+    }
+
+    machine scan_blocks(
+        program: @|lpir|::LoweredProgram,
+        call_inst_id: u32,
+        root_loc: u32,
+        target_field_off: u32,
+        b_idx: u64,
+        b_end: u64
+    ) -> bool8
+        requires b_idx <= b_end && b_end <= program.
+        blocks.length
+        terminates by b_end - b_idx {
+        transition b_idx >= b_end {
+            true -> true,
+            false -> {
+                let blk: |lpir|::LoweredBlock = |lpir|::blocks_at(program, b_idx);
+                let istart: u64 = blk.inst_start as u64;
+                let iend: u64 = istart +| (blk.inst_count as u64);
+                let ok: bool8 = iend <= program.insts.length && scan_insts(program, call_inst_id, root_loc, target_field_off, istart, iend);
+                transition ok {
+                    false -> false,
+                    true -> scan_blocks(program, call_inst_id, root_loc, target_field_off, b_idx + 1u64, b_end)
                 }
             }
         }

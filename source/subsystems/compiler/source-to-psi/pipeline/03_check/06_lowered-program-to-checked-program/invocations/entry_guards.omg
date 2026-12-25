@@ -1243,7 +1243,16 @@ public machine admits(
                     positive,
                     negative
                 )) || (upper_prefix == 0 && ordered_arguments(program, history, verdict, block, call, guard.carrier, lower, upper)) || (upper_prefix == 0
-                    && lower.field == 0 && upper.field == 0 && !lower.is_length && !upper.is_length && (eg_branch_proves_ordered(
+                    && lower.field == 0 && upper.field == 0 && !lower.is_length && !upper.is_length && |eg_ext|::eg_widened_ordered_holds(
+                    program,
+                    facts,
+                    workspace,
+                    verdict,
+                    positive,
+                    negative,
+                    actual(program, call, lower),
+                    actual(program, call, upper)
+                )) || (upper_prefix == 0 && lower.field == 0 && upper.field == 0 && !lower.is_length && !upper.is_length && (eg_branch_proves_ordered(
                     program,
                     facts,
                     history,
@@ -1400,7 +1409,17 @@ public machine admits(
                     branches,
                     positive,
                     negative
-                )),
+                ) || (value.field == 0u32 && collection.field == 0u32 && |eg_ext|::eg_widened_length_bound_holds(
+                    program,
+                    facts,
+                    workspace,
+                    verdict,
+                    positive,
+                    negative,
+                    actual(program, call, value),
+                    actual(program, call, collection),
+                    strict
+                ))),
             |ir|::ScalarGuard::Window { start, buffer, count } -> {
                 let index: u32 = actual(program, call, |ir|::GuardSubject { local: start,.. });
                 let receiver: u32 = actual(program, call, |ir|::GuardSubject { local: buffer,.. });
@@ -1684,7 +1703,17 @@ public machine admits(
                     branches,
                     positive,
                     negative
-                ),
+                ) || (value.field == 0u32 && upper.field == 0u32 && !value.is_length && !upper.is_length && |eg_ext|::eg_widened_sub_const_upper_holds(
+                    program,
+                    facts,
+                    workspace,
+                    verdict,
+                    positive,
+                    negative,
+                    actual(program, call, value),
+                    actual(program, call, upper),
+                    delta
+                )),
             |ir|::ScalarGuard::NotEqual { subject, value } -> {
                 let passed: u32 = actual(program, call, subject);
                 let id: u64 = passed as u64;
@@ -1709,7 +1738,16 @@ public machine admits(
                     positive.limit,
                     true
                 ) || not_equal_by_branch(program, facts, history, verdict, call, guard.carrier, subject, value, branches, negative, negative.limit, false)
-                    || |eg_ext|::eg_caller_not_equal_holds(program, facts, caller_machine_idx, passed, value))
+                    || |eg_ext|::eg_caller_not_equal_holds(program, facts, caller_machine_idx, passed, value) || |eg_ext|::eg_eq_disj_proves_not_equal(
+                    program,
+                    facts,
+                    workspace,
+                    verdict,
+                    positive,
+                    negative,
+                    passed,
+                    value
+                ))
             },
             _ -> dominates(program, facts, history, verdict, call, guard, branches, positive, positive.limit)
         }
