@@ -79,6 +79,8 @@ machine scalar(
                 |wit|::WIT_KIND_U32 -> |model|::COMP_PRIM_U32,
                 |wit|::WIT_KIND_S64 -> |model|::COMP_PRIM_S64,
                 |wit|::WIT_KIND_U64 -> |model|::COMP_PRIM_U64,
+                |wit|::WIT_KIND_F32 -> |model|::COMP_PRIM_F32,
+                |wit|::WIT_KIND_F64 -> |model|::COMP_PRIM_F64,
                 _ -> 0
             };
             Scalar { primitive: primitive, kind: kind }
