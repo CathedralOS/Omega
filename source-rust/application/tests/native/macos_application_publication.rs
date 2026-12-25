@@ -178,6 +178,21 @@ fn macos_gui_bundle_publishes_deterministically_and_runs_on_matching_host() {
         let bundle_root = target_dir.join("bundle_demo.app");
         let plist_path = bundle_root.join("Contents/Info.plist");
         let executable_path = bundle_root.join("Contents/MacOS/bundle_demo");
+        let symbol_map = fs::read_to_string(target_dir.join("omega-symbols.tsv")).unwrap();
+        let symbol_lines: Vec<&str> = symbol_map.lines().collect();
+        assert_eq!(symbol_lines[0], "omega-symbols-v1", "{target_name}");
+        assert_eq!(
+            symbol_lines[1], "symbol\tmachine_id\ttext_offset\tbyte_count\tlabel\tdeclaration",
+            "{target_name}"
+        );
+        assert!(
+            symbol_lines.len() >= 3
+                && symbol_lines[2..]
+                    .iter()
+                    .all(|row| row.split('\t').count() == 6)
+                && symbol_map.contains("\tmain\t"),
+            "unexpected omega-symbols.tsv for {target_name}:\n{symbol_map}"
+        );
 
         assert!(bundle_root.is_dir(), "missing bundle for {target_name}");
         assert!(
@@ -260,6 +275,22 @@ fn macos_gui_bundle_publishes_deterministically_and_runs_on_matching_host() {
             .unwrap()
             .starts_with(b"\x7fELF")
     );
+    for (target_name, dir) in [
+        ("windows_x86_64", &windows_dir),
+        ("linux_x86_64", &linux_dir),
+    ] {
+        let symbol_map = fs::read_to_string(dir.join("omega-symbols.tsv")).unwrap();
+        let symbol_lines: Vec<&str> = symbol_map.lines().collect();
+        assert_eq!(symbol_lines[0], "omega-symbols-v1", "{target_name}");
+        assert!(
+            symbol_lines.len() >= 3
+                && symbol_lines[2..]
+                    .iter()
+                    .all(|row| row.split('\t').count() == 6)
+                && symbol_map.contains("\tmain\t"),
+            "unexpected omega-symbols.tsv for {target_name}:\n{symbol_map}"
+        );
+    }
 
     // A second build produces byte-for-byte identical macOS bundle outputs.
     let second_build = project::omega(
