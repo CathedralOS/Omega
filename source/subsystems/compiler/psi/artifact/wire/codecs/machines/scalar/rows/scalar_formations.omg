@@ -1,3 +1,4 @@
+use codecs/layout/record_inputs.omg as inputs;
 use foundation_validation/foundation_validation.omg as foundation;
 use codecs/machines/structural_cases.omg as cases;
 use {wire}/cursor.omg;
@@ -47,6 +48,7 @@ public machine read_formations_with_exits(
 ) -> bool8 {
     mutable tail_count: u64 = 0u64;
     mutable tail_owner_edge: u64 = 0u64;
+    mutable has_blocking_tail: bool8 = false;
     mutable runtime_count: u64 = 0u64;
     let ok: bool8 = read_formations_with_exits_slices(
         bytes,
@@ -58,6 +60,7 @@ public machine read_formations_with_exits(
         tail_callees,
         @mutable tail_count,
         @mutable tail_owner_edge,
+        @mutable has_blocking_tail,
         runtime_ids,
         @mutable runtime_count,
         native_admission
@@ -78,6 +81,7 @@ public machine read_formations_with_exits_slices(
     tail_callees: @mutable [u64],
     tail_count: @mutable u64,
     tail_owner_edge: @mutable u64,
+    has_blocking_tail: @mutable bool8,
     runtime_ids: @mutable [u64],
     runtime_count: @mutable u64,
     native_admission: bool8
@@ -98,6 +102,7 @@ public machine read_formations_with_exits_slices(
                 tail_callees,
                 tail_count,
                 tail_owner_edge,
+                has_blocking_tail,
                 runtime_ids,
                 runtime_count,
                 native_admission
@@ -114,6 +119,7 @@ public machine read_formations_with_exits_slices(
                 tail_callees,
                 tail_count,
                 tail_owner_edge,
+                has_blocking_tail,
                 runtime_ids,
                 runtime_count,
                 native_admission
@@ -131,6 +137,7 @@ machine read_formations_large(
     tail_callees: @mutable [u64],
     tail_count: @mutable u64,
     tail_owner_edge: @mutable u64,
+    has_blocking_tail: @mutable bool8,
     runtime_ids: @mutable [u64],
     runtime_count: @mutable u64,
     native_admission: bool8
@@ -149,6 +156,7 @@ machine read_formations_large(
         tail_callees,
         tail_count,
         tail_owner_edge,
+        has_blocking_tail,
         runtime_ids,
         runtime_count,
         native_admission
@@ -167,6 +175,7 @@ machine read_formations_core(
     tail_callees: @mutable [u64],
     tail_count: @mutable u64,
     tail_owner_edge: @mutable u64,
+    has_blocking_tail: @mutable bool8,
     runtime_ids: @mutable [u64],
     runtime_count: @mutable u64,
     native_admission: bool8
@@ -178,6 +187,7 @@ machine read_formations_core(
     $runtime_count = 0u64;
     $tail_count = 0u64;
     $tail_owner_edge = 0u64;
+    $has_blocking_tail = false;
     transition {
         !count.ok || exit_edges.length > sorted_exits.length || total < sites.length || total < sites.length +| exit_edges.length || sites.length > ids.length || sites.length > blocking.length || operations > sites.length ->
             false,
@@ -196,6 +206,7 @@ machine read_formations_core(
                 tail_callees,
                 tail_count,
                 tail_owner_edge,
+                has_blocking_tail,
                 @ids[operations..sites.length],
                 @blocking[operations..sites.length],
                 @sorted_exits[..exit_edges.length],
@@ -230,6 +241,7 @@ machine read_formations_core(
         tail_callees: @mutable [u64],
         tail_count: @mutable u64,
         tail_owner_edge: @mutable u64,
+        has_blocking_tail: @mutable bool8,
         calls: @[u64],
         blocking: @[bool8],
         exits: @[u64],
@@ -260,6 +272,7 @@ machine read_formations_core(
                                     tail_callees,
                                     tail_count,
                                     tail_owner_edge,
+                                    has_blocking_tail,
                                     calls,
                                     blocking,
                                     exits,
@@ -277,6 +290,7 @@ machine read_formations_core(
                                     tail_callees,
                                     tail_count,
                                     tail_owner_edge,
+                                    has_blocking_tail,
                                     calls,
                                     blocking,
                                     exits,
@@ -288,13 +302,20 @@ machine read_formations_core(
                             _ -> false
                         }
                     },
-                    // A folded jump has no direct proof call to discharge an effect.
-                    row.acknowledgement.block_modality != |formation|::TAG_MODALITY_NEVER || row.tail_callee == 0 || at >= tail_edges.length || at >= tail_callees.length ->
+                    // A folded tail jump in a may-block machine may carry
+                    // TAG_MODALITY_MAY; contract_tail verifies published_may_block.
+                    (row.acknowledgement.block_modality != |formation|::TAG_MODALITY_NEVER && row.acknowledgement.block_modality != |formation|::TAG_MODALITY_MAY) || row.tail_callee == 0 || at >= tail_edges.length || at >= tail_callees.length ->
                         false,
                     _ -> {
                         tail_edges[at] = row.site.id;
                         tail_callees[at] = row.tail_callee;
                         $tail_count = at + 1;
+                        match row.acknowledgement.block_modality == |formation|::TAG_MODALITY_MAY {
+                            true -> {
+                                $has_blocking_tail = true;
+                            },
+                            false -> {}
+                        };
                         match row.tail_callee == owner {
                             true -> {
                                 $tail_owner_edge = row.site.id;
@@ -309,6 +330,7 @@ machine read_formations_core(
                             tail_callees,
                             tail_count,
                             tail_owner_edge,
+                            has_blocking_tail,
                             calls,
                             blocking,
                             exits,
@@ -396,16 +418,59 @@ public machine validate_tails_slices(
     owner: u64,
     heads: @mutable [u64]
 ) -> bool8 {
+    let empty_records: [|inputs|::Input; 0] = [];
+    let empty_transfers: [|inputs|::BlockInputs; 0] = [];
+    validate_tails_slices_with_records(
+        table,
+        block_rows,
+        block_params,
+        @empty_records[..],
+        @empty_transfers[..],
+        body,
+        params,
+        tail_edges,
+        tail_callees,
+        tail_count,
+        tail_owner_edge,
+        owner,
+        heads
+    )
+}
+
+public machine validate_tails_slices_with_records(
+    table: @|scalar|::ScalarBlocks,
+    block_rows: @[|scalar|::ScalarBlock],
+    block_params: @[|scalar|::ScalarValue],
+    record_rows: @[|inputs|::Input],
+    block_transfers: @[|inputs|::BlockInputs],
+    body: @|scalar|::ScalarBodyResult,
+    params: @[|scalar|::ScalarValue],
+    tail_edges: @[u64],
+    tail_callees: @[u64],
+    tail_count: u64,
+    tail_owner_edge: u64,
+    owner: u64,
+    heads: @mutable [u64]
+) -> bool8 {
+    let has_records: bool8 = body.layout.parameters.span.count != 0;
     transition {
         tail_count == 0 -> true,
-        !body.cyclic || body.termination_guaranteed || tail_owner_edge == 0 || tail_count > tail_edges.length || tail_count > tail_callees.length -> false,
+        !body.cyclic || (body.termination_guaranteed && !body.has_ranked_scc) || tail_owner_edge == 0 || tail_count > tail_edges.length || tail_count > tail_callees.length ->
+            false,
         _ -> {
             let source: u64 = unique_edge_source(table, block_rows, body, tail_owner_edge, 0, |scalar|::MAX_BLOCKS);
             let root: u64 = destination(block_rows, body, source);
+            let root_offset: u64 = root -| body.first_block;
+            let records_match: bool8 = !has_records || (root >= body.first_block && root_offset < block_transfers.length && |inputs|::matches(
+                @table.records,
+                record_rows,
+                block_transfers[root_offset].parameters,
+                body.layout.parameters.span
+            ));
             transition {
-                root >= |scalar|::MAX_BLOCKS || root >= block_rows.length || !signature_matches(block_params, block_rows[root], params, body.parameter_count, 0) ->
+                root >= |scalar|::MAX_BLOCKS || root >= block_rows.length || !signature_matches(block_params, block_rows[root], params, body.parameter_count, 0) || !records_match ->
                     false,
-                _ -> bind(table, block_rows, body, tail_edges, tail_callees, tail_count, owner, heads, root, 0)
+                _ -> bind(table, block_rows, body, tail_edges, tail_callees, tail_count, owner, has_records, heads, root, 0)
             }
         }
     }
@@ -435,6 +500,7 @@ public machine validate_tails_slices(
         tail_callees: @[u64],
         tail_count: u64,
         owner: u64,
+        self_only: bool8,
         heads: @mutable [u64],
         root: u64,
         index: u64
@@ -450,13 +516,14 @@ public machine validate_tails_slices(
                 let callee: u64 = tail_callees[index];
                 transition {
                     target >= |scalar|::MAX_BLOCKS || !|flow_analysis|::dominates(block_rows, root, source, body.block_count) -> false,
-                    callee == owner && target == root -> bind(table, block_rows, body, tail_edges, tail_callees, tail_count, owner, heads, root, index + 1),
-                    callee == owner || target == root || target >= heads.length || !|flow_analysis|::dominates(block_rows, root, target, body.block_count) ->
+                    callee == owner && target == root ->
+                        bind(table, block_rows, body, tail_edges, tail_callees, tail_count, owner, self_only, heads, root, index + 1),
+                    self_only || callee == owner || target == root || target >= heads.length || !|flow_analysis|::dominates(block_rows, root, target, body.block_count) ->
                         false,
                     heads[target] != 0 && heads[target] != callee -> false,
                     _ -> {
                         heads[target] = callee;
-                        bind(table, block_rows, body, tail_edges, tail_callees, tail_count, owner, heads, root, index + 1)
+                        bind(table, block_rows, body, tail_edges, tail_callees, tail_count, owner, self_only, heads, root, index + 1)
                     }
                 }
             }

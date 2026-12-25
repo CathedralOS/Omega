@@ -13,6 +13,7 @@ use codecs/values/semantic_prefix.omg as prefix;
 use codecs/sections/structure/structural_catalog.omg as structural_cat;
 use codecs/sections/calling/access_and_calling_catalog.omg as access_cat;
 use codecs/sections/contracts/provider_and_schema_catalog.omg as provider_cat;
+use codecs/sections/contracts/service_reach_catalog.omg as service_reach_cat;
 use codecs/sections/calling/callable_and_contract_catalog.omg as callable_cat;
 use codecs/sections/structure/layout_catalog.omg as layout_cat;
 use codecs/sections/structure/module_catalog.omg as catalog;
@@ -805,17 +806,23 @@ public machine test_toolchain_callable_header()
     row[35] = 2;
     require_true(!machine_header_matches(@row[..], false, true));
     row[35] = 0;
-    row[27] = 2; // A toolchain library supplies its own machine body.
+    row[27] = 2; // Bundled toolchain library declarations carry Toolchain custody.
     require_true(machine_header_matches(@row[..], false, true));
-    row[16] = 0;
-    require_true(!matches_header(@row[..], false, false, true));
+    row[16] = 0; // Toolchain library boundaries (e.g. ProcessExit, Console) also carry Toolchain custody.
+    require_true(matches_header(@row[..], false, false, true));
     row[27] = 5;
     require_true(matches_header(@row[..], false, false, true));
     row[16] = 1;
-    row[27] = 3; // UnownedUser
-    require_true(!machine_header_matches(@row[..], false, true));
+    row[27] = 3; // UnownedUser is valid for supplied standalone application bodies
+    require_true(machine_header_matches(@row[..], false, true));
+    row[16] = 0; // UnownedUser cannot stand in for a package-free boundary contract
+    require_true(!matches_header(@row[..], false, false, true));
+    row[16] = 1;
     row[27] = 4; // Missing custody cannot stand in for a toolchain contract.
     require_true(!machine_header_matches(@row[..], false, true));
+    row[16] = 0; // Missing custody on a boundary also fails closed.
+    require_true(!matches_header(@row[..], false, false, true));
+    row[16] = 1;
     row[27] = 1;
     require_true(!machine_header_matches(@row[..], false, true));
     row[27] = 5;
@@ -1191,6 +1198,66 @@ public machine test_scalar_type_identity_and_trailing_catalogs()
     counts.service_count = 0;
     counts.assembly_linear_disposal_count = 1;
     require_true(!|scalar_scope|::scalar_shape(@counts));
+}
+
+public machine test_scalar_identity_forms_and_service_parent_dag_twins()
+    satisfies PsiArtifactWireTests::run
+    crashes? Trap {
+    // Positive twin: wrapped `named(name(...))` and bare atom forms decode to exact scalar types.
+    let ident_bytes: [u8; 56] = "named(name(u64))named(name(bool8))named(name(f64))u32bad";
+    let slots: [|prefix|::IdentitySlot; 5] = [
+        |prefix|::IdentitySlot { start: 0, end: 16 },
+        |prefix|::IdentitySlot { start: 16, end: 34 },
+        |prefix|::IdentitySlot { start: 34, end: 50 },
+        |prefix|::IdentitySlot { start: 50, end: 53 },
+        |prefix|::IdentitySlot { start: 53, end: 56 }
+    ];
+    mutable decoded: [|scalar_values|::ScalarType; 5];
+    require_true(|scalar_scope|::scalar_types(@ident_bytes[..], @slots[..], @mutable decoded[..]));
+    require_true(|scalar_values|::same_type(decoded[0], |scalar_values|::unsigned_type(64)));
+    require_true(|scalar_values|::is_boolean(decoded[1]));
+    require_true(|scalar_values|::same_type(decoded[2], |scalar_values|::float_type(64)));
+    require_true(|scalar_values|::same_type(decoded[3], |scalar_values|::unsigned_type(32)));
+    // Negative twin: unknown identity text stays unknown_type() (tag == 0).
+    require_true(decoded[4].tag == 0u8);
+
+    // Positive twin: transitively closed service parent DAG (1 <- 2 <- 3, so 3 lists [1, 2]).
+    mutable services: [|service_reach_cat|::ServiceDeclarationRow; 3];
+    services[0] = |service_reach_cat|::ServiceDeclarationRow {
+        service_id: 1u64,
+        parents_start: 0u64,
+        parents_count: 0u64,
+        ..
+    };
+    services[1] = |service_reach_cat|::ServiceDeclarationRow {
+        service_id: 2u64,
+        parents_start: 0u64,
+        parents_count: 1u64,
+        ..
+    };
+    services[2] = |service_reach_cat|::ServiceDeclarationRow {
+        service_id: 3u64,
+        parents_start: 1u64,
+        parents_count: 2u64,
+        ..
+    };
+    mutable parents: [u64; 3] = [1u64, 1u64, 2u64];
+    require_true(|scalar_scope|::valid_service_parents(@services[..], @parents[..]));
+
+    // Negative twin 1: non-transitive parent list (3 lists only [2], omitting 2's parent 1).
+    services[2].parents_start = 2u64;
+    services[2].parents_count = 1u64;
+    require_true(!|scalar_scope|::valid_service_parents(@services[..], @parents[..]));
+    services[2].parents_start = 1u64;
+    services[2].parents_count = 2u64;
+
+    // Negative twin 2: self-loop (service 2 lists itself as parent).
+    parents[0] = 2u64;
+    require_true(!|scalar_scope|::valid_service_parents(@services[..], @parents[..]));
+
+    // Negative twin 3: missing parent service ID.
+    parents[0] = 99u64;
+    require_true(!|scalar_scope|::valid_service_parents(@services[..], @parents[..]));
 }
 
 // Rust appends checked boundary declarations after the machine roster.

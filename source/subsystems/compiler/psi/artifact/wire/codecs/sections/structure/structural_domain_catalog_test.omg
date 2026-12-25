@@ -1060,3 +1060,62 @@ public machine test_domain_access_consumers_and_auto_cleanup_variants()
         require_ok(|wire|::write_u32(writer, buffer, 0u32)); // writers
     }
 }
+
+public machine test_domain_predicate_framed_equality_and_invalid_tag_twins()
+    satisfies StructuralDomainCatalogTests::run
+    crashes? Trap {
+    mutable buffer: [u8; 256];
+    mutable writer: |wire|::WireWriter = |wire|::writer_new();
+
+    require_ok(|wire|::write_u32(@mutable writer, @mutable buffer[..], 1u32));
+    require_ok(|wire|::write_id(@mutable writer, @mutable buffer[..], 11u64));
+    require_ok(|wire|::write_id(@mutable writer, @mutable buffer[..], 110u64));
+    require_ok(|wire|::write_bool(@mutable writer, @mutable buffer[..], false));
+    require_ok(|wire|::write_bool(@mutable writer, @mutable buffer[..], false));
+    require_ok(|wire|::write_u32(@mutable writer, @mutable buffer[..], 3u32));
+    require_ok(|wire|::write_id(@mutable writer, @mutable buffer[..], 1100u64));
+    require_ok(|wire|::write_u32(@mutable writer, @mutable buffer[..], 4u32));
+    require_ok(|wire|::write_bool(@mutable writer, @mutable buffer[..], true));
+    // Predicate subject + 1 row: Equal(LITERAL(u64, 100), CURRENT_FIELD(root=77, [Field(9)], u64))
+    // Non-canonical operand order is admitted by framed mode.
+    require_ok(|wire|::write_id(@mutable writer, @mutable buffer[..], 77u64));
+    require_ok(|wire|::write_u32(@mutable writer, @mutable buffer[..], 1u32));
+    let eq_tag_offset: u64 = writer.offset;
+    require_ok(|wire|::write_u8(@mutable writer, @mutable buffer[..], 4u8)); // Equal
+    // Left operand: LITERAL(u64, 100)
+    require_ok(|wire|::write_u32(@mutable writer, @mutable buffer[..], 1u32));
+    require_ok(|wire|::write_u8(@mutable writer, @mutable buffer[..], 3u8));
+    require_ok(|wire|::write_u8(@mutable writer, @mutable buffer[..], 2u8));
+    require_ok(|wire|::write_u16(@mutable writer, @mutable buffer[..], 64u16));
+    require_ok(|wire|::write_u8(@mutable writer, @mutable buffer[..], 2u8));
+    require_ok(|wire|::write_u64(@mutable writer, @mutable buffer[..], 100u64));
+    require_ok(|wire|::write_u64(@mutable writer, @mutable buffer[..], 0u64));
+    // Right operand: CURRENT_FIELD(root=77, [Field(9)], u64)
+    require_ok(|wire|::write_u32(@mutable writer, @mutable buffer[..], 1u32));
+    require_ok(|wire|::write_u8(@mutable writer, @mutable buffer[..], 35u8));
+    require_ok(|wire|::write_id(@mutable writer, @mutable buffer[..], 77u64));
+    require_ok(|wire|::write_u32(@mutable writer, @mutable buffer[..], 1u32));
+    require_ok(|wire|::write_u8(@mutable writer, @mutable buffer[..], |structural_fields|::SEG_FIELD));
+    require_ok(|wire|::write_id(@mutable writer, @mutable buffer[..], 9u64));
+    require_ok(|wire|::write_u8(@mutable writer, @mutable buffer[..], 2u8));
+    require_ok(|wire|::write_u16(@mutable writer, @mutable buffer[..], 64u16));
+
+    require_ok(|wire|::write_u8(@mutable writer, @mutable buffer[..], |domain_catalog|::BYTE_PREDICATE_NONE));
+    require_ok(|wire|::write_bool(@mutable writer, @mutable buffer[..], false));
+    require_ok(|wire|::write_bool(@mutable writer, @mutable buffer[..], false));
+    require_ok(|wire|::write_bool(@mutable writer, @mutable buffer[..], false));
+
+    let total_length: u64 = writer.offset;
+    match total_length <= 256u64 && eq_tag_offset < 250u64 {
+        true -> {
+            // Positive twin: framed domain predicate accepts reversed Equal operand order.
+            expect_single_domain_status(@buffer[0u64..total_length], |codec|::CODEC_OK);
+            // Negative twin: invalid proposition tag still fails closed.
+            buffer[eq_tag_offset] = 99u8;
+            expect_single_domain_status(@buffer[0u64..total_length], |codec|::CODEC_ERR_INVALID_TAG);
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}

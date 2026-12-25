@@ -38,6 +38,8 @@ public data Body [copy] {
     has_empty_write_frame: bool8;
     frame: |frames|::Frame;
     cyclic: bool8;
+    has_ranked_scc: bool8;
+    has_blocking_tail: bool8;
     termination_guaranteed: bool8;
     declared_must_crash: bool8;
     crash_mask: u8;
@@ -100,6 +102,8 @@ public machine compact_body(
         has_empty_write_frame: body.has_empty_write_frame,
         frame: body.frame,
         cyclic: body.cyclic,
+        has_ranked_scc: body.has_ranked_scc,
+        has_blocking_tail: body.has_blocking_tail,
         termination_guaranteed: body.termination_guaranteed,
         declared_must_crash: body.declared_must_crash,
         crash_mask: body.crash_mask,
@@ -157,6 +161,8 @@ public machine expand_body_meta_into(
     out.has_empty_write_frame = body.has_empty_write_frame;
     out.frame = body.frame;
     out.cyclic = body.cyclic;
+    out.has_ranked_scc = body.has_ranked_scc;
+    out.has_blocking_tail = body.has_blocking_tail;
     out.termination_guaranteed = body.termination_guaranteed;
     out.declared_must_crash = body.declared_must_crash;
     out.crash_mask = body.crash_mask;
@@ -223,6 +229,8 @@ public machine expand_body(
         has_empty_write_frame: body.has_empty_write_frame,
         frame: body.frame,
         cyclic: body.cyclic,
+        has_ranked_scc: body.has_ranked_scc,
+        has_blocking_tail: body.has_blocking_tail,
         termination_guaranteed: body.termination_guaranteed,
         declared_must_crash: body.declared_must_crash,
         crash_mask: body.crash_mask,

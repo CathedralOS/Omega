@@ -496,6 +496,7 @@ public data Locals {
     // storage that dominates subsequent field operations.
     addressed: |sets|::PlaceSet;
     written_parameters: u64;
+    written_beyond_64_roots: u64;
     written_beyond_64: bool8;
     parameter_fields: u64;
     retire: |sets|::PlaceSet;
@@ -577,6 +578,7 @@ public machine reset_locals_prefix(
     locals.writable_parameters = |sets|::PlaceSet { .. };
     locals.addressed = |sets|::PlaceSet { .. };
     locals.written_parameters = 0u64;
+    locals.written_beyond_64_roots = 0u64;
     locals.written_beyond_64 = false;
     locals.parameter_fields = 0u64;
     locals.retire = |sets|::PlaceSet { .. };
@@ -1446,7 +1448,14 @@ public machine mark_write(
                     true
                 },
                 _ -> {
-                    locals.written_beyond_64 = true;
+                    match place <= 64 {
+                        true -> {
+                            locals.written_beyond_64_roots = locals.written_beyond_64_roots | (1u64 <<% (place - 1));
+                        },
+                        false -> {
+                            locals.written_beyond_64 = true;
+                        }
+                    };
                     true
                 }
             }
@@ -1498,8 +1507,8 @@ machine record_layout(
         remaining == 0 || remaining > locals.slots.length -> Place { .. },
         _ -> {
             let prior: Place = locals.slots[remaining - 1];
-            transition prior.storage == storage && !prior.byte_view && ((prior.count != 0 && (block || prior.case_count == 0) && prior.extent == 0)
-                    || (block && prior.element.tag != 0 && prior.extent != 0)) {
+            transition prior.storage == storage && ((block && prior.byte_view && prior.count == 2) || (!prior.byte_view && ((prior.count != 0
+                    && (block || prior.case_count == 0) && prior.extent == 0) || (block && prior.element.tag != 0 && prior.extent != 0)))) {
                 true ->
                     Place {
                         storage: storage,
@@ -1507,6 +1516,11 @@ machine record_layout(
                         requirements: prior.requirements,
                         primitive: prior.primitive,
                         zero_sized: prior.zero_sized,
+                        byte_view: prior.byte_view,
+                        view_mutable: prior.view_mutable,
+                        view_field_first: prior.view_field_first,
+                        view_field_count: prior.view_field_count,
+                        view_stride: prior.view_stride,
                         referent: prior.referent,
                         record_loan: prior.record_loan,
                         access: prior.access,
@@ -3096,8 +3110,7 @@ public machine establish(
     let id: u64 = result.prefix.slot_id;
     transition {
         result.code != |results|::OK || id == 0 || id > locals.count || id > locals.slots.length || locals.established >= locals.slots.length -> invalid,
-        result.qualifications.count != 0 || result.projected_qualifications.count != 0 || result.additional_input_qualifications.count != 0 || result.qualification_establishments.count != 0 || result.claims.count != 0 ->
-            invalid,
+        result.additional_input_qualifications.count != 0 || result.qualification_establishments.count != 0 || result.claims.count != 0 -> invalid,
         _ -> {
             mutable row: Place = locals.slots[id - 1];
             let shared_ref_loan: bool8 = row.referent != 0 && row.access == |tags|::ACCESS_SHARED_BORROW && row.multiplicity == |tags|::MULTIPLICITY_UNRESTRICTED
@@ -3152,13 +3165,15 @@ public machine block_parameter(
     let id: u64 = local_id(locals, parameter.place);
     transition {
         block == 0 || id == 0 || id > locals.slots.length || locals.established >= locals.slots.length -> false,
-        parameter.access != |tags|::ACCESS_OWNED || parameter.storage == 0 -> false,
+        (parameter.access != |tags|::ACCESS_OWNED && !|inputs|::borrowed(parameter.access)) || parameter.storage == 0 -> false,
         _ -> {
             let declaration: Place = locals.slots[id - 1];
             mutable row: Place = record_layout(locals, parameter.storage, true, locals.count);
             let start: u64 = locals.case_count;
+            let borrowed_view: bool8 = row.byte_view && (parameter.access == |tags|::ACCESS_SHARED_BORROW || (row.view_mutable && parameter.access == |tags|::ACCESS_MUTABLE_BORROW));
             transition {
                 declaration.block != block || declaration.position as u64 != position || declaration.live -> false,
+                parameter.access != |tags|::ACCESS_OWNED && !borrowed_view -> false,
                 (row.count == 0 && row.element.tag == 0) || row.multiplicity != parameter.multiplicity -> false,
                 row.referent != 0 && (locals.open_reference != 0 || has_open_views(locals) || row.record_loan || row.count != 1 || row.access != |tags|::ACCESS_MUTABLE_BORROW || row.multiplicity != |tags|::MULTIPLICITY_AFFINE) ->
                     false,
@@ -3169,6 +3184,18 @@ public machine block_parameter(
                         false -> start
                     };
                     row.block = block;
+                    match borrowed_view {
+                        true -> {
+                            locals.readable_parameters = |sets|::set(locals.readable_parameters, id, true);
+                            match parameter.access == |tags|::ACCESS_MUTABLE_BORROW {
+                                true -> {
+                                    locals.writable_parameters = |sets|::set(locals.writable_parameters, id, true);
+                                },
+                                false -> {}
+                            };
+                        },
+                        false -> {}
+                    };
                     // record_layout copies only the declaration. Different
                     // predecessors can bind different backing places.
                     match row.referent != 0 {
@@ -3180,6 +3207,10 @@ public machine block_parameter(
                         false -> {}
                     };
                     parameter.array_extent = row.extent;
+                    parameter.view_element = match row.byte_view {
+                        true -> row.element_storage,
+                        false -> 0
+                    };
                     parameter.place = id;
                     parameter.count = row.count;
                     locals.slots[id - 1] = row;
@@ -3221,9 +3252,10 @@ machine activate(
     match owned_move_multiplicity(row.multiplicity) {
         true -> {
             locals.roots = |sets|::set(locals.roots, id, true);
-            // Affine fixed arrays of plain records share the same passive,
-            // no-code DiscardRoot cleanup across branches as plain records.
-            match row.count != 0 && (row.extent == 0 || (row.record_element != 0 && row.rank <= 1)) && row.case_count == 0 {
+            // Affine fixed arrays of plain records and affine non-reference
+            // sums share the same passive DiscardRoot cleanup across branches.
+            match (row.count != 0 && (row.extent == 0 || (row.record_element != 0 && row.rank <= 1)) && row.case_count == 0) || (row.multiplicity == |tags|::MULTIPLICITY_AFFINE
+                    && row.referent == 0 && row.case_count != 0) {
                 true -> {
                     locals.plain = |sets|::set(locals.plain, id, true);
                 },
@@ -3565,7 +3597,10 @@ public machine stable_record(
         true -> {
             let row: Place = locals.slots[place - 1];
             !is_write_only(locals, place) && row.live && !row.byte_literal && row.multiplicity == |tags|::MULTIPLICITY_UNRESTRICTED && row.case_count == 0
-                && row.count > 0 && (row.extent == 0 || row.rank > 1) && (!locals.closed || |sets|::contains (locals.copies, place))
+                && row.count > 0 && (row.extent == 0 || row.rank > 1) && (!locals.closed || |sets|::contains (locals.copies, place) || |sets|::contains (
+                locals.readable_parameters,
+                place
+            ))
         }
     }
 }
@@ -3579,7 +3614,7 @@ public machine record_arrival(
     root: |sets|::PlaceSet
 ) -> bool8 {
     transition {
-        has_open_views(locals) -> false,
+        has_open_views(locals) && !only_shared_immutable_views(locals) -> false,
         locals.open_reference != 0 && !keeps_loan(locals, root) -> false,
         locals.count == 0 -> |sets|::empty(root),
         !|sets|::subset(root, locals.roots) || !|sets|::subset(root, locals.plain) -> false,
@@ -3592,7 +3627,7 @@ public machine record_arrival(
                     transition {
                         // A loan may follow a single continuation. A fresh
                         // join must bind its own explicit block parameter.
-                        prior.reference != 0 || locals.open_reference != 0 || has_open_views(locals) -> false,
+                        prior.reference != 0 || locals.open_reference != 0 || (has_open_views(locals) && !only_shared_immutable_views(locals)) -> false,
                         !|sets|::equal(prior.root, root) -> false,
                         prior.entered -> |sets|::subset(prior.copies, locals.copies) && (prior.excluded & locals.excluded) == prior.excluded,
                         _ -> {
@@ -3747,6 +3782,80 @@ public machine is_open_view(
     place: u64
 ) -> bool8 {
     |sets|::contains (locals.open_views, place)
+}
+
+public machine only_shared_immutable_views(
+    locals: @Locals
+) -> bool8 {
+    let limit: u64 = match locals.count <= locals.slots.length {
+        true -> locals.count,
+        false -> locals.slots.length
+    };
+    scan(locals, limit)
+
+    machine scan(
+        locals: @Locals,
+        remaining: u64
+    ) -> bool8
+        requires remaining <= locals.slots.length
+        terminates by remaining {
+        transition remaining == 0 {
+            true -> true,
+            false -> {
+                transition !is_open_view(locals, remaining) {
+                    true -> scan(locals, remaining - 1),
+                    false -> {
+                        let home: Place = locals.slots[remaining - 1];
+                        let root: u64 = view_root(locals, remaining);
+                        transition home.byte_view && !home.view_mutable && root != 0 && is_shared(locals, root) {
+                            true -> scan(locals, remaining - 1),
+                            false -> false
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine close_shared_immutable_views(
+    locals: @mutable Locals
+) {
+    match has_open_views(locals) && only_shared_immutable_views(locals) {
+        true -> {
+            locals.open_views = |sets|::PlaceSet { .. };
+        },
+        false -> {}
+    };
+}
+
+public machine cyclic_safe_locals(
+    locals: @Locals
+) -> bool8 {
+    let limit: u64 = match locals.count <= locals.slots.length {
+        true -> locals.count,
+        false -> locals.slots.length
+    };
+    scan(locals, limit)
+
+    machine scan(
+        locals: @Locals,
+        remaining: u64
+    ) -> bool8
+        requires remaining <= locals.slots.length
+        terminates by remaining {
+        transition remaining == 0 {
+            true -> true,
+            false -> {
+                let home: Place = locals.slots[remaining - 1];
+                let ok: bool8 = home.byte_view || (home.multiplicity != |tags|::MULTIPLICITY_LINEAR && home.extent == 0 && home.referent == 0);
+                transition ok {
+                    true -> scan(locals, remaining - 1),
+                    false -> false
+                }
+            }
+        }
+    }
 }
 
 public machine add_open_view(
@@ -4422,6 +4531,15 @@ public machine cleanup(
                                 consume(locals, dest);
                                 walk(bytes, cursor_position, locals, remaining - 1, allow_retire, order, |sets|::set(roots, dest, false))
                             },
+                            action.tag == |operands|::TAG_CLEANUP_RETIRE_HOME && locals.slots[dest - 1].byte_literal && locals.slots[dest - 1].live && !open_view_aliases(locals, dest, false) -> {
+                                consume(locals, dest);
+                                walk(bytes, cursor_position, locals, remaining - 1, allow_retire, order, roots)
+                            },
+                            action.tag == |operands|::TAG_CLEANUP_RETIRE_HOME && locals.slots[dest - 1].byte_view && !locals.slots[dest - 1].view_mutable && locals.slots[dest - 1].live && is_open_view(locals, dest) && !has_child_view(locals, dest, false) -> {
+                                locals.open_views = |sets|::set(locals.open_views, dest, false);
+                                consume(locals, dest);
+                                walk(bytes, cursor_position, locals, remaining - 1, allow_retire, order, roots)
+                            },
                             _ -> invalid
                         }
                     }
@@ -4709,14 +4827,20 @@ public machine replace_record(
         dest == 0 || dest > locals.count || dest > locals.slots.length || dest == source || locals.open_reference != 0 || has_open_views(locals) || locals.vacant != 0 ->
             false,
         source == 0 || source > locals.slots.length || argument.path.len != 0 || argument.access != |tags|::ACCESS_OWNED -> false,
-        is_shared(locals, dest) || (!is_write_only(locals, dest) && !stable_record(locals, dest) && !live_sum(locals, dest)) -> false,
-        (!stable_record(locals, source) && !live_sum(locals, source)) || borrowed_parameter(locals, source) -> false,
+        is_shared(locals, dest) || (!is_write_only(locals, dest) && !stable_record(locals, dest) && !live_sum(locals, dest) && !(owns_root(locals, dest) && locals.slots[dest - 1].multiplicity == |tags|::MULTIPLICITY_AFFINE)) ->
+            false,
+        (!stable_record(locals, source) && !live_sum(locals, source) && !(owns_root(locals, source) && locals.slots[source - 1].live && !locals.slots[source - 1].byte_literal && locals.slots[source - 1].multiplicity == |tags|::MULTIPLICITY_AFFINE && locals.slots[source - 1].count > 0)) || borrowed_parameter(locals, source) ->
+            false,
         _ -> {
             let target: Place = locals.slots[dest - 1];
             let value: Place = locals.slots[source - 1];
             transition target.live && (target.case_count == 0 || target.requirements.end == 0) && !target.primitive && !target.byte_view && target.referent == 0
-                    && target.storage != 0 && target.storage == value.storage && target.count == value.count && target.multiplicity == |tags|::MULTIPLICITY_UNRESTRICTED
-                    && pass_record(locals, source, argument.access) && mark_fields(locals, dest, target.count) {
+                    && target.storage != 0 && target.storage == value.storage && target.count == value.count && target.multiplicity == value.multiplicity
+                    && (target.multiplicity == |tags|::MULTIPLICITY_UNRESTRICTED || target.multiplicity == |tags|::MULTIPLICITY_AFFINE) && pass_record(
+                    locals,
+                    source,
+                    argument.access
+                ) && mark_fields(locals, dest, target.count) {
                 false -> false,
                 true -> {
                     forget_case(locals, dest, target);
@@ -4828,7 +4952,7 @@ public machine transfer(
             let target: Place = locals.slots[destination - 1];
             transition {
                 !value.live || !target.live || value.storage != target.storage || !owned_move_multiplicity(target.multiplicity) -> false,
-                value.case_count != 0 && !bind_case(locals, destination, value.selected_case) -> false,
+                value.case_count != 0 && value.selected_case != 0 && !bind_case(locals, destination, value.selected_case) -> false,
                 value.referent != 0 && (locals.open_reference != source || (value.origin == 0 && !value.joined_loan) || (value.origin == source && !value.from_call)) ->
                     false,
                 _ -> {

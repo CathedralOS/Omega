@@ -484,3 +484,30 @@ public machine test_components_match_reachability_on_mixed_graphs(
         }
     }
 }
+
+public machine test_ranked_scc_valid_termination_twins(
+    bufs: @mutable CallChainBufs
+)
+    satisfies CallComponentTests::run
+    crashes? Trap {
+    mutable body: |scalar|::ScalarBodyResult = |scalar|::ScalarBodyResult {
+        cyclic: true,
+        has_ranked_scc: true,
+        termination_guaranteed: true,
+        ..
+    };
+    mutable decl: |scope|::ScalarDeclarationLayout = |scope|::ScalarDeclarationLayout { local_terminates: true, envelope_terminates: true, .. };
+    // Positive twin: cyclic body with verified ranked SCC satisfies terminating declaration.
+    check(|inspection|::valid_termination(@body, decl));
+    // Negative twin 1: unranked cycle cannot satisfy local_terminates or envelope_terminates.
+    body.has_ranked_scc = false;
+    check(!|inspection|::valid_termination(@body, decl));
+    // Positive twin 2: unranked cycle matches non-terminating declaration.
+    body.termination_guaranteed = false;
+    decl.local_terminates = false;
+    decl.envelope_terminates = false;
+    check(|inspection|::valid_termination(@body, decl));
+    // Negative twin 2: ranked cycle disagrees with non-terminating local declaration.
+    body.has_ranked_scc = true;
+    check(!|inspection|::valid_termination(@body, decl));
+}

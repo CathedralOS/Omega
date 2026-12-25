@@ -2689,11 +2689,12 @@ machine checked_body_into(
         && result_matches && matching_parameters(bytes, contracts, decl.invoked_parameter, @types[..], identities, parameters, body.parameter_count, 0);
 }
 
-machine valid_termination(
+public machine valid_termination(
     body: @|scalar|::ScalarBodyResult,
     decl: |scope|::ScalarDeclarationLayout
 ) -> bool8 {
-    decl.local_terminates == !body.cyclic && (!body.termination_guaranteed || decl.envelope_terminates) && (!decl.envelope_terminates || !body.cyclic)
+    let terminates: bool8 = !body.cyclic || body.has_ranked_scc;
+    decl.local_terminates == terminates && (!body.termination_guaranteed || decl.envelope_terminates) && (!decl.envelope_terminates || terminates)
 }
 
 // Check published declaration owners against the complete catalog, even
@@ -2856,7 +2857,7 @@ machine linked_heads_slices(
                         slot >= heads.length || slot >= block_rows.length -> false,
                         id == 0 -> linked_heads_slices(graph, heads, visits, summary, machines, block_rows, block_params, params, owner, remaining - 1),
                         index >= summary.count || index >= graph.rows.length || index >= machines.length -> false,
-                        graph.rows[index].decl.may_block || graph.rows[index].decl.envelope_terminates || !|components|::calls_back_in_slices(visits, owner, index) ->
+                        (graph.rows[index].decl.may_block && (owner >= graph.rows.length || !graph.rows[owner].decl.may_block)) || (graph.rows[index].decl.envelope_terminates && !caller.body.has_ranked_scc) || !|components|::calls_back_in_slices(visits, owner, index) ->
                             false,
                         _ -> {
                             let callee: MachineSummary = machines[index];
@@ -2936,7 +2937,7 @@ machine check_calls_slices(
         // The native reader checks record operations against their places
         // and trapping operations against the caller's Trap route.
         // Keep every other non-leaf subject to the direct-call checks below.
-        (caller_ops[operation_index].kind >= |scalar|::INTEGER_CONSTANT && caller_ops[operation_index].kind <= |scalar|::INTEGER_WIDEN) || |scalar|::native_checked_integer(caller_ops[operation_index].kind) || |scalar|::local_record_operation(caller_ops[operation_index].kind) || (caller.body.has_trapping_integer && |scalar|::is_trapping_integer(@caller_ops[operation_index])) -> {
+        (caller_ops[operation_index].kind >= |scalar|::INTEGER_CONSTANT && caller_ops[operation_index].kind <= |scalar|::INTEGER_WIDEN) || caller_ops[operation_index].kind == |structural|::OP_IEEE_FLOAT_CONSTANT || caller_ops[operation_index].kind == |structural|::OP_IEEE_FLOAT_COMPARE || |scalar|::native_checked_integer(caller_ops[operation_index].kind) || |scalar|::local_record_operation(caller_ops[operation_index].kind) || (caller.body.has_trapping_integer && |scalar|::is_trapping_integer(@caller_ops[operation_index])) -> {
             match caller_ops[operation_index].result.id != 0 && (caller.body.result_bound.present || caller.body.call_obligation_count != 0 || caller.body.has_data_obligations) {
                 true -> {
                     let derived: |ranges|::ScalarInterval = |scalar|::result_interval(

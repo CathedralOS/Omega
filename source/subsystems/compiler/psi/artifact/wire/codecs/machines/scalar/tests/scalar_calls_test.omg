@@ -15,6 +15,7 @@ use {psi_declaration_encoding}/tags.omg;
 use codecs/layout/record_inputs.omg as inputs;
 use codecs/layout/native_record_places.omg as homes;
 use codecs/structural/structural_operation_encode.omg as structural;
+use {psi_wire_structural_place_wire}/structural_place_wire.omg as operands;
 use codecs/machines/scalar/tests/scalar_machine_body_test.omg as fixtures;
 use codecs/machines/scalar/calls/scalar_call_linking.omg as call_linking;
 use codecs/machines/scalar/calls/scalar_call_operands.omg as call_operands;
@@ -1868,4 +1869,91 @@ public machine test_projected_nested_record_borrows_and_disjoint_ranges()
         2u64,
         |inputs|::Uses { .. }
     ));
+}
+
+public machine test_cyclic_safe_locals_shared_views_and_call_sum_transfer_twins()
+    satisfies ScalarCallsTests::run
+    crashes? Trap {
+    // 1. cyclic_safe_locals positive + negative twins.
+    mutable locals: |homes|::Locals;
+    locals.count = 3;
+    locals.slots[0] = |homes|::Place {
+        live: true,
+        multiplicity: |tags|::MULTIPLICITY_UNRESTRICTED,
+        count: 2,
+        ..
+    };
+    locals.slots[1] = |homes|::Place {
+        live: true,
+        multiplicity: |tags|::MULTIPLICITY_AFFINE,
+        case_count: 2,
+        count: 2,
+        ..
+    };
+    locals.slots[2] = |homes|::Place {
+        live: true,
+        byte_view: true,
+        view_mutable: false,
+        count: 2,
+        ..
+    };
+    |fixtures|::require_true(|homes|::cyclic_safe_locals(@locals));
+    // Negative twin 1: linear local is not cyclic-safe.
+    locals.slots[1].multiplicity = |tags|::MULTIPLICITY_LINEAR;
+    |fixtures|::require_true(!|homes|::cyclic_safe_locals(@locals));
+    locals.slots[1].multiplicity = |tags|::MULTIPLICITY_AFFINE;
+    // Negative twin 2: reference local is not cyclic-safe.
+    locals.slots[1].referent = 1;
+    |fixtures|::require_true(!|homes|::cyclic_safe_locals(@locals));
+    locals.slots[1].referent = 0;
+    // Negative twin 3: fixed array local is not cyclic-safe.
+    locals.slots[0].extent = 4;
+    |fixtures|::require_true(!|homes|::cyclic_safe_locals(@locals));
+    locals.slots[0].extent = 0;
+
+    // 2. only_shared_immutable_views positive + negative twins.
+    locals.readable_parameters = |sets|::single(1);
+    locals.slots[2].origin = 1;
+    locals.open_views = |sets|::single(3);
+    |fixtures|::require_true(|homes|::only_shared_immutable_views(@locals));
+    // Negative twin: mutable view fails closed.
+    locals.slots[2].view_mutable = true;
+    |fixtures|::require_true(!|homes|::only_shared_immutable_views(@locals));
+    locals.slots[2].view_mutable = false;
+    // Negative twin: view over non-shared root fails closed.
+    locals.writable_parameters = |sets|::single(1);
+    |fixtures|::require_true(!|homes|::only_shared_immutable_views(@locals));
+    locals.writable_parameters = |sets|::PlaceSet { .. };
+    |homes|::close_shared_immutable_views(@mutable locals);
+    |fixtures|::require_true(!|homes|::has_open_views(@locals));
+
+    // 3. transfer of call-returned affine sum (selected_case == 0) positive + negative twins.
+    mutable sum_locals: |homes|::Locals;
+    sum_locals.count = 2;
+    sum_locals.roots = |sets|::set(|sets|::single(1), 2, true);
+    sum_locals.slots[0] = |homes|::Place {
+        live: true,
+        storage: 42,
+        multiplicity: |tags|::MULTIPLICITY_AFFINE,
+        case_count: 2,
+        selected_case: 0,
+        count: 2,
+        ..
+    };
+    sum_locals.slots[1] = |homes|::Place {
+        live: true,
+        storage: 42,
+        multiplicity: |tags|::MULTIPLICITY_AFFINE,
+        case_count: 2,
+        selected_case: 0,
+        count: 2,
+        ..
+    };
+    let arg: |operands|::StructuralArgument = |operands|::StructuralArgument { place: 1, access: |tags|::ACCESS_OWNED, .. };
+    |fixtures|::require_true(|homes|::transfer(@mutable sum_locals, 2, @arg));
+    // Negative twin: mismatched storage fails closed.
+    sum_locals.roots = |sets|::set(|sets|::single(1), 2, true);
+    sum_locals.slots[0].live = true;
+    sum_locals.slots[1].storage = 99;
+    |fixtures|::require_true(!|homes|::transfer(@mutable sum_locals, 2, @arg));
 }

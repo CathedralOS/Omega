@@ -514,7 +514,7 @@ machine decode_optional_domain_predicate(
             match subject_result.status == |codec|::CODEC_OK {
                 false -> subject_result.status,
                 true -> {
-                    let proposition_status: u8 = |tables|::read(reader, bytes, |tables|::Mode::Canonical).status;
+                    let proposition_status: u8 = |tables|::read(reader, bytes, |tables|::Mode::Framed).status;
                     match proposition_status == |codec|::CODEC_OK {
                         false -> proposition_status,
                         true -> {

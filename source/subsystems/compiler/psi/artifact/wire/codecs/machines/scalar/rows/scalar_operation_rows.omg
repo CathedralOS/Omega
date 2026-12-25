@@ -314,14 +314,14 @@ machine read_non_leaf_operands(
             operation.left = produced.prefix.slot_id;
             operation.right = home.storage;
             locals.vacant = operation.left;
-            locals.ordered = true;
+            locals.ordered = locals.ordered || !locals.closed;
             let loan: u64 = locals.open_reference;
             transition {
                 !home.live || home.byte_view || home.extent != 0 || |local_records|::has_open_views(locals) -> false,
                 loan != 0 ->
                     loan <= locals.slots.length && (!locals.closed || locals.slots[loan - 1].joined_loan) && home.referent != 0 && locals.slots[loan - 1].storage == home.storage,
                 home.referent != 0 -> false,
-                home.case_count != 0 -> !locals.closed,
+                home.case_count != 0 -> true,
                 _ -> home.count > 0
             }
         },
@@ -423,7 +423,8 @@ machine read_non_leaf_operands(
                                                 field_replace -> replaced.first,
                                                 _ -> 0
                                             };
-                                            (!field_replace || (replaced.storage != 0 && replaced.width != 0)) && (entry || |sets|::contains (
+                                            locals.ordered = locals.ordered || (!entry && !locals.closed);
+                                            (!field_replace || (replaced.storage != 0 && replaced.width != 0)) && (entry || !locals.closed || |sets|::contains (
                                                 locals.addressed,
                                                 store.destination
                                             ))

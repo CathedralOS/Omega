@@ -942,6 +942,62 @@ machine skip_path_qualification_rows(
     }
 }
 
+public machine read_structural_argument_with_goals(
+    reader: @mutable |wire|::WireReader,
+    bytes: @[u8],
+    keys: @[|prefix|::IdentitySlot],
+    sites: @mutable |evidence|::SiteMatches,
+    operation: u64,
+    goals: @mutable [|evidence|::GoalLink]
+) -> u8 {
+    let place_status: u8 = |wire|::read_id(reader, bytes).status;
+    let access_status: u8 = match place_status == |codec|::CODEC_OK {
+        true -> skip_structural_access(reader, bytes),
+        false -> place_status
+    };
+    match access_status == |codec|::CODEC_OK {
+        true -> read_structural_path(reader, bytes, keys, sites, operation, goals),
+        false -> access_status
+    }
+}
+
+public machine read_fixed_structural_arguments_with_goals(
+    reader: @mutable |wire|::WireReader,
+    bytes: @[u8],
+    keys: @[|prefix|::IdentitySlot],
+    sites: @mutable |evidence|::SiteMatches,
+    operation: u64,
+    goals: @mutable [|evidence|::GoalLink],
+    remaining_arguments: u64
+) -> u8
+    terminates by remaining_arguments {
+    match remaining_arguments == 0u64 {
+        true -> |codec|::CODEC_OK,
+        false -> {
+            let argument_status: u8 = read_structural_argument_with_goals(reader, bytes, keys, sites, operation, goals);
+            match argument_status != |codec|::CODEC_OK {
+                true -> argument_status,
+                false -> read_fixed_structural_arguments_with_goals(reader, bytes, keys, sites, operation, goals, remaining_arguments - 1u64)
+            }
+        }
+    }
+}
+
+public machine read_structural_arguments_with_goals(
+    reader: @mutable |wire|::WireReader,
+    bytes: @[u8],
+    keys: @[|prefix|::IdentitySlot],
+    sites: @mutable |evidence|::SiteMatches,
+    operation: u64,
+    goals: @mutable [|evidence|::GoalLink]
+) -> u8 {
+    let argument_count: |wire|::ReadU64Result = |wire|::read_bounded_count(reader, bytes, 13u64);
+    match argument_count.status != |codec|::CODEC_OK {
+        true -> argument_count.status,
+        false -> read_fixed_structural_arguments_with_goals(reader, bytes, keys, sites, operation, goals, argument_count.value)
+    }
+}
+
 public machine skip_structural_argument(
     reader: @mutable |wire|::WireReader,
     bytes: @[u8],
@@ -1097,18 +1153,32 @@ public machine skip_record_fields(
     keys: @[|prefix|::IdentitySlot],
     sites: @mutable |evidence|::SiteMatches
 ) -> u8 {
-    let field_count: |wire|::ReadU64Result = |wire|::read_bounded_count(reader, bytes, 9u64);
-    match field_count.status != |codec|::CODEC_OK {
-        true -> field_count.status,
-        false -> skip_record_field_rows(reader, bytes, keys, sites, field_count.value)
-    }
+    mutable empty: [|evidence|::GoalLink; 1];
+    read_record_fields_with_goals(reader, bytes, keys, sites, 0u64, @mutable empty[..0])
 }
 
-machine skip_record_field_rows(
+public machine read_record_fields_with_goals(
     reader: @mutable |wire|::WireReader,
     bytes: @[u8],
     keys: @[|prefix|::IdentitySlot],
     sites: @mutable |evidence|::SiteMatches,
+    operation: u64,
+    goals: @mutable [|evidence|::GoalLink]
+) -> u8 {
+    let field_count: |wire|::ReadU64Result = |wire|::read_bounded_count(reader, bytes, 9u64);
+    match field_count.status != |codec|::CODEC_OK {
+        true -> field_count.status,
+        false -> read_record_field_rows_with_goals(reader, bytes, keys, sites, operation, goals, field_count.value)
+    }
+}
+
+machine read_record_field_rows_with_goals(
+    reader: @mutable |wire|::WireReader,
+    bytes: @[u8],
+    keys: @[|prefix|::IdentitySlot],
+    sites: @mutable |evidence|::SiteMatches,
+    operation: u64,
+    goals: @mutable [|evidence|::GoalLink],
     remaining_fields: u64
 ) -> u8
     terminates by remaining_fields {
@@ -1129,14 +1199,14 @@ machine skip_record_field_rows(
                                 false -> scalar_status
                             }
                         },
-                        value_tag.value == 2u8 -> skip_structural_argument(reader, bytes, keys, sites),
+                        value_tag.value == 2u8 -> read_structural_argument_with_goals(reader, bytes, keys, sites, operation, goals),
                         value_tag.value == 3u8 -> |codec|::CODEC_OK,
                         value_tag.value == 4u8 -> |wire|::read_id(reader, bytes).status,
                         _ -> |codec|::CODEC_ERR_INVALID_TAG
                     };
                     match value_status != |codec|::CODEC_OK {
                         true -> value_status,
-                        false -> skip_record_field_rows(reader, bytes, keys, sites, remaining_fields - 1u64)
+                        false -> read_record_field_rows_with_goals(reader, bytes, keys, sites, operation, goals, remaining_fields - 1u64)
                     }
                 }
             }
