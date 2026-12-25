@@ -179,24 +179,21 @@ public machine instantiated_fields_get(
                     true -> {
                         let mid: u64 = low_index + half_span;
                         let key: u64 = entries[mid].field_id;
-                        match key == target {
-                            true -> OptInstantiatedField { some: true, entry: entries[mid] },
-                            false ->
-                                match key < target {
-                                    true -> {
-                                        let next_low: u64 = mid + 1u64;
-                                        let next_span: u64 = remaining_span - half_span - 1u64;
-                                        transition next_low <= entries.length && next_span <= entries.length - next_low && next_span < remaining_span {
-                                            true -> search(entries, target, next_low, next_span),
-                                            false ->
-                                                OptInstantiatedField {
-                                                    some: false,
-                                                    entry: InstantiatedFieldEntry { field_id: 0u64, field_type_kind: 0u8, field_type_ref: 0u64 }
-                                                }
+                        transition {
+                            key == target -> OptInstantiatedField { some: true, entry: entries[mid] },
+                            key < target -> {
+                                let next_low: u64 = mid + 1u64;
+                                let next_span: u64 = remaining_span - half_span - 1u64;
+                                transition next_low <= entries.length && next_span <= entries.length - next_low && next_span < remaining_span {
+                                    true -> search(entries, target, next_low, next_span),
+                                    false ->
+                                        OptInstantiatedField {
+                                            some: false,
+                                            entry: InstantiatedFieldEntry { field_id: 0u64, field_type_kind: 0u8, field_type_ref: 0u64 }
                                         }
-                                    },
-                                    false -> search(entries, target, low_index, half_span)
                                 }
+                            },
+                            _ -> search(entries, target, low_index, half_span)
                         }
                     }
                 }
