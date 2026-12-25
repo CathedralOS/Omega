@@ -35,7 +35,7 @@ pub(in crate::planning::package_review) struct ProjectedNativeBindings {
     pub bindings: Vec<PackagePolicyNativeBinding>,
     pub representation_demands: Vec<PackagePolicyRepresentationDemand>,
     pub covered_boundaries: Vec<BoundaryMachineId>,
-    pub callback_slots: Vec<(BoundaryMachineId, u32, String)>,
+    pub callback_slots: Vec<(BoundaryMachineId, u32, std::sync::Arc<str>)>,
     pub covered_unused_generic_count: usize,
 }
 

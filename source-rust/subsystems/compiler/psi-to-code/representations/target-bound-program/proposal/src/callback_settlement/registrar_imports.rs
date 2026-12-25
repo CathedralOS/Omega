@@ -84,7 +84,7 @@ pub fn settle_callback_registrar_imports(
         let mut matched_row = None;
         let mut matched_row_count = 0usize;
         for row in &mut rows {
-            if row.requirement_identity == selected_requirement
+            if &*row.requirement_identity == selected_requirement
                 && matches!(
                     row.binding,
                     calling_conventions::ExternalBindingKind::Import { .. }

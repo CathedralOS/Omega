@@ -413,7 +413,7 @@ fn rejoin_normalized_foreign_call(
     };
     let external_rows = external_binding_rows
         .iter()
-        .filter(|row| row.requirement_identity == requirement)
+        .filter(|row| &*row.requirement_identity == requirement)
         .collect::<Vec<_>>();
     let [external] = external_rows.as_slice() else {
         return Err(vec![Diagnostic::error(format!(
@@ -490,7 +490,7 @@ fn rejoin_system_call(
     }
     let mut retained = external_rows
         .iter()
-        .filter(|row| row.requirement_identity == requirement);
+        .filter(|row| &*row.requirement_identity == requirement);
     let external = retained
         .next()
         .ok_or_else(|| invalid("has no retained external row"))?;
@@ -498,13 +498,13 @@ fn rejoin_system_call(
         return Err(invalid("has duplicate retained external rows"));
     }
     if external.binding != (ExternalBindingKind::Syscall { number })
-        || external.target_name != selected_plan.target
-        || external.trait_name
+        || *external.target_name != selected_plan.target
+        || &*external.trait_name
             != selected_plan
                 .schema
                 .identity_text(selected_plan.schema.declaration.trait_name)
-        || external.method != selected_row.method
-        || external.provider_type != selected_plan.provider_type
+        || *external.method != selected_row.method
+        || *external.provider_type != selected_plan.provider_type
     {
         return Err(invalid(&format!(
             "does not rejoin the exact selected external row: retained binding {:?}, target `{}`, trait `{}`, method `{}`, provider `{}`; selected binding {:?}, target `{}`, trait `{}`, method `{}`, provider `{}`",

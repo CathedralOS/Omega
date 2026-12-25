@@ -47,7 +47,7 @@ pub use vocabulary::{
 };
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct PlanDiagnostic(pub String);
+pub struct PlanDiagnostic(pub std::sync::Arc<str>);
 
 impl std::fmt::Display for PlanDiagnostic {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -387,11 +387,11 @@ pub enum BoundaryPlanResult {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CallingPolicyRejection {
-    reason: String,
+    reason: std::sync::Arc<str>,
 }
 
 impl CallingPolicyRejection {
-    pub fn new(reason: impl Into<String>) -> Self {
+    pub fn new(reason: impl Into<std::sync::Arc<str>>) -> Self {
         Self {
             reason: reason.into(),
         }

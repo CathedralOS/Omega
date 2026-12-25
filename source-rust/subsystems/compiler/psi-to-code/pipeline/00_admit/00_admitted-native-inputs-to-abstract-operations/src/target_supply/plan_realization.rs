@@ -106,7 +106,7 @@ impl<'a> CallingApplicationIndex<'a> {
         let mut by_requirement = applications
             .iter()
             .enumerate()
-            .map(|(position, row)| (row.requirement_identity.as_str(), position))
+            .map(|(position, row)| (&*row.requirement_identity, position))
             .collect::<Vec<_>>();
         if !by_requirement.is_sorted_by_key(|(requirement, _)| *requirement) {
             by_requirement.sort_unstable_by_key(|(requirement, _)| *requirement);
@@ -386,10 +386,10 @@ fn direct_leaves(
     } else {
         let mut rows = external
             .iter()
-            .filter(|row| row.target_name == target)
+            .filter(|row| &*row.target_name == target)
             .collect::<Vec<_>>();
-        if !rows.is_sorted_by_key(|row| row.requirement_identity.as_str()) {
-            rows.sort_by_key(|row| row.requirement_identity.as_str());
+        if !rows.is_sorted_by_key(|row| &*row.requirement_identity) {
+            rows.sort_by_key(|row| &*row.requirement_identity);
         }
         rows
     };
@@ -544,10 +544,10 @@ fn direct_leaves(
             let mut schema_value = ServiceSchema::from_declaration(Arc::clone(&schema.surface));
             attach_calling(&mut schema_value, target, calling)?;
             let begin = foreign_bindings
-                .partition_point(|binding| binding.requirement_identity.as_str() < callable);
+                .partition_point(|binding| &*binding.requirement_identity < callable);
             let end = begin
                 + foreign_bindings[begin..]
-                    .partition_point(|binding| binding.requirement_identity == callable);
+                    .partition_point(|binding| &*binding.requirement_identity == callable);
             let foreign = &foreign_bindings[begin..end];
             let (binding, execution) = match &row.binding {
                 semantic_vocabulary::ExternalBindingIdentity::CompilerIntrinsic => (
@@ -648,10 +648,10 @@ fn direct_leaves(
             continue;
         }
         let begin =
-            foreign_bindings.partition_point(|row| row.requirement_identity.as_str() < requirement);
+            foreign_bindings.partition_point(|row| &*row.requirement_identity < requirement);
         let end = begin
             + foreign_bindings[begin..]
-                .partition_point(|row| row.requirement_identity == requirement);
+                .partition_point(|row| &*row.requirement_identity == requirement);
         let binding = match &foreign_bindings[begin..end] {
             [] => continue,
             [binding] => *binding,

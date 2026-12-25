@@ -137,9 +137,9 @@ impl DirectBoundaryInput {
         if let direct_boundary_bindings::DirectBoundaryExecution::Foreign(Ok(binding)) =
             &mut execution
         {
-            binding.trait_name = self.callable_identity.to_string();
-            binding.requirement_identity = self.callable_identity.to_string();
-            binding.provider_type = self.realization_owner.to_string();
+            binding.trait_name = std::sync::Arc::clone(&self.callable_identity);
+            binding.requirement_identity = std::sync::Arc::clone(&self.callable_identity);
+            binding.provider_type = std::sync::Arc::clone(&self.realization_owner);
         }
         let leaf = direct_boundary_bindings::DirectBoundaryLeaf {
             declaration_identity: self.declaration_identity.to_string(),

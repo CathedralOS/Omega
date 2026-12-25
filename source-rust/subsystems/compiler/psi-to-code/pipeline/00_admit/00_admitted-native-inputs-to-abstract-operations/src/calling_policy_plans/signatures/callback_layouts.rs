@@ -225,7 +225,7 @@ where
         let (layout, policy) = match &authored {
             Some(authored) => (
                 authored.data_layout,
-                Some(authored.policy_identity.to_owned()),
+                Some(std::sync::Arc::from(authored.policy_identity)),
             ),
             None => (
                 LayoutPlanId::new(calling_conventions::callback_nominal_report_fingerprint(
@@ -237,7 +237,7 @@ where
             ),
         };
         let geometry = CallbackDataGeometry {
-            identity: data_identity.to_owned(),
+            identity: std::sync::Arc::from(data_identity),
             policy,
             layout,
             size,
@@ -295,7 +295,7 @@ where
                 {
                     Ok(existing_index) => {
                         let prior_slot_index: usize = seen_requirements[existing_index].1;
-                        if slots[prior_slot_index].requirement_identity
+                        if *slots[prior_slot_index].requirement_identity
                             != demand.callback_requirement_identity
                         {
                             return Err(
@@ -316,9 +316,11 @@ where
                     seen_requirements.insert(insert_index, (requirement, next_slot_index));
                 }
                 slots.push(CallbackSlotGeometry {
-                    identity: demand.slot_identity.clone(),
-                    policy: demand.layout_subject_identity.clone(),
-                    requirement_identity: demand.callback_requirement_identity.clone(),
+                    identity: std::sync::Arc::from(demand.slot_identity.as_str()),
+                    policy: std::sync::Arc::from(demand.layout_subject_identity.as_str()),
+                    requirement_identity: std::sync::Arc::from(
+                        demand.callback_requirement_identity.as_str(),
+                    ),
                     layout: authored.slot_layout,
                     slot,
                     requirement,
@@ -411,7 +413,7 @@ where
                 return Err("callback inline field differs from its exact child storage".into());
             }
             path.push(CallbackInlineFieldGeometry {
-                identity: field.identity.to_string(),
+                identity: std::sync::Arc::clone(&field.identity),
                 offset: field.offset,
                 child: geometry,
             });

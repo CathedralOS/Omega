@@ -126,7 +126,7 @@ pub(super) fn validate_direct_leaves<'a>(
             let mut exact_match = false;
             for row in &input.external_bindings {
                 if row.requirement_identity == binding.requirement_identity
-                    && row.target_name == target
+                    && &*row.target_name == target
                 {
                     matching_rows += 1;
                     if row == binding {
@@ -399,7 +399,7 @@ impl SelectedProviderRealization {
         if input
             .external_bindings
             .iter()
-            .any(|row| row.target_name != target)
+            .any(|row| &*row.target_name != target)
         {
             return Err("selected foreign binding belongs to a different target".into());
         }

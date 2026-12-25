@@ -51,9 +51,9 @@ impl PhysicalProgramEntry {
             .ok_or("physical adapter selected without a physical arrival contract")?;
         let target = entry.source().target_slot().owner.target_name();
         let target_prefix = format!("targets::{target}::");
-        let requirement = &application.requirement_identity;
+        let requirement: &str = &application.requirement_identity;
         let mut rows = adapters.rows().iter().filter(|row| {
-            row.requirement_identity.as_ref() == requirement.as_str()
+            row.requirement_identity.as_ref() == requirement
                 || requirement
                     .strip_prefix(target_prefix.as_str())
                     .is_some_and(|local| row.requirement_identity.as_ref() == local)
@@ -94,7 +94,7 @@ impl PhysicalProgramEntry {
             .iter()
             .map(|candidate| candidate.conformance)
             .filter(|candidate| {
-                module.identities.text(candidate.requirement_identity) == Some(requirement.as_str())
+                module.identities.text(candidate.requirement_identity) == Some(requirement)
                     && module.identities.text(candidate.candidate_identity)
                         == Some(adapter.machine_identity.as_ref())
                     && module.calling_abi_identity(candidate.boundary).as_ref()

@@ -69,14 +69,14 @@ impl CanonicalCallingSignature {
         if owner.is_empty() {
             return Err("calling application has no exact selecting owner".into());
         }
-        self.build_application(validated, dispatch_only_formal, Some(owner.to_owned()))
+        self.build_application(validated, dispatch_only_formal, Some(owner.into()))
     }
 
     fn build_application(
         self,
         validated: &ValidatedBoundaryEntryPlan,
         dispatch_only_formal: Option<u32>,
-        owner: Option<String>,
+        owner: Option<std::sync::Arc<str>>,
     ) -> Result<BoundaryCallingApplication, String> {
         let CallingPolicySignature {
             target,
@@ -88,7 +88,7 @@ impl CanonicalCallingSignature {
         let mut application = BoundaryCallingApplication {
             abi: self.abi,
             calling_owner_application: owner,
-            requirement_identity: self.requirement_identity.to_string(),
+            requirement_identity: self.requirement_identity,
             target,
             report_fingerprint: 0,
             commitment: [0; 32],
@@ -300,11 +300,11 @@ impl CanonicalCallingSignature {
         let mut requirements = Vec::new();
         for (report, identity) in binders
             .iter()
-            .map(|binder| (binder.requirement, binder.requirement_identity.as_str()))
+            .map(|binder| (binder.requirement, &*binder.requirement_identity))
             .chain(private_layouts.iter().map(|layout| {
                 (
                     layout.terminal.requirement,
-                    layout.terminal.requirement_identity.as_str(),
+                    &*layout.terminal.requirement_identity,
                 )
             }))
         {

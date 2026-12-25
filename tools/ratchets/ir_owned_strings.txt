@@ -60,7 +60,6 @@
 1 source-rust/subsystems/compiler/build/planning/package_review/declaration_review/services.rs
 3 source-rust/subsystems/compiler/build/planning/package_review/package_review.rs
 5 source-rust/subsystems/compiler/build/planning/package_review/preparations.rs
-1 source-rust/subsystems/compiler/build/planning/package_review/provider_review/native_bindings.rs
 20 source-rust/subsystems/compiler/build/planning/product/outgoing_operations.rs
 2 source-rust/subsystems/compiler/build/planning/registered_tests/native.rs
 3 source-rust/subsystems/compiler/build/planning/registered_tests/observation.rs
@@ -73,11 +72,6 @@
 3 source-rust/subsystems/compiler/build/publication/output.rs
 13 source-rust/subsystems/compiler/build/publication/output_directory.rs
 1 source-rust/subsystems/compiler/build/settings/optimizations/rollback/request.rs
-5 source-rust/subsystems/compiler/psi-to-code/targets/calling-conventions/src/boundary_application/boundary_application.rs
-6 source-rust/subsystems/compiler/psi-to-code/targets/calling-conventions/src/boundary_application/callback_catalog.rs
-6 source-rust/subsystems/compiler/psi-to-code/targets/calling-conventions/src/host_operations.rs
-2 source-rust/subsystems/compiler/psi-to-code/targets/calling-conventions/src/plans/plans.rs
-1 source-rust/subsystems/compiler/psi-to-code/targets/calling-conventions/src/process_entry.rs
 1 source-rust/subsystems/compiler/psi-to-code/targets/wasm/src/codec/leb128.rs
 5 source-rust/subsystems/compiler/psi-to-code/targets/wasm/src/codec/module.rs
 1 source-rust/subsystems/compiler/psi-to-code/targets/wasm/src/component/mod.rs

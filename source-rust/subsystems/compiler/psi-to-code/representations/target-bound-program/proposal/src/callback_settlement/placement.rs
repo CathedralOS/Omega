@@ -214,7 +214,7 @@ fn private_materialization(
 ) -> Result<Option<BoundCallbackPrivateMaterialization>, String> {
     let mut matching = telescope.binders.iter().filter(|binding| {
         binding.static_machine_ordinal == application.static_machine_ordinal
-            && binding.requirement_identity == application.requirement
+            && *binding.requirement_identity == application.requirement
     });
     let (Some(binding), None) = (matching.next(), matching.next()) else {
         return Err(

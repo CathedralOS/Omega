@@ -219,7 +219,7 @@ impl DirectBoundaryLeaf {
         let DirectBoundaryExecution::Foreign(Ok(binding)) = &self.execution else {
             return Err("plain requirement has no completed foreign execution".into());
         };
-        if binding.target_name != self.plan.target
+        if *binding.target_name != self.plan.target
             || self.plan.provider_declaration.is_some()
             || !self.plan.provider_type.is_empty()
             || !binding.provider_type.is_empty()
@@ -328,8 +328,9 @@ impl DirectBoundaryLeaf {
             declaration.methods[0].requirement_identity = terminal_requirement;
         }
         if let DirectBoundaryExecution::Foreign(Ok(binding)) = &mut self.execution {
-            binding.trait_name = identity.to_owned();
-            binding.requirement_identity = identity.to_owned();
+            let identity: std::sync::Arc<str> = std::sync::Arc::from(identity);
+            binding.trait_name = std::sync::Arc::clone(&identity);
+            binding.requirement_identity = identity;
         }
         self.validate_bound_calling_custody(module)?;
         Ok(true)
@@ -421,7 +422,7 @@ impl DirectBoundaryLeaf {
         let DirectBoundaryExecution::Foreign(Ok(binding)) = &self.execution else {
             return Ok(());
         };
-        if binding.requirement_identity != route {
+        if &*binding.requirement_identity != route {
             return Err("direct foreign execution changed its callable coordinate".into());
         }
         let expected = source.calling_for_requirement(original.requirement_identity);

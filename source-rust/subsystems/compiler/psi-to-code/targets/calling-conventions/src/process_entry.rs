@@ -57,7 +57,8 @@ pub struct PhysicalArrival {
     parameter_shapes: &'static [ValueShape],
     result_shape: Option<ValueShape>,
     replay: Option<fn(CallingPolicy, &CallSignature) -> ValidatedBoundaryEntryPlan>, // `None` for targets whose entry plan is not replayed here (e.g. UEFI).
-    entry_stack_closure: Option<fn(TargetProfile) -> Result<TargetEntryStackGuarantee, String>>, // Only populated for targets with an explicit firmware stack guarantee.
+    entry_stack_closure:
+        Option<fn(TargetProfile) -> Result<TargetEntryStackGuarantee, std::sync::Arc<str>>>, // Only populated for targets with an explicit firmware stack guarantee.
 }
 
 impl PhysicalArrival {
@@ -92,7 +93,7 @@ impl PhysicalArrival {
         let Some(close) = self.entry_stack_closure else {
             return Ok(None);
         };
-        close(owner).map(Some)
+        close(owner).map(Some).map_err(|error| error.to_string())
     }
 }
 
@@ -102,7 +103,9 @@ const fn row(
     parameter_shapes: &'static [ValueShape],
     result_shape: Option<ValueShape>,
     replay: Option<fn(CallingPolicy, &CallSignature) -> ValidatedBoundaryEntryPlan>,
-    entry_stack_closure: Option<fn(TargetProfile) -> Result<TargetEntryStackGuarantee, String>>,
+    entry_stack_closure: Option<
+        fn(TargetProfile) -> Result<TargetEntryStackGuarantee, std::sync::Arc<str>>,
+    >,
 ) -> PhysicalArrival {
     PhysicalArrival {
         calling_convention,
@@ -368,12 +371,14 @@ fn linux_stack_arrival(
         .expect("the closed target-authored Linux stack entry plan must remain valid")
 }
 
-fn close_uefi_entry_stack(owner: TargetProfile) -> Result<TargetEntryStackGuarantee, String> {
+fn close_uefi_entry_stack(
+    owner: TargetProfile,
+) -> Result<TargetEntryStackGuarantee, std::sync::Arc<str>> {
     let application = target::TargetSemantics::guaranteed_entry_stack::<target::UefiX86_64>(owner)
-        .map_err(|error| error.to_string())?;
+        .map_err(|error| std::sync::Arc::<str>::from(error.to_string()))?;
     let guarantee =
         target::TargetSemantics::close_guaranteed_entry_stack::<target::UefiX86_64>(owner)
-            .map_err(|error| error.to_string())?;
+            .map_err(|error| std::sync::Arc::<str>::from(error.to_string()))?;
     if guarantee.application() != &application {
         return Err(
             "physical UEFI entry contract target-stack application and numeric closure drifted"
