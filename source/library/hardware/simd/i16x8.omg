@@ -1025,127 +1025,64 @@ public machine clamp(
     min(@bounded_lo, hi)
 }
 
-machine pick_i16_shl(
-    values: @[i16; 8],
-    lane: u64,
-    count: u64
-) -> i16
-    requires lane < 8u64 {
-    transition count >= 8u64 {
-        true -> (0i16),
-        false -> step(values, lane, count)
-    }
-
-    machine step(
-        values: @[i16; 8],
-        lane: u64,
-        count: u64
-    ) -> i16
-        requires lane < 8u64 && count < 8u64 {
-        let index: u64 = lane + count;
-        transition index < 8u64 {
-            true -> (values[index]),
-            false -> (0i16)
-        }
-    }
-}
-
-machine pick_i16_shr(
-    values: @[i16; 8],
-    lane: u64,
-    count: u64
-) -> i16
-    requires lane < 8u64 {
-    transition count >= 8u64 {
-        true -> (0i16),
-        false -> step(values, lane, count)
-    }
-
-    machine step(
-        values: @[i16; 8],
-        lane: u64,
-        count: u64
-    ) -> i16
-        requires lane < 8u64 && count < 8u64 {
-        transition lane >= count {
-            true -> (values[lane - count]),
-            false -> (0i16)
-        }
-    }
+asm machine vcast_u16x8_to_i16x8(
+    destination: @write [i16; 8],
+    source: @[u16; 8]
+) {
+    vcast_u16x8_to_i16x8 $destination, source;
+    ret;
 }
 
 public machine shift_elements_left(
     input: @|simd|::Lanes<i16, 8>,
     count: u64
 ) -> |simd|::Lanes<i16, 8> {
-    |simd|::Lanes {
-        values: [
-            pick_i16_shl(@input.values, 0u64, count),
-            pick_i16_shl(@input.values, 1u64, count),
-            pick_i16_shl(@input.values, 2u64, count),
-            pick_i16_shl(@input.values, 3u64, count),
-            pick_i16_shl(@input.values, 4u64, count),
-            pick_i16_shl(@input.values, 5u64, count),
-            pick_i16_shl(@input.values, 6u64, count),
-            pick_i16_shl(@input.values, 7u64, count)
-        ]
-    }
+    mutable unsigned_values: [u16; 8];
+    vcast_i16x8_to_u16x8(@write unsigned_values, @input.values);
+    let unsigned_lanes: |simd|::Lanes<u16, 8> = |simd|::Lanes { values: unsigned_values };
+    let shifted: |simd|::Lanes<u16, 8> = |u16x8|::shift_elements_left(@unsigned_lanes, count);
+    mutable signed_values: [i16; 8];
+    vcast_u16x8_to_i16x8(@write signed_values, @shifted.values);
+    |simd|::Lanes { values: signed_values }
 }
 
 public machine shift_elements_right(
     input: @|simd|::Lanes<i16, 8>,
     count: u64
 ) -> |simd|::Lanes<i16, 8> {
-    |simd|::Lanes {
-        values: [
-            pick_i16_shr(@input.values, 0u64, count),
-            pick_i16_shr(@input.values, 1u64, count),
-            pick_i16_shr(@input.values, 2u64, count),
-            pick_i16_shr(@input.values, 3u64, count),
-            pick_i16_shr(@input.values, 4u64, count),
-            pick_i16_shr(@input.values, 5u64, count),
-            pick_i16_shr(@input.values, 6u64, count),
-            pick_i16_shr(@input.values, 7u64, count)
-        ]
-    }
+    mutable unsigned_values: [u16; 8];
+    vcast_i16x8_to_u16x8(@write unsigned_values, @input.values);
+    let unsigned_lanes: |simd|::Lanes<u16, 8> = |simd|::Lanes { values: unsigned_values };
+    let shifted: |simd|::Lanes<u16, 8> = |u16x8|::shift_elements_right(@unsigned_lanes, count);
+    mutable signed_values: [i16; 8];
+    vcast_u16x8_to_i16x8(@write signed_values, @shifted.values);
+    |simd|::Lanes { values: signed_values }
 }
 
 public machine rotate_elements_left(
     input: @|simd|::Lanes<i16, 8>,
     count: u64
 ) -> |simd|::Lanes<i16, 8> {
-    let third: u64 = count & 7u64;
-    |simd|::Lanes {
-        values: [
-            input.values[(0u64 + third) & 7u64],
-            input.values[(1u64 + third) & 7u64],
-            input.values[(2u64 + third) & 7u64],
-            input.values[(3u64 + third) & 7u64],
-            input.values[(4u64 + third) & 7u64],
-            input.values[(5u64 + third) & 7u64],
-            input.values[(6u64 + third) & 7u64],
-            input.values[(7u64 + third) & 7u64]
-        ]
-    }
+    mutable unsigned_values: [u16; 8];
+    vcast_i16x8_to_u16x8(@write unsigned_values, @input.values);
+    let unsigned_lanes: |simd|::Lanes<u16, 8> = |simd|::Lanes { values: unsigned_values };
+    let rotated: |simd|::Lanes<u16, 8> = |u16x8|::rotate_elements_left(@unsigned_lanes, count);
+    mutable signed_values: [i16; 8];
+    vcast_u16x8_to_i16x8(@write signed_values, @rotated.values);
+    |simd|::Lanes { values: signed_values }
 }
 
 public machine rotate_elements_right(
     input: @|simd|::Lanes<i16, 8>,
     count: u64
 ) -> |simd|::Lanes<i16, 8> {
-    let third: u64 = 8u64 - (count & 7u64);
-    |simd|::Lanes {
-        values: [
-            input.values[(0u64 + third) & 7u64],
-            input.values[(1u64 + third) & 7u64],
-            input.values[(2u64 + third) & 7u64],
-            input.values[(3u64 + third) & 7u64],
-            input.values[(4u64 + third) & 7u64],
-            input.values[(5u64 + third) & 7u64],
-            input.values[(6u64 + third) & 7u64],
-            input.values[(7u64 + third) & 7u64]
-        ]
-    }
+    mutable unsigned_values: [u16; 8];
+    vcast_i16x8_to_u16x8(@write unsigned_values, @input.values);
+    let unsigned_lanes: |simd|::Lanes<u16, 8> = |simd|::Lanes { values: unsigned_values };
+    let rotated: |simd|::Lanes<u16, 8> = |u16x8|::rotate_elements_right(@unsigned_lanes, count);
+    mutable signed_values: [i16; 8];
+    vcast_u16x8_to_i16x8(@write signed_values, @rotated.values);
+    |simd|::Lanes { values: signed_values }
 }
 
 public machine reduce_sum(

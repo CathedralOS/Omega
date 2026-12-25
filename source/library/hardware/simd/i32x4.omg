@@ -655,111 +655,40 @@ public machine clamp(
     min(@bounded_lo, hi)
 }
 
-machine pick_i32_shl(
-    values: @[i32; 4],
-    lane: u64,
-    count: u64
-) -> i32
-    requires lane < 4u64 {
-    transition count >= 4u64 {
-        true -> (0i32),
-        false -> step(values, lane, count)
-    }
-
-    machine step(
-        values: @[i32; 4],
-        lane: u64,
-        count: u64
-    ) -> i32
-        requires lane < 4u64 && count < 4u64 {
-        let index: u64 = lane + count;
-        transition index < 4u64 {
-            true -> (values[index]),
-            false -> (0i32)
-        }
-    }
-}
-
-machine pick_i32_shr(
-    values: @[i32; 4],
-    lane: u64,
-    count: u64
-) -> i32
-    requires lane < 4u64 {
-    transition count >= 4u64 {
-        true -> (0i32),
-        false -> step(values, lane, count)
-    }
-
-    machine step(
-        values: @[i32; 4],
-        lane: u64,
-        count: u64
-    ) -> i32
-        requires lane < 4u64 && count < 4u64 {
-        transition lane >= count {
-            true -> (values[lane - count]),
-            false -> (0i32)
-        }
-    }
-}
-
 public machine shift_elements_left(
     input: @|simd|::Lanes<i32, 4>,
     count: u64
 ) -> |simd|::Lanes<i32, 4> {
-    |simd|::Lanes {
-        values: [
-            pick_i32_shl(@input.values, 0u64, count),
-            pick_i32_shl(@input.values, 1u64, count),
-            pick_i32_shl(@input.values, 2u64, count),
-            pick_i32_shl(@input.values, 3u64, count)
-        ]
-    }
+    let raw: |simd|::Lanes<u32, 4> = to_u32x4(input);
+    let out: |simd|::Lanes<u32, 4> = |u32x4|::shift_elements_left(@raw, count);
+    from_u32x4(@out)
 }
 
 public machine shift_elements_right(
     input: @|simd|::Lanes<i32, 4>,
     count: u64
 ) -> |simd|::Lanes<i32, 4> {
-    |simd|::Lanes {
-        values: [
-            pick_i32_shr(@input.values, 0u64, count),
-            pick_i32_shr(@input.values, 1u64, count),
-            pick_i32_shr(@input.values, 2u64, count),
-            pick_i32_shr(@input.values, 3u64, count)
-        ]
-    }
+    let raw: |simd|::Lanes<u32, 4> = to_u32x4(input);
+    let out: |simd|::Lanes<u32, 4> = |u32x4|::shift_elements_right(@raw, count);
+    from_u32x4(@out)
 }
 
 public machine rotate_elements_left(
     input: @|simd|::Lanes<i32, 4>,
     count: u64
 ) -> |simd|::Lanes<i32, 4> {
-    let third: u64 = count & 3u64;
-    |simd|::Lanes {
-        values: [
-            input.values[(0u64 + third) & 3u64],
-            input.values[(1u64 + third) & 3u64],
-            input.values[(2u64 + third) & 3u64],
-            input.values[(3u64 + third) & 3u64]
-        ]
-    }
+    let raw: |simd|::Lanes<u32, 4> = to_u32x4(input);
+    let out: |simd|::Lanes<u32, 4> = |u32x4|::rotate_elements_left(@raw, count);
+    from_u32x4(@out)
 }
 
 public machine rotate_elements_right(
     input: @|simd|::Lanes<i32, 4>,
     count: u64
 ) -> |simd|::Lanes<i32, 4> {
-    let third: u64 = 4u64 - (count & 3u64);
-    |simd|::Lanes {
-        values: [
-            input.values[(0u64 + third) & 3u64],
-            input.values[(1u64 + third) & 3u64],
-            input.values[(2u64 + third) & 3u64],
-            input.values[(3u64 + third) & 3u64]
-        ]
-    }
+    let raw: |simd|::Lanes<u32, 4> = to_u32x4(input);
+    let out: |simd|::Lanes<u32, 4> = |u32x4|::rotate_elements_right(@raw, count);
+    from_u32x4(@out)
 }
 
 public machine reduce_sum(

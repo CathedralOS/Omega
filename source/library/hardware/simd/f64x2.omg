@@ -1,6 +1,7 @@
 use {omega}/language/core/hardware/x86_64.omg as x86;
 use simd/mask.omg;
 use simd/simd.omg;
+use simd/u8x16.omg;
 
 // Portable 2-lane IEEE-754 binary64 SIMD operations.
 
@@ -351,50 +352,38 @@ public machine shift_elements_left(
     input: @|simd|::Lanes<f64, 2>,
     count: u64
 ) -> |simd|::Lanes<f64, 2> {
-    transition count == 0u64 {
-        true -> (|simd|::Lanes { values: input.values }),
-        false -> check_one(input, count)
-    }
-
-    machine check_one(
-        input: @|simd|::Lanes<f64, 2>,
-        count: u64
-    ) -> |simd|::Lanes<f64, 2> {
-        transition count == 1u64 {
-            true -> (|simd|::Lanes { values: [input.values[1], 0.0f64] }),
-            false -> (|simd|::Lanes { values: [0.0f64, 0.0f64] })
-        }
-    }
+    let raw: |simd|::Lanes<u8, 16> = to_le_bytes(input);
+    let shifted: |simd|::Lanes<u8, 16> = match count {
+        0u64 -> raw,
+        1u64 -> |u8x16|::shift_elements_left_const::<8u64>(@raw),
+        _ -> |u8x16|::splat(0u8)
+    };
+    load_le_bytes_array(@shifted.values)
 }
 
 public machine shift_elements_right(
     input: @|simd|::Lanes<f64, 2>,
     count: u64
 ) -> |simd|::Lanes<f64, 2> {
-    transition count == 0u64 {
-        true -> (|simd|::Lanes { values: input.values }),
-        false -> check_one(input, count)
-    }
-
-    machine check_one(
-        input: @|simd|::Lanes<f64, 2>,
-        count: u64
-    ) -> |simd|::Lanes<f64, 2> {
-        transition count == 1u64 {
-            true -> (|simd|::Lanes { values: [0.0f64, input.values[0]] }),
-            false -> (|simd|::Lanes { values: [0.0f64, 0.0f64] })
-        }
-    }
+    let raw: |simd|::Lanes<u8, 16> = to_le_bytes(input);
+    let shifted: |simd|::Lanes<u8, 16> = match count {
+        0u64 -> raw,
+        1u64 -> |u8x16|::shift_elements_right_const::<8u64>(@raw),
+        _ -> |u8x16|::splat(0u8)
+    };
+    load_le_bytes_array(@shifted.values)
 }
 
 public machine rotate_elements_left(
     input: @|simd|::Lanes<f64, 2>,
     count: u64
 ) -> |simd|::Lanes<f64, 2> {
-    transition (count & 1u64) == 0u64 {
-        true -> (|simd|::Lanes { values: input.values }),
-        false -> (|simd|::Lanes { values: [input.values[1], input.values[0]] })
-    }
+    let raw: |simd|::Lanes<u8, 16> = to_le_bytes(input);
+    let rotated: |simd|::Lanes<u8, 16> = match (count & 1u64) == 0u64 {
+        true -> raw,
+        false -> |u8x16|::bit_or(@|u8x16|::shift_elements_left_const::<8u64>(@raw), @|u8x16|::shift_elements_right_const::<8u64>(@raw))
+    };
+    load_le_bytes_array(@rotated.values)
 }
 
 public machine rotate_elements_right(

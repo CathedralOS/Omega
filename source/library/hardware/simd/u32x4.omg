@@ -1,6 +1,7 @@
 use {omega}/language/core/hardware/x86_64.omg as x86;
 use simd/mask.omg;
 use simd/simd.omg;
+use simd/u8x16.omg;
 
 public machine load(
     source: @[u32; 4]
@@ -514,95 +515,45 @@ public machine clamp(
     min(@bounded_lo, hi)
 }
 
-machine pick_u32_shl(
-    values: @[u32; 4],
-    lane: u64,
-    count: u64
-) -> u32
-    requires lane < 4u64 {
-    transition count >= 4u64 {
-        true -> (0u32),
-        false -> step(values, lane, count)
-    }
-
-    machine step(
-        values: @[u32; 4],
-        lane: u64,
-        count: u64
-    ) -> u32
-        requires lane < 4u64 && count < 4u64 {
-        let index: u64 = lane + count;
-        transition index < 4u64 {
-            true -> (values[index]),
-            false -> (0u32)
-        }
-    }
-}
-
-machine pick_u32_shr(
-    values: @[u32; 4],
-    lane: u64,
-    count: u64
-) -> u32
-    requires lane < 4u64 {
-    transition count >= 4u64 {
-        true -> (0u32),
-        false -> step(values, lane, count)
-    }
-
-    machine step(
-        values: @[u32; 4],
-        lane: u64,
-        count: u64
-    ) -> u32
-        requires lane < 4u64 && count < 4u64 {
-        transition lane >= count {
-            true -> (values[lane - count]),
-            false -> (0u32)
-        }
-    }
-}
-
 public machine shift_elements_left(
     input: @|simd|::Lanes<u32, 4>,
     count: u64
 ) -> |simd|::Lanes<u32, 4> {
-    |simd|::Lanes {
-        values: [
-            pick_u32_shl(@input.values, 0u64, count),
-            pick_u32_shl(@input.values, 1u64, count),
-            pick_u32_shl(@input.values, 2u64, count),
-            pick_u32_shl(@input.values, 3u64, count)
-        ]
-    }
+    let raw: |simd|::Lanes<u8, 16> = to_le_bytes(input);
+    let shifted: |simd|::Lanes<u8, 16> = match count {
+        0u64 -> raw,
+        1u64 -> |u8x16|::shift_elements_left_const::<4u64>(@raw),
+        2u64 -> |u8x16|::shift_elements_left_const::<8u64>(@raw),
+        3u64 -> |u8x16|::shift_elements_left_const::<12u64>(@raw),
+        _ -> |u8x16|::splat(0u8)
+    };
+    from_le_bytes(@shifted.values)
 }
 
 public machine shift_elements_right(
     input: @|simd|::Lanes<u32, 4>,
     count: u64
 ) -> |simd|::Lanes<u32, 4> {
-    |simd|::Lanes {
-        values: [
-            pick_u32_shr(@input.values, 0u64, count),
-            pick_u32_shr(@input.values, 1u64, count),
-            pick_u32_shr(@input.values, 2u64, count),
-            pick_u32_shr(@input.values, 3u64, count)
-        ]
-    }
+    let raw: |simd|::Lanes<u8, 16> = to_le_bytes(input);
+    let shifted: |simd|::Lanes<u8, 16> = match count {
+        0u64 -> raw,
+        1u64 -> |u8x16|::shift_elements_right_const::<4u64>(@raw),
+        2u64 -> |u8x16|::shift_elements_right_const::<8u64>(@raw),
+        3u64 -> |u8x16|::shift_elements_right_const::<12u64>(@raw),
+        _ -> |u8x16|::splat(0u8)
+    };
+    from_le_bytes(@shifted.values)
 }
 
 public machine rotate_elements_left(
     input: @|simd|::Lanes<u32, 4>,
     count: u64
 ) -> |simd|::Lanes<u32, 4> {
-    let third: u64 = count & 3u64;
-    |simd|::Lanes {
-        values: [
-            input.values[(0u64 + third) & 3u64],
-            input.values[(1u64 + third) & 3u64],
-            input.values[(2u64 + third) & 3u64],
-            input.values[(3u64 + third) & 3u64]
-        ]
+    match count & 3u64 {
+        0u64 -> shuffle_const::<228u64>(input),
+        1u64 -> shuffle_const::<57u64>(input),
+        2u64 -> shuffle_const::<78u64>(input),
+        _ -> shuffle_const::<147u64>(input)
     }
 }
 
@@ -610,14 +561,11 @@ public machine rotate_elements_right(
     input: @|simd|::Lanes<u32, 4>,
     count: u64
 ) -> |simd|::Lanes<u32, 4> {
-    let third: u64 = 4u64 - (count & 3u64);
-    |simd|::Lanes {
-        values: [
-            input.values[(0u64 + third) & 3u64],
-            input.values[(1u64 + third) & 3u64],
-            input.values[(2u64 + third) & 3u64],
-            input.values[(3u64 + third) & 3u64]
-        ]
+    match count & 3u64 {
+        0u64 -> shuffle_const::<228u64>(input),
+        1u64 -> shuffle_const::<147u64>(input),
+        2u64 -> shuffle_const::<78u64>(input),
+        _ -> shuffle_const::<57u64>(input)
     }
 }
 
