@@ -117,8 +117,8 @@ public MockFirmwareBootstrap satisfies |firmware|::UefiFirmwareBootstrap {
 
     machine with_console_output(
         system_table: @|firmware|::EfiSystemTable,
-        image: |firmware|::UefiRootRegion,
-        initial_storage: |firmware|::UefiRootRegion,
+        image: |firmware|::InstalledImageRegion,
+        initial_storage: |firmware|::InitialVacantRegion,
         body: |firmware|::UefiConsoleApplicationCallback
     ) reaches |boot|::UefiBootServices + |process|::StandardOutput + |firmware|::UefiApplicationEntry
       invokes |firmware|::UefiApplicationEntry
@@ -170,15 +170,15 @@ public CheckedRoots satisfies |backing|::BackingAcquisition<|firmware|::UefiRoot
 
 public ReturningApp satisfies |firmware|::UefiApplicationEntry {
     machine enter(
-        image: |firmware|::UefiRootRegion,
-        initial_storage: |firmware|::UefiRootRegion,
+        image: |firmware|::InstalledImageRegion,
+        initial_storage: |firmware|::InitialVacantRegion,
         console_output: @|firmware|::EfiTextOutputProtocol
     ) reaches |process|::StandardOutput
       crashes? Trap crashes? Abort
     {
         let { base as image_base, length as image_length, region as image_region, ticket as _ } = move image;
-        let raw_image_region: |region|::Region<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, image_base, image_length> =
-            image_region as - |region|::Region::Backed - |region|::Region::Vacant;
+        let raw_image_region: |region|::Region<|region|::ActiveVirtual, |region|::ReadOnly, |region|::UnknownFill, image_base, image_length> =
+            image_region as - |region|::Region::Backed;
         let {} = raw_image_region;
         let { base as storage_base, length as storage_length, region as storage_region, ticket as _ } = move initial_storage;
         let raw_storage_region: |region|::Region<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, storage_base, storage_length> =
@@ -476,8 +476,8 @@ public MockFirmwareBootstrap satisfies |firmware|::UefiFirmwareBootstrap {
 
     machine with_console_output(
         system_table: @|firmware|::EfiSystemTable,
-        image: |firmware|::UefiRootRegion,
-        initial_storage: |firmware|::UefiRootRegion,
+        image: |firmware|::InstalledImageRegion,
+        initial_storage: |firmware|::InitialVacantRegion,
         body: |firmware|::UefiConsoleApplicationCallback
     ) reaches |boot|::UefiBootServices + |process|::StandardOutput + |firmware|::UefiApplicationEntry
       invokes |firmware|::UefiApplicationEntry
@@ -529,15 +529,15 @@ public CheckedRoots satisfies |backing|::BackingAcquisition<|firmware|::UefiRoot
 
 public ReturningApp satisfies |firmware|::UefiApplicationEntry {
     machine enter(
-        image: |firmware|::UefiRootRegion,
-        initial_storage: |firmware|::UefiRootRegion,
+        image: |firmware|::InstalledImageRegion,
+        initial_storage: |firmware|::InitialVacantRegion,
         console_output: @|firmware|::EfiTextOutputProtocol
     ) reaches |process|::StandardOutput
       crashes? Trap crashes? Abort
     {
         let { base as image_base, length as image_length, region as image_region, ticket as _ } = move image;
-        let raw_image_region: |region|::Region<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, image_base, image_length> =
-            image_region as - |region|::Region::Backed - |region|::Region::Vacant;
+        let raw_image_region: |region|::Region<|region|::ActiveVirtual, |region|::ReadOnly, |region|::UnknownFill, image_base, image_length> =
+            image_region as - |region|::Region::Backed;
         let {} = raw_image_region;
         let { base as storage_base, length as storage_length, region as storage_region, ticket as _ } = move initial_storage;
         let raw_storage_region: |region|::Region<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, storage_base, storage_length> =
@@ -892,8 +892,8 @@ public BadAdapter satisfies |firmware|::UefiPhysicalEntry {
         console.mode = 0x300048;
         let image_base: address = 0x100000;
         let image_len: u64 = 0x10000u64;
-        let raw_image: |region|::Region<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, image_base, image_len> = |region|::Region {};
-        let fake_image: |firmware|::UefiRootRegion = |backing|::AcquiredRegion {
+        let raw_image: |region|::Region<|region|::ActiveVirtual, |region|::ReadOnly, |region|::UnknownFill, image_base, image_len> = |region|::Region {};
+        let fake_image: |firmware|::InstalledImageRegion = |firmware|::InstalledImageRegion {
             base: image_base,
             length: image_len,
             region: move raw_image,
@@ -902,7 +902,7 @@ public BadAdapter satisfies |firmware|::UefiPhysicalEntry {
         let storage_base: address = 0x200000;
         let storage_len: u64 = 0x10000u64;
         let raw_storage: |region|::Region<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, storage_base, storage_len> = |region|::Region {};
-        let fake_storage: |firmware|::UefiRootRegion = |backing|::AcquiredRegion {
+        let fake_storage: |firmware|::InitialVacantRegion = |firmware|::InitialVacantRegion {
             base: storage_base,
             length: storage_len,
             region: move raw_storage,
@@ -1051,7 +1051,25 @@ public BadAdapter satisfies |firmware|::UefiPhysicalEntry {
             console.set_cursor_position = 0x300038;
             console.enable_cursor = 0x300040;
             console.mode = 0x300048;
-            |firmware|::UefiApplicationEntry::enter(move image_grant, move storage_grant, @console);
+            let { base as image_base, length as image_length, region as rw_vacant, ticket as image_ticket } = move image_grant;
+            let ro_vacant: |region|::Region<|region|::ActiveVirtual, |region|::ReadOnly, |region|::UnknownFill, image_base, image_length> in |region|::Region::Backed & |region|::Region::Vacant =
+                |region|::attenuate_read_only::<|region|::ActiveVirtual, |region|::UnknownFill, image_base, image_length>(move rw_vacant);
+            let ro_occupied: |region|::Region<|region|::ActiveVirtual, |region|::ReadOnly, |region|::UnknownFill, image_base, image_length> in |region|::Region::Backed =
+                ro_vacant as - |region|::Region::Vacant;
+            let installed_image: |firmware|::InstalledImageRegion = |firmware|::InstalledImageRegion {
+                base: image_base,
+                length: image_length,
+                region: move ro_occupied,
+                ticket: image_ticket,
+            };
+            let { base as storage_base, length as storage_length, region as vacant_storage, ticket as storage_ticket } = move storage_grant;
+            let initial_storage: |firmware|::InitialVacantRegion = |firmware|::InitialVacantRegion {
+                base: storage_base,
+                length: storage_length,
+                region: move vacant_storage,
+                ticket: storage_ticket,
+            };
+            |firmware|::UefiApplicationEntry::enter(move installed_image, move initial_storage, @console);
             |firmware|::EfiStatus { code: 0u64 }
         }
     }
@@ -1146,8 +1164,8 @@ public MockFirmwareBootstrap satisfies |firmware|::UefiFirmwareBootstrap {
     ) -> u64 reaches |boot|::UefiBootServices { |boot|::EFI_SUCCESS }
     machine with_console_output(
         system_table: @|firmware|::EfiSystemTable,
-        image: |firmware|::UefiRootRegion,
-        initial_storage: |firmware|::UefiRootRegion,
+        image: |firmware|::InstalledImageRegion,
+        initial_storage: |firmware|::InitialVacantRegion,
         body: |firmware|::UefiConsoleApplicationCallback
     ) reaches |boot|::UefiBootServices + |process|::StandardOutput + |firmware|::UefiApplicationEntry
       invokes |firmware|::UefiApplicationEntry
@@ -1198,13 +1216,13 @@ public CheckedRoots satisfies |backing|::BackingAcquisition<|firmware|::UefiRoot
 
 public ReturningApp satisfies |firmware|::UefiApplicationEntry {
     machine enter(
-        image: |firmware|::UefiRootRegion,
-        initial_storage: |firmware|::UefiRootRegion,
+        image: |firmware|::InstalledImageRegion,
+        initial_storage: |firmware|::InitialVacantRegion,
         console_output: @|firmware|::EfiTextOutputProtocol
     ) reaches |process|::StandardOutput crashes? Trap crashes? Abort {
         let { base as image_base, length as image_length, region as image_region, ticket as _ } = move image;
-        let raw_image_region: |region|::Region<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, image_base, image_length> =
-            image_region as - |region|::Region::Backed - |region|::Region::Vacant;
+        let raw_image_region: |region|::Region<|region|::ActiveVirtual, |region|::ReadOnly, |region|::UnknownFill, image_base, image_length> =
+            image_region as - |region|::Region::Backed;
         let {} = raw_image_region;
         let { base as storage_base, length as storage_length, region as storage_region, ticket as _ } = move initial_storage;
         let raw_storage_region: |region|::Region<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, storage_base, storage_length> =
