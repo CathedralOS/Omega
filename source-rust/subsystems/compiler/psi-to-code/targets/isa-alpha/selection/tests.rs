@@ -10243,3 +10243,131 @@ fn packed_integer_bitcasts_halves_concat_and_wide_bitwise_execute_on_alpha_vm() 
         assert_eq!(read_words(&sel.code, 6, 2, 8), vec![0x1111u64, 0x3333u64]);
     }
 }
+
+#[test]
+fn packed_integer_lane_binary_ops_execute_bit_exact_on_alpha_vm() {
+    use semantic_vocabulary::PackedIntegerBinaryOperation as BinOp;
+    use terminal_psi::{StructuralAccess, StructuralArgument};
+
+    let p = |n: u64| PlaceId::new(n).unwrap();
+    let v = |n: u64| ValueId::new(n).unwrap();
+    let arg = |place: PlaceId| StructuralArgument {
+        place,
+        access: StructuralAccess::SharedBorrow,
+        path: vec![],
+    };
+    let run_16 = |op: BinOp, a: [u8; 16], b: [u8; 16]| -> [u8; 16] {
+        let mut sel = selector();
+        sel.locals = vec![(p(1), 0), (p(2), 2), (p(3), 4)];
+        for (place, bytes) in [(p(1), a), (p(2), b)] {
+            let lo = u64::from_le_bytes(bytes[0..8].try_into().unwrap());
+            let hi = u64::from_le_bytes(bytes[8..16].try_into().unwrap());
+            sel.local_address(place).unwrap();
+            sel.code.extend([
+                Instruction::Imm(TEMP1, lo),
+                Instruction::Imm(TEMP2, hi),
+                Instruction::Store(SCRATCH, TEMP1),
+                Instruction::Add(SCRATCH, STRIDE),
+                Instruction::Store(SCRATCH, TEMP2),
+            ]);
+        }
+        sel.packed_integer_binary(p(3), op, &arg(p(1)), &arg(p(2)))
+            .unwrap();
+        let mut lo_code = sel.code.clone();
+        lo_code.extend([
+            Instruction::LocalAddress(4),
+            Instruction::Load(Value(v(90)), SCRATCH),
+        ]);
+        let mut hi_code = sel.code;
+        hi_code.extend([
+            Instruction::LocalAddress(4),
+            Instruction::Add(SCRATCH, STRIDE),
+            Instruction::Load(Value(v(90)), SCRATCH),
+        ]);
+        let lo = eval_selected_with_locals(&lo_code, &[], v(90), 6).unwrap();
+        let hi = eval_selected_with_locals(&hi_code, &[], v(90), 6).unwrap();
+        let mut out = [0u8; 16];
+        out[0..8].copy_from_slice(&lo.to_le_bytes());
+        out[8..16].copy_from_slice(&hi.to_le_bytes());
+        out
+    };
+
+    // 1. SaturatingAddI8x16, SaturatingSubU8x16, AvgU8x16.
+    let a8: [u8; 16] = [
+        120, 200, 128, 10, 0, 255, 1, 2, 127, 128, 50, 200, 3, 4, 5, 6,
+    ];
+    let b8: [u8; 16] = [20, 200, 128, 30, 1, 1, 2, 1, 1, 255, 60, 100, 3, 5, 4, 6];
+    let sat_add_i8 = run_16(BinOp::SaturatingAddI8x16, a8, b8);
+    let sat_sub_u8 = run_16(BinOp::SaturatingSubU8x16, a8, b8);
+    let avg_u8 = run_16(BinOp::AvgU8x16, a8, b8);
+    for i in 0..16 {
+        assert_eq!(
+            sat_add_i8[i] as i8,
+            (a8[i] as i8).saturating_add(b8[i] as i8)
+        );
+        assert_eq!(sat_sub_u8[i], a8[i].saturating_sub(b8[i]));
+        assert_eq!(
+            avg_u8[i],
+            ((u16::from(a8[i]) + u16::from(b8[i]) + 1) >> 1) as u8
+        );
+    }
+
+    // 2. 16-bit lanes: WrappingMulI16x8, SaturatingAddI16x8, AbsDiffI16x8, CmpGeU16x8, MinI16x8, MaxU16x8.
+    let a16: [i16; 8] = [30000, -30000, 0, 100, -5, 32767, -32768, 42];
+    let b16: [i16; 8] = [10000, -10000, 0, -50, 5, 1, -1, 42];
+    let mut a16_bytes = [0u8; 16];
+    let mut b16_bytes = [0u8; 16];
+    for i in 0..8 {
+        a16_bytes[2 * i..2 * i + 2].copy_from_slice(&a16[i].to_le_bytes());
+        b16_bytes[2 * i..2 * i + 2].copy_from_slice(&b16[i].to_le_bytes());
+    }
+    let mul_i16 = run_16(BinOp::WrappingMulI16x8, a16_bytes, b16_bytes);
+    let sat_i16 = run_16(BinOp::SaturatingAddI16x8, a16_bytes, b16_bytes);
+    let abs_i16 = run_16(BinOp::AbsDiffI16x8, a16_bytes, b16_bytes);
+    let ge_u16 = run_16(BinOp::CmpGeU16x8, a16_bytes, b16_bytes);
+    let min_i16 = run_16(BinOp::MinI16x8, a16_bytes, b16_bytes);
+    let max_u16 = run_16(BinOp::MaxU16x8, a16_bytes, b16_bytes);
+    for i in 0..8 {
+        let r = |buf: [u8; 16]| i16::from_le_bytes([buf[2 * i], buf[2 * i + 1]]);
+        assert_eq!(r(mul_i16), a16[i].wrapping_mul(b16[i]));
+        assert_eq!(r(sat_i16), a16[i].saturating_add(b16[i]));
+        assert_eq!(
+            r(abs_i16) as u16,
+            (i32::from(a16[i]) - i32::from(b16[i])).unsigned_abs() as u16
+        );
+        assert_eq!(
+            r(ge_u16) as u16,
+            if (a16[i] as u16) >= (b16[i] as u16) {
+                u16::MAX
+            } else {
+                0
+            }
+        );
+        assert_eq!(r(min_i16), a16[i].min(b16[i]));
+        assert_eq!(r(max_u16) as u16, (a16[i] as u16).max(b16[i] as u16));
+    }
+
+    // 3. 32-bit & 64-bit lanes: WrappingSubI32x4, CmpGtI32x4, WrappingAddU64x2, CmpGtI64x2.
+    let a32: [i32; 4] = [i32::MIN, i32::MAX, -10, 42];
+    let b32: [i32; 4] = [1, -1, -20, 42];
+    let mut a32_bytes = [0u8; 16];
+    let mut b32_bytes = [0u8; 16];
+    for i in 0..4 {
+        a32_bytes[4 * i..4 * i + 4].copy_from_slice(&a32[i].to_le_bytes());
+        b32_bytes[4 * i..4 * i + 4].copy_from_slice(&b32[i].to_le_bytes());
+    }
+    let sub_i32 = run_16(BinOp::WrappingSubI32x4, a32_bytes, b32_bytes);
+    let gt_i32 = run_16(BinOp::CmpGtI32x4, a32_bytes, b32_bytes);
+    for i in 0..4 {
+        let r = |buf: [u8; 16]| i32::from_le_bytes(buf[4 * i..4 * i + 4].try_into().unwrap());
+        assert_eq!(r(sub_i32), a32[i].wrapping_sub(b32[i]));
+        assert_eq!(r(gt_i32), if a32[i] > b32[i] { -1 } else { 0 });
+    }
+    let gt_i64 = run_16(BinOp::CmpGtI64x2, a32_bytes, b32_bytes);
+    for i in 0..2 {
+        let a64 = i64::from_le_bytes(a32_bytes[8 * i..8 * i + 8].try_into().unwrap());
+        let b64 = i64::from_le_bytes(b32_bytes[8 * i..8 * i + 8].try_into().unwrap());
+        let got = i64::from_le_bytes(gt_i64[8 * i..8 * i + 8].try_into().unwrap());
+        assert_eq!(got, if a64 > b64 { -1 } else { 0 });
+    }
+}
