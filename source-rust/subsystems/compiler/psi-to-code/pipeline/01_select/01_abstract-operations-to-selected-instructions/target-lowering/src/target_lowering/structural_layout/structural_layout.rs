@@ -162,7 +162,12 @@ pub(crate) fn primitive_leaf_projection(
     path: &[StructuralPathSegment],
     declarations: &StructuralLayouts<'_>,
 ) -> Option<PrimitiveProjection> {
-    primitive_access_projection(root, path, declarations, contiguous_primitive_projection)
+    primitive_access_projection(
+        root,
+        path,
+        declarations,
+        contiguous_primitive_store_projection,
+    )
 }
 
 fn primitive_access_projection(
@@ -372,6 +377,59 @@ fn contiguous_primitive_projection(
         | StructuralTypeShape::AtomicCell(_)
         | StructuralTypeShape::TypeParameter => None,
     }
+}
+
+fn contiguous_primitive_store_projection(
+    root: StructuralTypeId,
+    path: &[StructuralPathSegment],
+    declarations: &StructuralLayouts<'_>,
+) -> Option<(ScalarType, u32, Vec<RuntimeIndex>)> {
+    if let Some(leaf) = contiguous_primitive_projection(root, path, declarations) {
+        return Some(leaf);
+    }
+    let (StructuralPathSegment::Field(_), carrier) = path.split_last()? else {
+        return None;
+    };
+    let field = terminal_semantics::runtime_structural_field(
+        StructuralLayoutsDeclarations::new(declarations),
+        root,
+        path,
+    )?;
+    if matches!(
+        field.storage.as_ref(),
+        Some(semantic_vocabulary::AuthoredFieldStorage::Fragmented(_))
+    ) {
+        return None;
+    }
+    let scalar = field.field_type.scalar_type()?;
+    if field
+        .storage
+        .as_ref()
+        .and_then(|storage| storage.stored_scalar())
+        .is_some_and(|stored| stored != scalar)
+    {
+        return None;
+    }
+    let expected_bytes = calling_conventions::terminal_layout::scalar_shape(scalar)
+        .ok()?
+        .byte_size;
+    let (prefix, namespace) =
+        if let Some((StructuralPathSegment::Case(_), prefix)) = carrier.split_last() {
+            (prefix, &carrier[carrier.len() - 1..])
+        } else {
+            (carrier, &[][..])
+        };
+    let (carrier_type, _, carrier_offset, runs) =
+        runtime_projection(root, prefix, declarations).ok()?;
+    let (field_offset, field_bytes) = if namespace.is_empty() {
+        direct_scalar_field_geometry(carrier_type, field.id, scalar, declarations).ok()?
+    } else {
+        static_field_geometry(carrier_type, namespace, field.id, scalar, declarations).ok()?
+    };
+    (field_bytes == expected_bytes)
+        .then(|| carrier_offset.checked_add(field_offset))
+        .flatten()
+        .map(|offset| (scalar, offset, runs))
 }
 
 pub(crate) fn primitive_read_projection(
@@ -1253,3 +1311,98 @@ pub(crate) fn checked_align_up_u32(value: u32, alignment: u32) -> Option<u32> {
 
 #[cfg(test)]
 mod placed_geometry_tests;
+
+#[cfg(test)]
+mod write_only_case_field_tests {
+    use super::*;
+    use semantic_vocabulary::{
+        AuthoredFieldStorage, IntegerSign, IntegerType, StructuralCaseId, StructuralFieldId,
+    };
+    use terminal_psi::{
+        BindingRelevance, StructuralCaseDeclaration, StructuralFieldDeclaration,
+        StructuralFieldType, StructuralMultiplicity, StructuralTypeDeclaration,
+        TerminalIdentityIndex,
+    };
+
+    #[test]
+    fn primitive_leaf_projection_resolves_sum_case_scalar_and_rejects_narrow_storage() {
+        let u64_scalar = ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 64).unwrap());
+        let u8_scalar = ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 8).unwrap());
+        let sum_id = StructuralTypeId::new(1).unwrap();
+        let case_id = StructuralCaseId::new(1).unwrap();
+        let sum_decl = StructuralTypeDeclaration {
+            declaration_identity: Default::default(),
+            id: sum_id,
+            identity: TerminalIdentityIndex(1),
+            shape: StructuralTypeShape::Sum {
+                cases: vec![
+                    StructuralCaseDeclaration {
+                        declaration_identity: Default::default(),
+                        id: case_id,
+                        identity: TerminalIdentityIndex(2),
+                        fields: vec![
+                            StructuralFieldDeclaration {
+                                declaration_identity: Default::default(),
+                                inline_carrier: None,
+                                id: StructuralFieldId::new(1).unwrap(),
+                                identity: TerminalIdentityIndex(3),
+                                relevance: BindingRelevance::Relevant,
+                                field_type: StructuralFieldType::Scalar(u64_scalar),
+                                storage: None,
+                            },
+                            StructuralFieldDeclaration {
+                                declaration_identity: Default::default(),
+                                inline_carrier: None,
+                                id: StructuralFieldId::new(2).unwrap(),
+                                identity: TerminalIdentityIndex(4),
+                                relevance: BindingRelevance::Relevant,
+                                field_type: StructuralFieldType::Scalar(u64_scalar),
+                                storage: Some(AuthoredFieldStorage::Scalar {
+                                    byte_offset: 16,
+                                    stored_scalar: Some(u8_scalar),
+                                }),
+                            },
+                        ],
+                    },
+                    StructuralCaseDeclaration {
+                        declaration_identity: Default::default(),
+                        id: StructuralCaseId::new(2).unwrap(),
+                        identity: TerminalIdentityIndex(5),
+                        fields: Vec::new(),
+                    },
+                ],
+            },
+            requires: Vec::new(),
+            quotient_carrier: None,
+            owns_linear_claim: false,
+            no_code_affine_cleanup: true,
+            multiplicity: StructuralMultiplicity::Unrestricted,
+            descriptor_cleanup: false,
+            has_erased_lifetimes: false,
+            nominal_cleanup: None,
+            scalar_restriction: None,
+        };
+        let declarations = StructuralLayouts::new([&sum_decl]).unwrap();
+        let layout = structural_sum_layout(sum_id, &declarations).unwrap();
+        let direct_path = [
+            StructuralPathSegment::Case(case_id),
+            StructuralPathSegment::Field(TerminalIdentityIndex(3)),
+        ];
+        let projection = primitive_leaf_projection(sum_id, &direct_path, &declarations)
+            .expect("direct u64 sum case field should project for write-only primitive store");
+        assert_eq!(projection.scalar, u64_scalar);
+        assert_eq!(
+            projection.leaf.byte_offset,
+            layout.cases[0].fields[0].byte_offset
+        );
+
+        let mismatched_path = [
+            StructuralPathSegment::Case(case_id),
+            StructuralPathSegment::Field(TerminalIdentityIndex(4)),
+        ];
+        assert!(
+            primitive_leaf_projection(sum_id, &mismatched_path, &declarations).is_none(),
+            "custom stored_scalar conversion must not lower via plain WriteOnlyPrimitiveStore"
+        );
+    }
+}
