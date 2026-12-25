@@ -570,15 +570,20 @@ public machine retain_field_relation(
         |tside|::type_kind(@typed.pool, typed.expr_types[left]) != |tside|::TY_KIND_INT -> false,
         !|data_bounds|::projection(tables, resolved, typed, prepared, left, subject, @mutable first) -> false,
         !|data_bounds|::projection(tables, resolved, typed, prepared, right, subject, @mutable second) -> false,
-        first.depth != 1 || second.depth != 1 || first.offsets[0] == second.offsets[0] -> false,
+        first.depth != 1 || (second.depth != 1 && !(ordered && second.depth == 2)) -> false,
+        second.depth == 1 && first.offsets[0] == second.offsets[0] -> false,
+        second.depth == 2 && ((second.offsets[0] as u64) >= 65534u64 || (second.offsets[1] as u64) >= 65534u64) -> false,
         _ -> {
             first.sufficient_case = variant;
             match ordered {
                 true -> {
-                    first.ordered_field = (second.offsets[0] as u64) + 1;
+                    first.ordered_field = match second.depth == 2u64 {
+                        true -> ((second.offsets[1] as u64) + 1u64) | (((second.offsets[0] as u64) + 1u64) << 16u64),
+                        false -> (second.offsets[0] as u64) + 1u64
+                    };
                 },
                 false -> {
-                    first.equal_field = (second.offsets[0] as u64) + 1;
+                    first.equal_field = (second.offsets[0] as u64) + 1u64;
                 }
             };
             |data_bounds|::retain(program, first);
@@ -814,7 +819,7 @@ public machine narrow(
             let kind: u8 = |tside|::type_kind(@typed.pool, ty);
             let width: u64 = integer_bit_width(typed, ty);
             let is_float: bool8 = ty == |tside|::TYPE_F32 || ty == |tside|::TYPE_F64;
-            let scalar_ok: bool8 = (kind == |tside|::TY_KIND_INT && width > 0 && width <= 64) || (!length && !(bound in ParameterBound::Exclusion)
+            let scalar_ok: bool8 = (kind == |tside|::TY_KIND_INT && width > 0 && (width <= 64 || width == 128)) || (!length && !(bound in ParameterBound::Exclusion)
                 && (kind == |tside|::TY_KIND_BOOL || is_float));
             let deref_conflict: bool8 = returned && deref && owner < |ir|::MAX_LOWERED_MACHINES && |ir|::deref_ensure_at(program, owner).param_local != 0u32
                 && (|ir|::deref_ensure_at(program, owner).param_local as u64) != id;
@@ -1034,6 +1039,7 @@ public machine intersect(
                 false -> |ir|::EntryRange::Unrestricted
             }
         },
+        kind == |tside|::TY_KIND_INT && width == 128 -> intersect_i128_carrier(typed, ty, prior, lower, upper, strict, endpoint),
         kind != |tside|::TY_KIND_INT || width == 0 || width > 64 -> |ir|::EntryRange::Unrestricted,
         _ -> {
             let mask: u64 = |bits|::bit_width_mask_u64(width);
@@ -1107,6 +1113,58 @@ public machine param_index_of(
             match declared >= first && position < parameters.count {
                 true -> position,
                 false -> 4294967295u32
+            }
+        }
+    }
+}
+
+machine intersect_i128_carrier(
+    typed: @|tside|::TypedSyntaxSideTable,
+    ty: u32,
+    prior: |ir|::EntryRange,
+    lower: bool8,
+    upper: bool8,
+    strict: bool8,
+    endpoint: i128
+) -> |ir|::EntryRange {
+    let signed: bool8 = |tside|::type_data_a(@typed.pool, ty) == 1u32;
+    let i128_max: i128 = 170141183460469231731687303715884105727i128;
+    let i128_min: i128 = -170141183460469231731687303715884105727i128 -% 1i128;
+    let base_low: i128 = match signed {
+        true -> i128_min,
+        false -> 0i128
+    };
+    let low: i128 = match prior {
+        |ir|::EntryRange::Bounded { minimum,.. } -> minimum,
+        _ -> base_low
+    };
+    let high: i128 = match prior {
+        |ir|::EntryRange::Bounded { maximum,.. } -> maximum,
+        _ -> i128_max
+    };
+    let bad_lower: bool8 = lower && strict && endpoint == i128_max;
+    let bad_upper: bool8 = upper && strict && endpoint == i128_min;
+    let bad_unsigned: bool8 = !signed && endpoint < 0i128;
+    transition bad_lower || bad_upper || bad_unsigned {
+        true -> |ir|::EntryRange::Unrestricted,
+        false -> {
+            let step: i128 = match strict {
+                true -> 1i128,
+                false -> 0i128
+            };
+            let cand_low: i128 = endpoint +% step;
+            let cand_high: i128 = endpoint -% step;
+            let minimum: i128 = match lower && cand_low > low {
+                true -> cand_low,
+                false -> low
+            };
+            let maximum: i128 = match upper && cand_high < high {
+                true -> cand_high,
+                false -> high
+            };
+            match minimum <= maximum && (signed || minimum >= 0i128) {
+                true -> |ir|::EntryRange::Bounded { minimum: minimum, maximum: maximum },
+                false -> |ir|::EntryRange::Unrestricted
             }
         }
     }

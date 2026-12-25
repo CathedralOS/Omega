@@ -450,6 +450,7 @@ public machine natural(
         slot >= prepared.expr_const.length -> -1,
         prepared.expr_const[slot].kind == |pside|::CONST_UINT -> prepared.expr_const[slot].u64_val as i128,
         prepared.expr_const[slot].kind == |pside|::CONST_INT -> prepared.expr_const[slot].i64_val as i128,
+        prepared.expr_const[slot].kind == |pside|::CONST_INTEGER128 && prepared.expr_const[slot].i64_val == 0i64 -> prepared.expr_const[slot].u64_val as i128,
         _ -> -1
     }
 }
@@ -2624,8 +2625,22 @@ public machine retain_linear_relation(
             true -> false,
             false ->
                 match {
-                    // Case 0: `a + C1 <= r - C2` (or `<`) -> `Window` / `SubConstUpper` with `C1 + C2 (+ 1)`
-                    carrier == |tside|::TYPE_U64 && !is_eq && !lt.is_sub && lt.var_a.local != 0u32 && lt.var_b.local == 0u32 && !lt.var_a.is_length && lt.var_a.field == 0u32 && lt.constant > 0u64 && rt.is_sub && rt.var_a.local != 0u32 && rt.sub_var.local == 0u32 && rt.var_a.field == 0u32 && rt.constant > 0u64 && lt.constant <= 18446744073709551615u64 - rt.constant && (!strict || lt.constant + rt.constant < 18446744073709551615u64) -> {
+                    // Case -1: Record-field equality (`a.f == b.g`) -> `LinearRelation(equal: true)`
+                    is_eq && !lt.is_sub && !rt.is_sub && lt.var_a.local != 0u32 && lt.var_b.local == 0u32 && lt.constant == 0u64 && rt.var_a.local != 0u32 && rt.var_b.local == 0u32 && rt.constant == 0u64 && (lt.var_a.field != 0u32 || rt.var_a.field != 0u32) ->
+                        retain_guard(
+                            program,
+                            target,
+                            carrier,
+                            |ir|::ScalarGuard::LinearRelation {
+                                left_a: lt.var_a,
+                                left_b: |ir|::GuardSubject { .. },
+                                right: rt.var_a,
+                                right_const: 0u64,
+                                equal: true
+                            }
+                        ),
+                    // Case 0: `a + C1 <= r - C2` (or `a < r - C2`) -> `Window` / `SubConstUpper` with `C1 + C2 (+ 1)`
+                    carrier == |tside|::TYPE_U64 && !is_eq && !lt.is_sub && lt.var_a.local != 0u32 && lt.var_b.local == 0u32 && !lt.var_a.is_length && lt.var_a.field == 0u32 && (lt.constant > 0u64 || strict) && rt.is_sub && rt.var_a.local != 0u32 && rt.sub_var.local == 0u32 && rt.var_a.field == 0u32 && rt.constant > 0u64 && lt.constant <= 18446744073709551615u64 - rt.constant && (!strict || lt.constant + rt.constant < 18446744073709551615u64) -> {
                         let total: u64 = match strict {
                             true -> lt.constant + rt.constant + 1u64,
                             false -> lt.constant + rt.constant
