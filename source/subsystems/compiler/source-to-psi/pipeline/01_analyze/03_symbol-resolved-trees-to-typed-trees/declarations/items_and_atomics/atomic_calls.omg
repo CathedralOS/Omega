@@ -294,6 +294,70 @@ public machine select_atomic_store_statement(
     }
 }
 
+machine saturating_inc_u32(
+    value: u32
+) -> u32 {
+    match value < 4294967295u32 {
+        true -> value + 1u32,
+        false -> value
+    }
+}
+
+machine apply_atomic_selection_row(
+    operation: u8,
+    event_handle: u32,
+    occ: u64,
+    row: AtomicSelectionRow,
+    selections: @mutable [AtomicSelectionRow],
+    finalized: u32,
+    attached: u32
+) -> AtomicPublishOutcome
+    requires occ < selections.length {
+    match row.target_kind {
+        2u8 ->
+            match row.intrinsic_op == operation {
+                true -> {
+                    selections[occ] = AtomicSelectionRow {
+                        kind: row.kind,
+                        span: row.span,
+                        target_kind: row.target_kind,
+                        intrinsic_op: row.intrinsic_op,
+                        attached_event: event_handle
+                    };
+                    AtomicPublishOutcome {
+                        status: 0u8,
+                        finalized_count: finalized,
+                        attached_count: saturating_inc_u32(attached)
+                    }
+                },
+                false -> AtomicPublishOutcome {
+                        status: 2u8,
+                        finalized_count: finalized,
+                        attached_count: attached
+                    }
+            },
+        1u8 -> {
+            selections[occ] = AtomicSelectionRow {
+                kind: row.kind,
+                span: row.span,
+                target_kind: 2u8,
+                intrinsic_op: operation,
+                attached_event: event_handle
+            };
+            AtomicPublishOutcome {
+                status: 0u8,
+                finalized_count: saturating_inc_u32(finalized),
+                attached_count: saturating_inc_u32(attached)
+            }
+        },
+        _ -> AtomicPublishOutcome {
+                status: 2u8,
+                finalized_count: finalized,
+                attached_count: attached
+            }
+    }
+}
+
 public machine publish_atomic_call_selection(
     operation: u8,
     call_span: u32,
@@ -328,54 +392,23 @@ public machine publish_atomic_call_selection(
                         let row: AtomicSelectionRow = selections[occ];
                         match row.kind == 1u8 && row.span == call_span {
                             false -> walk(operation, call_span, event_handle, occurrences, selections, position + 1u64, finalized, attached),
-                            true ->
-                                match row.target_kind {
-                                    2u8 ->
-                                        match row.intrinsic_op == operation {
-                                            true -> {
-                                                selections[occ] = AtomicSelectionRow {
-                                                    kind: row.kind,
-                                                    span: row.span,
-                                                    target_kind: row.target_kind,
-                                                    intrinsic_op: row.intrinsic_op,
-                                                    attached_event: event_handle
-                                                };
-                                                let next_att: u32 = match attached < 4294967295u32 {
-                                                    true -> attached + 1u32,
-                                                    false -> attached
-                                                };
-                                                walk(operation, call_span, event_handle, occurrences, selections, position + 1u64, finalized, next_att)
-                                            },
-                                            false -> AtomicPublishOutcome {
-                                                    status: 2u8,
-                                                    finalized_count: finalized,
-                                                    attached_count: attached
-                                                }
-                                        },
-                                    1u8 -> {
-                                        selections[occ] = AtomicSelectionRow {
-                                            kind: row.kind,
-                                            span: row.span,
-                                            target_kind: 2u8,
-                                            intrinsic_op: operation,
-                                            attached_event: event_handle
-                                        };
-                                        let next_fin: u32 = match finalized < 4294967295u32 {
-                                            true -> finalized + 1u32,
-                                            false -> finalized
-                                        };
-                                        let next_att: u32 = match attached < 4294967295u32 {
-                                            true -> attached + 1u32,
-                                            false -> attached
-                                        };
-                                        walk(operation, call_span, event_handle, occurrences, selections, position + 1u64, next_fin, next_att)
-                                    },
-                                    _ -> AtomicPublishOutcome {
-                                            status: 2u8,
-                                            finalized_count: finalized,
-                                            attached_count: attached
-                                        }
+                            true -> {
+                                let step: AtomicPublishOutcome = apply_atomic_selection_row(operation, event_handle, occ, row, selections, finalized, attached);
+                                match step.status == 0u8 {
+                                    true ->
+                                        walk(
+                                            operation,
+                                            call_span,
+                                            event_handle,
+                                            occurrences,
+                                            selections,
+                                            position + 1u64,
+                                            step.finalized_count,
+                                            step.attached_count
+                                        ),
+                                    false -> step
                                 }
+                            }
                         }
                     }
                 }
