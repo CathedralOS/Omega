@@ -349,9 +349,9 @@ machine emit_hosted_image_impl(
                         text_len: workspace.pending_length,
                         encoded_count: workspace.pending_encoded
                     };
-                    // Each block writes the prefix it reads, so one table serves the batch.
-                    mutable flag_events: [u8; |bound_ir|::MAX_BOUND_INSTRUCTIONS];
-                    let after_fns: |text|::EncodeCursor = encode_all_functions(
+                    // Tier stack storage for x86-64 flag events: 1 B on AArch64, 2 KiB for <= 2048
+                    // instructions (99% of batches), and full 48 KiB only for larger batches.
+                    let after_fns: |text|::EncodeCursor = encode_all_functions_tiered(
                         text_store,
                         bound,
                         bf_functions,
@@ -363,11 +363,9 @@ machine emit_hosted_image_impl(
                         bf_arg_rows,
                         selected_profile,
                         granule.value,
-                        0u64,
                         bound.function_count,
                         first,
                         init_cursor,
-                        @mutable flag_events[..],
                         workspace,
                         functions,
                         function_offsets,
@@ -484,6 +482,158 @@ machine emit_hosted_image_impl(
         }
     }
 
+    machine encode_all_functions_tiered(
+        text_store: @mutable [u8],
+        prog: @|bound_ir|::BoundFramedMachineProgram,
+        bf_functions: @[|bound_ir|::BoundFunctionEntry],
+        bf_parameter_moves: @[|bound_ir|::ParameterMove],
+        bf_blocks: @[|bound_ir|::BoundBlockEntry],
+        bf_instructions: @[|bound_ir|::BoundInstructionEntry],
+        bf_terminators: @[|bound_ir|::BoundTerminatorEntry],
+        bf_trapping: @[|bound_ir|::TrappingInteger],
+        bf_arg_rows: @[|bound_ir|::CallArgument],
+        profile: u8,
+        probe_interval: u64,
+        fn_count: u64,
+        base: u64,
+        cursor: |text|::EncodeCursor,
+        ws: @mutable |pipeline|::EmitScratch,
+        functions: @mutable [|physical|::PhysicalStackFunction],
+        function_offsets: @mutable [u32],
+        slot_calls: @mutable [|thk|::SlotCallSite],
+        call_patch_offsets: @mutable [u32],
+        calls: @mutable [|physical|::PhysicalStackCall],
+        block_ids: @mutable [u64],
+        block_offsets: @mutable [u64],
+        patch_text_offsets: @mutable [u64],
+        patch_target_blocks: @mutable [u64],
+        patch_kinds: @mutable [u8],
+        patch_cond_codes: @mutable [u8],
+        flags_dead_after_cache: @mutable [u8]
+    ) -> |text|::EncodeCursor
+        requires fn_count <= |bound_ir|::MAX_BOUND_FUNCTIONS
+            && base <= functions.length
+            && fn_count <= functions.length - base
+            && base <= function_offsets.length
+            && fn_count <= function_offsets.length - base
+            && prog.instruction_count <= |bound_ir|::MAX_BOUND_INSTRUCTIONS
+        requires bf_functions.length == |bound_ir|::MAX_BOUND_FUNCTIONS
+        requires bf_parameter_moves.length == |bound_ir|::MAX_BOUND_FUNCTIONS * |bound_ir|::MAX_PARAMETERS
+        requires bf_blocks.length == |bound_ir|::MAX_BOUND_BLOCKS
+        requires bf_instructions.length == |bound_ir|::MAX_BOUND_INSTRUCTIONS
+        requires bf_terminators.length == |bound_ir|::MAX_BOUND_BLOCKS
+        requires bf_trapping.length == |bound_ir|::MAX_BOUND_TRAPPING
+        requires bf_arg_rows.length == |bound_ir|::MAX_BOUND_INSTRUCTIONS {
+        transition prog.target_arch != |bound_ir|::BOUND_ARCH_X86_64 {
+            true -> {
+                mutable unused_events: [u8; 1];
+                encode_all_functions(
+                    text_store,
+                    prog,
+                    bf_functions,
+                    bf_parameter_moves,
+                    bf_blocks,
+                    bf_instructions,
+                    bf_terminators,
+                    bf_trapping,
+                    bf_arg_rows,
+                    profile,
+                    probe_interval,
+                    0u64,
+                    fn_count,
+                    base,
+                    cursor,
+                    @mutable unused_events[..],
+                    ws,
+                    functions,
+                    function_offsets,
+                    slot_calls,
+                    call_patch_offsets,
+                    calls,
+                    block_ids,
+                    block_offsets,
+                    patch_text_offsets,
+                    patch_target_blocks,
+                    patch_kinds,
+                    patch_cond_codes,
+                    flags_dead_after_cache
+                )
+            },
+            false -> {
+                transition prog.instruction_count <= 2048u64 {
+                    true -> {
+                        mutable fast_events: [u8; 2048];
+                        encode_all_functions(
+                            text_store,
+                            prog,
+                            bf_functions,
+                            bf_parameter_moves,
+                            bf_blocks,
+                            bf_instructions,
+                            bf_terminators,
+                            bf_trapping,
+                            bf_arg_rows,
+                            profile,
+                            probe_interval,
+                            0u64,
+                            fn_count,
+                            base,
+                            cursor,
+                            @mutable fast_events[..],
+                            ws,
+                            functions,
+                            function_offsets,
+                            slot_calls,
+                            call_patch_offsets,
+                            calls,
+                            block_ids,
+                            block_offsets,
+                            patch_text_offsets,
+                            patch_target_blocks,
+                            patch_kinds,
+                            patch_cond_codes,
+                            flags_dead_after_cache
+                        )
+                    },
+                    false -> {
+                        mutable full_events: [u8; |bound_ir|::MAX_BOUND_INSTRUCTIONS];
+                        encode_all_functions(
+                            text_store,
+                            prog,
+                            bf_functions,
+                            bf_parameter_moves,
+                            bf_blocks,
+                            bf_instructions,
+                            bf_terminators,
+                            bf_trapping,
+                            bf_arg_rows,
+                            profile,
+                            probe_interval,
+                            0u64,
+                            fn_count,
+                            base,
+                            cursor,
+                            @mutable full_events[..],
+                            ws,
+                            functions,
+                            function_offsets,
+                            slot_calls,
+                            call_patch_offsets,
+                            calls,
+                            block_ids,
+                            block_offsets,
+                            patch_text_offsets,
+                            patch_target_blocks,
+                            patch_kinds,
+                            patch_cond_codes,
+                            flags_dead_after_cache
+                        )
+                    }
+                }
+            }
+        }
+    }
+
     machine encode_all_functions(
         text_store: @mutable [u8],
         prog: @|bound_ir|::BoundFramedMachineProgram,
@@ -521,7 +671,7 @@ machine emit_hosted_image_impl(
             && fn_count <= functions.length - base
             && base <= function_offsets.length
             && fn_count <= function_offsets.length - base
-            && flag_events.length == |bound_ir|::MAX_BOUND_INSTRUCTIONS
+            && (prog.target_arch != |bound_ir|::BOUND_ARCH_X86_64 || flag_events.length >= prog.instruction_count)
         requires bf_functions.length == |bound_ir|::MAX_BOUND_FUNCTIONS
         requires bf_parameter_moves.length == |bound_ir|::MAX_BOUND_FUNCTIONS * |bound_ir|::MAX_PARAMETERS
         requires bf_blocks.length == |bound_ir|::MAX_BOUND_BLOCKS
@@ -816,7 +966,7 @@ machine emit_hosted_image_impl(
             && blen <= flags_dead_after_cache.length
             && bstart <= |bound_ir|::MAX_BOUND_BLOCKS
             && blen <= |bound_ir|::MAX_BOUND_BLOCKS - bstart
-            && flag_events.length == |bound_ir|::MAX_BOUND_INSTRUCTIONS
+            && (prog.target_arch != |bound_ir|::BOUND_ARCH_X86_64 || flag_events.length >= prog.instruction_count)
         requires bf_functions.length == |bound_ir|::MAX_BOUND_FUNCTIONS
         requires bf_parameter_moves.length == |bound_ir|::MAX_BOUND_FUNCTIONS * |bound_ir|::MAX_PARAMETERS
         requires bf_blocks.length == |bound_ir|::MAX_BOUND_BLOCKS
@@ -845,7 +995,8 @@ machine emit_hosted_image_impl(
                             encoded_count: cursor.encoded_count
                         },
                     false -> {
-                        match prog.target_arch == |bound_ir|::BOUND_ARCH_X86_64 {
+                        let use_flag_events: bool8 = prog.target_arch == |bound_ir|::BOUND_ARCH_X86_64 && ilen <= flag_events.length;
+                        match use_flag_events {
                             true -> |x86_flags|::events(@bf_instructions[istart..istart + ilen], @mutable flag_events[..ilen], 0),
                             false -> {}
                         };
@@ -860,9 +1011,15 @@ machine emit_hosted_image_impl(
                             @mutable flags_dead_after_cache[..blen]
                         );
                         let call_patches_before: u64 = ws.call_patch_count;
+                        let scratch_regs: |bound_ir|::SpillRegisters = |bound_ir|::spill_registers(prog.target_arch);
+                        let events_len: u64 = match use_flag_events {
+                            true -> ilen,
+                            false -> 0u64
+                        };
                         let raw_after_insts: |text|::EncodeCursor = encode_block_insts(
                             text_store,
-                            @flag_events[..ilen],
+                            @flag_events[..events_len],
+                            scratch_regs,
                             dead,
                             |flags|::FlagsLivenessCursor { .. },
                             prog,
@@ -1032,6 +1189,7 @@ machine emit_hosted_image_impl(
     machine encode_block_insts(
         text_store: @mutable [u8],
         events: @[u8],
+        scratch: |bound_ir|::SpillRegisters,
         flags_dead_at_end: bool8,
         flags_cursor: |flags|::FlagsLivenessCursor,
         prog: @|bound_ir|::BoundFramedMachineProgram,
@@ -1053,7 +1211,10 @@ machine emit_hosted_image_impl(
         call_patch_offsets: @mutable [u32],
         calls: @mutable [|physical|::PhysicalStackCall]
     ) -> |text|::EncodeCursor
-        requires events.length == ilen && ioffset <= ilen && istart <= |bound_ir|::MAX_BOUND_INSTRUCTIONS && ilen <= |bound_ir|::MAX_BOUND_INSTRUCTIONS - istart
+        requires (events.length == ilen || prog.target_arch != |bound_ir|::BOUND_ARCH_X86_64)
+            && ioffset <= ilen
+            && istart <= |bound_ir|::MAX_BOUND_INSTRUCTIONS
+            && ilen <= |bound_ir|::MAX_BOUND_INSTRUCTIONS - istart
         requires bf_functions.length == |bound_ir|::MAX_BOUND_FUNCTIONS
         requires bf_parameter_moves.length == |bound_ir|::MAX_BOUND_FUNCTIONS * |bound_ir|::MAX_PARAMETERS
         requires bf_blocks.length == |bound_ir|::MAX_BOUND_BLOCKS
@@ -1119,6 +1280,7 @@ machine emit_hosted_image_impl(
                                         encode_block_insts(
                                             text_store,
                                             events,
+                                            scratch,
                                             flags_dead_at_end,
                                             flags_cursor,
                                             prog,
@@ -1167,6 +1329,7 @@ machine emit_hosted_image_impl(
                                         encode_block_insts(
                                             text_store,
                                             events,
+                                            scratch,
                                             flags_dead_at_end,
                                             flags_cursor,
                                             prog,
@@ -1216,6 +1379,7 @@ machine emit_hosted_image_impl(
                                         encode_block_insts(
                                             text_store,
                                             events,
+                                            scratch,
                                             flags_dead_at_end,
                                             flags_cursor,
                                             prog,
@@ -1241,7 +1405,6 @@ machine emit_hosted_image_impl(
                             },
                             false -> {
                                 let inst: @|bound_ir|::BoundInstructionEntry = @bf_instructions[islot];
-                                let scratch: |bound_ir|::SpillRegisters = |bound_ir|::spill_registers(prog.target_arch);
                                 // Packed transfers reserve the right reload register for
                                 // the byte loop. The value uses the separate result register
                                 // on both a spilled load and a spilled store.
@@ -1455,6 +1618,7 @@ machine emit_hosted_image_impl(
                                                         encode_block_insts(
                                                             text_store,
                                                             events,
+                                                            scratch,
                                                             flags_dead_at_end,
                                                             live.cursor,
                                                             prog,
