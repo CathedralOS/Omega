@@ -19,11 +19,7 @@ machine mode_bits(
     mode: i64
 ) -> u32
     reaches none {
-    let masked: i64 = mode & 4095i64;
-    match masked >= 0i64 && masked <= 4095i64 {
-        true -> masked as u32,
-        false -> 0u32
-    }
+    (mode & 4095i64) as u32
 }
 
 machine i64_bits(
@@ -695,8 +691,7 @@ machine compare_bytes_loop(
         cursor == right_len -> 1i8,
         left[left_offset + cursor] < right[right_offset + cursor] -> -1i8,
         left[left_offset + cursor] > right[right_offset + cursor] -> 1i8,
-        cursor + 1u64 <= right_len -> compare_bytes_loop(left, left_offset, left_len, right, right_offset, right_len, cursor + 1u64),
-        _ -> 1i8
+        _ -> compare_bytes_loop(left, left_offset, left_len, right, right_offset, right_len, cursor + 1u64)
     }
 }
 
@@ -1095,13 +1090,8 @@ machine remove_lock_holder(
                             true -> {
                                 let old_free: u64 = fs.free_lock_head;
                                 let locks_mut: @mutable [LockHolder] = |db|::as_mut_slice::<LockHolder>(@mutable fs.locks);
-                                match curr < locks_mut.length {
-                                    true -> {
-                                        locks_mut[curr] = LockHolder { in_use: false, description_id: 0u64, next: old_free };
-                                        fs.free_lock_head = curr;
-                                    },
-                                    false -> {}
-                                };
+                                locks_mut[curr] = LockHolder { in_use: false, description_id: 0u64, next: old_free };
+                                fs.free_lock_head = curr;
                                 match prev == NONE_INDEX {
                                     true -> next_slot,
                                     false -> {
@@ -1185,13 +1175,8 @@ machine close_description(
                 },
                 false -> {
                     let descs_mut: @mutable [Description] = |db|::as_mut_slice::<Description>(@mutable fs.descriptions);
-                    match description_id < descs_mut.length {
-                        true -> {
-                            descs_mut[description_id] = Description { in_use: false, .. };
-                            _ = |db|::push_in_place::<u64>(@mutable fs.free_descriptions, description_id);
-                        },
-                        false -> {}
-                    };
+                    descs_mut[description_id] = Description { in_use: false, .. };
+                    _ = |db|::push_in_place::<u64>(@mutable fs.free_descriptions, description_id);
                     let nodes_mut: @mutable [Node] = |db|::as_mut_slice::<Node>(@mutable fs.nodes);
                     match node_id < nodes_mut.length && nodes_mut[node_id].kind != NODE_KIND_FREE {
                         true -> {
@@ -1573,13 +1558,8 @@ machine unlink_entry(
                                 $removed_out = entry.node_id;
                                 let old_free: u64 = fs.free_entry_head;
                                 let entries_mut: @mutable [DirEntry] = |db|::as_mut_slice::<DirEntry>(@mutable fs.entries);
-                                match curr < entries_mut.length {
-                                    true -> {
-                                        entries_mut[curr] = DirEntry { in_use: false, next: old_free, .. };
-                                        fs.free_entry_head = curr;
-                                    },
-                                    false -> {}
-                                };
+                                entries_mut[curr] = DirEntry { in_use: false, next: old_free, .. };
+                                fs.free_entry_head = curr;
                                 match prev == NONE_INDEX {
                                     true -> entry.next,
                                     false -> {
@@ -2860,22 +2840,12 @@ public machine close(
                     match entry.kind {
                         1u8 -> {
                             let guests_mut: @mutable [GuestSlot] = |db|::as_mut_slice::<GuestSlot>(@mutable fs.guests);
-                            match slot < guests_mut.length {
-                                true -> {
-                                    guests_mut[slot] = GuestSlot { kind: GUEST_FREE, description_id: 0u64 };
-                                },
-                                false -> {}
-                            };
+                            guests_mut[slot] = GuestSlot { kind: GUEST_FREE, description_id: 0u64 };
                             0i64
                         },
                         2u8 -> {
                             let guests_mut: @mutable [GuestSlot] = |db|::as_mut_slice::<GuestSlot>(@mutable fs.guests);
-                            match slot < guests_mut.length {
-                                true -> {
-                                    guests_mut[slot] = GuestSlot { kind: GUEST_FREE, description_id: 0u64 };
-                                },
-                                false -> {}
-                            };
+                            guests_mut[slot] = GuestSlot { kind: GUEST_FREE, description_id: 0u64 };
                             close_description(fs, entry.description_id);
                             0i64
                         },
@@ -3042,13 +3012,8 @@ machine transfer_in(
                                     let now_sec: i64 = fs.clock_sec;
                                     let now_nsec: i64 = fs.clock_nsec;
                                     let nodes_mut: @mutable [Node] = |db|::as_mut_slice::<Node>(@mutable fs.nodes);
-                                    match open.node_id < nodes_mut.length {
-                                        true -> {
-                                            nodes_mut[open.node_id].accessed_sec = now_sec;
-                                            nodes_mut[open.node_id].accessed_nsec = now_nsec;
-                                        },
-                                        false -> {}
-                                    };
+                                    nodes_mut[open.node_id].accessed_sec = now_sec;
+                                    nodes_mut[open.node_id].accessed_nsec = now_nsec;
                                     match !positioned {
                                         true -> advance_desc_offset(fs, desc_slot.index, offset +| count),
                                         false -> {}
@@ -4246,12 +4211,7 @@ public machine flock(
                             },
                             false -> {
                                 let nodes_mut: @mutable [Node] = |db|::as_mut_slice::<Node>(@mutable fs.nodes);
-                                match node_id < nodes_mut.length {
-                                    true -> {
-                                        nodes_mut[node_id].flock_kind = requested;
-                                    },
-                                    false -> {}
-                                };
+                                nodes_mut[node_id].flock_kind = requested;
                                 0i64
                             }
                         }
@@ -4417,12 +4377,7 @@ machine read_directory_entries(
                                     },
                                 false -> {
                                     let descs_mut: @mutable [Description] = |db|::as_mut_slice::<Description>(@mutable fs.descriptions);
-                                    match desc_slot.index < descs_mut.length {
-                                        true -> {
-                                            descs_mut[desc_slot.index].offset = position;
-                                        },
-                                        false -> {}
-                                    };
+                                    descs_mut[desc_slot.index].offset = position;
                                     DirentriesOutcome {
                                         errno: 0i64,
                                         bytes_written: written,
@@ -4647,39 +4602,34 @@ machine read_directory_entries(
             true -> 21u64,
             false -> 19u64
         };
-        transition offset <= output.length {
+        transition rec_len >= 24u64 && header <= rec_len {
             false -> {},
             true -> {
-                transition rec_len >= 24u64 && header <= rec_len && rec_len <= output.length - offset {
+                transition name_off <= name_buf.length && name_len <= name_buf.length - name_off && name_len <= rec_len - header {
                     false -> {},
                     true -> {
-                        transition name_off <= name_buf.length && name_len <= name_buf.length - name_off && name_len <= rec_len - header {
-                            false -> {},
+                        let record: @mutable [u8] = @mutable output[offset..offset + rec_len];
+                        let u16_len: u16 = match rec_len <= 65535u64 {
+                            true -> rec_len as u16,
+                            false -> 65535u16
+                        };
+                        let u16_name: u16 = match name_len <= 65535u64 {
+                            true -> name_len as u16,
+                            false -> 65535u16
+                        };
+                        put_u64_le(record, 0u64, child_id +| 1u64);
+                        put_u64_le(record, 8u64, next_off);
+                        put_u16_le(record, 16u64, u16_len);
+                        match darwin_format {
                             true -> {
-                                let record: @mutable [u8] = @mutable output[offset..offset + rec_len];
-                                let u16_len: u16 = match rec_len <= 65535u64 {
-                                    true -> rec_len as u16,
-                                    false -> 65535u16
-                                };
-                                let u16_name: u16 = match name_len <= 65535u64 {
-                                    true -> name_len as u16,
-                                    false -> 65535u16
-                                };
-                                put_u64_le(record, 0u64, child_id +| 1u64);
-                                put_u64_le(record, 8u64, next_off);
-                                put_u16_le(record, 16u64, u16_len);
-                                match darwin_format {
-                                    true -> {
-                                        put_u16_le(record, 18u64, u16_name);
-                                        record[20u64] = kind;
-                                    },
-                                    false -> {
-                                        record[18u64] = kind;
-                                    }
-                                };
-                                copy_bytes_loop(record, header, name_buf, name_off, name_len, 0u64);
+                                put_u16_le(record, 18u64, u16_name);
+                                record[20u64] = kind;
+                            },
+                            false -> {
+                                record[18u64] = kind;
                             }
-                        }
+                        };
+                        copy_bytes_loop(record, header, name_buf, name_off, name_len, 0u64);
                     }
                 }
             }
