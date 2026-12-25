@@ -186,19 +186,29 @@ machine with_publication(
     mutable original_pool: [u8; |page_slabs|::ORIGINAL_POOL_BYTES];
     mutable bound_pool: [u8; |page_slabs|::BOUND_POOL_BYTES];
     mutable dec_scratch: [u8; |page_slabs|::DEC_SCRATCH_BYTES];
-    mutable slabs: |page_slabs|::PageSlabs = |page_slabs|::PageSlabs {
-        additional: additional,
-        additional_bindings: additional_bindings,
-        typed_pages: @mutable typed_pages[..],
-        prepared_pages: @mutable prepared_pages[..],
-        scratch: @mutable scratch[..],
-        product_pool: @mutable product_pool[..],
-        successor_pool: @mutable successor_pool[..],
-        original_pool: @mutable original_pool[..],
-        bound_pool: @mutable bound_pool[..],
-        dec_scratch: @mutable dec_scratch[..]
-    };
-    evaluate(bytes, subject, sources, order, @mutable inputs, @mutable slabs, @mutable publication, @mutable execution, output, application, buffers)
+
+    evaluate(
+        bytes,
+        subject,
+        sources,
+        order,
+        @mutable inputs,
+        additional,
+        additional_bindings,
+        @mutable typed_pages[..],
+        @mutable prepared_pages[..],
+        @mutable scratch[..],
+        @mutable product_pool[..],
+        @mutable successor_pool[..],
+        @mutable original_pool[..],
+        @mutable bound_pool[..],
+        @mutable dec_scratch[..],
+        @mutable publication,
+        @mutable execution,
+        output,
+        application,
+        buffers
+    )
 }
 
 machine evaluate(
@@ -207,7 +217,16 @@ machine evaluate(
     sources: @|request|::BuildSources,
     order: @[u32],
     inputs: @mutable |build_sources|::Workspace,
-    slabs: @mutable |page_slabs|::PageSlabs,
+    additional: @mutable [|batch|::ParsedSource],
+    additional_bindings: @mutable [|resolver|::ResolvedPage],
+    typed_pages: @mutable [|typing|::TypedPage],
+    prepared_pages: @mutable [|preparation|::PreparedPage],
+    scratch: @mutable [|page_slabs|::Scratch],
+    product_pool: @mutable [u8],
+    successor_pool: @mutable [u8],
+    original_pool: @mutable [u8],
+    bound_pool: @mutable [u8],
+    dec_scratch: @mutable [u8],
     publication: @mutable |frontend|::ApplicationPublicationWorkspace,
     execution: @mutable |activation|::InterpreterWorkspace,
     output: @mutable [u8],
@@ -238,7 +257,16 @@ machine evaluate(
         0,
         @arguments,
         inputs,
-        slabs,
+        additional,
+        additional_bindings,
+        typed_pages,
+        prepared_pages,
+        scratch,
+        product_pool,
+        successor_pool,
+        original_pool,
+        bound_pool,
+        dec_scratch,
         @mutable checked,
         publication,
         @mutable artifact[..],
@@ -256,7 +284,7 @@ machine evaluate(
                     let published: |frontend|::ApplicationPublication = publish_bound_application(
                         @application.checked,
                         application.slot,
-                        |bound|::name(application, @slabs.bound_pool[..]),
+                        |bound|::name(application, @bound_pool[..]),
                         application.machine_id,
                         publication,
                         output
@@ -303,7 +331,15 @@ machine evaluate_and_resume_owner(
     candidates: @mutable |children|::Workspace,
     arguments: @|capture|::BuildArguments,
     inputs: @mutable |build_sources|::Workspace,
-    slabs: @mutable |page_slabs|::PageSlabs,
+    additional: @mutable [|batch|::ParsedSource],
+    additional_bindings: @mutable [|resolver|::ResolvedPage],
+    typed_pages: @mutable [|typing|::TypedPage],
+    prepared_pages: @mutable [|preparation|::PreparedPage],
+    scratch: @mutable [|page_slabs|::Scratch],
+    product_pool: @mutable [u8],
+    successor_pool: @mutable [u8],
+    original_pool: @mutable [u8],
+    dec_scratch: @mutable [u8],
     checked: @mutable |frontend|::Stage06Workspace,
     publication: @mutable |frontend|::ApplicationPublicationWorkspace,
     artifact: @mutable [u8],
@@ -330,7 +366,15 @@ machine evaluate_and_resume_owner(
                 candidates,
                 arguments,
                 inputs,
-                slabs,
+                additional,
+                additional_bindings,
+                typed_pages,
+                prepared_pages,
+                scratch,
+                product_pool,
+                successor_pool,
+                original_pool,
+                dec_scratch,
                 checked,
                 publication,
                 artifact,
@@ -346,7 +390,9 @@ machine evaluate_and_resume_owner(
                 sources,
                 range,
                 inputs,
-                slabs,
+                @additional[..],
+                @typed_pages[..],
+                @product_pool[..],
                 checked,
                 publication,
                 artifact,
@@ -367,7 +413,9 @@ machine finish_owner_invocation(
     sources: @|request|::BuildSources,
     range: |request|::BuildRange,
     inputs: @mutable |build_sources|::Workspace,
-    slabs: @mutable |page_slabs|::PageSlabs,
+    additional: @[|batch|::ParsedSource],
+    typed_pages: @[|typing|::TypedPage],
+    product_pool: @[u8],
     checked: @mutable |frontend|::Stage06Workspace,
     publication: @mutable |frontend|::ApplicationPublicationWorkspace,
     artifact: @mutable [u8],
@@ -392,7 +440,9 @@ machine finish_owner_invocation(
                         publication,
                         checked,
                         inputs,
-                        slabs,
+                        additional,
+                        typed_pages,
+                        product_pool,
                         bytes,
                         @sources.members[..subject.member_count],
                         range,
@@ -418,7 +468,16 @@ machine owners(
     index: u64,
     arguments: @|capture|::BuildArguments,
     inputs: @mutable |build_sources|::Workspace,
-    slabs: @mutable |page_slabs|::PageSlabs,
+    additional: @mutable [|batch|::ParsedSource],
+    additional_bindings: @mutable [|resolver|::ResolvedPage],
+    typed_pages: @mutable [|typing|::TypedPage],
+    prepared_pages: @mutable [|preparation|::PreparedPage],
+    scratch: @mutable [|page_slabs|::Scratch],
+    product_pool: @mutable [u8],
+    successor_pool: @mutable [u8],
+    original_pool: @mutable [u8],
+    bound_pool: @mutable [u8],
+    dec_scratch: @mutable [u8],
     checked: @mutable |frontend|::Stage06Workspace,
     publication: @mutable |frontend|::ApplicationPublicationWorkspace,
     artifact: @mutable [u8],
@@ -448,7 +507,15 @@ machine owners(
                         candidates,
                         arguments,
                         inputs,
-                        slabs,
+                        additional,
+                        additional_bindings,
+                        typed_pages,
+                        prepared_pages,
+                        scratch,
+                        product_pool,
+                        successor_pool,
+                        original_pool,
+                        dec_scratch,
                         checked,
                         publication,
                         artifact,
@@ -464,7 +531,9 @@ machine owners(
                             plan(
                                 candidates,
                                 invocation,
-                                slabs,
+                                @product_pool[..],
+                                @successor_pool[..],
+                                bound_pool,
                                 inputs,
                                 checked,
                                 publication,
@@ -477,7 +546,7 @@ machine owners(
                                 application,
                                 buffers
                             ),
-                        owner == subject.root || !retain_supplier(bytes, range, subject.member_count, owner as u64, invocation, execution, @buffers.session, inputs, slabs, checked, candidates, @mutable pages.packages, selections, returns) ->
+                        owner == subject.root || !retain_supplier(bytes, range, subject.member_count, owner as u64, invocation, execution, @buffers.session, inputs, @additional[..], scratch, @product_pool[..], checked, candidates, @mutable pages.packages, selections, returns) ->
                             Selection::Incomplete,
                         _ -> {
                             owners(
@@ -492,7 +561,16 @@ machine owners(
                                 index + 1,
                                 arguments,
                                 inputs,
-                                slabs,
+                                additional,
+                                additional_bindings,
+                                typed_pages,
+                                prepared_pages,
+                                scratch,
+                                product_pool,
+                                successor_pool,
+                                original_pool,
+                                bound_pool,
+                                dec_scratch,
                                 checked,
                                 publication,
                                 artifact,
@@ -536,7 +614,15 @@ machine evaluate_owner(
     candidates: @mutable |children|::Workspace,
     arguments: @|capture|::BuildArguments,
     inputs: @mutable |build_sources|::Workspace,
-    slabs: @mutable |page_slabs|::PageSlabs,
+    additional: @mutable [|batch|::ParsedSource],
+    additional_bindings: @mutable [|resolver|::ResolvedPage],
+    typed_pages: @mutable [|typing|::TypedPage],
+    prepared_pages: @mutable [|preparation|::PreparedPage],
+    scratch: @mutable [|page_slabs|::Scratch],
+    product_pool: @mutable [u8],
+    successor_pool: @mutable [u8],
+    original_pool: @mutable [u8],
+    dec_scratch: @mutable [u8],
     checked: @mutable |frontend|::Stage06Workspace,
     publication: @mutable |frontend|::ApplicationPublicationWorkspace,
     artifact: @mutable [u8],
@@ -560,7 +646,14 @@ machine evaluate_owner(
         target,
         arguments,
         inputs,
-        slabs,
+        additional,
+        additional_bindings,
+        typed_pages,
+        prepared_pages,
+        scratch,
+        product_pool,
+        @successor_pool[..],
+        dec_scratch,
         checked,
         publication,
         artifact,
@@ -582,7 +675,15 @@ machine evaluate_owner(
             @mutable chain,
             arguments,
             inputs,
-            slabs,
+            additional,
+            additional_bindings,
+            typed_pages,
+            prepared_pages,
+            scratch,
+            product_pool,
+            successor_pool,
+            original_pool,
+            dec_scratch,
             checked,
             publication,
             artifact,
@@ -606,7 +707,7 @@ machine evaluate_owner(
                             target,
                             issuer_depth(bytes, range),
                             inputs,
-                            @slabs.product_pool[..],
+                            @product_pool[..],
                             @checked.parsed,
                             @execution.product_text[..],
                             @execution.dependencies.host,
@@ -635,7 +736,15 @@ machine evaluate_owner(
                                     @mutable chain,
                                     arguments,
                                     inputs,
-                                    slabs,
+                                    additional,
+                                    additional_bindings,
+                                    typed_pages,
+                                    prepared_pages,
+                                    scratch,
+                                    product_pool,
+                                    successor_pool,
+                                    original_pool,
+                                    dec_scratch,
                                     checked,
                                     publication,
                                     artifact,
@@ -663,7 +772,9 @@ machine resume_supplier(
     publication: @|frontend|::ApplicationPublicationWorkspace,
     checked: @|frontend|::Stage06Workspace,
     inputs: @|build_sources|::Workspace,
-    slabs: @|page_slabs|::PageSlabs,
+    page_additional: @[|batch|::ParsedSource],
+    page_typed_pages: @[|typing|::TypedPage],
+    page_product_pool: @[u8],
     bytes: @[u8],
     inventory: @[|member|::Entry],
     range: |request|::BuildRange,
@@ -693,18 +804,7 @@ machine resume_supplier(
                     mutable original_pool: [u8; 0];
                     mutable bound_pool: [u8; 0];
                     mutable dec_scratch: [u8; 0];
-                    mutable pages: |page_slabs|::PageSlabs = |page_slabs|::PageSlabs {
-                        additional: @mutable additional[..],
-                        additional_bindings: @mutable bindings[..],
-                        typed_pages: @mutable typed[..],
-                        prepared_pages: @mutable prepared[..],
-                        scratch: @mutable scratch[..],
-                        product_pool: @mutable product_pool[..],
-                        successor_pool: @mutable successor_pool[..],
-                        original_pool: @mutable original_pool[..],
-                        bound_pool: @mutable bound_pool[..],
-                        dec_scratch: @mutable dec_scratch[..]
-                    };
+
                     |queries|::answer_captured(
                         paused,
                         entry,
@@ -712,14 +812,20 @@ machine resume_supplier(
                         publication,
                         @checked.parsed.roots,
                         inputs,
-                        slabs,
+                        page_additional,
+                        page_typed_pages,
+                        page_product_pool,
                         directory,
                         bytes,
                         @inventory[range.first..range.end],
                         execution,
                         vm,
                         session_buffers,
-                        @mutable pages
+                        @mutable additional[..],
+                        @mutable bindings[..],
+                        @mutable typed[..],
+                        @mutable scratch[..],
+                        @mutable product_pool[..]
                     )
                 }
             }
@@ -737,7 +843,9 @@ machine retain_supplier(
     execution: @|activation|::InterpreterWorkspace,
     session_buffers: @|installed|::SessionBuffers,
     inputs: @|build_sources|::Workspace,
-    slabs: @mutable |page_slabs|::PageSlabs,
+    additional: @[|batch|::ParsedSource],
+    scratch: @mutable [|page_slabs|::Scratch],
+    product_pool: @[u8],
     checked: @|frontend|::Stage06Workspace,
     candidates: @mutable |children|::Workspace,
     graph: @mutable |packages|::Closure,
@@ -765,7 +873,7 @@ machine retain_supplier(
                     |packages|::retain_child_requests(graph, @execution.dependencies.host, @session_buffers.activation, bundled);
                     transition {
                         graph.requires_admission || !(graph.status in |packages|::Status::Pending) -> false,
-                        (execution.dependencies.providers.count != 0 || execution.dependencies.native.count != 0) && (slabs.scratch.length == 0 || !|child_selections|::capture(|provenance|::PackageKeyIdentity { digest: key }, |targets|::PROFILE_ALPHA_BOOTSTRAP, inputs, @slabs.product_pool[..], @slabs.additional[..], @mutable slabs.scratch[0].parsed, @checked.parsed.roots, @execution.dependencies.providers, @execution.dependencies.native, selections)) ->
+                        (execution.dependencies.providers.count != 0 || execution.dependencies.native.count != 0) && (scratch.length == 0 || !|child_selections|::capture(|provenance|::PackageKeyIdentity { digest: key }, |targets|::PROFILE_ALPHA_BOOTSTRAP, inputs, @product_pool[..], @additional[..], @mutable scratch[0].parsed, @checked.parsed.roots, @execution.dependencies.providers, @execution.dependencies.native, selections)) ->
                             false,
                         execution.dependencies.host.registrations.count == 0 -> |staged|::record(invocation, ordinal, member, returns),
                         !(|children|::check(@execution.dependencies.host, candidates) in |children|::Result::Checked) -> false,
@@ -783,7 +891,7 @@ machine retain_supplier(
                                     );
                                     graph.status in |packages|::Status::Pending && |build_sources|::capture_services(
                                         inputs,
-                                        @slabs.product_pool[..],
+                                        @product_pool[..],
                                         @checked.parsed.roots,
                                         graph,
                                         first
@@ -800,7 +908,9 @@ machine retain_supplier(
 machine plan(
     candidates: @mutable |children|::Workspace,
     invocation: |receiver|::Invocation,
-    slabs: @mutable |page_slabs|::PageSlabs,
+    page_product_pool: @[u8],
+    page_successor_pool: @[u8],
+    page_bound_pool: @mutable [u8],
     inputs: @|build_sources|::Workspace,
     checked: @|frontend|::Stage06Workspace,
     publication: @|frontend|::ApplicationPublicationWorkspace,
@@ -833,16 +943,16 @@ machine plan(
         execution.dependencies.native.count != 0 -> Selection::Incomplete,
         admitted in |product|::Admission::MissingBinding && |build_publication|::all_roots_returned(publication, execution.dependencies.host.roots.root_count) && |leaf|::closed(@execution.dependencies) ->
             Selection::MissingEntry,
-        !(admitted in |product|::Admission::Accepted) || inputs.source_length > slabs.product_pool.length -> Selection::Incomplete,
+        !(admitted in |product|::Admission::Accepted) || inputs.source_length > page_product_pool.length -> Selection::Incomplete,
         _ -> {
             let entries: |planner|::EntryDeclarations = |project|::entered_declarations(
-                @slabs.product_pool[..inputs.source_length],
+                @page_product_pool[..inputs.source_length],
                 @checked.parsed,
                 inputs.entered_machine
             );
             let author: @[u8] = |product_paths|::text(
-                @slabs.product_pool[..],
-                |bound|::author(inputs, @slabs.product_pool[..], @slabs.successor_pool[..], "build.omg")
+                @page_product_pool[..],
+                |bound|::author(inputs, @page_product_pool[..], @page_successor_pool[..], "build.omg")
             );
             mutable request: |planner|::BuildPlanRequest = |planner|::default_plan_request();
             request.is_successor = inputs.successor_name.len != 0;
@@ -901,20 +1011,20 @@ machine plan(
                 no_entry && pages.packages.count == 0 -> Selection::MissingEntry,
                 !(ready in |product|::PlanResult::Planned) && !(ready in |product|::PlanResult::NeedsProviders) -> Selection::Incomplete,
                 !registered && (application.planning.validated.service_count != 0 || pages.packages.count != 0) -> Selection::Incomplete,
-                registered && !|build_sources|::capture_services(inputs, @slabs.product_pool[..], @checked.parsed.roots, @mutable pages.packages, first) ->
+                registered && !|build_sources|::capture_services(inputs, @page_product_pool[..], @checked.parsed.roots, @mutable pages.packages, first) ->
                     Selection::Incomplete,
                 owner.first >= owner.end || owner.end > inventory.length -> Selection::Incomplete,
                 _ -> {
                     let root: @[|member|::Entry] = @inventory[owner.first..owner.end];
                     match |bound|::capture_snapshot(
                             inputs,
-                            @slabs.product_pool[..],
-                            @slabs.successor_pool[..],
+                            @page_product_pool[..],
+                            @page_successor_pool[..],
                             @checked.parsed.roots,
                             bytes,
                             root,
                             application,
-                            @mutable slabs.bound_pool[..],
+                            @mutable page_bound_pool[..],
                             @buffers.plan
                         ) {
                         |bound|::Member::Captured -> {
@@ -928,31 +1038,26 @@ machine plan(
                             mutable product_original_pool: [u8; |page_slabs|::ORIGINAL_POOL_BYTES];
                             mutable product_bound_pool: [u8; 0];
                             mutable product_dec_scratch: [u8; 0];
-                            mutable product_slabs: |page_slabs|::PageSlabs = |page_slabs|::PageSlabs {
-                                additional: @mutable product_additional[..],
-                                additional_bindings: @mutable product_bindings[..],
-                                typed_pages: @mutable product_typed[..],
-                                prepared_pages: @mutable product_prepared[..],
-                                scratch: @mutable product_scratch[..],
-                                product_pool: @mutable product_pool[..],
-                                successor_pool: @mutable product_successor_pool[..],
-                                original_pool: @mutable product_original_pool[..],
-                                bound_pool: @mutable product_bound_pool[..],
-                                dec_scratch: @mutable product_dec_scratch[..]
-                            };
+
                             match |project|::check_snapshot(
                                     inputs,
-                                    @slabs.product_pool[..],
+                                    @page_product_pool[..],
                                     @checked.parsed.roots,
                                     bytes,
                                     root,
                                     inventory,
                                     target,
-                                    @mutable product_slabs,
+                                    @mutable product_additional[..],
+                                    @mutable product_bindings[..],
+                                    @mutable product_typed[..],
+                                    @mutable product_prepared[..],
+                                    @mutable product_scratch[..],
+                                    @mutable product_pool[..],
+                                    @product_successor_pool[..],
                                     pages,
                                     selections,
                                     application,
-                                    @slabs.bound_pool[..],
+                                    @page_bound_pool[..],
                                     @buffers.plan
                                 ) {
                                 |bound|::Preparation::Ready -> Selection::Checked,

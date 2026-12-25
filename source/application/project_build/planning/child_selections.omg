@@ -2,7 +2,6 @@ use {compiler_facade}/source/source_imports.omg as import_paths;
 // Retain target-matching child package provider selections and native bindings
 // across child VM reuse, then bind loaded Product symbols into LoweredProgram.
 use project_build/inputs/build_sources.omg as sources;
-use project_build/inputs/slab_views.omg as page_slabs;
 use {compiler_source_to_psi}/driver/source_batch/stages/parse_source_batch.omg as batch;
 use {compiler_source_to_psi}/source-syntax/source_syntax.omg as syntax;
 use {compiler_source_to_psi}/driver/source_batch/support/packed_syntax.omg as packed;
@@ -1163,14 +1162,14 @@ machine find_loaded_page(
 
 machine lookup_root_symbol(
     pages: @|sources|::Workspace,
-    page_slabs: @|page_slabs|::PageSlabs,
+    page_additional_bindings: @[|resolution|::ResolvedPage],
     limit: u64,
     page_index: u64,
     resolved: @|symbols|::ResolvedSyntaxSideTable,
     name: @[u8],
     kind: u8
 ) -> u32 {
-    let additional_bindings: @[|resolution|::ResolvedPage] = @page_slabs.additional_bindings[..];
+    let additional_bindings: @[|resolution|::ResolvedPage] = @page_additional_bindings[..];
     lookup_root_symbol_in_bindings(pages, additional_bindings, limit, page_index, resolved, name, kind)
 }
 
@@ -1230,7 +1229,8 @@ machine uses_requirement(
 public machine collect_missing_providers(
     retained: @Retained,
     pages: @|sources|::Workspace,
-    slabs: @|page_slabs|::PageSlabs,
+    additional_bindings: @[|resolution|::ResolvedPage],
+    product_pool: @[u8],
     resolved: @|symbols|::ResolvedSyntaxSideTable,
     extras: @mutable |sources|::ExtraMembers
 ) -> bool8 {
@@ -1238,13 +1238,14 @@ public machine collect_missing_providers(
         retained.provider_count == 0u64 -> true,
         retained.provider_count > retained.providers.length || pages.retained == 0u64 || pages.retained > pages.files.length -> false,
         pages.packages.count > pages.packages.packages.length -> false,
-        _ -> collect_missing(retained, pages, slabs, resolved, extras, 0u64)
+        _ -> collect_missing(retained, pages, additional_bindings, product_pool, resolved, extras, 0u64)
     }
 
     machine collect_missing(
         retained: @Retained,
         pages: @|sources|::Workspace,
-        slabs: @|page_slabs|::PageSlabs,
+        additional_bindings: @[|resolution|::ResolvedPage],
+        product_pool: @[u8],
         resolved: @|symbols|::ResolvedSyntaxSideTable,
         extras: @mutable |sources|::ExtraMembers,
         row_index: u64
@@ -1257,18 +1258,18 @@ public machine collect_missing_providers(
             _ -> {
                 let limit: u64 = total_pages(pages);
                 let row: ChildProvider = retained.providers[row_index];
-                let subject_page: u64 = operand_page(pages, @slabs.product_pool[..], limit, retained, row.package_key, row.subject.file);
+                let subject_page: u64 = operand_page(pages, @product_pool[..], limit, retained, row.package_key, row.subject.file);
                 let subject_name: @[u8] = span_bytes(retained, row.subject.member);
                 let provider_bytes: @[u8] = span_bytes(retained, row.provider.file.path);
-                let provider_page: u64 = operand_page(pages, @slabs.product_pool[..], limit, retained, row.package_key, row.provider.file);
+                let provider_page: u64 = operand_page(pages, @product_pool[..], limit, retained, row.package_key, row.provider.file);
                 transition {
                     subject_page >= limit || provider_page < limit || (row.provider.file.owner in Owner::Toolchain) || provider_bytes.length <= 4u64 ->
-                        collect_missing(retained, pages, slabs, resolved, extras, row_index + 1u64),
+                        collect_missing(retained, pages, additional_bindings, product_pool, resolved, extras, row_index + 1u64),
                     _ -> {
-                        let subject: u32 = lookup_root_symbol(pages, slabs, limit, subject_page, resolved, subject_name, |symbols|::KIND_TRAIT);
+                        let subject: u32 = lookup_root_symbol(pages, additional_bindings, limit, subject_page, resolved, subject_name, |symbols|::KIND_TRAIT);
                         transition {
                             subject == 0 || !uses_requirement(resolved, subject, |symbols|::first_child_symbol(resolved, subject), resolved.symbol_count) ->
-                                collect_missing(retained, pages, slabs, resolved, extras, row_index + 1u64),
+                                collect_missing(retained, pages, additional_bindings, product_pool, resolved, extras, row_index + 1u64),
                             _ -> {
                                 let stem: @[u8] = @provider_bytes[..provider_bytes.length - 4u64];
                                 let key: |provenance|::PackageKeyIdentity = operand_package(pages, retained, row.package_key, row.provider.file);
@@ -1281,7 +1282,7 @@ public machine collect_missing_providers(
                                         transition {
                                             owner > count -> false,
                                             !has_extra(extras, owner, stem, 0) && !push_extra(extras, owner, stem) -> false,
-                                            _ -> collect_missing(retained, pages, slabs, resolved, extras, row_index + 1)
+                                            _ -> collect_missing(retained, pages, additional_bindings, product_pool, resolved, extras, row_index + 1)
                                         }
                                     }
                                 }
@@ -1356,20 +1357,22 @@ public const BIND_ERR_PROVIDER_SUBJECT: u8 = 2u8;
 public machine request_providers(
     retained: @Retained,
     pages: @|sources|::Workspace,
-    page_slabs: @|page_slabs|::PageSlabs,
+    additional_bindings: @[|resolution|::ResolvedPage],
+    product_pool: @[u8],
     resolved: @mutable |symbols|::ResolvedSyntaxSideTable
 ) -> bool8 {
     transition {
         retained.provider_count == 0u64 -> true,
         pages.retained == 0u64 || pages.retained > pages.files.length -> false,
         !|symbols|::is_ok(resolved) || retained.provider_count > retained.providers.length -> false,
-        _ -> visit(retained, pages, page_slabs, resolved, 0u64)
+        _ -> visit(retained, pages, additional_bindings, product_pool, resolved, 0u64)
     }
 
     machine visit(
         retained: @Retained,
         pages: @|sources|::Workspace,
-        page_slabs: @|page_slabs|::PageSlabs,
+        additional_bindings: @[|resolution|::ResolvedPage],
+        product_pool: @[u8],
         resolved: @mutable |symbols|::ResolvedSyntaxSideTable,
         row_index: u64
     ) -> bool8
@@ -1381,13 +1384,13 @@ public machine request_providers(
             _ -> {
                 let limit: u64 = total_pages(pages);
                 let row: ChildProvider = retained.providers[row_index];
-                let subject_page: u64 = operand_page(pages, @page_slabs.product_pool[..], limit, retained, row.package_key, row.subject.file);
-                let provider_page: u64 = operand_page(pages, @page_slabs.product_pool[..], limit, retained, row.package_key, row.provider.file);
+                let subject_page: u64 = operand_page(pages, @product_pool[..], limit, retained, row.package_key, row.subject.file);
+                let provider_page: u64 = operand_page(pages, @product_pool[..], limit, retained, row.package_key, row.provider.file);
                 match subject_page < limit && provider_page < limit {
                     true -> {
                         let provider: u32 = lookup_root_symbol(
                             pages,
-                            page_slabs,
+                            additional_bindings,
                             limit,
                             provider_page,
                             resolved,
@@ -1401,7 +1404,7 @@ public machine request_providers(
                     },
                     false -> {}
                 };
-                visit(retained, pages, page_slabs, resolved, row_index + 1u64)
+                visit(retained, pages, additional_bindings, product_pool, resolved, row_index + 1u64)
             }
         }
     }
@@ -1446,7 +1449,8 @@ public const BIND_ERR_PROVIDER_APPLICATION: u8 = 7u8;
 public machine bind_status(
     retained: @Retained,
     pages: @|sources|::Workspace,
-    page_slabs: @|page_slabs|::PageSlabs,
+    additional_bindings: @[|resolution|::ResolvedPage],
+    product_pool: @[u8],
     resolved: @|symbols|::ResolvedSyntaxSideTable,
     typed: @|types|::TypedSyntaxSideTable,
     program: @mutable |ir|::LoweredProgram
@@ -1457,10 +1461,10 @@ public machine bind_status(
         !|ir|::is_ok(program) || !|types|::is_ok(typed) || !|symbols|::is_ok(resolved) -> BIND_ERR_PRECONDITION,
         retained.provider_count > retained.providers.length || retained.native_count > retained.natives.length -> BIND_ERR_PRECONDITION,
         _ -> {
-            let prov: u8 = bind_providers(retained, pages, page_slabs, resolved, typed, program, 0u64);
+            let prov: u8 = bind_providers(retained, pages, additional_bindings, product_pool, resolved, typed, program, 0u64);
             transition prov == BIND_OK {
                 false -> prov,
-                true -> bind_natives(retained, pages, page_slabs, resolved, program, 0u64)
+                true -> bind_natives(retained, pages, additional_bindings, product_pool, resolved, program, 0u64)
             }
         }
     }
@@ -1469,18 +1473,20 @@ public machine bind_status(
 public machine bind(
     retained: @Retained,
     pages: @|sources|::Workspace,
-    page_slabs: @|page_slabs|::PageSlabs,
+    additional_bindings: @[|resolution|::ResolvedPage],
+    product_pool: @[u8],
     resolved: @|symbols|::ResolvedSyntaxSideTable,
     typed: @|types|::TypedSyntaxSideTable,
     program: @mutable |ir|::LoweredProgram
 ) -> bool8 {
-    bind_status(retained, pages, page_slabs, resolved, typed, program) == BIND_OK
+    bind_status(retained, pages, additional_bindings, product_pool, resolved, typed, program) == BIND_OK
 }
 
 machine bind_providers(
     retained: @Retained,
     pages: @|sources|::Workspace,
-    page_slabs: @|page_slabs|::PageSlabs,
+    additional_bindings: @[|resolution|::ResolvedPage],
+    product_pool: @[u8],
     resolved: @|symbols|::ResolvedSyntaxSideTable,
     typed: @|types|::TypedSyntaxSideTable,
     program: @mutable |ir|::LoweredProgram,
@@ -1494,14 +1500,14 @@ machine bind_providers(
         _ -> {
             let limit: u64 = total_pages(pages);
             let row: ChildProvider = retained.providers[row_index];
-            let subject_page: u64 = operand_page(pages, @page_slabs.product_pool[..], limit, retained, row.package_key, row.subject.file);
-            let provider_page: u64 = operand_page(pages, @page_slabs.product_pool[..], limit, retained, row.package_key, row.provider.file);
+            let subject_page: u64 = operand_page(pages, @product_pool[..], limit, retained, row.package_key, row.subject.file);
+            let provider_page: u64 = operand_page(pages, @product_pool[..], limit, retained, row.package_key, row.provider.file);
             transition subject_page >= limit || provider_page >= limit {
-                true -> bind_providers(retained, pages, page_slabs, resolved, typed, program, row_index + 1u64),
+                true -> bind_providers(retained, pages, additional_bindings, product_pool, resolved, typed, program, row_index + 1u64),
                 false -> {
                     let subject: u32 = lookup_root_symbol(
                         pages,
-                        page_slabs,
+                        additional_bindings,
                         limit,
                         subject_page,
                         resolved,
@@ -1510,7 +1516,7 @@ machine bind_providers(
                     );
                     let provider: u32 = lookup_root_symbol(
                         pages,
-                        page_slabs,
+                        additional_bindings,
                         limit,
                         provider_page,
                         resolved,
@@ -1533,7 +1539,8 @@ machine bind_providers(
                                     ) == subject && |types|::type_data_c(@typed.pool, receiver) == row.subject.arg_count && matches_captured_args(
                                         retained,
                                         pages,
-                                        page_slabs,
+                                        additional_bindings,
+                                        product_pool,
                                         limit,
                                         row.package_key,
                                         resolved,
@@ -1548,7 +1555,17 @@ machine bind_providers(
                                         true -> {
                                             let member_res: u8 = |members|::bind_applied_status(resolved, typed, program, subject, receiver, provider);
                                             transition member_res == |members|::MEMBER_BIND_OK {
-                                                true -> bind_providers(retained, pages, page_slabs, resolved, typed, program, row_index + 1u64),
+                                                true ->
+                                                    bind_providers(
+                                                        retained,
+                                                        pages,
+                                                        additional_bindings,
+                                                        product_pool,
+                                                        resolved,
+                                                        typed,
+                                                        program,
+                                                        row_index + 1u64
+                                                    ),
                                                 false -> 10u8 +| member_res
                                             }
                                         }
@@ -1559,7 +1576,7 @@ machine bind_providers(
                         _ -> {
                             let member_res: u8 = |members|::bind_status(resolved, typed, program, subject, provider);
                             transition member_res == |members|::MEMBER_BIND_OK {
-                                true -> bind_providers(retained, pages, page_slabs, resolved, typed, program, row_index + 1u64),
+                                true -> bind_providers(retained, pages, additional_bindings, product_pool, resolved, typed, program, row_index + 1u64),
                                 false -> 10u8 +| member_res
                             }
                         }
@@ -1573,7 +1590,8 @@ machine bind_providers(
 machine bind_natives(
     retained: @Retained,
     pages: @|sources|::Workspace,
-    page_slabs: @|page_slabs|::PageSlabs,
+    additional_bindings: @[|resolution|::ResolvedPage],
+    product_pool: @[u8],
     resolved: @|symbols|::ResolvedSyntaxSideTable,
     program: @mutable |ir|::LoweredProgram,
     row_index: u64
@@ -1586,13 +1604,13 @@ machine bind_natives(
         _ -> {
             let limit: u64 = total_pages(pages);
             let row: ChildNative = retained.natives[row_index];
-            let file_page: u64 = operand_page(pages, @page_slabs.product_pool[..], limit, retained, row.package_key, row.file);
+            let file_page: u64 = operand_page(pages, @product_pool[..], limit, retained, row.package_key, row.file);
             transition file_page >= limit {
-                true -> bind_natives(retained, pages, page_slabs, resolved, program, row_index + 1u64),
+                true -> bind_natives(retained, pages, additional_bindings, product_pool, resolved, program, row_index + 1u64),
                 false -> {
                     let trait_symbol: u32 = lookup_root_symbol(
                         pages,
-                        page_slabs,
+                        additional_bindings,
                         limit,
                         file_page,
                         resolved,
@@ -1617,7 +1635,7 @@ machine bind_natives(
                                 span_bytes(retained, row.version_span)
                             ) == true;
                             transition recorded {
-                                true -> bind_natives(retained, pages, page_slabs, resolved, program, row_index + 1u64),
+                                true -> bind_natives(retained, pages, additional_bindings, product_pool, resolved, program, row_index + 1u64),
                                 false -> BIND_ERR_NATIVE_RECORD
                             }
                         }
@@ -1652,20 +1670,20 @@ machine primitive_type_id(
 
 machine lookup_type_symbol(
     pages: @|sources|::Workspace,
-    page_slabs: @|page_slabs|::PageSlabs,
+    additional_bindings: @[|resolution|::ResolvedPage],
     limit: u64,
     page_index: u64,
     resolved: @|symbols|::ResolvedSyntaxSideTable,
     name: @[u8]
 ) -> u32 {
-    let data_sym: u32 = lookup_root_symbol(pages, page_slabs, limit, page_index, resolved, name, |symbols|::KIND_DATA);
+    let data_sym: u32 = lookup_root_symbol(pages, additional_bindings, limit, page_index, resolved, name, |symbols|::KIND_DATA);
     transition data_sym != 0u32 {
         true -> data_sym,
         false -> {
-            let domain_sym: u32 = lookup_root_symbol(pages, page_slabs, limit, page_index, resolved, name, |symbols|::KIND_DOMAIN);
+            let domain_sym: u32 = lookup_root_symbol(pages, additional_bindings, limit, page_index, resolved, name, |symbols|::KIND_DOMAIN);
             transition domain_sym != 0u32 {
                 true -> domain_sym,
-                false -> lookup_root_symbol(pages, page_slabs, limit, page_index, resolved, name, |symbols|::KIND_TYPE_ALIAS)
+                false -> lookup_root_symbol(pages, additional_bindings, limit, page_index, resolved, name, |symbols|::KIND_TYPE_ALIAS)
             }
         }
     }
@@ -1696,7 +1714,8 @@ machine push_captured_pairs(
 machine matches_captured_args(
     retained: @Retained,
     pages: @|sources|::Workspace,
-    page_slabs: @|page_slabs|::PageSlabs,
+    additional_bindings: @[|resolution|::ResolvedPage],
+    product_pool: @[u8],
     limit: u64,
     issuer: |provenance|::PackageKeyIdentity,
     resolved: @|symbols|::ResolvedSyntaxSideTable,
@@ -1709,12 +1728,26 @@ machine matches_captured_args(
     mutable cap_stack: [u64; 64];
     mutable act_stack: [u32; 64];
     let top: u64 = push_captured_pairs(@typed.pool, @mutable cap_stack[..], @mutable act_stack[..], 0u64, captured_pos, actual_pos, count);
-    drain_captured(retained, pages, page_slabs, limit, issuer, resolved, typed, @mutable cap_stack[..], @mutable act_stack[..], top, steps)
+    drain_captured(
+        retained,
+        pages,
+        additional_bindings,
+        product_pool,
+        limit,
+        issuer,
+        resolved,
+        typed,
+        @mutable cap_stack[..],
+        @mutable act_stack[..],
+        top,
+        steps
+    )
 
     machine drain_captured(
         retained: @Retained,
         pages: @|sources|::Workspace,
-        page_slabs: @|page_slabs|::PageSlabs,
+        additional_bindings: @[|resolution|::ResolvedPage],
+        product_pool: @[u8],
         limit: u64,
         issuer: |provenance|::PackageKeyIdentity,
         resolved: @|symbols|::ResolvedSyntaxSideTable,
@@ -1744,7 +1777,8 @@ machine matches_captured_args(
                                         drain_captured(
                                             retained,
                                             pages,
-                                            page_slabs,
+                                            additional_bindings,
+                                            product_pool,
                                             limit,
                                             issuer,
                                             resolved,
@@ -1758,11 +1792,18 @@ machine matches_captured_args(
                                 }
                             },
                             false -> {
-                                let arg_page: u64 = operand_page(pages, @page_slabs.product_pool[..], limit, retained, issuer, arg.file);
+                                let arg_page: u64 = operand_page(pages, @product_pool[..], limit, retained, issuer, arg.file);
                                 transition arg_page >= limit {
                                     true -> false,
                                     false -> {
-                                        let sym: u32 = lookup_type_symbol(pages, page_slabs, limit, arg_page, resolved, span_bytes(retained, arg.member));
+                                        let sym: u32 = lookup_type_symbol(
+                                            pages,
+                                            additional_bindings,
+                                            limit,
+                                            arg_page,
+                                            resolved,
+                                            span_bytes(retained, arg.member)
+                                        );
                                         let sym_slot: u64 = (sym as u64) -| 1u64;
                                         transition sym == 0u32 || sym_slot >= resolved.symbol_kind.length {
                                             true -> false,
@@ -1779,7 +1820,8 @@ machine matches_captured_args(
                                                                 drain_captured(
                                                                     retained,
                                                                     pages,
-                                                                    page_slabs,
+                                                                    additional_bindings,
+                                                                    product_pool,
                                                                     limit,
                                                                     issuer,
                                                                     resolved,
@@ -1809,7 +1851,8 @@ machine matches_captured_args(
                                                                 drain_captured(
                                                                     retained,
                                                                     pages,
-                                                                    page_slabs,
+                                                                    additional_bindings,
+                                                                    product_pool,
                                                                     limit,
                                                                     issuer,
                                                                     resolved,

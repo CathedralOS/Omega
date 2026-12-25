@@ -1,9 +1,9 @@
+use project_build/inputs/page_slabs.omg as hosted_pages;
 // dependencies/source/acquisition.rs. The coordinator evaluates one child
 // at a time. Its pages and the pinned library must outlive the invocation.
 // Capturing a source neither prepares a registration nor admits a provider.
 use arguments/build_inputs.omg as capture_inputs;
 use project_build/inputs/build_sources.omg as sources;
-use project_build/inputs/slab_views.omg as page_slabs;
 use project_build/queries/bundled_input.omg as bundled;
 use project_build/inputs/path_input.omg as local;
 use {build_entry}/activation/receiver_inputs.omg as receiver;
@@ -115,7 +115,7 @@ machine capture_path(
     cursor: @mutable Cursor,
     parsed: @mutable |syntax|::ParsedText,
     inputs: @mutable |sources|::Workspace,
-    slabs: @mutable |page_slabs|::PageSlabs
+    slabs: @mutable |hosted_pages|::PageSlabs
 ) -> Result
     reaches |auth|::FilesystemMetadataQuery + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |vm|::OsPageMemory
     blocks?
@@ -206,7 +206,7 @@ public machine capture(
     library_bytes: @mutable [u8],
     parsed: @mutable |syntax|::ParsedText,
     inputs: @mutable |sources|::Workspace,
-    slabs: @mutable |page_slabs|::PageSlabs,
+    slabs: @mutable |hosted_pages|::PageSlabs,
     rows: @mutable |children|::Workspace
 ) -> Result
     reaches |process|::ProcessArguments + |process|::StandardError + |auth|::FilesystemMetadataQuery + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::DirectoryEnumeration + |vm|::OsPageMemory

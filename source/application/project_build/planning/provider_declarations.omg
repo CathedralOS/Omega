@@ -1,7 +1,6 @@
 // Resolve the Build's selected providers after loading the Product page.
 // Stage 06 uses the resulting requirement-to-machine edges for call progress.
 use project_build/inputs/build_sources.omg as sources;
-use project_build/inputs/slab_views.omg as page_slabs;
 use {backend_target}/target_profile.omg as targets;
 use {build_entry}/activation/returned_providers.omg as providers;
 use {build_entry}/host/dependencies/package_closure.omg as packages;
@@ -240,7 +239,8 @@ public machine request_root_providers(
     roots: @|parser|::ParsedRootItems,
     planning: @|local|::Planning,
     pages: @|sources|::Workspace,
-    page_slabs: @|page_slabs|::PageSlabs,
+    page_additional_bindings: @[|resolution|::ResolvedPage],
+    product_pool: @[u8],
     resolved: @mutable |symbols|::ResolvedSyntaxSideTable
 ) -> bool8 {
     let policy: @|providers|::Targeted = @planning.providers;
@@ -262,8 +262,8 @@ public machine request_root_providers(
                 @roots.members[..used],
                 policy,
                 pages,
-                @page_slabs.product_pool[..],
-                @page_slabs.additional_bindings[..],
+                @product_pool[..],
+                @page_additional_bindings[..],
                 resolved,
                 0
             )
@@ -352,7 +352,8 @@ public machine bind(
     roots: @|parser|::ParsedRootItems,
     planning: @|local|::Planning,
     pages: @|sources|::Workspace,
-    page_slabs: @|page_slabs|::PageSlabs,
+    additional_bindings: @[|resolution|::ResolvedPage],
+    product_pool: @[u8],
     resolved: @|symbols|::ResolvedSyntaxSideTable,
     typed: @|types|::TypedSyntaxSideTable,
     program: @mutable |ir|::LoweredProgram
@@ -369,7 +370,8 @@ public machine bind(
         _ -> {
             mutable choices: |declarations|::Choices;
             transition {
-                !collect(build, build_pool, roots, policy, pages, page_slabs, resolved, @mutable choices, 0) || choices.count > choices.rows.length -> false,
+                !collect(build, build_pool, roots, policy, pages, additional_bindings, product_pool, resolved, @mutable choices, 0) || choices.count > choices.rows.length ->
+                    false,
                 !bind_choices(@choices.rows[..choices.count], resolved, typed, program, 0) -> {
                     // A failed later provider must leave no earlier edges.
                     program.boundary_provider_selection_count = 0;
@@ -387,7 +389,8 @@ machine collect(
     roots: @|parser|::ParsedRootItems,
     policy: @|providers|::Targeted,
     pages: @|sources|::Workspace,
-    page_slabs: @|page_slabs|::PageSlabs,
+    additional_bindings: @[|resolution|::ResolvedPage],
+    product_pool: @[u8],
     resolved: @|symbols|::ResolvedSyntaxSideTable,
     choices: @mutable |declarations|::Choices,
     index: u64
@@ -399,9 +402,9 @@ machine collect(
         index >= policy.requests.rows.length -> false,
         _ -> {
             let row: |providers|::Selection = policy.requests.rows[index];
-            let selected: |declarations|::Resolution = lookup(build, build_pool, roots, policy, row, pages, page_slabs, resolved);
+            let selected: |declarations|::Resolution = lookup(build, build_pool, roots, policy, row, pages, additional_bindings, product_pool, resolved);
             transition |declarations|::include(choices, policy.target, row, selected) {
-                true -> collect(build, build_pool, roots, policy, pages, page_slabs, resolved, choices, index + 1),
+                true -> collect(build, build_pool, roots, policy, pages, additional_bindings, product_pool, resolved, choices, index + 1),
                 false -> false
             }
         }
@@ -431,11 +434,12 @@ machine lookup(
     policy: @|providers|::Targeted,
     row: |providers|::Selection,
     pages: @|sources|::Workspace,
-    page_slabs: @|page_slabs|::PageSlabs,
+    page_additional_bindings: @[|resolution|::ResolvedPage],
+    product_pool: @[u8],
     resolved: @|symbols|::ResolvedSyntaxSideTable
 ) -> |declarations|::Resolution {
-    let additional_bindings: @[|resolution|::ResolvedPage] = @page_slabs.additional_bindings[..];
-    lookup_in_bindings(build, build_pool, roots, policy, row, pages, @page_slabs.product_pool[..], additional_bindings, resolved)
+    let additional_bindings: @[|resolution|::ResolvedPage] = @page_additional_bindings[..];
+    lookup_in_bindings(build, build_pool, roots, policy, row, pages, @product_pool[..], additional_bindings, resolved)
 }
 
 machine lookup_in_bindings(

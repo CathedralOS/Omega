@@ -81,17 +81,20 @@ public machine observe(
 }
 
 machine additional(
-    slabs: @mutable |page_slabs|::PageSlabs,
+    page_additional: @[|batch|::ParsedSource],
+    page_additional_bindings: @[|resolver|::ResolvedPage],
+    page_typed_pages: @[|typing|::TypedPage],
+    scratch: @mutable [|page_slabs|::Scratch],
     index: u64,
     count: u64
 ) -> bool8
     requires index <= count {
-    let additional_pages: @[|batch|::ParsedSource] = @slabs.additional[..];
-    let additional_bindings: @[|resolver|::ResolvedPage] = @slabs.additional_bindings[..];
-    let typed_pages: @[|typing|::TypedPage] = @slabs.typed_pages[..];
-    transition slabs.scratch.length == 0 {
+    let additional_pages: @[|batch|::ParsedSource] = @page_additional[..];
+    let additional_bindings: @[|resolver|::ResolvedPage] = @page_additional_bindings[..];
+    let typed_pages: @[|typing|::TypedPage] = @page_typed_pages[..];
+    transition scratch.length == 0 {
         true -> false,
-        false -> additional_loop(@mutable slabs.scratch[0].parsed, additional_pages, additional_bindings, typed_pages, index, count)
+        false -> additional_loop(@mutable scratch[0].parsed, additional_pages, additional_bindings, typed_pages, index, count)
     }
 }
 
@@ -118,18 +121,22 @@ machine additional_loop(
 public machine checked_pages(
     product: @|pages|::Page,
     inputs: @|sources|::Workspace,
-    slabs: @mutable |page_slabs|::PageSlabs
+    page_additional: @[|batch|::ParsedSource],
+    additional_bindings: @[|resolver|::ResolvedPage],
+    page_typed_pages: @[|typing|::TypedPage],
+    scratch: @mutable [|page_slabs|::Scratch],
+    product_pool: @[u8]
 ) -> bool8 {
     let count: u64 = inputs.requests.local_count;
-    let typed_pages: @[|typing|::TypedPage] = @slabs.typed_pages[..];
+    let typed_pages: @[|typing|::TypedPage] = @page_typed_pages[..];
     transition {
-        count >= inputs.prepared.file_count || inputs.prepared.file_count > inputs.files.length || inputs.prepared.byte_count > slabs.product_pool.length || typed_pages.length == 0 ->
+        count >= inputs.prepared.file_count || inputs.prepared.file_count > inputs.files.length || inputs.prepared.byte_count > product_pool.length || typed_pages.length == 0 ->
             false,
         // Only the entry can own the queried member. Imported
         // pages contribute declarations, never a substitute owner.
         !inputs.entry_binding.headers_only || !typed_pages[0].headers_only || typed_pages[0].member_owner != inputs.entry_binding.member_owner -> false,
         inputs.requests.package_count != 0 || !|pages|::record_page(product) -> false,
-        _ -> additional(slabs, 0, count)
+        _ -> additional(page_additional, additional_bindings, page_typed_pages, scratch, 0, count)
     }
 }
 

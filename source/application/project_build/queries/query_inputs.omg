@@ -7,7 +7,6 @@ use {compiler_facade}/publication/build_publication.omg;
 use {omega_interpreter}/memory/storage.omg;
 use project_build/planning/activation.omg;
 use project_build/inputs/build_sources.omg as sources;
-use project_build/inputs/slab_views.omg as page_slabs;
 use {compiler_source_to_psi}/driver/source_batch/stages/parse_source_batch.omg as batch;
 use {compiler_source_to_psi}/source-syntax/source_syntax.omg as syntax;
 use {compiler_source_to_psi}/driver/source_batch/support/packed_syntax.omg as packed;
@@ -35,7 +34,9 @@ public machine request(
     vm: @|storage|::InterpreterState,
     roots: @|parser|::ParsedRootItems,
     inputs: @|sources|::Workspace,
-    slabs: @|page_slabs|::PageSlabs,
+    additional: @[|batch|::ParsedSource],
+    typed_pages: @[|typing|::TypedPage],
+    product_pool: @[u8],
     restored: @mutable |syntax|::ParsedText,
     output: @mutable |authored|::EntryImports
 ) -> Request {
@@ -50,7 +51,7 @@ public machine request(
                 @execution.dependencies.calls[..count],
                 @vm.waiting
             );
-            locate(call, publication, roots, inputs, slabs, restored, output)
+            locate(call, publication, roots, inputs, additional, typed_pages, product_pool, restored, output)
         }
     }
 }
@@ -60,13 +61,15 @@ machine locate(
     publication: @|frontend|::ApplicationPublicationWorkspace,
     roots: @|parser|::ParsedRootItems,
     inputs: @|sources|::Workspace,
-    slabs: @|page_slabs|::PageSlabs,
+    page_additional: @[|batch|::ParsedSource],
+    page_typed_pages: @[|typing|::TypedPage],
+    product_pool: @[u8],
     restored: @mutable |syntax|::ParsedText,
     output: @mutable |authored|::EntryImports
 ) -> Request {
-    let additional: @[|batch|::ParsedSource] = @slabs.additional[..];
-    let typed_pages: @[|typing|::TypedPage] = @slabs.typed_pages[..];
-    locate_in_slabs(call, publication, roots, inputs, @slabs.product_pool[..], additional, typed_pages, restored, output)
+    let additional: @[|batch|::ParsedSource] = @page_additional[..];
+    let typed_pages: @[|typing|::TypedPage] = @page_typed_pages[..];
+    locate_in_slabs(call, publication, roots, inputs, @product_pool[..], additional, typed_pages, restored, output)
 }
 
 machine locate_in_slabs(

@@ -30,7 +30,9 @@ public machine bind(
     host: @|requests|::Host,
     entry: @|syntax|::ParsedText,
     inputs: @mutable |sources|::Workspace,
-    slabs: @mutable |page_slabs|::PageSlabs
+    additional: @mutable [|batch|::ParsedSource],
+    scratch: @mutable [|page_slabs|::Scratch],
+    product_pool: @mutable [u8]
 ) -> |pages|::Result
     crashes? Trap {
     let admitted: bool8 = match catalog {
@@ -38,7 +40,7 @@ public machine bind(
         |libraries|::Catalog::Installed { digest } -> |supply|::matches_closed_bundles(plan, plan_buffers, host, children, digest, bytes, entries)
     };
     match admitted {
-        true -> project(plan, plan_buffers, children, catalog, bytes, entries, entry, inputs, slabs),
+        true -> project(plan, plan_buffers, children, catalog, bytes, entries, entry, inputs, additional, scratch, product_pool),
         false -> |pages|::Result::Refused
     }
 }
@@ -98,7 +100,9 @@ machine project(
     inventory: @[|member|::Entry],
     entry: @|syntax|::ParsedText,
     inputs: @mutable |sources|::Workspace,
-    slabs: @mutable |page_slabs|::PageSlabs
+    page_additional: @mutable [|batch|::ParsedSource],
+    scratch: @mutable [|page_slabs|::Scratch],
+    product_pool: @mutable [u8]
 ) -> |pages|::Result
     crashes? Trap {
     let length: u64 = inputs.prepared.byte_count;
@@ -110,14 +114,14 @@ machine project(
     mutable deferred: [bool8; |authored|::PACKAGE_IMPORT_CAPACITY];
     let package_count: u64 = inputs.requests.package_count;
     transition {
-        length > slabs.product_pool.length || files == 0 || files > inputs.files.length || files > generations.length -> |pages|::Result::Refused,
+        length > product_pool.length || files == 0 || files > inputs.files.length || files > generations.length -> |pages|::Result::Refused,
         package_count > deferred.length || package_count > inputs.requests.packages.length -> |pages|::Result::Capacity,
         slots > roots.length -> |pages|::Result::Capacity,
         !checkout_roots(children, catalog, inventory, bytes.length, @mutable roots[..slots], 0) -> |pages|::Result::Refused,
-        slabs.scratch.length == 0 -> |pages|::Result::Capacity,
-        !read_pages(entry, inputs, @slabs.additional[..], @mutable slabs.scratch[0].parsed, @mutable generations[..files], 0) -> |pages|::Result::Refused,
+        scratch.length == 0 -> |pages|::Result::Capacity,
+        !read_pages(entry, inputs, @page_additional[..], @mutable scratch[0].parsed, @mutable generations[..files], 0) -> |pages|::Result::Refused,
         _ -> {
-            mark_deferred(entry, @slabs.additional[..], @mutable slabs.scratch[0].parsed, @inputs.requests, @mutable deferred[..], 0);
+            mark_deferred(entry, @page_additional[..], @mutable scratch[0].parsed, @inputs.requests, @mutable deferred[..], 0);
             let installed: |pages|::Result = |pages|::bind_with_deferred(
                 plan,
                 plan_buffers,
@@ -131,14 +135,14 @@ machine project(
                 @mutable inputs.files[..],
                 @generations[..files],
                 @inputs.selection,
-                @mutable slabs.product_pool[..],
+                @mutable product_pool[..],
                 @inputs.prepared,
                 @deferred[..package_count],
                 @mutable next
             );
             transition installed {
                 |pages|::Result::Bound { .. } -> {
-                    transition |sources|::parse_supplied(inputs, slabs, @mutable next.selection, @mutable next.prepared) {
+                    transition |sources|::parse_supplied(inputs, page_additional, scratch, product_pool, @mutable next.selection, @mutable next.prepared) {
                         |batch|::BatchResult::Complete { .. } -> {
                             inputs.prepared = next.prepared;
                             inputs.selection.flags = next.selection.flags;

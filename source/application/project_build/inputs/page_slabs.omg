@@ -16,9 +16,23 @@ use {compiler_facade_installed_entry}/entry_candidates.omg;
 
 // Keep each Run projection in the caller's loan. Its backing is the
 // mapped allocation, distinct from the descriptor stored in PageStorage.
+public data PageSlabs<'pages> {
+    additional: @'pages mutable [|batch|::ParsedSource];
+    additional_bindings: @'pages mutable [|resolver|::ResolvedPage];
+    typed_pages: @'pages mutable [|typing|::TypedPage];
+    prepared_pages: @'pages mutable [|preparation|::PreparedPage];
+    // Exactly one element. An empty table makes the stages refuse.
+    scratch: @'pages mutable [|views|::Scratch];
+    product_pool: @'pages mutable [u8];
+    successor_pool: @'pages mutable [u8];
+    original_pool: @'pages mutable [u8];
+    bound_pool: @'pages mutable [u8];
+    dec_scratch: @'pages mutable [u8];
+}
+
 public data Loan<'pages> {
     case Idle;
-    case Active(pages: |views|::PageSlabs<'pages>);
+    case Active(pages: PageSlabs<'pages>);
 }
 
 public machine borrow_pages<'pages>(
@@ -26,7 +40,7 @@ public machine borrow_pages<'pages>(
     loan: @mutable Loan<'pages>
 ) {
     $loan = Loan::Active {
-        pages: |views|::PageSlabs {
+        pages: PageSlabs {
             additional: |pages|::as_mut_slice::<|batch|::ParsedSource>(@mutable storage.additional),
             additional_bindings: |pages|::as_mut_slice::<|resolver|::ResolvedPage>(@mutable storage.additional_bindings),
             typed_pages: |pages|::as_mut_slice::<|typing|::TypedPage>(@mutable storage.typed_pages),
@@ -42,9 +56,9 @@ public machine borrow_pages<'pages>(
 }
 
 public data ProjectSlabs<'pages> {
-    root: |views|::PageSlabs<'pages>;
-    child: |views|::PageSlabs<'pages>;
-    query: |views|::PageSlabs<'pages>;
+    root: PageSlabs<'pages>;
+    child: PageSlabs<'pages>;
+    query: PageSlabs<'pages>;
 }
 
 public data ProjectLoan<'pages> {
@@ -59,7 +73,7 @@ public machine borrow_project<'pages>(
     crashes? Trap {
     $loan = ProjectLoan::Active {
         pages: ProjectSlabs {
-            root: |views|::PageSlabs {
+            root: PageSlabs {
                 additional: |pages|::as_mut_slice::<|batch|::ParsedSource>(@mutable storage.root.additional),
                 additional_bindings: |pages|::as_mut_slice::<|resolver|::ResolvedPage>(@mutable storage.root.additional_bindings),
                 typed_pages: |pages|::as_mut_slice::<|typing|::TypedPage>(@mutable storage.root.typed_pages),
@@ -71,7 +85,7 @@ public machine borrow_project<'pages>(
                 bound_pool: |pages|::as_mut_slice::<u8>(@mutable storage.root.bound_pool),
                 dec_scratch: |pages|::as_mut_slice::<u8>(@mutable storage.root.dec_scratch)
             },
-            child: |views|::PageSlabs {
+            child: PageSlabs {
                 additional: |pages|::as_mut_slice::<|batch|::ParsedSource>(@mutable storage.child.additional),
                 additional_bindings: |pages|::as_mut_slice::<|resolver|::ResolvedPage>(@mutable storage.child.additional_bindings),
                 typed_pages: |pages|::as_mut_slice::<|typing|::TypedPage>(@mutable storage.child.typed_pages),
@@ -83,7 +97,7 @@ public machine borrow_project<'pages>(
                 bound_pool: |pages|::as_mut_slice::<u8>(@mutable storage.child.bound_pool),
                 dec_scratch: |pages|::as_mut_slice::<u8>(@mutable storage.child.dec_scratch)
             },
-            query: |views|::PageSlabs {
+            query: PageSlabs {
                 additional: |pages|::as_mut_slice::<|batch|::ParsedSource>(@mutable storage.query.additional),
                 additional_bindings: |pages|::as_mut_slice::<|resolver|::ResolvedPage>(@mutable storage.query.additional_bindings),
                 typed_pages: |pages|::as_mut_slice::<|typing|::TypedPage>(@mutable storage.query.typed_pages),
