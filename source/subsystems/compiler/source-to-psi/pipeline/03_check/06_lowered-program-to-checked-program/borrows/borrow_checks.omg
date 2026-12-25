@@ -3826,3 +3826,465 @@ machine deferred_call_arg_non_overlapping(
         }
     }
 }
+
+data OpaqueCalleeTask [copy] {
+    callee_slot: u64;
+    formal_local: u32;
+}
+
+data OpaqueCalleePush [copy] {
+    ok: bool8;
+    count: u64;
+}
+
+// Soundness proof for taking an exclusive `@mutable` borrow of a projection
+// under an opaque record invariant (`PageRun<T>`, `SlabChunk<T>`, `Chunk2..16`):
+// succeeds ONLY when EVERY use of `borrow_inst_id` in `block_idx` is a direct
+// argument to an `OP_CALL` whose callee (checked transitively via a bounded
+// worklist, zero mutual recursion) provably never writes to any runtime
+// (non-erased) field of that parameter or lets a non-erased exclusive borrow
+// of that parameter escape. Fails closed on any other use, terminator escape,
+// indirect/boundary call, or worklist/fuel exhaustion.
+public machine borrow_preserves_opaque_owner(
+    program: @|lpir|::LoweredProgram,
+    facts: @|lowered_types|::LoweredTypes,
+    block_idx: u32,
+    borrow_inst_id: u32
+) -> bool8 {
+    let bslot: u64 = (block_idx as u64) -| 1u64;
+    transition block_idx == 0u32 || borrow_inst_id == 0u32 || bslot >= program.blocks.length {
+        true -> false,
+        false -> {
+            let block: |lpir|::LoweredBlock = program.blocks[bslot];
+            let start: u64 = block.inst_start as u64;
+            let end: u64 = start +| (block.inst_count as u64);
+            let term_escapes: bool8 = block.term_val_a == borrow_inst_id || block.term_val_b == borrow_inst_id;
+            transition term_escapes || end > program.insts.length || end < start || (borrow_inst_id as u64) < start || (borrow_inst_id as u64) > end {
+                true -> false,
+                false -> {
+                    mutable tasks: [OpaqueCalleeTask; 16];
+                    let seed: OpaqueCalleePush = collect_uses(program, borrow_inst_id, borrow_inst_id as u64, end, @mutable tasks, 0u64, false);
+                    seed.ok && seed.count > 0u64 && seed.count <= 16u64 && drain_tasks(program, facts, @mutable tasks, seed.count, 32u64)
+                }
+            }
+        }
+    }
+
+    machine arg_range_uses(
+        program: @|lpir|::LoweredProgram,
+        arg_start: u64,
+        arg_count: u64,
+        needle: u32,
+        offset: u64
+    ) -> bool8
+        requires offset <= arg_count
+        terminates by arg_count - offset {
+        transition offset >= arg_count {
+            true -> false,
+            false -> {
+                let pos: u64 = arg_start +| offset;
+                transition pos >= program.args.length || pos >= (program.arg_count as u64) {
+                    true -> true,
+                    false ->
+                        match program.args[pos] == needle {
+                            true -> true,
+                            false -> arg_range_uses(program, arg_start, arg_count, needle, offset + 1u64)
+                        }
+                }
+            }
+        }
+    }
+
+    machine push_call_needle_tasks(
+        program: @|lpir|::LoweredProgram,
+        call_inst: |lpir|::LoweredInst,
+        callee_slot: u64,
+        needle: u32,
+        offset: u64,
+        tasks: @mutable [OpaqueCalleeTask; 16],
+        count: u64
+    ) -> OpaqueCalleePush
+        requires offset <= |lpir|::MAX_LOWERED_ARGS && callee_slot < program.machines.length && count <= 16u64
+        terminates by |lpir|::MAX_LOWERED_ARGS - offset {
+        transition offset >= call_inst.imm_u64 || offset >= |lpir|::MAX_LOWERED_ARGS {
+            true -> OpaqueCalleePush { ok: true, count: count },
+            false -> {
+                let pos: u64 = (call_inst.arg_b as u64) +| offset;
+                transition pos >= program.args.length || pos >= (program.arg_count as u64) {
+                    true -> OpaqueCalleePush { ok: false, count: count },
+                    false ->
+                        match program.args[pos] == needle {
+                            false -> push_call_needle_tasks(program, call_inst, callee_slot, needle, offset + 1u64, tasks, count),
+                            true -> {
+                                let callee: |lpir|::LoweredMachine = program.machines[callee_slot];
+                                let formal: u32 = (callee.param_start +| (offset as u32)) +| 1u32;
+                                transition offset >= (callee.param_count as u64) || count >= 16u64 {
+                                    true -> OpaqueCalleePush { ok: false, count: count },
+                                    false -> {
+                                        tasks[count] = OpaqueCalleeTask { callee_slot: callee_slot, formal_local: formal };
+                                        push_call_needle_tasks(program, call_inst, callee_slot, needle, offset + 1u64, tasks, count + 1u64)
+                                    }
+                                }
+                            }
+                        }
+                }
+            }
+        }
+    }
+
+    machine collect_uses(
+        program: @|lpir|::LoweredProgram,
+        needle: u32,
+        cursor: u64,
+        end: u64,
+        tasks: @mutable [OpaqueCalleeTask; 16],
+        count: u64,
+        saw_call: bool8
+    ) -> OpaqueCalleePush
+        requires cursor <= end && end <= program.insts.length && count <= 16u64
+        terminates by end - cursor {
+        transition cursor >= end {
+            true -> OpaqueCalleePush { ok: saw_call, count: count },
+            false -> {
+                let row: |lpir|::LoweredInst = program.insts[cursor];
+                let uses_ab: bool8 = row.arg_a == needle || row.arg_b == needle || (row.imm_u64 == (needle as u64) && (row.op == |lpir|::OP_INDEX_WRITE
+                    || row.op == |lpir|::OP_BYTE_WORD_WRITE || row.op == |lpir|::OP_COLLECTION_WINDOW));
+                transition {
+                    row.op == |lpir|::OP_CALL -> {
+                        let used_in_args: bool8 = row.imm_u64 <= |lpir|::MAX_LOWERED_ARGS && arg_range_uses(
+                            program,
+                            row.arg_b as u64,
+                            row.imm_u64,
+                            needle,
+                            0u64
+                        );
+                        transition !used_in_args {
+                            true -> collect_uses(program, needle, cursor + 1u64, end, tasks, count, saw_call),
+                            false -> {
+                                let callee_id: u64 = |lpir|::find_machine_by_spec(program, row.arg_a) as u64;
+                                transition callee_id == 0u64 || callee_id >(program.machine_count as u64) || callee_id > program.machines.length {
+                                    true -> OpaqueCalleePush { ok: false, count: count },
+                                    false -> {
+                                        let pushed: OpaqueCalleePush = push_call_needle_tasks(program, row, callee_id - 1u64, needle, 0u64, tasks, count);
+                                        transition pushed.ok && pushed.count <= 16u64 {
+                                            false -> OpaqueCalleePush { ok: false, count: count },
+                                            true -> collect_uses(program, needle, cursor + 1u64, end, tasks, pushed.count, true)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    },
+                    row.op == |lpir|::OP_STRUCT_INIT || row.op == |lpir|::OP_ARRAY_INIT || row.op == |lpir|::OP_CASE_INIT || row.op == |lpir|::OP_BOUNDARY_CALL || row.op == |lpir|::OP_INDIRECT_CALL -> {
+                        let acount: u64 = match row.op == |lpir|::OP_BOUNDARY_CALL || row.op == |lpir|::OP_INDIRECT_CALL {
+                            true -> row.imm_u64,
+                            false -> row.arg_b as u64
+                        };
+                        let astart: u64 = match row.op == |lpir|::OP_BOUNDARY_CALL || row.op == |lpir|::OP_INDIRECT_CALL {
+                            true -> row.arg_b as u64,
+                            false -> row.arg_a as u64
+                        };
+                        let escaped: bool8 = (row.op == |lpir|::OP_INDIRECT_CALL && row.arg_a == needle) || acount > |lpir|::MAX_LOWERED_ARGS
+                            || arg_range_uses(program, astart, acount, needle, 0u64);
+                        transition escaped {
+                            true -> OpaqueCalleePush { ok: false, count: count },
+                            false -> collect_uses(program, needle, cursor + 1u64, end, tasks, count, saw_call)
+                        }
+                    },
+                    uses_ab -> OpaqueCalleePush { ok: false, count: count },
+                    _ -> collect_uses(program, needle, cursor + 1u64, end, tasks, count, saw_call)
+                }
+            }
+        }
+    }
+
+    machine is_exclusive_ref_val(
+        program: @|lpir|::LoweredProgram,
+        facts: @|lowered_types|::LoweredTypes,
+        val_id: u32
+    ) -> bool8 {
+        let slot: u64 = (val_id as u64) -| 1u64;
+        val_id > 0u32 && slot < program.insts.length && |lowered_types|::type_kind(@facts.pool, program.insts[slot].type_id as u32) == |lowered_types|::TY_KIND_REFERENCE
+            && |s6_loans|::access_is_exclusive(|instruction_shapes|::reference_access(|lowered_types|::type_data_b(
+            @facts.pool,
+            program.insts[slot].type_id as u32
+        )))
+    }
+
+    machine derived_from_formal(
+        program: @|lpir|::LoweredProgram,
+        facts: @|lowered_types|::LoweredTypes,
+        val_id: u32,
+        formal_local: u32,
+        steps: u64
+    ) -> bool8
+        terminates by steps {
+        let slot: u64 = (val_id as u64) -| 1u64;
+        transition steps == 0u64 || val_id == 0u32 || slot >= program.insts.length || slot >= (program.inst_count as u64) {
+            true -> false,
+            false -> {
+                let row: |lpir|::LoweredInst = program.insts[slot];
+                transition {
+                    (row.op == |lpir|::OP_LOAD_LOCAL || row.op == |lpir|::OP_PARAM) && row.arg_a == formal_local -> true,
+                    row.op == |lpir|::OP_BORROW || row.op == |lpir|::OP_DEREF -> derived_from_formal(program, facts, row.arg_a, formal_local, steps - 1u64),
+                    row.op == |lpir|::OP_FIELD_READ -> {
+                        let parent_slot: u64 = (row.arg_a as u64) -| 1u64;
+                        let is_erased: bool8 = row.arg_a > 0u32 && parent_slot < program.insts.length && is_erased_record_field(
+                            program,
+                            facts,
+                            program.insts[parent_slot].type_id as u32,
+                            row
+                        );
+                        transition is_erased {
+                            true -> false,
+                            false -> derived_from_formal(program, facts, row.arg_a, formal_local, steps - 1u64)
+                        }
+                    },
+                    _ -> false
+                }
+            }
+        }
+    }
+
+    machine args_escape_mut_formal(
+        program: @|lpir|::LoweredProgram,
+        facts: @|lowered_types|::LoweredTypes,
+        arg_start: u64,
+        arg_count: u64,
+        formal_local: u32,
+        offset: u64
+    ) -> bool8
+        requires offset <= arg_count
+        terminates by arg_count - offset {
+        transition offset >= arg_count {
+            true -> false,
+            false -> {
+                let pos: u64 = arg_start +| offset;
+                transition pos >= program.args.length || pos >= (program.arg_count as u64) {
+                    true -> true,
+                    false -> {
+                        let arg_val: u32 = program.args[pos];
+                        match is_exclusive_ref_val(program, facts, arg_val) && derived_from_formal(program, facts, arg_val, formal_local, 8u64) {
+                            true -> true,
+                            false -> args_escape_mut_formal(program, facts, arg_start, arg_count, formal_local, offset + 1u64)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine push_subcall_tasks(
+        program: @|lpir|::LoweredProgram,
+        facts: @|lowered_types|::LoweredTypes,
+        call_inst: |lpir|::LoweredInst,
+        sub_slot: u64,
+        formal_local: u32,
+        offset: u64,
+        tasks: @mutable [OpaqueCalleeTask; 16],
+        count: u64
+    ) -> OpaqueCalleePush
+        requires offset <= |lpir|::MAX_LOWERED_ARGS && sub_slot < program.machines.length && count <= 16u64
+        terminates by |lpir|::MAX_LOWERED_ARGS - offset {
+        transition offset >= call_inst.imm_u64 || offset >= |lpir|::MAX_LOWERED_ARGS {
+            true -> OpaqueCalleePush { ok: true, count: count },
+            false -> {
+                let pos: u64 = (call_inst.arg_b as u64) +| offset;
+                transition pos >= program.args.length || pos >= (program.arg_count as u64) {
+                    true -> OpaqueCalleePush { ok: false, count: count },
+                    false -> {
+                        let arg_val: u32 = program.args[pos];
+                        match is_exclusive_ref_val(program, facts, arg_val) && derived_from_formal(program, facts, arg_val, formal_local, 8u64) {
+                            false -> push_subcall_tasks(program, facts, call_inst, sub_slot, formal_local, offset + 1u64, tasks, count),
+                            true -> {
+                                let sub_callee: |lpir|::LoweredMachine = program.machines[sub_slot];
+                                let sub_formal: u32 = (sub_callee.param_start +| (offset as u32)) +| 1u32;
+                                transition offset >= (sub_callee.param_count as u64) || count >= 16u64 {
+                                    true -> OpaqueCalleePush { ok: false, count: count },
+                                    false -> {
+                                        tasks[count] = OpaqueCalleeTask { callee_slot: sub_slot, formal_local: sub_formal };
+                                        push_subcall_tasks(program, facts, call_inst, sub_slot, formal_local, offset + 1u64, tasks, count + 1u64)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine check_insts(
+        program: @|lpir|::LoweredProgram,
+        facts: @|lowered_types|::LoweredTypes,
+        formal_local: u32,
+        cursor: u64,
+        end: u64,
+        tasks: @mutable [OpaqueCalleeTask; 16],
+        count: u64
+    ) -> OpaqueCalleePush
+        requires cursor <= end && end <= program.insts.length && count <= 16u64
+        terminates by end - cursor {
+        transition cursor >= end {
+            true -> OpaqueCalleePush { ok: true, count: count },
+            false -> {
+                let row: |lpir|::LoweredInst = program.insts[cursor];
+                transition {
+                    row.op == |lpir|::OP_STORE_LOCAL -> {
+                        transition row.arg_a == formal_local || (is_exclusive_ref_val(program, facts, row.arg_b) && derived_from_formal(
+                                program,
+                                facts,
+                                row.arg_b,
+                                formal_local,
+                                8u64
+                            )) {
+                            true -> OpaqueCalleePush { ok: false, count: count },
+                            false -> check_insts(program, facts, formal_local, cursor + 1u64, end, tasks, count)
+                        }
+                    },
+                    row.op == |lpir|::OP_FIELD_WRITE || row.op == |lpir|::OP_INDEX_WRITE || row.op == |lpir|::OP_BYTE_WORD_WRITE || row.op == |lpir|::OP_ATOMIC_OP -> {
+                        transition derived_from_formal(program, facts, row.arg_a, formal_local, 8u64) {
+                            true -> OpaqueCalleePush { ok: false, count: count },
+                            false -> check_insts(program, facts, formal_local, cursor + 1u64, end, tasks, count)
+                        }
+                    },
+                    row.op == |lpir|::OP_CALL -> {
+                        let sub_id: u64 = |lpir|::find_machine_by_spec(program, row.arg_a) as u64;
+                        transition row.imm_u64 > |lpir|::MAX_LOWERED_ARGS {
+                            true -> OpaqueCalleePush { ok: false, count: count },
+                            false -> {
+                                transition args_escape_mut_formal(program, facts, row.arg_b as u64, row.imm_u64, formal_local, 0u64) {
+                                    false -> check_insts(program, facts, formal_local, cursor + 1u64, end, tasks, count),
+                                    true -> {
+                                        transition sub_id == 0u64 || sub_id >(program.machine_count as u64) || sub_id > program.machines.length {
+                                            true -> OpaqueCalleePush { ok: false, count: count },
+                                            false -> {
+                                                let pushed: OpaqueCalleePush = push_subcall_tasks(
+                                                    program,
+                                                    facts,
+                                                    row,
+                                                    sub_id - 1u64,
+                                                    formal_local,
+                                                    0u64,
+                                                    tasks,
+                                                    count
+                                                );
+                                                transition pushed.ok && pushed.count <= 16u64 {
+                                                    false -> OpaqueCalleePush { ok: false, count: count },
+                                                    true -> check_insts(program, facts, formal_local, cursor + 1u64, end, tasks, pushed.count)
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    },
+                    row.op == |lpir|::OP_BOUNDARY_CALL || row.op == |lpir|::OP_INDIRECT_CALL -> {
+                        transition row.imm_u64 > |lpir|::MAX_LOWERED_ARGS || args_escape_mut_formal(
+                                program,
+                                facts,
+                                row.arg_b as u64,
+                                row.imm_u64,
+                                formal_local,
+                                0u64
+                            ) {
+                            true -> OpaqueCalleePush { ok: false, count: count },
+                            false -> check_insts(program, facts, formal_local, cursor + 1u64, end, tasks, count)
+                        }
+                    },
+                    row.op == |lpir|::OP_STRUCT_INIT || row.op == |lpir|::OP_ARRAY_INIT || row.op == |lpir|::OP_CASE_INIT -> {
+                        transition (row.arg_b as u64) > |lpir|::MAX_LOWERED_ARGS || args_escape_mut_formal(
+                                program,
+                                facts,
+                                row.arg_a as u64,
+                                row.arg_b as u64,
+                                formal_local,
+                                0u64
+                            ) {
+                            true -> OpaqueCalleePush { ok: false, count: count },
+                            false -> check_insts(program, facts, formal_local, cursor + 1u64, end, tasks, count)
+                        }
+                    },
+                    _ -> check_insts(program, facts, formal_local, cursor + 1u64, end, tasks, count)
+                }
+            }
+        }
+    }
+
+    machine check_blocks(
+        program: @|lpir|::LoweredProgram,
+        facts: @|lowered_types|::LoweredTypes,
+        formal_local: u32,
+        b_idx: u64,
+        b_end: u64,
+        tasks: @mutable [OpaqueCalleeTask; 16],
+        count: u64
+    ) -> OpaqueCalleePush
+        requires b_idx <= b_end && b_end <= program.
+        blocks.length && count <= 16u64
+        terminates by b_end - b_idx {
+        transition b_idx >= b_end {
+            true -> OpaqueCalleePush { ok: true, count: count },
+            false -> {
+                let blk: |lpir|::LoweredBlock = program.blocks[b_idx];
+                let i_start: u64 = blk.inst_start as u64;
+                let i_end: u64 = i_start +| (blk.inst_count as u64);
+                let term_bad: bool8 = (is_exclusive_ref_val(program, facts, blk.term_val_a) && derived_from_formal(
+                    program,
+                    facts,
+                    blk.term_val_a,
+                    formal_local,
+                    8u64
+                )) || (is_exclusive_ref_val(program, facts, blk.term_val_b) && derived_from_formal(program, facts, blk.term_val_b, formal_local, 8u64));
+                transition term_bad || i_end > program.insts.length || i_end < i_start {
+                    true -> OpaqueCalleePush { ok: false, count: count },
+                    false -> {
+                        let step: OpaqueCalleePush = check_insts(program, facts, formal_local, i_start, i_end, tasks, count);
+                        transition step.ok && step.count <= 16u64 {
+                            false -> OpaqueCalleePush { ok: false, count: count },
+                            true -> check_blocks(program, facts, formal_local, b_idx + 1u64, b_end, tasks, step.count)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine drain_tasks(
+        program: @|lpir|::LoweredProgram,
+        facts: @|lowered_types|::LoweredTypes,
+        tasks: @mutable [OpaqueCalleeTask; 16],
+        count: u64,
+        fuel: u64
+    ) -> bool8
+        requires count <= 16u64
+        terminates by fuel {
+        transition {
+            count == 0u64 -> true,
+            fuel == 0u64 -> false,
+            _ -> {
+                let next_count: u64 = count - 1u64;
+                let task: OpaqueCalleeTask = tasks[next_count];
+                transition task.callee_slot >= program.machines.length || task.formal_local == 0u32 {
+                    true -> false,
+                    false -> {
+                        let callee: |lpir|::LoweredMachine = program.machines[task.callee_slot];
+                        let b_start: u64 = callee.block_start as u64;
+                        let b_end: u64 = b_start +| (callee.block_count as u64);
+                        transition b_end > program.blocks.length || b_end < b_start {
+                            true -> false,
+                            false -> {
+                                let res: OpaqueCalleePush = check_blocks(program, facts, task.formal_local, b_start, b_end, tasks, next_count);
+                                transition res.ok && res.count <= 16u64 {
+                                    false -> false,
+                                    true -> drain_tasks(program, facts, tasks, res.count, fuel - 1u64)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

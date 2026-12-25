@@ -5964,7 +5964,7 @@ machine check_instruction(
                     match {
                         target == 0 || !|check_workspace|::inst_slot_in_window(workspace, target -1) ->
                             |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_INVALID_SSA_USE, machine_idx, block_idx, inst_id, inst.arg_a),
-                        |s6_loans|::access_is_exclusive(|instruction_shapes|::reference_access(inst.arg_b)) && |check_workspace|::val_opaque_owner_at(workspace, target -1) != 0 ->
+                        |s6_loans|::access_is_exclusive(|instruction_shapes|::reference_access(inst.arg_b)) && |check_workspace|::val_opaque_owner_at(workspace, target -1) != 0 && !|borrow_checks|::borrow_preserves_opaque_owner(program, facts, block_idx, inst_id) ->
                             |cverdict|::record_refusal(
                                 verdict,
                                 |cverdict|::CHECK_REFUSAL_DOMAIN_RESTORATION,
@@ -6252,6 +6252,8 @@ machine check_instruction(
                 block_idx,
                 program,
                 facts,
+                @workspace.branches[..],
+                @workspace.dominators[block_local_slot],
                 inst,
                 inst_id,
                 @mutable workspace.pending_fields,
@@ -6444,7 +6446,7 @@ machine check_instruction(
             match |cverdict|::is_ok(verdict) && (!|field_restoration|::establishes(
                     machine_idx,
                     program,
-                    @facts.pool,
+                    facts,
                     workspace,
                     block_local_slot,
                     inst,
