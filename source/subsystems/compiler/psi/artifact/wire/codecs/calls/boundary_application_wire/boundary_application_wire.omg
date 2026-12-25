@@ -435,6 +435,86 @@ public machine encode_const_argument(
     }
 }
 
+data DecodeOneArgResult [copy] {
+    code: u32;
+    next_offset: u64;
+    record: BoundaryArgRec;
+}
+
+machine decode_summary_err(
+    code: u32,
+    offset: u64
+) -> DecodeApplicationSummary {
+    DecodeApplicationSummary { code: code, offset: offset, count: 0u32 }
+}
+
+machine decode_one_arg_err(
+    code: u32,
+    offset: u64
+) -> DecodeOneArgResult {
+    DecodeOneArgResult {
+        code: code,
+        next_offset: offset,
+        record: BoundaryArgRec {
+            tag: 0u8,
+            binder_ordinal: 0u32,
+            type_identity: 0u32,
+            value_type_len: 0u32,
+            value_encoding_len: 0u32
+        }
+    }
+}
+
+machine decode_one_application_arg(
+    buf: @[u8],
+    offset: u64,
+    expected_ordinal: u32
+) -> DecodeOneArgResult {
+    let r_tag: ReadU8 = read_u8(buf, offset);
+    let r_ord: ReadU32 = read_u32_le(buf, r_tag.offset);
+    let r_id: ReadU32 = read_u32_le(buf, r_ord.offset);
+    match {
+        r_tag.code != OK -> decode_one_arg_err(r_tag.code, offset),
+        r_ord.code != OK -> decode_one_arg_err(r_ord.code, offset),
+        r_tag.value != TAG_ARG_TYPE && r_tag.value != TAG_ARG_CONST -> decode_one_arg_err(ERR_INVALID_TAG, offset),
+        r_ord.value != expected_ordinal -> decode_one_arg_err(ERR_NONCANONICAL_BINDER_ORDER, offset),
+        r_id.code != OK -> decode_one_arg_err(r_id.code, offset),
+        r_tag.value == TAG_ARG_TYPE ->
+            DecodeOneArgResult {
+                code: OK,
+                next_offset: r_id.offset,
+                record: BoundaryArgRec {
+                    tag: TAG_ARG_TYPE,
+                    binder_ordinal: expected_ordinal,
+                    type_identity: r_id.value,
+                    value_type_len: 0u32,
+                    value_encoding_len: 0u32
+                }
+            },
+        _ -> {
+            let r_vt: SkipStringResult = skip_wire_string(buf, r_id.offset);
+            let r_ve: SkipStringResult = skip_wire_string(buf, r_vt.offset);
+            match {
+                r_vt.code != OK -> decode_one_arg_err(r_vt.code, offset),
+                r_ve.code != OK -> decode_one_arg_err(r_ve.code, offset),
+                r_vt.len == 0u32 || r_ve.len == 0u32 -> decode_one_arg_err(ERR_EMPTY_CONST_FIELD, offset),
+                _ ->
+                    DecodeOneArgResult {
+                        code: OK,
+                        next_offset: r_ve.offset,
+                        record: BoundaryArgRec {
+                            tag: TAG_ARG_CONST,
+                            binder_ordinal: expected_ordinal,
+                            type_identity: r_id.value,
+                            value_type_len: r_vt.len,
+                            value_encoding_len: r_ve.len
+                        }
+                    }
+            }
+        }
+    }
+}
+
 public machine decode_application_args_loop(
     buf: @[u8],
     offset: u64,
@@ -444,111 +524,21 @@ public machine decode_application_args_loop(
 ) -> DecodeApplicationSummary
     requires filled <= out.length
     terminates by remaining {
-    match remaining == 0u64 {
-        true ->
-            match filled > 4294967295u64 {
-                true -> DecodeApplicationSummary { code: ERR_COLLECTION_TOO_LONG, offset: offset, count: 0u32 },
-                false -> DecodeApplicationSummary { code: OK, offset: offset, count: filled as u32 }
-            },
-        false ->
-            match filled >= out.length {
-                true -> DecodeApplicationSummary { code: ERR_COLLECTION_TOO_LONG, offset: offset, count: 0u32 },
-                false ->
-                    match filled > 4294967295u64 {
-                        true -> DecodeApplicationSummary {
-                                code: ERR_NONCANONICAL_BINDER_ORDER,
-                                offset: offset,
-                                count: 0u32
-                            },
-                        false -> {
-                            let expected_ord: u32 = filled as u32;
-                            let r_tag: ReadU8 = read_u8(buf, offset);
-                            match r_tag.code == OK {
-                                false -> DecodeApplicationSummary { code: r_tag.code, offset: offset, count: 0u32 },
-                                true -> {
-                                    let r_ord: ReadU32 = read_u32_le(buf, r_tag.offset);
-                                    match r_ord.code == OK {
-                                        false -> DecodeApplicationSummary { code: r_ord.code, offset: offset, count: 0u32 },
-                                        true ->
-                                            match r_tag.value != TAG_ARG_TYPE && r_tag.value != TAG_ARG_CONST {
-                                                true -> DecodeApplicationSummary { code: ERR_INVALID_TAG, offset: offset, count: 0u32 },
-                                                false ->
-                                                    match r_ord.value != expected_ord {
-                                                        true -> DecodeApplicationSummary {
-                                                                code: ERR_NONCANONICAL_BINDER_ORDER,
-                                                                offset: offset,
-                                                                count: 0u32
-                                                            },
-                                                        false -> {
-                                                            let r_id: ReadU32 = read_u32_le(buf, r_ord.offset);
-                                                            match r_id.code == OK {
-                                                                false -> DecodeApplicationSummary { code: r_id.code, offset: offset, count: 0u32 },
-                                                                true ->
-                                                                    match r_tag.value == TAG_ARG_TYPE {
-                                                                        true -> {
-                                                                            out[filled] = BoundaryArgRec {
-                                                                                tag: TAG_ARG_TYPE,
-                                                                                binder_ordinal: expected_ord,
-                                                                                type_identity: r_id.value,
-                                                                                value_type_len: 0u32,
-                                                                                value_encoding_len: 0u32
-                                                                            };
-                                                                            decode_application_args_loop(buf, r_id.offset, out, filled + 1u64, remaining - 1u64)
-                                                                        },
-                                                                        false -> {
-                                                                            let r_vt: SkipStringResult = skip_wire_string(buf, r_id.offset);
-                                                                            match r_vt.code == OK {
-                                                                                false ->
-                                                                                    DecodeApplicationSummary { code: r_vt.code, offset: offset, count: 0u32 },
-                                                                                true -> {
-                                                                                    let r_ve: SkipStringResult = skip_wire_string(buf, r_vt.offset);
-                                                                                    match r_ve.code == OK {
-                                                                                        false ->
-                                                                                            DecodeApplicationSummary {
-                                                                                                code: r_ve.code,
-                                                                                                offset: offset,
-                                                                                                count: 0u32
-                                                                                            },
-                                                                                        true ->
-                                                                                            match r_vt.len == 0u32 || r_ve.len == 0u32 {
-                                                                                                true ->
-                                                                                                    DecodeApplicationSummary {
-                                                                                                        code: ERR_EMPTY_CONST_FIELD,
-                                                                                                        offset: offset,
-                                                                                                        count: 0u32
-                                                                                                    },
-                                                                                                false -> {
-                                                                                                    out[filled] = BoundaryArgRec {
-                                                                                                        tag: TAG_ARG_CONST,
-                                                                                                        binder_ordinal: expected_ord,
-                                                                                                        type_identity: r_id.value,
-                                                                                                        value_type_len: r_vt.len,
-                                                                                                        value_encoding_len: r_ve.len
-                                                                                                    };
-                                                                                                    decode_application_args_loop(
-                                                                                                        buf,
-                                                                                                        r_ve.offset,
-                                                                                                        out,
-                                                                                                        filled + 1u64,
-                                                                                                        remaining - 1u64
-                                                                                                    )
-                                                                                                }
-                                                                                            }
-                                                                                    }
-                                                                                }
-                                                                            }
-                                                                        }
-                                                                    }
-                                                            }
-                                                        }
-                                                    }
-                                            }
-                                    }
-                                }
-                            }
-                        }
-                    }
+    match {
+        remaining == 0u64 && filled > 4294967295u64 -> decode_summary_err(ERR_COLLECTION_TOO_LONG, offset),
+        remaining == 0u64 -> DecodeApplicationSummary { code: OK, offset: offset, count: filled as u32 },
+        filled >= out.length -> decode_summary_err(ERR_COLLECTION_TOO_LONG, offset),
+        filled > 4294967295u64 -> decode_summary_err(ERR_NONCANONICAL_BINDER_ORDER, offset),
+        _ -> {
+            let step: DecodeOneArgResult = decode_one_application_arg(buf, offset, filled as u32);
+            match step.code != OK {
+                true -> decode_summary_err(step.code, offset),
+                false -> {
+                    out[filled] = step.record;
+                    decode_application_args_loop(buf, step.next_offset, out, filled + 1u64, remaining - 1u64)
+                }
             }
+        }
     }
 }
 

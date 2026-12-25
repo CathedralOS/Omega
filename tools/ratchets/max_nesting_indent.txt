@@ -672,7 +672,6 @@
 52 source/subsystems/compiler/psi/artifact/optimization-selections/optimization_selections.omg
 76 source/subsystems/compiler/psi/artifact/publication/checked_program_entry.omg
 64 source/subsystems/compiler/psi/artifact/publication/machine_provenance.omg
-104 source/subsystems/compiler/psi/artifact/wire/codecs/calls/boundary_application_wire/boundary_application_wire.omg
 52 source/subsystems/compiler/psi/artifact/wire/codecs/layout/native_record_places.omg
 72 source/subsystems/compiler/psi/artifact/wire/codecs/machines/assembly_exit/assembly_exit.omg
 56 source/subsystems/compiler/psi/artifact/wire/codecs/machines/scalar/rows/scalar_operation_rows.omg
@@ -1132,7 +1131,6 @@
 52 source/subsystems/compiler/source-to-psi/pipeline/02_lower/05_prepared-typed-trees-to-lowered-program/read/supply/subjects_and_families/families.omg
 84 source/subsystems/compiler/source-to-psi/pipeline/02_lower/05_prepared-typed-trees-to-lowered-program/read/supply/subjects_and_families/selected_declarations.omg
 56 source/subsystems/compiler/source-to-psi/pipeline/02_lower/05_prepared-typed-trees-to-lowered-program/read/typing/carriers/record_transport.omg
-104 source/subsystems/compiler/source-to-psi/pipeline/02_lower/05_prepared-typed-trees-to-lowered-program/read/typing/conversions/casts.omg
 68 source/subsystems/compiler/source-to-psi/pipeline/02_lower/05_prepared-typed-trees-to-lowered-program/read/typing/conversions/constant_values.omg
 52 source/subsystems/compiler/source-to-psi/pipeline/02_lower/05_prepared-typed-trees-to-lowered-program/read/typing/domains/domains.omg
 72 source/subsystems/compiler/source-to-psi/pipeline/02_lower/05_prepared-typed-trees-to-lowered-program/read/typing/families/evidence_fields.omg
@@ -1224,7 +1222,6 @@
 60 source/subsystems/compiler/source-to-psi/representations/symbol-resolved-trees/symbol-table/tables/indices.omg
 52 source/subsystems/compiler/source-to-psi/representations/syntax-trees/storage/side_table.omg
 68 source/subsystems/compiler/source-to-psi/representations/syntax-trees/types/type_preparation_index.omg
-104 source/subsystems/compiler/source-to-psi/representations/typed-trees/definitions/domains/domain_aliases.omg
 60 source/subsystems/compiler/source-to-psi/representations/typed-trees/definitions/machine_parameter_scope.omg
 64 source/subsystems/compiler/source-to-psi/representations/typed-trees/proofs/refinement_ceilings.omg
 56 source/subsystems/compiler/source-to-psi/representations/typed-trees/selection/selection_and_scoped_occurrences/declaration_selection.omg
