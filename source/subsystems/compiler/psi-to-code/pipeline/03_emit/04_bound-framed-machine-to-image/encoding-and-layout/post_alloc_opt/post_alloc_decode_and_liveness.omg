@@ -11,6 +11,9 @@ post_alloc_decode_and_liveness.omg:
 Zero `terminates?`: every traversal carries a proved `terminates by` bound.
 */
 
+use {encoding_and_layout_aarch64_opt}/arguments.omg as aarg;
+use {encoding_and_layout_aarch64_opt}/ldpstp.omg as ldp;
+
 public const REG_CLASS_NONE: u8 = 0u8;
 public const REG_CLASS_X: u8 = 1u8;
 public const REG_CLASS_W: u8 = 2u8;
@@ -24,6 +27,22 @@ public const MEM_ACCESS_STORE: u8 = 2u8;
 public const LIVE_FLAGS_BIT: u32 = 65536u32;
 public const LIVE_ALL_MASK: u32 = 131071u32;
 public const LIVE_GPRS_MASK: u32 = 65535u32;
+
+public const AARCH64_ALL_GPRS: u32 = 0x7fff_ffffu32;
+public const AARCH64_LIVE_FLAGS_BIT: u32 = 0x8000_0000u32;
+public const AARCH64_LIVE_ALL_MASK: u32 = 0xffff_ffffu32;
+
+public const A64_ROW_CTRL_NONE: u8 = 0u8;
+public const A64_ROW_CTRL_RETURN: u8 = 1u8;
+public const A64_ROW_CTRL_INTERNAL_MACHINE_CALL: u8 = 2u8;
+public const A64_ROW_CTRL_FOREIGN_CALL: u8 = 3u8;
+public const A64_ROW_CTRL_BARRIER_OR_TERMINATOR: u8 = 4u8;
+
+public data A64LivenessRow [copy] {
+    has_branch: bool8;
+    control_kind: u8;
+    is_external_effect_barrier: bool8;
+}
 
 public data Aarch64SingleMemOp [copy] {
     matched: bool8;
@@ -979,8 +998,8 @@ public machine row_matches_sorted_foreign_sites(
 }
 
 // Mirrors `post_alloc_opt.rs::solve_x86_64_liveness_worklist`: O(B + E) CSR
-// predecessor-indexed reverse-CFG worklist liveness solver.
-public machine solve_block_liveness_worklist(
+// predecessor-indexed reverse-CFG worklist liveness solver parameterized by `all_live_mask`.
+public machine solve_block_liveness_worklist_with_all_mask(
     rows: @[BlockLivenessRow],
     succ_targets: @[u64],
     live_in_out: @mutable [u32],
@@ -989,7 +1008,8 @@ public machine solve_block_liveness_worklist(
     pred_offsets: @mutable [u64],
     pred_targets: @mutable [u64],
     worklist: @mutable [u64],
-    in_worklist: @mutable [bool8]
+    in_worklist: @mutable [bool8],
+    all_live_mask: u32
 ) -> u64
     requires rows.length < 18446744073709551615u64
     requires live_in_out.length >= rows.length
@@ -1006,8 +1026,8 @@ public machine solve_block_liveness_worklist(
     // can require more predecessor slots than the length of succ_targets.
     transition {
         !index_predecessors(rows, succ_targets, pred_counts, pred_targets, false, 0u64) || !prepare_cursors(pred_counts, pred_offsets, pred_targets.length, 0u64) || !index_predecessors(rows, succ_targets, pred_counts, pred_targets, true, 0u64) -> {
-            fill_masks_wl(live_in_out, total_count, LIVE_ALL_MASK, 0u64);
-            fill_masks_wl(live_out_out, total_count, LIVE_ALL_MASK, 0u64);
+            fill_masks_wl(live_in_out, total_count, all_live_mask, 0u64);
+            fill_masks_wl(live_out_out, total_count, all_live_mask, 0u64);
             0u64
         },
         _ -> {
@@ -1035,7 +1055,8 @@ public machine solve_block_liveness_worklist(
                 in_worklist,
                 total_count,
                 0u64,
-                budget
+                budget,
+                all_live_mask
             )
         }
     }
@@ -1183,7 +1204,8 @@ public machine solve_block_liveness_worklist(
         count: u64,
         edge_index: u64,
         edge_end: u64,
-        accumulator: u32
+        accumulator: u32,
+        fail_mask: u32
     ) -> u32
         requires edge_index <= edge_end && edge_end <= targets.length && count <= in_masks.length
         reaches none
@@ -1194,9 +1216,9 @@ public machine solve_block_liveness_worklist(
                 let destination: u64 = targets[edge_index];
                 let next_acc: u32 = match destination < count && destination < in_masks.length {
                     true -> accumulator | in_masks[destination],
-                    false -> accumulator | LIVE_ALL_MASK
+                    false -> accumulator | fail_mask
                 };
-                union_succ_masks(targets, in_masks, count, edge_index + 1u64, edge_end, next_acc)
+                union_succ_masks(targets, in_masks, count, edge_index + 1u64, edge_end, next_acc, fail_mask)
             }
         }
     }
@@ -1232,12 +1254,13 @@ public machine solve_block_liveness_worklist(
         in_masks: @mutable [u32],
         out_masks: @mutable [u32],
         count: u64,
-        pops: u64
+        pops: u64,
+        fail_mask: u32
     ) -> u64
         requires count <= in_masks.length && count <= out_masks.length
         reaches none {
-        fill_masks_wl(in_masks, count, LIVE_ALL_MASK, 0u64);
-        fill_masks_wl(out_masks, count, LIVE_ALL_MASK, 0u64);
+        fill_masks_wl(in_masks, count, fail_mask, 0u64);
+        fill_masks_wl(out_masks, count, fail_mask, 0u64);
         pops
     }
 
@@ -1252,7 +1275,8 @@ public machine solve_block_liveness_worklist(
         in_wl: @mutable [bool8],
         stack_len: u64,
         pops_done: u64,
-        budget: u64
+        budget: u64,
+        fail_mask: u32
     ) -> u64
         requires rows.length < 18446744073709551615u64 && in_masks.length >= rows.length && out_masks.length >= rows.length
         requires p_offsets.length == rows.length + 1u64 && in_wl.length == rows.length && stack_len <= wl.length
@@ -1260,19 +1284,28 @@ public machine solve_block_liveness_worklist(
         terminates by budget {
         transition {
             stack_len == 0u64 -> pops_done,
-            budget == 0u64 || pops_done == 18446744073709551615u64 -> fail_all_live(in_masks, out_masks, rows.length, pops_done),
+            budget == 0u64 || pops_done == 18446744073709551615u64 -> fail_all_live(in_masks, out_masks, rows.length, pops_done, fail_mask),
             _ -> {
                 let top: u64 = stack_len - 1u64;
                 let block: u64 = wl[top];
                 let next_pops: u64 = pops_done + 1u64;
                 transition block < rows.length {
-                    false -> fail_all_live(in_masks, out_masks, rows.length, next_pops),
+                    false -> fail_all_live(in_masks, out_masks, rows.length, next_pops, fail_mask),
                     true -> {
                         in_wl[block] = false;
                         let row: BlockLivenessRow = rows[block];
                         let out_mask: u32 = match row.edge_start <= s_targets.length && row.edge_count <= s_targets.length - row.edge_start {
-                            true -> union_succ_masks(s_targets, @in_masks[..], rows.length, row.edge_start, row.edge_start + row.edge_count, row.exit_live),
-                            false -> LIVE_ALL_MASK
+                            true ->
+                                union_succ_masks(
+                                    s_targets,
+                                    @in_masks[..],
+                                    rows.length,
+                                    row.edge_start,
+                                    row.edge_start + row.edge_count,
+                                    row.exit_live,
+                                    fail_mask
+                                ),
+                            false -> fail_mask
                         };
                         out_masks[block] = out_mask;
                         let next_in: u32 = (out_mask & row.pass_mask) | row.gen_mask;
@@ -1280,8 +1313,8 @@ public machine solve_block_liveness_worklist(
                         let p_end: u64 = p_offsets[block + 1u64];
                         transition {
                             next_in == in_masks[block] ->
-                                drain_worklist(rows, s_targets, p_offsets, p_targets, in_masks, out_masks, wl, in_wl, top, next_pops, budget - 1u64),
-                            p_start > p_end || p_end > p_targets.length -> fail_all_live(in_masks, out_masks, rows.length, next_pops),
+                                drain_worklist(rows, s_targets, p_offsets, p_targets, in_masks, out_masks, wl, in_wl, top, next_pops, budget - 1u64, fail_mask),
+                            p_start > p_end || p_end > p_targets.length -> fail_all_live(in_masks, out_masks, rows.length, next_pops, fail_mask),
                             _ -> {
                                 in_masks[block] = next_in;
                                 let next_len: u64 = push_preds_to_worklist(p_targets, p_start, p_end, wl, in_wl, top);
@@ -1298,9 +1331,10 @@ public machine solve_block_liveness_worklist(
                                             in_wl,
                                             next_len,
                                             next_pops,
-                                            budget - 1u64
+                                            budget - 1u64,
+                                            fail_mask
                                         ),
-                                    false -> fail_all_live(in_masks, out_masks, rows.length, next_pops)
+                                    false -> fail_all_live(in_masks, out_masks, rows.length, next_pops, fail_mask)
                                 }
                             }
                         }
@@ -1309,6 +1343,40 @@ public machine solve_block_liveness_worklist(
             }
         }
     }
+}
+
+// Conservative x86-64 wrapper failing closed with `LIVE_ALL_MASK`.
+public machine solve_block_liveness_worklist(
+    rows: @[BlockLivenessRow],
+    succ_targets: @[u64],
+    live_in_out: @mutable [u32],
+    live_out_out: @mutable [u32],
+    pred_counts: @mutable [u64],
+    pred_offsets: @mutable [u64],
+    pred_targets: @mutable [u64],
+    worklist: @mutable [u64],
+    in_worklist: @mutable [bool8]
+) -> u64
+    requires rows.length < 18446744073709551615u64
+    requires live_in_out.length >= rows.length
+    requires live_out_out.length >= rows.length
+    requires pred_counts.length == rows.length
+    requires pred_offsets.length == rows.length + 1u64
+    requires worklist.length >= rows.length
+    requires in_worklist.length == rows.length
+    reaches none {
+    solve_block_liveness_worklist_with_all_mask(
+        rows,
+        succ_targets,
+        live_in_out,
+        live_out_out,
+        pred_counts,
+        pred_offsets,
+        pred_targets,
+        worklist,
+        in_worklist,
+        LIVE_ALL_MASK
+    )
 }
 
 // 1:1 mirror of `post_alloc_opt/cost.rs::estimate` (`#16751`):
@@ -1525,4 +1593,206 @@ public machine estimate_x86_block_cost(
     mutable ready: [u64; 17];
     cost_fill_ready(@mutable ready[..], 0u64, 0u64);
     estimate_x86_block_cost_loop(bytes, offsets, lens, 0u64, clamped_weight, @mutable ready[..], 0u64, 0u64, 0u64, 0u64)
+}
+
+// Conservative live-out GPR bitmask (x0..=x30) at an AArch64 Return.
+// Reuses `aarg::disposable_scratch_mask` so x18, x19..=x30, result registers,
+// parameter inputs, and unknown/checked-assembly ABIs stay live.
+public machine aarch64_return_live_out(
+    has_abi: bool8,
+    is_aapcs64: bool8,
+    has_assembly_override: bool8,
+    ordinary_clobber_x_mask: u32,
+    result_x_mask: u32,
+    parameter_x_mask: u32
+) -> u32
+    reaches none {
+    match !has_abi || !is_aapcs64 || has_assembly_override {
+        true -> AARCH64_ALL_GPRS,
+        false -> {
+            let disposable: u32 = |aarg|::disposable_scratch_mask(true, ordinary_clobber_x_mask, result_x_mask, parameter_x_mask);
+            AARCH64_ALL_GPRS & (disposable ^ 0xffff_ffffu32)
+        }
+    }
+}
+
+machine a64_read_u32_le(
+    bytes: @[u8],
+    offset: u64
+) -> u32
+    requires bytes.length >= 4u64 && offset <= bytes.length - 4u64
+    reaches none {
+    let byte0: u32 = bytes[offset] as u32;
+    let byte1: u32 = (bytes[offset + 1u64] as u32) <<% 8u32;
+    let byte2: u32 = (bytes[offset + 2u64] as u32) <<% 16u32;
+    let byte3: u32 = (bytes[offset + 3u64] as u32) <<% 24u32;
+    byte0 | byte1 | byte2 | byte3
+}
+
+machine a64_branch_transfer_rev(
+    bytes: @[u8],
+    remaining_bytes: u64,
+    pass_acc: u32,
+    use_acc: u32
+) -> AffineLivenessTransfer
+    requires remaining_bytes <= bytes.length
+    terminates by remaining_bytes
+    reaches none {
+    transition remaining_bytes < 4u64 {
+        true -> AffineLivenessTransfer { keep_mask: pass_acc, use_mask: use_acc },
+        false -> {
+            let word_offset: u64 = remaining_bytes - 4u64;
+            let word: u32 = a64_read_u32_le(bytes, word_offset);
+            let is_b: bool8 = (word & 0xfc00_0000u32) == 0x1400_0000u32;
+            let is_b_cond: bool8 = (word & 0xff00_0010u32) == 0x5400_0000u32;
+            let is_cbz_tbz: bool8 = (word & 0x7e00_0000u32) == 0x3400_0000u32 || (word & 0x7e00_0000u32) == 0x3600_0000u32;
+            match {
+                is_b -> a64_branch_transfer_rev(bytes, word_offset, pass_acc, use_acc),
+                is_b_cond -> a64_branch_transfer_rev(bytes, word_offset, pass_acc, use_acc | AARCH64_LIVE_FLAGS_BIT),
+                is_cbz_tbz -> {
+                    let reg_bit: u32 = (|ldp|::gpr_or_zr(word & 31u32) & 0xffff_ffffu64) as u32;
+                    a64_branch_transfer_rev(bytes, word_offset, pass_acc, use_acc | reg_bit)
+                },
+                _ -> AffineLivenessTransfer { keep_mask: 0u32, use_mask: AARCH64_LIVE_ALL_MASK }
+            }
+        }
+    }
+}
+
+machine a64_body_transfer_rev(
+    bytes: @[u8],
+    remaining_bytes: u64,
+    pass_acc: u32,
+    use_acc: u32
+) -> AffineLivenessTransfer
+    requires remaining_bytes <= bytes.length
+    terminates by remaining_bytes
+    reaches none {
+    transition remaining_bytes < 4u64 {
+        true -> AffineLivenessTransfer { keep_mask: pass_acc, use_mask: use_acc },
+        false -> {
+            let word_offset: u64 = remaining_bytes - 4u64;
+            let word: u32 = a64_read_u32_le(bytes, word_offset);
+            let is_adrp: bool8 = (word & 0x9f00_0000u32) == 0x9000_0000u32;
+            match is_adrp {
+                true -> {
+                    let wr_gpr: u32 = (|ldp|::gpr_or_zr(word & 31u32) & 0xffff_ffffu64) as u32;
+                    let keep: u32 = wr_gpr ^ 0xffff_ffffu32;
+                    a64_body_transfer_rev(bytes, word_offset, pass_acc & keep, use_acc & keep)
+                },
+                false -> {
+                    let decoded: |ldp|::A64Decoded = |ldp|::decode_aarch64(word);
+                    match decoded.is_barrier {
+                        true -> AffineLivenessTransfer { keep_mask: 0u32, use_mask: AARCH64_LIVE_ALL_MASK },
+                        false -> {
+                            let wr_gpr: u32 = ((decoded.writes & 0xffff_ffffu64) as u32) & AARCH64_ALL_GPRS;
+                            let wr_flags: u32 = match decoded.writes_flags {
+                                true -> AARCH64_LIVE_FLAGS_BIT,
+                                false -> 0u32
+                            };
+                            let rd_gpr: u32 = ((decoded.reads & 0xffff_ffffu64) as u32) & AARCH64_ALL_GPRS;
+                            let rd_flags: u32 = match decoded.reads_flags {
+                                true -> AARCH64_LIVE_FLAGS_BIT,
+                                false -> 0u32
+                            };
+                            let keep: u32 = (wr_gpr | wr_flags) ^ 0xffff_ffffu32;
+                            let reads: u32 = rd_gpr | rd_flags;
+                            a64_body_transfer_rev(bytes, word_offset, pass_acc & keep, (use_acc & keep) | reads)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `post_alloc_opt.rs::aarch64_row_liveness_transfer`.
+// Fails closed with `(0, AARCH64_LIVE_ALL_MASK)` on unaligned bytes, barriers,
+// tail/callable calls, or unknown control provenance tags.
+public machine aarch64_row_liveness_transfer(
+    row: A64LivenessRow,
+    bytes: @[u8],
+    return_live_out: u32,
+    ipra_enabled: bool8
+) -> AffineLivenessTransfer
+    reaches none {
+    let fail_closed: AffineLivenessTransfer = AffineLivenessTransfer { keep_mask: 0u32, use_mask: AARCH64_LIVE_ALL_MASK };
+    transition {
+        bytes.length == 0u64 -> AffineLivenessTransfer { keep_mask: 0xffff_ffffu32, use_mask: 0u32 },
+        row.has_branch && (bytes.length % 4u64) != 0u64 -> fail_closed,
+        row.has_branch -> a64_branch_transfer_rev(bytes, bytes.length, 0xffff_ffffu32, 0u32),
+        row.control_kind == A64_ROW_CTRL_RETURN -> AffineLivenessTransfer { keep_mask: 0u32, use_mask: return_live_out },
+        row.control_kind == A64_ROW_CTRL_INTERNAL_MACHINE_CALL -> {
+            let keep_mask: u32 = match ipra_enabled {
+                true -> AARCH64_ALL_GPRS,
+                false -> 0u32
+            };
+            AffineLivenessTransfer { keep_mask: keep_mask, use_mask: AARCH64_ALL_GPRS }
+        },
+        row.control_kind == A64_ROW_CTRL_FOREIGN_CALL -> AffineLivenessTransfer { keep_mask: 0u32, use_mask: AARCH64_ALL_GPRS },
+        row.control_kind != A64_ROW_CTRL_NONE -> fail_closed,
+        row.is_external_effect_barrier || (bytes.length % 4u64) != 0u64 -> fail_closed,
+        _ -> a64_body_transfer_rev(bytes, bytes.length, 0xffff_ffffu32, 0u32)
+    }
+}
+
+// Composes a slice of per-row transfers from back to front into a block transfer.
+public machine aarch64_compose_block_transfer(
+    row_transfers: @[AffineLivenessTransfer]
+) -> AffineLivenessTransfer
+    reaches none {
+    compose_rev(row_transfers, row_transfers.length, 0xffff_ffffu32, 0u32)
+
+    machine compose_rev(
+        items: @[AffineLivenessTransfer],
+        remaining: u64,
+        pass_acc: u32,
+        gen_acc: u32
+    ) -> AffineLivenessTransfer
+        requires remaining <= items.length
+        terminates by remaining
+        reaches none {
+        transition remaining == 0u64 {
+            true -> AffineLivenessTransfer { keep_mask: pass_acc, use_mask: gen_acc },
+            false -> {
+                let item: AffineLivenessTransfer = items[remaining - 1u64];
+                compose_rev(items, remaining - 1u64, pass_acc & item.keep_mask, (gen_acc & item.keep_mask) | item.use_mask)
+            }
+        }
+    }
+}
+
+// Mirrors `post_alloc_opt.rs::compute_aarch64_live_in_out_into`, reusing the
+// O(B + E) CSR worklist solver with `AARCH64_LIVE_ALL_MASK` fail-closed masks.
+public machine compute_aarch64_live_in_out_into(
+    rows: @[BlockLivenessRow],
+    succ_targets: @[u64],
+    live_in_out: @mutable [u32],
+    live_out_out: @mutable [u32],
+    pred_counts: @mutable [u64],
+    pred_offsets: @mutable [u64],
+    pred_targets: @mutable [u64],
+    worklist: @mutable [u64],
+    in_worklist: @mutable [bool8]
+) -> u64
+    requires rows.length < 18446744073709551615u64
+    requires live_in_out.length >= rows.length
+    requires live_out_out.length >= rows.length
+    requires pred_counts.length == rows.length
+    requires pred_offsets.length == rows.length + 1u64
+    requires worklist.length >= rows.length
+    requires in_worklist.length == rows.length
+    reaches none {
+    solve_block_liveness_worklist_with_all_mask(
+        rows,
+        succ_targets,
+        live_in_out,
+        live_out_out,
+        pred_counts,
+        pred_offsets,
+        pred_targets,
+        worklist,
+        in_worklist,
+        AARCH64_LIVE_ALL_MASK
+    )
 }

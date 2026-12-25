@@ -111,7 +111,7 @@ public machine gpr_or_sp(
     BIT64[range_value]
 }
 
-machine simd_reg(
+public machine simd_reg(
     register: u32
 ) -> u64 {
     let range_value: u64 = (register & 31u32) as u64;
@@ -1143,6 +1143,13 @@ public machine decode_aarch64(
                 };
                 pure_op(rds, simd_reg(rd), false, false, nm)
             },
+            // Scalar FP/GPR lane transfers (`fmov x/w, d/s`, `mov x, v.d[1]`).
+            (width & 0xffff_fc00u32) == 0x9e66_0000u32 || (width & 0xffff_fc00u32) == 0x1e26_0000u32 || (width & 0xffff_fc00u32) == 0x4e18_3c00u32 ->
+                pure_op(simd_reg(rn), gpr_or_zr(rd), false, false, nm),
+            // Scalar GPR->FP lane transfers (`fmov d/s, x/w`).
+            (width & 0xffff_fc00u32) == 0x9e67_0000u32 || (width & 0xffff_fc00u32) == 0x1e27_0000u32 -> pure_op(gpr_or_zr(rn), simd_reg(rd), false, false, nm),
+            // `ins v.d[1], x` reads Rd to preserve lane 0.
+            (width & 0xffff_fc00u32) == 0x4e18_1c00u32 -> pure_op(gpr_or_zr(rn) | simd_reg(rd), simd_reg(rd), false, false, nm),
             _ -> bar
         }
     }
