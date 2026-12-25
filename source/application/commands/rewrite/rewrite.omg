@@ -164,7 +164,7 @@ machine plan_rewrite(
     edits: @mutable [|rw_plan|::PlannedEditRow],
     updated: @mutable [u8]
 ) -> RewritePlan
-    reaches |process|::StandardError {
+    reaches |process|::StandardError + |vmem|::OsPageMemory {
     transition |src|::validate_rewrite_target_path(display_path) == |rw_txn|::TXN_OK {
         false -> {
             |err|::ErrorConsole::write(display_path);
@@ -857,7 +857,7 @@ machine stage_product(
     updated_bytes: @mutable [u8],
     path: @mutable [u8]
 ) -> StagedProduct
-    reaches |process|::StandardError {
+    reaches |process|::StandardError + |vmem|::OsPageMemory {
     let primary: u64 = ws.bound.primary;
     let file: |custody|::SourceFile = |bound|::captured_file(@ws.bound, primary);
     let body: |custody|::TextSpan = file.source;

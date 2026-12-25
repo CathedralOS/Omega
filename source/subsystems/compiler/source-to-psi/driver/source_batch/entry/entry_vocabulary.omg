@@ -54,13 +54,14 @@ public machine bind(
     let policy: |calling|::Policy = surface.policy;
     let start: u64 = file.source.offset;
     let size: u64 = file.source.length;
+    let imports_view: @[|entry|::ImportedParent] = |entry|::imports_slice(surface);
     transition {
         !file.is_selected || file.origin_kind != |custody|::SOURCE_ORIGIN_TOOLCHAIN_CONTRACT || file.source_id > 4294967295 || generation == 0 || !|calling|::valid_for(policy, generation) ->
             Binding::Refused,
-        position == 0 || position > surface.imports.length || start > input.length || size > input.length - start -> Binding::Refused,
+        position == 0 || position > imports_view.length || start > input.length || size > input.length - start -> Binding::Refused,
         _ -> {
             let source: @[u8] = @input[start..start + size];
-            let parent: |entry|::ImportedParent = surface.imports[position - 1];
+            let parent: |entry|::ImportedParent = imports_view[position - 1];
             // The installed entry declares Calling last. Keep every earlier
             // parent in authored order for separate resolution.
             let selected: bool8 = match policy {

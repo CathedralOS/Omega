@@ -1,6 +1,7 @@
 use {compiler_source_to_psi}/driver/source_batch/rewrite/analysis.omg as driver;
 use {compiler_source_to_psi}/source_to_psi_envelope.omg as frontend;
 use {source_rewrite}/plan.omg as edits;
+use {system}/virtual_memory/virtual_memory.omg as vm;
 
 public data Workspace = |driver|::Workspace;
 
@@ -26,7 +27,8 @@ public machine plan(
     workspace: @mutable Workspace,
     output: @mutable [|edits|::PlannedEditRow],
     replacement: @mutable [u8]
-) -> Outcome {
+) -> Outcome
+    reaches |vm|::OsPageMemory {
     transition |driver|::plan_checked(source, rule_mask, checked, workspace, output, replacement) {
         |driver|::Outcome::Unchanged -> Outcome::Unchanged,
         |driver|::Outcome::Changed { edit_count, written_length } -> Outcome::Changed { edit_count: edit_count, written_length: written_length },
