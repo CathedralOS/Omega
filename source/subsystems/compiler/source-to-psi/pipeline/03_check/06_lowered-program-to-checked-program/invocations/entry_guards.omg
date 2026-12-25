@@ -1217,8 +1217,47 @@ public machine admits(
                     branches,
                     positive,
                     negative
-                )) || (upper_prefix == 0 && ordered_arguments(program, history, verdict, block, call, guard.carrier, lower, upper)) || (|record_limits|::unsigned_cursor(guard.carrier)
-                    && cursor_argument(
+                )) || (upper_prefix == 0 && ordered_arguments(program, history, verdict, block, call, guard.carrier, lower, upper)) || (upper_prefix == 0
+                    && lower.field == 0 && upper.field == 0 && !lower.is_length && !upper.is_length && (eg_branch_proves_ordered(
+                    program,
+                    facts,
+                    history,
+                    branches,
+                    positive,
+                    true,
+                    actual(program, call, lower),
+                    0u32,
+                    false,
+                    actual(program, call, upper),
+                    0u32,
+                    false,
+                    false
+                ) || eg_branch_proves_ordered(
+                    program,
+                    facts,
+                    history,
+                    branches,
+                    negative,
+                    false,
+                    actual(program, call, lower),
+                    0u32,
+                    false,
+                    actual(program, call, upper),
+                    0u32,
+                    false,
+                    false
+                ) || (caller_machine_idx != 0u32 && caller_ordered_guard_holds(
+                    program,
+                    facts,
+                    history,
+                    caller_machine_idx,
+                    actual(program, call, lower),
+                    0u32,
+                    false,
+                    actual(program, call, upper),
+                    0u32,
+                    false
+                )))) || (|record_limits|::unsigned_cursor(guard.carrier) && cursor_argument(
                     program,
                     facts,
                     verdict,
@@ -1627,7 +1666,10 @@ public machine admits(
                     verdict,
                     id - 1
                 ).maximum < value || |checks|::value_range_at(verdict, id - 1).minimum > value);
-                subject.field == 0 && passed != 0 && instruction(program, passed).type_id == guard.carrier && (range_disjoint || not_equal_by_branch(
+                subject.field == 0 && passed != 0 && |bounds|::unwrap_integer_carrier(facts, instruction(program, passed).type_id as u32) == |bounds|::unwrap_integer_carrier(
+                    facts,
+                    guard.carrier
+                ) && (range_disjoint || not_equal_by_branch(
                     program,
                     facts,
                     history,
@@ -1646,17 +1688,38 @@ public machine admits(
         }
     }
 
+    machine peel_domain_cast_ne(
+        program: @|ir|::LoweredProgram,
+        facts: @|types|::LoweredTypes,
+        value: u32,
+        carrier: u32
+    ) -> u32 {
+        let row: |ir|::LoweredInst = instruction(program, value);
+        let dst_c: u32 = |bounds|::unwrap_integer_carrier(facts, row.type_id as u32);
+        let src_c: u32 = |bounds|::unwrap_integer_carrier(facts, instruction(program, row.arg_a).type_id as u32);
+        let want_c: u32 = |bounds|::unwrap_integer_carrier(facts, carrier);
+        match row.op == |ir|::OP_CAST && row.imm_u64 == 0u64 && row.arg_b == 0u32 && row.arg_a != 0u32 && dst_c == want_c && src_c == want_c {
+            true -> row.arg_a,
+            false -> value
+        }
+    }
+
     machine const_equals_i128(
         program: @|ir|::LoweredProgram,
+        facts: @|types|::LoweredTypes,
         verdict: @|checks|::CheckedProgramVerdict,
         value: u32,
         carrier: u32,
         expected: i128
     ) -> bool8 {
-        let id: u64 = value as u64;
-        let row: |ir|::LoweredInst = instruction(program, value);
-        id > 0 && id <= |checks|::MAX_CHECKED_VALUES && (row.op == |ir|::OP_CONST_INT || row.op == |ir|::OP_CONST_UINT) && row.type_id == carrier
-            && |checks|::range_known_at(verdict, id - 1) && |checks|::value_range_at(verdict, id - 1).minimum == expected && |checks|::value_range_at(
+        let peeled: u32 = peel_domain_cast_ne(program, facts, value, carrier);
+        let id: u64 = peeled as u64;
+        let row: |ir|::LoweredInst = instruction(program, peeled);
+        let want_c: u32 = |bounds|::unwrap_integer_carrier(facts, carrier);
+        id > 0 && id <= |checks|::MAX_CHECKED_VALUES && (row.op == |ir|::OP_CONST_INT || row.op == |ir|::OP_CONST_UINT) && |bounds|::unwrap_integer_carrier(
+            facts,
+            row.type_id as u32
+        ) == want_c && |checks|::range_known_at(verdict, id - 1) && |checks|::value_range_at(verdict, id - 1).minimum == expected && |checks|::value_range_at(
             verdict,
             id - 1
         ).maximum == expected
@@ -1664,6 +1727,7 @@ public machine admits(
 
     machine edge_atom_not_equal(
         program: @|ir|::LoweredProgram,
+        facts: @|types|::LoweredTypes,
         history: @|projections|::History,
         verdict: @|checks|::CheckedProgramVerdict,
         call: |ir|::LoweredInst,
@@ -1675,9 +1739,13 @@ public machine admits(
         right: u32,
         is_positive: bool8
     ) -> bool8 {
-        ((is_positive && operation == |ir|::OP_NE) || (!is_positive && operation == |ir|::OP_EQ)) && ((matches_subject(program, history, call, subject, left)
-            && const_equals_i128(program, verdict, right, carrier, expected)) || (matches_subject(program, history, call, subject, right) && const_equals_i128(
+        let p_left: u32 = peel_domain_cast_ne(program, facts, left, carrier);
+        let p_right: u32 = peel_domain_cast_ne(program, facts, right, carrier);
+        ((is_positive && operation == |ir|::OP_NE) || (!is_positive && operation == |ir|::OP_EQ)) && (((matches_subject(program, history, call, subject, left)
+            || matches_subject(program, history, call, subject, p_left)) && const_equals_i128(program, facts, verdict, right, carrier, expected))
+            || ((matches_subject(program, history, call, subject, right) || matches_subject(program, history, call, subject, p_right)) && const_equals_i128(
             program,
+            facts,
             verdict,
             left,
             carrier,
@@ -1703,14 +1771,14 @@ public machine admits(
         terminates by depth {
         transition {
             !is_positive || operation != |ir|::OP_LOG_AND ->
-                edge_atom_not_equal(program, history, verdict, call, carrier, subject, expected, operation, left, right, is_positive),
+                edge_atom_not_equal(program, facts, history, verdict, call, carrier, subject, expected, operation, left, right, is_positive),
             depth == 0 -> false,
             _ -> {
                 let first: |ir|::LoweredInst = instruction(program, left);
                 let second: |ir|::LoweredInst = instruction(program, right);
                 transition {
                     !|types|::is_boolean_type(@facts.pool, first.type_id as u32) || !|types|::is_boolean_type(@facts.pool, second.type_id as u32) -> false,
-                    edge_atom_not_equal(program, history, verdict, call, carrier, subject, expected, second.op, second.arg_a, second.arg_b, true) -> true,
+                    edge_atom_not_equal(program, facts, history, verdict, call, carrier, subject, expected, second.op, second.arg_a, second.arg_b, true) -> true,
                     _ ->
                         edge_proves_not_equal(
                             program,
