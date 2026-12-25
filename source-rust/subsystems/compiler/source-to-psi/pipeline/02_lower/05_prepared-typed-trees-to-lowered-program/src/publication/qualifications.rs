@@ -971,16 +971,20 @@ impl Qualifications {
                         }
                         .ok_or_else(unsupported)?;
                         let type_identity = atom.identity();
+                        let owner_identity: std::sync::Arc<str> =
+                            compiler_type_name(&type_identity).into();
                         let declaration = DeclarationDescription {
-                            owner_identity: compiler_type_name(&type_identity),
+                            owner_identity: std::sync::Arc::clone(&owner_identity),
                             identity_is_hermetic: true,
-                            name: atom.symbol_name().into_owned(),
+                            name: atom.symbol_name().as_ref().into(),
                             shape: SchemaShape::Primitive(atom),
-                            supply: String::new(),
+                            supply: "".into(),
                             multiplicity: "Copy".into(),
                             type_parameters: Vec::new(),
                             lifetime_parameters: Vec::new(),
-                            application_identity: Some(compiler_type_identity(&type_identity)),
+                            application_identity: Some(
+                                compiler_type_identity(&type_identity).into(),
+                            ),
                             parameter_references: Vec::new(),
                             members: Vec::new(),
                             retired_identities: Vec::new(),
@@ -989,7 +993,7 @@ impl Qualifications {
                             vec![SchemaNode::Invalid, SchemaNode::Declaration(declaration)],
                             SchemaNodeHandle::from_index(1),
                             SchemaQueryAuthority::ForeignScope {
-                                requester_identity: compiler_type_name(&type_identity),
+                                requester_identity: owner_identity,
                             },
                             Vec::new(),
                         )
@@ -1118,28 +1122,28 @@ impl Qualifications {
                             }
                             _ => return Err(unsupported()),
                         };
-                        let owner_identity = self
+                        let owner_identity: std::sync::Arc<str> = self
                             .identities
                             .text(carrier_type.declaration_identity)
-                            .unwrap_or(record.identity.as_ref())
-                            .to_owned();
+                            .map(std::sync::Arc::from)
+                            .unwrap_or_else(|| std::sync::Arc::clone(&record.identity));
                         let mut nodes = vec![SchemaNode::Invalid];
                         let root = SchemaNodeHandle::from_index(1);
                         nodes.push(SchemaNode::Declaration(DeclarationDescription {
                             owner_identity,
                             identity_is_hermetic: true,
-                            name: record.identity.as_ref().to_owned(),
+                            name: std::sync::Arc::clone(&record.identity),
                             shape: schema_shape,
-                            supply: String::new(),
+                            supply: "".into(),
                             multiplicity: match record.multiplicity {
                                 terminal_psi::StructuralMultiplicity::Unrestricted => "copy",
                                 terminal_psi::StructuralMultiplicity::Affine => "affine",
                                 terminal_psi::StructuralMultiplicity::Linear => "linear",
                             }
-                            .to_owned(),
+                            .into(),
                             type_parameters: Vec::new(),
                             lifetime_parameters: Vec::new(),
-                            application_identity: Some(record.identity.as_ref().to_owned()),
+                            application_identity: Some(std::sync::Arc::clone(&record.identity)),
                             parameter_references: Vec::new(),
                             members: Vec::new(),
                             retired_identities: Vec::new(),
@@ -1153,13 +1157,14 @@ impl Qualifications {
                         let mut position = 0u32;
                         match &carrier_type.shape {
                             terminal_psi::StructuralTypeShape::Record { fields, .. } => {
-                                let carrier_field_identities: Vec<String> = fields
+                                let carrier_field_identities: Vec<std::sync::Arc<str>> = fields
                                     .iter()
                                     .map(|field| {
-                                        self.identities
-                                            .text(field.declaration_identity)
-                                            .unwrap_or("")
-                                            .to_owned()
+                                        std::sync::Arc::from(
+                                            self.identities
+                                                .text(field.declaration_identity)
+                                                .unwrap_or(""),
+                                        )
                                     })
                                     .collect();
                                 for (field_index, field) in record.fields().iter().enumerate() {
@@ -1167,14 +1172,14 @@ impl Qualifications {
                                         .get(field_index)
                                         .filter(|id| !id.is_empty())
                                         .cloned()
-                                        .unwrap_or_else(|| field.identity.as_ref().to_owned());
+                                        .unwrap_or_else(|| std::sync::Arc::clone(&field.identity));
                                     let handle = SchemaNodeHandle::from_index(nodes.len() as u32);
                                     nodes.push(SchemaNode::Field(FieldDescription {
-                                        name: field.identity.as_ref().to_owned(),
+                                        name: std::sync::Arc::clone(&field.identity),
                                         member_identity,
                                         declaration_position: position,
                                         stable_number: None,
-                                        qualified_type: String::new(),
+                                        qualified_type: "".into(),
                                         nominal_references: Vec::new(),
                                         owner_case: SchemaNodeHandle::invalid(),
                                         erased: false,
@@ -1196,11 +1201,11 @@ impl Qualifications {
                                     }
                                     let handle = SchemaNodeHandle::from_index(nodes.len() as u32);
                                     nodes.push(SchemaNode::Field(FieldDescription {
-                                        name: erased.identity.as_ref().to_owned(),
-                                        member_identity: erased.identity.as_ref().to_owned(),
+                                        name: std::sync::Arc::clone(&erased.identity),
+                                        member_identity: std::sync::Arc::clone(&erased.identity),
                                         declaration_position: position,
                                         stable_number: None,
-                                        qualified_type: String::new(),
+                                        qualified_type: "".into(),
                                         nominal_references: Vec::new(),
                                         owner_case: SchemaNodeHandle::invalid(),
                                         erased: true,
@@ -1217,38 +1222,44 @@ impl Qualifications {
                             terminal_psi::StructuralTypeShape::Sum { cases } => {
                                 let case_rows: Vec<(
                                     semantic_vocabulary::StructuralCaseId,
-                                    String,
-                                    String,
-                                    Vec<(terminal_psi::TerminalIdentityIndex, String, String)>,
+                                    std::sync::Arc<str>,
+                                    std::sync::Arc<str>,
+                                    Vec<(
+                                        terminal_psi::TerminalIdentityIndex,
+                                        std::sync::Arc<str>,
+                                        std::sync::Arc<str>,
+                                    )>,
                                 )> = cases
                                     .iter()
                                     .map(|case| {
-                                        let case_name = self
+                                        let case_name: std::sync::Arc<str> = self
                                             .identities
                                             .text(case.identity)
                                             .unwrap_or("")
-                                            .to_owned();
+                                            .into();
                                         let case_decl = self
                                             .identities
                                             .text(case.declaration_identity)
                                             .filter(|name| !name.is_empty())
-                                            .unwrap_or(&case_name)
-                                            .to_owned();
+                                            .map(std::sync::Arc::from)
+                                            .unwrap_or_else(|| std::sync::Arc::clone(&case_name));
                                         let payload = case
                                             .fields
                                             .iter()
                                             .map(|field| {
-                                                let fname = self
+                                                let fname: std::sync::Arc<str> = self
                                                     .identities
                                                     .text(field.identity)
                                                     .unwrap_or("")
-                                                    .to_owned();
+                                                    .into();
                                                 let fdecl = self
                                                     .identities
                                                     .text(field.declaration_identity)
                                                     .filter(|name| !name.is_empty())
-                                                    .unwrap_or(&fname)
-                                                    .to_owned();
+                                                    .map(std::sync::Arc::from)
+                                                    .unwrap_or_else(|| {
+                                                        std::sync::Arc::clone(&fname)
+                                                    });
                                                 (field.identity, fname, fdecl)
                                             })
                                             .collect();
@@ -1261,7 +1272,7 @@ impl Qualifications {
                                     nodes.push(SchemaNode::Case(
                                         schema_reflection::CaseDescription {
                                             member_identity: case_decl,
-                                            name: case_name.clone(),
+                                            name: std::sync::Arc::clone(&case_name),
                                             declaration_position: position,
                                             stable_number: None,
                                             payload_fields: Vec::new(),
@@ -1277,11 +1288,11 @@ impl Qualifications {
                                         let fhandle =
                                             SchemaNodeHandle::from_index(nodes.len() as u32);
                                         nodes.push(SchemaNode::Field(FieldDescription {
-                                            name: field_name.clone(),
+                                            name: std::sync::Arc::clone(&field_name),
                                             member_identity: field_decl,
                                             declaration_position: payload_pos as u32,
                                             stable_number: None,
-                                            qualified_type: String::new(),
+                                            qualified_type: "".into(),
                                             nominal_references: Vec::new(),
                                             owner_case: case_handle,
                                             erased: false,
@@ -1314,7 +1325,7 @@ impl Qualifications {
                             nodes,
                             root,
                             SchemaQueryAuthority::OwningScope {
-                                requester_identity: record.identity.as_ref().to_owned(),
+                                requester_identity: std::sync::Arc::clone(&record.identity),
                             },
                             b"side-table-v1".to_vec(),
                         )

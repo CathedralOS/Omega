@@ -84,7 +84,7 @@ pub fn validate_access_policy(
         .text(domain.subject_identity)
         .filter(|identity| !identity.is_empty())
         .ok_or_else(|| error("domain access subject has no exact applied identity"))?;
-    if plan.schema.declaration().owner_identity != owner
+    if plan.schema.declaration().owner_identity.as_ref() != owner
         || (plan.schema.declaration().parameter_references.is_empty()
             && plan.schema.declaration().application_identity.as_deref() != Some(subject))
     {
@@ -95,7 +95,7 @@ pub fn validate_access_policy(
     // A boundary-opaque subject publishes no storage. Its module carrier has
     // the shape of whichever representation the Build selected, which no
     // access rule may name, so the policy governs the whole subject only.
-    let opaque = plan.schema.declaration().supply == "BoundaryOpaque";
+    let opaque = plan.schema.declaration().supply.as_ref() == "BoundaryOpaque";
     let source_cases: &[_] = if opaque {
         &[]
     } else {
@@ -127,7 +127,7 @@ pub fn validate_access_policy(
         if let schema_reflection::SchemaNode::Case(case) = plan.schema.node(*member) {
             described_cases += 1;
             if cases
-                .binary_search_by(|(identity, _)| identity.cmp(&case.member_identity.as_str()))
+                .binary_search_by(|(identity, _)| identity.cmp(&case.member_identity.as_ref()))
                 .is_err()
             {
                 return Err(error(
@@ -179,12 +179,12 @@ pub fn validate_access_policy(
     // it. A later policy cannot borrow an unvalidated case or erased field.
     for (_, description) in &governed {
         let index = fields
-            .binary_search_by(|(name, _, _)| name.cmp(&description.member_identity.as_str()))
+            .binary_search_by(|(name, _, _)| name.cmp(&description.member_identity.as_ref()))
             .map_err(|_| error("domain access schema differs from its carrier's source fields"))?;
         let (_, case, field) = fields[index];
         let described_case = match plan.schema.node(description.owner_case) {
             schema_reflection::SchemaNode::Case(case) if description.owner_case.is_valid() => {
-                Some(case.member_identity.as_str())
+                Some(case.member_identity.as_ref())
             }
             _ if !description.owner_case.is_valid() => None,
             _ => return Err(error("domain access field has no valid schema case owner")),
@@ -222,7 +222,7 @@ pub fn validate_access_policy(
             .map_err(|_| error("domain access rule names a field outside its subject"))?;
         let description = governed[index].1;
         let index = fields
-            .binary_search_by(|(name, _, _)| name.cmp(&description.member_identity.as_str()))
+            .binary_search_by(|(name, _, _)| name.cmp(&description.member_identity.as_ref()))
             .map_err(|_| error("domain access rule lost its source field"))?;
         let (_, case, field) = fields[index];
         if description.erased {

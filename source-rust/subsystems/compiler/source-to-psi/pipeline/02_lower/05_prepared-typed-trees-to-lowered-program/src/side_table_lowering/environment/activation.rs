@@ -488,7 +488,7 @@ fn stamp_publication(
         let mut nodes = plan.schema.nodes().to_vec();
         if let Some(schema_reflection::SchemaNode::Declaration(decl)) = nodes.get_mut(root.index())
         {
-            decl.application_identity = Some(base.to_owned());
+            decl.application_identity = Some(std::sync::Arc::from(base));
         }
         plan.schema = schema_reflection::SemanticSchemaGraph::from_nodes(
             nodes,

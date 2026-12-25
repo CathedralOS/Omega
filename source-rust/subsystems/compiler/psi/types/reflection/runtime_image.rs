@@ -118,10 +118,10 @@ fn record_into(bytes: &mut Vec<u8>, node: &SchemaNode) {
             }
             let params_start = bytes.len() as u64;
             for parameter in &value.type_parameters {
-                push_framed_str(bytes, parameter.name.as_str());
+                push_framed_str(bytes, &parameter.name);
                 push_framed_str(bytes, parameter.kind);
                 push_framed_str(bytes, parameter.type_identity.as_deref().unwrap_or(""));
-                push_framed_str(bytes, parameter.bounds.as_str());
+                push_framed_str(bytes, &parameter.bounds);
             }
             let params_len = (bytes.len() as u64) - params_start;
             word(bytes, 30, params_start);
@@ -129,7 +129,7 @@ fn record_into(bytes: &mut Vec<u8>, node: &SchemaNode) {
             span_strings(
                 bytes,
                 32,
-                value.lifetime_parameters.iter().map(String::as_str),
+                value.lifetime_parameters.iter().map(AsRef::as_ref),
             );
         }
         SchemaNode::Field(value) => {
@@ -215,9 +215,9 @@ fn image_span(bytes: &[u8], slot: usize) -> Result<&[u8], String> {
         .ok_or_else(|| "schema image span lies outside its owner".into())
 }
 
-fn image_text(bytes: &[u8], slot: usize) -> Result<String, String> {
+fn image_text(bytes: &[u8], slot: usize) -> Result<std::sync::Arc<str>, String> {
     std::str::from_utf8(image_span(bytes, slot)?)
-        .map(str::to_owned)
+        .map(std::sync::Arc::from)
         .map_err(|error| format!("schema image text is invalid: {error}"))
 }
 
@@ -266,11 +266,11 @@ fn read_framed_str<'a>(remaining: &mut &'a [u8]) -> Result<&'a str, String> {
     Ok(parsed)
 }
 
-fn image_strings(bytes: &[u8], slot: usize) -> Result<Vec<String>, String> {
+fn image_strings(bytes: &[u8], slot: usize) -> Result<Vec<std::sync::Arc<str>>, String> {
     let mut remaining = image_span(bytes, slot)?;
     let mut values = Vec::new();
     while !remaining.is_empty() {
-        values.push(read_framed_str(&mut remaining)?.to_owned());
+        values.push(std::sync::Arc::from(read_framed_str(&mut remaining)?));
     }
     Ok(values)
 }
@@ -291,7 +291,7 @@ fn image_node(bytes: &[u8]) -> Result<SchemaNode, String> {
     if bytes.len() < NODE_WORDS * 8 {
         return Err("schema image lost a complete node".into());
     }
-    let optional = |text: String| (!text.is_empty()).then_some(text);
+    let optional = |text: std::sync::Arc<str>| (!text.is_empty()).then_some(text);
     let position = || -> Result<u32, String> {
         u32::try_from(image_word(bytes, 1)?)
             .map_err(|_| "schema image declaration position exceeds its representation".into())
@@ -337,10 +337,11 @@ fn image_node(bytes: &[u8]) -> Result<SchemaNode, String> {
                     }
                 };
                 parameters.push(TypeParameterDescription {
-                    name: name.to_owned(),
+                    name: std::sync::Arc::from(name),
                     kind,
-                    type_identity: (!type_identity.is_empty()).then(|| type_identity.to_owned()),
-                    bounds: bounds.to_owned(),
+                    type_identity: (!type_identity.is_empty())
+                        .then(|| std::sync::Arc::from(type_identity)),
+                    bounds: std::sync::Arc::from(bounds),
                 });
             }
             SchemaNode::Declaration(DeclarationDescription {

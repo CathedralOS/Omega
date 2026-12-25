@@ -528,7 +528,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
             };
             let (_, case) = graph
                 .cases()
-                .find(|(_, case)| case.name == name)
+                .find(|(_, case)| case.name.as_ref() == name)
                 .ok_or_else(missing)?;
             (
                 &case.name,
@@ -543,7 +543,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                     "",
                     graph
                         .fields()
-                        .find(|(_, field)| field.name == name)
+                        .find(|(_, field)| field.name.as_ref() == name)
                         .map(|(_, field)| field)
                         .ok_or_else(|| {
                             crate::reject(
@@ -556,7 +556,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                 [case_name, name] => {
                     let (_, case) = graph
                         .cases()
-                        .find(|(_, case)| case.name == case_name)
+                        .find(|(_, case)| case.name.as_ref() == case_name)
                         .ok_or_else(|| {
                             crate::reject(
                                 machine,
@@ -568,7 +568,9 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                         .payload_fields
                         .iter()
                         .find_map(|&handle| match graph.node(handle) {
-                            schema_reflection::SchemaNode::Field(field) if field.name == name => {
+                            schema_reflection::SchemaNode::Field(field)
+                                if field.name.as_ref() == name =>
+                            {
                                 Some(field)
                             }
                             _ => None,
@@ -583,7 +585,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                                 ),
                             )
                         })?;
-                    (case.member_identity.as_str(), field)
+                    (case.member_identity.as_ref(), field)
                 }
                 _ => return Err(missing()),
             };
@@ -592,7 +594,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                 &field.member_identity,
                 field.declaration_position,
                 field.stable_number,
-                Some((case_id, field.qualified_type.as_str(), field.erased)),
+                Some((case_id, field.qualified_type.as_ref(), field.erased)),
             )
         };
         Ok(Some(

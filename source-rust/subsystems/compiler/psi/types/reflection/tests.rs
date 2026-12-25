@@ -7,17 +7,17 @@ use symbols::BuiltinTypeAtom;
 fn declaration(atom: BuiltinTypeAtom) -> DeclarationDescription {
     let identity = application_identity::type_identity::compiler_type_name(&atom.identity());
     DeclarationDescription {
-        owner_identity: identity.clone(),
+        owner_identity: identity.into(),
         identity_is_hermetic: true,
-        name: atom.symbol_name().into_owned(),
+        name: atom.symbol_name().as_ref().into(),
         shape: SchemaShape::Primitive(atom),
-        supply: String::new(),
+        supply: "".into(),
         multiplicity: "Copy".into(),
         type_parameters: Vec::new(),
         lifetime_parameters: Vec::new(),
-        application_identity: Some(application_identity::type_identity::compiler_type_identity(
-            &atom.identity(),
-        )),
+        application_identity: Some(
+            application_identity::type_identity::compiler_type_identity(&atom.identity()).into(),
+        ),
         parameter_references: Vec::new(),
         members: Vec::new(),
         retired_identities: Vec::new(),
@@ -105,9 +105,10 @@ fn primitive_schemas_preserve_exact_carriers_and_reject_old_images() {
 fn qualified_primitives_preserve_their_application_and_validate_its_carrier() {
     let original = declaration(BuiltinTypeAtom::U8);
     let atom = original.application_identity.clone().unwrap();
-    let qualified = format!("constrained({atom},arithmetic-domain(name(Wrapping)))");
+    let qualified: std::sync::Arc<str> =
+        format!("constrained({atom},arithmetic-domain(name(Wrapping)))").into();
     let mut selected = original.clone();
-    selected.application_identity = Some(qualified.clone());
+    selected.application_identity = Some(std::sync::Arc::clone(&qualified));
     let described = graph(selected.clone()).unwrap();
     assert_ne!(described.revision(), graph(original).unwrap().revision());
     let restored = SemanticSchemaGraph::from_runtime_image(&described.runtime_image()).unwrap();
@@ -120,7 +121,7 @@ fn qualified_primitives_preserve_their_application_and_validate_its_carrier() {
         format!("constrained({other},arithmetic-domain(name(Wrapping)))"),
         format!("constrained({atom},unknown-constraint)"),
     ] {
-        selected.application_identity = Some(invalid);
+        selected.application_identity = Some(invalid.into());
         assert!(
             graph(selected.clone())
                 .unwrap_err()

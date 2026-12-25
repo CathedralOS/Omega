@@ -136,8 +136,10 @@ impl SemanticSchemaGraph {
                         "schema application parameter lost its owner or type identity".into(),
                     );
                 }
-                let current_position =
-                    (binder.declaring_owner.as_str(), binder.declaration_position);
+                let current_position = (
+                    binder.declaring_owner.as_ref(),
+                    binder.declaration_position,
+                );
                 if let Some(prior_position) = prev_position {
                     match prior_position.cmp(&current_position) {
                         std::cmp::Ordering::Less => {}
@@ -160,8 +162,10 @@ impl SemanticSchemaGraph {
                 positions.reserve(declaration.parameter_references.len());
                 for &parameter in &declaration.parameter_references {
                     if let SchemaNode::ParameterReference(binder) = &nodes[parameter.index()] {
-                        positions
-                            .push((binder.declaring_owner.as_str(), binder.declaration_position));
+                        positions.push((
+                            binder.declaring_owner.as_ref(),
+                            binder.declaration_position,
+                        ));
                     }
                 }
                 positions.sort_unstable();
@@ -185,7 +189,7 @@ impl SemanticSchemaGraph {
                 .and_then(|selected| {
                     application_identity::type_identity::source_type_carrier(selected).ok()
                 });
-            if declaration.owner_identity != identity
+            if declaration.owner_identity.as_ref() != identity
                 || carrier != Some(application.as_str())
                 || !declaration.identity_is_hermetic
             {
@@ -203,7 +207,7 @@ impl SemanticSchemaGraph {
                 || !declaration.type_parameters.is_empty()
                 || !declaration.lifetime_parameters.is_empty()
                 || !declaration.supply.is_empty()
-                || declaration.multiplicity != "Copy"
+                || declaration.multiplicity.as_ref() != "Copy"
             {
                 return Err(
                     "primitive schema adds data members or changes scalar properties".into(),
