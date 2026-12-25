@@ -199,6 +199,26 @@ public machine compile_verified_psi_program_with_optimizations(
     |psiart_bridge|::compile_program_with_optimizations(selected_profile, optimizations, program, parameters, operations, arguments, workspace, image_output)
 }
 
+// Compiles a saved PSIART v4 artifact directly into a caller-mapped executable slice
+// (PE64, Mach-O, ELF64) with zero intermediate full-image byte-buffer copy.
+public machine compile_saved_psi_into_mapped_slice(
+    artifact_bytes: @[u8],
+    load_limits: |closed_module|::PsiLoadLimits,
+    selected_profile: u8,
+    optimizations: OptimizationSelections,
+    imports: |psiart_bridge|::ExternalImports,
+    workspace: @mutable |psiart_bridge|::PsiartCanonicalNativeWorkspace,
+    mapped_output: @mutable [u8],
+    ids: @mutable [|semantic_prefix|::IdentitySlot],
+    scratch: @mutable |scalar_inspection|::InspectionWorkspace
+) -> |canonical_native|::CanonicalNativeResult
+    reaches |vm|::OsPageMemory {
+    mutable request: |psiart_bridge|::SavedPsiRequest = |psiart_bridge|::saved_psi_request_with_optimizations(selected_profile, optimizations);
+    request.load_limits = load_limits;
+    request.imports = imports;
+    |psiart_bridge|::compile_saved_psi_into_mapped_slice(artifact_bytes, request, workspace, mapped_output, ids, scratch)
+}
+
 // Compiles a saved PSIART v4 artifact through the canonical native pipeline.
 public machine compile_saved_psi_to_native(
     artifact_bytes: @[u8],

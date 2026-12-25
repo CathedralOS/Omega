@@ -67,6 +67,43 @@ data TerminatorSelectOutcome [copy] {
     final_len: u64;
 }
 
+machine alloc_scratch_vreg(
+    state: @mutable BlockSelectionState
+) -> u64 {
+    let current: u64 = state.highest_vreg;
+    let limit: u64 = MAX_TRACKED_VREGS - 4u64;
+    match current < limit {
+        true -> {
+            state.highest_vreg = current + 1u64;
+            current
+        },
+        false -> current
+    }
+}
+
+machine advance_scratch_vreg(
+    state: @mutable BlockSelectionState,
+    next_after: u64
+) {
+    let limit: u64 = MAX_TRACKED_VREGS - 4u64;
+    match next_after > state.highest_vreg {
+        true ->
+            match next_after <= limit {
+                true -> {
+                    state.highest_vreg = next_after;
+                },
+                false ->
+                    match state.highest_vreg < limit {
+                        true -> {
+                            state.highest_vreg = limit;
+                        },
+                        false -> {}
+                    }
+            },
+        false -> {}
+    }
+}
+
 machine saturating_add_u64(
     left: u64,
     right: u64
@@ -1004,7 +1041,8 @@ machine select_integer_shift(
                                 shift_amount: (decoded.immediate & 255) as u8,
                                 ..
                             };
-                            |word|::normalized_result(
+                            let needs_res_norm: bool8 = wrapping && !site.right && width > 0u64 && width < 64u64;
+                            let ok_norm: bool8 = |word|::normalized_result(
                                 out_selected,
                                 si_functions,
                                 si_blocks,
@@ -1017,7 +1055,13 @@ machine select_integer_shift(
                                 operation.result_scalar_type,
                                 wrapping && !site.right,
                                 next
-                            )
+                            );
+                            let used_end: u64 = match needs_res_norm && next < MAX_TRACKED_VREGS {
+                                true -> next + 1u64,
+                                false -> next
+                            };
+                            advance_scratch_vreg(state, used_end);
+                            ok_norm
                         }
                     };
                     match emitted && note_vreg_defined(state, operation.result_value_id, b_use_owner, b_defined, b_count_block, b_use_counts) {
@@ -1183,7 +1227,12 @@ machine select_integer_arithmetic(
                         operation.result_scalar_type,
                         state.highest_vreg
                     ),
-                false ->
+                false -> {
+                    let wrap_bits: u16 = |abstract_ir|::integer_bits(operation.result_scalar_type);
+                    let wrap_scratch: u64 = match arith.policy == |integer|::OVERFLOW_WRAPPING && wrap_bits > 0u16 && wrap_bits < 64u16 {
+                        true -> alloc_scratch_vreg(state),
+                        false -> state.highest_vreg
+                    };
                     |word|::normalized_result(
                         out_selected,
                         si_functions,
@@ -1196,8 +1245,9 @@ machine select_integer_arithmetic(
                         @instruction,
                         operation.result_scalar_type,
                         arith.policy == |integer|::OVERFLOW_WRAPPING,
-                        state.highest_vreg
+                        wrap_scratch
                     )
+                }
             };
             match emitted && note_vreg_defined(state, operation.result_value_id, b_use_owner, b_defined, b_count_block, b_use_counts) {
                 true -> |selected_ir|::SELECT_OK,
@@ -2421,6 +2471,11 @@ machine select_bitwise_op(
                         logical_imm_bits: plan.logical_bits,
                         ..
                     };
+                    let inv_bits: u16 = |abstract_ir|::integer_bits(operation.result_scalar_type);
+                    let inv_scratch: u64 = match invert && inv_bits > 0u16 && inv_bits < 64u16 {
+                        true -> alloc_scratch_vreg(state),
+                        false -> state.highest_vreg
+                    };
                     |word|::normalized_result(
                         out_selected,
                         si_functions,
@@ -2433,7 +2488,7 @@ machine select_bitwise_op(
                         @norm_inst,
                         operation.result_scalar_type,
                         invert,
-                        state.highest_vreg
+                        inv_scratch
                     )
                 }
             };
