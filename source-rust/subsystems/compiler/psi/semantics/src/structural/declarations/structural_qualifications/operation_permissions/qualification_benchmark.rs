@@ -149,7 +149,7 @@ fn fixture(count: u64, depth: u64) -> TerminalModule {
 
 fn validate(module: &TerminalModule) -> Result<(), Vec<StructuralQualificationError>> {
     let memberships = crate::membership_facts::BodyMemberships::new(module, Default::default());
-    validate_generic_shape_with_memberships_all(&memberships, &[], &[], &[], &[])
+    validate_generic_shape(GenericShapeValidationRequest::new(&memberships))
 }
 
 #[test]

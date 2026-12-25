@@ -838,88 +838,43 @@ fn validate_shape_for_bodies_from(
     validate_shape_from_facts(rows, &facts, &[], &[], &[])
 }
 
-/// In a generic body, bind an abstract callback to its originating parameter
-/// before judging which of the caller's storage it could reach.
-pub fn validate_generic_shape_with_memberships(
-    memberships: &crate::membership_facts::BodyMemberships<'_>,
-    static_parameters: &[terminal_psi::static_reach::StaticReachParameter],
-    source_witnesses: &[terminal_psi::ClosedConformanceApplication],
-    private_helpers: &[MachineId],
-) -> Judged<()> {
-    validate_generic_shape_with_memberships_all(
-        memberships,
-        static_parameters,
-        source_witnesses,
-        private_helpers,
-        &[],
-    )
-    .map_err(|mut errors| errors.remove(0))
+/// Inputs for validating generic structural shape, routed replacements, and
+/// operation permissions from precomputed body memberships.
+pub struct GenericShapeValidationRequest<'a, 'm> {
+    pub memberships: &'a crate::membership_facts::BodyMemberships<'m>,
+    pub analyses: Option<&'a crate::ModuleAnalyses<'m>>,
+    pub static_parameters: &'a [terminal_psi::static_reach::StaticReachParameter],
+    pub source_witnesses: &'a [terminal_psi::ClosedConformanceApplication],
+    pub private_helpers: &'a [MachineId],
+    pub review_members: &'a [(semantic_vocabulary::BoundaryMachineId, MachineId)],
+    /// When `Some(mask)` matches `module.machines.len()`, skips per-machine
+    /// validation for machines whose CFG and non-scalar operations are
+    /// unchanged since Pass 1.
+    pub changed_non_scalar: Option<&'a [bool]>,
 }
 
-/// Like [`validate_generic_shape_with_memberships`], but collects every
-/// independent per-machine and operation-permission refusal instead of stopping
-/// on the first one.
-pub fn validate_generic_shape_with_memberships_all(
-    memberships: &crate::membership_facts::BodyMemberships<'_>,
-    static_parameters: &[terminal_psi::static_reach::StaticReachParameter],
-    source_witnesses: &[terminal_psi::ClosedConformanceApplication],
-    private_helpers: &[MachineId],
-    review_members: &[(semantic_vocabulary::BoundaryMachineId, MachineId)],
-) -> Result<(), Vec<StructuralQualificationError>> {
-    let module = memberships.module();
-    if let Err(error) = validate_access_policies(module) {
-        return Err(vec![error]);
+impl<'a, 'm> GenericShapeValidationRequest<'a, 'm> {
+    pub fn new(memberships: &'a crate::membership_facts::BodyMemberships<'m>) -> Self {
+        Self {
+            memberships,
+            analyses: None,
+            static_parameters: &[],
+            source_witnesses: &[],
+            private_helpers: &[],
+            review_members: &[],
+            changed_non_scalar: None,
+        }
     }
-    let rows = DescriptorRowSource::new(module);
-    validate_shape_from_facts_all(
-        &rows,
-        memberships.facts(),
-        static_parameters,
-        source_witnesses,
-        private_helpers,
-        review_members,
-        None,
-    )
 }
 
-/// Like [`validate_generic_shape_with_memberships_all`], reusing prebuilt
-/// indices and shared descriptor rows from `analyses`.
-pub fn validate_generic_shape_with_memberships_all_with_analyses(
-    analyses: &crate::ModuleAnalyses<'_>,
-    memberships: &crate::membership_facts::BodyMemberships<'_>,
-    static_parameters: &[terminal_psi::static_reach::StaticReachParameter],
-    source_witnesses: &[terminal_psi::ClosedConformanceApplication],
-    private_helpers: &[MachineId],
-    review_members: &[(semantic_vocabulary::BoundaryMachineId, MachineId)],
+/// Validates generic structural shape, routed replacements, and operation
+/// permissions from precomputed body memberships, collecting every independent
+/// per-machine and operation-permission refusal.
+pub fn validate_generic_shape(
+    request: GenericShapeValidationRequest<'_, '_>,
 ) -> Result<(), Vec<StructuralQualificationError>> {
-    validate_generic_shape_for_machines_with_memberships_all_with_analyses(
-        analyses,
-        memberships,
-        static_parameters,
-        source_witnesses,
-        private_helpers,
-        review_members,
-        None,
-    )
-}
-
-/// Like [`validate_generic_shape_with_memberships_all_with_analyses`], but when
-/// `changed_non_scalar` is `Some(mask)` (matching `module.machines.len()`),
-/// skips re-validating per-machine structural declarations for machines whose
-/// CFG and non-scalar operations are identical to Pass 1. When every entry in
-/// `mask` is `false`, Pass 1 already verified the exact same structural shape,
-/// routed replacements, and operation permissions.
-pub fn validate_generic_shape_for_machines_with_memberships_all_with_analyses(
-    analyses: &crate::ModuleAnalyses<'_>,
-    memberships: &crate::membership_facts::BodyMemberships<'_>,
-    static_parameters: &[terminal_psi::static_reach::StaticReachParameter],
-    source_witnesses: &[terminal_psi::ClosedConformanceApplication],
-    private_helpers: &[MachineId],
-    review_members: &[(semantic_vocabulary::BoundaryMachineId, MachineId)],
-    changed_non_scalar: Option<&[bool]>,
-) -> Result<(), Vec<StructuralQualificationError>> {
-    let module = memberships.module();
-    if let Some(mask) = changed_non_scalar
+    let module = request.memberships.module();
+    if let Some(mask) = request.changed_non_scalar
         && mask.len() == module.machines.len()
         && mask.iter().all(|&changed| !changed)
     {
@@ -928,15 +883,18 @@ pub fn validate_generic_shape_for_machines_with_memberships_all_with_analyses(
     if let Err(error) = validate_access_policies(module) {
         return Err(vec![error]);
     }
-    let rows = DescriptorRowSource::of(analyses);
+    let rows = match request.analyses {
+        Some(analyses) => DescriptorRowSource::of(analyses),
+        None => DescriptorRowSource::new(module),
+    };
     validate_shape_from_facts_all(
         &rows,
-        memberships.facts(),
-        static_parameters,
-        source_witnesses,
-        private_helpers,
-        review_members,
-        changed_non_scalar,
+        request.memberships.facts(),
+        request.static_parameters,
+        request.source_witnesses,
+        request.private_helpers,
+        request.review_members,
+        request.changed_non_scalar,
     )
 }
 

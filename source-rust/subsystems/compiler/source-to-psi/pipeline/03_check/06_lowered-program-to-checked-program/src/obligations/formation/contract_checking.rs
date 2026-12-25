@@ -296,8 +296,7 @@ pub(crate) fn prepare_contract_checking_collecting<'source>(
             .map(|analyses| analyses.with_nominal_calls(&elaboration.nominal_calls));
         let run_shape_and_formation = || {
             use terminal_semantics::structural_qualifications::{
-                validate_generic_shape_for_machines_with_memberships_all_with_analyses,
-                validate_generic_shape_with_memberships_all,
+                GenericShapeValidationRequest, validate_generic_shape,
             };
             let generic_shape_result = if skip_unchanged_non_scalar {
                 Ok(())
@@ -323,25 +322,18 @@ pub(crate) fn prepare_contract_checking_collecting<'source>(
                         }
                     }
                 }
-                if let Some(analyses) = &shared_analyses {
-                    validate_generic_shape_for_machines_with_memberships_all_with_analyses(
-                        analyses,
-                        &memberships,
-                        &elaboration.static_reach_parameters,
-                        &elaboration.witness_boundary_conformances,
-                        &elaboration.private_helpers,
-                        &review_members,
-                        pass_one_reuse.map(|reuse| reuse.changed_cfg_or_non_scalar.as_slice()),
-                    )
-                } else {
-                    validate_generic_shape_with_memberships_all(
-                        &memberships,
-                        &elaboration.static_reach_parameters,
-                        &elaboration.witness_boundary_conformances,
-                        &elaboration.private_helpers,
-                        &review_members,
-                    )
-                }
+                validate_generic_shape(GenericShapeValidationRequest {
+                    memberships: &memberships,
+                    analyses: shared_analyses.as_ref(),
+                    static_parameters: &elaboration.static_reach_parameters,
+                    source_witnesses: &elaboration.witness_boundary_conformances,
+                    private_helpers: &elaboration.private_helpers,
+                    review_members: &review_members,
+                    changed_non_scalar: shared_analyses
+                        .as_ref()
+                        .and(pass_one_reuse)
+                        .map(|reuse| reuse.changed_cfg_or_non_scalar.as_slice()),
+                })
             };
             drop(memberships);
             match generic_shape_result {
