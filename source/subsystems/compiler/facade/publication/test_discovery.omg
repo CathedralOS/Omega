@@ -15,15 +15,62 @@ public data Discovery [copy] {
     case Discovered(count: u64);
 }
 
-public machine discover(
+const DISCOVER_SMALL: u64 = 32u64;
+const DISCOVER_MEDIUM: u64 = 128u64;
+
+machine discover_in(
+    source: @[u8],
+    page: @|driver|::ProductPage,
+    product: @|driver|::CheckedProduct,
+    entries: @mutable [|driver|::Entry],
+    output: @mutable [Entry]
+) -> Discovery {
+    let result: |driver|::Discovery = |driver|::discover_product(source, page, product, entries);
+    project_page(result, @entries[..], output)
+}
+
+machine discover_small(
+    source: @[u8],
+    page: @|driver|::ProductPage,
+    product: @|driver|::CheckedProduct,
+    output: @mutable [Entry]
+) -> Discovery {
+    mutable entries: [|driver|::Entry; DISCOVER_SMALL];
+    discover_in(source, page, product, @mutable entries[..], output)
+}
+
+machine discover_medium(
+    source: @[u8],
+    page: @|driver|::ProductPage,
+    product: @|driver|::CheckedProduct,
+    output: @mutable [Entry]
+) -> Discovery {
+    mutable entries: [|driver|::Entry; DISCOVER_MEDIUM];
+    discover_in(source, page, product, @mutable entries[..], output)
+}
+
+machine discover_large(
     source: @[u8],
     page: @|driver|::ProductPage,
     product: @|driver|::CheckedProduct,
     output: @mutable [Entry]
 ) -> Discovery {
     mutable entries: [|driver|::Entry; ENTRY_CAPACITY];
-    let result: |driver|::Discovery = |driver|::discover_product(source, page, product, @mutable entries[..]);
-    project_page(result, @entries[..], output)
+    discover_in(source, page, product, @mutable entries[..], output)
+}
+
+public machine discover(
+    source: @[u8],
+    page: @|driver|::ProductPage,
+    product: @|driver|::CheckedProduct,
+    output: @mutable [Entry]
+) -> Discovery {
+    let root_count: u64 = product.parsed.roots.count;
+    transition {
+        root_count <= DISCOVER_SMALL -> discover_small(source, page, product, output),
+        root_count <= DISCOVER_MEDIUM -> discover_medium(source, page, product, output),
+        _ -> discover_large(source, page, product, output)
+    }
 }
 
 public machine project_page(
