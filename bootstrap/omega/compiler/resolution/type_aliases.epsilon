@@ -977,9 +977,11 @@ machine OmegaScalarCompiler::verified_application(@mutable self, item: OmegaReco
     machine qualified(domain: OmegaExtentDomain) {
         transition domain {
             OmegaExtentDomain::Range{owner, base, length} -> (owner == item.declaration) &&
-                (self.borrow_only_extent(1000000 + owner) > 0)
+                ((self.borrow_only_extent(1000000 + owner) > 0) ||
+                 ((self.has_known_layout(owner) == 1) && (self.data_sizes[owner] > 0)))
             OmegaExtentDomain::PolicyRange{owner, base, length} -> (owner == item.declaration) &&
-                (self.borrow_only_extent(1000000 + owner) > 0)
+                ((self.borrow_only_extent(1000000 + owner) > 0) ||
+                 ((self.has_known_layout(owner) == 1) && (self.data_sizes[owner] > 0)))
             _ -> 0
         }
     }

@@ -113,7 +113,7 @@ machine OmegaScalarCompiler::check_case_match_body(@mutable self, source: @[u8],
     machine result_guarded_tail(declaration: i32, index: i32, item: OmegaValueMatchArm, outer: i32, prev_tail: i32,
         outer_guard: OmegaBranchFact) {
         self.value_tail_expr = item.value;
-        let ok: i32 = self.check_value(source, owner, state, before, item.value, expected);
+        let ok: i32 = self.check_owned_value(source, owner, state, before, item.value, expected, 0);
         self.value_tail_expr = prev_tail;
         self.restore_branch_scope(outer_guard);
         self.pattern_scope = outer;
@@ -121,7 +121,7 @@ machine OmegaScalarCompiler::check_case_match_body(@mutable self, source: @[u8],
     }
     machine result_guarded_plain(declaration: i32, index: i32, item: OmegaValueMatchArm, outer: i32,
         outer_guard: OmegaBranchFact) {
-        let ok: i32 = self.check_value(source, owner, state, before, item.value, expected);
+        let ok: i32 = self.check_owned_value(source, owner, state, before, item.value, expected, 0);
         self.restore_branch_scope(outer_guard);
         self.pattern_scope = outer;
         transition ok { 1 -> arm(declaration, item.next_arm) _ -> 0 }
@@ -134,13 +134,13 @@ machine OmegaScalarCompiler::check_case_match_body(@mutable self, source: @[u8],
     }
     machine result_tail(declaration: i32, index: i32, item: OmegaValueMatchArm, outer: i32, prev_tail: i32) {
         self.value_tail_expr = item.value;
-        let ok: i32 = self.check_value(source, owner, state, before, item.value, expected);
+        let ok: i32 = self.check_owned_value(source, owner, state, before, item.value, expected, 0);
         self.value_tail_expr = prev_tail;
         self.pattern_scope = outer;
         transition ok { 1 -> arm(declaration, item.next_arm) _ -> 0 }
     }
     machine result_plain(declaration: i32, index: i32, item: OmegaValueMatchArm, outer: i32) {
-        let ok: i32 = self.check_value(source, owner, state, before, item.value, expected);
+        let ok: i32 = self.check_owned_value(source, owner, state, before, item.value, expected, 0);
         self.pattern_scope = outer;
         transition ok { 1 -> arm(declaration, item.next_arm) _ -> 0 }
     }
@@ -159,12 +159,12 @@ machine OmegaScalarCompiler::check_case_match_body(@mutable self, source: @[u8],
     }
     machine otherwise_tail(prev_tail: i32) {
         self.value_tail_expr = row.payload1;
-        let ok: i32 = self.check_value(source, owner, state, before, row.payload1, expected);
+        let ok: i32 = self.check_owned_value(source, owner, state, before, row.payload1, expected, 0);
         self.value_tail_expr = prev_tail;
         transition ok { 1 -> done() _ -> 0 }
     }
     machine otherwise_plain() {
-        transition self.check_value(source, owner, state, before, row.payload1, expected) {
+        transition self.check_owned_value(source, owner, state, before, row.payload1, expected, 0) {
             1 -> done()
             _ -> 0
         }
@@ -299,7 +299,7 @@ machine OmegaScalarCompiler::check_tuple_case_match(@mutable self, source: @[u8]
     machine result_guarded_tail(decl1: i32, decl2: i32, item: OmegaValueMatchArm, outer: i32, prev_tail: i32,
         outer_guard: OmegaBranchFact) {
         self.value_tail_expr = item.value;
-        let ok: i32 = self.check_value(source, owner, state, before, item.value, expected);
+        let ok: i32 = self.check_owned_value(source, owner, state, before, item.value, expected, 0);
         self.value_tail_expr = prev_tail;
         self.restore_branch_scope(outer_guard);
         self.pattern_scope = outer;
@@ -307,7 +307,7 @@ machine OmegaScalarCompiler::check_tuple_case_match(@mutable self, source: @[u8]
     }
     machine result_guarded_plain(decl1: i32, decl2: i32, item: OmegaValueMatchArm, outer: i32,
         outer_guard: OmegaBranchFact) {
-        let ok: i32 = self.check_value(source, owner, state, before, item.value, expected);
+        let ok: i32 = self.check_owned_value(source, owner, state, before, item.value, expected, 0);
         self.restore_branch_scope(outer_guard);
         self.pattern_scope = outer;
         transition ok { 1 -> arm(decl1, decl2, item.next_arm) _ -> 0 }
@@ -320,13 +320,13 @@ machine OmegaScalarCompiler::check_tuple_case_match(@mutable self, source: @[u8]
     }
     machine result_tail(decl1: i32, decl2: i32, item: OmegaValueMatchArm, outer: i32, prev_tail: i32) {
         self.value_tail_expr = item.value;
-        let ok: i32 = self.check_value(source, owner, state, before, item.value, expected);
+        let ok: i32 = self.check_owned_value(source, owner, state, before, item.value, expected, 0);
         self.value_tail_expr = prev_tail;
         self.pattern_scope = outer;
         transition ok { 1 -> arm(decl1, decl2, item.next_arm) _ -> 0 }
     }
     machine result_plain(decl1: i32, decl2: i32, item: OmegaValueMatchArm, outer: i32) {
-        let ok: i32 = self.check_value(source, owner, state, before, item.value, expected);
+        let ok: i32 = self.check_owned_value(source, owner, state, before, item.value, expected, 0);
         self.pattern_scope = outer;
         transition ok { 1 -> arm(decl1, decl2, item.next_arm) _ -> 0 }
     }
@@ -345,12 +345,12 @@ machine OmegaScalarCompiler::check_tuple_case_match(@mutable self, source: @[u8]
     }
     machine otherwise_tail(prev_tail: i32) {
         self.value_tail_expr = row.payload1;
-        let ok: i32 = self.check_value(source, owner, state, before, row.payload1, expected);
+        let ok: i32 = self.check_owned_value(source, owner, state, before, row.payload1, expected, 0);
         self.value_tail_expr = prev_tail;
         transition ok { 1 -> done() _ -> 0 }
     }
     machine otherwise_plain() {
-        transition self.check_value(source, owner, state, before, row.payload1, expected) {
+        transition self.check_owned_value(source, owner, state, before, row.payload1, expected, 0) {
             1 -> done()
             _ -> 0
         }
@@ -622,13 +622,13 @@ machine OmegaScalarCompiler::check_case_arm_statements(@mutable self, source: @[
     machine arm_result_value(index: i32, next_stable: i32, expr: i32, arm_expected: i32) {
         transition (is_tail == 1) && (self.case_arm_result_exits(row.payload0, index) == 1) {
             true -> arm_result_tail(index, next_stable, expr, arm_expected)
-            _ -> advance(index, next_stable, self.check_value(source, owner, state, index - base, expr, arm_expected))
+            _ -> advance(index, next_stable, self.check_owned_value(source, owner, state, index - base, expr, arm_expected, 0))
         }
     }
     machine arm_result_tail(index: i32, next_stable: i32, expr: i32, arm_expected: i32) {
         let prev_tail: i32 = self.value_tail_expr;
         self.value_tail_expr = expr;
-        let ok: i32 = self.check_value(source, owner, state, index - base, expr, arm_expected);
+        let ok: i32 = self.check_owned_value(source, owner, state, index - base, expr, arm_expected, 0);
         self.value_tail_expr = prev_tail;
         transition true { true -> advance(index, next_stable, ok) }
     }
@@ -668,12 +668,12 @@ machine OmegaScalarCompiler::check_case_arm_statements(@mutable self, source: @[
     machine final_value_tail() {
         let prev_tail: i32 = self.value_tail_expr;
         self.value_tail_expr = row.payload2;
-        let ok: i32 = self.check_value(source, owner, state, row.payload1 - 1 - base, row.payload2, expected);
+        let ok: i32 = self.check_owned_value(source, owner, state, row.payload1 - 1 - base, row.payload2, expected, 0);
         self.value_tail_expr = prev_tail;
         transition ok { 1 -> done() _ -> 0 }
     }
     machine final_value_plain() {
-        transition self.check_value(source, owner, state, row.payload1 - 1 - base, row.payload2, expected) {
+        transition self.check_owned_value(source, owner, state, row.payload1 - 1 - base, row.payload2, expected, 0) {
             1 -> done()
             _ -> 0
         }
@@ -906,14 +906,14 @@ machine OmegaScalarCompiler::check_tuple_scalar_match(@mutable self, source: @[u
     machine result_guarded_tail(item: OmegaValueMatchArm, prev_tail: i32,
         outer_guard: OmegaBranchFact) {
         self.value_tail_expr = item.value;
-        let ok: i32 = self.check_value(source, owner, state, before, item.value, expected);
+        let ok: i32 = self.check_owned_value(source, owner, state, before, item.value, expected, 0);
         self.value_tail_expr = prev_tail;
         self.restore_branch_scope(outer_guard);
         transition ok { 1 -> arm(item.next_arm) _ -> 0 }
     }
     machine result_guarded_plain(item: OmegaValueMatchArm,
         outer_guard: OmegaBranchFact) {
-        let ok: i32 = self.check_value(source, owner, state, before, item.value, expected);
+        let ok: i32 = self.check_owned_value(source, owner, state, before, item.value, expected, 0);
         self.restore_branch_scope(outer_guard);
         transition ok { 1 -> arm(item.next_arm) _ -> 0 }
     }
@@ -925,12 +925,12 @@ machine OmegaScalarCompiler::check_tuple_scalar_match(@mutable self, source: @[u
     }
     machine result_tail(item: OmegaValueMatchArm, prev_tail: i32) {
         self.value_tail_expr = item.value;
-        let ok: i32 = self.check_value(source, owner, state, before, item.value, expected);
+        let ok: i32 = self.check_owned_value(source, owner, state, before, item.value, expected, 0);
         self.value_tail_expr = prev_tail;
         transition ok { 1 -> arm(item.next_arm) _ -> 0 }
     }
     machine result_plain(item: OmegaValueMatchArm) {
-        let ok: i32 = self.check_value(source, owner, state, before, item.value, expected);
+        let ok: i32 = self.check_owned_value(source, owner, state, before, item.value, expected, 0);
         transition ok { 1 -> arm(item.next_arm) _ -> 0 }
     }
     machine otherwise() {
@@ -942,12 +942,12 @@ machine OmegaScalarCompiler::check_tuple_scalar_match(@mutable self, source: @[u
     }
     machine otherwise_tail(prev_tail: i32) {
         self.value_tail_expr = row.payload1;
-        let ok: i32 = self.check_value(source, owner, state, before, row.payload1, expected);
+        let ok: i32 = self.check_owned_value(source, owner, state, before, row.payload1, expected, 0);
         self.value_tail_expr = prev_tail;
         transition ok { 1 -> done() _ -> 0 }
     }
     machine otherwise_plain() {
-        transition self.check_value(source, owner, state, before, row.payload1, expected) {
+        transition self.check_owned_value(source, owner, state, before, row.payload1, expected, 0) {
             1 -> done()
             _ -> 0
         }

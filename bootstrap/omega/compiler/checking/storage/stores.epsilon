@@ -216,7 +216,7 @@ machine OmegaScalarCompiler::check_sum_transfer(@mutable self, source: @[u8], ow
         }
     }
     machine path(row: OmegaExpressionSyntax) {
-        transition (row.payload1 == 1) && (row.payload2 == 0) && (row.payload3 == 1) {
+        transition (row.payload1 >= 1) && (row.payload2 == 0) && (row.payload3 <= 1) {
             true -> place(row)
             _ -> ordinary()
         }
@@ -228,9 +228,8 @@ machine OmegaScalarCompiler::check_sum_transfer(@mutable self, source: @[u8], ow
         }
     }
     machine local(root: i32) {
-        transition (root >= 262144) && (root < 278528) && (self.place_types[expression] == kind) &&
-            (self.place_indirect[expression] == 0) && (self.place_fields[expression] < 0) &&
-            (self.place_offsets[expression] == 0) {
+        transition (root >= 0) && ((root < 278528) || (root >= 294912)) &&
+            (self.place_types[expression] == kind) && (self.place_indirect[expression] == 0) {
             true -> available(root)
             _ -> unsupported()
         }

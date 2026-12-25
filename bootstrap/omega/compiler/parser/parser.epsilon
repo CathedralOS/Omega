@@ -5528,10 +5528,17 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
     }
 
     machine begin_named_transition_subject() {
+        self.expression_consumer = OmegaExpressionConsumer::TransitionHead;
+        transition self.move_prefix(source) {
+            1 -> begin_unary_expression(OmegaUnaryOperatorKind::Move)
+            _ -> ordinary_named_transition_subject()
+        }
+    }
+
+    machine ordinary_named_transition_subject() {
         self.argument_starts_at_self = 0;
         self.argument_name_member_count = 1;
         self.argument_path_kind = OmegaPathExpressionKind::Name;
-        self.expression_consumer = OmegaExpressionConsumer::TransitionHead;
         transition true { true -> begin_path_expression() }
     }
 
