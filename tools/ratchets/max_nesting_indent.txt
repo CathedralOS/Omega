@@ -1011,7 +1011,6 @@
 64 source/subsystems/compiler/source-to-psi/pipeline/02_lower/05_prepared-typed-trees-to-lowered-program/callables/signature_families_and_functions/functions.omg
 60 source/subsystems/compiler/source-to-psi/pipeline/02_lower/05_prepared-typed-trees-to-lowered-program/callables/signature_families_and_functions/indexed_families.omg
 64 source/subsystems/compiler/source-to-psi/pipeline/02_lower/05_prepared-typed-trees-to-lowered-program/callables/signature_fuel_and_lifted/lifted_operations.omg
-104 source/subsystems/compiler/source-to-psi/pipeline/02_lower/05_prepared-typed-trees-to-lowered-program/compilation/identity_tables.omg
 64 source/subsystems/compiler/source-to-psi/pipeline/02_lower/05_prepared-typed-trees-to-lowered-program/compilation/mathematics.omg
 64 source/subsystems/compiler/source-to-psi/pipeline/02_lower/05_prepared-typed-trees-to-lowered-program/compilation/resident_and_activation_primitives/activation_claims.omg
 68 source/subsystems/compiler/source-to-psi/pipeline/02_lower/05_prepared-typed-trees-to-lowered-program/compilation/resident_and_activation_primitives/resident_storage.omg
@@ -1194,7 +1193,6 @@
 60 source/subsystems/interpreter/embedding/boundary-inputs/reference_outputs_and_storage_buffers.omg
 88 source/subsystems/interpreter/embedding/boundary-inputs/scalar_fields_and_borrowed_completion.omg
 56 source/subsystems/interpreter/embedding/boundary-inputs/structural_contents.omg
-104 source/subsystems/interpreter/embedding/boundary-values/aggregate_plans.omg
 72 source/subsystems/interpreter/embedding/boundary-values/memory_ordering_and_layouts.omg
 64 source/subsystems/interpreter/embedding/boundary-values/result_custody_and_entry_results.omg
 88 source/subsystems/interpreter/embedding/instance-and-program/declarations_and_instance.omg
