@@ -669,8 +669,50 @@ impl TerminalExecution<'_> {
             )
         };
         let mut storage = ConstructorStorage::new(self.account.as_ref());
+        let mut byte_arrays: Vec<(
+            Vec<StructuralPathSegment>,
+            StructuralTypeId,
+            Vec<Option<TerminalScalarValue>>,
+        )> = Vec::new();
         for leaf in leaves {
             let (path, scalar) = leaf?;
+            if let Some((StructuralPathSegment::FixedIndex(index), parent_path)) = path.split_last()
+                && let Some(parent_decl) = terminal_semantics::runtime_structural_path_tip(
+                    types,
+                    result.structural_type,
+                    parent_path,
+                )
+                && let Some(byte_len) =
+                    crate::boundary::structural_inputs::byte_arrays::byte_array_length(
+                        &types,
+                        parent_decl.id,
+                    )
+            {
+                let length = usize::try_from(byte_len).map_err(|_| malformed())?;
+                let element_index = usize::try_from(*index).map_err(|_| malformed())?;
+                if element_index >= length {
+                    return Err(malformed());
+                }
+                let slots = if let Some((_, _, existing)) = byte_arrays
+                    .last_mut()
+                    .filter(|(existing_path, _, _)| existing_path.as_slice() == parent_path)
+                {
+                    existing
+                } else if let Some((_, _, existing)) = byte_arrays
+                    .iter_mut()
+                    .find(|(existing_path, _, _)| existing_path.as_slice() == parent_path)
+                {
+                    existing
+                } else {
+                    byte_arrays.push((parent_path.to_vec(), parent_decl.id, vec![None; length]));
+                    &mut byte_arrays.last_mut().expect("pushed byte array").2
+                };
+                if slots[element_index].is_some() {
+                    return Err(malformed());
+                }
+                slots[element_index] = Some(scalar);
+                continue;
+            }
             let mut home = StructuralRuntimePlace {
                 opaque_identity: copied.opaque_identity,
                 path: path.to_vec(),
@@ -692,6 +734,17 @@ impl TerminalExecution<'_> {
                 PrimitiveStorageEndpoint::Scalar(home)
             };
             storage.stage_scalar_endpoint(&endpoint, scalar)?;
+        }
+        for (parent_path, array_type, slots) in byte_arrays {
+            let values: Vec<TerminalScalarValue> = slots
+                .into_iter()
+                .collect::<Option<Vec<_>>>()
+                .ok_or(malformed())?;
+            let home = StructuralRuntimePlace {
+                opaque_identity: copied.opaque_identity,
+                path: parent_path,
+            };
+            storage.stage_array(self, array_type, &values, &home)?;
         }
         let mut result_row = crate::storage::runtime_rows::DensePlaceRows::from_rows_local(
             self.local_account.as_ref(),
@@ -966,5 +1019,122 @@ mod tests {
         };
         assert_proj(1, 77);
         assert_proj(2, 99);
+    }
+
+    #[test]
+    fn representation_record_copy_stages_embedded_byte_arrays_in_byte_storage() {
+        let u8_ty = IntegerType::new(IntegerSign::Unsigned, 8).unwrap();
+        let u8_struct = ty(1);
+        let byte_array = ty(2);
+        let record = ty(3);
+        let view_ty = ty(4);
+
+        let mut program = empty_program();
+        let module = Arc::get_mut(&mut program).unwrap().fixture_module_mut();
+        module.types.structural_types = vec![
+            decl(
+                1,
+                StructuralTypeShape::PrimitiveScalar(ScalarType::Integer(u8_ty)),
+            ),
+            decl(
+                2,
+                StructuralTypeShape::FixedArray {
+                    element: u8_struct,
+                    length: terminal_psi::ArrayExtent::Literal(4),
+                },
+            ),
+            decl(
+                3,
+                StructuralTypeShape::Record {
+                    storage: StructuralRecordStorage::Packed,
+                    fields: vec![field(10, StructuralFieldType::Structural(byte_array))],
+                },
+            ),
+            decl(
+                4,
+                StructuralTypeShape::ElementView {
+                    element: record,
+                    access: Some(StructuralAccess::SharedBorrow),
+                },
+            ),
+        ];
+        let mut execution = TerminalExecution::start_with_program(
+            program,
+            &[],
+            crate::TerminalStructuralInputs::default(),
+            None,
+            None,
+        )
+        .unwrap();
+        let allocation =
+            execution
+                .provider_storage
+                .allocations
+                .insert(ProviderStorageSlot::CoreBacking {
+                    bytes: ProviderBytes::Owned(vec![11, 22, 33, 44]),
+                });
+        let layout =
+            terminal_semantics::representation_element_layout(execution.structural_types(), record)
+                .unwrap();
+        let source_place = PlaceId::new(1).unwrap();
+        let source_id = execution.local_structural_identities.allocate().unwrap();
+        let source_desc = TerminalStructuralValue::minted(source_id, view_ty, Vec::new());
+        let rep = RepresentationView::of_provider_bytes(allocation, 0, 4, layout).unwrap();
+        let view = ElementView::representation(
+            rep,
+            source_desc.clone(),
+            StructuralAccess::SharedBorrow,
+            source_place,
+        );
+        execution
+            .structural_values
+            .insert(source_place, source_desc)
+            .unwrap();
+        execution
+            .live_affine_frontier
+            .insert(terminal_psi::StructuralAffineDiscard {
+                place: source_place,
+                path: Vec::new(),
+                structural_type: view_ty,
+            });
+        execution
+            .element_view_values
+            .insert(source_place, view)
+            .unwrap();
+
+        let copied_place = PlaceId::new(2).unwrap();
+        let op = terminal_psi::Operation::unsuspended(
+            OperationId::new(1).unwrap(),
+            terminal_psi::OperationResult::Structural(Box::new(StructuralOperationResult {
+                place: copied_place,
+                structural_type: record,
+                multiplicity: StructuralMultiplicity::Unrestricted,
+                qualifications: Vec::new(),
+                projected_qualifications: Vec::new(),
+                additional_input_qualifications: Vec::new(),
+                qualification_establishments: Vec::new(),
+                claims: Vec::new(),
+            })),
+            OperationKind::StructuralLeafCopy {
+                source: source_place,
+                path: vec![StructuralPathSegment::FixedIndex(0)],
+            },
+        );
+        execution.execute_structural_leaf_copy(&op).unwrap();
+
+        let mut array_home =
+            StructuralRuntimePlace::from(execution.structural_value(copied_place).unwrap());
+        array_home
+            .path
+            .push(StructuralPathSegment::Field(TerminalIdentityIndex(10)));
+        let stored = execution
+            .structural_byte_storage
+            .get(&array_home)
+            .expect("embedded [u8; 4] must be staged in structural_byte_storage");
+        assert_eq!(stored.len(), 4);
+        assert_eq!(stored.read(0).unwrap(), 11);
+        assert_eq!(stored.read(1).unwrap(), 22);
+        assert_eq!(stored.read(2).unwrap(), 33);
+        assert_eq!(stored.read(3).unwrap(), 44);
     }
 }

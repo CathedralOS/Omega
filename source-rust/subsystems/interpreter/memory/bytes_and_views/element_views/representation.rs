@@ -546,6 +546,129 @@ impl TerminalExecution<'_> {
         }
     }
 
+    pub(crate) fn representation_view_from_byte_region(
+        &self,
+        region: &crate::storage::reference::ReferenceByteRegion,
+        access: StructuralAccess,
+        layout: RepresentationElementLayout,
+    ) -> Result<RepresentationView, TerminalInterpretError> {
+        let stride = usize::try_from(layout.size).map_err(|_| malformed())?;
+        if stride == 0 || !region.byte_length.is_multiple_of(stride) {
+            return Err(malformed());
+        }
+        let storage = match &region.endpoint {
+            crate::storage::primitive_storage::PrimitiveStorageEndpoint::RepresentationByte(
+                byte,
+            ) => {
+                if !access.admits_referent(byte.view.access()) {
+                    return Err(malformed());
+                }
+                let end = byte
+                    .index
+                    .checked_add(region.byte_length)
+                    .ok_or(malformed())?;
+                if end > byte.view.len() {
+                    return Err(malformed());
+                }
+                let ElementViewBacking::Representation(representation) = &byte.view.backing else {
+                    return Err(malformed());
+                };
+                if !is_single_unsigned_byte_layout(&representation.layout) {
+                    return Err(malformed());
+                }
+                let window_start = byte
+                    .view
+                    .window
+                    .start
+                    .checked_add(byte.index)
+                    .ok_or(malformed())?;
+                let window_end = byte.view.window.start.checked_add(end).ok_or(malformed())?;
+                match &representation.storage {
+                    ByteStorage::Provider { .. } => {
+                        let (allocation, abs_offset, byte_len) = representation
+                            .provider_byte_window(window_start..window_end)?
+                            .ok_or(malformed())?;
+                        ByteStorage::Provider {
+                            allocation,
+                            offset: abs_offset,
+                            length: byte_len,
+                        }
+                    }
+                    ByteStorage::Array { storage, offset } => {
+                        let abs_offset = offset
+                            .checked_add(representation.start)
+                            .and_then(|start| start.checked_add(window_start))
+                            .ok_or(malformed())?;
+                        let end_offset = abs_offset
+                            .checked_add(region.byte_length)
+                            .ok_or(malformed())?;
+                        if end_offset > self.stored_byte_array_length(storage)? {
+                            return Err(malformed());
+                        }
+                        ByteStorage::Array {
+                            storage: storage.clone(),
+                            offset: abs_offset,
+                        }
+                    }
+                    ByteStorage::Immutable(bytes) => {
+                        if access != StructuralAccess::SharedBorrow {
+                            return Err(malformed());
+                        }
+                        let rel_start = representation
+                            .start
+                            .checked_add(window_start)
+                            .ok_or(malformed())?;
+                        let rel_end = representation
+                            .start
+                            .checked_add(window_end)
+                            .ok_or(malformed())?;
+                        ByteStorage::Immutable(
+                            bytes.subslice(rel_start, rel_end).ok_or(malformed())?,
+                        )
+                    }
+                    ByteStorage::Empty if region.byte_length == 0 => ByteStorage::Empty,
+                    ByteStorage::Empty | ByteStorage::Typed { .. } => return Err(malformed()),
+                }
+            }
+            crate::storage::primitive_storage::PrimitiveStorageEndpoint::ArrayElement {
+                array,
+                index,
+            } => {
+                let end_offset = index.checked_add(region.byte_length).ok_or(malformed())?;
+                if end_offset > self.stored_byte_array_length(array)? {
+                    return Err(malformed());
+                }
+                ByteStorage::Array {
+                    storage: array.clone(),
+                    offset: *index,
+                }
+            }
+            crate::storage::primitive_storage::PrimitiveStorageEndpoint::ViewByte {
+                bytes,
+                index,
+            } => {
+                if access != StructuralAccess::SharedBorrow {
+                    return Err(malformed());
+                }
+                let end = index.checked_add(region.byte_length).ok_or(malformed())?;
+                ByteStorage::Immutable(bytes.subslice(*index, end).ok_or(malformed())?)
+            }
+            crate::storage::primitive_storage::PrimitiveStorageEndpoint::CaseTagByte { .. }
+            | crate::storage::primitive_storage::PrimitiveStorageEndpoint::Projection { .. }
+            | crate::storage::primitive_storage::PrimitiveStorageEndpoint::Scalar(_)
+            | crate::storage::primitive_storage::PrimitiveStorageEndpoint::ScalarField(_)
+            | crate::storage::primitive_storage::PrimitiveStorageEndpoint::OwnedArrayElement {
+                ..
+            } => return Err(malformed()),
+        };
+        Ok(RepresentationView {
+            storage,
+            start: 0,
+            length: region.byte_length / stride,
+            layout,
+        })
+    }
+
     pub(crate) fn whole_representation_view(
         &self,
         source: ElementView,
@@ -822,17 +945,7 @@ impl RepresentationView {
             return Ok(None);
         };
         let slice_bounds = provider_byte_slice_bounds(*offset, *length, byte_offset, stride)?;
-        let u8_layout = RepresentationElementLayout {
-            size: 1,
-            alignment: 1,
-            leaves: vec![RepresentationScalarLeaf {
-                path: Vec::new(),
-                offset: 0,
-                scalar_type: ScalarType::Integer(
-                    IntegerType::new(IntegerSign::Unsigned, 8).map_err(|_| malformed())?,
-                ),
-            }],
-        };
+        let u8_layout = single_unsigned_byte_layout()?;
         let rep = RepresentationView::of_provider_bytes(
             *allocation,
             slice_bounds.start,
@@ -851,6 +964,21 @@ impl RepresentationView {
             byte_length: stride,
         }))
     }
+}
+
+pub(crate) fn single_unsigned_byte_layout()
+-> Result<RepresentationElementLayout, TerminalInterpretError> {
+    Ok(RepresentationElementLayout {
+        size: 1,
+        alignment: 1,
+        leaves: vec![RepresentationScalarLeaf {
+            path: Vec::new(),
+            offset: 0,
+            scalar_type: ScalarType::Integer(
+                IntegerType::new(IntegerSign::Unsigned, 8).map_err(|_| malformed())?,
+            ),
+        }],
+    })
 }
 
 fn is_single_unsigned_byte_layout(layout: &RepresentationElementLayout) -> bool {
@@ -1480,6 +1608,162 @@ mod closed_geometry_tests {
         assert!(
             execution
                 .read_representation_element(&write_only, 0, &[], u8_scalar)
+                .is_err()
+        );
+    }
+
+    #[test]
+    fn representation_view_from_byte_region_projects_provider_subrange_and_checks_access() {
+        use crate::storage::primitive_storage::{PrimitiveStorageEndpoint, RepresentationByte};
+        use crate::storage::reference::ReferenceByteRegion;
+        use crate::storage_providers::{ProviderStorageSlot, backing::ProviderBytes};
+        use std::sync::Arc;
+
+        let mut execution = TerminalExecution::start_with_program(
+            crate::engine::calls::frames::tests::empty_program(),
+            &[],
+            crate::TerminalStructuralInputs::default(),
+            None,
+            None,
+        )
+        .unwrap();
+        let initial: Vec<u8> = (0u8..16).collect();
+        let allocation =
+            execution
+                .provider_storage
+                .allocations
+                .insert(ProviderStorageSlot::CoreBacking {
+                    bytes: ProviderBytes::Owned(initial),
+                });
+        let descriptor =
+            TerminalStructuralValue::minted(1, StructuralTypeId::new(1).unwrap(), vec![]);
+        let place = PlaceId::new(1).unwrap();
+        let base_rep = RepresentationView::of_provider_bytes(
+            allocation,
+            0,
+            16,
+            single_unsigned_byte_layout().unwrap(),
+        )
+        .unwrap();
+        let mutable_base = Arc::new(ElementView::representation(
+            base_rep,
+            descriptor.clone(),
+            StructuralAccess::MutableBorrow,
+            place,
+        ));
+        let region = ReferenceByteRegion {
+            endpoint: PrimitiveStorageEndpoint::RepresentationByte(RepresentationByte {
+                view: mutable_base.clone(),
+                index: 4,
+            }),
+            byte_length: 8,
+        };
+        let u32_scalar = ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 32).unwrap());
+        let word_rep = execution
+            .representation_view_from_byte_region(
+                &region,
+                StructuralAccess::MutableBorrow,
+                word_layout(),
+            )
+            .unwrap();
+        assert_eq!(word_rep.length, 2);
+        let word_view = ElementView::representation(
+            word_rep,
+            descriptor.clone(),
+            StructuralAccess::MutableBorrow,
+            place,
+        );
+        let first = execution
+            .read_representation_element(&word_view, 0, &[], u32_scalar)
+            .unwrap();
+        assert_eq!(
+            first,
+            TerminalScalarValue::Integer {
+                scalar_type: IntegerType::new(IntegerSign::Unsigned, 32).unwrap(),
+                value: IntegerValue::Unsigned(u128::from(u32::from_le_bytes([4, 5, 6, 7]))),
+            }
+        );
+        execution
+            .write_representation_element(
+                &word_view,
+                1,
+                &[],
+                TerminalScalarValue::Integer {
+                    scalar_type: IntegerType::new(IntegerSign::Unsigned, 32).unwrap(),
+                    value: IntegerValue::Unsigned(0xA1B2_C3D4),
+                },
+            )
+            .unwrap();
+        assert_eq!(
+            execution
+                .read_representation_byte(&mutable_base, 8)
+                .unwrap(),
+            0xD4
+        );
+        assert_eq!(
+            execution
+                .read_representation_byte(&mutable_base, 9)
+                .unwrap(),
+            0xC3
+        );
+        assert_eq!(
+            execution
+                .read_representation_byte(&mutable_base, 10)
+                .unwrap(),
+            0xB2
+        );
+        assert_eq!(
+            execution
+                .read_representation_byte(&mutable_base, 11)
+                .unwrap(),
+            0xA1
+        );
+
+        // Shared backing must reject mutable access escalation, and out-of-bounds spans must fail.
+        let shared_base = Arc::new(
+            mutable_base
+                .subslice(0, 16, StructuralAccess::SharedBorrow)
+                .unwrap(),
+        );
+        let shared_region = ReferenceByteRegion {
+            endpoint: PrimitiveStorageEndpoint::RepresentationByte(RepresentationByte {
+                view: shared_base,
+                index: 4,
+            }),
+            byte_length: 8,
+        };
+        assert!(
+            execution
+                .representation_view_from_byte_region(
+                    &shared_region,
+                    StructuralAccess::MutableBorrow,
+                    word_layout(),
+                )
+                .is_err()
+        );
+        assert!(
+            execution
+                .representation_view_from_byte_region(
+                    &shared_region,
+                    StructuralAccess::SharedBorrow,
+                    word_layout(),
+                )
+                .is_ok()
+        );
+        let oob_region = ReferenceByteRegion {
+            endpoint: PrimitiveStorageEndpoint::RepresentationByte(RepresentationByte {
+                view: mutable_base,
+                index: 12,
+            }),
+            byte_length: 8,
+        };
+        assert!(
+            execution
+                .representation_view_from_byte_region(
+                    &oob_region,
+                    StructuralAccess::SharedBorrow,
+                    word_layout(),
+                )
                 .is_err()
         );
     }

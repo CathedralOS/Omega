@@ -64,6 +64,7 @@ pub(crate) struct CollectionStorage {
     pub(crate) collection: Option<TerminalStructuralValue>,
     pub(crate) home: Option<ElementViewHome>,
     pub(crate) view: Option<crate::storage::reference::AggregateViewTip>,
+    pub(crate) byte_region: Option<crate::storage::reference::ReferenceByteRegion>,
 }
 
 impl ElementViewHome {
