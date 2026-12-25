@@ -2,16 +2,25 @@ use storage_and_access.omg as storage_access;
 use unit_flow_adapter.omg as adapter;
 use unit_flow_operations_and_calls.omg as flow_ops;
 
-public data UnitFlowTestBuffers {
-    outputs: [|flow_ops|::UnitGraphOutput; 3];
-    scratch: |adapter|::UnitAdapterScratch;
+public data UnitFlowTestBuffers<'storage> {
+    outputs: [|flow_ops|::UnitGraphOutput<'storage>; 3];
 }
 
 public data UnitFlowTestMachine = machine(test_buffers: @mutable UnitFlowTestBuffers) crashes? Trap;
 
 public machine with_unit_flow_buffers<const Test: UnitFlowTestMachine>()
     crashes? Trap {
-    mutable test_buffers: UnitFlowTestBuffers;
+    mutable first: TestRows;
+    mutable second: TestRows;
+    mutable third: TestRows;
+
+    mutable test_buffers: UnitFlowTestBuffers = UnitFlowTestBuffers {
+        outputs: [
+            test_graph(@mutable first),
+            test_graph(@mutable second),
+            test_graph(@mutable third)
+        ]
+    };
     Test(@mutable test_buffers);
 }
 
@@ -161,6 +170,7 @@ public machine test_cohort_machine_uniqueness_and_borrow_at_scan(
 )
     satisfies UnitFlowAdapterTests::run
     crashes? Trap {
+    mutable declarations_scratch: [|flow_ops|::StructuralPlaceDeclarationRow; 65];
     // Verify DescriptorSlotKind tracking rules across all 4 kinds.
     require_true(|flow_ops|::slot_kind_tracks_views(|flow_ops|::SLOT_KIND_VIEWS));
     require_true(!|flow_ops|::slot_kind_tracks_references(|flow_ops|::SLOT_KIND_VIEWS));
@@ -196,13 +206,20 @@ public machine test_cohort_machine_uniqueness_and_borrow_at_scan(
     require_true(!|flow_ops|::slot_kind_tracks_returned_value(|flow_ops|::SLOT_KIND_REFERENCES, view_type));
 
     // Positive: unsorted unique cohort [3, 1, 2] succeeds.
+    mutable machine_ids: [u64; 17];
     let unsorted_unique_functions: [|flow_ops|::FunctionSummaryInputRow; 3] = [
         make_basic_function(3u64, 1u64),
         make_basic_function(1u64, 1u64),
         make_basic_function(2u64, 1u64)
     ];
-    let unique_status: u8 = |adapter|::validate_cohort_machine_ids(unsorted_unique_functions[0..3], @mutable test_buffers.scratch);
+    let unique_status: u8 = |adapter|::validate_cohort_machine_ids(unsorted_unique_functions[0..3], @mutable machine_ids[..]);
     require_true(unique_status == |flow_ops|::ADAPT_STATUS_OK);
+    mutable cohort: [|flow_ops|::FunctionSummaryInputRow; 17];
+    initialize_cohort(@mutable cohort[..], 0u64);
+    require_true(|adapter|::validate_cohort_machine_ids(@cohort[..], @mutable machine_ids[..]) == |flow_ops|::ADAPT_STATUS_OK);
+    require_true(|adapter|::validate_cohort_machine_ids(@cohort[..], @mutable machine_ids[0u64..16u64]) == |flow_ops|::ADAPT_STATUS_CAPACITY_EXCEEDED);
+    cohort[16] = cohort[0];
+    require_true(|adapter|::validate_cohort_machine_ids(@cohort[..], @mutable machine_ids[..]) == |flow_ops|::ADAPT_STATUS_DUPLICATE_MACHINE_ID);
 
     // Negative twin: duplicate MachineId [3, 1, 3] refuses.
     let duplicate_functions: [|flow_ops|::FunctionSummaryInputRow; 3] = [
@@ -210,7 +227,7 @@ public machine test_cohort_machine_uniqueness_and_borrow_at_scan(
         make_basic_function(1u64, 1u64),
         make_basic_function(3u64, 1u64)
     ];
-    let duplicate_status: u8 = |adapter|::validate_cohort_machine_ids(duplicate_functions[0..3], @mutable test_buffers.scratch);
+    let duplicate_status: u8 = |adapter|::validate_cohort_machine_ids(duplicate_functions[0..3], @mutable machine_ids[..]);
     require_true(duplicate_status == |flow_ops|::ADAPT_STATUS_DUPLICATE_MACHINE_ID);
 
     // Positive vs negative BorrowAt cohort effect scan + scalar O::Call adaptation.
@@ -281,9 +298,18 @@ public machine test_cohort_machine_uniqueness_and_borrow_at_scan(
 
     let nodes_with_borrow: [|flow_ops|::UnitNodeInputRow; 2] = [scalar_call_node, borrow_node];
     require_true(|adapter|::cohort_tracks_native_address_effects(nodes_with_borrow[0..2]));
+    mutable first_graph: TestRows;
+    mutable second_graph: TestRows;
+    mutable third_graph: TestRows;
+    mutable outputs: [|flow_ops|::UnitGraphOutput; 3] = [
+        test_graph(@mutable first_graph),
+        test_graph(@mutable second_graph),
+        test_graph(@mutable third_graph)
+    ];
     let with_borrow_status: u8 = |adapter|::adapt_cohort_units(
-        @mutable test_buffers.outputs[0..2],
-        @mutable test_buffers.scratch,
+        @mutable outputs[0..2],
+        @mutable machine_ids[..],
+        @mutable declarations_scratch[..],
         empty_types[0..1],
         empty_zeroed[0..0],
         empty_sum_slots[0..0],
@@ -306,18 +332,25 @@ public machine test_cohort_machine_uniqueness_and_borrow_at_scan(
         empty_cleanups[0..0]
     );
     require_true(with_borrow_status == |flow_ops|::ADAPT_STATUS_OK);
-    require_true(test_buffers.outputs[0].track_native_address_effects);
-    require_true(test_buffers.outputs[0].call_count == 1u64);
-    require_true(test_buffers.outputs[0].calls[0].represented);
-    require_true(test_buffers.outputs[0].calls[0].callee_machine_id == 2u64);
+    require_true(outputs[0].track_native_address_effects);
+    require_true(outputs[0].call_count == 1u64);
+    match outputs[0].calls.length > 0u64 {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    };
+    require_true(outputs[0].calls[0].represented);
+    require_true(outputs[0].calls[0].callee_machine_id == 2u64);
 
     // Negative twin: without BorrowAt, track_native_address_effects == false and scalar call emits unrepresented sentinel.
     let return_unit_node: |flow_ops|::UnitNodeInputRow = make_basic_node(2u64, 0u32, |flow_ops|::OPERATION_RETURN_SCALAR_OR_UNIT);
     let nodes_without_borrow: [|flow_ops|::UnitNodeInputRow; 2] = [scalar_call_node, return_unit_node];
     require_true(!|adapter|::cohort_tracks_native_address_effects(nodes_without_borrow[0..2]));
     let without_borrow_status: u8 = |adapter|::adapt_cohort_units(
-        @mutable test_buffers.outputs[0..2],
-        @mutable test_buffers.scratch,
+        @mutable outputs[0..2],
+        @mutable machine_ids[..],
+        @mutable declarations_scratch[..],
         empty_types[0..1],
         empty_zeroed[0..0],
         empty_sum_slots[0..0],
@@ -340,9 +373,15 @@ public machine test_cohort_machine_uniqueness_and_borrow_at_scan(
         empty_cleanups[0..0]
     );
     require_true(without_borrow_status == |flow_ops|::ADAPT_STATUS_OK);
-    require_true(!test_buffers.outputs[0].track_native_address_effects);
-    require_true(test_buffers.outputs[0].call_count == 1u64);
-    require_true(!test_buffers.outputs[0].calls[0].represented);
+    require_true(!outputs[0].track_native_address_effects);
+    require_true(outputs[0].call_count == 1u64);
+    match outputs[0].calls.length > 0u64 {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    };
+    require_true(!outputs[0].calls[0].represented);
 }
 
 // ============================================================================
@@ -354,6 +393,7 @@ public machine test_place_lookup_and_five_pass_registration(
 )
     satisfies UnitFlowAdapterTests::run
     crashes? Trap {
+    mutable declarations_scratch: [|flow_ops|::StructuralPlaceDeclarationRow; 65];
     let types: [|flow_ops|::StructuralTypeMetadataRow; 2] = [make_basic_type(1u64, 1u32), make_basic_type(2u64, 2u32)];
     mutable empty_zeroed: [|flow_ops|::ZeroedCaseTemplateRow; 1];
     mutable empty_sum_slots: [|flow_ops|::SumCaseSlotRow; 1];
@@ -435,7 +475,7 @@ public machine test_place_lookup_and_five_pass_registration(
 
     let positive_status: u8 = |adapter|::adapt_function_unit(
         @mutable test_buffers.outputs[0],
-        @mutable test_buffers.scratch,
+        @mutable declarations_scratch[..],
         types[0..2],
         empty_zeroed[0..0],
         empty_sum_slots[0..0],
@@ -461,15 +501,45 @@ public machine test_place_lookup_and_five_pass_registration(
     require_true(positive_status == |flow_ops|::ADAPT_STATUS_OK);
     require_true(test_buffers.outputs[0].place_count == 5u64);
     // Places must be sorted ascending by place_id: [10, 20, 30, 40, 50].
+    match test_buffers.outputs[0].places.length > 0u64 {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    };
     require_true(test_buffers.outputs[0].places[0].place_id == 10u64);
     require_true(test_buffers.outputs[0].places[0].definition_kind == |flow_ops|::DESCRIPTOR_DEFINITION_LOCAL);
+    match test_buffers.outputs[0].places.length > 1u64 {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    };
     require_true(test_buffers.outputs[0].places[1].place_id == 20u64);
     require_true(test_buffers.outputs[0].places[1].definition_kind == |flow_ops|::DESCRIPTOR_DEFINITION_LITERAL);
+    match test_buffers.outputs[0].places.length > 2u64 {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    };
     require_true(test_buffers.outputs[0].places[2].place_id == 30u64);
     require_true(test_buffers.outputs[0].places[2].definition_kind == |flow_ops|::DESCRIPTOR_DEFINITION_ARRIVAL);
+    match test_buffers.outputs[0].places.length > 3u64 {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    };
     require_true(test_buffers.outputs[0].places[3].place_id == 40u64);
     require_true(test_buffers.outputs[0].places[3].has_producer);
     require_true(test_buffers.outputs[0].places[3].producer_node_index == 1u32);
+    match test_buffers.outputs[0].places.length > 4u64 {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    };
     require_true(test_buffers.outputs[0].places[4].place_id == 50u64);
     require_true(test_buffers.outputs[0].places[4].definition_kind == |flow_ops|::DESCRIPTOR_DEFINITION_PARAMETER);
 
@@ -478,7 +548,7 @@ public machine test_place_lookup_and_five_pass_registration(
     |flow_ops|::reset_unit_graph_output(@mutable test_buffers.outputs[1], 1u64, 1u64, false, false);
     let dup_decl_status: u8 = |adapter|::register_unit_structural_places(
         @mutable test_buffers.outputs[1],
-        @mutable test_buffers.scratch,
+        @mutable declarations_scratch[..],
         types[0..2],
         duplicate_declarations[0..2],
         0u64,
@@ -501,7 +571,7 @@ public machine test_place_lookup_and_five_pass_registration(
     |flow_ops|::reset_unit_graph_output(@mutable test_buffers.outputs[1], 1u64, 1u64, false, false);
     let mismatch_status: u8 = |adapter|::register_unit_structural_places(
         @mutable test_buffers.outputs[1],
-        @mutable test_buffers.scratch,
+        @mutable declarations_scratch[..],
         types[0..2],
         mismatch_declarations[0..1],
         0u64,
@@ -530,7 +600,12 @@ public machine test_place_lookup_and_five_pass_registration(
         has_unresolved_contents_write: false,
         has_scalar_postconditions: false
     };
-    match test_buffers.outputs[0].place_count <= |flow_ops|::MAX_UNIT_PLACES && test_buffers.outputs[0].origination_count <= |flow_ops|::MAX_ORIGINATIONS {
+    match test_buffers.outputs[0].place_count <= test_buffers.outputs[0].places.length && test_buffers.outputs[0].flow_step_count <= test_buffers.outputs[0].flow_steps.length
+            && test_buffers.outputs[0].flow_edge_count <= test_buffers.outputs[0].flow_edges.length && test_buffers.outputs[0].case_constructor_count <= test_buffers.outputs[0].case_constructors.length
+            && test_buffers.outputs[0].case_successor_count <= test_buffers.outputs[0].case_successors.length && test_buffers.outputs[0].call_count <= test_buffers.outputs[0].calls.length
+            && test_buffers.outputs[0].origination_count <= test_buffers.outputs[0].originations.length && test_buffers.outputs[0].normal_exit_count <= test_buffers.outputs[0].normal_exits.length
+            && test_buffers.outputs[0].return_count <= test_buffers.outputs[0].returns.length && test_buffers.outputs[0].index_literal_count <= test_buffers.outputs[0].index_literals.length
+            && test_buffers.outputs[0].storage_derivation_count <= test_buffers.outputs[0].storage_derivations.length && test_buffers.outputs[0].unresolved_contents_write_count <= test_buffers.outputs[0].unresolved_contents_writes.length {
         true -> {
             let dup_producer_status: u8 = |flow_ops|::record_structural_result(
                 @mutable test_buffers.outputs[0],
@@ -556,7 +631,7 @@ public machine test_place_lookup_and_five_pass_registration(
     |flow_ops|::reset_unit_graph_output(@mutable test_buffers.outputs[1], 1u64, 1u64, false, false);
     let unknown_type_status: u8 = |adapter|::register_unit_structural_places(
         @mutable test_buffers.outputs[1],
-        @mutable test_buffers.scratch,
+        @mutable declarations_scratch[..],
         types[0..2],
         unknown_type_declarations[0..1],
         0u64,
@@ -582,6 +657,7 @@ public machine test_flow_authority_derivations_and_case_constructors(
 )
     satisfies UnitFlowAdapterTests::run
     crashes? Trap {
+    mutable declarations_scratch: [|flow_ops|::StructuralPlaceDeclarationRow; 65];
     // Authority derivations rule: true for transport/field ops, false for all 5 child-loan formations.
     require_true(|flow_ops|::operation_copies_authority_derivations(|flow_ops|::OPERATION_MOVE_STRUCTURAL_FIELD));
     require_true(|flow_ops|::operation_copies_authority_derivations(|flow_ops|::OPERATION_ESTABLISH_RECORD));
@@ -695,7 +771,7 @@ public machine test_flow_authority_derivations_and_case_constructors(
 
     let status: u8 = |adapter|::adapt_function_unit(
         @mutable test_buffers.outputs[0],
-        @mutable test_buffers.scratch,
+        @mutable declarations_scratch[..],
         types[0..2],
         zeroed_templates[0..2],
         sum_case_slots[0..3],
@@ -721,17 +797,53 @@ public machine test_flow_authority_derivations_and_case_constructors(
     require_true(status == |flow_ops|::ADAPT_STATUS_OK);
     // EstablishZeroedStructural emitted 2 case_constructors + EstablishCase emitted 1 = 3 total.
     require_true(test_buffers.outputs[0].case_constructor_count == 3u64);
+    match test_buffers.outputs[0].case_constructors.length > 0u64 {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    };
     require_true(test_buffers.outputs[0].case_constructors[0].case_id == 1u64);
+    match test_buffers.outputs[0].case_constructors.length > 1u64 {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    };
     require_true(test_buffers.outputs[0].case_constructors[1].case_id == 10u64);
+    match test_buffers.outputs[0].case_constructors.length > 2u64 {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    };
     require_true(test_buffers.outputs[0].case_constructors[2].subject_place_id == 2u64);
     require_true(test_buffers.outputs[0].case_constructors[2].case_id == 1u64);
     // EstablishReference has derivation_count == 1, authority_derivation_count == 0, and 1 storage_derivation!
+    match test_buffers.outputs[0].flow_steps.length > 2u64 {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    };
     require_true(test_buffers.outputs[0].flow_steps[2].derivation_count == 1u64);
     require_true(test_buffers.outputs[0].flow_steps[2].authority_derivation_count == 0u64);
     require_true(test_buffers.outputs[0].storage_derivation_count == 1u64);
+    match test_buffers.outputs[0].storage_derivations.length > 0u64 {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    };
     require_true(test_buffers.outputs[0].storage_derivations[0].source_place_id == 2u64);
     require_true(test_buffers.outputs[0].storage_derivations[0].destination_place_id == 3u64);
     // MoveStructuralField copies derivations to authority_derivations!
+    match test_buffers.outputs[0].flow_steps.length > 3u64 {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    };
     require_true(test_buffers.outputs[0].flow_steps[3].derivation_count == 1u64);
     require_true(test_buffers.outputs[0].flow_steps[3].authority_derivation_count == 1u64);
     // EstablishCase originated the non-selected case 2 slot (path_hash 102) as Empty.
@@ -745,7 +857,7 @@ public machine test_flow_authority_derivations_and_case_constructors(
     let bad_case_nodes: [|flow_ops|::UnitNodeInputRow; 1] = [bad_case_node];
     let bad_case_status: u8 = |adapter|::adapt_function_unit(
         @mutable test_buffers.outputs[1],
-        @mutable test_buffers.scratch,
+        @mutable declarations_scratch[..],
         types[0..2],
         zeroed_templates[0..2],
         sum_case_slots[0..3],
@@ -778,7 +890,7 @@ public machine test_flow_authority_derivations_and_case_constructors(
     ];
     let dup_pos_status: u8 = |adapter|::adapt_function_unit(
         @mutable test_buffers.outputs[1],
-        @mutable test_buffers.scratch,
+        @mutable declarations_scratch[..],
         types[0..2],
         zeroed_templates[0..2],
         sum_case_slots[0..3],
@@ -813,6 +925,7 @@ public machine test_owned_cleanup_graph_and_invocation_owners(
 )
     satisfies UnitFlowAdapterTests::run
     crashes? Trap {
+    mutable declarations_scratch: [|flow_ops|::StructuralPlaceDeclarationRow; 65];
     // Types from owned_cleanup_graph_tests.rs:
     // 1: Boolean, 2: MutableBorrow Reference(1), 3: Affine Resource with nominal cleanup -> machine 2.
     let boolean_type: |flow_ops|::StructuralTypeMetadataRow = make_basic_type(1u64, 1u32);
@@ -1184,9 +1297,19 @@ public machine test_owned_cleanup_graph_and_invocation_owners(
     mutable empty_indices: [u64; 1];
     mutable empty_cases: [|flow_ops|::CaseSuccessorInputRow; 1];
 
+    mutable machine_ids: [u64; 17];
+    mutable first_graph: TestRows;
+    mutable second_graph: TestRows;
+    mutable third_graph: TestRows;
+    mutable outputs: [|flow_ops|::UnitGraphOutput; 3] = [
+        test_graph(@mutable first_graph),
+        test_graph(@mutable second_graph),
+        test_graph(@mutable third_graph)
+    ];
     let cohort_status: u8 = |adapter|::adapt_cohort_units(
-        @mutable test_buffers.outputs[0..3],
-        @mutable test_buffers.scratch,
+        @mutable outputs[0..3],
+        @mutable machine_ids[..],
+        @mutable declarations_scratch[..],
         types[0..3],
         empty_zeroed[0..0],
         empty_sum_slots[0..0],
@@ -1211,24 +1334,54 @@ public machine test_owned_cleanup_graph_and_invocation_owners(
     require_true(cohort_status == |flow_ops|::ADAPT_STATUS_OK);
 
     // Caller assertions (exact match to owned_cleanup_graph_tests.rs):
-    require_true(test_buffers.outputs[0].machine_id == 1u64);
-    require_true(test_buffers.outputs[0].call_count == 4u64);
-    require_true(test_buffers.outputs[0].calls[0].owner_kind == |flow_ops|::INVOCATION_OWNER_CLEANUP);
-    require_true(test_buffers.outputs[0].calls[0].owner_id == 1u64);
-    require_true(test_buffers.outputs[0].calls[0].action_ordinal == 0u32);
-    require_true(test_buffers.outputs[0].calls[1].owner_id == 1u64);
-    require_true(test_buffers.outputs[0].calls[1].action_ordinal == 2u32);
-    require_true(test_buffers.outputs[0].calls[2].owner_id == 2u64);
-    require_true(test_buffers.outputs[0].calls[2].action_ordinal == 0u32);
-    require_true(test_buffers.outputs[0].calls[3].owner_id == 2u64);
-    require_true(test_buffers.outputs[0].calls[3].action_ordinal == 2u32);
+    require_true(outputs[0].machine_id == 1u64);
+    require_true(outputs[0].call_count == 4u64);
+    match outputs[0].calls.length > 0u64 {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    };
+    require_true(outputs[0].calls[0].owner_kind == |flow_ops|::INVOCATION_OWNER_CLEANUP);
+    require_true(outputs[0].calls[0].owner_id == 1u64);
+    require_true(outputs[0].calls[0].action_ordinal == 0u32);
+    match outputs[0].calls.length > 1u64 {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    };
+    require_true(outputs[0].calls[1].owner_id == 1u64);
+    require_true(outputs[0].calls[1].action_ordinal == 2u32);
+    match outputs[0].calls.length > 2u64 {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    };
+    require_true(outputs[0].calls[2].owner_id == 2u64);
+    require_true(outputs[0].calls[2].action_ordinal == 0u32);
+    match outputs[0].calls.length > 3u64 {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    };
+    require_true(outputs[0].calls[3].owner_id == 2u64);
+    require_true(outputs[0].calls[3].action_ordinal == 2u32);
     // Caller conditional flow step (index 1) has 2 explicit successor edges [edge 1, edge 2].
-    require_true(test_buffers.outputs[0].flow_steps[1].successor_count == 2u64);
-    let cond_edge_start: u64 = test_buffers.outputs[0].flow_steps[1].successor_start;
-    match cond_edge_start < |flow_ops|::MAX_FLOW_EDGES - 1u64 {
+    match outputs[0].flow_steps.length > 1u64 {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    };
+    require_true(outputs[0].flow_steps[1].successor_count == 2u64);
+    let cond_edge_start: u64 = outputs[0].flow_steps[1].successor_start;
+    match cond_edge_start < outputs[0].flow_edges.length && cond_edge_start + 1u64 < outputs[0].flow_edges.length {
         true -> {
-            require_true(test_buffers.outputs[0].flow_edges[cond_edge_start].psi_edge_id == 1u64);
-            require_true(test_buffers.outputs[0].flow_edges[cond_edge_start + 1u64].psi_edge_id == 2u64);
+            require_true(outputs[0].flow_edges[cond_edge_start].psi_edge_id == 1u64);
+            require_true(outputs[0].flow_edges[cond_edge_start + 1u64].psi_edge_id == 2u64);
         },
         _ -> {
             crash Trap;
@@ -1236,20 +1389,38 @@ public machine test_owned_cleanup_graph_and_invocation_owners(
     };
 
     // Consumer assertions: DecomposeStructuralValue observes whole(1), 0 defs, 0 derivations, no invalidations.
-    require_true(test_buffers.outputs[1].machine_id == 2u64);
-    require_true(test_buffers.outputs[1].flow_steps[0].input_count == 1u64);
-    require_true(test_buffers.outputs[1].flow_steps[0].observed_input_place_id == 1u64);
-    require_true(test_buffers.outputs[1].flow_steps[0].definition_count == 0u64);
-    require_true(test_buffers.outputs[1].flow_steps[0].derivation_count == 0u64);
-    require_true(!test_buffers.outputs[1].flow_steps[0].has_payload_invalidation);
+    require_true(outputs[1].machine_id == 2u64);
+    match outputs[1].flow_steps.length > 0u64 {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    };
+    require_true(outputs[1].flow_steps[0].input_count == 1u64);
+    require_true(outputs[1].flow_steps[0].observed_input_place_id == 1u64);
+    require_true(outputs[1].flow_steps[0].definition_count == 0u64);
+    require_true(outputs[1].flow_steps[0].derivation_count == 0u64);
+    require_true(!outputs[1].flow_steps[0].has_payload_invalidation);
 
     // Returning assertions: 1 cleanup call (edge 6, ordinal 0) with 0 step definitions.
-    require_true(test_buffers.outputs[2].machine_id == 3u64);
-    require_true(test_buffers.outputs[2].call_count == 1u64);
-    require_true(test_buffers.outputs[2].calls[0].owner_kind == |flow_ops|::INVOCATION_OWNER_CLEANUP);
-    require_true(test_buffers.outputs[2].calls[0].owner_id == 6u64);
-    require_true(test_buffers.outputs[2].calls[0].action_ordinal == 0u32);
-    require_true(test_buffers.outputs[2].flow_steps[0].definition_count == 0u64);
+    require_true(outputs[2].machine_id == 3u64);
+    require_true(outputs[2].call_count == 1u64);
+    match outputs[2].calls.length > 0u64 {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    };
+    require_true(outputs[2].calls[0].owner_kind == |flow_ops|::INVOCATION_OWNER_CLEANUP);
+    require_true(outputs[2].calls[0].owner_id == 6u64);
+    require_true(outputs[2].calls[0].action_ordinal == 0u32);
+    match outputs[2].flow_steps.length > 0u64 {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    };
+    require_true(outputs[2].flow_steps[0].definition_count == 0u64);
 
     // Negative twin 4a: DecomposeStructuralValue with non-Owned access or Referent path refuses.
     mutable bad_decompose_access: |flow_ops|::UnitNodeInputRow = consumer_decompose;
@@ -1257,8 +1428,8 @@ public machine test_owned_cleanup_graph_and_invocation_owners(
     let bad_decompose_block: [|flow_ops|::BlockSummaryInputRow; 1] = [|flow_ops|::BlockSummaryInputRow { block_id: 1u64, scalar_parameter_count: 0u64, structural_parameter_offset: 0u64, structural_parameter_count: 0u64, node_offset: 0u64, node_count: 1u64 }];
     let bad_decompose_nodes: [|flow_ops|::UnitNodeInputRow; 1] = [bad_decompose_access];
     let bad_access_status: u8 = |adapter|::adapt_function_unit(
-        @mutable test_buffers.outputs[0],
-        @mutable test_buffers.scratch,
+        @mutable outputs[0],
+        @mutable declarations_scratch[..],
         types[0..3],
         empty_zeroed[0..0],
         empty_sum_slots[0..0],
@@ -1287,8 +1458,8 @@ public machine test_owned_cleanup_graph_and_invocation_owners(
     bad_decompose_referent.source_has_referent = true;
     let bad_referent_nodes: [|flow_ops|::UnitNodeInputRow; 1] = [bad_decompose_referent];
     let bad_referent_status: u8 = |adapter|::adapt_function_unit(
-        @mutable test_buffers.outputs[0],
-        @mutable test_buffers.scratch,
+        @mutable outputs[0],
+        @mutable declarations_scratch[..],
         types[0..3],
         empty_zeroed[0..0],
         empty_sum_slots[0..0],
@@ -1314,24 +1485,24 @@ public machine test_owned_cleanup_graph_and_invocation_owners(
     require_true(bad_referent_status == |flow_ops|::ADAPT_STATUS_INVALID_OPERATION_CONTRACT);
 
     // Negative twin 4b: InvokeOwned invariant refusals (wrong cleanup machine, Referent, nonzero claim transfer, non-Unit callee).
-    match test_buffers.outputs[1].place_count <= |flow_ops|::MAX_UNIT_PLACES {
+    match outputs[1].place_count <= outputs[1].places.length {
         true -> {
             mutable bad_cleanup_machine: |flow_ops|::CleanupActionInputRow = cleanup_actions[0];
             bad_cleanup_machine.cleanup_machine_id = 99u64;
-            require_true(!|flow_ops|::validate_owned_cleanup_action(bad_cleanup_machine, types[0..3], cohort_functions[0..3], @test_buffers.outputs[1]));
+            require_true(!|flow_ops|::validate_owned_cleanup_action(bad_cleanup_machine, types[0..3], cohort_functions[0..3], @outputs[1]));
 
             mutable bad_cleanup_referent: |flow_ops|::CleanupActionInputRow = cleanup_actions[0];
             bad_cleanup_referent.subject_has_referent_segment = true;
-            require_true(!|flow_ops|::validate_owned_cleanup_action(bad_cleanup_referent, types[0..3], cohort_functions[0..3], @test_buffers.outputs[1]));
+            require_true(!|flow_ops|::validate_owned_cleanup_action(bad_cleanup_referent, types[0..3], cohort_functions[0..3], @outputs[1]));
 
             mutable bad_cleanup_claim: |flow_ops|::CleanupActionInputRow = cleanup_actions[0];
             bad_cleanup_claim.has_nonzero_claim_transfer = true;
-            require_true(!|flow_ops|::validate_owned_cleanup_action(bad_cleanup_claim, types[0..3], cohort_functions[0..3], @test_buffers.outputs[1]));
+            require_true(!|flow_ops|::validate_owned_cleanup_action(bad_cleanup_claim, types[0..3], cohort_functions[0..3], @outputs[1]));
 
             mutable non_unit_callee: |flow_ops|::FunctionSummaryInputRow = consumer_fn;
             non_unit_callee.is_unit_result = false;
             let bad_callee_cohort: [|flow_ops|::FunctionSummaryInputRow; 1] = [non_unit_callee];
-            require_true(!|flow_ops|::validate_owned_cleanup_action(cleanup_actions[0], types[0..3], bad_callee_cohort[0..1], @test_buffers.outputs[1]));
+            require_true(!|flow_ops|::validate_owned_cleanup_action(cleanup_actions[0], types[0..3], bad_callee_cohort[0..1], @outputs[1]));
         },
         _ -> {
             crash Trap;
@@ -1339,39 +1510,55 @@ public machine test_owned_cleanup_graph_and_invocation_owners(
     };
 
     // Negative twin 4c: mixing direct Operation call + Cleanup call or duplicate Cleanup (edge, ordinal) refuses.
-    |flow_ops|::reset_unit_graph_output(@mutable test_buffers.outputs[0], 1u64, 1u64, false, false);
-    let direct_insert: u8 = |flow_ops|::insert_invocation(
-        @mutable test_buffers.outputs[0],
-        1u64,
-        0u32,
-        |flow_ops|::INVOCATION_OWNER_OPERATION,
-        10u64,
-        0u32,
-        2u64
-    );
+    |flow_ops|::reset_unit_graph_output(@mutable outputs[0], 1u64, 1u64, false, false);
+    match outputs[0].place_count <= outputs[0].places.length && outputs[0].flow_step_count <= outputs[0].flow_steps.length && outputs[0].flow_edge_count <= outputs[0].flow_edges.length
+            && outputs[0].case_constructor_count <= outputs[0].case_constructors.length && outputs[0].case_successor_count <= outputs[0].case_successors.length
+            && outputs[0].call_count <= outputs[0].calls.length && outputs[0].origination_count <= outputs[0].originations.length && outputs[0].normal_exit_count <= outputs[0].normal_exits.length
+            && outputs[0].return_count <= outputs[0].returns.length && outputs[0].index_literal_count <= outputs[0].index_literals.length && outputs[0].storage_derivation_count <= outputs[0].storage_derivations.length
+            && outputs[0].unresolved_contents_write_count <= outputs[0].unresolved_contents_writes.length {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    };
+    let direct_insert: u8 = |flow_ops|::insert_invocation(@mutable outputs[0], 1u64, 0u32, |flow_ops|::INVOCATION_OWNER_OPERATION, 10u64, 0u32, 2u64);
     require_true(direct_insert == |flow_ops|::ADAPT_STATUS_OK);
-    let mix_cleanup_status: u8 = |flow_ops|::insert_invocation(
-        @mutable test_buffers.outputs[0],
-        1u64,
-        0u32,
-        |flow_ops|::INVOCATION_OWNER_CLEANUP,
-        1u64,
-        0u32,
-        2u64
-    );
+    match outputs[0].place_count <= outputs[0].places.length && outputs[0].flow_step_count <= outputs[0].flow_steps.length && outputs[0].flow_edge_count <= outputs[0].flow_edges.length
+            && outputs[0].case_constructor_count <= outputs[0].case_constructors.length && outputs[0].case_successor_count <= outputs[0].case_successors.length
+            && outputs[0].call_count <= outputs[0].calls.length && outputs[0].origination_count <= outputs[0].originations.length && outputs[0].normal_exit_count <= outputs[0].normal_exits.length
+            && outputs[0].return_count <= outputs[0].returns.length && outputs[0].index_literal_count <= outputs[0].index_literals.length && outputs[0].storage_derivation_count <= outputs[0].storage_derivations.length
+            && outputs[0].unresolved_contents_write_count <= outputs[0].unresolved_contents_writes.length {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    };
+    let mix_cleanup_status: u8 = |flow_ops|::insert_invocation(@mutable outputs[0], 1u64, 0u32, |flow_ops|::INVOCATION_OWNER_CLEANUP, 1u64, 0u32, 2u64);
     require_true(mix_cleanup_status == |flow_ops|::ADAPT_STATUS_INVALID_INVOCATION_OWNER);
 
-    let first_cleanup: u8 = |flow_ops|::insert_invocation(@mutable test_buffers.outputs[0], 1u64, 1u32, |flow_ops|::INVOCATION_OWNER_CLEANUP, 1u64, 0u32, 2u64);
+    match outputs[0].place_count <= outputs[0].places.length && outputs[0].flow_step_count <= outputs[0].flow_steps.length && outputs[0].flow_edge_count <= outputs[0].flow_edges.length
+            && outputs[0].case_constructor_count <= outputs[0].case_constructors.length && outputs[0].case_successor_count <= outputs[0].case_successors.length
+            && outputs[0].call_count <= outputs[0].calls.length && outputs[0].origination_count <= outputs[0].originations.length && outputs[0].normal_exit_count <= outputs[0].normal_exits.length
+            && outputs[0].return_count <= outputs[0].returns.length && outputs[0].index_literal_count <= outputs[0].index_literals.length && outputs[0].storage_derivation_count <= outputs[0].storage_derivations.length
+            && outputs[0].unresolved_contents_write_count <= outputs[0].unresolved_contents_writes.length {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    };
+    let first_cleanup: u8 = |flow_ops|::insert_invocation(@mutable outputs[0], 1u64, 1u32, |flow_ops|::INVOCATION_OWNER_CLEANUP, 1u64, 0u32, 2u64);
     require_true(first_cleanup == |flow_ops|::ADAPT_STATUS_OK);
-    let duplicate_cleanup: u8 = |flow_ops|::insert_invocation(
-        @mutable test_buffers.outputs[0],
-        1u64,
-        1u32,
-        |flow_ops|::INVOCATION_OWNER_CLEANUP,
-        1u64,
-        0u32,
-        2u64
-    );
+    match outputs[0].place_count <= outputs[0].places.length && outputs[0].flow_step_count <= outputs[0].flow_steps.length && outputs[0].flow_edge_count <= outputs[0].flow_edges.length
+            && outputs[0].case_constructor_count <= outputs[0].case_constructors.length && outputs[0].case_successor_count <= outputs[0].case_successors.length
+            && outputs[0].call_count <= outputs[0].calls.length && outputs[0].origination_count <= outputs[0].originations.length && outputs[0].normal_exit_count <= outputs[0].normal_exits.length
+            && outputs[0].return_count <= outputs[0].returns.length && outputs[0].index_literal_count <= outputs[0].index_literals.length && outputs[0].storage_derivation_count <= outputs[0].storage_derivations.length
+            && outputs[0].unresolved_contents_write_count <= outputs[0].unresolved_contents_writes.length {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    };
+    let duplicate_cleanup: u8 = |flow_ops|::insert_invocation(@mutable outputs[0], 1u64, 1u32, |flow_ops|::INVOCATION_OWNER_CLEANUP, 1u64, 0u32, 2u64);
     require_true(duplicate_cleanup == |flow_ops|::ADAPT_STATUS_INVALID_INVOCATION_OWNER);
 }
 
@@ -1384,6 +1571,7 @@ public machine test_calls_boundary_preservation_and_scalar_guarantees(
 )
     satisfies UnitFlowAdapterTests::run
     crashes? Trap {
+    mutable declarations_scratch: [|flow_ops|::StructuralPlaceDeclarationRow; 65];
     // Payload query & call argument invalidation classification twins.
     require_true(|flow_ops|::classify_payload_query(false, |flow_ops|::PAYLOAD_SHAPE_ELEMENT_VIEW, false) == |flow_ops|::PAYLOAD_QUERY_ANY_ELEMENT);
     require_true(|flow_ops|::classify_payload_query(false, |flow_ops|::PAYLOAD_SHAPE_BYTE_SEQUENCE, true) == |flow_ops|::PAYLOAD_QUERY_OPAQUE_REFUSED);
@@ -1539,7 +1727,7 @@ public machine test_calls_boundary_preservation_and_scalar_guarantees(
 
     let status: u8 = |adapter|::adapt_function_unit(
         @mutable test_buffers.outputs[0],
-        @mutable test_buffers.scratch,
+        @mutable declarations_scratch[..],
         types[0..1],
         empty_zeroed[0..0],
         empty_sum_slots[0..0],
@@ -1564,12 +1752,36 @@ public machine test_calls_boundary_preservation_and_scalar_guarantees(
     );
     require_true(status == |flow_ops|::ADAPT_STATUS_OK);
     // External closed-storage call: may_escape == false!
+    match test_buffers.outputs[0].flow_steps.length > 0u64 {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    };
     require_true(!test_buffers.outputs[0].flow_steps[0].may_escape);
     // BoundaryCall LeaseGet under References: preserves storage (may_escape == false) and originates AccessFormation!
+    match test_buffers.outputs[0].flow_steps.length > 1u64 {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    };
     require_true(!test_buffers.outputs[0].flow_steps[1].may_escape);
     require_true(test_buffers.outputs[0].origination_count == 1u64);
+    match test_buffers.outputs[0].originations.length > 0u64 {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    };
     require_true(test_buffers.outputs[0].originations[0].origin_kind == |flow_ops|::CALL_ORIGIN_ACCESS_FORMATION);
     // Negative twin: unpreserved BoundaryCall sets may_escape == true!
+    match test_buffers.outputs[0].flow_steps.length > 2u64 {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    };
     require_true(test_buffers.outputs[0].flow_steps[2].may_escape);
 
     // CoreResident / CoreEach boundary call rules (BorrowRef, BorrowSlice, BorrowPinnedMut).
@@ -1642,7 +1854,7 @@ public machine test_calls_boundary_preservation_and_scalar_guarantees(
     let ref_blocks: [|flow_ops|::BlockSummaryInputRow; 1] = [|flow_ops|::BlockSummaryInputRow { block_id: 1u64, scalar_parameter_count: 0u64, structural_parameter_offset: 0u64, structural_parameter_count: 0u64, node_offset: 0u64, node_count: 2u64 }];
     let ref_status: u8 = |adapter|::adapt_function_unit(
         @mutable test_buffers.outputs[0],
-        @mutable test_buffers.scratch,
+        @mutable declarations_scratch[..],
         res_types[0..2],
         empty_zeroed[0..0],
         empty_sum_slots[0..0],
@@ -1670,6 +1882,18 @@ public machine test_calls_boundary_preservation_and_scalar_guarantees(
     require_true(!test_buffers.outputs[0].flow_steps[0].may_escape && !test_buffers.outputs[0].flow_steps[1].may_escape);
     require_true(test_buffers.outputs[0].origination_count == 1u64);
     require_true(test_buffers.outputs[0].originations[0].origin_kind == |flow_ops|::CALL_ORIGIN_NATIVE_ADDRESS);
+    match test_buffers.outputs[0].calls.length > 0u64 {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    };
+    match test_buffers.outputs[0].calls.length > 1u64 {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    };
     require_true(test_buffers.outputs[0].call_count == 2u64 && !test_buffers.outputs[0].calls[0].represented && test_buffers.outputs[0].calls[1].represented
         && test_buffers.outputs[0].calls[1].owner_id == 32u64);
 
@@ -1706,7 +1930,7 @@ public machine test_calls_boundary_preservation_and_scalar_guarantees(
     let slice_blocks: [|flow_ops|::BlockSummaryInputRow; 1] = [|flow_ops|::BlockSummaryInputRow { block_id: 1u64, scalar_parameter_count: 0u64, structural_parameter_offset: 0u64, structural_parameter_count: 0u64, node_offset: 0u64, node_count: 1u64 }];
     let slice_ok_status: u8 = |adapter|::adapt_function_unit(
         @mutable test_buffers.outputs[0],
-        @mutable test_buffers.scratch,
+        @mutable declarations_scratch[..],
         res_types[0..2],
         empty_zeroed[0..0],
         empty_sum_slots[0..0],
@@ -1738,7 +1962,7 @@ public machine test_calls_boundary_preservation_and_scalar_guarantees(
     let slice_nodes_bad: [|flow_ops|::UnitNodeInputRow; 1] = [borrow_slice_node];
     let slice_bad_status: u8 = |adapter|::adapt_function_unit(
         @mutable test_buffers.outputs[0],
-        @mutable test_buffers.scratch,
+        @mutable declarations_scratch[..],
         res_types[0..2],
         empty_zeroed[0..0],
         empty_sum_slots[0..0],
@@ -1803,7 +2027,7 @@ public machine test_calls_boundary_preservation_and_scalar_guarantees(
     let expired_nodes: [|flow_ops|::UnitNodeInputRow; 1] = [expired_borrow];
     let expired_status: u8 = |adapter|::adapt_function_unit(
         @mutable test_buffers.outputs[1],
-        @mutable test_buffers.scratch,
+        @mutable declarations_scratch[..],
         types[0..1],
         empty_zeroed[0..0],
         empty_sum_slots[0..0],
@@ -1839,6 +2063,7 @@ machine adapt_case_dispatch(
     binding: |flow_ops|::StructuralBindingInputRow,
     binding_indices: @[u64]
 ) -> u8 {
+    mutable declarations_scratch: [|flow_ops|::StructuralPlaceDeclarationRow; 65];
     // Types: 1 = Sum with reference slot (tracks_returns == true), 2 = Other non-matching type.
     mutable sum_type: |flow_ops|::StructuralTypeMetadataRow = make_basic_type(1u64, 1u32);
     sum_type.contains_case = true;
@@ -1929,7 +2154,7 @@ machine adapt_case_dispatch(
 
     |adapter|::adapt_function_unit(
         @mutable test_buffers.outputs[0],
-        @mutable test_buffers.scratch,
+        @mutable declarations_scratch[..],
         types[0..2],
         empty_zeroed[0..0],
         empty_sum_slots[0..0],
@@ -1997,27 +2222,75 @@ public machine test_successors_case_dispatch_returns_and_index_literals(
     let status: u8 = adapt_case_dispatch(test_buffers, nodes[0..5], binding, binding_indices[0..4]);
     require_true(status == |flow_ops|::ADAPT_STATUS_OK);
     // Fallthrough edge from (1, 0) -> (1, 1) has has_psi_edge == false.
+    match test_buffers.outputs[0].flow_edges.length > 0u64 {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    };
     require_true(test_buffers.outputs[0].flow_edges[0].has_psi_edge == false);
     require_true(test_buffers.outputs[0].flow_edges[0].target_block_id == 1u64);
     require_true(test_buffers.outputs[0].flow_edges[0].target_node_index == 1u32);
     // StructuralCase over RuntimeIndex recorded Contents subject with captured selector_value_id == 5 and truth == true.
     require_true(test_buffers.outputs[0].case_successor_count == 1u64);
+    match test_buffers.outputs[0].case_successors.length > 0u64 {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    };
     require_true(test_buffers.outputs[0].case_successors[0].is_contents_query);
     require_true(test_buffers.outputs[0].case_successors[0].selector_value_id == 5u64);
     require_true(test_buffers.outputs[0].case_successors[0].case_id == 1u64);
     require_true(test_buffers.outputs[0].case_successors[0].truth);
     // The explicit edge captures the second segment of the binding path.
+    match test_buffers.outputs[0].flow_edges.length > 3u64 {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    };
     require_true(test_buffers.outputs[0].flow_edges[3].has_psi_edge);
     require_true(test_buffers.outputs[0].flow_edges[3].has_runtime_index_capture);
     // ReturnStructural recorded return + normal exit + exclusive-borrow handback (2 slots from param 1).
     require_true(test_buffers.outputs[0].return_count == 1u64);
+    match test_buffers.outputs[0].returns.length > 0u64 {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    };
     require_true(test_buffers.outputs[0].returns[0].source_place_id == 3u64);
     require_true(test_buffers.outputs[0].normal_exit_count == 1u64);
+    match test_buffers.outputs[0].flow_steps.length > 4u64 {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    };
     require_true(test_buffers.outputs[0].flow_steps[4].input_count == 2u64);
     // finish_index_literals sorted [20, 5, 10] -> [5, 10, 20].
     require_true(test_buffers.outputs[0].index_literal_count == 3u64);
+    match test_buffers.outputs[0].index_literals.length > 0u64 {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    };
     require_true(test_buffers.outputs[0].index_literals[0].value_id == 5u64);
+    match test_buffers.outputs[0].index_literals.length > 1u64 {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    };
     require_true(test_buffers.outputs[0].index_literals[1].value_id == 10u64);
+    match test_buffers.outputs[0].index_literals.length > 2u64 {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    };
     require_true(test_buffers.outputs[0].index_literals[2].value_id == 20u64);
 
     // Nonzero neighbors must not leak into a fixed path.
@@ -2071,17 +2344,95 @@ public machine test_module_call_contents_query_summary_vs_escape(
     call_with_contents.callee_machine_id = 2u64;
     call_with_contents.call_arguments_all_have_contents = true;
 
-    mutable out_ok: |flow_ops|::UnitGraphOutput = |flow_ops|::UnitGraphOutput { .. };
     mutable step_ok: |flow_ops|::NodeFlowStepAccumulator = |flow_ops|::NodeFlowStepAccumulator { .. };
-    let st_ok: u8 = |flow_ops|::adapt_module_call_flow(@mutable out_ok, @cohort_fns[..], call_with_contents, @args[..0u64], @mutable step_ok);
-    require_true(st_ok == |flow_ops|::ADAPT_STATUS_OK && !step_ok.may_escape && out_ok.call_count == 1u64);
+    |flow_ops|::reset_unit_graph_output(@mutable test_buffers.outputs[0], 1u64, 1u64, false, false);
+    let st_ok: u8 = |flow_ops|::adapt_module_call_flow(@mutable test_buffers.outputs[0], @cohort_fns[..], call_with_contents, @args[..0u64], @mutable step_ok);
+    require_true(st_ok == |flow_ops|::ADAPT_STATUS_OK && !step_ok.may_escape && test_buffers.outputs[0].call_count == 1u64);
 
     mutable call_missing_contents: |flow_ops|::UnitNodeInputRow = call_with_contents;
     call_missing_contents.psi_operation_id = 42u64;
     call_missing_contents.call_arguments_all_have_contents = false;
-    mutable out_esc: |flow_ops|::UnitGraphOutput = |flow_ops|::UnitGraphOutput { .. };
     mutable step_esc: |flow_ops|::NodeFlowStepAccumulator = |flow_ops|::NodeFlowStepAccumulator { .. };
-    let st_esc: u8 = |flow_ops|::adapt_module_call_flow(@mutable out_esc, @cohort_fns[..], call_missing_contents, @args[..0u64], @mutable step_esc);
-    require_true(st_esc == |flow_ops|::ADAPT_STATUS_OK && step_esc.may_escape && out_esc.call_count == 1u64);
+    |flow_ops|::reset_unit_graph_output(@mutable test_buffers.outputs[1], 1u64, 1u64, false, false);
+    let st_esc: u8 = |flow_ops|::adapt_module_call_flow(
+        @mutable test_buffers.outputs[1],
+        @cohort_fns[..],
+        call_missing_contents,
+        @args[..0u64],
+        @mutable step_esc
+    );
+    require_true(st_esc == |flow_ops|::ADAPT_STATUS_OK && step_esc.may_escape && test_buffers.outputs[1].call_count == 1u64);
     let _unused: @mutable UnitFlowTestBuffers = test_buffers;
+}
+
+machine initialize_cohort(
+    cohort: @mutable [|flow_ops|::FunctionSummaryInputRow],
+    index: u64
+)
+    requires index <= cohort.length
+    terminates by cohort.length - index {
+    transition index < cohort.length {
+        true -> {
+            cohort[index] = make_basic_function(cohort.length - index, 1u64);
+            initialize_cohort(cohort, index + 1u64)
+        },
+        false -> {}
+    }
+}
+
+data TestRows {
+    places: [|flow_ops|::DescriptorPlaceRow; 64];
+    flow_steps: [|flow_ops|::DescriptorFlowStepRow; 64];
+    flow_edges: [|flow_ops|::DescriptorFlowEdgeRow; 65];
+    case_constructors: [|flow_ops|::DescriptorCasePredicateRow; 64];
+    case_successors: [|flow_ops|::DescriptorCasePredicateRow; 64];
+    calls: [|flow_ops|::DescriptorInvocationRow; 64];
+    originations: [|flow_ops|::DescriptorOriginationRow; 64];
+    normal_exits: [|flow_ops|::NormalExitRow; 32];
+    returns: [|flow_ops|::ReturnValueRow; 32];
+    index_literals: [|flow_ops|::UnsignedIndexLiteralRow; 64];
+    storage_derivations: [|flow_ops|::StorageDerivationRow; 64];
+    unresolved_contents_writes: [|flow_ops|::UnresolvedWriteRow; 32];
+}
+
+machine test_graph<'storage>(
+    rows: @'storage mutable TestRows
+) -> |flow_ops|::UnitGraphOutput<'storage> {
+    |flow_ops|::UnitGraphOutput {
+        places: @mutable rows.places[..],
+        flow_steps: @mutable rows.flow_steps[..],
+        flow_edges: @mutable rows.flow_edges[..],
+        case_constructors: @mutable rows.case_constructors[..],
+        case_successors: @mutable rows.case_successors[..],
+        calls: @mutable rows.calls[..],
+        originations: @mutable rows.originations[..],
+        normal_exits: @mutable rows.normal_exits[..],
+        returns: @mutable rows.returns[..],
+        index_literals: @mutable rows.index_literals[..],
+        storage_derivations: @mutable rows.storage_derivations[..],
+        unresolved_contents_writes: @mutable rows.unresolved_contents_writes[..],
+        ..
+    }
+}
+
+public machine test_graph_edge_capacity_follows_storage(
+    test_buffers: @mutable UnitFlowTestBuffers
+)
+    satisfies UnitFlowAdapterTests::run
+    crashes? Trap {
+    mutable rows: TestRows;
+    mutable graph: |flow_ops|::UnitGraphOutput = test_graph(@mutable rows);
+    |flow_ops|::reset_unit_graph_output(@mutable graph, 1u64, 1u64, false, false);
+    let edge: |flow_ops|::DescriptorFlowEdgeRow = |flow_ops|::DescriptorFlowEdgeRow { psi_edge_id: 99u64, .. };
+    match graph.flow_edges.length == 65u64 {
+        true -> {
+            graph.flow_edge_count = 64u64;
+            require_true(|flow_ops|::append_flow_edge(@mutable graph, edge) == |flow_ops|::ADAPT_STATUS_OK);
+            require_true(graph.flow_edge_count == 65u64 && graph.flow_edges.length > 64u64 && graph.flow_edges[64].psi_edge_id == 99u64);
+            require_true(|flow_ops|::append_flow_edge(@mutable graph, edge) == |flow_ops|::ADAPT_STATUS_CAPACITY_EXCEEDED);
+        },
+        false -> {
+            crash Trap;
+        }
+    }
 }

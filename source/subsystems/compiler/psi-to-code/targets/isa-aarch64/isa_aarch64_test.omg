@@ -1301,6 +1301,12 @@ public machine test_byte_sequence_loops(
     assert_true(cw0.ok && cw0.word == |sfe|::word_movz(4u8, 0u16, 0u8));
     let cw_br: |blf|::CodecWordResult = |blf|::encode_codec_step_word(|blf|::CODEC_BRANCH, 0u8, 0u8, 0u8, 10u64, 4u64);
     assert_true(cw_br.ok && cw_br.word == |sfe|::word_b(6i64));
+    let distant: |blf|::CodecWordResult = |blf|::encode_codec_step_word(|blf|::CODEC_BRANCH, 0u8, 0u8, 0u8, 67108870u64, 67108864u64);
+    assert_true(distant.ok && distant.word == cw_br.word);
+    let backward: |blf|::CodecWordResult = |blf|::encode_codec_step_word(|blf|::CODEC_ZERO_BRANCH, 1u8, 0u8, 0u8, 0u64, 262144u64);
+    assert_true(backward.ok && backward.word == |sfe|::word_cbz(1u8, -262144i64));
+    assert_true(!|blf|::encode_codec_step_word(|blf|::CODEC_BRANCH, 0u8, 0u8, 0u8, 33554432u64, 0u64).ok);
+    assert_true(!|blf|::encode_codec_step_word(|blf|::CODEC_ZERO_BRANCH, 1u8, 0u8, 0u8, 0u64, 262145u64).ok);
     let cw_lb: |blf|::CodecWordResult = |blf|::encode_codec_step_word(|blf|::CODEC_LOAD_BYTE, 5u8, 0u8, 3u8, 0u64, 0u64);
     assert_true(cw_lb.ok && cw_lb.word == |sfe|::word_rrr(945842176u32, 5u8, 0u8, 3u8));
     let cw_sb: |blf|::CodecWordResult = |blf|::encode_codec_step_word(|blf|::CODEC_SIGN_BYTE, 5u8, 0u8, 3u8, 0u64, 0u64);

@@ -4,7 +4,6 @@
 // Mirrors `source-rust/subsystems/compiler/psi-to-code/representations/operation-evidence/src/value_ranges.rs` 1:1.
 
 public const VR_MAX_PARAMS: u64 = 32u64;
-public const VR_MAX_MACHINES: u64 = 32u64;
 
 public const SCALAR_BOOL: u8 = 0u8;
 public const SCALAR_UINT: u8 = 1u8;
@@ -73,7 +72,6 @@ public data MachineRangesRow [copy] {
 
 public data ProvedValueRanges {
     count: u64;
-    rows: [MachineRangesRow; 32];
 }
 
 // One atomic comparison constraint tightening an SSA value against a constant:
@@ -1704,19 +1702,22 @@ public machine apply_constraints(
 
 public machine proved_ranges_from_entries(
     entries: @[MachineRangesRow],
-    out_proved: @mutable ProvedValueRanges
-) {
+    out_proved: @mutable ProvedValueRanges,
+    rows: @mutable [MachineRangesRow]
+)
+    requires entries.length <= rows.length {
     out_proved.count = 0u64;
-    retain_nonempty(entries, out_proved, 0u64);
+    retain_nonempty(entries, out_proved, rows, 0u64);
     let machine_count: u64 = out_proved.count;
-    match machine_count > 1u64 && machine_count <= VR_MAX_MACHINES {
-        true -> sort_machines(out_proved, machine_count),
+    match machine_count > 1u64 && machine_count <= rows.length {
+        true -> sort_machines(rows, machine_count),
         false -> {}
     };
 
     machine retain_nonempty(
         entries: @[MachineRangesRow],
         out_proved: @mutable ProvedValueRanges,
+        rows: @mutable [MachineRangesRow],
         entry_index: u64
     )
         requires entry_index <= entries.length
@@ -1725,31 +1726,31 @@ public machine proved_ranges_from_entries(
             true -> {
                 let row: MachineRangesRow = entries[entry_index];
                 let write_count: u64 = out_proved.count;
-                match !machine_ranges_is_empty(@row.ranges) && write_count < VR_MAX_MACHINES {
+                match !machine_ranges_is_empty(@row.ranges) && write_count < rows.length {
                     true -> {
-                        out_proved.rows[write_count] = row;
+                        rows[write_count] = row;
                         out_proved.count = write_count + 1u64;
                     },
                     false -> {}
                 };
-                retain_nonempty(entries, out_proved, entry_index + 1u64)
+                retain_nonempty(entries, out_proved, rows, entry_index + 1u64)
             },
             false -> {}
         }
     }
 
     machine sort_machines(
-        out_proved: @mutable ProvedValueRanges,
+        rows: @mutable [MachineRangesRow],
         machine_count: u64
     )
-        requires machine_count <= VR_MAX_MACHINES {
+        requires machine_count <= rows.length {
         match machine_count > 1u64 {
             true -> {
-                let already_sorted: bool8 = machines_are_sorted(out_proved, machine_count, 1u64);
+                let already_sorted: bool8 = machines_are_sorted(rows, machine_count, 1u64);
                 match already_sorted {
                     false -> {
-                        build_machines_heap(out_proved, machine_count, machine_count / 2u64);
-                        drain_machines_heap(out_proved, machine_count);
+                        build_machines_heap(rows, machine_count, machine_count / 2u64);
+                        drain_machines_heap(rows, machine_count);
                     },
                     true -> {}
                 };
@@ -1758,28 +1759,28 @@ public machine proved_ranges_from_entries(
         };
 
         machine machines_are_sorted(
-            out_proved: @mutable ProvedValueRanges,
+            rows: @mutable [MachineRangesRow],
             machine_count: u64,
             row_index: u64
         ) -> bool8
-            requires machine_count <= VR_MAX_MACHINES && row_index >= 1u64 && row_index <= machine_count
+            requires machine_count <= rows.length && row_index >= 1u64 && row_index <= machine_count
             terminates by machine_count - row_index {
             transition row_index < machine_count {
                 false -> true,
                 true ->
-                    match out_proved.rows[row_index - 1u64].machine_id <= out_proved.rows[row_index].machine_id {
+                    match rows[row_index - 1u64].machine_id <= rows[row_index].machine_id {
                         false -> false,
-                        true -> machines_are_sorted(out_proved, machine_count, row_index + 1u64)
+                        true -> machines_are_sorted(rows, machine_count, row_index + 1u64)
                     }
             }
         }
 
         machine sift_down_machines(
-            out_proved: @mutable ProvedValueRanges,
+            rows: @mutable [MachineRangesRow],
             heap_count: u64,
             root_index: u64
         )
-            requires heap_count <= VR_MAX_MACHINES && root_index < heap_count
+            requires heap_count <= rows.length && root_index < heap_count
             terminates by heap_count - root_index {
             let tail_count: u64 = heap_count - root_index;
             transition tail_count > root_index + 1u64 {
@@ -1789,19 +1790,19 @@ public machine proved_ranges_from_entries(
                     let best_child: u64 = match rem_after_left > 1u64 {
                         true -> {
                             let right_child: u64 = heap_count - (rem_after_left - 1u64);
-                            match out_proved.rows[left_child].machine_id < out_proved.rows[right_child].machine_id {
+                            match rows[left_child].machine_id < rows[right_child].machine_id {
                                 true -> right_child,
                                 false -> left_child
                             }
                         },
                         false -> left_child
                     };
-                    match best_child > root_index && heap_count - best_child < heap_count - root_index && out_proved.rows[root_index].machine_id < out_proved.rows[best_child].machine_id {
+                    match best_child > root_index && heap_count - best_child < heap_count - root_index && rows[root_index].machine_id < rows[best_child].machine_id {
                         true -> {
-                            let saved_root: MachineRangesRow = out_proved.rows[root_index];
-                            out_proved.rows[root_index] = out_proved.rows[best_child];
-                            out_proved.rows[best_child] = saved_root;
-                            sift_down_machines(out_proved, heap_count, best_child)
+                            let saved_root: MachineRangesRow = rows[root_index];
+                            rows[root_index] = rows[best_child];
+                            rows[best_child] = saved_root;
+                            sift_down_machines(rows, heap_count, best_child)
                         },
                         false -> {}
                     }
@@ -1811,36 +1812,36 @@ public machine proved_ranges_from_entries(
         }
 
         machine build_machines_heap(
-            out_proved: @mutable ProvedValueRanges,
+            rows: @mutable [MachineRangesRow],
             heap_count: u64,
             remaining_roots: u64
         )
-            requires heap_count <= VR_MAX_MACHINES && remaining_roots <= heap_count
+            requires heap_count <= rows.length && remaining_roots <= heap_count
             terminates by remaining_roots {
             transition remaining_roots > 0u64 {
                 true -> {
                     let next_root: u64 = remaining_roots - 1u64;
-                    sift_down_machines(out_proved, heap_count, next_root);
-                    build_machines_heap(out_proved, heap_count, next_root)
+                    sift_down_machines(rows, heap_count, next_root);
+                    build_machines_heap(rows, heap_count, next_root)
                 },
                 false -> {}
             }
         }
 
         machine drain_machines_heap(
-            out_proved: @mutable ProvedValueRanges,
+            rows: @mutable [MachineRangesRow],
             heap_count: u64
         )
-            requires heap_count <= VR_MAX_MACHINES
+            requires heap_count <= rows.length
             terminates by heap_count {
             transition heap_count > 1u64 {
                 true -> {
                     let last_index: u64 = heap_count - 1u64;
-                    let top_row: MachineRangesRow = out_proved.rows[0u64];
-                    out_proved.rows[0u64] = out_proved.rows[last_index];
-                    out_proved.rows[last_index] = top_row;
-                    sift_down_machines(out_proved, last_index, 0u64);
-                    drain_machines_heap(out_proved, last_index)
+                    let top_row: MachineRangesRow = rows[0u64];
+                    rows[0u64] = rows[last_index];
+                    rows[last_index] = top_row;
+                    sift_down_machines(rows, last_index, 0u64);
+                    drain_machines_heap(rows, last_index)
                 },
                 false -> {}
             }
@@ -1850,44 +1851,45 @@ public machine proved_ranges_from_entries(
 
 public machine proved_ranges_find_machine_idx(
     proved: @ProvedValueRanges,
+    rows: @[MachineRangesRow],
     machine_id: u64
 ) -> u64 {
     let machine_count: u64 = proved.count;
-    match machine_count <= VR_MAX_MACHINES {
-        true -> binary_search_machine(proved, machine_id, 0u64, machine_count, machine_count),
-        false -> VR_MAX_MACHINES
+    match machine_count <= rows.length {
+        true -> binary_search_machine(rows, machine_id, 0u64, machine_count, machine_count),
+        false -> rows.length
     }
 
     machine binary_search_machine(
-        proved: @ProvedValueRanges,
+        rows: @[MachineRangesRow],
         target_machine_id: u64,
         low_index: u64,
         span: u64,
         machine_count: u64
     ) -> u64
-        requires low_index <= machine_count && span <= machine_count - low_index && machine_count <= VR_MAX_MACHINES
+        requires low_index <= machine_count && span <= machine_count - low_index && machine_count <= rows.length
         terminates by span {
         transition span > 0u64 {
             true -> {
                 let span_minus_one: u64 = span - 1u64;
                 let half: u64 = span / 2u64;
                 match half <= span_minus_one && half < machine_count - low_index {
-                    false -> VR_MAX_MACHINES,
+                    false -> rows.length,
                     true -> {
                         let mid_index: u64 = low_index + half;
-                        let mid_id: u64 = proved.rows[mid_index].machine_id;
+                        let mid_id: u64 = rows[mid_index].machine_id;
                         match mid_id == target_machine_id {
                             true -> mid_index,
                             false ->
                                 match mid_id < target_machine_id {
-                                    true -> binary_search_machine(proved, target_machine_id, mid_index + 1u64, span_minus_one - half, machine_count),
-                                    false -> binary_search_machine(proved, target_machine_id, low_index, half, machine_count)
+                                    true -> binary_search_machine(rows, target_machine_id, mid_index + 1u64, span_minus_one - half, machine_count),
+                                    false -> binary_search_machine(rows, target_machine_id, low_index, half, machine_count)
                                 }
                         }
                     }
                 }
             },
-            false -> VR_MAX_MACHINES
+            false -> rows.length
         }
     }
 }
@@ -2695,10 +2697,11 @@ public machine sealed_index_orders_span(
 // Mirrors Rust `ProvedValueRanges::verify_transport_integrity` (range & sealed-order checks).
 public machine verify_proved_ranges_transport_integrity(
     proved: @ProvedValueRanges,
+    rows: @[MachineRangesRow],
     sealed_orders: @[SealedIndexOrder],
     sealed_count: u64
 ) -> TransportIntegrityCheck {
-    match proved.count > VR_MAX_MACHINES || sealed_count > sealed_orders.length {
+    match proved.count > rows.length || sealed_count > sealed_orders.length {
         true ->
             TransportIntegrityCheck {
                 status: TRANSPORT_INTEGRITY_CAPACITY_EXCEEDED,
@@ -2708,11 +2711,11 @@ public machine verify_proved_ranges_transport_integrity(
                 obligation_id: 0u64
             },
         false -> {
-            let dup_machine: TransportIntegrityCheck = check_duplicate_machines(proved, proved.count, 0u64);
+            let dup_machine: TransportIntegrityCheck = check_duplicate_machines(rows, proved.count, 0u64);
             match dup_machine.status != TRANSPORT_INTEGRITY_OK {
                 true -> dup_machine,
                 false -> {
-                    let machine_check: TransportIntegrityCheck = check_machines(proved, proved.count, 0u64);
+                    let machine_check: TransportIntegrityCheck = check_machines(rows, proved.count, 0u64);
                     match machine_check.status != TRANSPORT_INTEGRITY_OK {
                         true -> machine_check,
                         false -> check_sealed_orders(sealed_orders, sealed_count, 0u64)
@@ -2734,16 +2737,16 @@ public machine verify_proved_ranges_transport_integrity(
     }
 
     machine check_duplicate_machines(
-        proved: @ProvedValueRanges,
+        rows: @[MachineRangesRow],
         machine_count: u64,
         row_index: u64
     ) -> TransportIntegrityCheck
-        requires machine_count <= VR_MAX_MACHINES && row_index <= machine_count
+        requires machine_count <= rows.length && row_index <= machine_count
         terminates by machine_count - row_index {
-        transition row_index + 1u64 < machine_count {
+        transition row_index < machine_count && row_index + 1u64 < machine_count {
             true -> {
-                let first_id: u64 = proved.rows[row_index].machine_id;
-                let second_id: u64 = proved.rows[row_index + 1u64].machine_id;
+                let first_id: u64 = rows[row_index].machine_id;
+                let second_id: u64 = rows[row_index + 1u64].machine_id;
                 match first_id == second_id {
                     true ->
                         TransportIntegrityCheck {
@@ -2763,7 +2766,7 @@ public machine verify_proved_ranges_transport_integrity(
                                     operation_id: 0u64,
                                     obligation_id: 0u64
                                 },
-                            false -> check_duplicate_machines(proved, machine_count, row_index + 1u64)
+                            false -> check_duplicate_machines(rows, machine_count, row_index + 1u64)
                         }
                 }
             },
@@ -2838,15 +2841,15 @@ public machine verify_proved_ranges_transport_integrity(
     }
 
     machine check_machines(
-        proved: @ProvedValueRanges,
+        rows: @[MachineRangesRow],
         machine_count: u64,
         row_index: u64
     ) -> TransportIntegrityCheck
-        requires machine_count <= VR_MAX_MACHINES && row_index <= machine_count
+        requires machine_count <= rows.length && row_index <= machine_count
         terminates by machine_count - row_index {
         transition row_index < machine_count {
             true -> {
-                let row: MachineRangesRow = proved.rows[row_index];
+                let row: MachineRangesRow = rows[row_index];
                 match row.ranges.param_count > VR_MAX_PARAMS {
                     true ->
                         TransportIntegrityCheck {
@@ -2870,7 +2873,7 @@ public machine verify_proved_ranges_transport_integrity(
                                     operation_id: 0u64,
                                     obligation_id: 0u64
                                 },
-                            _ -> check_machines(proved, machine_count, row_index + 1u64)
+                            _ -> check_machines(rows, machine_count, row_index + 1u64)
                         }
                     }
                 }
@@ -2906,14 +2909,11 @@ public machine verify_proved_ranges_transport_integrity(
     }
 }
 
-public const SEL_VR_MAX_ENTRIES: u64 = 64u64;
-
 // Stage 01_select/01 -> 01_select/02 compact value-keyed proved interval side-table.
 // Must be explicitly invalidated whenever an in-place rewrite mutates or retypes values.
 public data SelectedValueRanges {
     ok: bool8;
     count: u64;
-    entries: [ParamRangeEntry; 64];
 }
 
 public machine selected_value_ranges_clear(
@@ -2925,39 +2925,43 @@ public machine selected_value_ranges_clear(
 
 public machine selected_value_ranges_set(
     ranges: @mutable SelectedValueRanges,
+    entries: @mutable [ParamRangeEntry],
     value_id: u64,
     range: ValueRange
-) {
-    match value_id > 0u64 && i128_le(range.min, range.max) {
-        true -> set_or_append(ranges, value_id, range, 0u64),
-        false -> {}
+) -> bool8 {
+    match ranges.count <= entries.length && value_id > 0u64 && i128_le(range.min, range.max) {
+        true -> set_or_append(ranges, entries, value_id, range, 0u64),
+        false -> false
     }
 
     machine set_or_append(
         ranges: @mutable SelectedValueRanges,
+        entries: @mutable [ParamRangeEntry],
         value_id: u64,
         range: ValueRange,
         entry_index: u64
-    )
-        requires entry_index <= SEL_VR_MAX_ENTRIES
-        terminates by SEL_VR_MAX_ENTRIES - entry_index {
-        transition entry_index < ranges.count && entry_index < SEL_VR_MAX_ENTRIES {
+    ) -> bool8
+        requires entry_index <= entries.length
+        terminates by entries.length - entry_index {
+        transition entry_index < ranges.count && entry_index < entries.length {
             true -> {
-                match ranges.entries[entry_index].value_id == value_id {
+                match entries[entry_index].value_id == value_id {
                     true -> {
-                        ranges.entries[entry_index] = ParamRangeEntry { value_id: value_id, has_range: true, range: range };
+                        entries[entry_index] = ParamRangeEntry { value_id: value_id, has_range: true, range: range };
+                        true
                     },
-                    false -> set_or_append(ranges, value_id, range, entry_index + 1u64)
+                    false -> set_or_append(ranges, entries, value_id, range, entry_index + 1u64)
                 }
             },
             false -> {
-                match ranges.count < SEL_VR_MAX_ENTRIES {
+                match ranges.count < entries.length {
                     true -> {
                         let slot_index: u64 = ranges.count;
-                        ranges.entries[slot_index] = ParamRangeEntry { value_id: value_id, has_range: true, range: range };
+                        entries[slot_index] = ParamRangeEntry { value_id: value_id, has_range: true, range: range };
                         ranges.count = slot_index + 1u64;
+                        true
                     },
-                    false -> {}
+                    false -> false
                 }
             }
         }
@@ -2966,26 +2970,33 @@ public machine selected_value_ranges_set(
 
 public machine selected_value_ranges_invalidate_val(
     ranges: @mutable SelectedValueRanges,
+    entries: @mutable [ParamRangeEntry],
     value_id: u64
 ) {
-    clear_value_range(ranges, value_id, 0u64);
+    match ranges.count <= entries.length {
+        true -> clear_value_range(ranges, entries, value_id, 0u64),
+        false -> {
+            ranges.ok = false;
+        }
+    };
 
     machine clear_value_range(
         ranges: @mutable SelectedValueRanges,
+        entries: @mutable [ParamRangeEntry],
         value_id: u64,
         entry_index: u64
     )
-        requires entry_index <= SEL_VR_MAX_ENTRIES
-        terminates by SEL_VR_MAX_ENTRIES - entry_index {
-        transition entry_index < ranges.count && entry_index < SEL_VR_MAX_ENTRIES {
+        requires entry_index <= entries.length
+        terminates by entries.length - entry_index {
+        transition entry_index < ranges.count && entry_index < entries.length {
             true -> {
-                match ranges.entries[entry_index].value_id == value_id {
+                match entries[entry_index].value_id == value_id {
                     true -> {
-                        ranges.entries[entry_index].has_range = false;
+                        entries[entry_index].has_range = false;
                     },
                     false -> {}
                 };
-                clear_value_range(ranges, value_id, entry_index + 1u64)
+                clear_value_range(ranges, entries, value_id, entry_index + 1u64)
             },
             false -> {}
         }
@@ -3000,10 +3011,11 @@ public machine selected_value_ranges_invalidate_all(
 
 public machine selected_value_ranges_lookup(
     ranges: @SelectedValueRanges,
+    entries: @[ParamRangeEntry],
     value_id: u64
 ) -> OptValueRange {
-    match ranges.ok && ranges.count <= SEL_VR_MAX_ENTRIES && value_id > 0u64 {
-        true -> find_value_range(ranges, value_id, 0u64),
+    match ranges.ok && ranges.count <= entries.length && value_id > 0u64 {
+        true -> find_value_range(ranges, entries, value_id, 0u64),
         false -> OptValueRange {
                 some: false,
                 value: ValueRange { min: i128_from_u64(0u64), max: i128_from_u64(0u64) }
@@ -3012,17 +3024,18 @@ public machine selected_value_ranges_lookup(
 
     machine find_value_range(
         ranges: @SelectedValueRanges,
+        entries: @[ParamRangeEntry],
         value_id: u64,
         entry_index: u64
     ) -> OptValueRange
-        requires entry_index <= SEL_VR_MAX_ENTRIES
-        terminates by SEL_VR_MAX_ENTRIES - entry_index {
-        transition entry_index < ranges.count && entry_index < SEL_VR_MAX_ENTRIES {
+        requires entry_index <= entries.length
+        terminates by entries.length - entry_index {
+        transition entry_index < ranges.count && entry_index < entries.length {
             true -> {
-                let entry: ParamRangeEntry = ranges.entries[entry_index];
+                let entry: ParamRangeEntry = entries[entry_index];
                 match entry.value_id == value_id && entry.has_range {
                     true -> OptValueRange { some: true, value: entry.range },
-                    false -> find_value_range(ranges, value_id, entry_index + 1u64)
+                    false -> find_value_range(ranges, entries, value_id, entry_index + 1u64)
                 }
             },
             false -> OptValueRange {

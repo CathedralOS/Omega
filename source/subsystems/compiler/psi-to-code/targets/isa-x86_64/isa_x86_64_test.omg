@@ -563,6 +563,10 @@ public machine test_byte_loops(
     // encoded_scalar fast-path prefixes (5-way load & 4-way store).
     let es_l: |sfe|::AppendResult = |mbl|::encode_encoded_scalar_fast_prefix(true, 7u8, 6u8, 0u8, 1u8, 0u8, 40u64, @mutable bufs.sel_buf[..]);
     assert_true(es_l.ok && es_l.next_len > 60u64 && bufs.sel_buf[0u64] == 72u8 && bufs.sel_buf[1u64] == 137u8);
+    let large_prefix: |sfe|::AppendResult = |mbl|::encode_encoded_scalar_fast_prefix(true, 7u8, 6u8, 0u8, 1u8, 0u8, 67108865u64, @mutable bufs.sel_buf[..]);
+    assert_true(large_prefix.ok && large_prefix.next_len == es_l.next_len);
+    let overflow_prefix: |sfe|::AppendResult = |mbl|::encode_encoded_scalar_fast_prefix(true, 7u8, 6u8, 0u8, 1u8, 0u8, 2147483647u64, @mutable bufs.sel_buf[..]);
+    assert_true(!overflow_prefix.ok);
     let es_s: |sfe|::AppendResult = |mbl|::encode_encoded_scalar_fast_prefix(false, 7u8, 6u8, 2u8, 1u8, 0u8, 40u64, @mutable bufs.sel_buf[..]);
     assert_true(es_s.ok && es_s.next_len > 45u64 && bufs.sel_buf[0u64] == 72u8 && bufs.sel_buf[1u64] == 137u8);
 

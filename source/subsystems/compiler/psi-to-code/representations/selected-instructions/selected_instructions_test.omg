@@ -119,3 +119,25 @@ public machine test_extension_classification()
     require_ok(|shifted|::arithmetic_shr_u64(16u64, 2u64) == 4u64);
     require_ok(|shifted|::arithmetic_shr_u64(18446744073709551615u64, 4u64) == 18446744073709551615u64);
 }
+
+public machine test_selected_slices_across_batch_boundaries()
+    satisfies SelectedInstructionsTests::run
+    crashes? Trap {
+    mutable program: |sip|::SelectedInstructionProgram;
+    mutable instructions: [|sip|::SelectedInstructionEntry; 8193];
+    instructions[8192].opcode = 1u8;
+    program.instruction_count = 8193u64;
+    require_ok(|sip|::selected_program_has_opcode(@program, @instructions[..], 1u8));
+    require_ok(|sip|::selected_program_count_opcode(@program, @instructions[..], 1u8) == 1u64);
+    require_ok(!|sip|::selected_program_has_opcode(@program, @instructions[0u64..8192u64], 1u8));
+    mutable records: [|sip|::TrappingInteger; 513];
+    program.trapping_count = 512u64;
+    let record: |sip|::TrappingInteger = |sip|::TrappingInteger { psi_operation: 37u64, .. };
+    let index: u16 = |sip|::record_trapping(@mutable program, @mutable records[..], record);
+    require_ok(index == 513u16);
+    instructions[8192].trapping_index = index;
+    let stored: |sip|::TrappingInteger = |sip|::trapping_of(@program, @records[..], @instructions[8192]);
+    require_ok(stored.psi_operation == 37u64);
+    require_ok(|sip|::record_trapping(@mutable program, @mutable records[..], record) == 0u16);
+    require_ok(program.trapping_count == 513u64);
+}

@@ -380,9 +380,6 @@ public machine encode_fused_compare_i64_zero_branch_nonzero_to_cbnz(
     }
 }
 
-// Label-free plan assembler mirroring `plan_words.rs::assemble`.
-public const MAX_ASSEMBLE_PLAN_STEPS: u64 = 1048576u64;
-
 machine init_label_table(
     label_pos: @mutable [u64],
     sentinel: u64,
@@ -464,16 +461,18 @@ machine encode_branch_plan_step(
     out: @mutable [u8],
     position: u64
 ) -> |io|::AppendBytesResult
-    requires label_pos.length == 256u64 && step_index < plan_len && plan_len <= MAX_ASSEMBLE_PLAN_STEPS && position <= out.length
+    requires label_pos.length == 256u64 && step_index < plan_len && position <= out.length
     requires step.r0 < 32u8 && step.r1 < 32u8 && step.r2_or_cond < 32u8
     ensures result.next_len <= out.length {
     transition step.imm_or_target <= 255u16 {
         false -> |io|::AppendBytesResult { ok: false, next_len: position },
         true -> {
             let target_step: u64 = label_pos[step.imm_or_target as u64];
-            transition target_step < plan_len && target_step < MAX_ASSEMBLE_PLAN_STEPS && step_index < MAX_ASSEMBLE_PLAN_STEPS {
+            transition target_step < plan_len {
                 false -> |io|::AppendBytesResult { ok: false, next_len: position },
-                true -> encode_branch_word(step, (target_step as i64) - (step_index as i64), out, position)
+                true -> {
+                    encode_branch_word(step, branch_word_delta(target_step, step_index), out, position)
+                }
             }
         }
     }
@@ -487,7 +486,7 @@ machine encode_cmp_or_branch_plan_step(
     out: @mutable [u8],
     position: u64
 ) -> |io|::AppendBytesResult
-    requires label_pos.length == 256u64 && step_index < plan_len && plan_len <= MAX_ASSEMBLE_PLAN_STEPS && position <= out.length
+    requires label_pos.length == 256u64 && step_index < plan_len && position <= out.length
     requires step.r0 < 32u8 && step.r1 < 32u8 && step.r2_or_cond < 32u8
     ensures result.next_len <= out.length {
     transition step.kind == STEP_ADD_IMM && step.imm_or_target <= 4095u16 {
@@ -516,7 +515,7 @@ machine encode_plan_step(
     out: @mutable [u8],
     position: u64
 ) -> |io|::AppendBytesResult
-    requires label_pos.length == 256u64 && step_index < plan_len && plan_len <= MAX_ASSEMBLE_PLAN_STEPS && position <= out.length
+    requires label_pos.length == 256u64 && step_index < plan_len && position <= out.length
     ensures result.next_len <= out.length {
     transition step.r0 < 32u8 && step.r1 < 32u8 && step.r2_or_cond < 32u8 {
         false -> |io|::AppendBytesResult { ok: false, next_len: position },
@@ -543,7 +542,7 @@ machine assemble_plan_loop(
     out: @mutable [u8],
     position: u64
 ) -> |io|::AppendBytesResult
-    requires label_pos.length == 256u64 && step_index <= plan.length && plan.length <= MAX_ASSEMBLE_PLAN_STEPS && position <= out.length
+    requires label_pos.length == 256u64 && step_index <= plan.length && position <= out.length
     ensures result.next_len <= out.length
     terminates by plan.length - step_index {
     transition step_index < plan.length {
@@ -563,7 +562,8 @@ public machine assemble_plan_words(
     out: @mutable [u8]
 ) -> |io|::AppendBytesResult
     ensures result.next_len <= out.length {
-    match plan.length <= MAX_ASSEMBLE_PLAN_STEPS {
+    // Each step emits one word.
+    match plan.length <= out.length / 4u64 {
         true -> {
             mutable label_pos: [u64; 256];
             init_label_table(@mutable label_pos[..], plan.length, 0u64);
@@ -780,5 +780,29 @@ public machine encode_normalized_foreign_call_bytes_and_fixups(
                 opcode_byte_offset: 0u16,
                 callback_count: 0u64
             }
+    }
+}
+
+// B has the widest immediate. Saturate unencodable distances outside its
+// signed range before narrowing, even when both word offsets exceed i64.
+public machine branch_word_delta(
+    target: u64,
+    position: u64
+) -> i64 {
+    transition target >= position {
+        true -> {
+            let forward: u64 = target -position;
+            transition forward < 33554432u64 {
+                true -> forward as i64,
+                false -> 33554432i64
+            }
+        },
+        false -> {
+            let backward: u64 = position - target;
+            transition backward <= 33554432u64 {
+                true -> 0i64 - (backward as i64),
+                false -> -33554433i64
+            }
+        }
     }
 }

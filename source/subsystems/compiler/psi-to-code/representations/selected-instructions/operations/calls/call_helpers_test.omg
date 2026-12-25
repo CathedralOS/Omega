@@ -437,10 +437,14 @@ public machine test_private_inputs_dynamic_and_tail_call_instantiation(
     require_true(!|ch|::tail_call_instantiate_declaration(base_decl, @tc_c.constraint, @phys).some);
 
     // Dynamic call_record unique lookup & duplicate rejection.
-    mutable calls: [|ch|::SelectedCallContract; 16];
+    mutable calls: [|ch|::SelectedCallContract; 17];
     calls[0u64] = |ch|::SelectedCallContract { instruction: 10u32, target_kind: 2u8, target_id: 99u32 };
-    let rec_ok: |ch|::OptCallRecordIndex = |ch|::dynamic_call_record(@calls, 1u64, 10u32, 2u8, 99u32);
+    let rec_ok: |ch|::OptCallRecordIndex = |ch|::dynamic_call_record(@calls[..], 1u64, 10u32, 2u8, 99u32);
     require_true(rec_ok.some && rec_ok.index == 0u64);
+    calls[16u64] = |ch|::SelectedCallContract { instruction: 11u32, target_kind: 2u8, target_id: 99u32 };
+    let tail_record: |ch|::OptCallRecordIndex = |ch|::dynamic_call_record(@calls[..], 17u64, 11u32, 2u8, 99u32);
+    require_true(tail_record.some && tail_record.index == 16u64);
+    require_true(!|ch|::dynamic_call_record(@calls[0u64..16u64], 17u64, 10u32, 2u8, 99u32).some);
     calls[1u64] = |ch|::SelectedCallContract { instruction: 10u32, target_kind: 2u8, target_id: 99u32 };
-    require_true(!|ch|::dynamic_call_record(@calls, 2u64, 10u32, 2u8, 99u32).some);
+    require_true(!|ch|::dynamic_call_record(@calls[..], 2u64, 10u32, 2u8, 99u32).some);
 }

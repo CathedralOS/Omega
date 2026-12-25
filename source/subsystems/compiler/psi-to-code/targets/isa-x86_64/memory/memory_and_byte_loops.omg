@@ -1111,6 +1111,31 @@ machine append_streaming_wide(
     }
 }
 
+machine patch_scan_branch(
+    out: @mutable [u8],
+    offset: u64,
+    target: u64
+) -> bool8
+    requires out.length >= 4u64 && offset <= out.length - 4u64 {
+    let following: u64 = offset + 4u64;
+    transition target >= following {
+        true -> {
+            let forward: u64 = target -following;
+            transition forward <= 2147483647u64 {
+                true -> p_i32(out, offset, forward as i64).ok,
+                false -> false
+            }
+        },
+        false -> {
+            let backward: u64 = following - target;
+            transition backward <= 2147483648u64 {
+                true -> p_i32(out, offset, 0i64 - (backward as i64)).ok,
+                false -> false
+            }
+        }
+    }
+}
+
 machine patch_rel32_forward(
     out: @mutable [u8],
     patch_offset: u64,
@@ -1580,7 +1605,7 @@ public machine encode_encoded_scalar_fast_prefix(
     slow_len: u64,
     out: @mutable [u8]
 ) -> |sfe|::AppendResult
-    requires address < 16u8 && codec < 16u8 && val_reg < 16u8 && scratch < 16u8 && result_reg < 16u8 && slow_len <= 1048576u64
+    requires address < 16u8 && codec < 16u8 && val_reg < 16u8 && scratch < 16u8 && result_reg < 16u8
     ensures result.next_len <= out.length {
     mutable done_patches: [u64; 8];
     let first_value: |sfe|::AppendResult = |sfe|::append_rr64(out, 0u64, 137u8, codec, scratch);
@@ -1614,19 +1639,25 @@ public machine encode_encoded_scalar_fast_prefix(
         count: u64,
         index: u64
     ) -> |sfe|::AppendResult
-        requires prefix_len <= out.length && slow_len <= 1048576u64 && count <= patches.length && index <= count
+        requires prefix_len <= out.length && count <= patches.length && index <= count
         ensures result.next_len <= out.length
         terminates by count - index {
         transition index < count {
             true -> {
                 let p_off: u64 = patches[index];
-                transition prefix_len <= 1048576u64 && p_off <= 1048576u64 && out.length >= 4u64 && p_off <= out.length - 4u64 {
+                transition p_off <= prefix_len && prefix_len - p_off >= 4u64 && slow_len <= 2147483647u64 {
                     true -> {
-                        let done_pos: u64 = prefix_len + slow_len;
-                        let rel: i64 = (done_pos as i64) - ((p_off + 4u64) as i64);
-                        let le: [u8; 4] = i32_le(rel);
-                        let _w: |sfe|::AppendResult = p4(out, p_off, le[0u64], le[1u64], le[2u64], le[3u64]);
-                        patch_done(out, prefix_len, slow_len, patches, count, index + 1u64)
+                        let remaining: u64 = (prefix_len - p_off) - 4u64;
+                        transition remaining <= 2147483647u64 && remaining + slow_len <= 2147483647u64 && p_off <= out.length {
+                            false -> |sfe|::AppendResult { ok: false, next_len: 0u64 },
+                            true -> {
+                                let written: |sfe|::AppendResult = p_i32(out, p_off, (remaining + slow_len) as i64);
+                                match written.ok {
+                                    true -> patch_done(out, prefix_len, slow_len, patches, count, index + 1u64),
+                                    false -> written
+                                }
+                            }
+                        }
                     },
                     _ -> |sfe|::AppendResult { ok: false, next_len: 0u64 }
                 }
@@ -1744,7 +1775,7 @@ public machine encode_encoded_scalar_fast_prefix(
         slow_len: u64,
         patches: @mutable [u64]
     ) -> |sfe|::AppendResult
-        requires position <= out.length && addr < 16u8 && codec < 16u8 && scratch < 16u8 && res_reg < 16u8 && slow_len <= 1048576u64 && patches.length >= 5u64
+        requires position <= out.length && addr < 16u8 && codec < 16u8 && scratch < 16u8 && res_reg < 16u8 && patches.length >= 5u64
         ensures result.next_len <= out.length {
         let first_value: |sfe|::AppendResult = emit_load_case(out, position, scratch, 8i32, addr, res_reg, 8u16, patches, 0u64);
         transition !first_value.ok {
@@ -1786,7 +1817,7 @@ public machine encode_encoded_scalar_fast_prefix(
         slow_len: u64,
         patches: @mutable [u64]
     ) -> |sfe|::AppendResult
-        requires position <= out.length && addr < 16u8 && val_reg < 16u8 && scratch < 16u8 && slow_len <= 1048576u64 && patches.length >= 4u64
+        requires position <= out.length && addr < 16u8 && val_reg < 16u8 && scratch < 16u8 && patches.length >= 4u64
         ensures result.next_len <= out.length {
         let first_value: |sfe|::AppendResult = emit_store_case(out, position, scratch, addr, val_reg, 8u8, patches, 0u64);
         transition !first_value.ok {
@@ -2070,14 +2101,11 @@ public machine encode_scan_byte_sequence(
             true -> {
                 let p_off: u64 = p_offs[index];
                 let tgt: u64 = p_targets[index] as u64;
-                transition tgt < 16u64 && l_set[tgt] && out.length >= 4u64 && p_off <= out.length - 4u64 && p_off <= 1048576u64 {
+                transition tgt < 16u64 && l_set[tgt] && out.length >= 4u64 && p_off <= out.length - 4u64 {
                     true -> {
                         let target_off: u64 = l_offs[tgt];
-                        transition target_off <= 1048576u64 {
+                        transition patch_scan_branch(out, p_off, target_off) {
                             true -> {
-                                let rel: i64 = (target_off as i64) - ((p_off + 4u64) as i64);
-                                let le: [u8; 4] = i32_le(rel);
-                                let _w: |sfe|::AppendResult = p4(out, p_off, le[0u64], le[1u64], le[2u64], le[3u64]);
                                 patch_scan(out, total_len, l_offs, l_set, p_offs, p_targets, p_count, index + 1u64)
                             },
                             _ -> |sfe|::AppendResult { ok: false, next_len: 0u64 }

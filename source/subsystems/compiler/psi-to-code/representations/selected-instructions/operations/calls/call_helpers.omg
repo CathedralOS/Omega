@@ -11,7 +11,6 @@ public const CALL_MAX_OPERANDS: u64 = 16u64;
 public const CALL_MAX_UNITS: u64 = 16u64;
 public const CALL_MAX_VIEWS: u64 = 16u64;
 public const CALL_MAX_ALTS: u64 = 4u64;
-public const CALL_MAX_RECORDS: u64 = 16u64;
 
 public const ARCH_AARCH64: u8 = 1u8;
 public const ARCH_X86_64: u8 = 2u8;
@@ -822,19 +821,19 @@ public machine add_private_input(
 // --- dynamic.rs ---
 
 public machine dynamic_call_record(
-    calls: @[SelectedCallContract; 16],
+    calls: @[SelectedCallContract],
     call_count: u64,
     instruction_id: u32,
     expected_target_kind: u8,
     expected_target_id: u32
 ) -> OptCallRecordIndex {
-    match call_count <= CALL_MAX_RECORDS {
+    match call_count <= calls.length {
         false -> OptCallRecordIndex { some: false, index: 0u64 },
         true -> scan(calls, call_count, instruction_id, expected_target_kind, expected_target_id, 0u64, false, 0u64)
     }
 
     machine scan(
-        calls: @[SelectedCallContract; 16],
+        calls: @[SelectedCallContract],
         call_count: u64,
         instruction_id: u32,
         expected_target_kind: u8,
@@ -843,7 +842,7 @@ public machine dynamic_call_record(
         found: bool8,
         found_idx: u64
     ) -> OptCallRecordIndex
-        requires call_count <= CALL_MAX_RECORDS
+        requires call_count <= calls.length
         requires entry_index <= call_count
         terminates by call_count - entry_index {
         match entry_index < call_count {

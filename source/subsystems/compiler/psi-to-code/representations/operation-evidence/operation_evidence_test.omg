@@ -13,6 +13,7 @@ public data EvidenceTestBufs {
     m_ranges_b: |vr|::MachineValueRanges;
     m_ranges_empty: |vr|::MachineValueRanges;
     proved: |vr|::ProvedValueRanges;
+    proved_rows: [|vr|::MachineRangesRow; 32];
 }
 
 public trait OperationEvidenceTests {
@@ -214,10 +215,10 @@ public machine test_proposition_tightening_and_contradiction(
         |vr|::MachineRangesRow { machine_id: 10u64, ranges: bufs.m_ranges_empty },
         |vr|::MachineRangesRow { machine_id: 5u64, ranges: bufs.m_ranges_b }
     ];
-    |vr|::proved_ranges_from_entries(@rows[..], @mutable bufs.proved);
+    |vr|::proved_ranges_from_entries(@rows[..], @mutable bufs.proved, @mutable bufs.proved_rows[..]);
     require_true(bufs.proved.count == 2u64);
-    require_true(|vr|::proved_ranges_find_machine_idx(@bufs.proved, 10u64) == |vr|::VR_MAX_MACHINES);
-    let idx20: u64 = |vr|::proved_ranges_find_machine_idx(@bufs.proved, 20u64);
+    require_true(|vr|::proved_ranges_find_machine_idx(@bufs.proved, @bufs.proved_rows[..], 10u64) == bufs.proved_rows.length);
+    let idx20: u64 = |vr|::proved_ranges_find_machine_idx(@bufs.proved, @bufs.proved_rows[..], 20u64);
     require_true(idx20 == 1u64);
 }
 
@@ -373,69 +374,69 @@ public machine test_parameter_orders_extraction_dedup_lookup_and_sealed_integrit
 
     // Transport integrity checks: clean pass + duplicate machine + duplicate param + invalid ranges + invalid sealed order.
     let valid_rows: [|vr|::MachineRangesRow; 1] = [|vr|::MachineRangesRow { machine_id: 1u64, ranges: bufs.m_ranges_a }];
-    |vr|::proved_ranges_from_entries(@valid_rows[..], @mutable bufs.proved);
-    let ok_check: |vr|::TransportIntegrityCheck = |vr|::verify_proved_ranges_transport_integrity(@bufs.proved, @sealed[..], 3u64);
+    |vr|::proved_ranges_from_entries(@valid_rows[..], @mutable bufs.proved, @mutable bufs.proved_rows[..]);
+    let ok_check: |vr|::TransportIntegrityCheck = |vr|::verify_proved_ranges_transport_integrity(@bufs.proved, @bufs.proved_rows[..], @sealed[..], 3u64);
     require_true(ok_check.status == |vr|::TRANSPORT_INTEGRITY_OK);
 
     // Duplicate machine ID.
-    bufs.proved.rows[1] = |vr|::MachineRangesRow { machine_id: 1u64, ranges: bufs.m_ranges_a };
+    bufs.proved_rows[1] = |vr|::MachineRangesRow { machine_id: 1u64, ranges: bufs.m_ranges_a };
     bufs.proved.count = 2u64;
-    let dup_m: |vr|::TransportIntegrityCheck = |vr|::verify_proved_ranges_transport_integrity(@bufs.proved, @sealed[..], 3u64);
+    let dup_m: |vr|::TransportIntegrityCheck = |vr|::verify_proved_ranges_transport_integrity(@bufs.proved, @bufs.proved_rows[..], @sealed[..], 3u64);
     require_true(dup_m.status == |vr|::TRANSPORT_INTEGRITY_DUPLICATE_MACHINE && dup_m.machine_id == 1u64);
 
     // Duplicate parameter ID.
     bufs.proved.count = 1u64;
-    bufs.proved.rows[0].ranges.params[1].value_id = bufs.proved.rows[0].ranges.params[0].value_id;
-    let dup_p: |vr|::TransportIntegrityCheck = |vr|::verify_proved_ranges_transport_integrity(@bufs.proved, @sealed[..], 3u64);
+    bufs.proved_rows[0].ranges.params[1].value_id = bufs.proved_rows[0].ranges.params[0].value_id;
+    let dup_p: |vr|::TransportIntegrityCheck = |vr|::verify_proved_ranges_transport_integrity(@bufs.proved, @bufs.proved_rows[..], @sealed[..], 3u64);
     require_true(dup_p.status == |vr|::TRANSPORT_INTEGRITY_DUPLICATE_PARAMETER);
 
     // Inverted parameter range.
-    bufs.proved.rows[0].ranges.params[1].value_id = index_id;
-    bufs.proved.rows[0].ranges.params[1].range = |vr|::ValueRange {
+    bufs.proved_rows[0].ranges.params[1].value_id = index_id;
+    bufs.proved_rows[0].ranges.params[1].range = |vr|::ValueRange {
         min: |vr|::i128_from_i64(10i64),
         max: |vr|::i128_from_i64(2i64)
     };
-    let bad_p: |vr|::TransportIntegrityCheck = |vr|::verify_proved_ranges_transport_integrity(@bufs.proved, @sealed[..], 3u64);
+    let bad_p: |vr|::TransportIntegrityCheck = |vr|::verify_proved_ranges_transport_integrity(@bufs.proved, @bufs.proved_rows[..], @sealed[..], 3u64);
     require_true(bad_p.status == |vr|::TRANSPORT_INTEGRITY_INVALID_PARAMETER_RANGE && bad_p.value_id == index_id);
 
     // Inverted return range.
-    bufs.proved.rows[0].ranges.params[1].range = full_u64;
-    bufs.proved.rows[0].ranges.has_return_range = true;
-    bufs.proved.rows[0].ranges.return_range = |vr|::ValueRange {
+    bufs.proved_rows[0].ranges.params[1].range = full_u64;
+    bufs.proved_rows[0].ranges.has_return_range = true;
+    bufs.proved_rows[0].ranges.return_range = |vr|::ValueRange {
         min: |vr|::i128_from_i64(5i64),
         max: |vr|::i128_from_i64(1i64)
     };
-    let bad_ret: |vr|::TransportIntegrityCheck = |vr|::verify_proved_ranges_transport_integrity(@bufs.proved, @sealed[..], 3u64);
+    let bad_ret: |vr|::TransportIntegrityCheck = |vr|::verify_proved_ranges_transport_integrity(@bufs.proved, @bufs.proved_rows[..], @sealed[..], 3u64);
     require_true(bad_ret.status == |vr|::TRANSPORT_INTEGRITY_INVALID_RETURN_RANGE);
 
     // Invalid sealed index order (zero digest, then equal index & length).
-    bufs.proved.rows[0].ranges.has_return_range = false;
+    bufs.proved_rows[0].ranges.has_return_range = false;
     sealed[0].accepted_fact = zero_fact;
-    let bad_s0: |vr|::TransportIntegrityCheck = |vr|::verify_proved_ranges_transport_integrity(@bufs.proved, @sealed[..], 3u64);
+    let bad_s0: |vr|::TransportIntegrityCheck = |vr|::verify_proved_ranges_transport_integrity(@bufs.proved, @bufs.proved_rows[..], @sealed[..], 3u64);
     require_true(bad_s0.status == |vr|::TRANSPORT_INTEGRITY_INVALID_SEALED_INDEX_ORDER && bad_s0.machine_id == 5u64);
     sealed[0].accepted_fact = non_zero_fact;
     sealed[0].index_value_id = 4u64;
-    let bad_s1: |vr|::TransportIntegrityCheck = |vr|::verify_proved_ranges_transport_integrity(@bufs.proved, @sealed[..], 3u64);
+    let bad_s1: |vr|::TransportIntegrityCheck = |vr|::verify_proved_ranges_transport_integrity(@bufs.proved, @bufs.proved_rows[..], @sealed[..], 3u64);
     require_true(bad_s1.status == |vr|::TRANSPORT_INTEGRITY_INVALID_SEALED_INDEX_ORDER && bad_s1.operation_id == 4u64);
 
     // Oversized counts and unsorted machine/param IDs fail closed.
     sealed[0].index_value_id = 3u64;
-    let over_sealed: |vr|::TransportIntegrityCheck = |vr|::verify_proved_ranges_transport_integrity(@bufs.proved, @sealed[..], 4u64);
+    let over_sealed: |vr|::TransportIntegrityCheck = |vr|::verify_proved_ranges_transport_integrity(@bufs.proved, @bufs.proved_rows[..], @sealed[..], 4u64);
     require_true(over_sealed.status == |vr|::TRANSPORT_INTEGRITY_CAPACITY_EXCEEDED);
-    bufs.proved.count = |vr|::VR_MAX_MACHINES + 1u64;
-    let over_m: |vr|::TransportIntegrityCheck = |vr|::verify_proved_ranges_transport_integrity(@bufs.proved, @sealed[..], 3u64);
+    bufs.proved.count = bufs.proved_rows.length + 1u64;
+    let over_m: |vr|::TransportIntegrityCheck = |vr|::verify_proved_ranges_transport_integrity(@bufs.proved, @bufs.proved_rows[..], @sealed[..], 3u64);
     require_true(over_m.status == |vr|::TRANSPORT_INTEGRITY_CAPACITY_EXCEEDED);
     bufs.proved.count = 1u64;
-    let saved_pc: u64 = bufs.proved.rows[0].ranges.param_count;
-    bufs.proved.rows[0].ranges.param_count = |vr|::VR_MAX_PARAMS + 1u64;
-    let over_p: |vr|::TransportIntegrityCheck = |vr|::verify_proved_ranges_transport_integrity(@bufs.proved, @sealed[..], 3u64);
+    let saved_pc: u64 = bufs.proved_rows[0].ranges.param_count;
+    bufs.proved_rows[0].ranges.param_count = |vr|::VR_MAX_PARAMS + 1u64;
+    let over_p: |vr|::TransportIntegrityCheck = |vr|::verify_proved_ranges_transport_integrity(@bufs.proved, @bufs.proved_rows[..], @sealed[..], 3u64);
     require_true(over_p.status == |vr|::TRANSPORT_INTEGRITY_CAPACITY_EXCEEDED);
-    bufs.proved.rows[0].ranges.param_count = saved_pc;
+    bufs.proved_rows[0].ranges.param_count = saved_pc;
 
     bufs.proved.count = 2u64;
-    bufs.proved.rows[0].machine_id = 5u64;
-    bufs.proved.rows[1] = |vr|::MachineRangesRow { machine_id: 2u64, ranges: bufs.m_ranges_a };
-    let unsort_m: |vr|::TransportIntegrityCheck = |vr|::verify_proved_ranges_transport_integrity(@bufs.proved, @sealed[..], 3u64);
+    bufs.proved_rows[0].machine_id = 5u64;
+    bufs.proved_rows[1] = |vr|::MachineRangesRow { machine_id: 2u64, ranges: bufs.m_ranges_a };
+    let unsort_m: |vr|::TransportIntegrityCheck = |vr|::verify_proved_ranges_transport_integrity(@bufs.proved, @bufs.proved_rows[..], @sealed[..], 3u64);
     require_true(unsort_m.status == |vr|::TRANSPORT_INTEGRITY_UNSORTED_ORDER);
 
     // Invalid shift carrier_bits (0 and >64) fail closed instead of silently skipping shift.
@@ -462,14 +463,20 @@ public machine test_parameter_orders_extraction_dedup_lookup_and_sealed_integrit
     require_true(|vr|::value_order_decides(|vr|::ValueOrder { bits: 8u8 }, |vr|::value_order_less()) == |vr|::ORDER_DECISION_NONE);
     require_true(|vr|::value_order_decides(|vr|::value_order_less(), |vr|::ValueOrder { bits: 8u8 }) == |vr|::ORDER_DECISION_NONE);
 
-    // Corrupted SelectedValueRanges.count > SEL_VR_MAX_ENTRIES fails closed on lookup.
-    mutable sel_vr: |vr|::SelectedValueRanges;
-    |vr|::selected_value_ranges_clear(@mutable sel_vr);
-    sel_vr.ok = true;
-    |vr|::selected_value_ranges_set(@mutable sel_vr, 1u64, small_val);
-    require_true(|vr|::selected_value_ranges_lookup(@sel_vr, 1u64).some);
-    sel_vr.count = |vr|::SEL_VR_MAX_ENTRIES + 1u64;
-    require_true(!|vr|::selected_value_ranges_lookup(@sel_vr, 1u64).some);
+    // The caller can retry a full slice after growing its backing storage.
+    mutable selected: |vr|::SelectedValueRanges;
+    mutable entries: [|vr|::ParamRangeEntry; 65];
+    |vr|::selected_value_ranges_clear(@mutable selected);
+    selected.ok = true;
+    require_true(|vr|::selected_value_ranges_set(@mutable selected, @mutable entries[..], 1u64, small_val));
+    require_true(|vr|::selected_value_ranges_lookup(@selected, @entries[..], 1u64).some);
+    selected.count = 64u64;
+    require_true(!|vr|::selected_value_ranges_set(@mutable selected, @mutable entries[0u64..64u64], 65u64, small_val));
+    require_true(|vr|::selected_value_ranges_set(@mutable selected, @mutable entries[..], 65u64, small_val));
+    require_true(|vr|::selected_value_ranges_lookup(@selected, @entries[..], 65u64).some);
+    require_true(!|vr|::selected_value_ranges_lookup(@selected, @entries[0u64..64u64], 1u64).some);
+    |vr|::selected_value_ranges_invalidate_val(@mutable selected, @mutable entries[..], 65u64);
+    require_true(!|vr|::selected_value_ranges_lookup(@selected, @entries[..], 65u64).some);
 }
 
 // Mirrors `known_bits.rs::word_refinement_checks_both_orders_and_the_modulus_boundary`
@@ -583,12 +590,13 @@ public machine test_value_ranges_heapsort_32_reverse(
     |vr|::machine_ranges_sort_params(@mutable machine_entry);
     verify_asc_params(@machine_entry, 0u64);
 
-    mutable entries: [|vr|::MachineRangesRow; 32];
+    mutable entries: [|vr|::MachineRangesRow; 65];
     fill_rev_machines(@mutable entries[..], machine_entry, 0u64);
     mutable proved: |vr|::ProvedValueRanges;
-    |vr|::proved_ranges_from_entries(@entries[..], @mutable proved);
-    require_true(proved.count == 32u64);
-    verify_asc_machines(@proved, 0u64);
+    mutable sorted_rows: [|vr|::MachineRangesRow; 65];
+    |vr|::proved_ranges_from_entries(@entries[..], @mutable proved, @mutable sorted_rows[..]);
+    require_true(proved.count == 65u64);
+    verify_asc_machines(@proved, @sorted_rows[..], 0u64);
 
     machine fill_rev_params(
         destination: @mutable |vr|::MachineValueRanges,
@@ -631,12 +639,12 @@ public machine test_value_ranges_heapsort_32_reverse(
         template: |vr|::MachineValueRanges,
         index: u64
     )
-        requires rows_out.length >= 32u64 && index <= 32u64
-        terminates by 32u64 - index {
-        transition index < 32u64 {
+        requires rows_out.length >= 65u64 && index <= 65u64
+        terminates by 65u64 - index {
+        transition index < 65u64 {
             false -> {},
             true -> {
-                rows_out[index] = |vr|::MachineRangesRow { machine_id: 32u64 - index, ranges: template };
+                rows_out[index] = |vr|::MachineRangesRow { machine_id: 65u64 - index, ranges: template };
                 fill_rev_machines(rows_out, template, index + 1u64)
             }
         }
@@ -644,18 +652,19 @@ public machine test_value_ranges_heapsort_32_reverse(
 
     machine verify_asc_machines(
         prv: @|vr|::ProvedValueRanges,
+        sorted: @[|vr|::MachineRangesRow],
         index: u64
     )
-        requires index <= 32u64
-        terminates by 32u64 - index
+        requires index <= 65u64
+        terminates by 65u64 - index
         crashes? Trap {
-        transition index < 32u64 {
+        transition index < 65u64 {
             false -> {},
             true -> {
                 let mid: u64 = index + 1u64;
-                let found: u64 = |vr|::proved_ranges_find_machine_idx(prv, mid);
+                let found: u64 = |vr|::proved_ranges_find_machine_idx(prv, sorted, mid);
                 require_true(found == index);
-                verify_asc_machines(prv, index + 1u64)
+                verify_asc_machines(prv, sorted, index + 1u64)
             }
         }
     }
