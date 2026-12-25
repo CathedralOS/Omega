@@ -190,6 +190,7 @@ enum OwnedArgPassing {
 struct Selector<'a> {
     machine: MachineId,
     descriptors: &'a [(MachineDescriptorId, MachineId)],
+    known_constants: &'a [(ValueId, u64)],
     resolver: Option<StructuralLayoutResolver<'a>>,
     native_geometry: Option<NativeGeometry<'a>>,
     result_passing: AlphaResultPassing,
@@ -333,6 +334,7 @@ pub(crate) fn select_with_descriptors(
     });
     valid?;
     let mut value_types = Vec::new();
+    let mut known_constants: Vec<(ValueId, u64)> = Vec::new();
     for parameter in &function.parameters {
         value_types.push((parameter.value, parameter.scalar_type));
     }
@@ -343,11 +345,26 @@ pub(crate) fn select_with_descriptors(
         for instruction in &block.instructions {
             if let Some(result) = &instruction.result {
                 value_types.push((result.value, result.scalar_type));
+                if !integer::is_wide_integer(result.scalar_type)
+                    && let Operation::Constant(value) = &instruction.kind
+                {
+                    let bits = match *value {
+                        IntegerValue::Signed(signed_val) => {
+                            i64::try_from(signed_val).ok().map(|v| v as u64)
+                        }
+                        IntegerValue::Unsigned(unsigned_val) => u64::try_from(unsigned_val).ok(),
+                    };
+                    if let Some(bits) = bits {
+                        known_constants.push((result.value, bits));
+                    }
+                }
             }
         }
     }
     sort_by_key_if_needed(&mut value_types, |&(id, _)| id);
     value_types.dedup_by_key(|(id, _)| *id);
+    sort_by_key_if_needed(&mut known_constants, |&(id, _)| id);
+    known_constants.dedup_by_key(|(id, _)| *id);
     let native_geometry = function
         .structural
         .as_ref()
@@ -1350,6 +1367,7 @@ pub(crate) fn select_with_descriptors(
     let mut selector = Selector {
         machine: function.machine,
         descriptors,
+        known_constants: &known_constants,
         resolver: structural_geometry.map(|(resolver, _)| resolver),
         native_geometry,
         result_passing,

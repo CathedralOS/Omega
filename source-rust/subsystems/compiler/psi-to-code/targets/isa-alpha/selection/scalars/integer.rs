@@ -194,6 +194,58 @@ impl Selector<'_> {
         if bits == 128 {
             return self.wide_bitwise(op, result, left, right);
         }
+        // O(1) immediate fast paths when either operand is a known scalar constant.
+        let const_operand = self
+            .known_constant(right)
+            .map(|imm| (left, imm))
+            .or_else(|| self.known_constant(left).map(|imm| (right, imm)));
+        if let Some((variable, imm)) = const_operand {
+            match op {
+                BitwiseOp::And => {
+                    if imm == 0 {
+                        self.code.push(Instruction::Imm(Value(result), 0));
+                        return Ok(());
+                    }
+                    if imm == u64::MAX {
+                        self.code
+                            .push(Instruction::Mov(Value(result), Value(variable)));
+                        return Ok(());
+                    }
+                    if let Some(mask_bits) = low_bit_mask_width(imm) {
+                        self.code.push(Instruction::Mov(SCRATCH, Value(variable)));
+                        self.wrap(mask_bits, false);
+                        self.code.push(Instruction::Mov(Value(result), SCRATCH));
+                        return Ok(());
+                    }
+                }
+                BitwiseOp::Or => {
+                    if imm == 0 {
+                        self.code
+                            .push(Instruction::Mov(Value(result), Value(variable)));
+                        return Ok(());
+                    }
+                    if imm == u64::MAX {
+                        self.code.push(Instruction::Imm(Value(result), u64::MAX));
+                        return Ok(());
+                    }
+                }
+                BitwiseOp::Xor => {
+                    if imm == 0 {
+                        self.code
+                            .push(Instruction::Mov(Value(result), Value(variable)));
+                        return Ok(());
+                    }
+                    if imm == u64::MAX {
+                        self.code.extend([
+                            Instruction::Imm(SCRATCH, u64::MAX),
+                            Instruction::Sub(SCRATCH, Value(variable)),
+                            Instruction::Mov(Value(result), SCRATCH),
+                        ]);
+                        return Ok(());
+                    }
+                }
+            }
+        }
         // Canonically sign- or zero-extended narrow operands already agree
         // on all upper bits, so 64-bit bitwise AND/OR/XOR preserves extension.
         self.bitwise_regs(op, Value(result), Value(left), Value(right));
@@ -252,6 +304,34 @@ impl Selector<'_> {
             return self.wide_shift(right, wrapping, integer, count_signed, result, value, count);
         }
         let signed = integer.sign() == IntegerSign::Signed;
+        if let Some(raw_count) = self.known_constant(count) {
+            let effective_count = if wrapping {
+                if bits == 1 {
+                    Some(0u8)
+                } else if count_signed {
+                    Some((raw_count as i64).rem_euclid(i64::from(bits)) as u8)
+                } else {
+                    Some((raw_count % u64::from(bits)) as u8)
+                }
+            } else if raw_count < u64::from(bits) {
+                Some(raw_count as u8)
+            } else {
+                None
+            };
+            if let Some(shift_amount) = effective_count {
+                self.code.push(Instruction::Mov(SCRATCH, Value(value)));
+                if !right {
+                    self.shift_left_const(shift_amount);
+                    if bits < 64 && wrapping {
+                        self.wrap(bits, signed);
+                    }
+                } else {
+                    self.shift_right_const(shift_amount, signed);
+                }
+                self.code.push(Instruction::Mov(Value(result), SCRATCH));
+                return Ok(());
+            }
+        }
         self.code.extend([
             Instruction::Mov(SCRATCH, Value(value)),
             Instruction::Mov(RIGHT_SCRATCH, Value(count)),
@@ -899,10 +979,9 @@ impl Selector<'_> {
         match operation {
             ScalarBitOperation::LeadingZeros => {
                 // Align the declared width's MSB to bit 63, then count zero bits.
-                let pad = 64 - u64::from(bits);
+                let pad = 64 - bits;
                 if pad > 0 {
-                    self.code.push(Instruction::Imm(RIGHT_SCRATCH, pad));
-                    self.shift_left_loop();
+                    self.shift_left_const(pad as u8);
                 }
                 self.code.push(Instruction::Imm(TEMP2, u64::from(bits)));
                 self.call_helper(AlphaRuntimeHelper::Clz64);
@@ -943,6 +1022,80 @@ impl Selector<'_> {
         ]);
     }
 
+    pub(super) fn known_constant(&self, value: ValueId) -> Option<u64> {
+        self.known_constants
+            .binary_search_by_key(&value, |&(id, _)| id)
+            .ok()
+            .map(|idx| self.known_constants[idx].1)
+    }
+
+    fn shift_left_const(&mut self, shift_amount: u8) {
+        if shift_amount == 0 {
+            return;
+        }
+        let factor = 1u64 << shift_amount;
+        self.code.extend([
+            Instruction::Imm(RIGHT_SCRATCH, factor),
+            Instruction::Mul(SCRATCH, RIGHT_SCRATCH),
+        ]);
+    }
+
+    fn shift_right_const(&mut self, shift_amount: u8, signed: bool) {
+        if shift_amount == 0 {
+            return;
+        }
+        if shift_amount == 63 {
+            let is_negative = self.label();
+            let done = self.label();
+            self.code.extend([
+                Instruction::Imm(AUXILIARY, 0),
+                Instruction::JumpLess(SCRATCH, AUXILIARY, is_negative),
+                Instruction::Imm(SCRATCH, 0),
+                Instruction::Jump(done),
+                Instruction::Label(is_negative),
+                Instruction::Imm(SCRATCH, if signed { u64::MAX } else { 1 }),
+                Instruction::Label(done),
+            ]);
+            return;
+        }
+        let divisor = 1u64 << shift_amount;
+        let is_negative = self.label();
+        let done = self.label();
+        if !signed {
+            let high_bit = 1u64 << (63 - shift_amount);
+            self.code.extend([
+                Instruction::Imm(RIGHT_SCRATCH, divisor),
+                Instruction::Imm(AUXILIARY, 0),
+                Instruction::JumpLess(SCRATCH, AUXILIARY, is_negative),
+                Instruction::Div(SCRATCH, RIGHT_SCRATCH),
+                Instruction::Jump(done),
+                Instruction::Label(is_negative),
+                Instruction::Imm(AUXILIARY, 1u64 << 63),
+                Instruction::Add(SCRATCH, AUXILIARY),
+                Instruction::Div(SCRATCH, RIGHT_SCRATCH),
+                Instruction::Imm(AUXILIARY, high_bit),
+                Instruction::Add(SCRATCH, AUXILIARY),
+                Instruction::Label(done),
+            ]);
+        } else {
+            self.code.extend([
+                Instruction::Imm(RIGHT_SCRATCH, divisor),
+                Instruction::Imm(AUXILIARY, 0),
+                Instruction::JumpLess(SCRATCH, AUXILIARY, is_negative),
+                Instruction::Div(SCRATCH, RIGHT_SCRATCH),
+                Instruction::Jump(done),
+                Instruction::Label(is_negative),
+                Instruction::Mov(TEMP1, SCRATCH),
+                Instruction::Mod(TEMP1, RIGHT_SCRATCH),
+                Instruction::Div(SCRATCH, RIGHT_SCRATCH),
+                Instruction::JumpZero(TEMP1, done),
+                Instruction::Imm(AUXILIARY, 1),
+                Instruction::Sub(SCRATCH, AUXILIARY),
+                Instruction::Label(done),
+            ]);
+        }
+    }
+
     fn shift_left_loop(&mut self) {
         self.call_helper(AlphaRuntimeHelper::ShiftLeft64);
     }
@@ -953,6 +1106,18 @@ impl Selector<'_> {
         } else {
             AlphaRuntimeHelper::ShiftRightU64
         });
+    }
+}
+
+fn low_bit_mask_width(mask: u64) -> Option<u16> {
+    if mask == 0 || mask == u64::MAX {
+        return None;
+    }
+    let next = mask.wrapping_add(1);
+    if next != 0 && (next & mask) == 0 {
+        Some(next.trailing_zeros() as u16)
+    } else {
+        None
     }
 }
 

@@ -36,6 +36,7 @@ fn selector<'a>() -> Selector<'a> {
         wide_values: Vec::new(),
         next_label: 0,
         descriptors: &[],
+        known_constants: &[],
         indirect_targets: vec![],
         uses_indirect_dispatch: false,
     }
@@ -3005,6 +3006,7 @@ fn projected_paths_and_establish_element_view_execute_on_alpha_vm() {
         wide_values: Vec::new(),
         next_label: 0,
         descriptors: &[],
+        known_constants: &[],
         indirect_targets: vec![],
         uses_indirect_dispatch: false,
     };
@@ -3133,6 +3135,7 @@ fn projected_paths_and_establish_element_view_execute_on_alpha_vm() {
         wide_values: Vec::new(),
         next_label: 0,
         descriptors: &[],
+        known_constants: &[],
         indirect_targets: vec![],
         uses_indirect_dispatch: false,
     };
@@ -3307,6 +3310,7 @@ fn projected_paths_and_establish_element_view_execute_on_alpha_vm() {
         wide_values: Vec::new(),
         next_label: 0,
         descriptors: &[],
+        known_constants: &[],
         indirect_targets: vec![],
         uses_indirect_dispatch: false,
     };
@@ -3547,6 +3551,7 @@ fn structural_block_bindings_swap_and_escalation_execute_on_alpha_vm() {
         wide_values: Vec::new(),
         next_label: 0,
         descriptors: &[],
+        known_constants: &[],
         indirect_targets: vec![],
         uses_indirect_dispatch: false,
     };
@@ -4015,6 +4020,7 @@ fn structural_byte_sequence_and_view_fields_execute_on_alpha_vm() {
         wide_values: Vec::new(),
         next_label: 0,
         descriptors: &[],
+        known_constants: &[],
         indirect_targets: vec![],
         uses_indirect_dispatch: false,
     };
@@ -4242,6 +4248,7 @@ fn atomics_and_storage_location_execute_on_alpha_vm() {
     let mut sel = Selector {
         machine: MachineId::new(1).unwrap(),
         descriptors: &[],
+        known_constants: &[],
         resolver: Some(resolver),
         native_geometry: Some(native_geometry),
         result_passing: AlphaResultPassing::NoneOrZeroSized,
@@ -8951,6 +8958,7 @@ fn accessor_scalar_and_structural_read_write_swap_execute_on_alpha_vm() {
         wide_values: Vec::new(),
         next_label: 0,
         descriptors: &[],
+        known_constants: &[],
         indirect_targets: vec![],
         uses_indirect_dispatch: false,
     };
@@ -9745,4 +9753,122 @@ fn runtime_helpers_deduplicate_and_preserve_allocatable_registers() {
     let b = 0x1000_u64;
     let got = eval_selected(&sel.code, &[(v(1), a), (v(2), b), (v(3), 0)], v(4)).unwrap();
     assert_eq!(got, (a / b) / b);
+}
+
+#[test]
+fn alpha_o1_constant_shifts_and_bitwise_imm_fast_paths() {
+    use super::integer::BitwiseOp;
+    use semantic_vocabulary::{ClosedIntegerType, IntegerSign, IntegerType};
+
+    let v = |id: u64| ValueId::new(id).unwrap();
+    let u64_int = IntegerType::from(ClosedIntegerType::new(IntegerSign::Unsigned, 64).unwrap());
+    let i64_int = IntegerType::from(ClosedIntegerType::new(IntegerSign::Signed, 64).unwrap());
+    let u8_int = IntegerType::from(ClosedIntegerType::new(IntegerSign::Unsigned, 8).unwrap());
+
+    // 1. Constant shifts (SHL, SHR_U, SHR_S across 0, 1, 7, 62, 63) emit zero shift helpers.
+    for &(shift_amount, right, signed, input, expected) in &[
+        (0u64, false, false, 0x1234_5678u64, 0x1234_5678u64),
+        (
+            7u64,
+            false,
+            false,
+            0x0123_4567_89ab_cdefu64,
+            0x0123_4567_89ab_cdefu64 << 7,
+        ),
+        (63u64, false, false, 1u64, 1u64 << 63),
+        (1u64, true, false, u64::MAX, u64::MAX >> 1),
+        (
+            7u64,
+            true,
+            false,
+            0x8000_0000_0000_0080u64,
+            0x8000_0000_0000_0080u64 >> 7,
+        ),
+        (62u64, true, false, 0xc000_0000_0000_0000u64, 3u64),
+        (63u64, true, false, 0x8000_0000_0000_0000u64, 1u64),
+        (63u64, true, false, 0x7fff_ffff_ffff_ffffu64, 0u64),
+        (1u64, true, true, i64::MIN as u64, (i64::MIN >> 1) as u64),
+        (1u64, true, true, (-3i64) as u64, (-2i64) as u64),
+        (7u64, true, true, (-1i64) as u64, (-1i64) as u64),
+        (62u64, true, true, i64::MIN as u64, (-2i64) as u64),
+        (63u64, true, true, i64::MIN as u64, (-1i64) as u64),
+        (63u64, true, true, i64::MAX as u64, 0u64),
+    ] {
+        let constants = [(v(2), shift_amount)];
+        let mut sel = selector();
+        sel.known_constants = &constants;
+        let ty = if signed { i64_int } else { u64_int };
+        sel.shift(right, true, ty, false, v(3), v(1), v(2)).unwrap();
+        assert!(
+            !sel.code.iter().any(|inst| matches!(
+                inst,
+                Instruction::Call(Label::RuntimeHelper(
+                    AlphaRuntimeHelper::ShiftLeft64
+                        | AlphaRuntimeHelper::ShiftRightU64
+                        | AlphaRuntimeHelper::ShiftRightI64
+                ))
+            )),
+            "constant shift ({shift_amount}, right={right}, signed={signed}) must not call shift helper"
+        );
+        let got = eval_selected(&sel.code, &[(v(1), input), (v(2), shift_amount)], v(3)).unwrap();
+        assert_eq!(got, expected);
+    }
+
+    // 2. Constant-mask bitwise ops (AND 0 / !0 / 2^k-1, OR 0 / !0, XOR 0 / !0) emit zero bitwise helpers.
+    let sample = 0xfedc_ba98_7654_3210u64;
+    for &(op, mask, expected) in &[
+        (BitwiseOp::And, 0u64, 0u64),
+        (BitwiseOp::And, u64::MAX, sample),
+        (BitwiseOp::And, 0xffu64, sample & 0xff),
+        (BitwiseOp::And, 0xffff_ffffu64, sample & 0xffff_ffff),
+        (
+            BitwiseOp::And,
+            (1u64 << 63) - 1,
+            sample & ((1u64 << 63) - 1),
+        ),
+        (BitwiseOp::Or, 0u64, sample),
+        (BitwiseOp::Or, u64::MAX, u64::MAX),
+        (BitwiseOp::Xor, 0u64, sample),
+        (BitwiseOp::Xor, u64::MAX, !sample),
+    ] {
+        let constants = [(v(2), mask)];
+        let mut sel = selector();
+        sel.known_constants = &constants;
+        sel.bitwise(op, u64_int, v(3), v(1), v(2)).unwrap();
+        assert!(
+            !sel.code.iter().any(|inst| matches!(
+                inst,
+                Instruction::Call(Label::RuntimeHelper(
+                    AlphaRuntimeHelper::BitwiseAnd
+                        | AlphaRuntimeHelper::BitwiseOr
+                        | AlphaRuntimeHelper::BitwiseXor
+                ))
+            )),
+            "constant bitwise ({op:?}, mask={mask:#x}) must not call bitwise helper"
+        );
+        let got = eval_selected(&sel.code, &[(v(1), sample), (v(2), mask)], v(3)).unwrap();
+        assert_eq!(got, expected);
+    }
+
+    // 3. Narrow LeadingZeros (u8) uses O(1) constant left shift instead of ShiftLeft64 helper.
+    let mut sel = selector();
+    sel.bit_op(
+        semantic_vocabulary::ScalarBitOperation::LeadingZeros,
+        u8_int,
+        v(2),
+        v(1),
+    )
+    .unwrap();
+    assert!(!sel.code.iter().any(|inst| matches!(
+        inst,
+        Instruction::Call(Label::RuntimeHelper(AlphaRuntimeHelper::ShiftLeft64))
+    )));
+    assert_eq!(
+        eval_selected(&sel.code, &[(v(1), 0x08u64)], v(2)).unwrap(),
+        4
+    );
+    assert_eq!(
+        eval_selected(&sel.code, &[(v(1), 0x00u64)], v(2)).unwrap(),
+        8
+    );
 }
