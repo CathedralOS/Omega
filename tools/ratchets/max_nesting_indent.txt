@@ -1121,7 +1121,6 @@
 80 source/subsystems/interpreter/memory/storage-access/storage_access.omg
 56 source/subsystems/package-manager/dependencies/catalog-and-accepted/accepted_source_admission.omg
 64 source/subsystems/package-manager/dependencies/catalog-and-accepted/catalog_validation.omg
-96 source/subsystems/package-manager/dependencies/declarations-edit/rendering_and_layout.omg
 64 source/subsystems/package-manager/dependencies/graph-closure/closure_and_pins.omg
 72 source/subsystems/package-manager/dependencies/graph-reconcile/reconcile.omg
 52 source/subsystems/package-manager/dependencies/reviewed-host-packages/reviewed_host_packages.omg
@@ -1135,7 +1134,6 @@
 80 source/subsystems/package-manager/dependencies/subject-validation-and-pins/subject_validation.omg
 88 source/subsystems/package-manager/dependencies/subject-validation-and-pins/subject_walk.omg
 56 source/subsystems/package-manager/dependencies/workspace-path-and-acceptance/workspace_path_and_acceptance.omg
-96 source/subsystems/package-manager/driver/planning/accepted_graph.omg
 88 source/subsystems/package-manager/driver/planning/cache_policy.omg
 72 source/subsystems/package-manager/driver/review/build_edit.omg
 52 source/subsystems/package-manager/driver/review/review_admission.omg
