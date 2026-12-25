@@ -34,6 +34,8 @@ use {system}/arguments/arguments.omg as argv;
 use {system}/console/console.omg as out;
 use {system}/time/time_host.omg;
 use {omega}/language/core/authority/filesystem_authority.omg as auth;
+use {compiler_build_settings}/optimization_requests.omg as rollback;
+use {compiler_foundation}/optimization-selections/selections.omg as opt_sel;
 use project_build/diagnostics/source_diagnostics.omg as diagnostics;
 
 public machine list_profiles(
@@ -195,6 +197,108 @@ machine emit_compile_observations(
     };
 }
 
+machine is_windows_host(
+) -> bool8 {
+    let host_id: u8 = |hosted|::HostTarget::profile();
+    host_id == |profile|::PROFILE_WINDOWS_X64 || host_id == |profile|::PROFILE_WINDOWS_ARM64
+}
+
+machine first_target_label(
+    names: @|compile|::TargetNames
+) -> @[u8] {
+    transition names.count > 0u64 && names.ranges.length > 0u64 {
+        true -> {
+            let range: |sets|::NameRange = names.ranges[0u64];
+            transition range.start <= names.bytes.length && range.len <= names.bytes.length - range.start && range.len > 0u64 {
+                true -> @names.bytes[range.start..range.start + range.len],
+                false -> "host default"
+            }
+        },
+        false -> "host default"
+    }
+}
+
+machine write_failure_report_if_requested(
+    report_arg_index: u64,
+    target_name: @[u8],
+    message: @[u8],
+    windows: bool8
+)
+    reaches |process|::ProcessArguments + |process|::StandardError + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite
+    blocks?
+    terminates? {
+    match report_arg_index != 0u64 {
+        true -> {
+            _ = blocks? |report|::write_failure(report_arg_index, target_name, message, windows);
+        },
+        false -> {}
+    };
+}
+
+machine write_compile_report(
+    report_arg_index: u64,
+    entry: @[u8],
+    rows: @[|output|::Directory],
+    portable_manifest: @[u8],
+    floor_only: bool8,
+    verify: bool8,
+    windows: bool8,
+    outcome: |req_outcome|::CompilerRequestOutcome
+) -> |req_outcome|::CompilerRequestOutcome
+    reaches |process|::ProcessArguments + |process|::StandardError + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite
+    blocks?
+    terminates? {
+    transition report_arg_index == 0u64 {
+        true -> outcome,
+        false -> {
+            transition outcome.kind == |req_outcome|::OUTCOME_COMPLETE {
+                true ->
+                    match blocks? |report|::write(report_arg_index, entry, rows, portable_manifest, floor_only, verify, windows) {
+                        true -> |req_outcome|::outcome_complete(),
+                        false -> |req_outcome|::outcome_reject()
+                    },
+                false -> {
+                    let failed_target: @[u8] = match rows.length > 0u64 {
+                        true -> |profile|::profile_target_name(rows[0u64].target),
+                        false -> "host default"
+                    };
+                    let failure_reason: @[u8] = match {
+                        outcome.kind == |req_outcome|::OUTCOME_INCOMPLETE -> "compilation incomplete",
+                        outcome.kind == |req_outcome|::OUTCOME_INTERNAL_FAILURE -> "internal compilation failure",
+                        _ -> "compilation failed"
+                    };
+                    _ = blocks? |report|::write_failure(report_arg_index, failed_target, failure_reason, windows);
+                    outcome
+                }
+            }
+        }
+    }
+}
+
+machine emit_disabled_default_optimization_warning(
+    request: |compile|::ProjectBuildRequest
+)
+    reaches |process|::StandardError {
+    transition request.mode in |compile|::ProjectBuildModeKind::Check {
+        true -> {},
+        false -> {
+            let defaults: |opt_sel|::OptimizationSelections = |opt_sel|::opt_selections_default_enabled();
+            let disabled: |opt_sel|::OptimizationSelections = |rollback|::rollback_disabled_defaults(request.optimization_rollback, defaults);
+            transition disabled.mask == 0u128 {
+                true -> {},
+                false -> {
+                    mutable warning_buf: [u8; 4096];
+                    let formatted: |rollback|::DisplayFormatResult = |rollback|::format_disabled_default_warning(disabled, defaults, @mutable warning_buf[..]);
+                    match formatted.ok && formatted.len > 0u64 && formatted.len <= warning_buf.length {
+                        true -> |err|::ErrorConsole::write_line(@warning_buf[..formatted.len]),
+                        false -> |err|::ErrorConsole::write_line("warning: default optimizations disabled")
+                    };
+                }
+            }
+        }
+    }
+}
+
 public machine run_build(
     request: |compile|::ProjectBuildRequest,
     names: @|compile|::TargetNames,
@@ -210,25 +314,37 @@ public machine run_build(
         true -> |time_host|::TimeHost::monotonic_ticks(),
         false -> 0u64
     };
+    let host_windows: bool8 = is_windows_host();
+    let report_target: @[u8] = first_target_label(names);
     transition |compile|::hosted_build_support(request) {
         |compile|::HostedBuildSupport::Validators -> {
-            |err|::ErrorConsole::write_line("omega: stage-output validators (--validator, --every-validator) are not yet wired in the hosted compiler");
+            let msg: @[u8] = "omega: stage-output validators (--validator, --every-validator) are not yet wired in the hosted compiler";
+            |err|::ErrorConsole::write_line(msg);
+            blocks? write_failure_report_if_requested(request.report_arg_index, report_target, msg, host_windows);
             |req_outcome|::outcome_incomplete(|req_outcome|::exceeded_provision_none())
         },
         |compile|::HostedBuildSupport::DirectoryMappings -> {
-            |err|::ErrorConsole::write_line("omega: --build-directories-* mappings are not yet wired in the hosted compiler");
+            let msg: @[u8] = "omega: --build-directories-* mappings are not yet wired in the hosted compiler";
+            |err|::ErrorConsole::write_line(msg);
+            blocks? write_failure_report_if_requested(request.report_arg_index, report_target, msg, host_windows);
             |req_outcome|::outcome_incomplete(|req_outcome|::exceeded_provision_none())
         },
         |compile|::HostedBuildSupport::FloorOnly -> {
-            |err|::ErrorConsole::write_line("omega: --floor-only is not yet wired in the hosted compiler");
+            let msg: @[u8] = "omega: --floor-only is not yet wired in the hosted compiler";
+            |err|::ErrorConsole::write_line(msg);
+            blocks? write_failure_report_if_requested(request.report_arg_index, report_target, msg, host_windows);
             |req_outcome|::outcome_incomplete(|req_outcome|::exceeded_provision_none())
         },
         |compile|::HostedBuildSupport::InvalidRollbackScope -> {
-            |err|::ErrorConsole::write_line("error: --disable-optimization rule is invalid for the selected output mode");
+            let msg: @[u8] = "error: --disable-optimization rule is invalid for the selected output mode";
+            |err|::ErrorConsole::write_line(msg);
+            blocks? write_failure_report_if_requested(request.report_arg_index, report_target, msg, host_windows);
             |req_outcome|::outcome_reject()
         },
         |compile|::HostedBuildSupport::PortableRollback -> {
-            |err|::ErrorConsole::write_line("omega: --disable-optimization rollback forwarding to --emit-psi is not yet wired in the hosted compiler");
+            let msg: @[u8] = "omega: --disable-optimization rollback forwarding to --emit-psi is not yet wired in the hosted compiler";
+            |err|::ErrorConsole::write_line(msg);
+            blocks? write_failure_report_if_requested(request.report_arg_index, report_target, msg, host_windows);
             |req_outcome|::outcome_incomplete(|req_outcome|::exceeded_provision_none())
         },
         |compile|::HostedBuildSupport::Supported -> {
@@ -262,13 +378,17 @@ public machine run_build(
                         0
                     );
                     |err|::ErrorConsole::write_line("");
+                    blocks? write_failure_report_if_requested(request.report_arg_index, report_target, "invalid target selection", host_windows);
                     |req_outcome|::outcome_reject()
                 },
                 |compile|::RequestedTargets::Unavailable -> {
-                    report_internal_error("target selection buffer exhausted");
+                    let msg: @[u8] = "target selection buffer exhausted";
+                    report_internal_error(msg);
+                    blocks? write_failure_report_if_requested(request.report_arg_index, report_target, msg, host_windows);
                     |req_outcome|::outcome_internal_failure()
                 },
                 _ -> {
+                    emit_disabled_default_optimization_warning(request);
                     mutable stage_timings: |build|::StageTimings = |build|::StageTimings { .. };
                     let outcome: |req_outcome|::CompilerRequestOutcome = blocks? open_project(request, targets, inputs, argument, @mutable stage_timings);
                     emit_compile_observations(request, outcome.kind == |req_outcome|::OUTCOME_COMPLETE, start_ticks, @stage_timings);
@@ -827,22 +947,16 @@ machine prepare_snapshot_with_emission(
                                     ),
                                 |inventory|::Admission::Refused -> |req_outcome|::outcome_reject()
                             };
-                            let reported: |req_outcome|::CompilerRequestOutcome = match outcome.kind == |req_outcome|::OUTCOME_COMPLETE && request.report_arg_index != 0 {
-                                true ->
-                                    match blocks? |report|::write(
-                                            request.report_arg_index,
-                                            entry,
-                                            @rows[..],
-                                            @batch.project.portable.manifest[..],
-                                            request.floor_only,
-                                            request.verify,
-                                            windows
-                                        ) {
-                                        true -> |req_outcome|::outcome_complete(),
-                                        false -> |req_outcome|::outcome_reject()
-                                    },
-                                false -> outcome
-                            };
+                            let reported: |req_outcome|::CompilerRequestOutcome = blocks? write_compile_report(
+                                request.report_arg_index,
+                                entry,
+                                @rows[..],
+                                @batch.project.portable.manifest[..],
+                                request.floor_only,
+                                request.verify,
+                                windows,
+                                outcome
+                            );
                             blocks? |output|::release(@rows[..], 0);
                             reported
                         }

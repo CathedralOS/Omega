@@ -464,3 +464,58 @@ public machine test_cpu_feature_rows_and_policies_for(
     );
     assert_true(ios_admit.status == |ns|::X86_CLAIM_ADMIT_NONE);
 }
+
+public machine test_disabled_default_optimization_warning(
+    bufs: @mutable BuildSettingsBufs
+)
+    satisfies BuildSettingsTests::run
+    crashes? Trap {
+    let defaults: |osel|::OptimizationSelections = |osel|::opt_selections_default_enabled();
+
+    // Empty rollback yields zero-length ok output.
+    let none_disabled: |osel|::OptimizationSelections = |req|::rollback_disabled_defaults(|req|::rollback_empty(), defaults);
+    let empty_fmt: |req|::DisplayFormatResult = |req|::format_disabled_default_warning(none_disabled, defaults, @mutable bufs.text_out[..]);
+    assert_true(empty_fmt.ok && empty_fmt.len == 0u64);
+
+    // Single disabled default optimization prints exact name.
+    let single_rb: |req|::OptimizationRollback = |req|::rollback_add_exact_name(|req|::rollback_empty(), "CopyPropagation").rollback;
+    let single_disabled: |osel|::OptimizationSelections = |req|::rollback_disabled_defaults(single_rb, defaults);
+    let single_fmt: |req|::DisplayFormatResult = |req|::format_disabled_default_warning(single_disabled, defaults, @mutable bufs.text_out[..]);
+    let expected_single: @[u8] = "warning: default optimizations disabled: CopyPropagation";
+    assert_true(single_fmt.ok && single_fmt.len == expected_single.length);
+    match single_fmt.len <= bufs.text_out.length {
+        false -> assert_true(false),
+        true -> assert_true(slice_eq(@bufs.text_out[..single_fmt.len], expected_single))
+    };
+
+    // Multiple disabled default optimizations are comma-separated in catalog order.
+    let multi_rb: |req|::OptimizationRollback = |req|::rollback_add_exact_name(single_rb, "ControlFlowCleanup").rollback;
+    let multi_disabled: |osel|::OptimizationSelections = |req|::rollback_disabled_defaults(multi_rb, defaults);
+    let multi_fmt: |req|::DisplayFormatResult = |req|::format_disabled_default_warning(multi_disabled, defaults, @mutable bufs.text_out[..]);
+    let expected_multi: @[u8] = "warning: default optimizations disabled: ControlFlowCleanup, CopyPropagation";
+    assert_true(multi_fmt.ok && multi_fmt.len == expected_multi.length);
+    match multi_fmt.len <= bufs.text_out.length {
+        false -> assert_true(false),
+        true -> assert_true(slice_eq(@bufs.text_out[..multi_fmt.len], expected_multi))
+    };
+
+    // Disabling all default optimizations prints summary line.
+    let all_disabled: |osel|::OptimizationSelections = |req|::rollback_disabled_defaults(|req|::rollback_disable_all(), defaults);
+    let all_fmt: |req|::DisplayFormatResult = |req|::format_disabled_default_warning(all_disabled, defaults, @mutable bufs.text_out[..]);
+    let expected_all: @[u8] = "warning: all default optimizations disabled";
+    assert_true(all_fmt.ok && all_fmt.len == expected_all.length);
+    match all_fmt.len <= bufs.text_out.length {
+        false -> assert_true(false),
+        true -> assert_true(slice_eq(@bufs.text_out[..all_fmt.len], expected_all))
+    };
+
+    // Negative twin: tiny output buffer fails closed.
+    mutable tiny: [u8; 8];
+    assert_true(!|req|::format_disabled_default_warning(single_disabled, defaults, @mutable tiny[..]).ok);
+    assert_true(!|req|::format_disabled_default_warning(all_disabled, defaults, @mutable tiny[..]).ok);
+
+    // Negative twin: out-of-catalog mask bit fails closed.
+    let invalid_sel: |osel|::OptimizationSelections = |osel|::OptimizationSelections { mask: ~|cat|::OPT_ALL_MASK };
+    assert_true(!|req|::format_disabled_default_warning(invalid_sel, defaults, @mutable bufs.text_out[..]).ok);
+    assert_true(!|req|::format_disabled_default_warning(single_disabled, invalid_sel, @mutable bufs.text_out[..]).ok);
+}

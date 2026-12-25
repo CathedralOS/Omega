@@ -42,6 +42,29 @@ public machine write(
     }
 }
 
+// Writes the failure observation matching `compile.rs:390` when `--report-file`
+// was supplied for a refused or failed build/check invocation.
+public machine write_failure(
+    index: u64,
+    target_name: @[u8],
+    message: @[u8],
+    windows: bool8
+) -> bool8
+    reaches |process|::ProcessArguments + |process|::StandardError + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite
+    blocks?
+    terminates? {
+    mutable buffer: [u8; 4096];
+    transition |argv|::ProcessArgumentReader::read_argument(index, @mutable buffer[..]) {
+        |argv|::ArgumentRead::Ok { length } -> {
+            transition length > 0 && length <= buffer.length {
+                false -> refused(""),
+                true -> blocks? write_failure_path(@buffer[..length], target_name, message, windows)
+            }
+        },
+        _ -> refused("")
+    }
+}
+
 machine refused(
     path: @[u8]
 ) -> bool8
@@ -65,6 +88,25 @@ machine report_error(
     false
 }
 
+machine prepare_path(
+    path: @[u8],
+    windows: bool8
+) -> bool8
+    reaches |process|::StandardError + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite
+    blocks?
+    terminates? {
+    let parts: |paths_split|::StagedEntry = |paths_split|::staged_entry(path, windows);
+    transition {
+        parts.parent_end > path.length -> refused(path),
+        parts.parent_end != 0 && !(blocks? |output|::ensure_parent(@path[..parts.parent_end])) -> refused(path),
+        _ ->
+            match |bytes|::no_nul(path) {
+                true -> true,
+                false -> refused(path)
+            }
+    }
+}
+
 machine write_path(
     path: @[u8],
     entry: @[u8],
@@ -77,16 +119,32 @@ machine write_path(
     reaches |process|::StandardError + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite
     blocks?
     terminates? {
-    let parts: |paths_split|::StagedEntry = |paths_split|::staged_entry(path, windows);
-    transition {
-        parts.parent_end > path.length -> refused(path),
-        parts.parent_end != 0 && !(blocks? |output|::ensure_parent(@path[..parts.parent_end])) -> refused(path),
-        _ -> {
-            transition |bytes|::no_nul(path) {
+    transition blocks? prepare_path(path, windows) {
+        false -> false,
+        true ->
+            match |bytes|::no_nul(path) {
                 true -> blocks? publish(path, entry, rows, portable_manifest, floor_only, verify, windows),
                 false -> refused(path)
             }
-        }
+    }
+}
+
+machine write_failure_path(
+    path: @[u8],
+    target_name: @[u8],
+    message: @[u8],
+    windows: bool8
+) -> bool8
+    reaches |process|::StandardError + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite
+    blocks?
+    terminates? {
+    transition blocks? prepare_path(path, windows) {
+        false -> false,
+        true ->
+            match |bytes|::no_nul(path) {
+                true -> blocks? publish_failure(path, target_name, message),
+                false -> refused(path)
+            }
     }
 }
 
@@ -107,6 +165,32 @@ machine publish(
         |fs|::OpenResult::Error { kind } -> report_error(path, |errors|::message(kind, "could not write file")),
         |fs|::OpenResult::Ok { file } -> {
             let written: bool8 = blocks? write_rows(file, entry, rows, portable_manifest, floor_only, verify, windows, 0);
+            let closed: |fs|::UnitResult = blocks? |fs|::Filesystem::close(file);
+            match written && closed in |fs|::UnitResult::Ok {
+                true -> true,
+                false -> refused(path)
+            }
+        }
+    }
+}
+
+machine publish_failure(
+    path: @[u8],
+    target_name: @[u8],
+    message: @[u8]
+) -> bool8
+    reaches |process|::StandardError + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite
+    blocks?
+    terminates?
+    requires |bytes|::no_nul(path) {
+    transition blocks? |fs|::Filesystem::create(path as + |paths|::Path) {
+        |fs|::OpenResult::Error { kind } -> report_error(path, |errors|::message(kind, "could not write file")),
+        |fs|::OpenResult::Ok { file } -> {
+            let ok_target_prefix: bool8 = blocks? |files|::write_all(file, "target: ", 0);
+            let ok_target: bool8 = ok_target_prefix && blocks? |files|::write_all(file, target_name, 0);
+            let ok_failed_prefix: bool8 = ok_target && blocks? |files|::write_all(file, "\nfailed: ", 0);
+            let ok_message: bool8 = ok_failed_prefix && blocks? |files|::write_all(file, message, 0);
+            let written: bool8 = ok_message && blocks? |files|::write_all(file, "\n", 0);
             let closed: |fs|::UnitResult = blocks? |fs|::Filesystem::close(file);
             match written && closed in |fs|::UnitResult::Ok {
                 true -> true,
