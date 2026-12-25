@@ -17,8 +17,8 @@ machine make_triple(
 
 machine probe(
 ) -> u64 {
-    let t: Triple = make_triple();
-    let local_t: Triple = t;
+    let target: Triple = make_triple();
+    let local_t: Triple = target;
     let remaining: u64 = 90u64 - local_t.c;
     let sum_ab: u64 = local_t.a + local_t.b;
     remaining - sum_ab

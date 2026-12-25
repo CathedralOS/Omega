@@ -417,8 +417,8 @@ public machine test_toolchain_library_discovery_and_once_select()
 
     // Development root recovery prefers recorded with core/, then walks ancestors, else falls back to recorded.
     let anc: [bool8; 3] = [false, true, false];
-    let r1: |toolchain|::DevRootRecovery = |toolchain|::toolchain_recover_development_root(true, true, @anc[..]);
-    require_true(r1.kind == |toolchain|::DEV_ROOT_RECORDED);
+    let second_value: |toolchain|::DevRootRecovery = |toolchain|::toolchain_recover_development_root(true, true, @anc[..]);
+    require_true(second_value.kind == |toolchain|::DEV_ROOT_RECORDED);
     let r2: |toolchain|::DevRootRecovery = |toolchain|::toolchain_recover_development_root(true, false, @anc[..]);
     require_true(r2.kind == |toolchain|::DEV_ROOT_ANCESTOR && r2.ancestor_index == 1u64);
     let no_anc: [bool8; 2] = [false, false];

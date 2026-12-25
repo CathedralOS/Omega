@@ -259,40 +259,10 @@ public machine test_required_domains_closure()
     let prereqs_ok: [u64; 4] = [2u64, 3u64, 4u64, 4u64];
     mutable slot_state: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
     mutable pending_sem: [u64; 16] = [
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64
+        0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64
     ];
     mutable pending_done: [bool8; 16] = [
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false
+        false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false
     ];
     mutable out_slots: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
 
@@ -391,7 +361,7 @@ public machine test_unbounded_4200_domains_and_sorted_fast_paths()
     fill_chain_4200(@mutable scratch.domains[..], @mutable scratch.prereqs[..], 0u64);
 
     // 1. Closure over a 4200-domain chain exceeds old 4096 domain & stack caps via O(log N) binary search.
-    let res: |psm|::ClosureResult = |psm|::required_domains_closure(
+    let outcome: |psm|::ClosureResult = |psm|::required_domains_closure(
         @scratch.domains[..],
         @scratch.prereqs[0u64..4199u64],
         0u64,
@@ -401,7 +371,7 @@ public machine test_unbounded_4200_domains_and_sorted_fast_paths()
         @mutable scratch.out_slots[..],
         10000u64
     );
-    require_true(res.ok && res.count == 4200u64 && scratch.out_slots[0u64] == 0u64 && scratch.out_slots[4199u64] == 4199u64);
+    require_true(outcome.ok && outcome.count == 4200u64 && scratch.out_slots[0u64] == 0u64 && scratch.out_slots[4199u64] == 4199u64);
 
     // 2. Negative twin: duplicate (carrier_id, semantic_id) in sorted 4200-domain table is rejected.
     scratch.domains[2100u64].semantic_id = scratch.domains[2099u64].semantic_id;
@@ -524,28 +494,28 @@ public machine test_unbounded_4200_domains_and_sorted_fast_paths()
     machine fill_chain_4200(
         domains: @mutable [|psm|::DomainDeclRow],
         prereqs: @mutable [u64],
-        idx: u64
+        index: u64
     )
-        requires domains.length == 4200u64 && prereqs.length == 4200u64 && idx <= 4200u64
-        terminates by 4200u64 - idx {
-        transition idx < 4200u64 {
+        requires domains.length == 4200u64 && prereqs.length == 4200u64 && index <= 4200u64
+        terminates by 4200u64 - index {
+        transition index < 4200u64 {
             false -> {},
             true -> {
-                let has_next: bool8 = idx + 1u64 < 4200u64;
+                let has_next: bool8 = index + 1u64 < 4200u64;
                 let plen: u64 = match has_next {
                     true -> 1u64,
                     false -> 0u64
                 };
                 match has_next {
                     true -> {
-                        prereqs[idx] = idx + 1u64;
+                        prereqs[index] = index + 1u64;
                     },
                     false -> {}
                 };
-                domains[idx] = |psm|::DomainDeclRow {
-                    domain_id: idx,
+                domains[index] = |psm|::DomainDeclRow {
+                    domain_id: index,
                     carrier_id: 7u64,
-                    semantic_id: idx,
+                    semantic_id: index,
                     complete_predicate_theory: true,
                     has_required_memberships: false,
                     has_establishment_routes: false,
@@ -555,11 +525,11 @@ public machine test_unbounded_4200_domains_and_sorted_fast_paths()
                     scalar_carrier: 8u64,
                     ref_min: 0u64,
                     ref_max: 20u64,
-                    prereq_start: idx,
+                    prereq_start: index,
                     prereq_len: plen,
                     prereqs_present: true
                 };
-                fill_chain_4200(domains, prereqs, idx + 1u64)
+                fill_chain_4200(domains, prereqs, index + 1u64)
             }
         }
     }

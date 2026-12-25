@@ -315,8 +315,8 @@ public machine test_wired_all_descriptor_contents_entrypoints()
     // incoming_memberships: intersect_sorted_u64 and select_element_memberships
     mutable left: [u64; 3] = [2u64, 5u64, 9u64];
     let right: [u64; 2] = [5u64, 11u64];
-    let n: u64 = |im|::intersect_sorted_u64(@mutable left[..], 3u64, @right[..], 2u64);
-    assert_true(n == 1u64 && left[0u64] == 5u64);
+    let count: u64 = |im|::intersect_sorted_u64(@mutable left[..], 3u64, @right[..], 2u64);
+    assert_true(count == 1u64 && left[0u64] == 5u64);
 
     let proj: [|im|::ProjectedQualRow; 1] = [|im|::ProjectedQualRow { kind: |im|::QUAL_ALL_ELEMENTS, index: 0u64, domain_id: 42u64 }];
     mutable out: [u64; 4];

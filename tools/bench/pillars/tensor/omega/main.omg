@@ -35,17 +35,17 @@ data GemvArena {
 }
 
 machine fill_pattern(
-    dst: @mutable [f32],
-    i: u64
+    destination: @mutable [f32],
+    index: u64
 )
-    requires i <= dst.length
-    terminates by dst.length - i {
-    transition i < dst.length {
+    requires index <= destination.length
+    terminates by destination.length - index {
+    transition index < destination.length {
         true -> {
-            let code_u: u64 = (i *% 37u64 +% (i / 32u64) *% 13u64) % 149u64;
+            let code_u: u64 = (index *% 37u64 +% (index / 32u64) *% 13u64) % 149u64;
             let code_f: f32 = |flt|::F32::from_u64(code_u) - 74.0f32;
-            dst[i] = code_f / 512.0f32;
-            fill_pattern(dst, i + 1u64)
+            destination[index] = code_f / 512.0f32;
+            fill_pattern(destination, index + 1u64)
         },
         false -> {}
     }
@@ -53,29 +53,29 @@ machine fill_pattern(
 
 machine sum_out(
     out: @[f32],
-    i: u64,
-    acc: f32
+    index: u64,
+    accumulator: f32
 ) -> f32
-    requires i <= out.length
-    terminates by out.length - i {
-    transition i < out.length {
-        true -> sum_out(out, i + 1u64, acc + out[i]),
-        false -> acc
+    requires index <= out.length
+    terminates by out.length - index {
+    transition index < out.length {
+        true -> sum_out(out, index + 1u64, accumulator + out[index]),
+        false -> accumulator
     }
 }
 
 machine run_iters(
     iters: u64,
-    i: u64,
+    index: u64,
     arena: @mutable [GemvArena]
 )
-    requires i <= iters && arena.length >= 1u64
+    requires index <= iters && arena.length >= 1u64
     crashes? Trap
-    terminates by iters - i {
-    transition i < iters {
+    terminates by iters - index {
+    transition index < iters {
         true -> {
             |cpu|::dispatch_gemv_f32(|cpu|::CpuBackend::SimdAvx2, @mutable arena[0u64].out[..], @arena[0u64].weights[..], @arena[0u64].x[..], ROWS, COLS);
-            run_iters(iters, i + 1u64, arena)
+            run_iters(iters, index + 1u64, arena)
         },
         false -> {}
     }
@@ -97,10 +97,10 @@ machine run_bench(
     run_iters(iters, 0u64, arena);
     let elapsed: |time|::Duration = |time|::elapsed_since(start);
     let elapsed_ns: u64 = |h|::duration_to_ns(elapsed.seconds, elapsed.subsecond_nanoseconds);
-    let s: f32 = sum_out(@arena[0u64].out[..], 0u64, 0.0f32);
-    let scaled: f32 = match s >= 0.0f32 {
-        true -> s * 100.0f32 + 0.5f32,
-        false -> (0.0f32 - s) * 100.0f32 + 0.5f32
+    let slice: f32 = sum_out(@arena[0u64].out[..], 0u64, 0.0f32);
+    let scaled: f32 = match slice >= 0.0f32 {
+        true -> slice * 100.0f32 + 0.5f32,
+        false -> (0.0f32 - slice) * 100.0f32 + 0.5f32
     };
     let ck_sat: u64 in |numeric_policy|::Saturating = |flt|::U64::from_f32(scaled);
     let ck: u64 = ck_sat as - |numeric_policy|::Saturating;

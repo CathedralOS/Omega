@@ -50,11 +50,11 @@ machine wrap_at_capacity(
     let first: i32 in |numeric_policy|::Saturating = pop(@mutable ring);
     push(@mutable ring, 9i32 as + |numeric_policy|::Saturating);
     let second: i32 in |numeric_policy|::Saturating = pop(@mutable ring);
-    let a: bool8 = pop_pair(@mutable ring, 3, 4);
-    let b: bool8 = pop_pair(@mutable ring, 5, 6);
-    let c: bool8 = pop_pair(@mutable ring, 7, 8);
+    let left_flag: bool8 = pop_pair(@mutable ring, 3, 4);
+    let flag: bool8 = pop_pair(@mutable ring, 5, 6);
+    let count: bool8 = pop_pair(@mutable ring, 7, 8);
     let last: i32 in |numeric_policy|::Saturating = pop(@mutable ring);
-    (full && first == 1 && second == 2 && a && b && c && last == 9 && ring.head == 1 && ring.tail == 1 && ring.size == 0)
+    (full && first == 1 && second == 2 && left_flag && flag && count && last == 9 && ring.head == 1 && ring.tail == 1 && ring.size == 0)
 }
 
 machine push_pair(
@@ -71,9 +71,9 @@ machine pop_pair(
     first: i32,
     second: i32
 ) -> bool8 {
-    let a: i32 in |numeric_policy|::Saturating = pop(ring);
-    let b: i32 in |numeric_policy|::Saturating = pop(ring);
-    (a == first && b == second)
+    let left: i32 in |numeric_policy|::Saturating = pop(ring);
+    let right: i32 in |numeric_policy|::Saturating = pop(ring);
+    (left == first && right == second)
 }
 
 data Main {}

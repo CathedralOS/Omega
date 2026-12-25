@@ -68,16 +68,16 @@ machine moments(
     )
         requires position < 32
         terminates by position -> |nat|::Nat::IncreasingTo(32) {
-        let v: f64 = fraction(observations.group_role[position], observations.group_logarithm[position], log_half, hill);
-        let u: f64 = 1.0 - v;
-        let y: f64 = observations.group_mean[position];
+        let value: f64 = fraction(observations.group_role[position], observations.group_logarithm[position], log_half, hill);
+        let unit_value: f64 = 1.0 - value;
+        let second_value: f64 = observations.group_mean[position];
         let weight: f64 = observations.group_weight[position];
-        sums.fractions[position] = v;
-        sums.uu = sums.uu + weight * u * u;
-        sums.uv = sums.uv + weight * u * v;
-        sums.vv = sums.vv + weight * v * v;
-        sums.uy = sums.uy + weight * u * y;
-        sums.vy = sums.vy + weight * v * y;
+        sums.fractions[position] = value;
+        sums.uu = sums.uu + weight * unit_value * unit_value;
+        sums.uv = sums.uv + weight * unit_value * value;
+        sums.vv = sums.vv + weight * value * value;
+        sums.uy = sums.uy + weight * unit_value * second_value;
+        sums.vy = sums.vy + weight * value * second_value;
         transition {
             _ -> scan(observations, sums, log_half, hill, position + 1)
         }
@@ -123,8 +123,8 @@ machine squared_error(
     ) -> f64
         requires position < 32
         terminates by position -> |nat|::Nat::IncreasingTo(32) {
-        let v: f64 = sums.fractions[position];
-        let residual: f64 = observations.group_mean[position] - (low * (1.0 - v) + high * v);
+        let value: f64 = sums.fractions[position];
+        let residual: f64 = observations.group_mean[position] - (low * (1.0 - value) + high * value);
         transition {
             _ ->
                 scan(
@@ -285,12 +285,12 @@ machine sample_shape(
     hill: f64,
     candidate: @mutable |model|::Candidate
 ) {
-    let t: f64 = |mathematics|::clamp(log_half, observations.lower_log_half, observations.upper_log_half);
-    let h: f64 = |mathematics|::clamp(hill, 0.2, 5.0);
+    let target: f64 = |mathematics|::clamp(log_half, observations.lower_log_half, observations.upper_log_half);
+    let handle: f64 = |mathematics|::clamp(hill, 0.2, 5.0);
     transition query.fixed {
-        2 -> fixed_half(observations, query, h, candidate),
-        3 -> fixed_hill(observations, query, t, candidate),
-        _ -> free(observations, query, t, h, candidate)
+        2 -> fixed_half(observations, query, handle, candidate),
+        3 -> fixed_hill(observations, query, target, candidate),
+        _ -> free(observations, query, target, handle, candidate)
     }
 
     machine fixed_half(
@@ -625,10 +625,10 @@ machine seed_grid(
     )
         requires t_count <= 8 && h_count <= 8 && t_position <= 8 && h_position <= 8
         terminates by t_position * 9 + h_position -> |nat|::Nat::IncreasingTo(80) {
-        let t: f64 = observations.lower_log_half + (observations.upper_log_half - observations.lower_log_half) * |float_operations|::F64::from_u64(t_position) / |float_operations|::F64::from_u64(t_count);
-        let h: f64 = 0.2 + 4.8 * |float_operations|::F64::from_u64(h_position) / |float_operations|::F64::from_u64(h_count);
+        let target: f64 = observations.lower_log_half + (observations.upper_log_half - observations.lower_log_half) * |float_operations|::F64::from_u64(t_position) / |float_operations|::F64::from_u64(t_count);
+        let handle: f64 = 0.2 + 4.8 * |float_operations|::F64::from_u64(h_position) / |float_operations|::F64::from_u64(h_count);
         mutable candidate: |model|::Candidate;
-        sample_shape(observations, query, t, h, @mutable candidate);
+        sample_shape(observations, query, target, handle, @mutable candidate);
         transition candidate.sse < best.sse {
             true -> accept(observations, query, best, candidate, t_count, h_count, t_position, h_position),
             _ -> next(observations, query, best, t_count, h_count, t_position, h_position)
@@ -1612,8 +1612,8 @@ public machine fit_curve(
     )
         requires position < 32
         terminates by position -> |nat|::Nat::IncreasingTo(32) {
-        let v: f64 = fraction(observations.role[position], observations.logarithm[position], fit.candidate.log_half, fit.candidate.hill);
-        let predicted: f64 = fit.candidate.low * (1.0 - v) + fit.candidate.high * v;
+        let value: f64 = fraction(observations.role[position], observations.logarithm[position], fit.candidate.log_half, fit.candidate.hill);
+        let predicted: f64 = fit.candidate.low * (1.0 - value) + fit.candidate.high * value;
         fit.reconstruction[position] = predicted;
         fit.residual[position] = observations.response[position] - predicted;
         transition {

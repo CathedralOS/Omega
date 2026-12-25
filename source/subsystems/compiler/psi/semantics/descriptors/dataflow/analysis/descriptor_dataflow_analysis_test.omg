@@ -185,14 +185,14 @@ machine install_flow_range_reverse_step(
         true -> hdr,
         false -> {
             let machine_id: u64 = remaining;
-            let res: |sr|::PreparedFlowInstallSliceResult = |sr|::prepared_flow_table_install_slices(rows, slots, hdr, machine_id, machine_id * 10u64);
-            assert_true(res.ok);
+            let outcome: |sr|::PreparedFlowInstallSliceResult = |sr|::prepared_flow_table_install_slices(rows, slots, hdr, machine_id, machine_id * 10u64);
+            assert_true(outcome.ok);
             install_flow_range_reverse_step(
                 rows,
                 slots,
                 |sr|::PreparedFlowTableHeader {
-                    row_count: res.row_count,
-                    using_open_slots: res.using_open_slots
+                    row_count: outcome.row_count,
+                    using_open_slots: outcome.using_open_slots
                 },
                 remaining - 1u64
             )
@@ -438,31 +438,31 @@ public machine test_unbounded_storage_and_results_slices_past_caps()
     machine init_csr_segs(
         kinds: @mutable [u64],
         ids: @mutable [u64],
-        idx: u64
+        index: u64
     )
-        requires kinds.length == 36u64 && ids.length == 36u64 && idx <= 36u64
-        terminates by 36u64 - idx {
-        transition (idx == 36u64) {
+        requires kinds.length == 36u64 && ids.length == 36u64 && index <= 36u64
+        terminates by 36u64 - index {
+        transition (index == 36u64) {
             true -> {},
             false -> {
-                kinds[idx] = 0u64;
-                ids[idx] = idx % 6u64;
-                init_csr_segs(kinds, ids, idx + 1u64)
+                kinds[index] = 0u64;
+                ids[index] = index % 6u64;
+                init_csr_segs(kinds, ids, index + 1u64)
             }
         }
     }
 
     machine init_def_obs(
         obs: @mutable [|sr|::ReturnSlotObservation],
-        idx: u64
+        index: u64
     )
-        requires idx <= obs.length
-        terminates by obs.length - idx {
-        transition (idx == obs.length) {
+        requires index <= obs.length
+        terminates by obs.length - index {
+        transition (index == obs.length) {
             true -> {},
             false -> {
-                obs[idx] = |sr|::ReturnSlotObservation { any_local: true, all_local_nonempty: true };
-                init_def_obs(obs, idx + 1u64)
+                obs[index] = |sr|::ReturnSlotObservation { any_local: true, all_local_nonempty: true };
+                init_def_obs(obs, index + 1u64)
             }
         }
     }
@@ -480,8 +480,8 @@ public machine test_unbounded_storage_and_results_slices_past_caps()
             true -> step,
             false -> {
                 let id: u64 = total - step;
-                let res: |sr|::PreparedFlowCacheSliceResult = |ep|::install_prepared_flow_slices(ids, handles, step, id, id * 10u64);
-                assert_true(res.ok && res.len == step + 1u64);
+                let outcome: |sr|::PreparedFlowCacheSliceResult = |ep|::install_prepared_flow_slices(ids, handles, step, id, id * 10u64);
+                assert_true(outcome.ok && outcome.len == step + 1u64);
                 fill_sorted_cache_desc(ids, handles, step + 1u64, total)
             }
         }
@@ -500,14 +500,20 @@ public machine test_unbounded_storage_and_results_slices_past_caps()
         transition (step == limit) {
             true -> hdr,
             false -> {
-                let res: |sr|::PreparedFlowInstallSliceResult = |ep|::prepared_flow_table_install_slices(rows, slots, hdr, step * 10u64, step * 10u64 + 100u64);
-                assert_true(res.ok && res.row_count == step + 1u64);
+                let outcome: |sr|::PreparedFlowInstallSliceResult = |ep|::prepared_flow_table_install_slices(
+                    rows,
+                    slots,
+                    hdr,
+                    step * 10u64,
+                    step * 10u64 + 100u64
+                );
+                assert_true(outcome.ok && outcome.row_count == step + 1u64);
                 fill_flow_table_slices(
                     rows,
                     slots,
                     |sr|::PreparedFlowTableHeader {
-                        row_count: res.row_count,
-                        using_open_slots: res.using_open_slots
+                        row_count: outcome.row_count,
+                        using_open_slots: outcome.using_open_slots
                     },
                     step + 1u64,
                     limit

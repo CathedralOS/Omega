@@ -82,9 +82,9 @@ public machine test_carrier_prefixes_and_mutual_inductives()
         other_decl
     ];
     mutable out: [|judg|::DataCarrierPrefix; 6];
-    let res: |judg|::CarrierPrefixResult = |judg|::compute_carrier_prefixes(@entries[..], @decls[..], @mutable out[..]);
-    assert_true(res.ok);
-    assert_true(res.count == 5u64);
+    let outcome: |judg|::CarrierPrefixResult = |judg|::compute_carrier_prefixes(@entries[..], @decls[..], @mutable out[..]);
+    assert_true(outcome.ok);
+    assert_true(outcome.count == 5u64);
     assert_true(out[0u64].type_identity_id == 100u64);
     assert_true(out[0u64].prefix_end == 1u64);
     assert_true(out[1u64].type_identity_id == 200u64);
@@ -301,7 +301,7 @@ public machine test_operand_licenses_first_wins_and_filtering()
     mutable op_slots: [u64; 8];
     mutable licenses: [|cit|::LicenseEntry; 4];
     mutable dists: [|cit|::DistributionEntry; 4];
-    let res: |cit|::LicenseCollectionResult = |cit|::collect_operand_licenses(
+    let outcome: |cit|::LicenseCollectionResult = |cit|::collect_operand_licenses(
         @decls[..],
         @grants[..],
         6u64,
@@ -309,14 +309,14 @@ public machine test_operand_licenses_first_wins_and_filtering()
         @mutable licenses[..],
         @mutable dists[..]
     );
-    assert_true(res.license_count == 1u64);
+    assert_true(outcome.license_count == 1u64);
     assert_true(licenses[0u64].operation == 2u64);
     assert_true(licenses[0u64].has_commutes);
     assert_true(licenses[0u64].commutes_stmt == 0u64);
     assert_true(licenses[0u64].has_associates);
     assert_true(licenses[0u64].associates_stmt == 3u64);
     assert_true(licenses[0u64].left_nested_first);
-    assert_true(res.distribution_count == 1u64);
+    assert_true(outcome.distribution_count == 1u64);
     assert_true(dists[0u64].law_stmt == 4u64);
     assert_true(dists[0u64].product_first);
 }
@@ -473,10 +473,10 @@ public machine test_wired_laws_entrypoints()
     assert_true(|entrypoints|::refusal_kind_for_cause(|judg|::CAUSE_BUDGET_EXHAUSTED) == |judg|::REFUSAL_INCOMPLETE_LAW_PROOF);
     assert_true(|entrypoints|::refusal_kind_for_cause(|judg|::CAUSE_NO_DERIVATION) == |judg|::REFUSAL_UNPROVED_LAW);
 
-    let v: |ar|::LawTermNode = |entrypoints|::make_variable_node(3u64);
-    let c: |ar|::LawTermNode = |entrypoints|::make_constant_node(9u64, 1u64);
-    assert_true(v.kind == |ar|::TERM_VAR && v.left == 3u64);
-    assert_true(c.kind == |ar|::TERM_CONST && c.left == 9u64 && c.right == 1u64);
+    let value: |ar|::LawTermNode = |entrypoints|::make_variable_node(3u64);
+    let count: |ar|::LawTermNode = |entrypoints|::make_constant_node(9u64, 1u64);
+    assert_true(value.kind == |ar|::TERM_VAR && value.left == 3u64);
+    assert_true(count.kind == |ar|::TERM_CONST && count.left == 9u64 && count.right == 1u64);
 }
 
 public machine test_internal_helper_law_exclusion_and_public_law_citation()

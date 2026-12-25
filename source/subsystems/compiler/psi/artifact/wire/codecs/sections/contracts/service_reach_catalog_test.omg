@@ -838,11 +838,11 @@ public machine test_encode_reach_dependency_roundtrip_and_refusals()
     let bound_ids: [u64; 2] = [2u64, 9u64];
     let empty_ids: @[u64] = @bound_ids[0u64..0u64];
 
-    mutable buf: [u8; 128];
+    mutable buffer: [u8; 128];
     mutable writer: |wire|::WireWriter = |wire|::writer_new();
-    write_ok(|catalog|::encode_root_service_reach_with_deps(@mutable writer, @mutable buf[..], @concrete_ids[..], 2u64));
-    write_ok(|catalog|::encode_reach_dependency(@mutable writer, @mutable buf[..], 5u32, empty_ids));
-    write_ok(|catalog|::encode_reach_dependency(@mutable writer, @mutable buf[..], 12u32, @bound_ids[..]));
+    write_ok(|catalog|::encode_root_service_reach_with_deps(@mutable writer, @mutable buffer[..], @concrete_ids[..], 2u64));
+    write_ok(|catalog|::encode_reach_dependency(@mutable writer, @mutable buffer[..], 5u32, empty_ids));
+    write_ok(|catalog|::encode_reach_dependency(@mutable writer, @mutable buffer[..], 12u32, @bound_ids[..]));
     // 4 + 16 + 4 + (4 + 4) + (4 + 4 + 16) = 56 bytes.
     require_true(writer.offset == 56u64);
 
@@ -850,7 +850,7 @@ public machine test_encode_reach_dependency_roundtrip_and_refusals()
     mutable deps_out: [|catalog|::ReachDependencyRow; 2];
     mutable bounds_out: [u64; 2];
     let decoded: |catalog|::RootServiceReachResult = |catalog|::decode_root_service_reach(
-        @buf[0u64..56u64],
+        @buffer[0u64..56u64],
         0u64,
         @mutable concrete_out[..],
         @mutable deps_out[..],
@@ -865,7 +865,7 @@ public machine test_encode_reach_dependency_roundtrip_and_refusals()
 
     // Negative twin 1: zero service ID in upper_bound fails with CODEC_ERR_ZERO_IDENTITY and rolls back writer.offset.
     let bad_ids: [u64; 2] = [2u64, 0u64];
-    let zero_bound: u8 = |catalog|::encode_reach_dependency(@mutable writer, @mutable buf[..], 7u32, @bad_ids[..]);
+    let zero_bound: u8 = |catalog|::encode_reach_dependency(@mutable writer, @mutable buffer[..], 7u32, @bad_ids[..]);
     require_true(zero_bound == |codec|::CODEC_ERR_ZERO_IDENTITY && writer.offset == 56u64);
 
     // Negative twin 2: short buffer on encode_reach_dependency fails with CODEC_ERR_UNEXPECTED_END and rolls back offset.
@@ -875,7 +875,7 @@ public machine test_encode_reach_dependency_roundtrip_and_refusals()
     require_true(short_dep == |codec|::CODEC_ERR_UNEXPECTED_END && short_writer.offset == 0u64);
 
     // Negative twin 3: zero service ID in concrete fails with CODEC_ERR_ZERO_IDENTITY and rolls back offset.
-    let zero_concrete: u8 = |catalog|::encode_root_service_reach_with_deps(@mutable writer, @mutable buf[..], @bad_ids[..], 1u64);
+    let zero_concrete: u8 = |catalog|::encode_root_service_reach_with_deps(@mutable writer, @mutable buffer[..], @bad_ids[..], 1u64);
     require_true(zero_concrete == |codec|::CODEC_ERR_ZERO_IDENTITY && writer.offset == 56u64);
 
     // Negative twin 4: short buffer on encode_root_service_reach_with_deps fails with CODEC_ERR_UNEXPECTED_END and rolls back offset.

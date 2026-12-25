@@ -452,23 +452,23 @@ public machine test_recast_use_csr_heapsort_reverse_duplicates_across_buckets()
     verify_bucket(@points[..], 20u64, 100u64, 0u64, 20u64);
 
     machine seed_pairs(
-        dst: @mutable [|cln|::RecastUsePair],
-        i: u64,
-        n: u64
+        destination: @mutable [|cln|::RecastUsePair],
+        index: u64,
+        count: u64
     )
-        requires n <= 20u64 && i <= n && dst.length >= 80u64
-        terminates by n - i {
-        transition i < n {
+        requires count <= 20u64 && index <= count && destination.length >= 80u64
+        terminates by count - index {
+        transition index < count {
             false -> {},
             true -> {
-                let rev: u64 = 19u64 - i;
+                let rev: u64 = 19u64 - index;
                 let loc0: |cln|::RecastLocation = |cln|::RecastLocation { block_id: 10u64 + rev / 5u64, position: rev % 5u64 };
                 let loc1: |cln|::RecastLocation = |cln|::RecastLocation { block_id: 100u64 + rev / 5u64, position: rev % 5u64 };
-                dst[i * 4u64] = |cln|::RecastUsePair { recast_index: 0u32, location: loc0 };
-                dst[i * 4u64 + 1u64] = |cln|::RecastUsePair { recast_index: 0u32, location: loc0 };
-                dst[i * 4u64 + 2u64] = |cln|::RecastUsePair { recast_index: 1u32, location: loc1 };
-                dst[i * 4u64 + 3u64] = |cln|::RecastUsePair { recast_index: 1u32, location: loc1 };
-                seed_pairs(dst, i + 1u64, n)
+                destination[index * 4u64] = |cln|::RecastUsePair { recast_index: 0u32, location: loc0 };
+                destination[index * 4u64 + 1u64] = |cln|::RecastUsePair { recast_index: 0u32, location: loc0 };
+                destination[index * 4u64 + 2u64] = |cln|::RecastUsePair { recast_index: 1u32, location: loc1 };
+                destination[index * 4u64 + 3u64] = |cln|::RecastUsePair { recast_index: 1u32, location: loc1 };
+                seed_pairs(destination, index + 1u64, count)
             }
         }
     }
@@ -477,18 +477,18 @@ public machine test_recast_use_csr_heapsort_reverse_duplicates_across_buckets()
         pts: @[|cln|::RecastLocation],
         base: u64,
         block_base: u64,
-        i: u64,
-        n: u64
+        index: u64,
+        count: u64
     )
-        requires n <= 20u64 && base <= 20u64 && block_base <= 100u64 && base + n <= pts.length && i <= n
+        requires count <= 20u64 && base <= 20u64 && block_base <= 100u64 && base + count <= pts.length && index <= count
         crashes? Trap
-        terminates by n - i {
-        transition i < n {
+        terminates by count - index {
+        transition index < count {
             false -> {},
             true -> {
-                let got: |cln|::RecastLocation = pts[base + i];
-                assert_true(got.block_id == block_base + i / 5u64 && got.position == i % 5u64);
-                verify_bucket(pts, base, block_base, i + 1u64, n)
+                let got: |cln|::RecastLocation = pts[base + index];
+                assert_true(got.block_id == block_base + index / 5u64 && got.position == index % 5u64);
+                verify_bucket(pts, base, block_base, index + 1u64, count)
             }
         }
     }

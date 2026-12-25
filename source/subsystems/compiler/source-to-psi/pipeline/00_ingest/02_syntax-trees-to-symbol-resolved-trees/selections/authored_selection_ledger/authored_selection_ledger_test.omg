@@ -457,20 +457,20 @@ public machine test_existing_occurrence_reclassification_and_conflicts()
 public machine test_unique_occurrence_append()
     satisfies Stage02AuthoredSelectionLedgerTests::run
     crashes? Trap {
-    mutable buf: [u32; 4];
-    buf[0u64] = 0u32;
-    buf[1u64] = 0u32;
-    buf[2u64] = 0u32;
-    buf[3u64] = 0u32;
+    mutable buffer: [u32; 4];
+    buffer[0u64] = 0u32;
+    buffer[1u64] = 0u32;
+    buffer[2u64] = 0u32;
+    buffer[3u64] = 0u32;
 
-    let l1: u32 = |ss|::append_unique_occurrence(@mutable buf[..], 0u32, 7u32);
-    let l2: u32 = |ss|::append_unique_occurrence(@mutable buf[..], l1, 12u32);
-    let l3: u32 = |ss|::append_unique_occurrence(@mutable buf[..], l2, 7u32);
-    let l4: u32 = |ss|::append_unique_occurrence(@mutable buf[..], l3, 19u32);
+    let l1: u32 = |ss|::append_unique_occurrence(@mutable buffer[..], 0u32, 7u32);
+    let l2: u32 = |ss|::append_unique_occurrence(@mutable buffer[..], l1, 12u32);
+    let l3: u32 = |ss|::append_unique_occurrence(@mutable buffer[..], l2, 7u32);
+    let l4: u32 = |ss|::append_unique_occurrence(@mutable buffer[..], l3, 19u32);
     assert_equal_u32(l4, 3u32);
-    assert_equal_u32(buf[0u64], 7u32);
-    assert_equal_u32(buf[1u64], 12u32);
-    assert_equal_u32(buf[2u64], 19u32);
+    assert_equal_u32(buffer[0u64], 7u32);
+    assert_equal_u32(buffer[1u64], 12u32);
+    assert_equal_u32(buffer[2u64], 19u32);
 }
 
 // 8. Call candidate short-circuit and static-argument scan gate.
@@ -750,51 +750,51 @@ public machine test_indexed_grouping_and_static_operand_finalization_parity_and_
     assert_equal_u32(amb_res.failing_operand_index, 0u32);
 
     machine dirty_fill_u32(
-        buf: @mutable [u32],
-        idx: u64
+        buffer: @mutable [u32],
+        index: u64
     )
-        requires idx <= buf.length
-        terminates by buf.length - idx {
-        transition idx < buf.length {
+        requires index <= buffer.length
+        terminates by buffer.length - index {
+        transition index < buffer.length {
             false -> {},
             true -> {
-                buf[idx] = 7777u32;
-                dirty_fill_u32(buf, idx + 1u64)
+                buffer[index] = 7777u32;
+                dirty_fill_u32(buffer, index + 1u64)
             }
         }
     }
 
     machine fill_custody(
         cust: @mutable [|selection_reconciliation_and_groups|::SymbolCustodyRow],
-        idx: u64
+        index: u64
     )
-        requires cust.length == 61u64 && idx <= 61u64
-        terminates by 61u64 - idx {
-        transition idx < 61u64 {
+        requires cust.length == 61u64 && index <= 61u64
+        terminates by 61u64 - index {
+        transition index < 61u64 {
             false -> {},
             true -> {
-                cust[idx] = |selection_reconciliation_and_groups|::SymbolCustodyRow {
+                cust[index] = |selection_reconciliation_and_groups|::SymbolCustodyRow {
                     symbol_kind: 3u32,
                     has_declaration_source: true,
-                    declaration_source_id: (idx as u32) + 100u32
+                    declaration_source_id: (index as u32) + 100u32
                 };
-                fill_custody(cust, idx + 1u64)
+                fill_custody(cust, index + 1u64)
             }
         }
     }
 
     machine fill_candidates(
         cands: @mutable [|selection_reconciliation_and_groups|::ExpressionCandidateRow],
-        idx: u64
+        index: u64
     )
-        requires cands.length == 122u64 && idx <= 61u64
-        terminates by 61u64 - idx {
-        transition idx < 61u64 {
+        requires cands.length == 122u64 && index <= 61u64
+        terminates by 61u64 - index {
+        transition index < 61u64 {
             false -> {},
             true -> {
-                let id_u32: u32 = idx as u32;
-                let span_key: u64 = 10000u64 + idx * 17u64;
-                cands[idx] = |selection_reconciliation_and_groups|::ExpressionCandidateRow {
+                let id_u32: u32 = index as u32;
+                let span_key: u64 = 10000u64 + index * 17u64;
+                cands[index] = |selection_reconciliation_and_groups|::ExpressionCandidateRow {
                     expression_id: id_u32,
                     source_span_key: span_key,
                     exposure: id_u32 % 3u32,
@@ -807,7 +807,7 @@ public machine test_indexed_grouping_and_static_operand_finalization_parity_and_
                         symbol_or_late_binding: |selection_reconciliation_and_groups|::LATE_BINDING_CHECKED_CALL
                     }
                 };
-                cands[idx + 61u64] = |selection_reconciliation_and_groups|::ExpressionCandidateRow {
+                cands[index + 61u64] = |selection_reconciliation_and_groups|::ExpressionCandidateRow {
                     expression_id: id_u32 + 1000u32,
                     source_span_key: span_key,
                     exposure: id_u32 % 3u32,
@@ -820,28 +820,28 @@ public machine test_indexed_grouping_and_static_operand_finalization_parity_and_
                         symbol_or_late_binding: id_u32
                     }
                 };
-                fill_candidates(cands, idx + 1u64)
+                fill_candidates(cands, index + 1u64)
             }
         }
     }
 
     machine verify_groups_match(
-        a: @[|selection_reconciliation_and_groups|::GroupedOccurrenceRow],
-        b: @[|selection_reconciliation_and_groups|::GroupedOccurrenceRow],
-        idx: u64
+        left_slice: @[|selection_reconciliation_and_groups|::GroupedOccurrenceRow],
+        bytes: @[|selection_reconciliation_and_groups|::GroupedOccurrenceRow],
+        index: u64
     )
         crashes? Trap
-        requires a.length == 61u64 && b.length == 61u64 && idx <= 61u64
-        terminates by 61u64 - idx {
-        transition idx < 61u64 {
+        requires left_slice.length == 61u64 && bytes.length == 61u64 && index <= 61u64
+        terminates by 61u64 - index {
+        transition index < 61u64 {
             false -> {},
             true -> {
-                assert_equal_bool(a[idx].source_span_key == b[idx].source_span_key, true);
-                assert_equal_u32(a[idx].member_count, 2u32);
-                assert_equal_u32(b[idx].member_count, 2u32);
-                assert_equal_u32(a[idx].target.target_kind, b[idx].target.target_kind);
-                assert_equal_u32(a[idx].target.symbol_or_late_binding, b[idx].target.symbol_or_late_binding);
-                verify_groups_match(a, b, idx + 1u64)
+                assert_equal_bool(left_slice[index].source_span_key == bytes[index].source_span_key, true);
+                assert_equal_u32(left_slice[index].member_count, 2u32);
+                assert_equal_u32(bytes[index].member_count, 2u32);
+                assert_equal_u32(left_slice[index].target.target_kind, bytes[index].target.target_kind);
+                assert_equal_u32(left_slice[index].target.symbol_or_late_binding, bytes[index].target.symbol_or_late_binding);
+                verify_groups_match(left_slice, bytes, index + 1u64)
             }
         }
     }
@@ -850,17 +850,17 @@ public machine test_indexed_grouping_and_static_operand_finalization_parity_and_
         r_occs: @mutable [|selection_reconciliation_and_groups|::RecordedSelectionOccurrence],
         i_occs: @mutable [|selection_reconciliation_and_groups|::RecordedSelectionOccurrence],
         ops: @mutable [|selection_reconciliation_and_groups|::NormalizedStaticOperandRow],
-        idx: u64
+        index: u64
     )
-        requires r_occs.length == 72u64 && i_occs.length == 72u64 && ops.length == 64u64 && idx <= 72u64
-        terminates by 72u64 - idx {
-        transition idx < 72u64 {
+        requires r_occs.length == 72u64 && i_occs.length == 72u64 && ops.length == 64u64 && index <= 72u64
+        terminates by 72u64 - index {
+        transition index < 72u64 {
             false -> {},
             true -> {
-                match idx < 64u64 {
+                match index < 64u64 {
                     true -> {
-                        let id_u32: u32 = idx as u32;
-                        let span_key: u64 = 5000u64 + (idx / 2u64) * 31u64;
+                        let id_u32: u32 = index as u32;
+                        let span_key: u64 = 5000u64 + (index / 2u64) * 31u64;
                         let part: u32 = id_u32 % 2u32;
                         let occ: |selection_reconciliation_and_groups|::RecordedSelectionOccurrence = |selection_reconciliation_and_groups|::RecordedSelectionOccurrence {
                             source_span_key: span_key,
@@ -872,10 +872,10 @@ public machine test_indexed_grouping_and_static_operand_finalization_parity_and_
                                 symbol_or_late_binding: |selection_reconciliation_and_groups|::LATE_BINDING_CHECKED_STATIC_ARGUMENT
                             }
                         };
-                        r_occs[idx] = occ;
-                        i_occs[idx] = occ;
+                        r_occs[index] = occ;
+                        i_occs[index] = occ;
                         // Store operands in reverse order to stress bucket chaining.
-                        ops[63u64 - idx] = |selection_reconciliation_and_groups|::NormalizedStaticOperandRow {
+                        ops[63u64 - index] = |selection_reconciliation_and_groups|::NormalizedStaticOperandRow {
                             source_span_key: span_key,
                             exposure: (id_u32 % 4u32),
                             has_exposure: true,
@@ -894,29 +894,29 @@ public machine test_indexed_grouping_and_static_operand_finalization_parity_and_
                                 symbol_or_late_binding: |selection_reconciliation_and_groups|::LATE_BINDING_CHECKED_CALL
                             }
                         };
-                        r_occs[idx] = distractor;
-                        i_occs[idx] = distractor;
+                        r_occs[index] = distractor;
+                        i_occs[index] = distractor;
                     }
                 };
-                fill_static_occurrences(r_occs, i_occs, ops, idx + 1u64)
+                fill_static_occurrences(r_occs, i_occs, ops, index + 1u64)
             }
         }
     }
 
     machine verify_occurrences_match(
-        a: @[|selection_reconciliation_and_groups|::RecordedSelectionOccurrence],
-        b: @[|selection_reconciliation_and_groups|::RecordedSelectionOccurrence],
-        idx: u64
+        left_slice: @[|selection_reconciliation_and_groups|::RecordedSelectionOccurrence],
+        bytes: @[|selection_reconciliation_and_groups|::RecordedSelectionOccurrence],
+        index: u64
     )
         crashes? Trap
-        requires a.length == 72u64 && b.length == 72u64 && idx <= 72u64
-        terminates by 72u64 - idx {
-        transition idx < 72u64 {
+        requires left_slice.length == 72u64 && bytes.length == 72u64 && index <= 72u64
+        terminates by 72u64 - index {
+        transition index < 72u64 {
             false -> {},
             true -> {
-                assert_equal_u32(a[idx].target.target_kind, b[idx].target.target_kind);
-                assert_equal_u32(a[idx].target.symbol_or_late_binding, b[idx].target.symbol_or_late_binding);
-                verify_occurrences_match(a, b, idx + 1u64)
+                assert_equal_u32(left_slice[index].target.target_kind, bytes[index].target.target_kind);
+                assert_equal_u32(left_slice[index].target.symbol_or_late_binding, bytes[index].target.symbol_or_late_binding);
+                verify_occurrences_match(left_slice, bytes, index + 1u64)
             }
         }
     }

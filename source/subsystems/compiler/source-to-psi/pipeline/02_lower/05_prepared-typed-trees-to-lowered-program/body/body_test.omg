@@ -98,10 +98,10 @@ machine evaluate_graph(
     mutable stack: [|graph|::DfsFrame; 257];
     mutable work: [u32; 257];
     mutable slots: [u32; 257];
-    let n: u64 = specs.length;
+    let total_count: u64 = specs.length;
     let edges: u64 = callees.length;
     let summary: |graph|::DiscoverySummary = |graph|::discover_components(
-        n,
+        total_count,
         edges,
         offsets,
         callees,
@@ -117,16 +117,16 @@ machine evaluate_graph(
         @mutable slots[..]
     );
     let count: u64 = summary.component_count as u64;
-    transition summary.ok && count <= n {
+    transition summary.ok && count <= total_count {
         true -> {
             mutable reached: [|out|::ReachedRow; 257];
             |out|::settle_outcomes(
                 specs,
                 calls,
                 @components[0u64..count],
-                @members[0u64..n],
-                @owners[0u64..n],
-                @reverse[0u64..n + 1u64],
+                @members[0u64..total_count],
+                @owners[0u64..total_count],
+                @reverse[0u64..total_count + 1u64],
                 @sites[0u64..edges],
                 @mutable reached[..],
                 states,
@@ -356,7 +356,7 @@ public machine test_signatures_formal_numbering_and_relaxation()
     require_true(val_ids[6u64] == 0u64);
     require_true(val_ids[7u64] == 8u64);
 
-    let op: |sig|::PublishedOperational = |sig|::published_operational(
+    let operation: |sig|::PublishedOperational = |sig|::published_operational(
         |sig|::OperationalCeilings {
             suspension: 0u8,
             blocking: 1u8,
@@ -367,7 +367,7 @@ public machine test_signatures_formal_numbering_and_relaxation()
         true,
         true
     );
-    require_true(op.suspends && !op.blocks);
+    require_true(operation.suspends && !operation.blocks);
 
     require_true(|sig|::relax_crash_cause_mask(3u8, true, false, 2u8) == 2u8);
     require_true(|sig|::relax_crash_cause_mask(3u8, true, true, 0u8) == 0u8);
@@ -671,13 +671,7 @@ public machine test_sparse_case_progress_reuses_occupied_words()
     satisfies Stage05LoweringBodyTests::run
     crashes? Trap {
     let cases: [u32; 7] = [
-        4294967295u32,
-        64u32,
-        127u32,
-        0u32,
-        63u32,
-        64u32,
-        4294967295u32
+        4294967295u32, 64u32, 127u32, 0u32, 63u32, 64u32, 4294967295u32
     ];
     mutable words: [|progress|::CaseWord; 2];
     mutable progress: |progress|::CaseProgress = |progress|::init_case_progress(@cases[..], @mutable words[..]);

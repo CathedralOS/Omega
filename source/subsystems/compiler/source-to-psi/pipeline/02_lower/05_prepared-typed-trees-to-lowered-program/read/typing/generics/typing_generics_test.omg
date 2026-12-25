@@ -369,9 +369,9 @@ public machine test_retained_binding_insert_and_keep_last_targets_fast_paths()
         |sc|::RetainedBindingEntry { arena_index: 0u64, generation: 0u64, binding_id: 0u64 },
         |sc|::RetainedBindingEntry { arena_index: 0u64, generation: 0u64, binding_id: 0u64 }
     ];
-    let r1: |sc|::BindingInsertOutcome = |sc|::insert_retained_binding(@mutable entries[..], 0u64, 2u64, 1u64, 10u64);
-    assert_true(!r1.replaced && r1.new_count == 1u64);
-    let r2: |sc|::BindingInsertOutcome = |sc|::insert_retained_binding(@mutable entries[..], r1.new_count, 5u64, 1u64, 20u64);
+    let second_value: |sc|::BindingInsertOutcome = |sc|::insert_retained_binding(@mutable entries[..], 0u64, 2u64, 1u64, 10u64);
+    assert_true(!second_value.replaced && second_value.new_count == 1u64);
+    let r2: |sc|::BindingInsertOutcome = |sc|::insert_retained_binding(@mutable entries[..], second_value.new_count, 5u64, 1u64, 20u64);
     assert_true(!r2.replaced && r2.new_count == 2u64);
     let r3: |sc|::BindingInsertOutcome = |sc|::insert_retained_binding(@mutable entries[..], r2.new_count, 5u64, 1u64, 25u64);
     assert_true(r3.replaced && r3.new_count == 2u64 && r3.previous_binding_id == 20u64);
@@ -440,23 +440,23 @@ public machine test_wired_all_typing_generics_entrypoints()
 
 machine fill_reverse_duplicate_targets(
     rows: @mutable [|sc|::CallSiteTargetRow],
-    idx: u64,
+    index: u64,
     pairs: u64
 )
-    requires pairs <= 256u64 && idx <= pairs && pairs <= rows.length
-    terminates by pairs - idx {
-    transition idx < pairs {
+    requires pairs <= 256u64 && index <= pairs && pairs <= rows.length
+    terminates by pairs - index {
+    transition index < pairs {
         false -> {},
         true -> {
-            let key: u64 = pairs - 1u64 - idx;
+            let key: u64 = pairs - 1u64 - index;
             let machine_id: u64 = key / 8u64;
             let site_id: u64 = key % 8u64;
-            rows[idx] = |sc|::CallSiteTargetRow {
+            rows[index] = |sc|::CallSiteTargetRow {
                 machine_id: machine_id,
                 site_id: site_id,
                 callee_id: 1000u64 + key
             };
-            let second: u64 = pairs + idx;
+            let second: u64 = pairs + index;
             match second < rows.length {
                 true -> {
                     rows[second] = |sc|::CallSiteTargetRow {
@@ -467,28 +467,28 @@ machine fill_reverse_duplicate_targets(
                 },
                 false -> {}
             };
-            fill_reverse_duplicate_targets(rows, idx + 1u64, pairs)
+            fill_reverse_duplicate_targets(rows, index + 1u64, pairs)
         }
     }
 }
 
 machine verify_kept_last_targets(
     rows: @[|sc|::CallSiteTargetRow],
-    idx: u64,
+    index: u64,
     pairs: u64
 )
-    requires pairs <= 256u64 && idx <= pairs && pairs <= rows.length
+    requires pairs <= 256u64 && index <= pairs && pairs <= rows.length
     crashes? Trap
-    terminates by pairs - idx {
-    transition idx < pairs {
+    terminates by pairs - index {
+    transition index < pairs {
         false -> {},
         true -> {
-            let expected_machine: u64 = idx / 8u64;
-            let expected_site: u64 = idx % 8u64;
-            assert_eq_u64(rows[idx].machine_id, expected_machine);
-            assert_eq_u64(rows[idx].site_id, expected_site);
-            assert_eq_u64(rows[idx].callee_id, 2000u64 + idx);
-            verify_kept_last_targets(rows, idx + 1u64, pairs)
+            let expected_machine: u64 = index / 8u64;
+            let expected_site: u64 = index % 8u64;
+            assert_eq_u64(rows[index].machine_id, expected_machine);
+            assert_eq_u64(rows[index].site_id, expected_site);
+            assert_eq_u64(rows[index].callee_id, 2000u64 + index);
+            verify_kept_last_targets(rows, index + 1u64, pairs)
         }
     }
 }

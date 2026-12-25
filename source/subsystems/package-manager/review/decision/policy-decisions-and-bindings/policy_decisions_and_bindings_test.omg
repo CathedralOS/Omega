@@ -335,20 +335,20 @@ public machine test_semantic_bindings_and_permission_scoping(
 machine fill_unbounded_subjects_and_decisions(
     subjects: @mutable [|db|::PolicySubjectEntry],
     decisions: @mutable [|db|::PolicyDecisionEntry],
-    idx: u64
+    index: u64
 )
-    requires subjects.length == 32u64 && decisions.length == 24u64 && idx <= 32u64
-    terminates by 32u64 - idx {
-    transition idx < 32u64 {
+    requires subjects.length == 32u64 && decisions.length == 24u64 && index <= 32u64
+    terminates by 32u64 - index {
+    transition index < 32u64 {
         true -> {
             // Descending digests (1000 - idx) to exercise binary search + shift past MAX_SUBJECTS (16).
             // First 24 (digests 1000..977) are required; last 8 (digests 976..969) are non-blocking.
-            let digest: u64 = 1000u64 - idx;
-            let req: bool8 = idx < 24u64;
-            subjects[idx] = |db|::PolicySubjectEntry { kind: |db|::SUBJ_ROW, digest_id: digest, required: req };
-            match idx < 24u64 {
+            let digest: u64 = 1000u64 - index;
+            let req: bool8 = index < 24u64;
+            subjects[index] = |db|::PolicySubjectEntry { kind: |db|::SUBJ_ROW, digest_id: digest, required: req };
+            match index < 24u64 {
                 true -> {
-                    decisions[idx] = |db|::PolicyDecisionEntry {
+                    decisions[index] = |db|::PolicyDecisionEntry {
                         kind: |db|::SUBJ_ROW,
                         digest_id: digest,
                         disposition: |db|::DISP_ACCEPT
@@ -356,7 +356,7 @@ machine fill_unbounded_subjects_and_decisions(
                 },
                 _ -> {}
             };
-            fill_unbounded_subjects_and_decisions(subjects, decisions, idx + 1u64)
+            fill_unbounded_subjects_and_decisions(subjects, decisions, index + 1u64)
         },
         _ -> {}
     }
@@ -364,16 +364,16 @@ machine fill_unbounded_subjects_and_decisions(
 
 machine fill_unbounded_bindings36(
     inputs: @mutable [|db|::SemanticBindingInput],
-    idx: u64
+    index: u64
 )
-    requires inputs.length == 36u64 && idx <= 36u64
-    terminates by 36u64 - idx {
-    transition idx < 36u64 {
+    requires inputs.length == 36u64 && index <= 36u64
+    terminates by 36u64 - index {
+    transition index < 36u64 {
         true -> {
             // 12 consumers (100..111) x 3 distinct roles (0, 1, 2) => 36 bindings (> MAX_BINDINGS = 16), 12 groups of 3.
-            let consumer_id: u64 = 100u64 + (idx / 3u64);
-            let role: u8 = (idx % 3u64) as u8;
-            inputs[idx] = |db|::SemanticBindingInput {
+            let consumer_id: u64 = 100u64 + (index / 3u64);
+            let role: u8 = (index % 3u64) as u8;
+            inputs[index] = |db|::SemanticBindingInput {
                 consumer_id: consumer_id,
                 has_custody: true,
                 in_roster: true,
@@ -383,7 +383,7 @@ machine fill_unbounded_bindings36(
                 build_exec_profile: 20u32,
                 role: role
             };
-            fill_unbounded_bindings36(inputs, idx + 1u64)
+            fill_unbounded_bindings36(inputs, index + 1u64)
         },
         _ -> {}
     }
@@ -491,38 +491,38 @@ public machine test_unbounded_policy_decisions_and_consumer_bindings_slices(
 machine fill_interleaved_subjects96_and_decisions64(
     subjects: @mutable [|db|::PolicySubjectEntry],
     decisions: @mutable [|db|::PolicyDecisionEntry],
-    idx: u64
+    index: u64
 )
-    requires subjects.length == 96u64 && decisions.length == 64u64 && idx <= 96u64
-    terminates by 96u64 - idx {
-    transition idx < 96u64 {
+    requires subjects.length == 96u64 && decisions.length == 64u64 && index <= 96u64
+    terminates by 96u64 - index {
+    transition index < 96u64 {
         false -> {},
         true -> {
             // Mix SUBJ_ROW (descending), SUBJ_SOURCE_REPLACEMENT (descending), and SUBJ_ROOT_ROLE at tail.
-            let kind: u8 = match idx == 95u64 {
+            let kind: u8 = match index == 95u64 {
                 true -> |db|::SUBJ_ROOT_ROLE,
                 false ->
-                    match idx % 3u64 == 0u64 {
+                    match index % 3u64 == 0u64 {
                         true -> |db|::SUBJ_SOURCE_REPLACEMENT,
                         false -> |db|::SUBJ_ROW
                     }
             };
-            let digest: u64 = match idx == 95u64 {
+            let digest: u64 = match index == 95u64 {
                 true -> 0u64,
-                false -> 5000u64 - idx * 17u64
+                false -> 5000u64 - index * 17u64
             };
-            let req: bool8 = idx < 63u64 || idx == 95u64;
-            subjects[idx] = |db|::PolicySubjectEntry { kind: kind, digest_id: digest, required: req };
-            match idx < 63u64 {
+            let req: bool8 = index < 63u64 || index == 95u64;
+            subjects[index] = |db|::PolicySubjectEntry { kind: kind, digest_id: digest, required: req };
+            match index < 63u64 {
                 true -> {
-                    decisions[62u64 - idx] = |db|::PolicyDecisionEntry {
+                    decisions[62u64 - index] = |db|::PolicyDecisionEntry {
                         kind: kind,
                         digest_id: digest,
                         disposition: |db|::DISP_ACCEPT
                     };
                 },
                 false -> {
-                    match idx == 95u64 {
+                    match index == 95u64 {
                         true -> {
                             decisions[63u64] = |db|::PolicyDecisionEntry {
                                 kind: kind,
@@ -534,32 +534,32 @@ machine fill_interleaved_subjects96_and_decisions64(
                     };
                 }
             };
-            fill_interleaved_subjects96_and_decisions64(subjects, decisions, idx + 1u64)
+            fill_interleaved_subjects96_and_decisions64(subjects, decisions, index + 1u64)
         }
     }
 }
 
 machine verify_decisions_strictly_ascending(
     decs: @[|db|::PolicyDecisionEntry],
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx <= decs.length
-    terminates by decs.length - idx {
-    transition idx < decs.length {
+    requires index <= decs.length
+    terminates by decs.length - index {
+    transition index < decs.length {
         false -> true,
         true -> {
-            transition idx == 0u64 {
+            transition index == 0u64 {
                 true -> verify_decisions_strictly_ascending(decs, 1u64),
                 false -> {
-                    let prev: |db|::PolicyDecisionEntry = decs[idx - 1u64];
-                    let cur: |db|::PolicyDecisionEntry = decs[idx];
-                    let asc: bool8 = match prev.kind != cur.kind {
-                        true -> prev.kind < cur.kind,
-                        false -> prev.digest_id < cur.digest_id
+                    let prev: |db|::PolicyDecisionEntry = decs[index - 1u64];
+                    let current: |db|::PolicyDecisionEntry = decs[index];
+                    let asc: bool8 = match prev.kind != current.kind {
+                        true -> prev.kind < current.kind,
+                        false -> prev.digest_id < current.digest_id
                     };
                     match asc {
                         false -> false,
-                        true -> verify_decisions_strictly_ascending(decs, idx + 1u64)
+                        true -> verify_decisions_strictly_ascending(decs, index + 1u64)
                     }
                 }
             }
@@ -568,20 +568,20 @@ machine verify_decisions_strictly_ascending(
 }
 
 machine verify_decisions_equal(
-    a: @[|db|::PolicyDecisionEntry],
-    b: @[|db|::PolicyDecisionEntry],
-    idx: u64
+    left_slice: @[|db|::PolicyDecisionEntry],
+    bytes: @[|db|::PolicyDecisionEntry],
+    index: u64
 ) -> bool8
-    requires a.length == b.length && idx <= a.length
-    terminates by a.length - idx {
-    transition idx < a.length {
+    requires left_slice.length == bytes.length && index <= left_slice.length
+    terminates by left_slice.length - index {
+    transition index < left_slice.length {
         false -> true,
         true -> {
-            let da: |db|::PolicyDecisionEntry = a[idx];
-            let db_item: |db|::PolicyDecisionEntry = b[idx];
+            let da: |db|::PolicyDecisionEntry = left_slice[index];
+            let db_item: |db|::PolicyDecisionEntry = bytes[index];
             match da.kind == db_item.kind && da.digest_id == db_item.digest_id && da.disposition == db_item.disposition {
                 false -> false,
-                true -> verify_decisions_equal(a, b, idx + 1u64)
+                true -> verify_decisions_equal(left_slice, bytes, index + 1u64)
             }
         }
     }
@@ -683,23 +683,23 @@ public machine test_policy_decisions_heapsort_scaling_and_order_paths(
 
 machine fill_interleaved_bindings120(
     inputs: @mutable [|db|::SemanticBindingInput],
-    idx: u64
+    index: u64
 )
-    requires inputs.length == 120u64 && idx <= 120u64
-    terminates by 120u64 - idx {
-    transition idx < 120u64 {
+    requires inputs.length == 120u64 && index <= 120u64
+    terminates by 120u64 - index {
+    transition index < 120u64 {
         false -> {},
         true -> {
             // 3 rounds x 40 distinct (consumer, purpose) groups => 120 interleaved bindings.
-            let role: u8 = (idx / 40u64) as u8;
-            let group_ord: u64 = idx % 40u64;
+            let role: u8 = (index / 40u64) as u8;
+            let group_ord: u64 = index % 40u64;
             let consumer_id: u64 = 1000u64 + (group_ord / 2u64);
             let purpose: u8 = (group_ord % 2u64) as u8;
             let target_id: u32 = match purpose == |db|::PURPOSE_PRODUCT {
                 true -> 10u32,
                 false -> 20u32
             };
-            inputs[idx] = |db|::SemanticBindingInput {
+            inputs[index] = |db|::SemanticBindingInput {
                 consumer_id: consumer_id,
                 has_custody: true,
                 in_roster: true,
@@ -709,41 +709,41 @@ machine fill_interleaved_bindings120(
                 build_exec_profile: 20u32,
                 role: role
             };
-            fill_interleaved_bindings120(inputs, idx + 1u64)
+            fill_interleaved_bindings120(inputs, index + 1u64)
         }
     }
 }
 
 machine dirty_u64_slots(
     slots: @mutable [u64],
-    idx: u64
+    index: u64
 )
-    requires idx <= slots.length
-    terminates by slots.length - idx {
-    transition idx < slots.length {
+    requires index <= slots.length
+    terminates by slots.length - index {
+    transition index < slots.length {
         false -> {},
         true -> {
-            slots[idx] = ((idx % 13u64) * 7u64) % 13u64;
-            dirty_u64_slots(slots, idx + 1u64)
+            slots[index] = ((index % 13u64) * 7u64) % 13u64;
+            dirty_u64_slots(slots, index + 1u64)
         }
     }
 }
 
 machine verify_groups_equal(
-    a: @[|db|::ConsumerGroup],
-    b: @[|db|::ConsumerGroup],
-    idx: u64
+    left_slice: @[|db|::ConsumerGroup],
+    bytes: @[|db|::ConsumerGroup],
+    index: u64
 ) -> bool8
-    requires a.length == b.length && idx <= a.length
-    terminates by a.length - idx {
-    transition idx < a.length {
+    requires left_slice.length == bytes.length && index <= left_slice.length
+    terminates by left_slice.length - index {
+    transition index < left_slice.length {
         false -> true,
         true -> {
-            let ga: |db|::ConsumerGroup = a[idx];
-            let gb: |db|::ConsumerGroup = b[idx];
+            let ga: |db|::ConsumerGroup = left_slice[index];
+            let gb: |db|::ConsumerGroup = bytes[index];
             match ga.consumer_id == gb.consumer_id && ga.purpose == gb.purpose && ga.binding_count == gb.binding_count {
                 false -> false,
-                true -> verify_groups_equal(a, b, idx + 1u64)
+                true -> verify_groups_equal(left_slice, bytes, index + 1u64)
             }
         }
     }

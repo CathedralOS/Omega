@@ -37,8 +37,8 @@ public machine test_candidate_lifetimes_and_provider_access()
             all_authorized_empty: false
         }
     ];
-    let r1: |rls|::CandidateScanResult = |rls|::classify_candidate_lifetimes(@single_rows[..]);
-    assert_true(r1.kind == |rls|::CAND_SINGLE_LOAN && r1.loan_id == 42u32);
+    let second_value: |rls|::CandidateScanResult = |rls|::classify_candidate_lifetimes(@single_rows[..]);
+    assert_true(second_value.kind == |rls|::CAND_SINGLE_LOAN && second_value.loan_id == 42u32);
 
     // Two authorized alternatives with no joined survivors -> returned choice.
     let choice_rows: [|rls|::CandidateLifetimeRow; 2] = [

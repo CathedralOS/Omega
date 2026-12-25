@@ -266,15 +266,15 @@ public machine test_declared_application_gate_and_receiver_kind_dispatch()
 
 machine init_applied_impl_headers_4200(
     headers: @mutable [|ac|::AppliedImplHeaderSpec],
-    idx: u64
+    index: u64
 )
-    requires headers.length == 4200u64 && idx <= 4200u64
-    terminates by 4200u64 - idx {
-    transition idx < 4200u64 {
+    requires headers.length == 4200u64 && index <= 4200u64
+    terminates by 4200u64 - index {
+    transition index < 4200u64 {
         false -> {},
         true -> {
-            let bucket: u64 = idx % 3u64;
-            headers[idx] = match bucket {
+            let bucket: u64 = index % 3u64;
+            headers[index] = match bucket {
                 0u64 -> |ac|::AppliedImplHeaderSpec {
                         argument_count: 0u64,
                         has_generic_conformance_arg: true,
@@ -294,7 +294,7 @@ machine init_applied_impl_headers_4200(
                         is_closed_arg: true
                     }
             };
-            init_applied_impl_headers_4200(headers, idx + 1u64)
+            init_applied_impl_headers_4200(headers, index + 1u64)
         }
     }
 }

@@ -53,62 +53,62 @@ const OP_JPEG_DEC: u64 = 4u64;
 const OP_FLAC_ENC: u64 = 5u64;
 
 machine fnv1a_bytes(
-    buf: @[u8],
-    n: u64
+    buffer: @[u8],
+    count: u64
 ) -> u64
-    requires n <= buf.length
+    requires count <= buffer.length
     terminates? {
-    walk(buf, 0u64, n, FNV_OFFSET)
+    walk(buffer, 0u64, count, FNV_OFFSET)
 
     machine walk(
-        buf: @[u8],
-        i: u64,
-        n: u64,
-        h: u64
+        buffer: @[u8],
+        index: u64,
+        count: u64,
+        handle: u64
     ) -> u64
-        requires i <= n && n <= buf.length
+        requires index <= count && count <= buffer.length
         terminates? {
-        transition i < n {
-            true -> step(buf, i, n, h),
-            false -> h
+        transition index < count {
+            true -> step(buffer, index, count, handle),
+            false -> handle
         }
     }
 
     machine step(
-        buf: @[u8],
-        i: u64,
-        n: u64,
-        h: u64
+        buffer: @[u8],
+        index: u64,
+        count: u64,
+        handle: u64
     ) -> u64
-        requires i < n && n <= buf.length
+        requires index < count && count <= buffer.length
         terminates? {
-        let x: u64 = h ^ (buf[i] as u64);
-        let p: u64 in |numeric_policy|::Wrapping = (x as + |numeric_policy|::Wrapping) * (FNV_PRIME as + |numeric_policy|::Wrapping);
-        walk(buf, i + 1u64, n, p as - |numeric_policy|::Wrapping)
+        let first_value: u64 = handle ^ (buffer[index] as u64);
+        let position: u64 in |numeric_policy|::Wrapping = (first_value as + |numeric_policy|::Wrapping) * (FNV_PRIME as + |numeric_policy|::Wrapping);
+        walk(buffer, index + 1u64, count, position as - |numeric_policy|::Wrapping)
     }
 }
 
 machine bytes_eq(
-    a: @[u8],
-    b: @[u8]
+    left_slice: @[u8],
+    bytes: @[u8]
 ) -> bool8
     terminates? {
-    transition a.length == b.length {
-        true -> walk(a, b, 0u64),
+    transition left_slice.length == bytes.length {
+        true -> walk(left_slice, bytes, 0u64),
         false -> false
     }
 
     machine walk(
-        a: @[u8],
-        b: @[u8],
-        i: u64
+        left_slice: @[u8],
+        bytes: @[u8],
+        index: u64
     ) -> bool8
-        requires a.length == b.length && i <= a.length
+        requires left_slice.length == bytes.length && index <= left_slice.length
         terminates? {
-        transition i < a.length {
+        transition index < left_slice.length {
             true ->
-                match a[i] == b[i] {
-                    true -> walk(a, b, i + 1u64),
+                match left_slice[index] == bytes[index] {
+                    true -> walk(left_slice, bytes, index + 1u64),
                     false -> false
                 },
             false -> true
@@ -117,24 +117,24 @@ machine bytes_eq(
 }
 
 machine parse_op(
-    s: @[u8]
+    slice: @[u8]
 ) -> u64
     terminates? {
     transition {
-        bytes_eq(s, "png_enc") -> OP_PNG_ENC,
-        bytes_eq(s, "png_dec") -> OP_PNG_DEC,
-        bytes_eq(s, "webp_dec") -> OP_WEBP_DEC,
-        bytes_eq(s, "jpeg_dec") -> OP_JPEG_DEC,
-        bytes_eq(s, "flac_enc") -> OP_FLAC_ENC,
+        bytes_eq(slice, "png_enc") -> OP_PNG_ENC,
+        bytes_eq(slice, "png_dec") -> OP_PNG_DEC,
+        bytes_eq(slice, "webp_dec") -> OP_WEBP_DEC,
+        bytes_eq(slice, "jpeg_dec") -> OP_JPEG_DEC,
+        bytes_eq(slice, "flac_enc") -> OP_FLAC_ENC,
         _ -> 0u64
     }
 }
 
 machine op_name(
-    op: u64
+    operation: u64
 ) -> @[u8]
     terminates? {
-    transition op {
+    transition operation {
         1u64 -> "png_enc",
         2u64 -> "png_dec",
         3u64 -> "webp_dec",
@@ -146,30 +146,30 @@ machine op_name(
 
 machine read_file_into(
     path: @[u8],
-    dst: @mutable [u8]
+    destination: @mutable [u8]
 ) -> u64
     blocks?
     reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
     terminates? {
     transition |byte_obs|::no_nul(path) {
-        true -> blocks? do_open(path, dst),
+        true -> blocks? do_open(path, destination),
         false -> 0u64
     }
 
     machine do_open(
         path: @[u8],
-        dst: @mutable [u8]
+        destination: @mutable [u8]
     ) -> u64
         requires |byte_obs|::no_nul(path)
         blocks?
         reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
         terminates? {
-        let r: |fs|::OpenResult = blocks? |fs|::Filesystem::open(path as + |paths|::Path);
-        match r {
+        let range_value: |fs|::OpenResult = blocks? |fs|::Filesystem::open(path as + |paths|::Path);
+        match range_value {
             |fs|::OpenResult::Ok { file } -> {
-                let n: u64 = blocks? read_loop(file, dst, 0u64);
+                let count: u64 = blocks? read_loop(file, destination, 0u64);
                 _ = blocks? |fs|::Filesystem::close(file);
-                n
+                count
             },
             _ -> 0u64
         }
@@ -177,38 +177,38 @@ machine read_file_into(
 
     machine read_loop(
         file: |fs|::File,
-        dst: @mutable [u8],
-        pos: u64
+        destination: @mutable [u8],
+        position: u64
     ) -> u64
-        requires pos <= dst.length
+        requires position <= destination.length
         blocks?
         reaches |fs_auth|::FilesystemContentRead
         terminates? {
-        transition pos < dst.length {
-            true -> blocks? read_more(file, dst, pos),
-            false -> pos
+        transition position < destination.length {
+            true -> blocks? read_more(file, destination, position),
+            false -> position
         }
     }
 
     machine read_more(
         file: |fs|::File,
-        dst: @mutable [u8],
-        pos: u64
+        destination: @mutable [u8],
+        position: u64
     ) -> u64
-        requires pos < dst.length
+        requires position < destination.length
         blocks?
         reaches |fs_auth|::FilesystemContentRead
         terminates? {
-        let cap: u64 = dst.length;
-        let rem: u64 = cap - pos;
-        let res: |fs|::IoResult = blocks? |fs|::Filesystem::read(file, @mutable dst[pos..cap], rem);
-        match res {
+        let capacity: u64 = destination.length;
+        let remaining: u64 = capacity - position;
+        let outcome: |fs|::IoResult = blocks? |fs|::Filesystem::read(file, @mutable destination[position..capacity], remaining);
+        match outcome {
             |fs|::IoResult::Ok { count } -> {
                 transition count == 0u64 {
-                    true -> pos,
+                    true -> position,
                     false -> {
-                        transition count <= rem {
-                            true -> blocks? read_loop(file, dst, pos + count),
+                        transition count <= remaining {
+                            true -> blocks? read_loop(file, destination, position + count),
                             false -> 0u64
                         }
                     }
@@ -221,31 +221,31 @@ machine read_file_into(
 
 machine write_file_from(
     path: @[u8],
-    src: @[u8],
-    len: u64
+    source: @[u8],
+    byte_length: u64
 ) -> bool8
-    requires len <= src.length
+    requires byte_length <= source.length
     blocks?
     reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
     terminates? {
     transition |byte_obs|::no_nul(path) {
-        true -> blocks? do_create(path, src, len),
+        true -> blocks? do_create(path, source, byte_length),
         false -> false
     }
 
     machine do_create(
         path: @[u8],
-        src: @[u8],
-        len: u64
+        source: @[u8],
+        byte_length: u64
     ) -> bool8
-        requires |byte_obs|::no_nul(path) && len <= src.length
+        requires |byte_obs|::no_nul(path) && byte_length <= source.length
         blocks?
         reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
         terminates? {
-        let r: |fs|::OpenResult = blocks? |fs|::Filesystem::create(path as + |paths|::Path);
-        match r {
+        let range_value: |fs|::OpenResult = blocks? |fs|::Filesystem::create(path as + |paths|::Path);
+        match range_value {
             |fs|::OpenResult::Ok { file } -> {
-                let ok: bool8 = blocks? write_loop(file, src, 0u64, len);
+                let ok: bool8 = blocks? write_loop(file, source, 0u64, byte_length);
                 _ = blocks? |fs|::Filesystem::close(file);
                 ok
             },
@@ -255,36 +255,36 @@ machine write_file_from(
 
     machine write_loop(
         file: |fs|::File,
-        src: @[u8],
-        pos: u64,
-        len: u64
+        source: @[u8],
+        position: u64,
+        byte_length: u64
     ) -> bool8
-        requires pos <= len && len <= src.length
+        requires position <= byte_length && byte_length <= source.length
         blocks?
         reaches |fs_auth|::FilesystemContentWrite
         terminates? {
-        transition pos < len {
-            true -> blocks? write_more(file, src, pos, len),
+        transition position < byte_length {
+            true -> blocks? write_more(file, source, position, byte_length),
             false -> true
         }
     }
 
     machine write_more(
         file: |fs|::File,
-        src: @[u8],
-        pos: u64,
-        len: u64
+        source: @[u8],
+        position: u64,
+        byte_length: u64
     ) -> bool8
-        requires pos < len && len <= src.length
+        requires position < byte_length && byte_length <= source.length
         blocks?
         reaches |fs_auth|::FilesystemContentWrite
         terminates? {
-        let rem: u64 = len - pos;
-        let res: |fs|::IoResult = blocks? |fs|::Filesystem::write(file, @src[pos..len]);
-        match res {
+        let remaining: u64 = byte_length - position;
+        let outcome: |fs|::IoResult = blocks? |fs|::Filesystem::write(file, @source[position..byte_length]);
+        match outcome {
             |fs|::IoResult::Ok { count } -> {
-                transition count > 0u64 && count <= rem {
-                    true -> blocks? write_loop(file, src, pos + count, len),
+                transition count > 0u64 && count <= remaining {
+                    true -> blocks? write_loop(file, source, position + count, byte_length),
                     false -> false
                 }
             },
@@ -294,50 +294,50 @@ machine write_file_from(
 }
 
 machine run_codec_once(
-    op: u64,
-    src: @[u8],
+    operation: u64,
+    source: @[u8],
     src_len: u64,
     out: @mutable [u8],
     scratch_a: @mutable [u8],
     scratch_b: @mutable [u8]
 ) -> u64
-    requires src_len <= src.length
-        && src.length <= 1073741824u64
+    requires src_len <= source.length
+        && source.length <= 1073741824u64
         && out.length <= 1073741824u64
         && scratch_a.length <= 1073741824u64
         && scratch_b.length <= 1073741824u64
     terminates? {
-    let lim: |layout|::Limits = |layout|::Limits {
+    let limit: |layout|::Limits = |layout|::Limits {
         max_width: 4096u32,
         max_height: 4096u32,
         max_pixels: 16777216u64,
         max_memory: 134217728u64
     };
-    let in_slice: @[u8] = @src[0u64..src_len];
-    transition op {
+    let in_slice: @[u8] = @source[0u64..src_len];
+    transition operation {
         1u64 -> {
-            let r: |png|::EncodeResult = |png|::encode_8bit(in_slice, 1920u32, 1080u32, 6u8, scratch_a, out);
-            match r.status == |layout|::STATUS_OK {
-                true -> r.bytes_written,
+            let range_value: |png|::EncodeResult = |png|::encode_8bit(in_slice, 1920u32, 1080u32, 6u8, scratch_a, out);
+            match range_value.status == |layout|::STATUS_OK {
+                true -> range_value.bytes_written,
                 false -> 0u64
             }
         },
         2u64 -> {
-            let r: |png|::DecodeResult = |png|::decode(in_slice, scratch_a, scratch_b, out, lim);
-            match r.status == |layout|::STATUS_OK {
-                true -> r.bytes_written,
+            let right_value: |png|::DecodeResult = |png|::decode(in_slice, scratch_a, scratch_b, out, limit);
+            match right_value.status == |layout|::STATUS_OK {
+                true -> right_value.bytes_written,
                 false -> 0u64
             }
         },
         3u64 -> {
-            let r: |webp|::LosslessRgbaResult = |vp8l|::decode_lossless_rgba(in_slice, scratch_a, scratch_b, out, lim);
-            match r.status == |layout|::STATUS_OK {
-                true -> r.bytes_written,
+            let row: |webp|::LosslessRgbaResult = |vp8l|::decode_lossless_rgba(in_slice, scratch_a, scratch_b, out, limit);
+            match row.status == |layout|::STATUS_OK {
+                true -> row.bytes_written,
                 false -> 0u64
             }
         },
         4u64 -> {
-            let info: |jpeg_types|::JpegImageInfo = |jpeg|::decode_to(in_slice, lim, |layout|::PixelFormat::Rgba8, false, out, scratch_a);
+            let info: |jpeg_types|::JpegImageInfo = |jpeg|::decode_to(in_slice, limit, |layout|::PixelFormat::Rgba8, false, out, scratch_a);
             match info.status == |layout|::STATUS_OK {
                 true -> info.out_bytes,
                 false -> 0u64
@@ -357,52 +357,61 @@ machine run_flac_enc(
     mutable planes: [i64; 8192];
     mutable work: [i64; 8192];
     mutable residual: [i64; 4096];
-    let r: |flac|::Result = |flac_stream|::fixed_stereo(in_slice, 16u32, 48000u32, 4u8, @mutable planes[..], @mutable work[..], @mutable residual[..], out);
-    match r.status == |layout|::STATUS_OK {
-        true -> r.bytes,
+    let range_value: |flac|::Result = |flac_stream|::fixed_stereo(
+        in_slice,
+        16u32,
+        48000u32,
+        4u8,
+        @mutable planes[..],
+        @mutable work[..],
+        @mutable residual[..],
+        out
+    );
+    match range_value.status == |layout|::STATUS_OK {
+        true -> range_value.bytes,
         false -> 0u64
     }
 }
 
 machine run_iters(
-    op: u64,
+    operation: u64,
     iters: u64,
-    src: @[u8],
+    source: @[u8],
     src_len: u64,
     out: @mutable [u8],
     scratch_a: @mutable [u8],
     scratch_b: @mutable [u8]
 ) -> u64
-    requires src_len <= src.length
-        && src.length <= 1073741824u64
+    requires src_len <= source.length
+        && source.length <= 1073741824u64
         && out.length <= 1073741824u64
         && scratch_a.length <= 1073741824u64
         && scratch_b.length <= 1073741824u64
     terminates? {
-    loop_i(op, 0u64, iters, 0u64, src, src_len, out, scratch_a, scratch_b)
+    loop_i(operation, 0u64, iters, 0u64, source, src_len, out, scratch_a, scratch_b)
 
     machine loop_i(
-        op: u64,
-        i: u64,
+        operation: u64,
+        index: u64,
         iters: u64,
         last_n: u64,
-        src: @[u8],
+        source: @[u8],
         src_len: u64,
         out: @mutable [u8],
         scratch_a: @mutable [u8],
         scratch_b: @mutable [u8]
     ) -> u64
-        requires src_len <= src.length
-            && src.length <= 1073741824u64
+        requires src_len <= source.length
+            && source.length <= 1073741824u64
             && out.length <= 1073741824u64
             && scratch_a.length <= 1073741824u64
             && scratch_b.length <= 1073741824u64
         terminates? {
-        transition i < iters {
+        transition index < iters {
             true -> {
-                let n: u64 = run_codec_once(op, src, src_len, out, scratch_a, scratch_b);
-                transition n > 0u64 {
-                    true -> loop_i(op, i + 1u64, iters, n, src, src_len, out, scratch_a, scratch_b),
+                let count: u64 = run_codec_once(operation, source, src_len, out, scratch_a, scratch_b);
+                transition count > 0u64 {
+                    true -> loop_i(operation, index + 1u64, iters, count, source, src_len, out, scratch_a, scratch_b),
                     false -> 0u64
                 }
             },
@@ -449,9 +458,9 @@ public machine main()
         let out_tok: |h|::ArgToken = args.items[4u64];
         transition op_tok.len <= |h|::ARG_CAP && in_tok.len > 0u64 && in_tok.len <= |h|::ARG_CAP && out_tok.len > 0u64 && out_tok.len <= |h|::ARG_CAP {
             true -> {
-                let op: u64 = parse_op(@op_tok.bytes[0u64..op_tok.len]);
-                transition op > 0u64 {
-                    true -> blocks? alloc_src(op, iters, @in_tok.bytes[0u64..in_tok.len], @out_tok.bytes[0u64..out_tok.len]),
+                let operation: u64 = parse_op(@op_tok.bytes[0u64..op_tok.len]);
+                transition operation > 0u64 {
+                    true -> blocks? alloc_src(operation, iters, @in_tok.bytes[0u64..in_tok.len], @out_tok.bytes[0u64..out_tok.len]),
                     false -> fail_exit(2i32)
                 }
             },
@@ -460,7 +469,7 @@ public machine main()
     }
 
     machine alloc_src(
-        op: u64,
+        operation: u64,
         iters: u64,
         in_path: @[u8],
         out_path: @[u8]
@@ -471,13 +480,13 @@ public machine main()
         crashes? Abort
         terminates? {
         transition |pages|::allocate_bytes(ARENA_BYTES) {
-            |pages|::ZeroedAllocation::Ready { storage } -> blocks? got_src(op, iters, in_path, out_path, move storage),
+            |pages|::ZeroedAllocation::Ready { storage } -> blocks? got_src(operation, iters, in_path, out_path, move storage),
             |pages|::ZeroedAllocation::Failed -> fail_exit(3i32)
         }
     }
 
     machine got_src(
-        op: u64,
+        operation: u64,
         iters: u64,
         in_path: @[u8],
         out_path: @[u8],
@@ -492,7 +501,7 @@ public machine main()
         let src_slice: @mutable [u8] = |pages|::as_mut_slice::<u8>(@mutable src_storage);
         let src_len: u64 = blocks? read_file_into(in_path, src_slice);
         let exit_code: i32 = match src_len > 0u64 && src_len <= src_slice.length && src_slice.length <= 1073741824u64 {
-            true -> blocks? alloc_dst(op, iters, out_path, src_slice, src_len),
+            true -> blocks? alloc_dst(operation, iters, out_path, src_slice, src_len),
             false -> 4i32
         };
         |pages|::release_plain::<u8>(move src_storage);
@@ -500,33 +509,33 @@ public machine main()
     }
 
     machine alloc_dst(
-        op: u64,
+        operation: u64,
         iters: u64,
         out_path: @[u8],
-        src: @[u8],
+        source: @[u8],
         src_len: u64
     ) -> i32
-        requires src_len <= src.length && src.length <= 1073741824u64
+        requires src_len <= source.length && source.length <= 1073741824u64
         blocks?
         reaches |proc_auth|::StandardOutput + |time_host|::TimeHost + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |vm|::OsPageMemory
         crashes? Trap
         crashes? Abort
         terminates? {
         transition |pages|::allocate_bytes(ARENA_BYTES) {
-            |pages|::ZeroedAllocation::Ready { storage } -> blocks? got_dst(op, iters, out_path, src, src_len, move storage),
+            |pages|::ZeroedAllocation::Ready { storage } -> blocks? got_dst(operation, iters, out_path, source, src_len, move storage),
             |pages|::ZeroedAllocation::Failed -> 3i32
         }
     }
 
     machine got_dst(
-        op: u64,
+        operation: u64,
         iters: u64,
         out_path: @[u8],
-        src: @[u8],
+        source: @[u8],
         src_len: u64,
         dst_buffer: |pages|::PageBuffer<u8>
     ) -> i32
-        requires src_len <= src.length && src.length <= 1073741824u64
+        requires src_len <= source.length && source.length <= 1073741824u64
         blocks?
         reaches |proc_auth|::StandardOutput + |time_host|::TimeHost + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |vm|::OsPageMemory
         crashes? Trap
@@ -535,7 +544,7 @@ public machine main()
         mutable dst_storage: |pages|::PageBuffer<u8> = move dst_buffer;
         let dst_slice: @mutable [u8] = |pages|::as_mut_slice::<u8>(@mutable dst_storage);
         let exit_code: i32 = match dst_slice.length <= 1073741824u64 {
-            true -> blocks? alloc_sa(op, iters, out_path, src, src_len, dst_slice),
+            true -> blocks? alloc_sa(operation, iters, out_path, source, src_len, dst_slice),
             false -> 3i32
         };
         |pages|::release_plain::<u8>(move dst_storage);
@@ -543,35 +552,35 @@ public machine main()
     }
 
     machine alloc_sa(
-        op: u64,
+        operation: u64,
         iters: u64,
         out_path: @[u8],
-        src: @[u8],
+        source: @[u8],
         src_len: u64,
         out: @mutable [u8]
     ) -> i32
-        requires src_len <= src.length && src.length <= 1073741824u64 && out.length <= 1073741824u64
+        requires src_len <= source.length && source.length <= 1073741824u64 && out.length <= 1073741824u64
         blocks?
         reaches |proc_auth|::StandardOutput + |time_host|::TimeHost + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |vm|::OsPageMemory
         crashes? Trap
         crashes? Abort
         terminates? {
         transition |pages|::allocate_bytes(SCRATCH_BYTES) {
-            |pages|::ZeroedAllocation::Ready { storage } -> blocks? got_sa(op, iters, out_path, src, src_len, out, move storage),
+            |pages|::ZeroedAllocation::Ready { storage } -> blocks? got_sa(operation, iters, out_path, source, src_len, out, move storage),
             |pages|::ZeroedAllocation::Failed -> 3i32
         }
     }
 
     machine got_sa(
-        op: u64,
+        operation: u64,
         iters: u64,
         out_path: @[u8],
-        src: @[u8],
+        source: @[u8],
         src_len: u64,
         out: @mutable [u8],
         scratch_a_buffer: |pages|::PageBuffer<u8>
     ) -> i32
-        requires src_len <= src.length && src.length <= 1073741824u64 && out.length <= 1073741824u64
+        requires src_len <= source.length && source.length <= 1073741824u64 && out.length <= 1073741824u64
         blocks?
         reaches |proc_auth|::StandardOutput + |time_host|::TimeHost + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |vm|::OsPageMemory
         crashes? Trap
@@ -580,7 +589,7 @@ public machine main()
         mutable scratch_a_storage: |pages|::PageBuffer<u8> = move scratch_a_buffer;
         let scratch_a_slice: @mutable [u8] = |pages|::as_mut_slice::<u8>(@mutable scratch_a_storage);
         let exit_code: i32 = match scratch_a_slice.length <= 1073741824u64 {
-            true -> blocks? alloc_sb(op, iters, out_path, src, src_len, out, scratch_a_slice),
+            true -> blocks? alloc_sb(operation, iters, out_path, source, src_len, out, scratch_a_slice),
             false -> 3i32
         };
         |pages|::release_plain::<u8>(move scratch_a_storage);
@@ -588,37 +597,37 @@ public machine main()
     }
 
     machine alloc_sb(
-        op: u64,
+        operation: u64,
         iters: u64,
         out_path: @[u8],
-        src: @[u8],
+        source: @[u8],
         src_len: u64,
         out: @mutable [u8],
         sa: @mutable [u8]
     ) -> i32
-        requires src_len <= src.length && src.length <= 1073741824u64 && out.length <= 1073741824u64 && sa.length <= 1073741824u64
+        requires src_len <= source.length && source.length <= 1073741824u64 && out.length <= 1073741824u64 && sa.length <= 1073741824u64
         blocks?
         reaches |proc_auth|::StandardOutput + |time_host|::TimeHost + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |vm|::OsPageMemory
         crashes? Trap
         crashes? Abort
         terminates? {
         transition |pages|::allocate_bytes(SCRATCH_BYTES) {
-            |pages|::ZeroedAllocation::Ready { storage } -> blocks? got_sb(op, iters, out_path, src, src_len, out, sa, move storage),
+            |pages|::ZeroedAllocation::Ready { storage } -> blocks? got_sb(operation, iters, out_path, source, src_len, out, sa, move storage),
             |pages|::ZeroedAllocation::Failed -> 3i32
         }
     }
 
     machine got_sb(
-        op: u64,
+        operation: u64,
         iters: u64,
         out_path: @[u8],
-        src: @[u8],
+        source: @[u8],
         src_len: u64,
         out: @mutable [u8],
         sa: @mutable [u8],
         scratch_b_buffer: |pages|::PageBuffer<u8>
     ) -> i32
-        requires src_len <= src.length && src.length <= 1073741824u64 && out.length <= 1073741824u64 && sa.length <= 1073741824u64
+        requires src_len <= source.length && source.length <= 1073741824u64 && out.length <= 1073741824u64 && sa.length <= 1073741824u64
         blocks?
         reaches |proc_auth|::StandardOutput + |time_host|::TimeHost + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |vm|::OsPageMemory
         crashes? Trap
@@ -627,7 +636,7 @@ public machine main()
         mutable scratch_b_storage: |pages|::PageBuffer<u8> = move scratch_b_buffer;
         let scratch_b_slice: @mutable [u8] = |pages|::as_mut_slice::<u8>(@mutable scratch_b_storage);
         let exit_code: i32 = match scratch_b_slice.length <= 1073741824u64 {
-            true -> blocks? run_and_report(op, iters, out_path, src, src_len, out, sa, scratch_b_slice),
+            true -> blocks? run_and_report(operation, iters, out_path, source, src_len, out, sa, scratch_b_slice),
             false -> 3i32
         };
         |pages|::release_plain::<u8>(move scratch_b_storage);
@@ -635,38 +644,42 @@ public machine main()
     }
 
     machine run_and_report(
-        op: u64,
+        operation: u64,
         iters: u64,
         out_path: @[u8],
-        src: @[u8],
+        source: @[u8],
         src_len: u64,
         out: @mutable [u8],
         sa: @mutable [u8],
         sb: @mutable [u8]
     ) -> i32
-        requires src_len <= src.length && src.length <= 1073741824u64 && out.length <= 1073741824u64 && sa.length <= 1073741824u64 && sb.length <= 1073741824u64
+        requires src_len <= source.length
+            && source.length <= 1073741824u64
+            && out.length <= 1073741824u64
+            && sa.length <= 1073741824u64
+            && sb.length <= 1073741824u64
         blocks?
         reaches |proc_auth|::StandardOutput + |time_host|::TimeHost + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
         terminates? {
         // 1 untimed warmup pass so VM pages are faulted in before timing.
-        let warm_n: u64 = run_codec_once(op, src, src_len, out, sa, sb);
+        let warm_n: u64 = run_codec_once(operation, source, src_len, out, sa, sb);
         transition warm_n > 0u64 {
             true -> {
                 let start: |time|::Instant = |time|::instant_now();
-                let out_n: u64 = run_iters(op, iters, src, src_len, out, sa, sb);
+                let out_n: u64 = run_iters(operation, iters, source, src_len, out, sa, sb);
                 let elapsed: |time|::Duration = |time|::elapsed_since(start);
                 transition out_n > 0u64 && out_n <= out.length {
                     true -> {
                         let dt_ns: u64 = |h|::duration_to_ns(elapsed.seconds, elapsed.subsecond_nanoseconds);
                         let ck: u64 = fnv1a_bytes(out, out_n);
-                        let raw_per_iter: u64 = match op == OP_PNG_ENC || op == OP_FLAC_ENC {
+                        let raw_per_iter: u64 = match operation == OP_PNG_ENC || operation == OP_FLAC_ENC {
                             true -> src_len,
                             false -> out_n
                         };
                         let total_bytes: u64 in |numeric_policy|::Saturating = (raw_per_iter as + |numeric_policy|::Saturating) * (iters as + |numeric_policy|::Saturating);
                         let wrote: bool8 = blocks? write_file_from(out_path, out, out_n);
                         mutable line: |h|::TextBuf;
-                        |h|::buf_push_bytes(@mutable line, op_name(op));
+                        |h|::buf_push_bytes(@mutable line, op_name(operation));
                         |h|::buf_push(@mutable line, 9u8);
                         |h|::buf_push_u64(@mutable line, total_bytes as - |numeric_policy|::Saturating);
                         |h|::buf_push(@mutable line, 9u8);

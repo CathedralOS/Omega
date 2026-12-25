@@ -8,9 +8,9 @@ machine compute_local(
 ) -> i32
     requires lhs >= 15 && lhs <= 40 && rhs >= 25 && rhs <= 51 {
     let sum: u64 = lhs + rhs;
-    let s: u64 = sum;
-    let headroom: u64 = 90u64 - s;
-    let margin: u64 = s - 40u64;
+    let slice: u64 = sum;
+    let headroom: u64 = 90u64 - slice;
+    let margin: u64 = slice - 40u64;
     0i32
 }
 

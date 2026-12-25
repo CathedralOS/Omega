@@ -232,13 +232,13 @@ public machine is_checked_omega_path(
             transition remaining > 0u64 {
                 false -> true,
                 true -> {
-                    let pos: u64 = offset +| index;
-                    match pos < path.length {
+                    let position: u64 = offset +| index;
+                    match position < path.length {
                         false -> false,
                         true -> {
-                            let actual: u8 = match path[pos] == 92u8 {
+                            let actual: u8 = match path[position] == 92u8 {
                                 true -> 47u8,
-                                false -> path[pos]
+                                false -> path[position]
                             };
                             match actual == needle[index] {
                                 true -> matches_at(path, needle, offset, index + 1u64, remaining - 1u64),

@@ -475,19 +475,19 @@ public machine test_sorted_schema_bsearch_and_stable_target_facts_heapsort()
 
     machine init_reverse_dup_facts(
         out: @mutable [|lay|::TargetFactsRow],
-        idx: u64
+        index: u64
     )
         requires out.length == 32u64
-        requires idx <= 32u64
-        terminates by 32u64 - idx {
-        match idx < 32u64 {
+        requires index <= 32u64
+        terminates by 32u64 - index {
+        match index < 32u64 {
             false -> {},
             true -> {
-                match idx < 24u64 {
+                match index < 24u64 {
                     true -> {
                         // First 24 rows: target_ids 24 down to 1 with pointer_size = 8.
-                        out[idx] = |lay|::TargetFactsRow {
-                            target_id: 24u64 - idx,
+                        out[index] = |lay|::TargetFactsRow {
+                            target_id: 24u64 - index,
                             pointer_size: 8u64,
                             pointer_alignment: 8u64,
                             case_tag_size: 4u64,
@@ -497,8 +497,8 @@ public machine test_sorted_schema_bsearch_and_stable_target_facts_heapsort()
                     },
                     false -> {
                         // Trailing 8 rows: duplicate target_ids 1..8 with sentinel pointer_size = 99.
-                        out[idx] = |lay|::TargetFactsRow {
-                            target_id: (idx - 24u64) + 1u64,
+                        out[index] = |lay|::TargetFactsRow {
+                            target_id: (index - 24u64) + 1u64,
                             pointer_size: 99u64,
                             pointer_alignment: 8u64,
                             case_tag_size: 4u64,
@@ -507,7 +507,7 @@ public machine test_sorted_schema_bsearch_and_stable_target_facts_heapsort()
                         };
                     }
                 };
-                init_reverse_dup_facts(out, idx + 1u64)
+                init_reverse_dup_facts(out, index + 1u64)
             }
         }
     }

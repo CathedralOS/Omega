@@ -22,8 +22,8 @@ trait IndexSemiring {
 // Both selected operations are constant three: normalization consumes the laws the
 // conformance proves, not integer arithmetic.
 machine plus_index(
-    a: u64,
-    b: u64
+    left: u64,
+    right: u64
 ) -> u64
     ensures result == 3 {
     transition {
@@ -32,8 +32,8 @@ machine plus_index(
 }
 
 machine times_index(
-    a: u64,
-    b: u64
+    left: u64,
+    right: u64
 ) -> u64
     ensures result == 3 {
     transition {
@@ -43,19 +43,19 @@ machine times_index(
 
 Canonical satisfies IndexSemiring {
     machine add(
-        a: u64,
-        b: u64
+        left: u64,
+        right: u64
     ) -> u64
         ensures result == 3 {
-        plus_index(a, b)
+        plus_index(left, right)
     }
 
     machine multiply(
-        a: u64,
-        b: u64
+        left: u64,
+        right: u64
     ) -> u64
         ensures result == 3 {
-        times_index(a, b)
+        times_index(left, right)
     }
 }
 

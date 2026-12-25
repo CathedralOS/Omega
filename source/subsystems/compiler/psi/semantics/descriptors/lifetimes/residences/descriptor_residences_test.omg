@@ -26,16 +26,16 @@ public machine arrivals_step_matching_and_bindings_test()
     let elem1: |arrivals|::ContentsStepRow = |arrivals|::ContentsStepRow { kind: |arrivals|::STEP_ELEMENT, id_or_index: 10u64 };
     let elem1_b: |arrivals|::ContentsStepRow = |arrivals|::ContentsStepRow { kind: |arrivals|::STEP_ELEMENT, id_or_index: 10u64 };
     let elem2: |arrivals|::ContentsStepRow = |arrivals|::ContentsStepRow { kind: |arrivals|::STEP_ELEMENT, id_or_index: 20u64 };
-    let idx0: |arrivals|::ContentsStepRow = |arrivals|::ContentsStepRow { kind: |arrivals|::STEP_ADDR_FIXED_INDEX, id_or_index: 0u64 };
+    let first_index: |arrivals|::ContentsStepRow = |arrivals|::ContentsStepRow { kind: |arrivals|::STEP_ADDR_FIXED_INDEX, id_or_index: 0u64 };
     let field0: |arrivals|::ContentsStepRow = |arrivals|::ContentsStepRow { kind: |arrivals|::STEP_ADDR_FIELD, id_or_index: 0u64 };
 
     assert_true(|arrivals|::contents_step_may_match(elem1, elem1_b));
     assert_true(!|arrivals|::contents_step_may_match(elem1, elem2));
-    assert_true(|arrivals|::contents_step_may_match(elem1, idx0));
-    assert_true(|arrivals|::contents_step_may_match(idx0, elem1));
+    assert_true(|arrivals|::contents_step_may_match(elem1, first_index));
+    assert_true(|arrivals|::contents_step_may_match(first_index, elem1));
     assert_true(!|arrivals|::contents_step_may_match(elem1, field0));
     assert_true(|arrivals|::contents_step_may_match(field0, field0));
-    assert_true(!|arrivals|::contents_step_may_match(idx0, field0));
+    assert_true(!|arrivals|::contents_step_may_match(first_index, field0));
 
     assert_true(|arrivals|::flow_source_has_exact_location(|arrivals|::SRC_LOCATION));
     assert_true(!|arrivals|::flow_source_has_exact_location(|arrivals|::SRC_CONTENTS));

@@ -2,11 +2,11 @@
 // Expected exit: 0
 
 machine shift_root(
-    val: u64,
+    value: u64,
     shift: u32
 ) -> u64
-    requires val >= 25 && val <= 25 && shift == 2 {
-    let shifted: u64 = val << shift;
+    requires value >= 25 && value <= 25 && shift == 2 {
+    let shifted: u64 = value << shift;
     shifted - 100u64
 }
 

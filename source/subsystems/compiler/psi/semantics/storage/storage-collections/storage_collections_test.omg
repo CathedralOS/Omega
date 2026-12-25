@@ -155,14 +155,14 @@ public machine owned_sequence_bounds_and_regions_test()
     let zr: |seq|::SeqBoundRow = |seq|::SeqBoundRow { type_id: 0u64, max_length: 0u64 };
     mutable out: [|seq|::SeqBoundRow; 4] = [zr, zr, zr, zr];
 
-    let res: |seq|::SeqBoundsResult = |seq|::closed_owned_sequence_bounds(
+    let outcome: |seq|::SeqBoundsResult = |seq|::closed_owned_sequence_bounds(
         @types[..],
         @ops[..],
         @mutable has_bound[..],
         @mutable max_bound[..],
         @mutable out[..]
     );
-    assert_true(res.error == |seq|::SEQ_OK && res.count == 2u64);
+    assert_true(outcome.error == |seq|::SEQ_OK && outcome.count == 2u64);
     assert_true(out[0u64].type_id == 10u64 && out[0u64].max_length == 5u64);
     assert_true(out[1u64].type_id == 20u64 && out[1u64].max_length == 9u64);
 

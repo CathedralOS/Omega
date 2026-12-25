@@ -108,7 +108,7 @@ public machine test_assembly_versions_and_returns(
         result_home_starts_with_authored: true,
         calling_plan_admits_direct_reg: true
     };
-    let res: |ar|::ScalarReturnBindResult = |ar|::bind_scalar_assembly_return(
+    let outcome: |ar|::ScalarReturnBindResult = |ar|::bind_scalar_assembly_return(
         summary,
         0u64,
         @blocks[0u64..2u64],
@@ -120,7 +120,7 @@ public machine test_assembly_versions_and_returns(
         @mutable bufs.incoming[..],
         @mutable bufs.arrived[..]
     );
-    require_true(res.status == |ar|::ASM_BIND_OK && res.result_view == 1u32 && res.version_count == 2u64);
+    require_true(outcome.status == |ar|::ASM_BIND_OK && outcome.result_view == 1u32 && outcome.version_count == 2u64);
     require_true(bufs.versions[0u64].edge_id == 500u64 && bufs.versions[0u64].immediate_value == 42u64);
     require_true(bufs.versions[1u64].edge_id == 501u64 && bufs.versions[1u64].value_id == 10u64 && bufs.versions[1u64].operation_id == 100u64
         && bufs.versions[1u64].immediate_value == 42u64);
@@ -348,7 +348,7 @@ public machine test_derive_target_reach_providers_callbacks_and_wasm(
     let helpers: [|es|::ScopeInstalledHelper; 1] = [|es|::ScopeInstalledHelper { machine_id: 99u64, op_id: 99u64, helper_entry_machine: 0u64 }];
     let empty_u64: [u64; 1] = [0u64];
 
-    let r: |es|::ScopeDeriveResult = |es|::derive_target_reach(
+    let range_value: |es|::ScopeDeriveResult = |es|::derive_target_reach(
         |tp|::ARCH_X86_64,
         1u64,
         @empty_u64[0u64..0u64],
@@ -369,15 +369,21 @@ public machine test_derive_target_reach_providers_callbacks_and_wasm(
         @mutable bufs.callbacks[..],
         @mutable bufs.selected[..]
     );
-    require_true(r.status == |es|::SCOPE_OK && r.selected_candidate_count == 1u64 && r.prepared_worker_count == 1u64);
-    require_true(r.reach.machine_count == 5u64 && r.reach.boundary_count == 2u64 && r.reach.callback_count == 1u64);
-    require_true(|ner|::contains_id(@bufs.machines[..], r.reach.machine_count, 1u64) && |ner|::contains_id(@bufs.machines[..], r.reach.machine_count, 2u64)
-        && |ner|::contains_id(@bufs.machines[..], r.reach.machine_count, 3u64) && |ner|::contains_id(@bufs.machines[..], r.reach.machine_count, 4u64)
-        && |ner|::contains_id(@bufs.machines[..], r.reach.machine_count, 5u64));
-    require_true(!|ner|::contains_id(@bufs.machines[..], r.reach.machine_count, 6u64));
-    require_true(|ner|::contains_id(@bufs.boundaries[..], r.reach.boundary_count, 100u64) && |ner|::contains_id(
+    require_true(range_value.status == |es|::SCOPE_OK && range_value.selected_candidate_count == 1u64 && range_value.prepared_worker_count == 1u64);
+    require_true(range_value.reach.machine_count == 5u64 && range_value.reach.boundary_count == 2u64 && range_value.reach.callback_count == 1u64);
+    require_true(|ner|::contains_id(@bufs.machines[..], range_value.reach.machine_count, 1u64) && |ner|::contains_id(
+        @bufs.machines[..],
+        range_value.reach.machine_count,
+        2u64
+    ) && |ner|::contains_id(@bufs.machines[..], range_value.reach.machine_count, 3u64) && |ner|::contains_id(
+        @bufs.machines[..],
+        range_value.reach.machine_count,
+        4u64
+    ) && |ner|::contains_id(@bufs.machines[..], range_value.reach.machine_count, 5u64));
+    require_true(!|ner|::contains_id(@bufs.machines[..], range_value.reach.machine_count, 6u64));
+    require_true(|ner|::contains_id(@bufs.boundaries[..], range_value.reach.boundary_count, 100u64) && |ner|::contains_id(
         @bufs.boundaries[..],
-        r.reach.boundary_count,
+        range_value.reach.boundary_count,
         200u64
     ));
 
@@ -726,24 +732,24 @@ machine init_24_edge_bindings_loop(
     block_params: @mutable [u64],
     exit_regs: @mutable [u32],
     term_args: @mutable [u64],
-    idx: u64
+    index: u64
 )
-    requires ops.length == 24u64 && block_params.length == 24u64 && exit_regs.length == 24u64 && term_args.length == 24u64 && idx <= 24u64
-    terminates by 24u64 - idx {
-    transition idx < 24u64 {
+    requires ops.length == 24u64 && block_params.length == 24u64 && exit_regs.length == 24u64 && term_args.length == 24u64 && index <= 24u64
+    terminates by 24u64 - index {
+    transition index < 24u64 {
         false -> {},
         true -> {
-            ops[idx] = |av|::AsmOpDesc {
-                op_id: 1000u64 + idx,
+            ops[index] = |av|::AsmOpDesc {
+                op_id: 1000u64 + index,
                 is_int_const: true,
                 has_scalar_result: true,
-                result_value_id: 100u64 + idx,
-                literal_value: 500u64 + idx
+                result_value_id: 100u64 + index,
+                literal_value: 500u64 + index
             };
-            block_params[idx] = 200u64 + idx;
-            exit_regs[idx] = 33u32;
-            term_args[idx] = 100u64 + idx;
-            init_24_edge_bindings_loop(ops, block_params, exit_regs, term_args, idx + 1u64)
+            block_params[index] = 200u64 + index;
+            exit_regs[index] = 33u32;
+            term_args[index] = 100u64 + index;
+            init_24_edge_bindings_loop(ops, block_params, exit_regs, term_args, index + 1u64)
         }
     }
 }
@@ -753,26 +759,26 @@ machine init_150_scope_chain_loop(
     ops: @mutable [|es|::ScopeOpDesc],
     boundaries: @mutable [|es|::ScopeBoundaryDesc],
     callbacks: @mutable [|es|::ScopeCallbackDesc],
-    idx: u64
+    index: u64
 )
-    requires machines.length == 150u64 && ops.length == 140u64 && boundaries.length == 140u64 && callbacks.length == 70u64 && idx <= 150u64
-    terminates by 150u64 - idx {
-    transition idx < 150u64 {
+    requires machines.length == 150u64 && ops.length == 140u64 && boundaries.length == 140u64 && callbacks.length == 70u64 && index <= 150u64
+    terminates by 150u64 - index {
+    transition index < 150u64 {
         false -> {},
         true -> {
             // Assign descending IDs (1000 - idx) so canonical sorting in derive_target_reach is exercised.
-            let mid: u64 = 1000u64 - idx;
-            let has_next: bool8 = idx + 1u64 < 150u64;
-            let has_op: bool8 = idx < 140u64;
+            let mid: u64 = 1000u64 - index;
+            let has_next: bool8 = index + 1u64 < 150u64;
+            let has_op: bool8 = index < 140u64;
             let op_start: u64 = match has_op {
-                true -> idx,
+                true -> index,
                 false -> 0u64
             };
             let op_end: u64 = match has_op {
-                true -> idx + 1u64,
+                true -> index + 1u64,
                 false -> 0u64
             };
-            machines[idx] = |es|::ScopeMachineDesc {
+            machines[index] = |es|::ScopeMachineDesc {
                 id: mid,
                 assembly_target_req: |ar|::REG_TARGET_ANY,
                 has_assembly_exit: false,
@@ -780,22 +786,22 @@ machine init_150_scope_chain_loop(
                 cleanup_machines_range: |es|::ScopeRange { start: 0u64, end: 0u64 },
                 has_term_callee: has_next,
                 term_callee: match has_next {
-                    true -> 1000u64 - (idx + 1u64),
+                    true -> 1000u64 - (index + 1u64),
                     false -> 0u64
                 },
                 has_term_ext_boundary: false,
                 term_ext_boundary: 0u64
             };
-            match idx < 140u64 {
+            match index < 140u64 {
                 true -> {
-                    let bid: u64 = 2000u64 - idx;
-                    boundaries[idx] = |es|::ScopeBoundaryDesc {
+                    let bid: u64 = 2000u64 - index;
+                    boundaries[index] = |es|::ScopeBoundaryDesc {
                         id: bid,
                         is_prepared_worker: false,
                         worker_entry_machine: 0u64
                     };
-                    ops[idx] = |es|::ScopeOpDesc {
-                        op_id: 3000u64 + idx,
+                    ops[index] = |es|::ScopeOpDesc {
+                        op_id: 3000u64 + index,
                         kind: |es|::OP_BOUNDARY_CALL,
                         target_id: bid,
                         descriptor_valid: true
@@ -803,18 +809,18 @@ machine init_150_scope_chain_loop(
                 },
                 false -> {}
             };
-            match idx < 70u64 {
+            match index < 70u64 {
                 true -> {
-                    callbacks[idx] = |es|::ScopeCallbackDesc {
+                    callbacks[index] = |es|::ScopeCallbackDesc {
                         registrar_machine: mid,
-                        registrar_op: 3000u64 + idx,
-                        application_index: idx as u32,
-                        thunk_entry_machine: 1000u64 - (idx + 1u64)
+                        registrar_op: 3000u64 + index,
+                        application_index: index as u32,
+                        thunk_entry_machine: 1000u64 - (index + 1u64)
                     };
                 },
                 false -> {}
             };
-            init_150_scope_chain_loop(machines, ops, boundaries, callbacks, idx + 1u64)
+            init_150_scope_chain_loop(machines, ops, boundaries, callbacks, index + 1u64)
         }
     }
 }

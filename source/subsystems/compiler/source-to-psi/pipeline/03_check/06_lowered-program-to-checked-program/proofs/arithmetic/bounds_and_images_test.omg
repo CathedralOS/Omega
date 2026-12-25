@@ -1073,64 +1073,64 @@ public machine test_unbounded_bounds_and_images_slices()
     test_unbounded_settle_and_prove_slices();
 
     machine dirty_u64(
-        buf: @mutable [u64],
-        val: u64,
-        idx: u64
+        buffer: @mutable [u64],
+        value: u64,
+        index: u64
     )
-        requires idx <= buf.length
-        terminates by buf.length - idx {
-        transition idx < buf.length {
+        requires index <= buffer.length
+        terminates by buffer.length - index {
+        transition index < buffer.length {
             true -> {
-                buf[idx] = val;
-                dirty_u64(buf, val, idx + 1u64)
+                buffer[index] = value;
+                dirty_u64(buffer, value, index + 1u64)
             },
             _ -> {}
         }
     }
 
     machine dirty_bool(
-        buf: @mutable [bool8],
-        val: bool8,
-        idx: u64
+        buffer: @mutable [bool8],
+        value: bool8,
+        index: u64
     )
-        requires idx <= buf.length
-        terminates by buf.length - idx {
-        transition idx < buf.length {
+        requires index <= buffer.length
+        terminates by buffer.length - index {
+        transition index < buffer.length {
             true -> {
-                buf[idx] = val;
-                dirty_bool(buf, val, idx + 1u64)
+                buffer[index] = value;
+                dirty_bool(buffer, value, index + 1u64)
             },
             _ -> {}
         }
     }
 
     machine dirty_exact(
-        buf: @mutable [|bounds_prover|::ExactInteger],
-        val: |bounds_prover|::ExactInteger,
-        idx: u64
+        buffer: @mutable [|bounds_prover|::ExactInteger],
+        value: |bounds_prover|::ExactInteger,
+        index: u64
     )
-        requires idx <= buf.length
-        terminates by buf.length - idx {
-        transition idx < buf.length {
+        requires index <= buffer.length
+        terminates by buffer.length - index {
+        transition index < buffer.length {
             true -> {
-                buf[idx] = val;
-                dirty_exact(buf, val, idx + 1u64)
+                buffer[index] = value;
+                dirty_exact(buffer, value, index + 1u64)
             },
             _ -> {}
         }
     }
 
     machine dirty_intervals(
-        buf: @mutable [|bounds_prover|::ExactInterval],
-        val: |bounds_prover|::ExactInterval,
-        idx: u64
+        buffer: @mutable [|bounds_prover|::ExactInterval],
+        value: |bounds_prover|::ExactInterval,
+        index: u64
     )
-        requires idx <= buf.length
-        terminates by buf.length - idx {
-        transition idx < buf.length {
+        requires index <= buffer.length
+        terminates by buffer.length - index {
+        transition index < buffer.length {
             true -> {
-                buf[idx] = val;
-                dirty_intervals(buf, val, idx + 1u64)
+                buffer[index] = value;
+                dirty_intervals(buffer, value, index + 1u64)
             },
             _ -> {}
         }
@@ -1532,15 +1532,15 @@ public machine test_unbounded_bounds_and_images_slices()
 
         machine init_carriers(
             carriers: @mutable [|bounds_prover|::IntegerCarrierSpec],
-            c: |bounds_prover|::IntegerCarrierSpec,
-            idx: u64
+            count: |bounds_prover|::IntegerCarrierSpec,
+            index: u64
         )
-            requires idx <= carriers.length
-            terminates by carriers.length - idx {
-            transition idx < carriers.length {
+            requires index <= carriers.length
+            terminates by carriers.length - index {
+            transition index < carriers.length {
                 true -> {
-                    carriers[idx] = c;
-                    init_carriers(carriers, c, idx + 1u64)
+                    carriers[index] = count;
+                    init_carriers(carriers, count, index + 1u64)
                 },
                 _ -> {}
             }
@@ -1548,15 +1548,15 @@ public machine test_unbounded_bounds_and_images_slices()
 
         machine init_value_nodes(
             nodes: @mutable [|bounds_prover|::ArithTermNode],
-            c: |bounds_prover|::IntegerCarrierSpec,
-            idx: u64
+            count: |bounds_prover|::IntegerCarrierSpec,
+            index: u64
         )
-            requires nodes.length >= 70u64 && idx <= 70u64
-            terminates by 70u64 - idx {
-            transition idx < 70u64 {
+            requires nodes.length >= 70u64 && index <= 70u64
+            terminates by 70u64 - index {
+            transition index < 70u64 {
                 true -> {
-                    nodes[idx] = make_value_term(idx, c);
-                    init_value_nodes(nodes, c, idx + 1u64)
+                    nodes[index] = make_value_term(index, count);
+                    init_value_nodes(nodes, count, index + 1u64)
                 },
                 _ -> {}
             }
@@ -1564,16 +1564,16 @@ public machine test_unbounded_bounds_and_images_slices()
 
         machine init_pad_lits(
             nodes: @mutable [|bounds_prover|::ArithTermNode],
-            c: |bounds_prover|::IntegerCarrierSpec,
-            idx: u64,
+            count: |bounds_prover|::IntegerCarrierSpec,
+            index: u64,
             end_excl: u64
         )
-            requires idx <= end_excl && end_excl <= nodes.length
-            terminates by end_excl - idx {
-            transition idx < end_excl {
+            requires index <= end_excl && end_excl <= nodes.length
+            terminates by end_excl - index {
+            transition index < end_excl {
                 true -> {
-                    nodes[idx] = make_literal_term(|bounds_prover|::exact_from_u64(idx), c);
-                    init_pad_lits(nodes, c, idx + 1u64, end_excl)
+                    nodes[index] = make_literal_term(|bounds_prover|::exact_from_u64(index), count);
+                    init_pad_lits(nodes, count, index + 1u64, end_excl)
                 },
                 _ -> {}
             }

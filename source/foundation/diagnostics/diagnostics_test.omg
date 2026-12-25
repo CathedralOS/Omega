@@ -122,10 +122,10 @@ public machine test_provision_limits_codes_and_retained_validation(
         crashes? Trap {
         transition form <= 10u8 {
             true -> {
-                let res: |prov|::TextWriteResult = |prov|::coverage_form_write_resource(form, scratch, 0u64);
-                require_true(res.ok && res.next_pos <= scratch.length);
-                match res.next_pos <= scratch.length {
-                    true -> require_true(|prov|::coverage_form_from_resource(@scratch[0u64..res.next_pos]) == form),
+                let outcome: |prov|::TextWriteResult = |prov|::coverage_form_write_resource(form, scratch, 0u64);
+                require_true(outcome.ok && outcome.next_pos <= scratch.length);
+                match outcome.next_pos <= scratch.length {
+                    true -> require_true(|prov|::coverage_form_from_resource(@scratch[0u64..outcome.next_pos]) == form),
                     _ -> require_true(false)
                 };
                 verify_all_coverage_forms(scratch, form + 1u8)
@@ -145,9 +145,9 @@ public machine test_refusal_kind_identities_across_families(
 
     let k_res: |rk|::RefusalKind = |rk|::refusal_kind_new(|rk|::REFUSAL_FAMILY_RESOLUTION, |rk|::REFUSAL_RESOLUTION_PRIVATE_DECLARATION_IN_PUBLIC_INTERFACE);
     require_true(|rk|::refusal_kind_is_some(k_res));
-    let r1: |rids|::IdentityCopyResult = |rk|::refusal_kind_write_identity(k_res, @mutable bufs.out[..], 0);
+    let second_value: |rids|::IdentityCopyResult = |rk|::refusal_kind_write_identity(k_res, @mutable bufs.out[..], 0);
     let exp1: [u8; 50] = "resolution:private_declaration_in_public_interface";
-    require_true(r1.ok && bytes_eq(@bufs.out[..], r1.next_pos, @exp1[..]));
+    require_true(second_value.ok && bytes_eq(@bufs.out[..], second_value.next_pos, @exp1[..]));
 
     // Out-of-range refusal code fails closed.
     let k_bad: |rk|::RefusalKind = |rk|::refusal_kind_new(|rk|::REFUSAL_FAMILY_CLI, 99u16);
@@ -247,21 +247,7 @@ public machine test_bounded_escaped_diagnostics_and_bracketed_names(
     crashes? Trap {
     // Escaped warning message with control characters and quotes.
     let message_pool: [u8; 15] = [
-        108u8,
-        105u8,
-        110u8,
-        101u8,
-        49u8,
-        10u8,
-        108u8,
-        105u8,
-        110u8,
-        101u8,
-        50u8,
-        9u8,
-        34u8,
-        92u8,
-        31u8
+        108u8, 105u8, 110u8, 101u8, 49u8, 10u8, 108u8, 105u8, 110u8, 101u8, 50u8, 9u8, 34u8, 92u8, 31u8
     ];
     let warning_diag: |diag|::Diagnostic = |diag|::diagnostic_warning(|st|::span_new(0u64, 15u64));
     let escaped_out: |txt|::FormatOut = |txt|::write_one_diagnostic(@message_pool[..], @warning_diag, @mutable bufs.out[..], 0u64);
@@ -690,41 +676,8 @@ public machine test_located_message_bounded_list_and_stage_batch_parity(
     let out_utf8: |txt|::FormatOut = |entry|::write_located_message(@utf8_path[..], |st|::span_new(0u64, 6u64), max_pos, "boom", @mutable bufs.out[..], 0u64);
     require_true(out_utf8.ok && out_utf8.next_pos == expected_len);
     let exp_utf8: [u8; 35] = [
-        0xCEu8,
-        0xB1u8,
-        46u8,
-        111u8,
-        109u8,
-        103u8,
-        58u8,
-        49u8,
-        56u8,
-        52u8,
-        52u8,
-        54u8,
-        55u8,
-        52u8,
-        52u8,
-        48u8,
-        55u8,
-        51u8,
-        55u8,
-        48u8,
-        57u8,
-        53u8,
-        53u8,
-        49u8,
-        54u8,
-        49u8,
-        53u8,
-        58u8,
-        48u8,
-        58u8,
-        32u8,
-        98u8,
-        111u8,
-        111u8,
-        109u8
+        0xCEu8, 0xB1u8, 46u8, 111u8, 109u8, 103u8, 58u8, 49u8, 56u8, 52u8, 52u8, 54u8, 55u8, 52u8, 52u8, 48u8, 55u8, 51u8, 55u8, 48u8, 57u8, 53u8, 53u8, 49u8,
+        54u8, 49u8, 53u8, 58u8, 48u8, 58u8, 32u8, 98u8, 111u8, 111u8, 109u8
     ];
     require_true(bytes_eq(@bufs.out[..], out_utf8.next_pos, @exp_utf8[..]));
 
@@ -780,57 +733,9 @@ public machine test_bounded_diagnostic_control_escaping_and_formatter_atomicity(
     //   9..23  : "pkg\x1b[31m\nfake" (14 bytes)
     //   23..51 : "\\\\?\\C:\\dir\\α\\x\\\r\u{9b}main.omg" (28 bytes: α = 0xCE 0xB1, \r = 0x0D, U+009B = 0xC2 0x9B)
     let injected_pool: [u8; 51] = [
-        98u8,
-        97u8,
-        100u8,
-        32u8,
-        105u8,
-        110u8,
-        112u8,
-        117u8,
-        116u8,
-        112u8,
-        107u8,
-        103u8,
-        27u8,
-        91u8,
-        51u8,
-        49u8,
-        109u8,
-        10u8,
-        102u8,
-        97u8,
-        107u8,
-        101u8,
-        92u8,
-        92u8,
-        63u8,
-        92u8,
-        67u8,
-        58u8,
-        92u8,
-        100u8,
-        105u8,
-        114u8,
-        92u8,
-        206u8,
-        177u8,
-        92u8,
-        120u8,
-        13u8,
-        194u8,
-        155u8,
-        109u8,
-        97u8,
-        105u8,
-        110u8,
-        46u8,
-        111u8,
-        109u8,
-        103u8,
-        0u8,
-        0u8,
-        0u8
+        98u8, 97u8, 100u8, 32u8, 105u8, 110u8, 112u8, 117u8, 116u8, 112u8, 107u8, 103u8, 27u8, 91u8, 51u8, 49u8, 109u8, 10u8, 102u8, 97u8, 107u8, 101u8, 92u8,
+        92u8, 63u8, 92u8, 67u8, 58u8, 92u8, 100u8, 105u8, 114u8, 92u8, 206u8, 177u8, 92u8, 120u8, 13u8, 194u8, 155u8, 109u8, 97u8, 105u8, 110u8, 46u8, 111u8,
+        109u8, 103u8, 0u8, 0u8, 0u8
     ];
     let injected_loc: |diag|::ResolvedLocation = |diag|::ResolvedLocation {
         has_package: true,
@@ -841,92 +746,10 @@ public machine test_bounded_diagnostic_control_escaping_and_formatter_atomicity(
     };
     let injected_diag: |diag|::Diagnostic = |diag|::diagnostic_with_resolved_location(|diag|::diagnostic_error(|st|::span_new(0u64, 9u64)), injected_loc);
     let expected_escaped_loc: [u8; 86] = [
-        10u8,
-        32u8,
-        32u8,
-        101u8,
-        114u8,
-        114u8,
-        111u8,
-        114u8,
-        58u8,
-        32u8,
-        98u8,
-        97u8,
-        100u8,
-        32u8,
-        105u8,
-        110u8,
-        112u8,
-        117u8,
-        116u8,
-        10u8,
-        32u8,
-        32u8,
-        32u8,
-        32u8,
-        105u8,
-        110u8,
-        32u8,
-        112u8,
-        97u8,
-        99u8,
-        107u8,
-        97u8,
-        103u8,
-        101u8,
-        32u8,
-        96u8,
-        112u8,
-        107u8,
-        103u8,
-        92u8,
-        120u8,
-        49u8,
-        98u8,
-        91u8,
-        51u8,
-        49u8,
-        109u8,
-        92u8,
-        110u8,
-        102u8,
-        97u8,
-        107u8,
-        101u8,
-        96u8,
-        44u8,
-        32u8,
-        67u8,
-        58u8,
-        92u8,
-        100u8,
-        105u8,
-        114u8,
-        92u8,
-        206u8,
-        177u8,
-        92u8,
-        120u8,
-        92u8,
-        114u8,
-        92u8,
-        117u8,
-        123u8,
-        57u8,
-        98u8,
-        125u8,
-        109u8,
-        97u8,
-        105u8,
-        110u8,
-        46u8,
-        111u8,
-        109u8,
-        103u8,
-        58u8,
-        52u8,
-        58u8
+        10u8, 32u8, 32u8, 101u8, 114u8, 114u8, 111u8, 114u8, 58u8, 32u8, 98u8, 97u8, 100u8, 32u8, 105u8, 110u8, 112u8, 117u8, 116u8, 10u8, 32u8, 32u8, 32u8,
+        32u8, 105u8, 110u8, 32u8, 112u8, 97u8, 99u8, 107u8, 97u8, 103u8, 101u8, 32u8, 96u8, 112u8, 107u8, 103u8, 92u8, 120u8, 49u8, 98u8, 91u8, 51u8, 49u8,
+        109u8, 92u8, 110u8, 102u8, 97u8, 107u8, 101u8, 96u8, 44u8, 32u8, 67u8, 58u8, 92u8, 100u8, 105u8, 114u8, 92u8, 206u8, 177u8, 92u8, 120u8, 92u8, 114u8,
+        92u8, 117u8, 123u8, 57u8, 98u8, 125u8, 109u8, 97u8, 105u8, 110u8, 46u8, 111u8, 109u8, 103u8, 58u8, 52u8, 58u8
     ];
     let one_out: |txt|::FormatOut = |txt|::write_one_diagnostic(@injected_pool[..], @injected_diag, @mutable bufs.out[..], 0u64);
     require_true(one_out.ok && one_out.next_pos == 87u64);
@@ -938,22 +761,7 @@ public machine test_bounded_diagnostic_control_escaping_and_formatter_atomicity(
 
     // UNC path with tab and DEL escapes controls after verbatim prefix stripping.
     let unc_ctrl_pool: [u8; 16] = [
-        104u8,
-        105u8,
-        92u8,
-        92u8,
-        63u8,
-        92u8,
-        85u8,
-        78u8,
-        67u8,
-        92u8,
-        115u8,
-        9u8,
-        127u8,
-        46u8,
-        111u8,
-        109u8
+        104u8, 105u8, 92u8, 92u8, 63u8, 92u8, 85u8, 78u8, 67u8, 92u8, 115u8, 9u8, 127u8, 46u8, 111u8, 109u8
     ];
     let unc_loc: |diag|::ResolvedLocation = |diag|::ResolvedLocation {
         has_package: false,

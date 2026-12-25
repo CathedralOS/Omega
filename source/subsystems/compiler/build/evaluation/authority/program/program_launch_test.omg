@@ -209,8 +209,13 @@ public machine test_case_stem_and_host_binding_indexes()
     require_true(r_tab.status == |hbc|::CASE_ERR_CONTROL_CHAR && r_tab.new_len == 0u64);
 
     // Out-of-order inserts maintain sorted order: "zeta", "alpha", "mid" -> ["alpha", "mid", "zeta"].
-    let r1: |hbc|::RegisterCaseResult = |hbc|::register_case_name(@pool[..], @mutable seen[..], 0u64, |hbc|::CaseNameSpan { start: 0u64, len: 4u64 });
-    require_true(r1.status == |hbc|::CASE_OK && r1.new_len == 1u64);
+    let second_register: |hbc|::RegisterCaseResult = |hbc|::register_case_name(
+        @pool[..],
+        @mutable seen[..],
+        0u64,
+        |hbc|::CaseNameSpan { start: 0u64, len: 4u64 }
+    );
+    require_true(second_register.status == |hbc|::CASE_OK && second_register.new_len == 1u64);
     let r2: |hbc|::RegisterCaseResult = |hbc|::register_case_name(@pool[..], @mutable seen[..], 1u64, |hbc|::CaseNameSpan { start: 4u64, len: 5u64 });
     require_true(r2.status == |hbc|::CASE_OK && r2.new_len == 2u64);
     let r3: |hbc|::RegisterCaseResult = |hbc|::register_case_name(@pool[..], @mutable seen[..], 2u64, |hbc|::CaseNameSpan { start: 9u64, len: 3u64 });
@@ -278,70 +283,9 @@ public machine test_ipc_codec_fail_closed_and_atomic_buffers()
     let bad_args: [|ipc|::ByteSpan; 1] = [|ipc|::ByteSpan { start: 0u64, len: 2u64 }];
     let empty_spans: [|ipc|::ByteSpan; 0] = [];
     mutable out_buf: [u8; 64] = [
-        66u8,
-        66u8,
-        66u8,
-        66u8,
-        66u8,
-        66u8,
-        66u8,
-        66u8,
-        66u8,
-        66u8,
-        66u8,
-        66u8,
-        66u8,
-        66u8,
-        66u8,
-        66u8,
-        66u8,
-        66u8,
-        66u8,
-        66u8,
-        66u8,
-        66u8,
-        66u8,
-        66u8,
-        66u8,
-        66u8,
-        66u8,
-        66u8,
-        66u8,
-        66u8,
-        66u8,
-        66u8,
-        66u8,
-        66u8,
-        66u8,
-        66u8,
-        66u8,
-        66u8,
-        66u8,
-        66u8,
-        66u8,
-        66u8,
-        66u8,
-        66u8,
-        66u8,
-        66u8,
-        66u8,
-        66u8,
-        66u8,
-        66u8,
-        66u8,
-        66u8,
-        66u8,
-        66u8,
-        66u8,
-        66u8,
-        66u8,
-        66u8,
-        66u8,
-        66u8,
-        66u8,
-        66u8,
-        66u8,
-        66u8
+        66u8, 66u8, 66u8, 66u8, 66u8, 66u8, 66u8, 66u8, 66u8, 66u8, 66u8, 66u8, 66u8, 66u8, 66u8, 66u8, 66u8, 66u8, 66u8, 66u8, 66u8, 66u8, 66u8, 66u8, 66u8,
+        66u8, 66u8, 66u8, 66u8, 66u8, 66u8, 66u8, 66u8, 66u8, 66u8, 66u8, 66u8, 66u8, 66u8, 66u8, 66u8, 66u8, 66u8, 66u8, 66u8, 66u8, 66u8, 66u8, 66u8, 66u8,
+        66u8, 66u8, 66u8, 66u8, 66u8, 66u8, 66u8, 66u8, 66u8, 66u8, 66u8, 66u8, 66u8, 66u8
     ];
     let enc_utf8: |cb|::WriteResult = |ipc|::encode_request(@bad_args[..], @empty_spans[..], @empty_spans[..], @bad_pool[..], 0u32, false, @mutable out_buf[..]);
     require_true(!enc_utf8.ok && out_buf[0u64] == 66u8 && out_buf[11u64] == 66u8);

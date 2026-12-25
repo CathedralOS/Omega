@@ -201,8 +201,8 @@ public machine test_utf8_validation_and_diagnostic_formatting(
     require_true(!incomplete.ok && incomplete.valid_up_to == 0 && incomplete.span_end == 2);
     let interrupted: |utf8|::Utf8ValidationOutcome = |utf8|::validate_utf8_span("\n\xC3\xA9\xF0\x9F\x98!");
     require_true(!interrupted.ok && interrupted.valid_up_to == 3 && interrupted.span_end == 6);
-    let pos: |utf8|::SourcePosition = |utf8|::line_column_at_offset("\n\xC3\xA9\xF0\x9F\x98!", interrupted.valid_up_to);
-    require_true(pos.line == 2 && pos.column == 2);
+    let position: |utf8|::SourcePosition = |utf8|::line_column_at_offset("\n\xC3\xA9\xF0\x9F\x98!", interrupted.valid_up_to);
+    require_true(position.line == 2 && position.column == 2);
     let location: u64 = |src|::format_source_position("\n\xC3\xA9x", 3, @mutable workspace.diagnostic_buffer[..]);
     require_true(bytes_equal(@workspace.diagnostic_buffer[..location], ":2:2"));
 

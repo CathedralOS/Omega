@@ -5,34 +5,34 @@ use {omega}/language/core/numeric/numeric_policy.omg;
 // Citing a REQUIRES-bearing lemma works when the citer's own hypotheses
 // establish the instantiated requires verbatim.
 machine minus(
-    a: |nat|::Nat,
-    b: |nat|::Nat
+    left: |nat|::Nat,
+    right: |nat|::Nat
 ) -> |nat|::Nat {
     transition {
-        _ -> (a)
+        _ -> (left)
     }
 }
 
 machine cancel(
-    a: |nat|::Nat,
-    b: |nat|::Nat
+    left: |nat|::Nat,
+    right: |nat|::Nat
 ) -> |nat|::Nat
-    requires |proof|::Identity::<|nat|::Nat>(a, b)
-    ensures |proof|::Identity::<|nat|::Nat>(minus(a, b), minus(a, b)) {
+    requires |proof|::Identity::<|nat|::Nat>(left, right)
+    ensures |proof|::Identity::<|nat|::Nat>(minus(left, right), minus(left, right)) {
     transition {
-        _ -> (minus(a, b))
+        _ -> (minus(left, right))
     }
 }
 
 machine cite_with_requires(
-    x: |nat|::Nat,
-    y: |nat|::Nat
+    first_value: |nat|::Nat,
+    second_value: |nat|::Nat
 ) -> |nat|::Nat
-    requires |proof|::Identity::<|nat|::Nat>(x, y)
-    ensures |proof|::Identity::<|nat|::Nat>(minus(x, x), minus(x, y)) {
-    _ = cancel(x, y);
+    requires |proof|::Identity::<|nat|::Nat>(first_value, second_value)
+    ensures |proof|::Identity::<|nat|::Nat>(minus(first_value, first_value), minus(first_value, second_value)) {
+    _ = cancel(first_value, second_value);
     transition {
-        _ -> (minus(x, x))
+        _ -> (minus(first_value, first_value))
     }
 }
 

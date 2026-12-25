@@ -100,11 +100,11 @@ public machine test_eligibility_targets_and_filename(
 
 // Keep the first thirty bytes identical to exercise complete key comparisons.
 machine store_key(
-    n: u64
+    count: u64
 ) -> [u8; 32] {
     mutable key: [u8; 32];
-    key[30] = ((n >> 8u64) & 255u64) as u8;
-    key[31] = (n & 255u64) as u8;
+    key[30] = ((count >> 8u64) & 255u64) as u8;
+    key[31] = (count & 255u64) as u8;
     key
 }
 
@@ -116,15 +116,15 @@ public machine test_retention_upsert_and_sorted_load(
     // Flat sorted retention upsert maintains sorted order, updates in place, and serves fast-path loads.
     let miss_empty: |bs|::RetainedLookup = |bs|::load_retained_revision(@bufs.retained[..], 0u64, store_key(100u64));
     require_true(!miss_empty.found);
-    let r1: |bs|::StoreCountResult = |bs|::retain_in_memory(@mutable bufs.retained[..], 0u64, store_key(200u64), 2u64);
-    require_true(r1.ok && r1.len == 1u64);
-    let hit_single: |bs|::RetainedLookup = |bs|::load_retained_revision(@bufs.retained[..], r1.len, store_key(200u64));
+    let second_value: |bs|::StoreCountResult = |bs|::retain_in_memory(@mutable bufs.retained[..], 0u64, store_key(200u64), 2u64);
+    require_true(second_value.ok && second_value.len == 1u64);
+    let hit_single: |bs|::RetainedLookup = |bs|::load_retained_revision(@bufs.retained[..], second_value.len, store_key(200u64));
     require_true(hit_single.found && hit_single.revision == 2u64);
-    let miss_single_lo: |bs|::RetainedLookup = |bs|::load_retained_revision(@bufs.retained[..], r1.len, store_key(50u64));
+    let miss_single_lo: |bs|::RetainedLookup = |bs|::load_retained_revision(@bufs.retained[..], second_value.len, store_key(50u64));
     require_true(!miss_single_lo.found);
-    let miss_single_hi: |bs|::RetainedLookup = |bs|::load_retained_revision(@bufs.retained[..], r1.len, store_key(250u64));
+    let miss_single_hi: |bs|::RetainedLookup = |bs|::load_retained_revision(@bufs.retained[..], second_value.len, store_key(250u64));
     require_true(!miss_single_hi.found);
-    let r2: |bs|::StoreCountResult = |bs|::retain_in_memory(@mutable bufs.retained[..], r1.len, store_key(100u64), 1u64);
+    let r2: |bs|::StoreCountResult = |bs|::retain_in_memory(@mutable bufs.retained[..], second_value.len, store_key(100u64), 1u64);
     require_true(r2.ok && r2.len == 2u64);
     let miss_two_mid: |bs|::RetainedLookup = |bs|::load_retained_revision(@bufs.retained[..], r2.len, store_key(150u64));
     require_true(!miss_two_mid.found);
@@ -395,72 +395,10 @@ public machine test_bundled_frozen_member(
     mutable catalog_rows: [|catalog|::Entry; 2];
     mutable output: [|member|::Entry; 3];
     bufs.key = [
-        242,
-        101,
-        191,
-        86,
-        78,
-        18,
-        246,
-        199,
-        20,
-        166,
-        229,
-        109,
-        0,
-        124,
-        36,
-        237,
-        73,
-        166,
-        127,
-        204,
-        136,
-        198,
-        205,
-        203,
-        115,
-        180,
-        211,
-        87,
-        176,
-        167,
-        176,
-        95
+        242, 101, 191, 86, 78, 18, 246, 199, 20, 166, 229, 109, 0, 124, 36, 237, 73, 166, 127, 204, 136, 198, 205, 203, 115, 180, 211, 87, 176, 167, 176, 95
     ];
     bufs.other_key = [
-        89,
-        168,
-        76,
-        62,
-        100,
-        196,
-        1,
-        164,
-        235,
-        14,
-        132,
-        15,
-        145,
-        238,
-        227,
-        137,
-        226,
-        183,
-        91,
-        216,
-        165,
-        9,
-        25,
-        98,
-        198,
-        88,
-        96,
-        233,
-        137,
-        49,
-        136,
-        224
+        89, 168, 76, 62, 100, 196, 1, 164, 235, 14, 132, 15, 145, 238, 227, 137, 226, 183, 91, 216, 165, 9, 25, 98, 198, 88, 96, 233, 137, 49, 136, 224
     ];
     mutable limits: |member|::Limits = |member|::Limits { entries: 3, bytes: 5, depth: 2 };
     let result: |member|::Result = |member|::acquire(@bufs.key, bytes, @rows[..], "system", limits, @mutable catalog_rows[..], @mutable output[..]);
@@ -468,37 +406,7 @@ public machine test_bundled_frozen_member(
         |member|::Result::Acquired { package_key, directory, count, byte_count, content, entry } -> {
             // Independent BLAKE3 vector for system, this library digest and lib.
             let expected_key: [u8; 32] = [
-                52,
-                136,
-                230,
-                135,
-                60,
-                201,
-                136,
-                91,
-                183,
-                227,
-                122,
-                103,
-                178,
-                22,
-                240,
-                174,
-                240,
-                82,
-                71,
-                87,
-                161,
-                64,
-                51,
-                19,
-                41,
-                160,
-                45,
-                103,
-                204,
-                207,
-                163,
+                52, 136, 230, 135, 60, 201, 136, 91, 183, 227, 122, 103, 178, 22, 240, 174, 240, 82, 71, 87, 161, 64, 51, 19, 41, 160, 45, 103, 204, 207, 163,
                 87
             ];
             require_true(|views|::view_bytes_equal(@package_key[..], |views|::FieldSpan { offset: 0, length: 32 }, @expected_key[..]));
@@ -666,16 +574,18 @@ machine captured_entry(
             output[1] = |member|::Entry { .. };
             let retained: |member|::EntryPath = |member|::entry_in(bytes, @rows[..], directory);
             match entry {
-                |member|::EntryPath::Build { file as a } ->
+                |member|::EntryPath::Build { file as left } ->
                     match retained {
-                        |member|::EntryPath::Build { file as b } -> require_true(a.start == b.start && a.end == b.end && a.body == b.body && a.limit == b.limit),
+                        |member|::EntryPath::Build { file as right } ->
+                            require_true(left.start == right.start && left.end == right.end && left.body == right.body && left.limit == right.limit),
                         _ -> {
                             crash Trap;
                         }
                     },
-                |member|::EntryPath::Main { file as a } ->
+                |member|::EntryPath::Main { file as first } ->
                     match retained {
-                        |member|::EntryPath::Main { file as b } -> require_true(a.start == b.start && a.end == b.end && a.body == b.body && a.limit == b.limit),
+                        |member|::EntryPath::Main { file as second } ->
+                            require_true(first.start == second.start && first.end == second.end && first.body == second.body && first.limit == second.limit),
                         _ -> {
                             crash Trap;
                         }
@@ -741,8 +651,8 @@ public machine test_unified_bundled_build_store_entrypoints(
     // catalog: empty catalog yields zero entries and missing directory span.
     let empty_cat: [u8; 0] = [];
     mutable cat_entries: [|catalog|::Entry; 2];
-    let n: u64 = |catalog|::index_catalog(@empty_cat[..], @mutable cat_entries[..]);
-    require_true(n == 0u64);
+    let count: u64 = |catalog|::index_catalog(@empty_cat[..], @mutable cat_entries[..]);
+    require_true(count == 0u64);
     let miss_dir: |views|::FieldSpan = |catalog|::directory_for(@empty_cat[..], @cat_entries[0u64..0u64], "core");
     require_true(miss_dir.length == 0u64);
 
@@ -753,15 +663,15 @@ public machine test_unified_bundled_build_store_entrypoints(
 }
 
 machine fill_rev_targets(
-    dst: @mutable [|views|::FieldSpan],
-    idx: u64
+    destination: @mutable [|views|::FieldSpan],
+    index: u64
 )
-    requires idx <= dst.length
-    terminates by dst.length - idx {
-    transition idx < dst.length {
+    requires index <= destination.length
+    terminates by destination.length - index {
+    transition index < destination.length {
         true -> {
-            dst[idx] = |views|::FieldSpan { offset: 11 - (idx % 12), length: 1 };
-            fill_rev_targets(dst, idx + 1)
+            destination[index] = |views|::FieldSpan { offset: 11 - (index % 12), length: 1 };
+            fill_rev_targets(destination, index + 1)
         },
         false -> {}
     }
@@ -770,17 +680,17 @@ machine fill_rev_targets(
 machine insert_retained32(
     entries: @mutable [|bs|::RetainedEntry],
     cur_len: u64,
-    idx: u64
+    index: u64
 ) -> |bs|::StoreCountResult
-    requires entries.length == 32u64 && cur_len <= 32u64 && idx <= 32u64
+    requires entries.length == 32u64 && cur_len <= 32u64 && index <= 32u64
     ensures result.len <= 32u64
-    terminates by 32u64 - idx {
-    transition idx < 32u64 {
+    terminates by 32u64 - index {
+    transition index < 32u64 {
         true -> {
             // Insert descending keys (1000 - idx * 10) to exercise front shifts across > 16 slots.
-            let step: |bs|::StoreCountResult = |bs|::retain_in_memory(entries, cur_len, store_key(1000u64 - idx * 10u64), idx + 1u64);
+            let step: |bs|::StoreCountResult = |bs|::retain_in_memory(entries, cur_len, store_key(1000u64 - index * 10u64), index + 1u64);
             match step.ok {
-                true -> insert_retained32(entries, step.len, idx + 1u64),
+                true -> insert_retained32(entries, step.len, index + 1u64),
                 _ -> step
             }
         },
@@ -792,19 +702,19 @@ machine fill_prep_targets16(
     req: @mutable [u32],
     lock_t: @mutable [u32],
     lock_c: @mutable [u64],
-    idx: u64
+    index: u64
 )
-    requires req.length == 16u64 && lock_t.length == 16u64 && lock_c.length == 16u64 && idx <= 16u64
-    terminates by 16u64 - idx {
-    transition idx < 16u64 {
+    requires req.length == 16u64 && lock_t.length == 16u64 && lock_c.length == 16u64 && index <= 16u64
+    terminates by 16u64 - index {
+    transition index < 16u64 {
         true -> {
-            req[idx] = (10u64 + idx) as u32;
-            lock_t[idx] = (18u64 + idx) as u32; // overlaps 18..25, adds 26..33 (8 extras -> 24 total)
-            lock_c[idx] = match idx % 2u64 == 0u64 {
+            req[index] = (10u64 + index) as u32;
+            lock_t[index] = (18u64 + index) as u32; // overlaps 18..25, adds 26..33 (8 extras -> 24 total)
+            lock_c[index] = match index % 2u64 == 0u64 {
                 true -> 777u64,
                 _ -> 888u64
             };
-            fill_prep_targets16(req, lock_t, lock_c, idx + 1u64)
+            fill_prep_targets16(req, lock_t, lock_c, index + 1u64)
         },
         _ -> {}
     }
@@ -857,18 +767,18 @@ public machine test_unbounded_bundled_store_and_prep_slices(
 }
 
 machine digests_equal_32(
-    a: @[u8; 32],
-    b: @[u8; 32],
-    idx: u64
+    left_slice: @[u8; 32],
+    bytes: @[u8; 32],
+    index: u64
 ) -> bool8
-    requires idx <= 32u64
-    terminates by 32u64 - idx {
-    transition idx < 32u64 {
+    requires index <= 32u64
+    terminates by 32u64 - index {
+    transition index < 32u64 {
         false -> true,
         true ->
-            match a[idx] == b[idx] {
+            match left_slice[index] == bytes[index] {
                 false -> false,
-                true -> digests_equal_32(a, b, idx + 1u64)
+                true -> digests_equal_32(left_slice, bytes, index + 1u64)
             }
     }
 }

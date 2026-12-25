@@ -597,8 +597,8 @@ public machine test_pass1_structural_layout_properties_positive_and_negative_twi
     // 1: packed { u32, u32 } -> no_padding && all_bits_valid && !borrowed
     require_true(|lp|::layout_properties_has_no_padding(@out_flags[..], 1u64));
     require_true(!|lp|::layout_properties_has_borrowed_storage(@out_flags[..], 1u64));
-    let r1: |lp|::LayoutAllBitsResult = |lp|::layout_properties_all_bits_valid(@out_flags[..], 1u64);
-    require_true(r1.status == |rg|::ERR_OK && r1.is_total);
+    let second_value: |lp|::LayoutAllBitsResult = |lp|::layout_properties_all_bits_valid(@out_flags[..], 1u64);
+    require_true(second_value.status == |rg|::ERR_OK && second_value.is_total);
 
     // 2: padded { u8, u32 } -> !no_padding && all_bits_valid
     require_true(!|lp|::layout_properties_has_no_padding(@out_flags[..], 2u64));

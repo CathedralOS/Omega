@@ -12,13 +12,13 @@ use {omega}/language/core/numeric/numeric_policy.omg;
 //
 // Expected exit: 120
 machine fact(
-    n: u64,
-    acc: u64 in |numeric_policy|::Wrapping
+    count: u64,
+    accumulator: u64 in |numeric_policy|::Wrapping
 ) -> u64
-    terminates by n {
-    transition n > 0 {
-        true -> fact(n - 1, acc * (n as + |numeric_policy|::Wrapping)),
-        false -> (acc as - |numeric_policy|::Wrapping)
+    terminates by count {
+    transition count > 0 {
+        true -> fact(count - 1, accumulator * (count as + |numeric_policy|::Wrapping)),
+        false -> (accumulator as - |numeric_policy|::Wrapping)
     }
 }
 

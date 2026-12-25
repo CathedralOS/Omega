@@ -153,8 +153,8 @@ public machine descriptor_closure_invalidation_and_dynamic_test()
 
     // Build 3-machine graph: slot 0 (id 1) -> id 3 (slot 2) -> id 2 (slot 1).
     let ids: [u64; 3] = [1u64, 2u64, 3u64];
-    let e: |slots|::MachineSlotEntry = |slots|::empty_entry();
-    mutable by_id: [|slots|::MachineSlotEntry; 4] = [e, e, e, e];
+    let entry: |slots|::MachineSlotEntry = |slots|::empty_entry();
+    mutable by_id: [|slots|::MachineSlotEntry; 4] = [entry, entry, entry, entry];
     mutable dense_handles: [u32; 8];
     let built: |slots|::MachineSlotsBuildResult = |slots|::build_machine_slots(@ids[..], @mutable by_id[..], @mutable dense_handles[..]);
     assert_true(built.status == |slots|::BUILD_OK && built.count == 3u64);
@@ -558,8 +558,8 @@ public machine test_sorted_slot_and_membership_queries()
     assert_true(!miss.found);
 
     mutable vals: [u64; 3] = [7u64, 2u64, 7u64];
-    let n: u64 = |ma|::sort_dedup_u64(@mutable vals[..], 3u64);
-    assert_true(n == 2u64);
-    assert_true(|ma|::contains_sorted_u64(@vals[..], n, 7u64));
-    assert_true(!|ma|::contains_sorted_u64(@vals[..], n, 5u64));
+    let count: u64 = |ma|::sort_dedup_u64(@mutable vals[..], 3u64);
+    assert_true(count == 2u64);
+    assert_true(|ma|::contains_sorted_u64(@vals[..], count, 7u64));
+    assert_true(!|ma|::contains_sorted_u64(@vals[..], count, 5u64));
 }

@@ -118,14 +118,14 @@ public machine test_shared_library_export_resolution_and_anchor()
     require_ok(r_both.status == |pa|::EXPORT_ERR_AMBIGUOUS_BOTH);
 
     // 5. Data-only library anchor priority: explicit anchor (13) > unit zero-param (12) > first machine (11) > empty.
-    let a1: |pa|::AnchorSelection = |pa|::select_data_only_library_anchor(@machines[..], 3u64);
-    require_ok(a1.found && a1.machine_id == 13u64);
+    let second_arg: |pa|::AnchorSelection = |pa|::select_data_only_library_anchor(@machines[..], 3u64);
+    require_ok(second_arg.found && second_arg.machine_id == 13u64);
     let a2: |pa|::AnchorSelection = |pa|::select_data_only_library_anchor(@machines[..], 2u64);
     require_ok(a2.found && a2.machine_id == 12u64);
     let a3: |pa|::AnchorSelection = |pa|::select_data_only_library_anchor(@machines[..], 1u64);
     require_ok(a3.found && a3.machine_id == 11u64);
-    let a0: |pa|::AnchorSelection = |pa|::select_data_only_library_anchor(@machines[..], 0u64);
-    require_ok(!a0.found);
+    let first_arg: |pa|::AnchorSelection = |pa|::select_data_only_library_anchor(@machines[..], 0u64);
+    require_ok(!first_arg.found);
 }
 
 public machine test_published_entry_callbacks_component_and_auth()

@@ -65,15 +65,15 @@ public machine natural_log(
         offset: f64
     ) -> f64
         terminates? {
-        let z: f64 = (value - 1.0) / (value + 1.0);
-        let square: f64 = z * z;
+        let third_value: f64 = (value - 1.0) / (value + 1.0);
+        let square: f64 = third_value * third_value;
         transition {
-            _ -> terms(z, square, z, 1.0, 0.0, offset, 0)
+            _ -> terms(third_value, square, third_value, 1.0, 0.0, offset, 0)
         }
     }
 
     machine terms(
-        z: f64,
+        third_value: f64,
         square: f64,
         power: f64,
         denominator: f64,
@@ -84,7 +84,7 @@ public machine natural_log(
         terminates? {
         let updated: f64 = sum + power / denominator;
         transition index < 15 {
-            true -> terms(z, square, power * square, denominator + 2.0, updated, offset, index + 1),
+            true -> terms(third_value, square, power * square, denominator + 2.0, updated, offset, index + 1),
             false -> result(updated, offset)
         }
     }

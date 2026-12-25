@@ -437,7 +437,7 @@ public machine test_before_fixed_use_split_and_tied_rejection()
         // At insertion index 2 -> shifted to 3 (>= 2)!
         |rw|::SettlementRow { block_idx: 1u64, instruction_index: 2u64 }
     ];
-    let res: |rw|::BeforeUseResult = |rw|::split_before_fixed_use(
+    let outcome: |rw|::BeforeUseResult = |rw|::split_before_fixed_use(
         victim,
         copy_i64,
         copy_i64,
@@ -447,7 +447,7 @@ public machine test_before_fixed_use_split_and_tied_rejection()
         30u64,
         21u64
     );
-    assert_true(res.status == |ad|::SPLIT_OK && res.block_idx == 1u64 && res.instruction_idx == 2u64 && res.shifted_settlements == 1u64);
+    assert_true(outcome.status == |ad|::SPLIT_OK && outcome.block_idx == 1u64 && outcome.instruction_idx == 2u64 && outcome.shifted_settlements == 1u64);
     assert_true(operands[0u64].vreg == 5u64 && operands[1u64].vreg == 21u64);
     assert_true(settlements[0u64].instruction_index == 1u64 && settlements[1u64].instruction_index == 3u64);
 
@@ -876,16 +876,16 @@ public machine test_admit_def_split_euler_1200_blocks_above_1024()
     machine init_1200_euler(
         tin: @mutable [u32],
         tout: @mutable [u32],
-        idx: u64
+        index: u64
     )
-        requires tin.length == 1200u64 && tout.length == 1200u64 && idx <= 1200u64
-        terminates by 1200u64 - idx {
-        transition idx == 1200u64 {
+        requires tin.length == 1200u64 && tout.length == 1200u64 && index <= 1200u64
+        terminates by 1200u64 - index {
+        transition index == 1200u64 {
             true -> {},
             false -> {
-                tin[idx] = (idx + 1u64) as u32;
-                tout[idx] = (2400u64 - idx) as u32;
-                init_1200_euler(tin, tout, idx + 1u64)
+                tin[index] = (index + 1u64) as u32;
+                tout[index] = (2400u64 - index) as u32;
+                init_1200_euler(tin, tout, index + 1u64)
             }
         }
     }

@@ -279,34 +279,34 @@ public machine test_selection_exclusions_unbounded_slices_and_heapsort_compactio
     require_true(!|se|::exclusions_contains_slice(@tiny[..], 3u64, 10u64));
 
     machine fill_duplicated_descending(
-        dst: @mutable [u64],
-        idx: u64
+        destination: @mutable [u64],
+        index: u64
     )
-        requires dst.length == 160u64 && idx <= 80u64
-        terminates by 80u64 - idx {
-        transition idx < 80u64 {
+        requires destination.length == 160u64 && index <= 80u64
+        terminates by 80u64 - index {
+        transition index < 80u64 {
             false -> {},
             true -> {
-                let val: u64 = (80u64 - idx) * 2u64;
-                dst[idx] = val;
-                dst[80u64 + idx] = val;
-                fill_duplicated_descending(dst, idx + 1u64)
+                let value: u64 = (80u64 - index) * 2u64;
+                destination[index] = value;
+                destination[80u64 + index] = value;
+                fill_duplicated_descending(destination, index + 1u64)
             }
         }
     }
 
     machine verify_sorted_evens(
         vals: @[u64],
-        idx: u64
+        index: u64
     )
-        requires vals.length == 160u64 && idx <= 80u64
-        terminates by 80u64 - idx
+        requires vals.length == 160u64 && index <= 80u64
+        terminates by 80u64 - index
         crashes? Trap {
-        transition idx < 80u64 {
+        transition index < 80u64 {
             false -> {},
             true -> {
-                require_true(vals[idx] == (idx + 1u64) * 2u64);
-                verify_sorted_evens(vals, idx + 1u64)
+                require_true(vals[index] == (index + 1u64) * 2u64);
+                verify_sorted_evens(vals, index + 1u64)
             }
         }
     }
@@ -375,41 +375,41 @@ public machine test_package_openings_unbounded_slices_and_heapsort_compaction(
     require_true(|po|::compact_package_projections_slice(@mutable full_slice[..], @mutable bad_count) == |po|::RETAIN_FULL);
 
     machine fill_descending_dup_projections(
-        dst: @mutable [|po|::OpenedPackageField],
-        idx: u64
+        destination: @mutable [|po|::OpenedPackageField],
+        index: u64
     )
-        requires dst.length == 162u64 && idx <= 80u64
-        terminates by 80u64 - idx {
-        transition idx < 80u64 {
+        requires destination.length == 162u64 && index <= 80u64
+        terminates by 80u64 - index {
+        transition index < 80u64 {
             false -> {},
             true -> {
-                let k: u64 = 80u64 - idx;
+                let key: u64 = 80u64 - index;
                 let row: |po|::OpenedPackageField = |po|::OpenedPackageField {
-                    expression: |po|::HandleKey { arena_index: k as u32, generation: 1u32 },
-                    field: k * 10u64,
-                    opening: k,
-                    result_type: 1000u64 + k
+                    expression: |po|::HandleKey { arena_index: key as u32, generation: 1u32 },
+                    field: key * 10u64,
+                    opening: key,
+                    result_type: 1000u64 + key
                 };
-                dst[idx] = row;
-                dst[80u64 + idx] = row;
-                fill_descending_dup_projections(dst, idx + 1u64)
+                destination[index] = row;
+                destination[80u64 + index] = row;
+                fill_descending_dup_projections(destination, index + 1u64)
             }
         }
     }
 
     machine verify_sorted_projections(
         vals: @[|po|::OpenedPackageField],
-        idx: u64
+        index: u64
     )
-        requires vals.length == 162u64 && idx <= 80u64
-        terminates by 80u64 - idx
+        requires vals.length == 162u64 && index <= 80u64
+        terminates by 80u64 - index
         crashes? Trap {
-        transition idx < 80u64 {
+        transition index < 80u64 {
             false -> {},
             true -> {
-                let k: u64 = idx + 1u64;
-                require_true(vals[idx].expression.arena_index == k as u32 && vals[idx].expression.generation == 1u32 && vals[idx].field == k * 10u64);
-                verify_sorted_projections(vals, idx + 1u64)
+                let key: u64 = index + 1u64;
+                require_true(vals[index].expression.arena_index == key as u32 && vals[index].expression.generation == 1u32 && vals[index].field == key * 10u64);
+                verify_sorted_projections(vals, index + 1u64)
             }
         }
     }
@@ -452,18 +452,18 @@ public machine test_symbol_rebinding_unbounded_slices_and_sorted_lookup(
     require_true(!|sr|::rebinding_finalize_first_wins_slices(@mutable tiny[..], @mutable tiny_count, @mutable tiny_order[..]));
 
     machine fill_descending_with_overrides(
-        dst: @mutable [|sr|::SymbolPair],
-        idx: u64
+        destination: @mutable [|sr|::SymbolPair],
+        index: u64
     )
-        requires dst.length == 162u64 && idx <= 80u64
-        terminates by 80u64 - idx {
-        transition idx < 80u64 {
+        requires destination.length == 162u64 && index <= 80u64
+        terminates by 80u64 - index {
+        transition index < 80u64 {
             false -> {},
             true -> {
-                let src: u64 = (80u64 - idx) * 2u64;
-                dst[idx] = |sr|::SymbolPair { source: src, target: src + 1000u64 };
-                dst[80u64 + idx] = |sr|::SymbolPair { source: src, target: src + 9000u64 };
-                fill_descending_with_overrides(dst, idx + 1u64)
+                let source_value: u64 = (80u64 - index) * 2u64;
+                destination[index] = |sr|::SymbolPair { source: source_value, target: source_value + 1000u64 };
+                destination[80u64 + index] = |sr|::SymbolPair { source: source_value, target: source_value + 9000u64 };
+                fill_descending_with_overrides(destination, index + 1u64)
             }
         }
     }
@@ -471,20 +471,20 @@ public machine test_symbol_rebinding_unbounded_slices_and_sorted_lookup(
     machine verify_declaration_order_and_sorted_lookup(
         vals: @[|sr|::SymbolPair],
         ord: @[u64],
-        idx: u64
+        index: u64
     )
-        requires vals.length == 162u64 && ord.length == 162u64 && idx <= 80u64
-        terminates by 80u64 - idx
+        requires vals.length == 162u64 && ord.length == 162u64 && index <= 80u64
+        terminates by 80u64 - index
         crashes? Trap {
-        transition idx < 80u64 {
+        transition index < 80u64 {
             false -> {},
             true -> {
-                let expected_src: u64 = (80u64 - idx) * 2u64;
+                let expected_src: u64 = (80u64 - index) * 2u64;
                 let expected_dst: u64 = expected_src + 1000u64;
-                require_true(vals[idx].source == expected_src && vals[idx].target == expected_dst);
+                require_true(vals[index].source == expected_src && vals[index].target == expected_dst);
                 require_true(|sr|::rebinding_lookup_sorted_slice(vals, ord, 80u64, expected_src) == expected_dst);
                 require_true(|sr|::rebinding_remapped_sorted_slice(vals, ord, 80u64, expected_src) == expected_dst);
-                verify_declaration_order_and_sorted_lookup(vals, ord, idx + 1u64)
+                verify_declaration_order_and_sorted_lookup(vals, ord, index + 1u64)
             }
         }
     }

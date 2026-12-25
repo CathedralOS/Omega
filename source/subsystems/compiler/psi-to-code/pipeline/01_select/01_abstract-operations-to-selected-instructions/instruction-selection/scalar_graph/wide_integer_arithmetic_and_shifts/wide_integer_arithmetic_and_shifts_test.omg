@@ -43,17 +43,17 @@ public machine test_wide_canonicalize_bounds_and_add_sub_neg()
 
     // Multiword 128-bit add with carry across limb 0 -> limb 1:
     // (0xffff_ffff_ffff_ffff, 1) + (2, 3) = (1, 5), carry = 0.
-    let a: [u64; 2] = [18446744073709551615u64, 1u64];
-    let b: [u64; 2] = [2u64, 3u64];
+    let left_slice: [u64; 2] = [18446744073709551615u64, 1u64];
+    let bytes: [u64; 2] = [2u64, 3u64];
     mutable out: [u64; 2] = [0u64, 0u64];
-    let carry: u64 = |wa|::wide_add_sub_limbs(@a[..], @b[..], @mutable out[..], 2u64, false);
+    let carry: u64 = |wa|::wide_add_sub_limbs(@left_slice[..], @bytes[..], @mutable out[..], 2u64, false);
     assert_true(carry == 0u64);
     assert_true(out[0u64] == 1u64);
     assert_true(out[1u64] == 5u64);
 
     // Multiword subtract with borrow: (1, 5) - (2, 3) = (u64::MAX, 1), borrow = 0.
     let s_in: [u64; 2] = [1u64, 5u64];
-    let borrow: u64 = |wa|::wide_add_sub_limbs(@s_in[..], @b[..], @mutable out[..], 2u64, true);
+    let borrow: u64 = |wa|::wide_add_sub_limbs(@s_in[..], @bytes[..], @mutable out[..], 2u64, true);
     assert_true(borrow == 0u64);
     assert_true(out[0u64] == 18446744073709551615u64);
     assert_true(out[1u64] == 1u64);
@@ -211,8 +211,8 @@ public machine test_wide_128_pairs_multiply_plan_and_straight_line_shifts()
     assert_true(l127.valid && l127.lo == 0u64 && l127.hi == hi_bit);
 
     // Logical right shift by 0, 4, 64, 68.
-    let r0: |wa|::WideShift128Result = |wa|::wide_shift_128_straight_line(lo_v, hi_v, 0u64, false, false);
-    assert_true(r0.valid && r0.lo == lo_v && r0.hi == hi_v);
+    let first_value: |wa|::WideShift128Result = |wa|::wide_shift_128_straight_line(lo_v, hi_v, 0u64, false, false);
+    assert_true(first_value.valid && first_value.lo == lo_v && first_value.hi == hi_v);
     let r4: |wa|::WideShift128Result = |wa|::wide_shift_128_straight_line(lo_v, hi_v, 4u64, false, false);
     assert_true(r4.valid && r4.lo == ((lo_v >> 4u64) | |wa|::wrapping_shl_u64(hi_v, 60u64)) && r4.hi == (hi_v >> 4u64));
     let r64: |wa|::WideShift128Result = |wa|::wide_shift_128_straight_line(lo_v, hi_v, 64u64, false, false);

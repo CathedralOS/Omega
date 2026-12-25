@@ -61,21 +61,21 @@ machine main(
     )
         terminates?
         blocks? {
-        let k: i32 = main.k as - |numeric_policy|::Wrapping;
-        transition k >= 0 && k < 336 {
-            true -> blocks? clear_cell(main, k),
+        let key: i32 = main.k as - |numeric_policy|::Wrapping;
+        transition key >= 0 && key < 336 {
+            true -> blocks? clear_cell(main, key),
             _ -> blocks? show(main)
         }
     }
 
     machine clear_cell(
         main: @mutable Main,
-        k: i32
+        key: i32
     )
         terminates?
         blocks?
-        requires 0 <= k && k < 336 {
-        main.grid[k] = 0;
+        requires 0 <= key && key < 336 {
+        main.grid[key] = 0;
         main.k = main.k + 1;
         transition {
             _ -> blocks? clear(main)
@@ -179,10 +179,10 @@ machine main(
         terminates?
         blocks?
         requires 0 <= cx && cx < 24 && 0 <= flat && flat < 336 {
-        let v: i32 = main.grid[flat];
-        main.v = v;
-        transition v >= 0 && v < 2 {
-            true -> blocks? put_cell_g(main, cx, v),
+        let value: i32 = main.grid[flat];
+        main.v = value;
+        transition value >= 0 && value < 2 {
+            true -> blocks? put_cell_g(main, cx, value),
             _ -> blocks? bad(main)
         }
     }
@@ -190,12 +190,12 @@ machine main(
     machine put_cell_g(
         main: @mutable Main,
         cx: i32,
-        v: i32
+        value: i32
     )
         terminates?
         blocks?
-        requires 0 <= cx && cx < 24 && 0 <= v && v < 2 {
-        main.glyph = main.chars[v];
+        requires 0 <= cx && cx < 24 && 0 <= value && value < 2 {
+        main.glyph = main.chars[value];
         main.line[cx] = main.glyph;
         main.cx = main.cx + 1;
         transition {

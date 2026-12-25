@@ -9,17 +9,17 @@ public machine solve(
     best: @mutable |model|::Plan
 )
     terminates? {
-    let z: i32 in |numeric_policy|::Wrapping = 0 as + |numeric_policy|::Wrapping;
+    let third_value: i32 in |numeric_policy|::Wrapping = 0 as + |numeric_policy|::Wrapping;
     best.code = 255 as + |numeric_policy|::Wrapping;
     best.fulfilled = -1 as + |numeric_policy|::Wrapping;
-    best.useful = z;
-    best.fresh = z;
-    best.opened = z;
-    best.ties = z;
-    best.loads = [z, z, z];
-    best.counts = [z, z, z];
+    best.useful = third_value;
+    best.fresh = third_value;
+    best.opened = third_value;
+    best.ties = third_value;
+    best.loads = [third_value, third_value, third_value];
+    best.counts = [third_value, third_value, third_value];
     transition {
-        _ -> candidate(orders, best, z)
+        _ -> candidate(orders, best, third_value)
     }
 
     machine candidate(
@@ -40,16 +40,16 @@ public machine solve(
         code: i32 in |numeric_policy|::Wrapping
     )
         terminates? {
-        let z: i32 in |numeric_policy|::Wrapping = 0 as + |numeric_policy|::Wrapping;
+        let third_value: i32 in |numeric_policy|::Wrapping = 0 as + |numeric_policy|::Wrapping;
         mutable trial: |model|::Plan;
         trial.code = code;
-        trial.fulfilled = z;
-        trial.useful = z;
-        trial.fresh = z;
-        trial.opened = z;
+        trial.fulfilled = third_value;
+        trial.useful = third_value;
+        trial.fresh = third_value;
+        trial.opened = third_value;
         trial.ties = 1 as + |numeric_policy|::Wrapping;
-        trial.loads = [z, z, z];
-        trial.counts = [z, z, z];
+        trial.loads = [third_value, third_value, third_value];
+        trial.counts = [third_value, third_value, third_value];
         let feasible: bool8 = fill(orders, @mutable trial, code, 0);
         transition feasible {
             true -> compare(orders, best, code, trial),

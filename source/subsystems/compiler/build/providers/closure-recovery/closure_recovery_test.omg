@@ -189,15 +189,15 @@ public machine test_fail_closed_zero_digests_and_unsorted_reach_lists()
 
 machine fill_unbounded_external_apps(
     rows: @mutable [|closure_recovery|::ExternalApplicationCheck],
-    idx: u64
+    index: u64
 )
-    requires idx <= rows.length && rows.length <= 1024u64
-    terminates by rows.length - idx {
-    transition idx < rows.length {
+    requires index <= rows.length && rows.length <= 1024u64
+    terminates by rows.length - index {
+    transition index < rows.length {
         true -> {
-            rows[idx] = |closure_recovery|::ExternalApplicationCheck {
-                requirement_identity: 100u64 + idx,
-                selected_requirement_identity: 500u64 + idx,
+            rows[index] = |closure_recovery|::ExternalApplicationCheck {
+                requirement_identity: 100u64 + index,
+                selected_requirement_identity: 500u64 + index,
                 provider_plan_fingerprint: 1001u64,
                 expected_plan_digest: 999u64,
                 actual_plan_digest: 999u64,
@@ -206,7 +206,7 @@ machine fill_unbounded_external_apps(
                 matched_binding_kind: |closure_recovery|::BINDING_KIND_IMPORT,
                 conflicts_with_specialization_or_plan_row: false
             };
-            fill_unbounded_external_apps(rows, idx + 1u64)
+            fill_unbounded_external_apps(rows, index + 1u64)
         },
         false -> {}
     }
@@ -214,34 +214,34 @@ machine fill_unbounded_external_apps(
 
 machine fill_unbounded_specs(
     rows: @mutable [|closure_recovery|::SpecializationFilterRow],
-    idx: u64
+    index: u64
 )
-    requires idx <= rows.length && rows.length <= 1024u64
-    terminates by rows.length - idx {
-    transition idx < rows.length {
+    requires index <= rows.length && rows.length <= 1024u64
+    terminates by rows.length - index {
+    transition index < rows.length {
         true -> {
-            rows[idx] = |closure_recovery|::SpecializationFilterRow {
-                requirement_identity: 1u64 + idx,
-                is_checked_adapter_binding: (idx % 3u64) == 0u64
+            rows[index] = |closure_recovery|::SpecializationFilterRow {
+                requirement_identity: 1u64 + index,
+                is_checked_adapter_binding: (index % 3u64) == 0u64
             };
-            fill_unbounded_specs(rows, idx + 1u64)
+            fill_unbounded_specs(rows, index + 1u64)
         },
         false -> {}
     }
 }
 
 machine fill_u64_stride(
-    dst: @mutable [u64],
+    destination: @mutable [u64],
     base: u64,
     step: u64,
-    idx: u64
+    index: u64
 )
-    requires idx <= dst.length && dst.length <= 1024u64 && base <= 1000000u64 && step <= 1000u64
-    terminates by dst.length - idx {
-    transition idx < dst.length {
+    requires index <= destination.length && destination.length <= 1024u64 && base <= 1000000u64 && step <= 1000u64
+    terminates by destination.length - index {
+    transition index < destination.length {
         true -> {
-            dst[idx] = base + idx * step;
-            fill_u64_stride(dst, base, step, idx + 1u64)
+            destination[index] = base + index * step;
+            fill_u64_stride(destination, base, step, index + 1u64)
         },
         false -> {}
     }

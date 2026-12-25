@@ -372,16 +372,16 @@ public machine test_formal_input_slices_exceed_legacy_16_cap_prime_100pct_and_fa
     assert_true(!ninth_fail.found && small_meta.len == 8u64 && !small_meta.using_open_slots);
 
     machine dirty_fill(
-        buf: @mutable [u64],
-        idx: u64
+        buffer: @mutable [u64],
+        index: u64
     )
-        requires idx <= buf.length
-        terminates by buf.length - idx {
-        transition idx < buf.length {
+        requires index <= buffer.length
+        terminates by buffer.length - index {
+        transition index < buffer.length {
             false -> {},
             true -> {
-                buf[idx] = 424242u64;
-                dirty_fill(buf, idx + 1u64)
+                buffer[index] = 424242u64;
+                dirty_fill(buffer, index + 1u64)
             }
         }
     }
@@ -390,25 +390,25 @@ public machine test_formal_input_slices_exceed_legacy_16_cap_prime_100pct_and_fa
         meta: @mutable |cv|::FormalInputSliceMeta,
         entries: @mutable [|cv|::FormalInputKey],
         slots: @mutable [u64],
-        idx: u64,
+        entry_index: u64,
         end: u64
     )
         crashes? Trap
-        requires idx <= end && end <= 61u64
-        terminates by end - idx {
-        transition idx < end {
+        requires entry_index <= end && end <= 61u64
+        terminates by end - entry_index {
+        transition entry_index < end {
             false -> {},
             true -> {
                 let key: |cv|::FormalInputKey = |cv|::FormalInputKey {
-                    machine_id: 100u64 + idx,
-                    contract_id: 200u64 + idx,
-                    param_kind: (idx & 1u64) as u8,
-                    param_pos: idx & 7u64
+                    machine_id: 100u64 + entry_index,
+                    contract_id: 200u64 + entry_index,
+                    param_kind: (entry_index & 1u64) as u8,
+                    param_pos: entry_index & 7u64
                 };
                 let first: |cv|::LookupResult = |cv|::formal_input_insert_slices(meta, entries, slots, key);
                 let dup: |cv|::LookupResult = |cv|::formal_input_insert_slices(meta, entries, slots, key);
-                assert_true(first.found && dup.found && first.index == idx && dup.index == idx);
-                insert_range(meta, entries, slots, idx + 1u64, end)
+                assert_true(first.found && dup.found && first.index == entry_index && dup.index == entry_index);
+                insert_range(meta, entries, slots, entry_index + 1u64, end)
             }
         }
     }
@@ -417,24 +417,24 @@ public machine test_formal_input_slices_exceed_legacy_16_cap_prime_100pct_and_fa
         meta: |cv|::FormalInputSliceMeta,
         entries: @[|cv|::FormalInputKey],
         slots: @[u64],
-        idx: u64,
+        entry_index: u64,
         end: u64
     )
         crashes? Trap
-        requires idx <= end && end <= 61u64
-        terminates by end - idx {
-        transition idx < end {
+        requires entry_index <= end && end <= 61u64
+        terminates by end - entry_index {
+        transition entry_index < end {
             false -> {},
             true -> {
                 let key: |cv|::FormalInputKey = |cv|::FormalInputKey {
-                    machine_id: 100u64 + idx,
-                    contract_id: 200u64 + idx,
-                    param_kind: (idx & 1u64) as u8,
-                    param_pos: idx & 7u64
+                    machine_id: 100u64 + entry_index,
+                    contract_id: 200u64 + entry_index,
+                    param_kind: (entry_index & 1u64) as u8,
+                    param_pos: entry_index & 7u64
                 };
                 let hit: |cv|::LookupResult = |cv|::formal_input_lookup_slices(meta, entries, slots, key);
-                assert_true(hit.found && hit.index == idx);
-                verify_range(meta, entries, slots, idx + 1u64, end)
+                assert_true(hit.found && hit.index == entry_index);
+                verify_range(meta, entries, slots, entry_index + 1u64, end)
             }
         }
     }

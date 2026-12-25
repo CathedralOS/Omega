@@ -258,24 +258,24 @@ public machine test_calling_telescopes_unbounded_300_parameters_with_scratch()
     ) == |recas|::STATUS_SEMANTIC_PLACEMENT_MISSING);
 
     machine fill_300(
-        f: @mutable [|recas|::CallingSemanticFormalRow],
-        r: @mutable [u64],
-        n: @mutable [|recas|::CallingNativeParameterRow],
-        idx: u64
+        field_value: @mutable [|recas|::CallingSemanticFormalRow],
+        range_value: @mutable [u64],
+        count: @mutable [|recas|::CallingNativeParameterRow],
+        index: u64
     )
-        requires f.length == 300u64 && r.length == 300u64 && n.length == 300u64 && idx <= 300u64
-        terminates by 300u64 - idx {
-        transition idx < 300u64 {
+        requires field_value.length == 300u64 && range_value.length == 300u64 && count.length == 300u64 && index <= 300u64
+        terminates by 300u64 - index {
+        transition index < 300u64 {
             false -> {},
             true -> {
-                let name: u64 = 1000u64 + idx;
-                f[idx] = |recas|::CallingSemanticFormalRow { name_id: name, shape_root: 0u64 };
-                r[idx] = 0u64;
-                n[idx] = |recas|::CallingNativeParameterRow {
+                let name: u64 = 1000u64 + index;
+                field_value[index] = |recas|::CallingSemanticFormalRow { name_id: name, shape_root: 0u64 };
+                range_value[index] = 0u64;
+                count[index] = |recas|::CallingNativeParameterRow {
                     name_id: name,
                     name_is_empty: false,
                     origin_kind: |recas|::ORIGIN_SEMANTIC_FORMAL,
-                    formal_ordinal: idx,
+                    formal_ordinal: index,
                     shape_root: 0u64,
                     callback_binder_index: 0u64,
                     callback_byte_size: 0u32,
@@ -283,7 +283,7 @@ public machine test_calling_telescopes_unbounded_300_parameters_with_scratch()
                     placement_byte_size: 8u32,
                     placement_alignment: 8u32
                 };
-                fill_300(f, r, n, idx + 1u64)
+                fill_300(field_value, range_value, count, index + 1u64)
             }
         }
     }

@@ -101,8 +101,8 @@ public machine test_wasm_projection_folding_and_shift_strides(
         inline_data_offset: 0u64,
         ref_addr_offset: 0u64
     };
-    let r: |fp|::ProjectionEmitResult = |entry|::wasm_emit_projection_steps(@mutable bufs.ops[..], 0u64, true, @bufs.steps[0u64..5u64]);
-    require_ok(r.ok && r.count == 6u64 && r.final_offset == 12u64);
+    let range_value: |fp|::ProjectionEmitResult = |entry|::wasm_emit_projection_steps(@mutable bufs.ops[..], 0u64, true, @bufs.steps[0u64..5u64]);
+    require_ok(range_value.ok && range_value.count == 6u64 && range_value.final_offset == 12u64);
     require_ok(bufs.ops[0u64].kind == |am|::OP_I64_LOAD && bufs.ops[0u64].mem_offset == 24u64);
     require_ok(bufs.ops[1u64].kind == |am|::OP_I64_LOAD && bufs.ops[1u64].mem_offset == 12u64);
     require_ok(bufs.ops[3u64].kind == |am|::OP_I64_CONST && bufs.ops[3u64].imm_u64 == 3u64 && bufs.ops[4u64].kind == |am|::OP_I64_SHL);

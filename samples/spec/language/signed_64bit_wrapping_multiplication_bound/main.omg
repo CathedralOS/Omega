@@ -18,9 +18,9 @@ machine sat_mul(
     rhs: i64
 ) -> i64
     requires lhs >= 10 && lhs <= 20 && rhs >= 5 && rhs <= 10 {
-    let a: i64 in |numeric_policy|::Wrapping = lhs as + |numeric_policy|::Wrapping;
-    let b: i64 in |numeric_policy|::Wrapping = rhs as + |numeric_policy|::Wrapping;
-    let wrap_prod: i64 in |numeric_policy|::Wrapping = a * b;
+    let left: i64 in |numeric_policy|::Wrapping = lhs as + |numeric_policy|::Wrapping;
+    let right: i64 in |numeric_policy|::Wrapping = rhs as + |numeric_policy|::Wrapping;
+    let wrap_prod: i64 in |numeric_policy|::Wrapping = left * right;
     let prod: i64 = wrap_prod as - |numeric_policy|::Wrapping;
     verify_prod(prod)
 }

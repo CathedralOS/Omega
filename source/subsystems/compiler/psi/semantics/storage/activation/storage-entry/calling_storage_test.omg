@@ -139,7 +139,7 @@ public machine foreign_extent_deps_and_callback_slots_test()
     expect(empty.status == |cs|::CS_OK && empty.count == 0u64);
 
     // T4 collects apps 4 and 9 sorted & deduplicated.
-    let res: |cs|::ExtentDepsResult = |cs|::collect_foreign_extent_dependencies(
+    let outcome: |cs|::ExtentDepsResult = |cs|::collect_foreign_extent_dependencies(
         @types[..],
         @fields[..],
         @roots[..],
@@ -148,7 +148,7 @@ public machine foreign_extent_deps_and_callback_slots_test()
         @mutable staged[..],
         @mutable out_apps[..]
     );
-    expect(res.status == |cs|::CS_OK && res.count == 2u64 && out_apps[0u64] == 4u64 && out_apps[1u64] == 9u64);
+    expect(outcome.status == |cs|::CS_OK && outcome.count == 2u64 && out_apps[0u64] == 4u64 && out_apps[1u64] == 9u64);
 
     // Callback storage slots: T4 -> NO_SLOTS, T5 -> HAS_SLOTS (via T6).
     expect(|cs|::callback_storage_has_slots(@types[..], @fields[..], 4u64, @mutable marks[..], @mutable frames[..]) == |cs|::CB_NO_SLOTS);

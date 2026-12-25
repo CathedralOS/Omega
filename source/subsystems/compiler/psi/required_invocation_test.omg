@@ -80,51 +80,51 @@ machine init_72_machine_chain(
     bodies: @mutable [|req|::DirectBodySpan],
     blocks: @mutable [|req|::DirectBlockSpan],
     calls: @mutable [u32],
-    idx: u64
+    index: u64
 )
     requires 72u64 <= bodies.length
     requires 75u64 <=
     blocks.length
     requires 72u64 <= calls.length
-    requires idx <= 72u64
-    terminates by 72u64 - idx {
-    transition idx < 72u64 {
+    requires index <= 72u64
+    terminates by 72u64 - index {
+    transition index < 72u64 {
         false -> {},
         true -> {
-            match idx < 71u64 {
+            match index < 71u64 {
                 true -> {
-                    calls[idx] = (idx + 1u64) as u32;
-                    blocks[idx] = |req|::DirectBlockSpan {
-                        call_start: idx as u32,
-                        call_end: (idx + 1u64) as u32,
+                    calls[index] = (index + 1u64) as u32;
+                    blocks[index] = |req|::DirectBlockSpan {
+                        call_start: index as u32,
+                        call_end: (index + 1u64) as u32,
                         succ_start: 0u32,
                         succ_end: 0u32,
                         returns: true
                     };
-                    bodies[idx] = |req|::DirectBodySpan {
+                    bodies[index] = |req|::DirectBodySpan {
                         entry: 0u32,
-                        block_start: idx as u32,
-                        block_end: (idx + 1u64) as u32,
+                        block_start: index as u32,
+                        block_end: (index + 1u64) as u32,
                         has_body: true
                     };
                 },
                 false -> {
-                    blocks[idx] = |req|::DirectBlockSpan {
+                    blocks[index] = |req|::DirectBlockSpan {
                         call_start: 0u32,
                         call_end: 0u32,
                         succ_start: 0u32,
                         succ_end: 0u32,
                         returns: true
                     };
-                    bodies[idx] = |req|::DirectBodySpan {
+                    bodies[index] = |req|::DirectBodySpan {
                         entry: 0u32,
-                        block_start: idx as u32,
-                        block_end: (idx + 1u64) as u32,
+                        block_start: index as u32,
+                        block_end: (index + 1u64) as u32,
                         has_body: true
                     };
                 }
             };
-            init_72_machine_chain(bodies, blocks, calls, idx + 1u64)
+            init_72_machine_chain(bodies, blocks, calls, index + 1u64)
         }
     }
 }

@@ -103,8 +103,8 @@ public machine test_zero_ext_propagation_and_forwarding_lookup()
     require_true(!miss_ret.found);
 
     // Overlapping store [1..4) on slot 1 evicts entry 0 ([0..2)), keeps entries 1 ([8..12)) and 2 (slot 2).
-    let rem: u64 = |lsf|::invalidate_tracked_range(@mutable tracked[..], 3u64, 1u32, 1u32, 3u32);
-    require_true(rem == 2u64 && tracked[0u64].byte_offset == 8u32 && tracked[1u64].slot_id == 2u32);
+    let remaining: u64 = |lsf|::invalidate_tracked_range(@mutable tracked[..], 3u64, 1u32, 1u32, 3u32);
+    require_true(remaining == 2u64 && tracked[0u64].byte_offset == 8u32 && tracked[1u64].slot_id == 2u32);
 
     // Near-u32::MAX range invalidation uses u64 intervals without saturating away overlap.
     mutable hi_tracked: [|lsf|::TrackedLocalValue; 1] = [|lsf|::TrackedLocalValue { slot_id: 1u32, byte_offset: 4294967295u32, byte_size: 8u32, value_register: 0u32, from_exact_load: true }];
@@ -350,7 +350,7 @@ public machine test_dse_block_elimination_and_pure_producer_cleanup()
     mutable clipped_scratch: [|lsf|::ClippedInterval; 8];
     mutable deleted: [bool8; 8] = [false, false, false, false, false, false, false, false];
 
-    let res: |dse|::DseBlockResult = |dse|::eliminate_dead_stores_in_block_into(
+    let outcome: |dse|::DseBlockResult = |dse|::eliminate_dead_stores_in_block_into(
         @block_insts[..],
         4u64,
         false,
@@ -366,7 +366,7 @@ public machine test_dse_block_elimination_and_pure_producer_cleanup()
         @mutable clipped_scratch[..],
         @mutable deleted[..]
     );
-    require_true(res.deleted_stores == 1u64 && res.merged_to_host == 1u64 && deleted[0u64] && !deleted[1u64] && !deleted[2u64]);
+    require_true(outcome.deleted_stores == 1u64 && outcome.merged_to_host == 1u64 && deleted[0u64] && !deleted[1u64] && !deleted[2u64]);
 
     // Pure producer cascading cleanup: inst 4 (MaterializeI64 -> v0, uses=1) -> inst 5 (CopyI64 v0 -> v1, uses=0).
     // Both become dead in a single reverse pass; inst 6 has another live origin attached so stays live.
@@ -577,39 +577,39 @@ public machine test_local_slot_forwarding_entrypoints()
 
 machine init_24_reversed_writes(
     writes: @mutable [|lsf|::WrittenByteRange],
-    idx: u64
+    index: u64
 )
-    requires writes.length == 24u64 && idx <= 24u64
-    terminates by 24u64 - idx {
-    transition idx < 24u64 {
+    requires writes.length == 24u64 && index <= 24u64
+    terminates by 24u64 - index {
+    transition index < 24u64 {
         false -> {},
         true -> {
-            let rev: u64 = 23u64 - idx;
-            let s: u32 = (rev * 4u64) as u32;
-            writes[idx] = |lsf|::WrittenByteRange { slot_id: 0u32, start_offset: s, end_offset: s + 4u32 };
-            init_24_reversed_writes(writes, idx + 1u64)
+            let rev: u64 = 23u64 - index;
+            let slice: u32 = (rev * 4u64) as u32;
+            writes[index] = |lsf|::WrittenByteRange { slot_id: 0u32, start_offset: slice, end_offset: slice + 4u32 };
+            init_24_reversed_writes(writes, index + 1u64)
         }
     }
 }
 
 machine init_25_dse_insts(
     insts: @mutable [|dse|::DseInstruction],
-    idx: u64
+    index: u64
 )
-    requires insts.length == 25u64 && idx <= 24u64
-    terminates by 24u64 - idx {
-    transition idx < 24u64 {
+    requires insts.length == 25u64 && index <= 24u64
+    terminates by 24u64 - index {
+    transition index < 24u64 {
         false -> {},
         true -> {
-            let rev: u64 = 23u64 - idx;
-            let s: u32 = (rev * 4u64) as u32;
-            mutable st: |dse|::DseInstruction = blank_dse_inst((idx + 1u64) as u32, |dse|::DSE_INST_LOCAL_STORE);
+            let rev: u64 = 23u64 - index;
+            let slice: u32 = (rev * 4u64) as u32;
+            mutable st: |dse|::DseInstruction = blank_dse_inst((index + 1u64) as u32, |dse|::DSE_INST_LOCAL_STORE);
             st.has_slot = true;
             st.slot_index = 0u32;
-            st.start_offset = s;
-            st.end_offset = s + 4u32;
-            insts[idx + 1u64] = st;
-            init_25_dse_insts(insts, idx + 1u64)
+            st.start_offset = slice;
+            st.end_offset = slice + 4u32;
+            insts[index + 1u64] = st;
+            init_25_dse_insts(insts, index + 1u64)
         }
     }
 }
@@ -696,27 +696,27 @@ public machine test_unbounded_range_coverage_and_dse_into()
 
 machine fill_byte_writes_for_coverage(
     written: @mutable [|lsf|::WrittenByteRange],
-    idx: u64,
+    index: u64,
     count: u64,
     reverse: bool8,
     skip_offset: u32
 )
-    requires count <= 256u64 && idx <= count && count <= written.length
-    terminates by count - idx {
-    transition idx < count {
+    requires count <= 256u64 && index <= count && count <= written.length
+    terminates by count - index {
+    transition index < count {
         false -> {},
         true -> {
             let chunk: u64 = match reverse {
-                true -> count - 1u64 - idx,
-                false -> idx
+                true -> count - 1u64 - index,
+                false -> index
             };
             let start_b: u32 = (chunk * 4u64) as u32;
             let end_b: u32 = match start_b == skip_offset {
                 true -> start_b + 3u32,
                 false -> start_b + 4u32
             };
-            written[idx] = |lsf|::WrittenByteRange { slot_id: 7u32, start_offset: start_b, end_offset: end_b };
-            fill_byte_writes_for_coverage(written, idx + 1u64, count, reverse, skip_offset)
+            written[index] = |lsf|::WrittenByteRange { slot_id: 7u32, start_offset: start_b, end_offset: end_b };
+            fill_byte_writes_for_coverage(written, index + 1u64, count, reverse, skip_offset)
         }
     }
 }

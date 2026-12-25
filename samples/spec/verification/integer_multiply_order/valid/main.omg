@@ -1,13 +1,13 @@
 // Expected exit: 0
 // Fact: Monotonic multiplication preserves order when the shared factor is nonnegative (0 <= a && b <= c => a * b <= a * c).
 machine scaled_gap(
-    a: i32,
-    b: i32,
-    c: i32
+    left: i32,
+    right: i32,
+    count: i32
 ) -> i32
-    requires a >= 0 && a <= 100 && b >= 0 && c >= b && c <= 100
+    requires left >= 0 && left <= 100 && right >= 0 && count >= right && count <= 100
     ensures result >= 0 {
-    (a * c) - (a * b)
+    (left * count) - (left * right)
 }
 
 machine main()

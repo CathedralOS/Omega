@@ -55,27 +55,27 @@ machine assert_true(
 }
 
 machine bytes_eq(
-    a: @[u8],
-    b: @[u8]
+    left_slice: @[u8],
+    bytes: @[u8]
 ) -> bool8
     reaches none {
-    transition a.length != b.length {
+    transition left_slice.length != bytes.length {
         true -> false,
-        _ -> cmp(a, b, 0u64)
+        _ -> cmp(left_slice, bytes, 0u64)
     }
 
     machine cmp(
-        a: @[u8],
-        b: @[u8],
-        idx: u64
+        left_slice: @[u8],
+        bytes: @[u8],
+        index: u64
     ) -> bool8
-        requires a.length == b.length, idx <= a.length
+        requires left_slice.length == bytes.length, index <= left_slice.length
         reaches none
-        terminates by a.length - idx {
+        terminates by left_slice.length - index {
         transition {
-            idx >= a.length -> true,
-            a[idx] != b[idx] -> false,
-            _ -> cmp(a, b, idx + 1u64)
+            index >= left_slice.length -> true,
+            left_slice[index] != bytes[index] -> false,
+            _ -> cmp(left_slice, bytes, index + 1u64)
         }
     }
 }
@@ -94,31 +94,31 @@ machine sym_h(
 }
 
 machine append_pool(
-    buf: @mutable [u8],
-    pos: u64,
-    src: @[u8]
+    buffer: @mutable [u8],
+    position: u64,
+    source: @[u8]
 ) -> |cu|::TextSpan
-    requires pos <= buf.length {
-    match buf.length - pos >= src.length {
+    requires position <= buffer.length {
+    match buffer.length - position >= source.length {
         true -> {
-            copy_loop(buf, pos, src, 0u64);
-            |cu|::TextSpan { start: pos, len: src.length }
+            copy_loop(buffer, position, source, 0u64);
+            |cu|::TextSpan { start: position, len: source.length }
         },
         _ -> |cu|::TextSpan { start: 0u64, len: 0u64 }
     }
 
     machine copy_loop(
-        buf: @mutable [u8],
-        pos: u64,
-        src: @[u8],
-        i: u64
+        buffer: @mutable [u8],
+        position: u64,
+        source: @[u8],
+        index: u64
     )
-        requires pos <= buf.length && i <= src.length && buf.length - pos >= src.length
-        terminates by src.length - i {
-        transition i < src.length {
+        requires position <= buffer.length && index <= source.length && buffer.length - position >= source.length
+        terminates by source.length - index {
+        transition index < source.length {
             true -> {
-                buf[pos + i] = src[i];
-                copy_loop(buf, pos, src, i + 1u64)
+                buffer[position + index] = source[index];
+                copy_loop(buffer, position, source, index + 1u64)
             },
             _ -> {}
         }
@@ -275,70 +275,70 @@ public machine test_selection_ledger_recording_finalization_and_coordinates(
 )
     satisfies SourceDeclarationsTests::run
     crashes? Trap {
-    mutable len: u64 = 0u64;
+    mutable length: u64 = 0u64;
 
     // Invalid resolved target fails closed without consuming an identity.
     let bad: |ss|::OccurrenceResult = |ss|::ledger_record_resolved(
         @mutable bufs.rows_a[..],
-        len,
+        length,
         mk_span(4u64, 9u64),
         |ds|::EXPOSURE_PRIVATE_IMPL,
         |ds|::SEL_KIND_TYPE_REFERENCE,
         sym_h(|sym|::HANDLE_INVALID)
     );
-    len = bad.new_len;
-    assert_true(bad.status == |ss|::REC_ERR_INVALID_SYMBOL && len == 0u64);
+    length = bad.new_len;
+    assert_true(bad.status == |ss|::REC_ERR_INVALID_SYMBOL && length == 0u64);
 
     // Record late-bound operator -> transactional mismatch -> exact finalize -> already resolved.
     let op_rec: |ss|::OccurrenceResult = |ss|::ledger_record_late_bound(
         @mutable bufs.rows_a[..],
-        len,
+        length,
         mk_span(9u64, 12u64),
         |ds|::EXPOSURE_PRIVATE_IMPL,
         |ds|::SEL_KIND_OPERATOR,
         |ds|::LATE_CHECKED_OPERATOR
     );
-    len = op_rec.new_len;
-    assert_true(op_rec.status == |ss|::REC_OK && op_rec.occurrence_id == 0u64 && len == 1u64);
+    length = op_rec.new_len;
+    assert_true(op_rec.status == |ss|::REC_OK && op_rec.occurrence_id == 0u64 && length == 1u64);
 
-    assert_true(|ss|::ledger_finalize_late_bound(@mutable bufs.rows_a[..], len, op_rec.occurrence_id, |ds|::LATE_CHECKED_CALL, sym_h(7u32)) == |ss|::FIN_ERR_LATE_BINDING_MISMATCH);
+    assert_true(|ss|::ledger_finalize_late_bound(@mutable bufs.rows_a[..], length, op_rec.occurrence_id, |ds|::LATE_CHECKED_CALL, sym_h(7u32)) == |ss|::FIN_ERR_LATE_BINDING_MISMATCH);
     assert_true(bufs.rows_a[0u64].target.kind == |ds|::TARGET_KIND_LATE_BOUND);
 
-    assert_true(|ss|::ledger_finalize_late_bound(@mutable bufs.rows_a[..], len, op_rec.occurrence_id, |ds|::LATE_CHECKED_OPERATOR, sym_h(7u32)) == |ss|::FIN_OK);
+    assert_true(|ss|::ledger_finalize_late_bound(@mutable bufs.rows_a[..], length, op_rec.occurrence_id, |ds|::LATE_CHECKED_OPERATOR, sym_h(7u32)) == |ss|::FIN_OK);
     assert_true(bufs.rows_a[0u64].target.kind == |ds|::TARGET_KIND_RESOLVED && bufs.rows_a[0u64].target.symbol.raw == 7u32);
 
-    assert_true(|ss|::ledger_finalize_late_bound(@mutable bufs.rows_a[..], len, op_rec.occurrence_id, |ds|::LATE_CHECKED_OPERATOR, sym_h(8u32)) == |ss|::FIN_ERR_ALREADY_RESOLVED);
+    assert_true(|ss|::ledger_finalize_late_bound(@mutable bufs.rows_a[..], length, op_rec.occurrence_id, |ds|::LATE_CHECKED_OPERATOR, sym_h(8u32)) == |ss|::FIN_ERR_ALREADY_RESOLVED);
 
     // Static argument positions survive resolution and reject drift.
     let sa_rec: |ss|::OccurrenceResult = |ss|::ledger_record_late_bound(
         @mutable bufs.rows_a[..],
-        len,
+        length,
         mk_span(30u64, 37u64),
         |ds|::EXPOSURE_PRIVATE_IMPL,
         |ds|::SEL_KIND_STATIC_ARGUMENT,
         |ds|::LATE_CHECKED_STATIC_ARGUMENT
     );
-    len = sa_rec.new_len;
-    assert_true(sa_rec.status == |ss|::REC_OK && len == 2u64);
-    assert_true(|ss|::ledger_retain_top_level_static_argument_position(@mutable bufs.rows_a[..], len, sa_rec.occurrence_id, 4u64) == |ss|::FIN_OK);
-    assert_true(|ss|::ledger_finalize_late_bound(@mutable bufs.rows_a[..], len, sa_rec.occurrence_id, |ds|::LATE_CHECKED_STATIC_ARGUMENT, sym_h(2u32)) == |ss|::FIN_OK);
+    length = sa_rec.new_len;
+    assert_true(sa_rec.status == |ss|::REC_OK && length == 2u64);
+    assert_true(|ss|::ledger_retain_top_level_static_argument_position(@mutable bufs.rows_a[..], length, sa_rec.occurrence_id, 4u64) == |ss|::FIN_OK);
+    assert_true(|ss|::ledger_finalize_late_bound(@mutable bufs.rows_a[..], length, sa_rec.occurrence_id, |ds|::LATE_CHECKED_STATIC_ARGUMENT, sym_h(2u32)) == |ss|::FIN_OK);
     assert_true(bufs.rows_a[1u64].has_static_arg_position && bufs.rows_a[1u64].static_arg_position == 4u64);
-    assert_true(|ss|::ledger_retain_top_level_static_argument_position(@mutable bufs.rows_a[..], len, sa_rec.occurrence_id, 3u64) == |ss|::FIN_ERR_STATIC_ARG_POS_MISMATCH);
+    assert_true(|ss|::ledger_retain_top_level_static_argument_position(@mutable bufs.rows_a[..], length, sa_rec.occurrence_id, 3u64) == |ss|::FIN_ERR_STATIC_ARG_POS_MISMATCH);
 
     // Coordinate lookup: unique, ambiguous, resolved_occurrence, and compiler partition error.
     let m1: |ss|::OccurrenceResult = |ss|::ledger_record_resolved(
         @mutable bufs.rows_a[..],
-        len,
+        length,
         mk_span(2u64, 6u64),
         |ds|::EXPOSURE_PRIVATE_IMPL,
         |ds|::SEL_KIND_MEMBER_ACCESS,
         sym_h(3u32)
     );
-    len = m1.new_len;
-    assert_true(m1.status == |ss|::REC_OK && len <= 16u64);
+    length = m1.new_len;
+    assert_true(m1.status == |ss|::REC_OK && length <= 16u64);
     let c1: |ss|::OccurrenceResult = |ss|::ledger_source_coordinate_occurrence(
         @bufs.rows_a[..],
-        len,
+        length,
         mk_span(2u64, 6u64),
         |ds|::EXPOSURE_PRIVATE_IMPL,
         |ds|::SEL_KIND_MEMBER_ACCESS
@@ -347,18 +347,24 @@ public machine test_selection_ledger_recording_finalization_and_coordinates(
 
     let m2: |ss|::OccurrenceResult = |ss|::ledger_record_resolved(
         @mutable bufs.rows_a[..],
-        len,
+        length,
         mk_span(2u64, 6u64),
         |ds|::EXPOSURE_PRIVATE_IMPL,
         |ds|::SEL_KIND_MEMBER_ACCESS,
         sym_h(9u32)
     );
-    len = m2.new_len;
-    assert_true(m2.status == |ss|::REC_OK && len <= 16u64);
-    assert_true(|ss|::ledger_source_coordinate_occurrence(@bufs.rows_a[..], len, mk_span(2u64, 6u64), |ds|::EXPOSURE_PRIVATE_IMPL, |ds|::SEL_KIND_MEMBER_ACCESS).status == |ss|::COORD_ERR_AMBIGUOUS);
+    length = m2.new_len;
+    assert_true(m2.status == |ss|::REC_OK && length <= 16u64);
+    assert_true(|ss|::ledger_source_coordinate_occurrence(
+        @bufs.rows_a[..],
+        length,
+        mk_span(2u64, 6u64),
+        |ds|::EXPOSURE_PRIVATE_IMPL,
+        |ds|::SEL_KIND_MEMBER_ACCESS
+    ).status == |ss|::COORD_ERR_AMBIGUOUS);
     let ro: |ss|::OptionalOccurrence = |ss|::ledger_resolved_occurrence(
         @bufs.rows_a[..],
-        len,
+        length,
         mk_span(2u64, 6u64),
         |ds|::EXPOSURE_PRIVATE_IMPL,
         |ds|::SEL_KIND_MEMBER_ACCESS,
@@ -368,7 +374,7 @@ public machine test_selection_ledger_recording_finalization_and_coordinates(
 
     let mp: |ss|::OccurrenceResult = |ss|::ledger_record_resolved_in_partition(
         @mutable bufs.rows_a[..],
-        len,
+        length,
         mk_span(2u64, 6u64),
         |ds|::EXPOSURE_PRIVATE_IMPL,
         |ds|::SEL_KIND_MEMBER_ACCESS,
@@ -376,9 +382,15 @@ public machine test_selection_ledger_recording_finalization_and_coordinates(
         1u64,
         sym_h(12u32)
     );
-    len = mp.new_len;
-    assert_true(mp.status == |ss|::REC_OK && len <= 16u64);
-    assert_true(|ss|::ledger_source_coordinate_occurrence(@bufs.rows_a[..], len, mk_span(2u64, 6u64), |ds|::EXPOSURE_PRIVATE_IMPL, |ds|::SEL_KIND_MEMBER_ACCESS).status == |ss|::COORD_ERR_COMPILER_COPY_REQUIRES_OWNER);
+    length = mp.new_len;
+    assert_true(mp.status == |ss|::REC_OK && length <= 16u64);
+    assert_true(|ss|::ledger_source_coordinate_occurrence(
+        @bufs.rows_a[..],
+        length,
+        mk_span(2u64, 6u64),
+        |ds|::EXPOSURE_PRIVATE_IMPL,
+        |ds|::SEL_KIND_MEMBER_ACCESS
+    ).status == |ss|::COORD_ERR_COMPILER_COPY_REQUIRES_OWNER);
 }
 
 // Mirrors `suffix_rebase_preserves_destination_prefix_and_shifts_only_extension_rows`
@@ -544,14 +556,14 @@ public machine test_flat_span_positions_inline_spill_rehash_and_duplicate_reject
 )
     satisfies SourceDeclarationsTests::run
     crashes? Trap {
-    mutable len: u64 = 0u64;
+    mutable length: u64 = 0u64;
     mutable olen: u64 = 0u64;
     mutable bc: u64 = 0u64;
 
     // Negative twin: empty map lookup fails closed.
     let empty_hit: |si|::SpanPositionHit = |fsp|::fsp_lookup_slices(
         @bufs.fsp_entries[..],
-        len,
+        length,
         @bufs.fsp_overflow[..],
         olen,
         @bufs.fsp_buckets[..],
@@ -564,7 +576,7 @@ public machine test_flat_span_positions_inline_spill_rehash_and_duplicate_reject
     // Fill inline 8 spans: stays inline with 0 bucket count.
     fill_spans(
         @mutable bufs.fsp_entries[..],
-        @mutable len,
+        @mutable length,
         @mutable bufs.fsp_overflow[..],
         @mutable olen,
         @mutable bufs.fsp_buckets[..],
@@ -572,13 +584,13 @@ public machine test_flat_span_positions_inline_spill_rehash_and_duplicate_reject
         0u64,
         8u64
     );
-    assert_true(len == 8u64);
+    assert_true(length == 8u64);
     assert_true(bc == 0u64);
 
     // Duplicate position append in inline mode (Single -> overflow).
     assert_true(|fsp|::fsp_push_position_slices(
         @mutable bufs.fsp_entries[..],
-        @mutable len,
+        @mutable length,
         @mutable bufs.fsp_overflow[..],
         @mutable olen,
         @mutable bufs.fsp_buckets[..],
@@ -588,7 +600,7 @@ public machine test_flat_span_positions_inline_spill_rehash_and_duplicate_reject
     ));
     let hit_inline: |si|::SpanPositionHit = |fsp|::fsp_lookup_slices(
         @bufs.fsp_entries[..],
-        len,
+        length,
         @bufs.fsp_overflow[..],
         olen,
         @bufs.fsp_buckets[..],
@@ -600,7 +612,7 @@ public machine test_flat_span_positions_inline_spill_rehash_and_duplicate_reject
     // Spill past 8 and rehash across 16 -> 32 -> 64 buckets (28 total unique spans).
     fill_spans(
         @mutable bufs.fsp_entries[..],
-        @mutable len,
+        @mutable length,
         @mutable bufs.fsp_overflow[..],
         @mutable olen,
         @mutable bufs.fsp_buckets[..],
@@ -608,13 +620,13 @@ public machine test_flat_span_positions_inline_spill_rehash_and_duplicate_reject
         8u64,
         28u64
     );
-    assert_true(len == 28u64);
+    assert_true(length == 28u64);
     assert_true(bc == 64u64);
 
     // Duplicate position append in hashed mode.
     assert_true(|fsp|::fsp_push_position_slices(
         @mutable bufs.fsp_entries[..],
-        @mutable len,
+        @mutable length,
         @mutable bufs.fsp_overflow[..],
         @mutable olen,
         @mutable bufs.fsp_buckets[..],
@@ -624,12 +636,12 @@ public machine test_flat_span_positions_inline_spill_rehash_and_duplicate_reject
     ));
 
     // Verify every inserted span survives spill and rehashes.
-    verify_spans(@bufs.fsp_entries[..], len, @bufs.fsp_overflow[..], olen, @bufs.fsp_buckets[..], bc, 0u64, 28u64);
+    verify_spans(@bufs.fsp_entries[..], length, @bufs.fsp_overflow[..], olen, @bufs.fsp_buckets[..], bc, 0u64, 28u64);
 
     // Negative twin: absent span returns count 0 in hashed mode.
     let miss: |si|::SpanPositionHit = |fsp|::fsp_lookup_slices(
         @bufs.fsp_entries[..],
-        len,
+        length,
         @bufs.fsp_overflow[..],
         olen,
         @bufs.fsp_buckets[..],
@@ -641,7 +653,7 @@ public machine test_flat_span_positions_inline_spill_rehash_and_duplicate_reject
     // Negative twin: duplicate key rejected by insert_unique (wire decode contract).
     assert_true(|fsp|::fsp_insert_unique_slices(
         @mutable bufs.fsp_entries[..],
-        @mutable len,
+        @mutable length,
         @mutable bufs.fsp_buckets[..],
         @mutable bc,
         mk_span(4u64, 6u64),
@@ -649,7 +661,7 @@ public machine test_flat_span_positions_inline_spill_rehash_and_duplicate_reject
     ) == |fsp|::FSP_INS_ERR_DUPLICATE);
     assert_true(|fsp|::fsp_insert_unique_slices(
         @mutable bufs.fsp_entries[..],
-        @mutable len,
+        @mutable length,
         @mutable bufs.fsp_buckets[..],
         @mutable bc,
         mk_span(500u64, 502u64),
@@ -657,7 +669,7 @@ public machine test_flat_span_positions_inline_spill_rehash_and_duplicate_reject
     ) == |fsp|::FSP_INS_OK);
     let added: |si|::SpanPositionHit = |fsp|::fsp_lookup_slices(
         @bufs.fsp_entries[..],
-        len,
+        length,
         @bufs.fsp_overflow[..],
         olen,
         @bufs.fsp_buckets[..],
@@ -668,21 +680,30 @@ public machine test_flat_span_positions_inline_spill_rehash_and_duplicate_reject
 
     machine fill_spans(
         entries: @mutable [|si|::SpanEntry],
-        len: @mutable u64,
+        length: @mutable u64,
         overflow: @mutable [|si|::SpanOverflowEdge],
         olen: @mutable u64,
         buckets: @mutable [u32],
         bc: @mutable u64,
-        idx: u64,
+        index: u64,
         limit: u64
     )
-        requires idx <= limit && limit <= 32u64
+        requires index <= limit && limit <= 32u64
         crashes? Trap
-        terminates by limit - idx {
-        transition idx < limit {
+        terminates by limit - index {
+        transition index < limit {
             true -> {
-                assert_true(|fsp|::fsp_push_position_slices(entries, len, overflow, olen, buckets, bc, mk_span(idx * 4u64, idx * 4u64 + 2u64), idx as u32));
-                fill_spans(entries, len, overflow, olen, buckets, bc, idx + 1u64, limit)
+                assert_true(|fsp|::fsp_push_position_slices(
+                    entries,
+                    length,
+                    overflow,
+                    olen,
+                    buckets,
+                    bc,
+                    mk_span(index * 4u64, index * 4u64 + 2u64),
+                    index as u32
+                ));
+                fill_spans(entries, length, overflow, olen, buckets, bc, index + 1u64, limit)
             },
             _ -> {}
         }
@@ -690,34 +711,42 @@ public machine test_flat_span_positions_inline_spill_rehash_and_duplicate_reject
 
     machine verify_spans(
         entries: @[|si|::SpanEntry],
-        len: u64,
+        length: u64,
         overflow: @[|si|::SpanOverflowEdge],
         olen: u64,
         buckets: @[u32],
         bc: u64,
-        idx: u64,
+        index: u64,
         limit: u64
     )
-        requires idx <= limit && limit <= 32u64
+        requires index <= limit && limit <= 32u64
         crashes? Trap
-        terminates by limit - idx {
-        transition idx < limit {
+        terminates by limit - index {
+        transition index < limit {
             true -> {
-                let hit: |si|::SpanPositionHit = |fsp|::fsp_lookup_slices(entries, len, overflow, olen, buckets, bc, mk_span(idx * 4u64, idx * 4u64 + 2u64));
-                transition idx == 1u64 {
+                let hit: |si|::SpanPositionHit = |fsp|::fsp_lookup_slices(
+                    entries,
+                    length,
+                    overflow,
+                    olen,
+                    buckets,
+                    bc,
+                    mk_span(index * 4u64, index * 4u64 + 2u64)
+                );
+                transition index == 1u64 {
                     true -> {
                         assert_true(hit.count == 2u64 && hit.first == 1u32 && hit.second == 100u32);
-                        verify_spans(entries, len, overflow, olen, buckets, bc, idx + 1u64, limit)
+                        verify_spans(entries, length, overflow, olen, buckets, bc, index + 1u64, limit)
                     },
                     _ -> {
-                        transition idx == 20u64 {
+                        transition index == 20u64 {
                             true -> {
                                 assert_true(hit.count == 2u64 && hit.first == 20u32 && hit.second == 200u32);
-                                verify_spans(entries, len, overflow, olen, buckets, bc, idx + 1u64, limit)
+                                verify_spans(entries, length, overflow, olen, buckets, bc, index + 1u64, limit)
                             },
                             _ -> {
-                                assert_true(hit.count == 1u64 && hit.first == (idx as u32));
-                                verify_spans(entries, len, overflow, olen, buckets, bc, idx + 1u64, limit)
+                                assert_true(hit.count == 1u64 && hit.first == (index as u32));
+                                verify_spans(entries, length, overflow, olen, buckets, bc, index + 1u64, limit)
                             }
                         }
                     }
@@ -774,21 +803,21 @@ public machine test_wired_all_declarations_entrypoints(
 
 machine seed_unbounded_span_pairs(
     pairs: @mutable [|si|::SpanPositionPair],
-    i: u64,
-    n: u64
+    index: u64,
+    count: u64
 )
-    requires n <= 72u64 && i <= n && pairs.length >= 100u64
+    requires count <= 72u64 && index <= count && pairs.length >= 100u64
     reaches none
-    terminates by n - i {
-    transition i < n {
+    terminates by count - index {
+    transition index < count {
         true -> {
             // Reverse span start order (including LEB128 boundary values 128..199) so bulk heapsort must reorder all 72 spans.
-            let start: u64 = 200u64 - i;
-            pairs[i] = |si|::SpanPositionPair {
+            let start: u64 = 200u64 - index;
+            pairs[index] = |si|::SpanPositionPair {
                 span: mk_span(start, start + 2u64),
-                position: (i * 10u64 + 1u64) as u32
+                position: (index * 10u64 + 1u64) as u32
             };
-            seed_unbounded_span_pairs(pairs, i + 1u64, n)
+            seed_unbounded_span_pairs(pairs, index + 1u64, count)
         },
         _ -> {}
     }
@@ -799,34 +828,34 @@ machine verify_unbounded_bulk_spans(
     e_len: u64,
     overflow: @[|si|::SpanOverflowEdge],
     o_len: u64,
-    i: u64,
-    n: u64
+    index: u64,
+    total_count: u64
 )
-    requires n <= 72u64 && i <= n
+    requires total_count <= 72u64 && index <= total_count
     crashes? Trap
-    terminates by n - i {
-    transition i < n {
+    terminates by total_count - index {
+    transition index < total_count {
         true -> {
-            let start: u64 = 200u64 - i;
+            let start: u64 = 200u64 - index;
             let sp: |st|::SourceSpan = mk_span(start, start + 2u64);
             let h_bulk: |si|::SpanPositionHit = |dep|::decl_span_lookup_bulk_slices(entries, e_len, overflow, o_len, sp);
             let h_lin: |si|::SpanPositionHit = |dep|::decl_span_lookup_slices(entries, e_len, overflow, o_len, sp);
-            let expected_first: u32 = (i * 10u64 + 1u64) as u32;
+            let expected_first: u32 = (index * 10u64 + 1u64) as u32;
             assert_true(h_bulk.count == h_lin.count && h_bulk.first == h_lin.first && h_bulk.second == h_lin.second);
-            transition i == 0u64 {
+            transition index == 0u64 {
                 true -> {
                     assert_true(h_bulk.count == 2u64 && h_bulk.first == 1u32 && h_bulk.second == 9001u32);
-                    verify_unbounded_bulk_spans(entries, e_len, overflow, o_len, i + 1u64, n)
+                    verify_unbounded_bulk_spans(entries, e_len, overflow, o_len, index + 1u64, total_count)
                 },
                 false -> {
-                    transition i == 71u64 {
+                    transition index == 71u64 {
                         true -> {
                             assert_true(h_bulk.count == 2u64 && h_bulk.first == 711u32 && h_bulk.second == 9071u32);
-                            verify_unbounded_bulk_spans(entries, e_len, overflow, o_len, i + 1u64, n)
+                            verify_unbounded_bulk_spans(entries, e_len, overflow, o_len, index + 1u64, total_count)
                         },
                         false -> {
                             assert_true(h_bulk.count == 1u64 && h_bulk.first == expected_first && h_bulk.second == 0u32);
-                            verify_unbounded_bulk_spans(entries, e_len, overflow, o_len, i + 1u64, n)
+                            verify_unbounded_bulk_spans(entries, e_len, overflow, o_len, index + 1u64, total_count)
                         }
                     }
                 }
@@ -838,16 +867,16 @@ machine verify_unbounded_bulk_spans(
 
 machine check_entries_wire_sorted(
     entries: @[|si|::SpanEntry],
-    i: u64,
-    n: u64
+    index: u64,
+    count: u64
 )
-    requires n <= entries.length && i >= 1u64 && i <= n
+    requires count <= entries.length && index >= 1u64 && index <= count
     crashes? Trap
-    terminates by n - i {
-    transition i < n {
+    terminates by count - index {
+    transition index < count {
         true -> {
-            assert_true(|si|::si_span_wire_cmp(entries[i - 1u64].span, entries[i].span) < 0i8);
-            check_entries_wire_sorted(entries, i + 1u64, n)
+            assert_true(|si|::si_span_wire_cmp(entries[index - 1u64].span, entries[index].span) < 0i8);
+            check_entries_wire_sorted(entries, index + 1u64, count)
         },
         _ -> {}
     }
@@ -901,30 +930,30 @@ public machine test_span_index_unbounded_slices_and_bulk_heapsort_above_64(
 
 machine fill_unbounded_fsp_slices(
     entries: @mutable [|si|::SpanEntry],
-    len: @mutable u64,
+    length: @mutable u64,
     overflow: @mutable [|si|::SpanOverflowEdge],
     overflow_len: @mutable u64,
     buckets: @mutable [u32],
     bucket_count: @mutable u64,
-    i: u64,
-    n: u64
+    index: u64,
+    count: u64
 )
-    requires n <= 100u64 && i <= n
+    requires count <= 100u64 && index <= count
     crashes? Trap
-    terminates by n - i {
-    transition i < n {
+    terminates by count - index {
+    transition index < count {
         true -> {
             assert_true(|dep|::decl_fsp_push_position_slices(
                 entries,
-                len,
+                length,
                 overflow,
                 overflow_len,
                 buckets,
                 bucket_count,
-                mk_span(i * 4u64, i * 4u64 + 2u64),
-                (i + 1u64) as u32
+                mk_span(index * 4u64, index * 4u64 + 2u64),
+                (index + 1u64) as u32
             ));
-            fill_unbounded_fsp_slices(entries, len, overflow, overflow_len, buckets, bucket_count, i + 1u64, n)
+            fill_unbounded_fsp_slices(entries, length, overflow, overflow_len, buckets, bucket_count, index + 1u64, count)
         },
         _ -> {}
     }
@@ -932,36 +961,36 @@ machine fill_unbounded_fsp_slices(
 
 machine verify_unbounded_fsp_slices(
     entries: @[|si|::SpanEntry],
-    len: u64,
+    length: u64,
     overflow: @[|si|::SpanOverflowEdge],
     overflow_len: u64,
     buckets: @[u32],
     bucket_count: u64,
-    i: u64,
-    n: u64
+    index: u64,
+    total_count: u64
 )
-    requires n <= 100u64 && i <= n
+    requires total_count <= 100u64 && index <= total_count
     crashes? Trap
-    terminates by n - i {
-    transition i < n {
+    terminates by total_count - index {
+    transition index < total_count {
         true -> {
             let hit: |si|::SpanPositionHit = |dep|::decl_fsp_lookup_slices(
                 entries,
-                len,
+                length,
                 overflow,
                 overflow_len,
                 buckets,
                 bucket_count,
-                mk_span(i * 4u64, i * 4u64 + 2u64)
+                mk_span(index * 4u64, index * 4u64 + 2u64)
             );
-            transition i == 90u64 {
+            transition index == 90u64 {
                 true -> {
                     assert_true(hit.count == 2u64 && hit.first == 91u32 && hit.second == 8888u32);
-                    verify_unbounded_fsp_slices(entries, len, overflow, overflow_len, buckets, bucket_count, i + 1u64, n)
+                    verify_unbounded_fsp_slices(entries, length, overflow, overflow_len, buckets, bucket_count, index + 1u64, total_count)
                 },
                 false -> {
-                    assert_true(hit.count == 1u64 && hit.first == ((i + 1u64) as u32) && hit.second == 0u32);
-                    verify_unbounded_fsp_slices(entries, len, overflow, overflow_len, buckets, bucket_count, i + 1u64, n)
+                    assert_true(hit.count == 1u64 && hit.first == ((index + 1u64) as u32) && hit.second == 0u32);
+                    verify_unbounded_fsp_slices(entries, length, overflow, overflow_len, buckets, bucket_count, index + 1u64, total_count)
                 }
             }
         },
@@ -978,17 +1007,17 @@ public machine test_flat_span_positions_unbounded_slices_above_64_and_256_bucket
     mutable entries: [|si|::SpanEntry; 100] = zero_value::<[|si|::SpanEntry; 100]>();
     mutable overflow: [|si|::SpanOverflowEdge; 16] = zero_value::<[|si|::SpanOverflowEdge; 16]>();
     mutable buckets: [u32; 256] = zero_value::<[u32; 256]>();
-    mutable len: u64 = 0u64;
+    mutable length: u64 = 0u64;
     mutable olen: u64 = 0u64;
     mutable bc: u64 = 0u64;
 
-    fill_unbounded_fsp_slices(@mutable entries[..], @mutable len, @mutable overflow[..], @mutable olen, @mutable buckets[..], @mutable bc, 0u64, 100u64);
-    assert_true(len == 100u64 && bc == 256u64 && olen == 0u64);
+    fill_unbounded_fsp_slices(@mutable entries[..], @mutable length, @mutable overflow[..], @mutable olen, @mutable buckets[..], @mutable bc, 0u64, 100u64);
+    assert_true(length == 100u64 && bc == 256u64 && olen == 0u64);
 
     // Duplicate position append above 64 and duplicate unique-insert rejection.
     assert_true(|dep|::decl_fsp_push_position_slices(
         @mutable entries[..],
-        @mutable len,
+        @mutable length,
         @mutable overflow[..],
         @mutable olen,
         @mutable buckets[..],
@@ -996,12 +1025,19 @@ public machine test_flat_span_positions_unbounded_slices_above_64_and_256_bucket
         mk_span(360u64, 362u64),
         8888u32
     ));
-    assert_true(len == 100u64 && olen == 1u64);
-    assert_true(|dep|::decl_fsp_insert_unique_slices(@mutable entries[..], @mutable len, @mutable buckets[..], @mutable bc, mk_span(360u64, 362u64), 9999u32) == |fsp|::FSP_INS_ERR_DUPLICATE);
+    assert_true(length == 100u64 && olen == 1u64);
+    assert_true(|dep|::decl_fsp_insert_unique_slices(@mutable entries[..], @mutable length, @mutable buckets[..], @mutable bc, mk_span(360u64, 362u64), 9999u32) == |fsp|::FSP_INS_ERR_DUPLICATE);
 
-    verify_unbounded_fsp_slices(@entries[..], len, @overflow[..], olen, @buckets[..], bc, 0u64, 100u64);
+    verify_unbounded_fsp_slices(@entries[..], length, @overflow[..], olen, @buckets[..], bc, 0u64, 100u64);
 
     // Fail closed when entries buffer is full (101st distinct span rejected without corrupting state).
-    assert_true(|dep|::decl_fsp_insert_unique_slices(@mutable entries[..], @mutable len, @mutable buckets[..], @mutable bc, mk_span(9999u64, 10001u64), 777u32) == |fsp|::FSP_INS_ERR_FULL);
-    assert_true(len == 100u64);
+    assert_true(|dep|::decl_fsp_insert_unique_slices(
+        @mutable entries[..],
+        @mutable length,
+        @mutable buckets[..],
+        @mutable bc,
+        mk_span(9999u64, 10001u64),
+        777u32
+    ) == |fsp|::FSP_INS_ERR_FULL);
+    assert_true(length == 100u64);
 }

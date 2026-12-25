@@ -75,62 +75,62 @@ machine walk_descriptors(
     // guarded back edge establish its footprint over the original buffer.
     machine walk(
         main: @mutable Main,
-        off: u32
+        offset: u32
     )
-        requires off <= 32 && off % 8 == 0
-        terminates by off -> |nat|::Nat::IncreasingTo(32)
+        requires offset <= 32 && offset % 8 == 0
+        terminates by offset -> |nat|::Nat::IncreasingTo(32)
         reaches |process_exit|::ProcessExit
         crashes? Trap {
-        let d: @Desc = @main.buf[off..off + 16] as @Desc;
-        let pages: u64 = d.pages;
-        transition d.kind >= 4 {
-            true -> tally(main, off, pages),
-            _ -> step(main, off)
+        let depth: @Desc = @main.buf[offset..offset + 16] as @Desc;
+        let pages: u64 = depth.pages;
+        transition depth.kind >= 4 {
+            true -> tally(main, offset, pages),
+            _ -> step(main, offset)
         }
     }
 
     machine tally(
         main: @mutable Main,
-        off: u32,
+        offset: u32,
         pages: u64
     )
-        requires off <= 32 && off % 8 == 0
-        terminates by off -> |nat|::Nat::IncreasingTo(32)
+        requires offset <= 32 && offset % 8 == 0
+        terminates by offset -> |nat|::Nat::IncreasingTo(32)
         reaches |process_exit|::ProcessExit
         crashes? Trap {
         let counted: u32 in |numeric_policy|::Wrapping = |numeric_conversion|::narrow_u64_to_u32_wrapping(pages) as u32 + |numeric_policy|::Wrapping;
         main.total = main.total + counted;
         transition {
-            _ -> step(main, off)
+            _ -> step(main, offset)
         }
     }
 
     machine step(
         main: @mutable Main,
-        off: u32
+        offset: u32
     )
-        requires off <= 32 && off % 8 == 0
-        terminates by off -> |nat|::Nat::IncreasingTo(32)
+        requires offset <= 32 && offset % 8 == 0
+        terminates by offset -> |nat|::Nat::IncreasingTo(32)
         reaches |process_exit|::ProcessExit
         crashes? Trap {
         let stride: u32 = main.descriptor_size;
         transition stride > 0 && stride <= 16 {
-            true -> advance(main, off, stride),
+            true -> advance(main, offset, stride),
             _ -> done(main)
         }
     }
 
     machine advance(
         main: @mutable Main,
-        off: u32,
+        offset: u32,
         stride: u32
     )
-        requires off <= 32 && off % 8 == 0
+        requires offset <= 32 && offset % 8 == 0
         requires stride > 0 && stride <= 16 && stride % 8 == 0
-        terminates by off -> |nat|::Nat::IncreasingTo(32)
+        terminates by offset -> |nat|::Nat::IncreasingTo(32)
         reaches |process_exit|::ProcessExit
         crashes? Trap {
-        let next: u32 = off + stride;
+        let next: u32 = offset + stride;
         transition next <= 32 {
             true -> walk(main, next),
             _ -> done(main)

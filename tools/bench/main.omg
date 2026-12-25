@@ -146,211 +146,211 @@ machine tokenize_cmdline(
 
     machine skip_ws(
         raw: @[u8],
-        pos: u64,
+        position: u64,
         out: @mutable ArgList
     )
-        requires pos <= raw.length
+        requires position <= raw.length
         terminates? {
-        transition pos < raw.length && out.count < MAX_TOKENS {
-            true -> check_ws(raw, pos, out),
+        transition position < raw.length && out.count < MAX_TOKENS {
+            true -> check_ws(raw, position, out),
             false -> {}
         }
     }
 
     machine check_ws(
         raw: @[u8],
-        pos: u64,
+        position: u64,
         out: @mutable ArgList
     )
-        requires pos < raw.length && out.count < MAX_TOKENS
+        requires position < raw.length && out.count < MAX_TOKENS
         terminates? {
-        let ch: u8 = raw[pos];
-        let idx: u64 = out.count;
+        let ch: u8 = raw[position];
+        let index: u64 = out.count;
         transition ch == 32 || ch == 9 || ch == 10 || ch == 13 {
-            true -> skip_ws(raw, pos + 1, out),
-            false -> start_token(raw, pos, out, idx)
+            true -> skip_ws(raw, position + 1, out),
+            false -> start_token(raw, position, out, index)
         }
     }
 
     machine start_token(
         raw: @[u8],
-        pos: u64,
+        position: u64,
         out: @mutable ArgList,
-        idx: u64
+        index: u64
     )
-        requires pos < raw.length && idx < MAX_TOKENS
+        requires position < raw.length && index < MAX_TOKENS
         terminates? {
-        out.items[idx].len = 0;
-        let ch: u8 = raw[pos];
+        out.items[index].len = 0;
+        let ch: u8 = raw[position];
         transition ch == 34 {
-            true -> read_quoted(raw, pos + 1, out, idx),
-            false -> read_plain(raw, pos, out, idx)
+            true -> read_quoted(raw, position + 1, out, index),
+            false -> read_plain(raw, position, out, index)
         }
     }
 
     machine read_quoted(
         raw: @[u8],
-        pos: u64,
+        position: u64,
         out: @mutable ArgList,
-        idx: u64
+        index: u64
     )
-        requires pos <= raw.length && idx < MAX_TOKENS
+        requires position <= raw.length && index < MAX_TOKENS
         terminates? {
-        transition pos < raw.length {
-            true -> step_quoted(raw, pos, out, idx),
-            false -> finish_token(raw, pos, out, idx)
+        transition position < raw.length {
+            true -> step_quoted(raw, position, out, index),
+            false -> finish_token(raw, position, out, index)
         }
     }
 
     machine step_quoted(
         raw: @[u8],
-        pos: u64,
+        position: u64,
         out: @mutable ArgList,
-        idx: u64
+        index: u64
     )
-        requires pos < raw.length && idx < MAX_TOKENS
+        requires position < raw.length && index < MAX_TOKENS
         terminates? {
-        let ch: u8 = raw[pos];
+        let ch: u8 = raw[position];
         transition ch == 34 {
-            true -> finish_token(raw, pos + 1, out, idx),
-            false -> advance_quoted(raw, pos, out, idx, ch)
+            true -> finish_token(raw, position + 1, out, index),
+            false -> advance_quoted(raw, position, out, index, ch)
         }
     }
 
     machine advance_quoted(
         raw: @[u8],
-        pos: u64,
+        position: u64,
         out: @mutable ArgList,
-        idx: u64,
+        index: u64,
         ch: u8
     )
-        requires pos < raw.length && idx < MAX_TOKENS
+        requires position < raw.length && index < MAX_TOKENS
         terminates? {
-        push_tok_byte(out, idx, ch);
+        push_tok_byte(out, index, ch);
         transition {
-            _ -> read_quoted(raw, pos + 1, out, idx)
+            _ -> read_quoted(raw, position + 1, out, index)
         }
     }
 
     machine read_plain(
         raw: @[u8],
-        pos: u64,
+        position: u64,
         out: @mutable ArgList,
-        idx: u64
+        index: u64
     )
-        requires pos <= raw.length && idx < MAX_TOKENS
+        requires position <= raw.length && index < MAX_TOKENS
         terminates? {
-        transition pos < raw.length {
-            true -> step_plain(raw, pos, out, idx),
-            false -> finish_token(raw, pos, out, idx)
+        transition position < raw.length {
+            true -> step_plain(raw, position, out, index),
+            false -> finish_token(raw, position, out, index)
         }
     }
 
     machine step_plain(
         raw: @[u8],
-        pos: u64,
+        position: u64,
         out: @mutable ArgList,
-        idx: u64
+        index: u64
     )
-        requires pos < raw.length && idx < MAX_TOKENS
+        requires position < raw.length && index < MAX_TOKENS
         terminates? {
-        let ch: u8 = raw[pos];
+        let ch: u8 = raw[position];
         transition ch == 32 || ch == 9 || ch == 10 || ch == 13 {
-            true -> finish_token(raw, pos, out, idx),
-            false -> advance_plain(raw, pos, out, idx, ch)
+            true -> finish_token(raw, position, out, index),
+            false -> advance_plain(raw, position, out, index, ch)
         }
     }
 
     machine advance_plain(
         raw: @[u8],
-        pos: u64,
+        position: u64,
         out: @mutable ArgList,
-        idx: u64,
+        index: u64,
         ch: u8
     )
-        requires pos < raw.length && idx < MAX_TOKENS
+        requires position < raw.length && index < MAX_TOKENS
         terminates? {
-        push_tok_byte(out, idx, ch);
+        push_tok_byte(out, index, ch);
         transition {
-            _ -> read_plain(raw, pos + 1, out, idx)
+            _ -> read_plain(raw, position + 1, out, index)
         }
     }
 
     machine push_tok_byte(
         out: @mutable ArgList,
-        idx: u64,
+        index: u64,
         ch: u8
     )
-        requires idx < MAX_TOKENS
+        requires index < MAX_TOKENS
         terminates? {
-        let n: u64 = out.items[idx].len;
-        transition n < TOKEN_CAP {
-            true -> put(out, idx, n, ch),
+        let count: u64 = out.items[index].len;
+        transition count < TOKEN_CAP {
+            true -> put(out, index, count, ch),
             false -> {}
         }
     }
 
     machine put(
         out: @mutable ArgList,
-        idx: u64,
-        n: u64,
+        index: u64,
+        count: u64,
         ch: u8
     )
-        requires idx < MAX_TOKENS && n < TOKEN_CAP
+        requires index < MAX_TOKENS && count < TOKEN_CAP
         terminates? {
-        out.items[idx].bytes[n] = ch;
-        out.items[idx].len = n + 1;
+        out.items[index].bytes[count] = ch;
+        out.items[index].len = count + 1;
     }
 
     machine finish_token(
         raw: @[u8],
-        pos: u64,
+        position: u64,
         out: @mutable ArgList,
-        idx: u64
+        index: u64
     )
-        requires pos <= raw.length && idx < MAX_TOKENS
+        requires position <= raw.length && index < MAX_TOKENS
         terminates? {
-        out.count = idx + 1;
+        out.count = index + 1;
         transition {
-            _ -> skip_ws(raw, pos, out)
+            _ -> skip_ws(raw, position, out)
         }
     }
 }
 
 machine apply_one_flag(
     flag: @[u8],
-    val: @[u8],
+    item_value: @[u8],
     cfg: @mutable RunConfig
 ) -> bool8
     terminates? {
     transition |text|::bytes_eq(flag, "--only") {
         true -> {
-            cfg.only_len = |text|::copy_slice_clamped(val, @mutable cfg.only[..]);
+            cfg.only_len = |text|::copy_slice_clamped(item_value, @mutable cfg.only[..]);
             true
         },
-        false -> f_runs(flag, val, cfg)
+        false -> f_runs(flag, item_value, cfg)
     }
 
     machine f_runs(
         flag: @[u8],
-        val: @[u8],
+        value: @[u8],
         cfg: @mutable RunConfig
     ) -> bool8
         terminates? {
         let stage: bool8 = |text|::bytes_eq(flag, "--stage-runs");
         transition (stage && cfg.cmd == CMD_RUN) || |text|::bytes_eq(flag, "--runs") {
-            true -> set_runs(val, cfg, stage),
-            false -> f_target(flag, val, cfg)
+            true -> set_runs(value, cfg, stage),
+            false -> f_target(flag, value, cfg)
         }
     }
 
     machine set_runs(
-        val: @[u8],
+        item_value: @[u8],
         cfg: @mutable RunConfig,
         stage: bool8
     ) -> bool8
         terminates? {
-        let parsed: |text|::ParsedU64 = |text|::parse_u64(val);
+        let parsed: |text|::ParsedU64 = |text|::parse_u64(item_value);
         transition parsed.ok && parsed.value >= 1 && parsed.value <= MAX_RUNS {
             true -> {
                 match stage {
@@ -370,22 +370,22 @@ machine apply_one_flag(
 
     machine f_target(
         flag: @[u8],
-        val: @[u8],
+        value: @[u8],
         cfg: @mutable RunConfig
     ) -> bool8
         terminates? {
         transition |text|::bytes_eq(flag, "--warmup") {
-            true -> set_warmup(val, cfg),
-            false -> f_target_inner(flag, val, cfg)
+            true -> set_warmup(value, cfg),
+            false -> f_target_inner(flag, value, cfg)
         }
     }
 
     machine set_warmup(
-        val: @[u8],
+        item_value: @[u8],
         cfg: @mutable RunConfig
     ) -> bool8
         terminates? {
-        let parsed: |text|::ParsedU64 = |text|::parse_u64(val);
+        let parsed: |text|::ParsedU64 = |text|::parse_u64(item_value);
         transition parsed.ok && parsed.value <= MAX_WARMUP {
             true -> {
                 cfg.warmup = parsed.value;
@@ -398,64 +398,64 @@ machine apply_one_flag(
 
     machine f_target_inner(
         flag: @[u8],
-        val: @[u8],
+        value: @[u8],
         cfg: @mutable RunConfig
     ) -> bool8
         terminates? {
         transition |text|::bytes_eq(flag, "--target") {
             true -> {
-                cfg.target_len = |text|::copy_slice_clamped(val, @mutable cfg.target [..]);
+                cfg.target_len = |text|::copy_slice_clamped(value, @mutable cfg.target [..]);
                 true
             },
-            false -> f_out(flag, val, cfg)
+            false -> f_out(flag, value, cfg)
         }
     }
 
     machine f_out(
         flag: @[u8],
-        val: @[u8],
+        value: @[u8],
         cfg: @mutable RunConfig
     ) -> bool8
         terminates? {
         transition |text|::bytes_eq(flag, "--out") {
             true -> {
-                cfg.out_path_len = |text|::copy_slice_clamped(val, @mutable cfg.out_path[..]);
+                cfg.out_path_len = |text|::copy_slice_clamped(value, @mutable cfg.out_path[..]);
                 true
             },
-            false -> f_mode(flag, val, cfg)
+            false -> f_mode(flag, value, cfg)
         }
     }
 
     machine f_mode(
         flag: @[u8],
-        val: @[u8],
+        value: @[u8],
         cfg: @mutable RunConfig
     ) -> bool8
         terminates? {
         transition |text|::bytes_eq(flag, "--mode") {
-            true -> set_mode(val, cfg),
-            false -> f_iters(flag, val, cfg)
+            true -> set_mode(value, cfg),
+            false -> f_iters(flag, value, cfg)
         }
     }
 
     machine f_iters(
         flag: @[u8],
-        val: @[u8],
+        value: @[u8],
         cfg: @mutable RunConfig
     ) -> bool8
         terminates? {
         transition |text|::bytes_eq(flag, "--iters") {
-            true -> set_iters(val, cfg),
+            true -> set_iters(value, cfg),
             false -> false
         }
     }
 
     machine set_iters(
-        val: @[u8],
+        item_value: @[u8],
         cfg: @mutable RunConfig
     ) -> bool8
         terminates? {
-        let parsed: |text|::ParsedU64 = |text|::parse_u64(val);
+        let parsed: |text|::ParsedU64 = |text|::parse_u64(item_value);
         transition parsed.ok && parsed.value >= 1 {
             true -> {
                 cfg.iters_override = parsed.value;
@@ -466,25 +466,25 @@ machine apply_one_flag(
     }
 
     machine set_mode(
-        val: @[u8],
+        value: @[u8],
         cfg: @mutable RunConfig
     ) -> bool8
         terminates? {
-        transition |text|::bytes_eq(val, "check") {
+        transition |text|::bytes_eq(value, "check") {
             true -> {
                 cfg.mode_build = false;
                 true
             },
-            false -> check_build(val, cfg)
+            false -> check_build(value, cfg)
         }
     }
 
     machine check_build(
-        val: @[u8],
+        value: @[u8],
         cfg: @mutable RunConfig
     ) -> bool8
         terminates? {
-        transition |text|::bytes_eq(val, "build") {
+        transition |text|::bytes_eq(value, "build") {
             true -> {
                 cfg.mode_build = true;
                 true
@@ -725,27 +725,27 @@ machine parse_args(
 
     machine parse_run_flags(
         args: @ArgList,
-        i: u64,
+        index: u64,
         cfg: @mutable RunConfig
     )
-        requires i <= MAX_TOKENS
+        requires index <= MAX_TOKENS
         terminates? {
-        transition i < args.count && i < MAX_TOKENS {
-            true -> check_flag(args, i, cfg),
+        transition index < args.count && index < MAX_TOKENS {
+            true -> check_flag(args, index, cfg),
             false -> {}
         }
     }
 
     machine check_flag(
         args: @ArgList,
-        i: u64,
+        index: u64,
         cfg: @mutable RunConfig
     )
-        requires i < args.count && i < MAX_TOKENS
+        requires index < args.count && index < MAX_TOKENS
         terminates? {
-        let flen: u64 = args.items[i].len;
+        let flen: u64 = args.items[index].len;
         transition flen <= TOKEN_CAP {
-            true -> check_bool_flag(args, i, flen, cfg),
+            true -> check_bool_flag(args, index, flen, cfg),
             false -> {
                 cfg.cmd = CMD_ERROR;
             }
@@ -754,19 +754,19 @@ machine parse_args(
 
     machine check_bool_flag(
         args: @ArgList,
-        i: u64,
+        index: u64,
         flen: u64,
         cfg: @mutable RunConfig
     )
-        requires i < args.count && i < MAX_TOKENS && flen <= TOKEN_CAP
+        requires index < args.count && index < MAX_TOKENS && flen <= TOKEN_CAP
         terminates? {
-        let flag_tok: Token = args.items[i];
+        let flag_tok: Token = args.items[index];
         transition |text|::bytes_eq(@flag_tok.bytes[0..flen], "--skip-verify") {
             true -> {
                 cfg.skip_verify = true;
-                parse_run_flags(args, i + 1, cfg)
+                parse_run_flags(args, index + 1, cfg)
             },
-            false -> check_omega_lexer_verified(flag_tok, flen, args, i, cfg)
+            false -> check_omega_lexer_verified(flag_tok, flen, args, index, cfg)
         }
     }
 
@@ -774,17 +774,17 @@ machine parse_args(
         flag_tok: Token,
         flen: u64,
         args: @ArgList,
-        i: u64,
+        index: u64,
         cfg: @mutable RunConfig
     )
-        requires i < args.count && i < MAX_TOKENS && flen <= TOKEN_CAP
+        requires index < args.count && index < MAX_TOKENS && flen <= TOKEN_CAP
         terminates? {
         transition |text|::bytes_eq(@flag_tok.bytes[0..flen], "--omega-lexer-verified") {
             true -> {
                 cfg.omega_lexer_verified = true;
-                parse_run_flags(args, i + 1, cfg)
+                parse_run_flags(args, index + 1, cfg)
             },
-            false -> check_skip_rust(flag_tok, flen, args, i, cfg)
+            false -> check_skip_rust(flag_tok, flen, args, index, cfg)
         }
     }
 
@@ -792,30 +792,30 @@ machine parse_args(
         flag_tok: Token,
         flen: u64,
         args: @ArgList,
-        i: u64,
+        index: u64,
         cfg: @mutable RunConfig
     )
-        requires i < args.count && i < MAX_TOKENS && flen <= TOKEN_CAP
+        requires index < args.count && index < MAX_TOKENS && flen <= TOKEN_CAP
         terminates? {
         transition |text|::bytes_eq(@flag_tok.bytes[0..flen], "--skip-rust-lexer") {
             true -> {
                 cfg.skip_rust_lexer = true;
-                parse_run_flags(args, i + 1, cfg)
+                parse_run_flags(args, index + 1, cfg)
             },
-            false -> check_kv_flag(args, i, flen, cfg)
+            false -> check_kv_flag(args, index, flen, cfg)
         }
     }
 
     machine check_kv_flag(
         args: @ArgList,
-        i: u64,
+        index: u64,
         flen: u64,
         cfg: @mutable RunConfig
     )
-        requires i < args.count && i < MAX_TOKENS && flen <= TOKEN_CAP
+        requires index < args.count && index < MAX_TOKENS && flen <= TOKEN_CAP
         terminates? {
-        transition i < 63 && i + 1 < args.count {
-            true -> check_val(args, i, flen, cfg),
+        transition index < 63 && index + 1 < args.count {
+            true -> check_val(args, index, flen, cfg),
             false -> {
                 cfg.cmd = CMD_ERROR;
             }
@@ -824,17 +824,17 @@ machine parse_args(
 
     machine check_val(
         args: @ArgList,
-        i: u64,
+        index: u64,
         flen: u64,
         cfg: @mutable RunConfig
     )
-        requires i < 63 && i + 1 < args.count && flen <= TOKEN_CAP
+        requires index < 63 && index + 1 < args.count && flen <= TOKEN_CAP
         terminates? {
-        let flag_tok: Token = args.items[i];
-        let val_tok: Token = args.items[i + 1];
+        let flag_tok: Token = args.items[index];
+        let val_tok: Token = args.items[index + 1];
         let vlen: u64 = val_tok.len;
         transition vlen <= TOKEN_CAP {
-            true -> apply_and_step(flag_tok, flen, val_tok, vlen, args, i, cfg),
+            true -> apply_and_step(flag_tok, flen, val_tok, vlen, args, index, cfg),
             false -> {
                 cfg.cmd = CMD_ERROR;
             }
@@ -847,14 +847,14 @@ machine parse_args(
         val_tok: Token,
         vlen: u64,
         args: @ArgList,
-        i: u64,
+        index: u64,
         cfg: @mutable RunConfig
     )
-        requires i < 63 && flen <= TOKEN_CAP && vlen <= TOKEN_CAP
+        requires index < 63 && flen <= TOKEN_CAP && vlen <= TOKEN_CAP
         terminates? {
         let ok: bool8 = apply_one_flag(@flag_tok.bytes[0..flen], @val_tok.bytes[0..vlen], cfg);
         transition ok {
-            true -> parse_run_flags(args, i + 2, cfg),
+            true -> parse_run_flags(args, index + 2, cfg),
             false -> {
                 cfg.cmd = CMD_ERROR;
             }
@@ -872,34 +872,34 @@ machine parse_collect_args(
 
     machine walk(
         args: @ArgList,
-        i: u64,
+        index: u64,
         ccfg: @mutable |cdb|::CollectConfig
     ) -> bool8
-        requires i <= MAX_TOKENS
+        requires index <= MAX_TOKENS
         terminates? {
-        transition i < args.count && i < MAX_TOKENS {
-            true -> check_flag(args, i, ccfg),
+        transition index < args.count && index < MAX_TOKENS {
+            true -> check_flag(args, index, ccfg),
             false -> true
         }
     }
 
     machine check_flag(
         args: @ArgList,
-        i: u64,
+        index: u64,
         ccfg: @mutable |cdb|::CollectConfig
     ) -> bool8
-        requires i < args.count && i < MAX_TOKENS
+        requires index < args.count && index < MAX_TOKENS
         terminates? {
-        let tok: Token = args.items[i];
+        let tok: Token = args.items[index];
         let flen: u64 = tok.len;
         transition flen <= TOKEN_CAP {
             true -> {
                 transition |text|::bytes_eq(@tok.bytes[0..flen], "--replace-apps") {
                     true -> {
                         ccfg.replace_apps = true;
-                        walk(args, i + 1, ccfg)
+                        walk(args, index + 1, ccfg)
                     },
-                    false -> check_kv(tok, flen, args, i, ccfg)
+                    false -> check_kv(tok, flen, args, index, ccfg)
                 }
             },
             false -> false
@@ -910,20 +910,20 @@ machine parse_collect_args(
         flag_tok: Token,
         flen: u64,
         args: @ArgList,
-        i: u64,
+        index: u64,
         ccfg: @mutable |cdb|::CollectConfig
     ) -> bool8
-        requires i < args.count && i < MAX_TOKENS && flen <= TOKEN_CAP
+        requires index < args.count && index < MAX_TOKENS && flen <= TOKEN_CAP
         terminates? {
-        transition i < 63 && i + 1 < args.count {
+        transition index < 63 && index + 1 < args.count {
             true -> {
-                let val_tok: Token = args.items[i + 1];
+                let val_tok: Token = args.items[index + 1];
                 let vlen: u64 = val_tok.len;
                 transition vlen <= TOKEN_CAP {
                     true -> {
                         let ok: bool8 = |cdb|::apply_collect_flag(@flag_tok.bytes[0..flen], @val_tok.bytes[0..vlen], ccfg);
                         transition ok {
-                            true -> walk(args, i + 2, ccfg),
+                            true -> walk(args, index + 2, ccfg),
                             false -> false
                         }
                     },
@@ -950,42 +950,42 @@ machine print_help()
 }
 
 machine cmd_list(
-    buf: @mutable |text|::TextBuf
+    buffer: @mutable |text|::TextBuf
 )
     reaches |proc_auth|::StandardOutput
     terminates? {
     |console|::Console::write_line("Frozen suite/v1 workload roster:");
-    walk(0, buf)
+    walk(0, buffer)
 
     machine walk(
-        i: u64,
-        buf: @mutable |text|::TextBuf
+        index: u64,
+        buffer: @mutable |text|::TextBuf
     )
-        requires i <= |wl|::WORKLOAD_COUNT
+        requires index <= |wl|::WORKLOAD_COUNT
         reaches |proc_auth|::StandardOutput
         terminates? {
-        transition i < |wl|::WORKLOAD_COUNT {
-            true -> step(i, buf),
+        transition index < |wl|::WORKLOAD_COUNT {
+            true -> step(index, buffer),
             false -> {}
         }
     }
 
     machine step(
-        i: u64,
-        buf: @mutable |text|::TextBuf
+        index: u64,
+        buffer: @mutable |text|::TextBuf
     )
-        requires i < |wl|::WORKLOAD_COUNT
+        requires index < |wl|::WORKLOAD_COUNT
         reaches |proc_auth|::StandardOutput
         terminates? {
-        |text|::buf_clear(buf);
-        |text|::buf_push_bytes(buf, "  ");
-        |report|::push_truncated_left(buf, |wl|::workload_name(i), 20);
-        |text|::buf_push_bytes(buf, "  ");
-        |text|::buf_push_bytes(buf, |wl|::workload_summary(i));
-        |text|::buf_push(buf, 10);
-        |console|::Console::write(@buf.bytes[0..buf.len]);
+        |text|::buf_clear(buffer);
+        |text|::buf_push_bytes(buffer, "  ");
+        |report|::push_truncated_left(buffer, |wl|::workload_name(index), 20);
+        |text|::buf_push_bytes(buffer, "  ");
+        |text|::buf_push_bytes(buffer, |wl|::workload_summary(index));
+        |text|::buf_push(buffer, 10);
+        |console|::Console::write(@buffer.bytes[0..buffer.len]);
         transition {
-            _ -> walk(i + 1, buf)
+            _ -> walk(index + 1, buffer)
         }
     }
 }
@@ -994,28 +994,28 @@ machine cmd_list(
 // `--timings-tsv` mode, using a fresh `build_out` inside the private scratch dir.
 machine invoke_omega(
     cfg: @RunConfig,
-    idx: u64,
+    index: u64,
     instrumented: bool8,
     st: @mutable RunnerState
 ) -> |plaunch|::CapturedRunResult
-    requires idx < |wl|::WORKLOAD_COUNT
+    requires index < |wl|::WORKLOAD_COUNT
     blocks?
     reaches |prog_auth|::ProgramLaunch
     terminates? {
     let tlen: u64 = cfg.target_len;
     transition tlen > 0 && tlen <= 64 {
-        true -> blocks? launch_with_target(cfg, tlen, idx, instrumented, st),
-        false -> blocks? launch_host_default(cfg.mode_build, idx, instrumented, st)
+        true -> blocks? launch_with_target(cfg, tlen, index, instrumented, st),
+        false -> blocks? launch_host_default(cfg.mode_build, index, instrumented, st)
     }
 
     machine launch_with_target(
         cfg: @RunConfig,
         tlen: u64,
-        idx: u64,
+        index: u64,
         instrumented: bool8,
         st: @mutable RunnerState
     ) -> |plaunch|::CapturedRunResult
-        requires tlen <= 64 && idx < |wl|::WORKLOAD_COUNT
+        requires tlen <= 64 && index < |wl|::WORKLOAD_COUNT
         blocks?
         reaches |prog_auth|::ProgramLaunch
         terminates? {
@@ -1023,7 +1023,7 @@ machine invoke_omega(
             true -> "build",
             false -> "--check"
         };
-        let workload_path: @[u8] = |wl|::workload_build_path(idx);
+        let workload_path: @[u8] = |wl|::workload_build_path(index);
         let target: @[u8] = @cfg.target [0..tlen];
         transition instrumented {
             true -> {
@@ -1054,11 +1054,11 @@ machine invoke_omega(
 
     machine launch_host_default(
         mode_build: bool8,
-        idx: u64,
+        index: u64,
         instrumented: bool8,
         st: @mutable RunnerState
     ) -> |plaunch|::CapturedRunResult
-        requires idx < |wl|::WORKLOAD_COUNT
+        requires index < |wl|::WORKLOAD_COUNT
         blocks?
         reaches |prog_auth|::ProgramLaunch
         terminates? {
@@ -1066,7 +1066,7 @@ machine invoke_omega(
             true -> "build",
             false -> "--check"
         };
-        let workload_path: @[u8] = |wl|::workload_build_path(idx);
+        let workload_path: @[u8] = |wl|::workload_build_path(index);
         transition instrumented {
             true -> {
                 let args: [@[u8]; 5] = [
@@ -1087,11 +1087,11 @@ machine invoke_omega(
 }
 
 machine classify_outcome(
-    res: |plaunch|::RunResult,
+    outcome: |plaunch|::RunResult,
     meas: @mutable |report|::WorkloadMeasurement
 ) -> bool8
     terminates? {
-    match res {
+    match outcome {
         |plaunch|::RunResult::Exited { status } -> {
             meas.outcome_kind = |report|::OUTCOME_EXITED;
             meas.exit_code = status;
@@ -1118,20 +1118,20 @@ machine classify_outcome(
 // Generate scaling workload sources into `/out/generated/` when `idx` is a scaling tier.
 // :WorkloadIndices
 machine prepare_workload_if_generated(
-    idx: u64,
-    buf: @mutable |text|::TextBuf
+    index: u64,
+    buffer: @mutable |text|::TextBuf
 ) -> bool8
-    requires idx < |wl|::WORKLOAD_COUNT
+    requires index < |wl|::WORKLOAD_COUNT
     blocks?
     reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::FilesystemMetadataQuery
     terminates? {
-    transition idx {
-        3 -> blocks? |scale_gen|::generate_scale_files("/out/generated/scale_files_1x", "scale_files_1x", 1, buf),
-        4 -> blocks? |scale_gen|::generate_scale_files("/out/generated/scale_files_4x", "scale_files_4x", 4, buf),
-        5 -> blocks? |scale_gen|::generate_scale_files("/out/generated/scale_files_16x", "scale_files_16x", 16, buf),
-        6 -> blocks? |scale_gen|::generate_scale_joins("/out/generated/scale_joins_1x", "scale_joins_1x", 4, buf),
-        7 -> blocks? |scale_gen|::generate_scale_joins("/out/generated/scale_joins_4x", "scale_joins_4x", 16, buf),
-        8 -> blocks? |scale_gen|::generate_scale_joins("/out/generated/scale_joins_16x", "scale_joins_16x", 64, buf),
+    transition index {
+        3 -> blocks? |scale_gen|::generate_scale_files("/out/generated/scale_files_1x", "scale_files_1x", 1, buffer),
+        4 -> blocks? |scale_gen|::generate_scale_files("/out/generated/scale_files_4x", "scale_files_4x", 4, buffer),
+        5 -> blocks? |scale_gen|::generate_scale_files("/out/generated/scale_files_16x", "scale_files_16x", 16, buffer),
+        6 -> blocks? |scale_gen|::generate_scale_joins("/out/generated/scale_joins_1x", "scale_joins_1x", 4, buffer),
+        7 -> blocks? |scale_gen|::generate_scale_joins("/out/generated/scale_joins_4x", "scale_joins_4x", 16, buffer),
+        8 -> blocks? |scale_gen|::generate_scale_joins("/out/generated/scale_joins_16x", "scale_joins_16x", 64, buffer),
         _ -> true
     }
 }
@@ -1219,15 +1219,15 @@ machine close_out_tsv(
 
 machine run_one_workload(
     cfg: @RunConfig,
-    idx: u64,
+    index: u64,
     st: @mutable RunnerState
 )
-    requires idx < |wl|::WORKLOAD_COUNT && cfg.runs >= 1 && cfg.runs <= MAX_RUNS
+    requires index < |wl|::WORKLOAD_COUNT && cfg.runs >= 1 && cfg.runs <= MAX_RUNS
     blocks?
     reaches |prog_auth|::ProgramLaunch + |proc_auth|::StandardOutput + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemNamespaceMutation
     terminates? {
-    let spec: |wl|::WorkloadSpec = |wl|::workload_spec(idx);
-    let name: @[u8] = |wl|::workload_name(idx);
+    let spec: |wl|::WorkloadSpec = |wl|::workload_spec(index);
+    let name: @[u8] = |wl|::workload_name(index);
     let mode_label: @[u8] = match cfg.mode_build {
         true -> "build",
         false -> "check"
@@ -1254,7 +1254,7 @@ machine run_one_workload(
             }
     };
 
-    let gen_ok: bool8 = blocks? prepare_workload_if_generated(idx, @mutable st.text_buf);
+    let gen_ok: bool8 = blocks? prepare_workload_if_generated(index, @mutable st.text_buf);
     |tsv|::profile_clear(@mutable st.profile);
     mutable meas: |report|::WorkloadMeasurement;
     meas.ok = false;
@@ -1276,13 +1276,13 @@ machine run_one_workload(
 
     // Untimed warmup runs (discarded before Pass 1).
     let warmup_ok: bool8 = match gen_ok {
-        true -> blocks? warmup_loop(cfg, idx, 0, eff_warmup, @mutable meas, @mutable last_err_len, st),
+        true -> blocks? warmup_loop(cfg, index, 0, eff_warmup, @mutable meas, @mutable last_err_len, st),
         false -> false
     };
 
     // Pass 1: N uninstrumented runs (fresh build_out each run).
     let pass1_ok: bool8 = match warmup_ok {
-        true -> blocks? pass1_loop(cfg, idx, 0, cfg.runs, @mutable walls, @mutable cpus, @mutable rsss, @mutable meas, @mutable last_err_len, st),
+        true -> blocks? pass1_loop(cfg, index, 0, cfg.runs, @mutable walls, @mutable cpus, @mutable rsss, @mutable meas, @mutable last_err_len, st),
         false -> false
     };
 
@@ -1298,9 +1298,9 @@ machine run_one_workload(
             meas.cpu_ns = cpus[mid];
             meas.rss_bytes = rsss[mid];
 
-            let n: u64 = eff_stage_runs;
-            let stages_ok: bool8 = match n >= 1 && n <= MAX_RUNS {
-                true -> blocks? collect_stages(cfg, idx, 0, n, @mutable meas, @mutable last_err_len, st),
+            let count: u64 = eff_stage_runs;
+            let stages_ok: bool8 = match count >= 1 && count <= MAX_RUNS {
+                true -> blocks? collect_stages(cfg, index, 0, count, @mutable meas, @mutable last_err_len, st),
                 false -> false
             };
             meas.ok = stages_ok;
@@ -1358,24 +1358,24 @@ machine run_one_workload(
 
     machine warmup_loop(
         cfg: @RunConfig,
-        idx: u64,
-        k: u64,
-        w: u64,
+        index: u64,
+        key: u64,
+        width: u64,
         meas: @mutable |report|::WorkloadMeasurement,
         last_err_len: @mutable u64,
         st: @mutable RunnerState
     ) -> bool8
-        requires idx < |wl|::WORKLOAD_COUNT && w <= MAX_WARMUP && k <= w
+        requires index < |wl|::WORKLOAD_COUNT && width <= MAX_WARMUP && key <= width
         blocks?
         reaches |prog_auth|::ProgramLaunch
         terminates? {
-        transition k < w {
+        transition key < width {
             true -> {
-                let cap: |plaunch|::CapturedRunResult = blocks? invoke_omega(cfg, idx, false, st);
-                $last_err_len = cap.stderr_len;
-                let ok: bool8 = classify_outcome(cap.outcome, meas);
+                let capacity: |plaunch|::CapturedRunResult = blocks? invoke_omega(cfg, index, false, st);
+                $last_err_len = capacity.stderr_len;
+                let ok: bool8 = classify_outcome(capacity.outcome, meas);
                 transition ok {
-                    true -> blocks? warmup_loop(cfg, idx, k + 1, w, meas, last_err_len, st),
+                    true -> blocks? warmup_loop(cfg, index, key + 1, width, meas, last_err_len, st),
                     false -> false
                 }
             },
@@ -1385,9 +1385,9 @@ machine run_one_workload(
 
     machine pass1_loop(
         cfg: @RunConfig,
-        idx: u64,
-        k: u64,
-        n: u64,
+        index: u64,
+        key: u64,
+        count: u64,
         walls: @mutable [u64; 16],
         cpus: @mutable [u64; 16],
         rsss: @mutable [u64; 16],
@@ -1395,21 +1395,21 @@ machine run_one_workload(
         last_err_len: @mutable u64,
         st: @mutable RunnerState
     ) -> bool8
-        requires idx < |wl|::WORKLOAD_COUNT && n <= MAX_RUNS && k <= n
+        requires index < |wl|::WORKLOAD_COUNT && count <= MAX_RUNS && key <= count
         blocks?
         reaches |prog_auth|::ProgramLaunch
         terminates? {
-        transition k < n {
-            true -> blocks? step_pass1(cfg, idx, k, n, walls, cpus, rsss, meas, last_err_len, st),
+        transition key < count {
+            true -> blocks? step_pass1(cfg, index, key, count, walls, cpus, rsss, meas, last_err_len, st),
             false -> true
         }
     }
 
     machine step_pass1(
         cfg: @RunConfig,
-        idx: u64,
-        k: u64,
-        n: u64,
+        index: u64,
+        key: u64,
+        count: u64,
         walls: @mutable [u64; 16],
         cpus: @mutable [u64; 16],
         rsss: @mutable [u64; 16],
@@ -1417,24 +1417,39 @@ machine run_one_workload(
         last_err_len: @mutable u64,
         st: @mutable RunnerState
     ) -> bool8
-        requires idx < |wl|::WORKLOAD_COUNT && n <= MAX_RUNS && k < n
+        requires index < |wl|::WORKLOAD_COUNT && count <= MAX_RUNS && key < count
         blocks?
         reaches |prog_auth|::ProgramLaunch
         terminates? {
-        let cap: |plaunch|::CapturedRunResult = blocks? invoke_omega(cfg, idx, false, st);
-        $last_err_len = cap.stderr_len;
-        let ok: bool8 = classify_outcome(cap.outcome, meas);
+        let capacity: |plaunch|::CapturedRunResult = blocks? invoke_omega(cfg, index, false, st);
+        $last_err_len = capacity.stderr_len;
+        let ok: bool8 = classify_outcome(capacity.outcome, meas);
         transition ok {
-            true -> blocks? record_pass1(cfg, idx, k, n, cap.elapsed_ns, cap.cpu_ns, cap.peak_rss_bytes, walls, cpus, rsss, meas, last_err_len, st),
+            true ->
+                blocks? record_pass1(
+                    cfg,
+                    index,
+                    key,
+                    count,
+                    capacity.elapsed_ns,
+                    capacity.cpu_ns,
+                    capacity.peak_rss_bytes,
+                    walls,
+                    cpus,
+                    rsss,
+                    meas,
+                    last_err_len,
+                    st
+                ),
             false -> false
         }
     }
 
     machine record_pass1(
         cfg: @RunConfig,
-        idx: u64,
-        k: u64,
-        n: u64,
+        index: u64,
+        key: u64,
+        count: u64,
         wall: u64,
         cpu: u64,
         rss: u64,
@@ -1445,91 +1460,91 @@ machine run_one_workload(
         last_err_len: @mutable u64,
         st: @mutable RunnerState
     ) -> bool8
-        requires idx < |wl|::WORKLOAD_COUNT && n <= MAX_RUNS && k < n
+        requires index < |wl|::WORKLOAD_COUNT && count <= MAX_RUNS && key < count
         blocks?
         reaches |prog_auth|::ProgramLaunch
         terminates? {
-        walls[k] = wall;
-        cpus[k] = cpu;
-        rsss[k] = rss;
+        walls[key] = wall;
+        cpus[key] = cpu;
+        rsss[key] = rss;
         transition {
-            _ -> blocks? pass1_loop(cfg, idx, k + 1, n, walls, cpus, rsss, meas, last_err_len, st)
+            _ -> blocks? pass1_loop(cfg, index, key + 1, count, walls, cpus, rsss, meas, last_err_len, st)
         }
     }
 
     machine collect_stages(
         cfg: @RunConfig,
-        idx: u64,
-        k: u64,
-        n: u64,
+        index: u64,
+        key: u64,
+        count: u64,
         meas: @mutable |report|::WorkloadMeasurement,
         err_len: @mutable u64,
         st: @mutable RunnerState
     ) -> bool8
-        requires idx < |wl|::WORKLOAD_COUNT && k < n && n <= MAX_RUNS
+        requires index < |wl|::WORKLOAD_COUNT && key < count && count <= MAX_RUNS
         blocks?
         reaches |prog_auth|::ProgramLaunch
         terminates? {
-        let cap: |plaunch|::CapturedRunResult = blocks? invoke_omega(cfg, idx, true, st);
-        $err_len = cap.stderr_len;
-        let exit_ok: bool8 = classify_outcome(cap.outcome, meas);
-        let len: u64 = cap.stderr_len;
-        transition exit_ok && !cap.stderr_truncated && len <= CAPTURE_STDERR_CAP {
-            true -> blocks? parse_sample(cfg, idx, k, n, len, meas, err_len, st),
+        let capacity: |plaunch|::CapturedRunResult = blocks? invoke_omega(cfg, index, true, st);
+        $err_len = capacity.stderr_len;
+        let exit_ok: bool8 = classify_outcome(capacity.outcome, meas);
+        let length: u64 = capacity.stderr_len;
+        transition exit_ok && !capacity.stderr_truncated && length <= CAPTURE_STDERR_CAP {
+            true -> blocks? parse_sample(cfg, index, key, count, length, meas, err_len, st),
             false -> false
         }
     }
 
     machine parse_sample(
         cfg: @RunConfig,
-        idx: u64,
-        k: u64,
-        n: u64,
-        len: u64,
+        index: u64,
+        key: u64,
+        count: u64,
+        length: u64,
         meas: @mutable |report|::WorkloadMeasurement,
         err_len: @mutable u64,
         st: @mutable RunnerState
     ) -> bool8
-        requires idx < |wl|::WORKLOAD_COUNT && k < n && n <= MAX_RUNS && len <= CAPTURE_STDERR_CAP
+        requires index < |wl|::WORKLOAD_COUNT && key < count && count <= MAX_RUNS && length <= CAPTURE_STDERR_CAP
         blocks?
         reaches |prog_auth|::ProgramLaunch
         terminates? {
-        let parsed: bool8 = match k == 0 {
-            true -> |tsv|::parse_stderr(@st.stderr_buf[0..len], @mutable st.profile),
-            false -> |tsv|::parse_stderr(@st.stderr_buf[0..len], @mutable st.repeat_profile)
+        let parsed: bool8 = match key == 0 {
+            true -> |tsv|::parse_stderr(@st.stderr_buf[0..length], @mutable st.profile),
+            false -> |tsv|::parse_stderr(@st.stderr_buf[0..length], @mutable st.repeat_profile)
         };
         transition {
             !parsed -> false,
-            n == 1 -> true,
-            _ -> blocks? keep_sample(cfg, idx, k, n, meas, err_len, st)
+            count == 1 -> true,
+            _ -> blocks? keep_sample(cfg, index, key, count, meas, err_len, st)
         }
     }
 
     machine keep_sample(
         cfg: @RunConfig,
-        idx: u64,
-        k: u64,
-        n: u64,
+        index: u64,
+        key: u64,
+        count: u64,
         meas: @mutable |report|::WorkloadMeasurement,
         err_len: @mutable u64,
         st: @mutable RunnerState
     ) -> bool8
-        requires idx < |wl|::WORKLOAD_COUNT && k < n && n <= MAX_RUNS
+        requires index < |wl|::WORKLOAD_COUNT && key < count && count <= MAX_RUNS
         blocks?
         reaches |prog_auth|::ProgramLaunch
         terminates? {
-        let consistent: bool8 = match k == 0 {
-            true -> |samples|::record(@st.profile, @st.profile, k, @mutable st.stage_times),
-            false -> |samples|::record(@st.profile, @st.repeat_profile, k, @mutable st.stage_times)
+        let consistent: bool8 = match key == 0 {
+            true -> |samples|::record(@st.profile, @st.profile, key, @mutable st.stage_times),
+            false -> |samples|::record(@st.profile, @st.repeat_profile, key, @mutable st.stage_times)
         };
         transition {
             !consistent -> {
                 meas.outcome_kind = |report|::OUTCOME_STAGE_WORK_CHANGED;
                 false
             },
-            k + 1 < n -> blocks? collect_stages(cfg, idx, k + 1, n, meas, err_len, st),
+            key + 1 < count -> blocks? collect_stages(cfg, index, key + 1, count, meas, err_len, st),
             _ -> {
-                |samples|::finish(@mutable st.profile, @mutable st.stage_times, n);
+                |samples|::finish(@mutable st.profile, @mutable st.stage_times, count);
                 true
             }
         }
@@ -1638,41 +1653,41 @@ machine cmd_run(
 
     machine loop_workloads(
         cfg: @RunConfig,
-        idx: u64,
+        index: u64,
         st: @mutable RunnerState
     ) -> i32
-        requires idx <= |wl|::WORKLOAD_COUNT && cfg.runs >= 1 && cfg.runs <= MAX_RUNS
+        requires index <= |wl|::WORKLOAD_COUNT && cfg.runs >= 1 && cfg.runs <= MAX_RUNS
         blocks?
         reaches |prog_auth|::ProgramLaunch + |proc_auth|::StandardOutput + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemNamespaceMutation
         terminates? {
-        transition idx < |wl|::WORKLOAD_COUNT {
-            true -> blocks? check_and_run(cfg, idx, st),
+        transition index < |wl|::WORKLOAD_COUNT {
+            true -> blocks? check_and_run(cfg, index, st),
             false -> blocks? finish_run(st)
         }
     }
 
     machine check_and_run(
         cfg: @RunConfig,
-        idx: u64,
+        index: u64,
         st: @mutable RunnerState
     ) -> i32
-        requires idx < |wl|::WORKLOAD_COUNT && cfg.runs >= 1 && cfg.runs <= MAX_RUNS
+        requires index < |wl|::WORKLOAD_COUNT && cfg.runs >= 1 && cfg.runs <= MAX_RUNS
         blocks?
         reaches |prog_auth|::ProgramLaunch + |proc_auth|::StandardOutput + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemNamespaceMutation
         terminates? {
         let flen: u64 = cfg.only_len;
         let selected: bool8 = match flen <= 128 {
-            true -> |wl|::workload_matches_filter(idx, @cfg.only[0..flen]),
+            true -> |wl|::workload_matches_filter(index, @cfg.only[0..flen]),
             false -> false
         };
         match selected {
             true -> {
-                blocks? run_one_workload(cfg, idx, st);
+                blocks? run_one_workload(cfg, index, st);
             },
             false -> {}
         };
         transition {
-            _ -> blocks? loop_workloads(cfg, idx + 1, st)
+            _ -> blocks? loop_workloads(cfg, index + 1, st)
         }
     }
 
@@ -1707,7 +1722,7 @@ machine cmd_run(
 
 machine read_file_into(
     path: @[u8],
-    dst: @mutable [u8],
+    destination: @mutable [u8],
     out_len: @mutable u64
 ) -> bool8
     blocks?
@@ -1715,13 +1730,13 @@ machine read_file_into(
     terminates? {
     $out_len = 0;
     transition |byte_obs|::no_nul(path) {
-        true -> blocks? open_input(path, dst, out_len),
+        true -> blocks? open_input(path, destination, out_len),
         false -> false
     }
 
     machine open_input(
         path: @[u8],
-        dst: @mutable [u8],
+        destination: @mutable [u8],
         out_len: @mutable u64
     ) -> bool8
         requires |byte_obs|::no_nul(path)
@@ -1730,7 +1745,7 @@ machine read_file_into(
         let opened: |fs|::OpenResult = blocks? |fs|::Filesystem::open(path as + |paths|::Path);
         match opened {
             |fs|::OpenResult::Ok { file } -> {
-                let complete: bool8 = blocks? read_to_end(file, dst, 0, out_len);
+                let complete: bool8 = blocks? read_to_end(file, destination, 0, out_len);
                 let closed: |fs|::UnitResult = blocks? |fs|::Filesystem::close(file);
                 match closed {
                     |fs|::UnitResult::Ok -> complete,
@@ -1743,31 +1758,31 @@ machine read_file_into(
 
     machine read_to_end(
         file: |fs|::File,
-        dst: @mutable [u8],
+        destination: @mutable [u8],
         used: u64,
         out_len: @mutable u64
     ) -> bool8
-        requires used <= dst.length
+        requires used <= destination.length
         blocks?
         terminates? {
-        transition used < dst.length {
-            true -> blocks? read_chunk(file, dst, used, out_len),
+        transition used < destination.length {
+            true -> blocks? read_chunk(file, destination, used, out_len),
             false -> false
         }
     }
 
     machine read_chunk(
         file: |fs|::File,
-        dst: @mutable [u8],
+        destination: @mutable [u8],
         used: u64,
         out_len: @mutable u64
     ) -> bool8
-        requires used < dst.length
+        requires used < destination.length
         blocks?
         terminates? {
-        let end: u64 = dst.length;
+        let end: u64 = destination.length;
         let remaining: u64 = end - used;
-        let result: |fs|::IoResult = blocks? |fs|::Filesystem::read(file, @mutable dst[used..end], remaining);
+        let result: |fs|::IoResult = blocks? |fs|::Filesystem::read(file, @mutable destination[used..end], remaining);
         match result {
             |fs|::IoResult::Ok { count } -> {
                 transition count == 0 {
@@ -1777,7 +1792,7 @@ machine read_file_into(
                     },
                     false -> {
                         transition count <= remaining {
-                            true -> blocks? read_to_end(file, dst, used + count, out_len),
+                            true -> blocks? read_to_end(file, destination, used + count, out_len),
                             false -> false
                         }
                     }
@@ -1791,7 +1806,7 @@ machine read_file_into(
 machine cmd_diff(
     cfg: @RunConfig,
     is_runtime: bool8,
-    buf: @mutable |text|::TextBuf
+    buffer: @mutable |text|::TextBuf
 ) -> i32
     blocks?
     reaches |proc_auth|::StandardOutput + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
@@ -1799,7 +1814,7 @@ machine cmd_diff(
     let blen: u64 = cfg.diff_base_len;
     let clen: u64 = cfg.diff_cand_len;
     transition blen > 0 && blen <= 128 && clen > 0 && clen <= 128 {
-        true -> blocks? load_and_diff(@cfg.diff_base[0..blen], @cfg.diff_cand[0..clen], is_runtime, buf),
+        true -> blocks? load_and_diff(@cfg.diff_base[0..blen], @cfg.diff_cand[0..clen], is_runtime, buffer),
         false -> 2
     }
 
@@ -1807,7 +1822,7 @@ machine cmd_diff(
         base_path: @[u8],
         cand_path: @[u8],
         is_runtime: bool8,
-        buf: @mutable |text|::TextBuf
+        buffer: @mutable |text|::TextBuf
     ) -> i32
         blocks?
         reaches |proc_auth|::StandardOutput + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
@@ -1820,8 +1835,8 @@ machine cmd_diff(
         transition ok_b && ok_c && base_n <= DIFF_FILE_CAP && cand_n <= DIFF_FILE_CAP {
             true -> {
                 let ok_d: bool8 = match is_runtime {
-                    true -> |rbench|::run_runtime_diff(@db.base_buf[0..base_n], @db.cand_buf[0..cand_n], buf),
-                    false -> |diff|::run_diff(@db.base_buf[0..base_n], @db.cand_buf[0..cand_n], buf)
+                    true -> |rbench|::run_runtime_diff(@db.base_buf[0..base_n], @db.cand_buf[0..cand_n], buffer),
+                    false -> |diff|::run_diff(@db.base_buf[0..base_n], @db.cand_buf[0..cand_n], buffer)
                 };
                 match ok_d {
                     true -> 0,
@@ -1877,7 +1892,7 @@ public machine main()
 
     machine dispatch_collect(
         args: @ArgList,
-        buf: @mutable |text|::TextBuf
+        buffer: @mutable |text|::TextBuf
     ) -> i32
         blocks?
         reaches |proc_auth|::StandardOutput + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
@@ -1885,7 +1900,7 @@ public machine main()
         mutable ccfg: |cdb|::CollectConfig;
         let ok: bool8 = parse_collect_args(args, @mutable ccfg);
         transition ok {
-            true -> blocks? |cdb|::cmd_collect_dashboard(@ccfg, buf),
+            true -> blocks? |cdb|::cmd_collect_dashboard(@ccfg, buffer),
             false -> {
                 |console|::Console::write_line("collect-dashboard error: invalid arguments");
                 print_help();

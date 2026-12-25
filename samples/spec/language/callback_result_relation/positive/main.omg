@@ -11,12 +11,12 @@ machine add_one(
 }
 
 machine forward<const F: Nondecreasing>(
-    x: u64
+    first_value: u64
 ) -> u64
-    requires x < 1000
+    requires first_value < 1000
     ensures F::
-    ensures (x, result) {
-    F(x)
+    ensures (first_value, result) {
+    F(first_value)
 }
 
 machine main()

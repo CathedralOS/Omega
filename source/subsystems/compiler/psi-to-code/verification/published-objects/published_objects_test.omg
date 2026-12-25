@@ -1937,35 +1937,35 @@ machine run_single_reconcile(
     )
 
     machine copy_backed(
-        src: @[|ft|::BackedNonExactFact],
+        source: @[|ft|::BackedNonExactFact],
         count: u64,
-        idx: u64,
-        dst: @mutable [|ft|::BackedNonExactFact]
+        index: u64,
+        destination: @mutable [|ft|::BackedNonExactFact]
     )
-        requires count <= src.length && count <= dst.length && idx <= count
-        terminates by count - idx {
-        transition idx < count {
+        requires count <= source.length && count <= destination.length && index <= count
+        terminates by count - index {
+        transition index < count {
             false -> {},
             true -> {
-                dst[idx] = src[idx];
-                copy_backed(src, count, idx + 1u64, dst)
+                destination[index] = source[index];
+                copy_backed(source, count, index + 1u64, destination)
             }
         }
     }
 
     machine copy_consts(
-        src: @[|ft|::IntegerConstantRecord],
+        source: @[|ft|::IntegerConstantRecord],
         count: u64,
-        idx: u64,
-        dst: @mutable [|ft|::IntegerConstantRecord]
+        index: u64,
+        destination: @mutable [|ft|::IntegerConstantRecord]
     )
-        requires count <= src.length && count <= dst.length && idx <= count
-        terminates by count - idx {
-        transition idx < count {
+        requires count <= source.length && count <= destination.length && index <= count
+        terminates by count - index {
+        transition index < count {
             false -> {},
             true -> {
-                dst[idx] = src[idx];
-                copy_consts(src, count, idx + 1u64, dst)
+                destination[index] = source[index];
+                copy_consts(source, count, index + 1u64, destination)
             }
         }
     }
@@ -2530,28 +2530,28 @@ public machine test_fact_transport_unambiguous_constants_and_reconciliation()
 
     machine check_div_rem_constants(
         ops: @[u8],
-        idx: u64,
+        index: u64,
         empty_backed: @[|ft|::BackedNonExactFact],
         valid_consts: @[|ft|::IntegerConstantRecord],
         dup_valid_consts: @[|ft|::IntegerConstantRecord],
         conflicting_consts: @[|ft|::IntegerConstantRecord],
         other_machine_only: @[|ft|::IntegerConstantRecord]
     )
-        requires idx <= ops.length
+        requires index <= ops.length
         requires empty_backed.length >= 1u64
         requires valid_consts.length == 3u64
         requires dup_valid_consts.length == 2u64
         requires conflicting_consts.length == 2u64
         requires other_machine_only.length == 1u64
-        terminates by ops.length - idx
+        terminates by ops.length - index
         crashes? Trap {
-        transition idx < ops.length {
+        transition index < ops.length {
             false -> {},
             true -> {
-                let op: u8 = ops[idx];
+                let operation: u8 = ops[index];
                 let original: |ft|::ExactOperationTokenRecord = |ft|::ExactOperationTokenRecord {
                     machine_id: 1u64,
-                    operator_kind: op,
+                    operator_kind: operation,
                     obligation_id: 7u64,
                     accepted_fact: fill32(37u8),
                     has_left_value: true,
@@ -2562,7 +2562,7 @@ public machine test_fact_transport_unambiguous_constants_and_reconciliation()
                 let sel_one: |ft|::SelectedExactTokenRecord = |ft|::SelectedExactTokenRecord {
                     record: |ft|::ExactOperationTokenRecord {
                         machine_id: 1u64,
-                        operator_kind: op,
+                        operator_kind: operation,
                         obligation_id: 7u64,
                         accepted_fact: fill32(37u8),
                         has_left_value: true,
@@ -2634,7 +2634,7 @@ public machine test_fact_transport_unambiguous_constants_and_reconciliation()
                 );
                 require_true(!|ft|::report_is_clean(@rep_conf1, true) && |ft|::report_denominators_conserved(@rep_conf1) && rep_conf1.exact_tokens_substituted == 1u64);
 
-                check_div_rem_constants(ops, idx + 1u64, empty_backed, valid_consts, dup_valid_consts, conflicting_consts, other_machine_only)
+                check_div_rem_constants(ops, index + 1u64, empty_backed, valid_consts, dup_valid_consts, conflicting_consts, other_machine_only)
             }
         }
     }
@@ -2693,17 +2693,17 @@ public machine test_wired_all_published_objects_entrypoints()
 }
 
 machine bg_init_80_nodes_step(
-    idx: u64,
+    index: u64,
     nodes: @mutable [|bg|::OriginNodeKey]
 )
-    requires 80u64 <= nodes.length && idx <= 80u64
-    terminates by 80u64 - idx {
-    transition idx == 80u64 {
+    requires 80u64 <= nodes.length && index <= 80u64
+    terminates by 80u64 - index {
+    transition index == 80u64 {
         true -> {},
         false -> {
             // Machine IDs 1..=80 (entry machine = 999u32).
-            nodes[idx] = |bg|::OriginNodeKey { machine_id: (idx + 1u64) as u32, origin_id: idx as u32 };
-            bg_init_80_nodes_step(idx + 1u64, nodes)
+            nodes[index] = |bg|::OriginNodeKey { machine_id: (index + 1u64) as u32, origin_id: index as u32 };
+            bg_init_80_nodes_step(index + 1u64, nodes)
         }
     }
 }

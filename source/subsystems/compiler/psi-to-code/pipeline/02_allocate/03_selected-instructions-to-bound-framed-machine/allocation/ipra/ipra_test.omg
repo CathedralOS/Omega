@@ -72,7 +72,7 @@ public machine test_call_graph_tarjan_order_and_eligibility()
     mutable tarjan_stack: [u32; 6];
     mutable call_stack: [|ipra|::TarjanFrame; 6];
     mutable scc_buf: [u32; 6];
-    let n: u64 = |ipra|::compute_call_graph_order_into(
+    let count: u64 = |ipra|::compute_call_graph_order_into(
         6u64,
         @edges[..],
         @functions[..],
@@ -86,7 +86,7 @@ public machine test_call_graph_tarjan_order_and_eligibility()
         @mutable call_stack[..],
         @mutable scc_buf[..]
     );
-    require_ok(n == 6u64 && out[0u64].index == 1u32 && out[0u64].ipra_eligible && out[0u64].preserve_arg_regs && out[1u64].index == 0u32 && out[1u64].ipra_eligible
+    require_ok(count == 6u64 && out[0u64].index == 1u32 && out[0u64].ipra_eligible && out[0u64].preserve_arg_regs && out[1u64].index == 0u32 && out[1u64].ipra_eligible
         && !out[1u64].preserve_arg_regs && out[2u64].index == 2u32 && !out[2u64].ipra_eligible && out[3u64].index == 3u32 && !out[3u64].ipra_eligible
         && out[4u64].index == 4u32 && !out[4u64].ipra_eligible && out[5u64].index == 5u32 && !out[5u64].ipra_eligible);
     functions[1u64].virtual_register_count = 17u64;
@@ -323,18 +323,18 @@ public machine test_csr_call_graph_construction()
 
 machine fill_wide_chain_edges(
     edges: @mutable [|ipra|::CallEdge],
-    idx: u64
+    index: u64
 )
-    requires idx <= 64u64 && 64u64 <= edges.length
-    terminates by 64u64 - idx {
-    transition idx < 64u64 {
+    requires index <= 64u64 && 64u64 <= edges.length
+    terminates by 64u64 - index {
+    transition index < 64u64 {
         true -> {
-            edges[idx] = |ipra|::CallEdge {
-                caller: idx as u32,
-                callee: (idx + 1u64) as u32,
+            edges[index] = |ipra|::CallEdge {
+                caller: index as u32,
+                callee: (index + 1u64) as u32,
                 is_tail: false
             };
-            fill_wide_chain_edges(edges, idx + 1u64)
+            fill_wide_chain_edges(edges, index + 1u64)
         },
         _ -> {}
     }
@@ -342,18 +342,18 @@ machine fill_wide_chain_edges(
 
 machine fill_wide_chain_facts(
     functions: @mutable [|ipra|::FunctionCallFacts],
-    idx: u64
+    index: u64
 )
-    requires idx <= 64u64 && 64u64 <= functions.length
-    terminates by 64u64 - idx {
-    transition idx < 64u64 {
+    requires index <= 64u64 && 64u64 <= functions.length
+    terminates by 64u64 - index {
+    transition index < 64u64 {
         true -> {
-            functions[idx] = |ipra|::FunctionCallFacts {
+            functions[index] = |ipra|::FunctionCallFacts {
                 is_hw_entry: false,
                 has_any_call: true,
                 virtual_register_count: 8u64
             };
-            fill_wide_chain_facts(functions, idx + 1u64)
+            fill_wide_chain_facts(functions, index + 1u64)
         },
         _ -> {}
     }
@@ -361,17 +361,17 @@ machine fill_wide_chain_facts(
 
 machine check_wide_chain_order(
     out: @[|ipra|::CallGraphOrderEntry],
-    idx: u64
+    entry_index: u64
 ) -> bool8
-    requires idx <= 65u64 && 65u64 <= out.length
-    terminates by 65u64 - idx {
-    transition idx < 65u64 {
+    requires entry_index <= 65u64 && 65u64 <= out.length
+    terminates by 65u64 - entry_index {
+    transition entry_index < 65u64 {
         true -> {
-            let expected_node: u32 = (64u64 - idx) as u32;
-            let expect_preserve: bool8 = idx == 0u64;
-            let entry: |ipra|::CallGraphOrderEntry = out[idx];
+            let expected_node: u32 = (64u64 - entry_index) as u32;
+            let expect_preserve: bool8 = entry_index == 0u64;
+            let entry: |ipra|::CallGraphOrderEntry = out[entry_index];
             match entry.index == expected_node && entry.ipra_eligible && entry.preserve_arg_regs == expect_preserve {
-                true -> check_wide_chain_order(out, idx + 1u64),
+                true -> check_wide_chain_order(out, entry_index + 1u64),
                 _ -> false
             }
         },
@@ -437,7 +437,7 @@ public machine test_call_graph_widened_capacity_and_mutable_next_index()
     mutable tarjan_stack: [u32; 70];
     mutable call_stack: [|ipra|::TarjanFrame; 70];
     mutable scc_buf: [u32; 70];
-    let n: u64 = |ipra|::compute_call_graph_order_into(
+    let count: u64 = |ipra|::compute_call_graph_order_into(
         70u64,
         @edges[..],
         @functions[..],
@@ -451,7 +451,7 @@ public machine test_call_graph_widened_capacity_and_mutable_next_index()
         @mutable call_stack[..],
         @mutable scc_buf[..]
     );
-    let dag_ok: bool8 = n == 70u64 && check_wide_chain_order(@out[..], 0u64);
+    let dag_ok: bool8 = count == 70u64 && check_wide_chain_order(@out[..], 0u64);
     let neg_ok: bool8 = out[65u64].index == 65u32 && !out[65u64].ipra_eligible && !out[65u64].preserve_arg_regs && out[66u64].index == 66u32 && !out[66u64].ipra_eligible
         && !out[66u64].preserve_arg_regs && out[67u64].index == 67u32 && !out[67u64].ipra_eligible && !out[67u64].preserve_arg_regs && out[68u64].index == 68u32
         && !out[68u64].ipra_eligible && !out[68u64].preserve_arg_regs && out[69u64].index == 69u32 && !out[69u64].ipra_eligible && !out[69u64].preserve_arg_regs;
@@ -601,26 +601,26 @@ public machine test_csr_sccs_with_scratch_above_512_dirty_scratch_and_fail_close
     machine fill_large_cycle(
         offs: @mutable [u64],
         tgts: @mutable [u32],
-        i: u64
+        index: u64
     )
-        requires offs.length == 521u64 && tgts.length == 519u64 && i <= 520u64
-        terminates by 520u64 - i {
-        transition i < 520u64 {
+        requires offs.length == 521u64 && tgts.length == 519u64 && index <= 520u64
+        terminates by 520u64 - index {
+        transition index < 520u64 {
             false -> {},
             true -> {
-                match i < 519u64 {
+                match index < 519u64 {
                     true -> {
-                        offs[i] = i;
-                        tgts[i] = match i == 518u64 {
+                        offs[index] = index;
+                        tgts[index] = match index == 518u64 {
                             true -> 0u32,
-                            false -> (i + 1u64) as u32
+                            false -> (index + 1u64) as u32
                         };
                     },
                     false -> {
-                        offs[i] = 519u64;
+                        offs[index] = 519u64;
                     }
                 };
-                fill_large_cycle(offs, tgts, i + 1u64)
+                fill_large_cycle(offs, tgts, index + 1u64)
             }
         }
     }
@@ -631,17 +631,17 @@ public machine test_ipra_fail_closed_truncation_and_csr_oob()
     crashes? Trap {
     // 1. refine_span_candidates must never silently truncate matching views when `out` is too small:
     //    if `original_candidates` fits, fall back to it; otherwise fail closed with 0.
-    let v0: |ipra|::ViewUnitDesc = |ipra|::ViewUnitDesc {
+    let first_value: |ipra|::ViewUnitDesc = |ipra|::ViewUnitDesc {
         view_id: 10u16,
         read_units: |ipra|::unit_mask_single(0u16),
         write_units: |ipra|::unit_mask_single(0u16)
     };
-    let v1: |ipra|::ViewUnitDesc = |ipra|::ViewUnitDesc {
+    let second_value: |ipra|::ViewUnitDesc = |ipra|::ViewUnitDesc {
         view_id: 20u16,
         read_units: |ipra|::unit_mask_single(1u16),
         write_units: |ipra|::unit_mask_single(1u16)
     };
-    let views: [|ipra|::ViewUnitDesc; 2] = [v0, v1];
+    let views: [|ipra|::ViewUnitDesc; 2] = [first_value, second_value];
     let single_orig: [u16; 1] = [99u16];
     let wide_orig: [u16; 2] = [99u16, 100u16];
     mutable out_one: [u16; 1] = [0u16];
@@ -664,8 +664,8 @@ public machine test_ipra_fail_closed_truncation_and_csr_oob()
     mutable cursors: [u64; 2] = [0u64, 0u64];
     mutable targets: [u32; 2] = [0u32, 0u32];
 
-    let r1: u64 = |ipra|::build_call_graph_csr(2u64, @bad_callee_edges[..], @mutable offsets[..], @mutable cursors[..], @mutable targets[..]);
-    require_ok(r1 == |ipra|::CSR_BUILD_FAILED);
+    let high_word: u64 = |ipra|::build_call_graph_csr(2u64, @bad_callee_edges[..], @mutable offsets[..], @mutable cursors[..], @mutable targets[..]);
+    require_ok(high_word == |ipra|::CSR_BUILD_FAILED);
     require_ok(offsets[0u64] == 0u64 && offsets[1u64] == 0u64 && offsets[2u64] == 0u64);
 
     offsets[0u64] = 11u64;
@@ -679,30 +679,30 @@ public machine test_ipra_fail_closed_truncation_and_csr_oob()
 machine init_160_ipra_graph_loop(
     functions: @mutable [|ipra|::FunctionCallFacts],
     edges: @mutable [|ipra|::CallEdge],
-    idx: u64
+    index: u64
 )
-    requires functions.length == 160u64 && edges.length == 159u64 && idx <= 160u64
-    terminates by 160u64 - idx {
-    transition idx < 160u64 {
+    requires functions.length == 160u64 && edges.length == 159u64 && index <= 160u64
+    terminates by 160u64 - index {
+    transition index < 160u64 {
         false -> {},
         true -> {
             // 0 -> 1 -> ... -> 157 (leaf at 157), plus mutual cycle 158 <-> 159.
-            functions[idx] = |ipra|::FunctionCallFacts {
+            functions[index] = |ipra|::FunctionCallFacts {
                 is_hw_entry: false,
-                has_any_call: idx != 157u64,
+                has_any_call: index != 157u64,
                 virtual_register_count: 8u64
             };
-            match idx < 157u64 {
+            match index < 157u64 {
                 true -> {
-                    edges[idx] = |ipra|::CallEdge {
-                        caller: idx as u32,
-                        callee: (idx + 1u64) as u32,
+                    edges[index] = |ipra|::CallEdge {
+                        caller: index as u32,
+                        callee: (index + 1u64) as u32,
                         is_tail: false
                     };
                 },
                 false -> {}
             };
-            init_160_ipra_graph_loop(functions, edges, idx + 1u64)
+            init_160_ipra_graph_loop(functions, edges, index + 1u64)
         }
     }
 }
@@ -726,7 +726,7 @@ public machine test_compute_call_graph_order_into_exceeding_128_functions()
     mutable call_stack160: [|ipra|::TarjanFrame; 160];
     mutable scc_buf160: [u32; 160];
 
-    let n: u64 = |ipra|::compute_call_graph_order_into(
+    let count: u64 = |ipra|::compute_call_graph_order_into(
         160u64,
         @edges159[..],
         @functions160[..],
@@ -740,7 +740,7 @@ public machine test_compute_call_graph_order_into_exceeding_128_functions()
         @mutable call_stack160[..],
         @mutable scc_buf160[..]
     );
-    require_ok(n == 160u64);
+    require_ok(count == 160u64);
     // Callees precede callers: leaf 157 emitted first (eligible + preserve_arg_regs), root 0 at slot 157.
     require_ok(out160[0u64].index == 157u32 && out160[0u64].ipra_eligible && out160[0u64].preserve_arg_regs);
     require_ok(out160[157u64].index == 0u32 && out160[157u64].ipra_eligible && !out160[157u64].preserve_arg_regs);

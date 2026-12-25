@@ -7,11 +7,11 @@ machine exercise(
 ) -> bool8
     requires items.length == 4 {
     let split: u64 = 2;
-    let a: @mutable [i32] = @mutable items[0..2];
-    let b: @mutable [i32] = @mutable items[split..4];
-    a[0] = 11;
-    b[1] = 41;
-    a[0] == 11 && b[1] == 41
+    let left_slice: @mutable [i32] = @mutable items[0..2];
+    let bytes: @mutable [i32] = @mutable items[split..4];
+    left_slice[0] = 11;
+    bytes[1] = 41;
+    left_slice[0] == 11 && bytes[1] == 41
 }
 
 machine main()

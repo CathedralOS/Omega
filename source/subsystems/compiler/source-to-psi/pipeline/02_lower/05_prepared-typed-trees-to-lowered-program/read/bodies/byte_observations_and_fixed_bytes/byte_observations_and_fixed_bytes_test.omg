@@ -27,21 +27,21 @@ machine check_edge_1_loop(
     root: u64,
     predicate: u64,
     edges: @[u64],
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx <= edges.length
-    terminates by edges.length - idx {
-    match idx < edges.length {
+    requires index <= edges.length
+    terminates by edges.length - index {
+    match index < edges.length {
         false -> true,
         true -> {
-            mutable buf: [u64; 1];
+            mutable buffer: [u64; 1];
             mutable vals: [bool8; 512];
-            buf[0u64] = edges[idx];
-            let got: bool8 = |fb|::eval_prop_into(nodes, node_count, children, root, @buf[..], 1u64, @mutable vals[..]);
-            let want: bool8 = |fb|::oracle_holds_for(predicate, @buf[..], 1u64);
+            buffer[0u64] = edges[index];
+            let got: bool8 = |fb|::eval_prop_into(nodes, node_count, children, root, @buffer[..], 1u64, @mutable vals[..]);
+            let want: bool8 = |fb|::oracle_holds_for(predicate, @buffer[..], 1u64);
             match got == want {
                 false -> false,
-                true -> check_edge_1_loop(nodes, node_count, children, root, predicate, edges, idx + 1u64)
+                true -> check_edge_1_loop(nodes, node_count, children, root, predicate, edges, index + 1u64)
             }
         }
     }
@@ -55,22 +55,22 @@ machine check_edge_2_inner(
     predicate: u64,
     edges: @[u64],
     b0: u64,
-    j: u64
+    inner_index: u64
 ) -> bool8
-    requires j <= edges.length
-    terminates by edges.length - j {
-    match j < edges.length {
+    requires inner_index <= edges.length
+    terminates by edges.length - inner_index {
+    match inner_index < edges.length {
         false -> true,
         true -> {
-            mutable buf: [u64; 2];
+            mutable buffer: [u64; 2];
             mutable vals: [bool8; 512];
-            buf[0u64] = b0;
-            buf[1u64] = edges[j];
-            let got: bool8 = |fb|::eval_prop_into(nodes, node_count, children, root, @buf[..], 2u64, @mutable vals[..]);
-            let want: bool8 = |fb|::oracle_holds_for(predicate, @buf[..], 2u64);
+            buffer[0u64] = b0;
+            buffer[1u64] = edges[inner_index];
+            let got: bool8 = |fb|::eval_prop_into(nodes, node_count, children, root, @buffer[..], 2u64, @mutable vals[..]);
+            let want: bool8 = |fb|::oracle_holds_for(predicate, @buffer[..], 2u64);
             match got == want {
                 false -> false,
-                true -> check_edge_2_inner(nodes, node_count, children, root, predicate, edges, b0, j + 1u64)
+                true -> check_edge_2_inner(nodes, node_count, children, root, predicate, edges, b0, inner_index + 1u64)
             }
         }
     }
@@ -83,16 +83,16 @@ machine check_edge_2_outer(
     root: u64,
     predicate: u64,
     edges: @[u64],
-    i: u64
+    index: u64
 ) -> bool8
-    requires i <= edges.length
-    terminates by edges.length - i {
-    match i < edges.length {
+    requires index <= edges.length
+    terminates by edges.length - index {
+    match index < edges.length {
         false -> true,
         true ->
-            match check_edge_2_inner(nodes, node_count, children, root, predicate, edges, edges[i], 0u64) {
+            match check_edge_2_inner(nodes, node_count, children, root, predicate, edges, edges[index], 0u64) {
                 false -> false,
-                true -> check_edge_2_outer(nodes, node_count, children, root, predicate, edges, i + 1u64)
+                true -> check_edge_2_outer(nodes, node_count, children, root, predicate, edges, index + 1u64)
             }
     }
 }
@@ -108,13 +108,13 @@ machine verify_seq_3(
     expected: bool8
 )
     crashes? Trap {
-    mutable buf: [u64; 3];
+    mutable buffer: [u64; 3];
     mutable vals: [bool8; 512];
-    buf[0u64] = b0;
-    buf[1u64] = b1;
-    buf[2u64] = b2;
-    let got: bool8 = |fb|::eval_prop_into(nodes, node_count, children, root, @buf[..], 3u64, @mutable vals[..]);
-    let want: bool8 = |fb|::oracle_holds_for(|obs|::PREDICATE_VALID_UTF8, @buf[..], 3u64);
+    buffer[0u64] = b0;
+    buffer[1u64] = b1;
+    buffer[2u64] = b2;
+    let got: bool8 = |fb|::eval_prop_into(nodes, node_count, children, root, @buffer[..], 3u64, @mutable vals[..]);
+    let want: bool8 = |fb|::oracle_holds_for(|obs|::PREDICATE_VALID_UTF8, @buffer[..], 3u64);
     assert_true(want == expected);
     assert_true(got == want);
 }
@@ -131,14 +131,14 @@ machine verify_seq_4(
     expected: bool8
 )
     crashes? Trap {
-    mutable buf: [u64; 4];
+    mutable buffer: [u64; 4];
     mutable vals: [bool8; 512];
-    buf[0u64] = b0;
-    buf[1u64] = b1;
-    buf[2u64] = b2;
-    buf[3u64] = b3;
-    let got: bool8 = |fb|::eval_prop_into(nodes, node_count, children, root, @buf[..], 4u64, @mutable vals[..]);
-    let want: bool8 = |fb|::oracle_holds_for(|obs|::PREDICATE_VALID_UTF8, @buf[..], 4u64);
+    buffer[0u64] = b0;
+    buffer[1u64] = b1;
+    buffer[2u64] = b2;
+    buffer[3u64] = b3;
+    let got: bool8 = |fb|::eval_prop_into(nodes, node_count, children, root, @buffer[..], 4u64, @mutable vals[..]);
+    let want: bool8 = |fb|::oracle_holds_for(|obs|::PREDICATE_VALID_UTF8, @buffer[..], 4u64);
     assert_true(want == expected);
     assert_true(got == want);
 }
@@ -561,15 +561,15 @@ public machine test_fixed_byte_predicates_match_oracle_1_and_2_bytes()
     assert_true(check_edge_2_outer(@nodes[..], u2.node_count, @children[..], u2.root, |obs|::PREDICATE_VALID_UTF8, @edges[..], 0u64));
 
     // AsciiOnly on 1- and 2-byte edge products.
-    let a1: |fb|::PropBuild = |fb|::fixed_byte_predicate_clause(
+    let second_arg: |fb|::PropBuild = |fb|::fixed_byte_predicate_clause(
         d1,
         |obs|::PREDICATE_ASCII_ONLY,
         @mutable nodes[..],
         @mutable children[..],
         @mutable scratch[..]
     );
-    assert_true(a1.status == |fb|::FIXED_OK);
-    assert_true(check_edge_1_loop(@nodes[..], a1.node_count, @children[..], a1.root, |obs|::PREDICATE_ASCII_ONLY, @edges[..], 0u64));
+    assert_true(second_arg.status == |fb|::FIXED_OK);
+    assert_true(check_edge_1_loop(@nodes[..], second_arg.node_count, @children[..], second_arg.root, |obs|::PREDICATE_ASCII_ONLY, @edges[..], 0u64));
 
     let a2: |fb|::PropBuild = |fb|::fixed_byte_predicate_clause(
         d2,
@@ -678,24 +678,24 @@ public machine test_eval_prop_into_beyond_512_nodes()
     machine fill_and_chain(
         nodes: @mutable [|fb|::PropNode],
         children: @mutable [u64],
-        idx: u64,
+        index: u64,
         count: u64
     )
-        requires idx >= 1u64 && idx <= count && count <= nodes.length && count <= 1024u64 && count * 2u64 <= children.length
-        terminates by count - idx {
-        transition idx == count {
+        requires index >= 1u64 && index <= count && count <= nodes.length && count <= 1024u64 && count * 2u64 <= children.length
+        terminates by count - index {
+        transition index == count {
             true -> {},
             false -> {
-                let start: u64 = idx * 2u64;
+                let start: u64 = index * 2u64;
                 match start < children.length && start + 1u64 < children.length {
                     true -> {
-                        children[start] = idx - 1u64;
+                        children[start] = index - 1u64;
                         children[start + 1u64] = 0u64;
-                        nodes[idx] = |fb|::PropNode { kind: |fb|::PROP_CONJUNCTION, a: start, b: 2u64 };
+                        nodes[index] = |fb|::PropNode { kind: |fb|::PROP_CONJUNCTION, a: start, b: 2u64 };
                     },
                     false -> {}
                 };
-                fill_and_chain(nodes, children, idx + 1u64, count)
+                fill_and_chain(nodes, children, index + 1u64, count)
             }
         }
     }

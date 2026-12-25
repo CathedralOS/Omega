@@ -140,21 +140,21 @@ public machine test_required_values_bitset_and_elidability()
 
     machine fill_offsets(
         offsets: @mutable [u32],
-        idx: u64
+        index: u64
     )
-        requires idx <= offsets.length
-        terminates by offsets.length - idx {
-        transition idx < offsets.length {
+        requires index <= offsets.length
+        terminates by offsets.length - index {
+        transition index < offsets.length {
             false -> {},
             true -> {
-                offsets[idx] = match {
-                    idx <= 3 -> 0,
-                    idx <= 65 -> 1,
-                    idx <= 70 -> 2,
-                    idx <= 99 -> 4,
+                offsets[index] = match {
+                    index <= 3 -> 0,
+                    index <= 65 -> 1,
+                    index <= 70 -> 2,
+                    index <= 99 -> 4,
                     _ -> 5
                 };
-                fill_offsets(offsets, idx + 1)
+                fill_offsets(offsets, index + 1)
             }
         }
     }
@@ -1193,18 +1193,18 @@ machine insert_high_place_range_loop(
     hdr: @mutable |sal|::ImmutableByteSeqSet,
     entries: @mutable [u64],
     slots: @mutable [u32],
-    idx: u64,
+    index: u64,
     count: u64
 ) -> bool8
-    requires count <= 1000000u64 && idx <= count
-    terminates by count - idx {
-    transition idx < count {
+    requires count <= 1000000u64 && index <= count
+    terminates by count - index {
+    transition index < count {
         false -> true,
         true -> {
-            let res: |sal|::ImmutableSetInsertResult = |sal|::immutable_byte_seq_set_insert(hdr, entries, slots, 1000u64 + idx * 3u64);
-            match res.ok && res.inserted {
+            let outcome: |sal|::ImmutableSetInsertResult = |sal|::immutable_byte_seq_set_insert(hdr, entries, slots, 1000u64 + index * 3u64);
+            match outcome.ok && outcome.inserted {
                 false -> false,
-                true -> insert_high_place_range_loop(hdr, entries, slots, idx + 1u64, count)
+                true -> insert_high_place_range_loop(hdr, entries, slots, index + 1u64, count)
             }
         }
     }
@@ -1214,17 +1214,17 @@ machine check_high_place_range_loop(
     hdr: @|sal|::ImmutableByteSeqSet,
     entries: @[u64],
     slots: @[u32],
-    idx: u64,
+    index: u64,
     count: u64
 ) -> bool8
-    requires count <= 1000000u64 && idx <= count
-    terminates by count - idx {
-    transition idx < count {
+    requires count <= 1000000u64 && index <= count
+    terminates by count - index {
+    transition index < count {
         false -> true,
         true ->
-            match |sal|::immutable_byte_seq_set_contains(hdr, entries, slots, 1000u64 + idx * 3u64) {
+            match |sal|::immutable_byte_seq_set_contains(hdr, entries, slots, 1000u64 + index * 3u64) {
                 false -> false,
-                true -> check_high_place_range_loop(hdr, entries, slots, idx + 1u64, count)
+                true -> check_high_place_range_loop(hdr, entries, slots, index + 1u64, count)
             }
     }
 }
@@ -1331,22 +1331,22 @@ machine fill_large_alias_workload(
 machine fill_large_emit_values(
     values: @mutable [|sal|::SaValueBinding],
     elems: @mutable [u32],
-    idx: u64
+    index: u64
 )
-    requires values.length == 80u64 && elems.length == 80u64 && idx <= 80u64
-    terminates by 80u64 - idx {
-    transition idx < 80u64 {
+    requires values.length == 80u64 && elems.length == 80u64 && index <= 80u64
+    terminates by 80u64 - index {
+    transition index < 80u64 {
         false -> {},
         true -> {
-            let v: u32 = 10u32 + (idx as u32);
-            values[idx] = |sal|::SaValueBinding {
-                value_id: v,
+            let value: u32 = 10u32 + (index as u32);
+            values[index] = |sal|::SaValueBinding {
+                value_id: value,
                 is_wide: false,
-                reg_or_slot: 500u32 + (idx as u32),
+                reg_or_slot: 500u32 + (index as u32),
                 scalar_type_id: 2u32
             };
-            elems[idx] = v;
-            fill_large_emit_values(values, elems, idx + 1u64)
+            elems[index] = value;
+            fill_large_emit_values(values, elems, index + 1u64)
         }
     }
 }
@@ -1567,29 +1567,29 @@ machine init_1100_chain_csr(
     offsets: @mutable [u32],
     targets: @mutable [u32],
     immutable_flags: @mutable [bool8],
-    idx: u64
+    index: u64
 )
     requires offsets.length == 1101u64
     requires targets.length == 1099u64
     requires immutable_flags.length == 1100u64
-    requires idx <= 1100u64
-    terminates by 1100u64 - idx {
-    match idx >= 1100u64 {
+    requires index <= 1100u64
+    terminates by 1100u64 - index {
+    match index >= 1100u64 {
         true -> {
             offsets[1100u64] = 1099u32;
         },
         false -> {
-            immutable_flags[idx] = idx == 0u64;
-            match idx < 1099u64 {
+            immutable_flags[index] = index == 0u64;
+            match index < 1099u64 {
                 true -> {
-                    offsets[idx] = idx as u32;
-                    targets[idx] = (idx + 1u64) as u32;
+                    offsets[index] = index as u32;
+                    targets[index] = (index + 1u64) as u32;
                 },
                 false -> {
-                    offsets[idx] = 1099u32;
+                    offsets[index] = 1099u32;
                 }
             };
-            init_1100_chain_csr(offsets, targets, immutable_flags, idx + 1u64)
+            init_1100_chain_csr(offsets, targets, immutable_flags, index + 1u64)
         }
     }
 }
@@ -1597,24 +1597,24 @@ machine init_1100_chain_csr(
 machine init_1100_sorted_reads(
     element_values: @mutable [u32],
     sorted_reads: @mutable [|svt|::BlockByteRead],
-    idx: u64
+    index: u64
 )
     requires element_values.length == 1100u64
     requires sorted_reads.length == 1100u64
-    requires idx <= 1100u64
-    terminates by 1100u64 - idx {
-    match idx >= 1100u64 {
+    requires index <= 1100u64
+    terminates by 1100u64 - index {
+    match index >= 1100u64 {
         true -> {},
         false -> {
-            let vid: u32 = (idx + 10u64) as u32;
-            element_values[idx] = vid;
-            sorted_reads[idx] = |svt|::BlockByteRead {
+            let vid: u32 = (index + 10u64) as u32;
+            element_values[index] = vid;
+            sorted_reads[index] = |svt|::BlockByteRead {
                 value_id: vid,
-                operation_id: (idx + 5000u64) as u32,
+                operation_id: (index + 5000u64) as u32,
                 sequence_place_id: 4294967373u64,
-                constant_offset: idx + 100u64
+                constant_offset: index + 100u64
             };
-            init_1100_sorted_reads(element_values, sorted_reads, idx + 1u64)
+            init_1100_sorted_reads(element_values, sorted_reads, index + 1u64)
         }
     }
 }

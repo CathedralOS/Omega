@@ -64,10 +64,10 @@ public machine test_resolve_lineage_and_cycle_rejection()
     assert_true(|lin|::segment_eq(out[0u64], |lin|::seg_field(3u64)));
     assert_true(|lin|::segment_eq(out[1u64], |lin|::seg_fixed_index(5u64)));
 
-    let r0: |lin|::LineageResult = |lin|::resolve_lineage(@places[..], 0u64, @mutable out[..]);
-    assert_true(r0.status == |lin|::STATUS_OK);
-    assert_true(r0.root == 77u64);
-    assert_true(r0.seg_len == 0u64);
+    let first_value: |lin|::LineageResult = |lin|::resolve_lineage(@places[..], 0u64, @mutable out[..]);
+    assert_true(first_value.status == |lin|::STATUS_OK);
+    assert_true(first_value.root == 77u64);
+    assert_true(first_value.seg_len == 0u64);
 
     let rc: |lin|::LineageResult = |lin|::resolve_lineage(@places[..], 3u64, @mutable out[..]);
     assert_true(rc.status == |lin|::STATUS_FOREIGN_IDENTITY);
@@ -424,7 +424,7 @@ public machine test_storage_boundaries_csr_and_order_checks()
     mutable ck_cursors: [u64; 3];
     mutable ck_items: [|lin|::CaseName; 4];
 
-    let res: |lin|::StorageBoundariesResult = |lin|::form_storage_boundaries(
+    let outcome: |lin|::StorageBoundariesResult = |lin|::form_storage_boundaries(
         @origins[..],
         3u64,
         3u64,
@@ -439,19 +439,19 @@ public machine test_storage_boundaries_csr_and_order_checks()
         @mutable ck_cursors[..],
         @mutable ck_items[..]
     );
-    assert_true(res.status == |lin|::STATUS_OK);
+    assert_true(outcome.status == |lin|::STATUS_OK);
     assert_true(entry_values[0u64] == 2u64);
     assert_true(entry_values[1u64] == 0u64);
     assert_true(entry_values[2u64] == 0u64);
-    assert_true(res.entry_case_count == 1u64);
+    assert_true(outcome.entry_case_count == 1u64);
     assert_true(entry_cases[0u64].place == 1u64 && entry_cases[0u64].case_id == 0u64 && entry_cases[0u64].value_id == 3u64);
 
-    assert_true(res.call_content_count == 2u64);
+    assert_true(outcome.call_content_count == 2u64);
     assert_true(cc_offsets[0u64] == 0u64 && cc_offsets[1u64] == 0u64 && cc_offsets[2u64] == 0u64 && cc_offsets[3u64] == 2u64);
     assert_true(cc_items[0u64].place == 0u64 && cc_items[0u64].value_id == 2u64);
     assert_true(cc_items[1u64].place == 2u64 && cc_items[1u64].value_id == 5u64);
 
-    assert_true(res.call_case_count == 2u64);
+    assert_true(outcome.call_case_count == 2u64);
     assert_true(ck_offsets[0u64] == 0u64 && ck_offsets[1u64] == 0u64 && ck_offsets[2u64] == 2u64 && ck_offsets[3u64] == 2u64);
     assert_true(ck_items[0u64].case_id == 2u64 && ck_items[0u64].value_id == 4u64);
     assert_true(ck_items[1u64].case_id == 3u64 && ck_items[1u64].value_id == 6u64);
@@ -1140,31 +1140,31 @@ machine fill_80_node_origin_chain(
     targets: @mutable [u32],
     masks: @mutable [u64],
     in_wl: @mutable [bool8],
-    i: u64
+    index: u64
 )
     requires offsets.length == 81u64 && targets.length == 79u64 && masks.length == 80u64 && in_wl.length == 80u64
-    requires i <= 80u64
-    terminates by 80u64 - i {
-    transition i < 80u64 {
+    requires index <= 80u64
+    terminates by 80u64 - index {
+    transition index < 80u64 {
         false -> {
             offsets[80u64] = 79u32;
         },
         true -> {
-            masks[i] = match i == 0u64 {
+            masks[index] = match index == 0u64 {
                 true -> 5u64,
                 false -> 0u64
             };
-            in_wl[i] = false;
-            match i < 79u64 {
+            in_wl[index] = false;
+            match index < 79u64 {
                 true -> {
-                    offsets[i] = i as u32;
-                    targets[i] = (i + 1u64) as u32;
+                    offsets[index] = index as u32;
+                    targets[index] = (index + 1u64) as u32;
                 },
                 false -> {
-                    offsets[i] = 79u32;
+                    offsets[index] = 79u32;
                 }
             };
-            fill_80_node_origin_chain(offsets, targets, masks, in_wl, i + 1u64)
+            fill_80_node_origin_chain(offsets, targets, masks, in_wl, index + 1u64)
         }
     }
 }
@@ -1510,43 +1510,43 @@ public machine test_lifted_projected_callables_1200_blocks_4800_positions()
         edge_targets: @mutable [u32],
         origin_masks: @mutable [u64],
         in_worklist: @mutable [bool8],
-        idx: u64
+        index: u64
     )
         requires block_term_pos.length == 1200u64 && block_flat_offsets.length == 1200u64
         requires pred_offsets.length == 1201u64 && pred_blocks.length == 1199u64
         requires edge_offsets.length == 1201u64 && edge_targets.length == 1199u64
-        requires origin_masks.length == 1200u64 && in_worklist.length == 1200u64 && idx <= 1200u64
-        terminates by 1200u64 - idx {
-        transition idx < 1200u64 {
+        requires origin_masks.length == 1200u64 && in_worklist.length == 1200u64 && index <= 1200u64
+        terminates by 1200u64 - index {
+        transition index < 1200u64 {
             false -> {},
             true -> {
-                block_term_pos[idx] = 3u32;
-                block_flat_offsets[idx] = (idx * 4u64) as u32;
-                pred_offsets[idx] = match idx == 0u64 {
+                block_term_pos[index] = 3u32;
+                block_flat_offsets[index] = (index * 4u64) as u32;
+                pred_offsets[index] = match index == 0u64 {
                     true -> 0u32,
-                    false -> (idx - 1u64) as u32
+                    false -> (index - 1u64) as u32
                 };
-                match idx > 0u64 {
+                match index > 0u64 {
                     false -> {},
                     true -> {
-                        pred_blocks[idx - 1u64] = (idx - 1u64) as u32;
+                        pred_blocks[index - 1u64] = (index - 1u64) as u32;
                     }
                 };
-                edge_offsets[idx] = match idx < 1199u64 {
-                    true -> idx as u32,
+                edge_offsets[index] = match index < 1199u64 {
+                    true -> index as u32,
                     false -> 1199u32
                 };
-                match idx < 1199u64 {
+                match index < 1199u64 {
                     false -> {},
                     true -> {
-                        edge_targets[idx] = (idx + 1u64) as u32;
+                        edge_targets[index] = (index + 1u64) as u32;
                     }
                 };
-                origin_masks[idx] = match idx == 0u64 {
+                origin_masks[index] = match index == 0u64 {
                     true -> 1u64 << 5u64,
                     false -> 0u64
                 };
-                in_worklist[idx] = true;
+                in_worklist[index] = true;
                 fill_1200_blocks(
                     block_term_pos,
                     block_flat_offsets,
@@ -1556,7 +1556,7 @@ public machine test_lifted_projected_callables_1200_blocks_4800_positions()
                     edge_targets,
                     origin_masks,
                     in_worklist,
-                    idx + 1u64
+                    index + 1u64
                 )
             }
         }

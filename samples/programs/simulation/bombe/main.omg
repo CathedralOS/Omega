@@ -132,63 +132,63 @@ data Main {
 // guarantee is demanded of it.
 machine step3(
     main: @mutable Main,
-    l: i32,
-    m: i32,
-    r: i32
+    length: i32,
+    mask: i32,
+    range_value: i32
 )
-    requires 0 <= l && l < 26 && 0 <= m && m < 26 && 0 <= r && r < 26 {
-    transition m == 4 {
-        true -> s_dbl(main, l, m, r),
-        _ -> s_chk(main, l, m, r)
+    requires 0 <= length && length < 26 && 0 <= mask && mask < 26 && 0 <= range_value && range_value < 26 {
+    transition mask == 4 {
+        true -> s_dbl(main, length, mask, range_value),
+        _ -> s_chk(main, length, mask, range_value)
     }
 
     machine s_dbl(
         main: @mutable Main,
-        l: i32,
-        m: i32,
-        r: i32
+        length: i32,
+        mask: i32,
+        range_value: i32
     )
-        requires 0 <= l && l < 26 && 0 <= m && m < 26 && 0 <= r && r < 26 {
-        main.sl = (l + 1) % 26;
-        main.sm = (m + 1) % 26;
-        main.sr = (r + 1) % 26;
+        requires 0 <= length && length < 26 && 0 <= mask && mask < 26 && 0 <= range_value && range_value < 26 {
+        main.sl = (length + 1) % 26;
+        main.sm = (mask + 1) % 26;
+        main.sr = (range_value + 1) % 26;
     }
 
     machine s_chk(
         main: @mutable Main,
-        l: i32,
-        m: i32,
-        r: i32
+        length: i32,
+        mask: i32,
+        range_value: i32
     )
-        requires 0 <= l && l < 26 && 0 <= m && m < 26 && 0 <= r && r < 26 {
-        transition r == 21 {
-            true -> s_mid(main, l, m, r),
-            _ -> s_rgt(main, l, m, r)
+        requires 0 <= length && length < 26 && 0 <= mask && mask < 26 && 0 <= range_value && range_value < 26 {
+        transition range_value == 21 {
+            true -> s_mid(main, length, mask, range_value),
+            _ -> s_rgt(main, length, mask, range_value)
         }
     }
 
     machine s_mid(
         main: @mutable Main,
-        l: i32,
-        m: i32,
-        r: i32
+        length: i32,
+        mask: i32,
+        range_value: i32
     )
-        requires 0 <= l && l < 26 && 0 <= m && m < 26 && 0 <= r && r < 26 {
-        main.sl = l;
-        main.sm = (m + 1) % 26;
-        main.sr = (r + 1) % 26;
+        requires 0 <= length && length < 26 && 0 <= mask && mask < 26 && 0 <= range_value && range_value < 26 {
+        main.sl = length;
+        main.sm = (mask + 1) % 26;
+        main.sr = (range_value + 1) % 26;
     }
 
     machine s_rgt(
         main: @mutable Main,
-        l: i32,
-        m: i32,
-        r: i32
+        length: i32,
+        mask: i32,
+        range_value: i32
     )
-        requires 0 <= l && l < 26 && 0 <= m && m < 26 && 0 <= r && r < 26 {
-        main.sl = l;
-        main.sm = m;
-        main.sr = (r + 1) % 26;
+        requires 0 <= length && length < 26 && 0 <= mask && mask < 26 && 0 <= range_value && range_value < 26 {
+        main.sl = length;
+        main.sm = mask;
+        main.sr = (range_value + 1) % 26;
     }
 }
 
@@ -201,124 +201,124 @@ machine step3(
 // stored tables only hold letter values.
 machine core_perm(
     main: @mutable Main,
-    v: i32,
-    l: i32,
-    m: i32,
-    r: i32
+    value: i32,
+    length: i32,
+    mask: i32,
+    range_value: i32
 )
-    requires 0 <= v && v < 26 && 0 <= l && l < 26 && 0 <= m && m < 26 && 0 <= r && r < 26 {
+    requires 0 <= value && value < 26 && 0 <= length && length < 26 && 0 <= mask && mask < 26 && 0 <= range_value && range_value < 26 {
     transition {
-        _ -> pf_r(main, v, l, m, r)
+        _ -> pf_r(main, value, length, mask, range_value)
     }
 
     machine pf_r(
         main: @mutable Main,
-        v: i32,
-        l: i32,
-        m: i32,
-        r: i32
+        value: i32,
+        length: i32,
+        mask: i32,
+        range_value: i32
     )
-        requires 0 <= v && v < 26 && 0 <= l && l < 26 && 0 <= m && m < 26 && 0 <= r && r < 26 {
-        let j: i32 = (v + r) % 26;
-        let w: i32 = main.fwd_right[j];
-        transition w >= 0 && w < 26 {
-            true -> pf_m(main, w, l, m, r),
+        requires 0 <= value && value < 26 && 0 <= length && length < 26 && 0 <= mask && mask < 26 && 0 <= range_value && range_value < 26 {
+        let inner_index: i32 = (value + range_value) % 26;
+        let width: i32 = main.fwd_right[inner_index];
+        transition width >= 0 && width < 26 {
+            true -> pf_m(main, width, length, mask, range_value),
             _ -> pdrop_r(main)
         }
     }
 
     machine pf_m(
         main: @mutable Main,
-        w: i32,
-        l: i32,
-        m: i32,
-        r: i32
+        width: i32,
+        length: i32,
+        mask: i32,
+        range_value: i32
     )
-        requires 0 <= w && w < 26 && 0 <= l && l < 26 && 0 <= m && m < 26 && 0 <= r && r < 26 {
-        let j: i32 = ((w - r + 26) % 26 + m) % 26;
-        let w2: i32 = main.fwd_mid[j];
+        requires 0 <= width && width < 26 && 0 <= length && length < 26 && 0 <= mask && mask < 26 && 0 <= range_value && range_value < 26 {
+        let inner_index: i32 = ((width - range_value + 26) % 26 + mask) % 26;
+        let w2: i32 = main.fwd_mid[inner_index];
         transition w2 >= 0 && w2 < 26 {
-            true -> pf_l(main, w2, l, m, r),
+            true -> pf_l(main, w2, length, mask, range_value),
             _ -> pdrop_m(main)
         }
     }
 
     machine pf_l(
         main: @mutable Main,
-        w: i32,
-        l: i32,
-        m: i32,
-        r: i32
+        width: i32,
+        length: i32,
+        mask: i32,
+        range_value: i32
     )
-        requires 0 <= w && w < 26 && 0 <= l && l < 26 && 0 <= m && m < 26 && 0 <= r && r < 26 {
-        let j: i32 = ((w - m + 26) % 26 + l) % 26;
-        let w2: i32 = main.fwd_left[j];
+        requires 0 <= width && width < 26 && 0 <= length && length < 26 && 0 <= mask && mask < 26 && 0 <= range_value && range_value < 26 {
+        let inner_index: i32 = ((width - mask + 26) % 26 + length) % 26;
+        let w2: i32 = main.fwd_left[inner_index];
         transition w2 >= 0 && w2 < 26 {
-            true -> pf_b(main, w2, l, m, r),
+            true -> pf_b(main, w2, length, mask, range_value),
             _ -> pdrop_l(main)
         }
     }
 
     machine pf_b(
         main: @mutable Main,
-        w: i32,
-        l: i32,
-        m: i32,
-        r: i32
+        width: i32,
+        length: i32,
+        mask: i32,
+        range_value: i32
     )
-        requires 0 <= w && w < 26 && 0 <= l && l < 26 && 0 <= m && m < 26 && 0 <= r && r < 26 {
-        let j: i32 = (w - l + 26) % 26;
-        let w2: i32 = main.refl[j];
+        requires 0 <= width && width < 26 && 0 <= length && length < 26 && 0 <= mask && mask < 26 && 0 <= range_value && range_value < 26 {
+        let inner_index: i32 = (width - length + 26) % 26;
+        let w2: i32 = main.refl[inner_index];
         transition w2 >= 0 && w2 < 26 {
-            true -> pb_l(main, w2, l, m, r),
+            true -> pb_l(main, w2, length, mask, range_value),
             _ -> pdrop_b(main)
         }
     }
 
     machine pb_l(
         main: @mutable Main,
-        w: i32,
-        l: i32,
-        m: i32,
-        r: i32
+        width: i32,
+        length: i32,
+        mask: i32,
+        range_value: i32
     )
-        requires 0 <= w && w < 26 && 0 <= l && l < 26 && 0 <= m && m < 26 && 0 <= r && r < 26 {
-        let j: i32 = (w + l) % 26;
-        let w2: i32 = main.inv_left[j];
+        requires 0 <= width && width < 26 && 0 <= length && length < 26 && 0 <= mask && mask < 26 && 0 <= range_value && range_value < 26 {
+        let inner_index: i32 = (width + length) % 26;
+        let w2: i32 = main.inv_left[inner_index];
         transition w2 >= 0 && w2 < 26 {
-            true -> pb_m(main, w2, l, m, r),
+            true -> pb_m(main, w2, length, mask, range_value),
             _ -> pdrop_il(main)
         }
     }
 
     machine pb_m(
         main: @mutable Main,
-        w: i32,
-        l: i32,
-        m: i32,
-        r: i32
+        width: i32,
+        length: i32,
+        mask: i32,
+        range_value: i32
     )
-        requires 0 <= w && w < 26 && 0 <= l && l < 26 && 0 <= m && m < 26 && 0 <= r && r < 26 {
-        let j: i32 = ((w - l + 26) % 26 + m) % 26;
-        let w2: i32 = main.inv_mid[j];
+        requires 0 <= width && width < 26 && 0 <= length && length < 26 && 0 <= mask && mask < 26 && 0 <= range_value && range_value < 26 {
+        let inner_index: i32 = ((width - length + 26) % 26 + mask) % 26;
+        let w2: i32 = main.inv_mid[inner_index];
         transition w2 >= 0 && w2 < 26 {
-            true -> pb_r(main, w2, l, m, r),
+            true -> pb_r(main, w2, length, mask, range_value),
             _ -> pdrop_im(main)
         }
     }
 
     machine pb_r(
         main: @mutable Main,
-        w: i32,
-        l: i32,
-        m: i32,
-        r: i32
+        width: i32,
+        length: i32,
+        mask: i32,
+        range_value: i32
     )
-        requires 0 <= w && w < 26 && 0 <= l && l < 26 && 0 <= m && m < 26 && 0 <= r && r < 26 {
-        let j: i32 = ((w - m + 26) % 26 + r) % 26;
-        let w2: i32 = main.inv_right[j];
+        requires 0 <= width && width < 26 && 0 <= length && length < 26 && 0 <= mask && mask < 26 && 0 <= range_value && range_value < 26 {
+        let inner_index: i32 = ((width - mask + 26) % 26 + range_value) % 26;
+        let w2: i32 = main.inv_right[inner_index];
         transition w2 >= 0 && w2 < 26 {
-            true -> pfin(main, w2, r),
+            true -> pfin(main, w2, range_value),
             _ -> pdrop_ir(main)
         }
     }
@@ -326,10 +326,10 @@ machine core_perm(
     machine pfin(
         main: @mutable Main,
         w2: i32,
-        r: i32
+        range_value: i32
     )
-        requires 0 <= w2 && w2 < 26 && 0 <= r && r < 26 {
-        main.pout = (w2 - r + 26) % 26;
+        requires 0 <= w2 && w2 < 26 && 0 <= range_value && range_value < 26 {
+        main.pout = (w2 - range_value + 26) % 26;
     }
 
     // The guard-fail arms are unreachable -- the published tables hold only
@@ -376,26 +376,26 @@ machine core_perm(
 machine enc_char(
     main: @mutable Main,
     key: i32,
-    l: i32,
-    m: i32,
-    r: i32
+    length: i32,
+    mask: i32,
+    range_value: i32
 )
-    requires 0 <= key && key < 26 && 0 <= l && l < 26 && 0 <= m && m < 26 && 0 <= r && r < 26 {
+    requires 0 <= key && key < 26 && 0 <= length && length < 26 && 0 <= mask && mask < 26 && 0 <= range_value && range_value < 26 {
     transition {
-        _ -> e_pin(main, key, l, m, r)
+        _ -> e_pin(main, key, length, mask, range_value)
     }
 
     machine e_pin(
         main: @mutable Main,
         key: i32,
-        l: i32,
-        m: i32,
-        r: i32
+        length: i32,
+        mask: i32,
+        range_value: i32
     )
-        requires 0 <= key && key < 26 && 0 <= l && l < 26 && 0 <= m && m < 26 && 0 <= r && r < 26 {
+        requires 0 <= key && key < 26 && 0 <= length && length < 26 && 0 <= mask && mask < 26 && 0 <= range_value && range_value < 26 {
         let pin: i32 = main.plug[key];
         transition pin >= 0 && pin < 26 {
-            true -> e_mid(main, pin, l, m, r),
+            true -> e_mid(main, pin, length, mask, range_value),
             _ -> edrop_pin(main)
         }
     }
@@ -403,12 +403,12 @@ machine enc_char(
     machine e_mid(
         main: @mutable Main,
         pin: i32,
-        l: i32,
-        m: i32,
-        r: i32
+        length: i32,
+        mask: i32,
+        range_value: i32
     )
-        requires 0 <= pin && pin < 26 && 0 <= l && l < 26 && 0 <= m && m < 26 && 0 <= r && r < 26 {
-        core_perm(main, pin, l, m, r);
+        requires 0 <= pin && pin < 26 && 0 <= length && length < 26 && 0 <= mask && mask < 26 && 0 <= range_value && range_value < 26 {
+        core_perm(main, pin, length, mask, range_value);
         let mid: i32 = main.pout;
         transition mid >= 0 && mid < 26 {
             true -> e_out(main, mid),
@@ -421,18 +421,18 @@ machine enc_char(
         mid: i32
     )
         requires 0 <= mid && mid < 26 {
-        let q: i32 = main.plug[mid];
-        transition q >= 0 && q < 26 {
-            true -> estore(main, q),
+        let quotient: i32 = main.plug[mid];
+        transition quotient >= 0 && quotient < 26 {
+            true -> estore(main, quotient),
             _ -> edrop_out(main)
         }
     }
 
     machine estore(
         main: @mutable Main,
-        t: i32
+        target: i32
     ) {
-        main.eout = t;
+        main.eout = target;
     }
 
     machine edrop_pin(
@@ -618,59 +618,59 @@ machine demo_press(
         requires main.i >= 0 && main.i < 25
         terminates? {
         main.c = main.msg[main.i];
-        let c: i32 = main.c;
-        let l: i32 = main.l;
-        let m: i32 = main.m;
-        let r: i32 = main.r;
-        transition c >= 0 && c < 26 && l >= 0 && l < 26 && m >= 0 && m < 26 && r >= 0 && r < 26 {
-            true -> dp_call(main, c, l, m, r),
+        let count: i32 = main.c;
+        let length: i32 = main.l;
+        let mask: i32 = main.m;
+        let range_value: i32 = main.r;
+        transition count >= 0 && count < 26 && length >= 0 && length < 26 && mask >= 0 && mask < 26 && range_value >= 0 && range_value < 26 {
+            true -> dp_call(main, count, length, mask, range_value),
             _ -> dp_bad(main)
         }
     }
 
     machine dp_call(
         main: @mutable Main,
-        c: i32,
-        l: i32,
-        m: i32,
-        r: i32
+        count: i32,
+        length: i32,
+        mask: i32,
+        range_value: i32
     )
         terminates?
-        requires 0 <= c && c < 26 && 0 <= l && l < 26 && 0 <= m && m < 26 && 0 <= r && r < 26 {
-        step3(main, l, m, r);
+        requires 0 <= count && count < 26 && 0 <= length && length < 26 && 0 <= mask && mask < 26 && 0 <= range_value && range_value < 26 {
+        step3(main, length, mask, range_value);
         transition {
-            _ -> dp_enc(main, c)
+            _ -> dp_enc(main, count)
         }
     }
 
     machine dp_enc(
         main: @mutable Main,
-        c: i32
+        count: i32
     )
         terminates?
-        requires 0 <= c && c < 26 {
-        let l: i32 = main.sl;
-        let m: i32 = main.sm;
-        let r: i32 = main.sr;
-        main.l = l;
-        main.m = m;
-        main.r = r;
-        transition l >= 0 && l < 26 && m >= 0 && m < 26 && r >= 0 && r < 26 {
-            true -> dp_enc2(main, c, l, m, r),
+        requires 0 <= count && count < 26 {
+        let length: i32 = main.sl;
+        let mask: i32 = main.sm;
+        let range_value: i32 = main.sr;
+        main.l = length;
+        main.m = mask;
+        main.r = range_value;
+        transition length >= 0 && length < 26 && mask >= 0 && mask < 26 && range_value >= 0 && range_value < 26 {
+            true -> dp_enc2(main, count, length, mask, range_value),
             _ -> dp_bad2(main)
         }
     }
 
     machine dp_enc2(
         main: @mutable Main,
-        c: i32,
-        l: i32,
-        m: i32,
-        r: i32
+        count: i32,
+        length: i32,
+        mask: i32,
+        range_value: i32
     )
         terminates?
-        requires 0 <= c && c < 26 && 0 <= l && l < 26 && 0 <= m && m < 26 && 0 <= r && r < 26 {
-        enc_char(main, c, l, m, r);
+        requires 0 <= count && count < 26 && 0 <= length && length < 26 && 0 <= mask && mask < 26 && 0 <= range_value && range_value < 26 {
+        enc_char(main, count, length, mask, range_value);
         transition {
             _ -> dp_emit(main)
         }
@@ -810,24 +810,24 @@ machine perm_build(
         main: @mutable Main
     )
         terminates? {
-        let l: i32 = main.cl;
-        let m: i32 = main.cm;
-        let r: i32 = main.cr;
-        transition l >= 0 && l < 26 && m >= 0 && m < 26 && r >= 0 && r < 26 {
-            true -> pb_sgo(main, l, m, r),
+        let length: i32 = main.cl;
+        let mask: i32 = main.cm;
+        let range_value: i32 = main.cr;
+        transition length >= 0 && length < 26 && mask >= 0 && mask < 26 && range_value >= 0 && range_value < 26 {
+            true -> pb_sgo(main, length, mask, range_value),
             _ -> pb_drop_l(main)
         }
     }
 
     machine pb_sgo(
         main: @mutable Main,
-        l: i32,
-        m: i32,
-        r: i32
+        length: i32,
+        mask: i32,
+        range_value: i32
     )
         terminates?
-        requires 0 <= l && l < 26 && 0 <= m && m < 26 && 0 <= r && r < 26 {
-        step3(main, l, m, r);
+        requires 0 <= length && length < 26 && 0 <= mask && mask < 26 && 0 <= range_value && range_value < 26 {
+        step3(main, length, mask, range_value);
         main.cl = main.sl;
         main.cm = main.sm;
         main.cr = main.sr;
@@ -851,26 +851,26 @@ machine perm_build(
         main: @mutable Main
     )
         terminates? {
-        let v: i32 = main.x;
-        let l: i32 = main.cl;
-        let m: i32 = main.cm;
-        let r: i32 = main.cr;
-        transition v >= 0 && v < 26 && l >= 0 && l < 26 && m >= 0 && m < 26 && r >= 0 && r < 26 {
-            true -> pb_call(main, v, l, m, r),
+        let value: i32 = main.x;
+        let length: i32 = main.cl;
+        let mask: i32 = main.cm;
+        let range_value: i32 = main.cr;
+        transition value >= 0 && value < 26 && length >= 0 && length < 26 && mask >= 0 && mask < 26 && range_value >= 0 && range_value < 26 {
+            true -> pb_call(main, value, length, mask, range_value),
             _ -> pb_drop_v(main)
         }
     }
 
     machine pb_call(
         main: @mutable Main,
-        v: i32,
-        l: i32,
-        m: i32,
-        r: i32
+        value: i32,
+        length: i32,
+        mask: i32,
+        range_value: i32
     )
         terminates?
-        requires 0 <= v && v < 26 && 0 <= l && l < 26 && 0 <= m && m < 26 && 0 <= r && r < 26 {
-        core_perm(main, v, l, m, r);
+        requires 0 <= value && value < 26 && 0 <= length && length < 26 && 0 <= mask && mask < 26 && 0 <= range_value && range_value < 26 {
+        core_perm(main, value, length, mask, range_value);
         transition {
             _ -> pb_store(main)
         }
@@ -1554,11 +1554,11 @@ machine scan(
         main: @mutable Main
     )
         terminates? {
-        let l: i32 = main.l;
-        let m: i32 = main.m;
-        let r: i32 = main.r;
-        transition l >= 0 && l < 26 && m >= 0 && m < 26 && r >= 0 && r < 26 {
-            true -> sc_prt(main, l, m, r),
+        let length: i32 = main.l;
+        let mask: i32 = main.m;
+        let range_value: i32 = main.r;
+        transition length >= 0 && length < 26 && mask >= 0 && mask < 26 && range_value >= 0 && range_value < 26 {
+            true -> sc_prt(main, length, mask, range_value),
             _ -> sc_next(main)
         }
     }
@@ -1567,27 +1567,27 @@ machine scan(
         main: @mutable Main
     )
         terminates? {
-        let l: i32 = main.l;
-        let m: i32 = main.m;
-        let r: i32 = main.r;
-        transition l >= 0 && l < 26 && m >= 0 && m < 26 && r >= 0 && r < 26 {
-            true -> sc_prt2(main, l, m, r),
+        let length: i32 = main.l;
+        let mask: i32 = main.m;
+        let range_value: i32 = main.r;
+        transition length >= 0 && length < 26 && mask >= 0 && mask < 26 && range_value >= 0 && range_value < 26 {
+            true -> sc_prt2(main, length, mask, range_value),
             _ -> sc_next(main)
         }
     }
 
     machine sc_prt(
         main: @mutable Main,
-        l: i32,
-        m: i32,
-        r: i32
+        length: i32,
+        mask: i32,
+        range_value: i32
     )
         terminates?
-        requires 0 <= l && l < 26 && 0 <= m && m < 26 && 0 <= r && r < 26 {
+        requires 0 <= length && length < 26 && 0 <= mask && mask < 26 && 0 <= range_value && range_value < 26 {
         |console|::Console::write_line("stop:");
-        |console|::Console::write_byte(l + 65);
-        |console|::Console::write_byte(m + 65);
-        |console|::Console::write_byte(r + 65);
+        |console|::Console::write_byte(length + 65);
+        |console|::Console::write_byte(mask + 65);
+        |console|::Console::write_byte(range_value + 65);
         |console|::Console::write_byte(10);
         transition {
             _ -> sc_next(main)
@@ -1596,16 +1596,16 @@ machine scan(
 
     machine sc_prt2(
         main: @mutable Main,
-        l: i32,
-        m: i32,
-        r: i32
+        length: i32,
+        mask: i32,
+        range_value: i32
     )
         terminates?
-        requires 0 <= l && l < 26 && 0 <= m && m < 26 && 0 <= r && r < 26 {
+        requires 0 <= length && length < 26 && 0 <= mask && mask < 26 && 0 <= range_value && range_value < 26 {
         |console|::Console::write_line("stop:");
-        |console|::Console::write_byte(l + 65);
-        |console|::Console::write_byte(m + 65);
-        |console|::Console::write_byte(r + 65);
+        |console|::Console::write_byte(length + 65);
+        |console|::Console::write_byte(mask + 65);
+        |console|::Console::write_byte(range_value + 65);
         |console|::Console::write_byte(10);
         transition {
             _ -> sc_next(main)
@@ -1835,9 +1835,9 @@ machine deduce_board(
         main.j = 0;
         main.v = 0;
         main.b = 0;
-        let x: i32 = main.x;
-        transition x >= 0 && x < 26 {
-            true -> pl_nm_call(main, x),
+        let first_value: i32 = main.x;
+        transition first_value >= 0 && first_value < 26 {
+            true -> pl_nm_call(main, first_value),
             _ -> pl_dead3(main)
         }
     }
@@ -1981,9 +1981,9 @@ machine nonmenu_wire(
     )
         terminates?
         requires 0 <= letter && letter < 26 {
-        let j: i32 = main.j;
-        transition j >= 0 && j < 26 {
-            true -> pl_nm_bit(main, letter, j),
+        let inner_index: i32 = main.j;
+        transition inner_index >= 0 && inner_index < 26 {
+            true -> pl_nm_bit(main, letter, inner_index),
             _ -> pl_nm_end(main)
         }
     }
@@ -1991,42 +1991,43 @@ machine nonmenu_wire(
     machine pl_nm_bit(
         main: @mutable Main,
         letter: i32,
-        j: i32
+        inner_index: i32
     )
         terminates?
-        requires 0 <= letter && letter < 26 && 0 <= j && j < 26 {
-        let v: i32 = main.v;
-        let b: i32 = main.b;
-        transition main.ismenu[j] == 1 && ((main.wires[j] >>(letter & 31)) & 1) == 1 && v >= 0 && v < 128 && b >= 0 && b < 1000000 {
-            true -> pl_nm_hit(main, letter, j, v, b),
-            _ -> pl_nm_ji(main, letter, j)
+        requires 0 <= letter && letter < 26 && 0 <= inner_index && inner_index < 26 {
+        let value: i32 = main.v;
+        let right: i32 = main.b;
+        transition main.ismenu[inner_index] == 1 && ((main.wires[inner_index] >>(letter & 31)) & 1) == 1 && value >= 0 && value < 128 && right >= 0
+                && right < 1000000 {
+            true -> pl_nm_hit(main, letter, inner_index, value, right),
+            _ -> pl_nm_ji(main, letter, inner_index)
         }
     }
 
     machine pl_nm_hit(
         main: @mutable Main,
         letter: i32,
-        j: i32,
-        v: i32,
-        b: i32
+        inner_index: i32,
+        value: i32,
+        right: i32
     )
         terminates?
-        requires 0 <= letter && letter < 26 && 0 <= j && j < 26 && 0 <= v && v < 128 && 0 <= b && b < 1000000 {
-        main.v = v + 1;
-        main.b = b + j;
+        requires 0 <= letter && letter < 26 && 0 <= inner_index && inner_index < 26 && 0 <= value && value < 128 && 0 <= right && right < 1000000 {
+        main.v = value + 1;
+        main.b = right + inner_index;
         transition {
-            _ -> pl_nm_ji2(main, letter, j)
+            _ -> pl_nm_ji2(main, letter, inner_index)
         }
     }
 
     machine pl_nm_ji(
         main: @mutable Main,
         letter: i32,
-        j: i32
+        inner_index: i32
     )
         terminates?
-        requires 0 <= letter && letter < 26 && 0 <= j && j < 26 {
-        main.j = j + 1;
+        requires 0 <= letter && letter < 26 && 0 <= inner_index && inner_index < 26 {
+        main.j = inner_index + 1;
         transition {
             _ -> pl_nm_loop(main, letter)
         }
@@ -2035,11 +2036,11 @@ machine nonmenu_wire(
     machine pl_nm_ji2(
         main: @mutable Main,
         letter: i32,
-        j: i32
+        inner_index: i32
     )
         terminates?
-        requires 0 <= letter && letter < 26 && 0 <= j && j < 26 {
-        main.j = j + 1;
+        requires 0 <= letter && letter < 26 && 0 <= inner_index && inner_index < 26 {
+        main.j = inner_index + 1;
         transition {
             _ -> pl_nm_loop(main, letter)
         }
@@ -2083,59 +2084,59 @@ machine dec_crib(
         terminates? {
         main.c = main.cseg[main.e];
         main.b = main.crib[main.e];
-        let c: i32 = main.c;
-        let l: i32 = main.cl;
-        let m: i32 = main.cm;
-        let r: i32 = main.cr;
-        transition c >= 0 && c < 26 && l >= 0 && l < 26 && m >= 0 && m < 26 && r >= 0 && r < 26 {
-            true -> dc_call(main, c, l, m, r),
+        let count: i32 = main.c;
+        let length: i32 = main.cl;
+        let mask: i32 = main.cm;
+        let range_value: i32 = main.cr;
+        transition count >= 0 && count < 26 && length >= 0 && length < 26 && mask >= 0 && mask < 26 && range_value >= 0 && range_value < 26 {
+            true -> dc_call(main, count, length, mask, range_value),
             _ -> dc_dead(main)
         }
     }
 
     machine dc_call(
         main: @mutable Main,
-        c: i32,
-        l: i32,
-        m: i32,
-        r: i32
+        count: i32,
+        length: i32,
+        mask: i32,
+        range_value: i32
     )
         terminates?
-        requires 0 <= c && c < 26 && 0 <= l && l < 26 && 0 <= m && m < 26 && 0 <= r && r < 26 {
-        step3(main, l, m, r);
+        requires 0 <= count && count < 26 && 0 <= length && length < 26 && 0 <= mask && mask < 26 && 0 <= range_value && range_value < 26 {
+        step3(main, length, mask, range_value);
         transition {
-            _ -> dc_enc(main, c)
+            _ -> dc_enc(main, count)
         }
     }
 
     machine dc_enc(
         main: @mutable Main,
-        c: i32
+        count: i32
     )
         terminates?
-        requires 0 <= c && c < 26 {
-        let l: i32 = main.sl;
-        let m: i32 = main.sm;
-        let r: i32 = main.sr;
-        main.cl = l;
-        main.cm = m;
-        main.cr = r;
-        transition l >= 0 && l < 26 && m >= 0 && m < 26 && r >= 0 && r < 26 {
-            true -> dc_enc2(main, c, l, m, r),
+        requires 0 <= count && count < 26 {
+        let length: i32 = main.sl;
+        let mask: i32 = main.sm;
+        let range_value: i32 = main.sr;
+        main.cl = length;
+        main.cm = mask;
+        main.cr = range_value;
+        transition length >= 0 && length < 26 && mask >= 0 && mask < 26 && range_value >= 0 && range_value < 26 {
+            true -> dc_enc2(main, count, length, mask, range_value),
             _ -> dc_dead2(main)
         }
     }
 
     machine dc_enc2(
         main: @mutable Main,
-        c: i32,
-        l: i32,
-        m: i32,
-        r: i32
+        count: i32,
+        length: i32,
+        mask: i32,
+        range_value: i32
     )
         terminates?
-        requires 0 <= c && c < 26 && 0 <= l && l < 26 && 0 <= m && m < 26 && 0 <= r && r < 26 {
-        enc_char(main, c, l, m, r);
+        requires 0 <= count && count < 26 && 0 <= length && length < 26 && 0 <= mask && mask < 26 && 0 <= range_value && range_value < 26 {
+        enc_char(main, count, length, mask, range_value);
         transition {
             _ -> dc_cmp(main)
         }
@@ -2632,190 +2633,26 @@ machine load_consts(
     main: @mutable Main
 ) {
     main.fwd_left = [
-        4,
-        10,
-        12,
-        5,
-        11,
-        6,
-        3,
-        16,
-        21,
-        25,
-        13,
-        19,
-        14,
-        22,
-        24,
-        7,
-        23,
-        20,
-        18,
-        15,
-        0,
-        8,
-        1,
-        17,
-        2,
-        9
+        4, 10, 12, 5, 11, 6, 3, 16, 21, 25, 13, 19, 14, 22, 24, 7, 23, 20, 18, 15, 0, 8, 1, 17, 2, 9
     ];
     main.fwd_mid = [
-        0,
-        9,
-        3,
-        10,
-        18,
-        8,
-        17,
-        20,
-        23,
-        1,
-        11,
-        7,
-        22,
-        19,
-        12,
-        2,
-        16,
-        6,
-        25,
-        13,
-        15,
-        24,
-        5,
-        21,
-        14,
-        4
+        0, 9, 3, 10, 18, 8, 17, 20, 23, 1, 11, 7, 22, 19, 12, 2, 16, 6, 25, 13, 15, 24, 5, 21, 14, 4
     ];
     main.fwd_right = [
-        1,
-        3,
-        5,
-        7,
-        9,
-        11,
-        2,
-        15,
-        17,
-        19,
-        23,
-        21,
-        25,
-        13,
-        24,
-        4,
-        8,
-        22,
-        6,
-        0,
-        10,
-        12,
-        20,
-        18,
-        16,
-        14
+        1, 3, 5, 7, 9, 11, 2, 15, 17, 19, 23, 21, 25, 13, 24, 4, 8, 22, 6, 0, 10, 12, 20, 18, 16, 14
     ];
     main.refl = [
-        24,
-        17,
-        20,
-        7,
-        16,
-        18,
-        11,
-        3,
-        15,
-        23,
-        13,
-        6,
-        14,
-        10,
-        12,
-        8,
-        4,
-        1,
-        5,
-        25,
-        2,
-        22,
-        21,
-        9,
-        0,
-        19
+        24, 17, 20, 7, 16, 18, 11, 3, 15, 23, 13, 6, 14, 10, 12, 8, 4, 1, 5, 25, 2, 22, 21, 9, 0, 19
     ];
     main.msg = [
-        10,
-        4,
-        8,
-        13,
-        4,
-        1,
-        4,
-        18,
-        14,
-        13,
-        3,
-        4,
-        17,
-        4,
-        13,
-        4,
-        17,
-        4,
-        8,
-        6,
-        13,
-        8,
-        18,
-        18,
-        4
+        10, 4, 8, 13, 4, 1, 4, 18, 14, 13, 3, 4, 17, 4, 13, 4, 17, 4, 8, 6, 13, 8, 18, 18, 4
     ];
     main.cexp = [
-        1,
-        25,
-        14,
-        25,
-        25,
-        14,
-        6,
-        1,
-        12,
-        10,
-        5,
-        21,
-        22,
-        20,
-        21,
-        13,
-        18,
-        10,
-        5,
-        16,
-        5,
-        12,
-        9,
-        5,
-        17
+        1, 25, 14, 25, 25, 14, 6, 1, 12, 10, 5, 21, 22, 20, 21, 13, 18, 10, 5, 16, 5, 12, 9, 5, 17
     ];
     main.crib = [4, 8, 13, 4, 1, 4, 18, 14, 13, 3, 4, 17, 4, 13, 4, 17, 4];
     main.cseg = [
-        25,
-        14,
-        25,
-        25,
-        14,
-        6,
-        1,
-        12,
-        10,
-        5,
-        21,
-        22,
-        20,
-        21,
-        13,
-        18,
-        10
+        25, 14, 25, 25, 14, 6, 1, 12, 10, 5, 21, 22, 20, 21, 13, 18, 10
     ];
 }
 

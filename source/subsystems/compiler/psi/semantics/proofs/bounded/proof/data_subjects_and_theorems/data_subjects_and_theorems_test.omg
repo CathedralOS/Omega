@@ -109,18 +109,18 @@ public machine test_case_exhaustion_and_data_identity()
 }
 
 machine fill_shuffled_unique_loop(
-    arr: @mutable [u64],
+    array: @mutable [u64],
     count: u64,
-    idx: u64
+    index: u64
 )
-    requires count > 0u64 && count <= arr.length && count <= 1000000u64 && idx <= count
-    terminates by count - idx {
-    transition idx >= count {
+    requires count > 0u64 && count <= array.length && count <= 1000000u64 && index <= count
+    terminates by count - index {
+    transition index >= count {
         true -> {},
         false -> {
             // Bijection modulo 130 (gcd(37, 130) == 1) producing an unsorted unique permutation.
-            arr[idx] = (idx * 37u64 + 11u64) % count;
-            fill_shuffled_unique_loop(arr, count, idx + 1u64)
+            array[index] = (index * 37u64 + 11u64) % count;
+            fill_shuffled_unique_loop(array, count, index + 1u64)
         }
     }
 }

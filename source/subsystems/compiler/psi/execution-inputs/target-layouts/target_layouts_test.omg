@@ -154,13 +154,13 @@ public machine test_target_context_and_admission_lookups()
     // Pool: "linux_arm64linux_x86_64macos_arm64"
     //       0..11      11..23      23..34
     let pool: [u8; 34] = "linux_arm64linux_x86_64macos_arm64";
-    let ctx: |tc|::TerminalTargetContext = |tc|::terminal_target_context(id_a, 11u64, 12u64);
+    let context: |tc|::TerminalTargetContext = |tc|::terminal_target_context(id_a, 11u64, 12u64);
     let machines: [u32; 3] = [10u32, 20u32, 30u32];
 
     // Valid executable entry.
     let ok_res: |tc|::TerminalEntryResult = |tc|::resolve_entry(
         true,
-        @ctx,
+        @context,
         id_a,
         @machines[..],
         |tc|::TargetMachineCallable { kind: |tc|::TARGET_CALLABLE_MACHINE, id: 20u32 }
@@ -170,7 +170,7 @@ public machine test_target_context_and_admission_lookups()
     // Artifact identity mismatch.
     let mm_res: |tc|::TerminalEntryResult = |tc|::resolve_entry(
         true,
-        @ctx,
+        @context,
         id_b,
         @machines[..],
         |tc|::TargetMachineCallable { kind: |tc|::TARGET_CALLABLE_MACHINE, id: 20u32 }
@@ -180,7 +180,7 @@ public machine test_target_context_and_admission_lookups()
     // Non-executable entry.
     let ne_res: |tc|::TerminalEntryResult = |tc|::resolve_entry(
         false,
-        @ctx,
+        @context,
         id_b,
         @machines[..],
         |tc|::TargetMachineCallable { kind: |tc|::TARGET_CALLABLE_BOUNDARY, id: 20u32 }
@@ -190,7 +190,7 @@ public machine test_target_context_and_admission_lookups()
     // Missing machine entry.
     let miss_res: |tc|::TerminalEntryResult = |tc|::resolve_entry(
         true,
-        @ctx,
+        @context,
         id_a,
         @machines[..],
         |tc|::TargetMachineCallable { kind: |tc|::TARGET_CALLABLE_MACHINE, id: 99u32 }
@@ -207,8 +207,8 @@ public machine test_target_context_and_admission_lookups()
         case_tag_alignment: 4u64,
         little_endian: true
     };
-    require_true(|tl|::admit_target_layouts_header(id_a, @ctx, @target, @pool[..]) == |tl|::LAYOUT_ADMIT_OK);
-    require_true(|tl|::admit_target_layouts_header(id_b, @ctx, @target, @pool[..]) == |tl|::LAYOUT_ERR_ARTIFACT_IDENTITY_MISMATCH);
+    require_true(|tl|::admit_target_layouts_header(id_a, @context, @target, @pool[..]) == |tl|::LAYOUT_ADMIT_OK);
+    require_true(|tl|::admit_target_layouts_header(id_b, @context, @target, @pool[..]) == |tl|::LAYOUT_ERR_ARTIFACT_IDENTITY_MISMATCH);
 
     // Sorted realizations binary search.
     let realizations: [|tl|::RealizationFacts; 3] = [
@@ -271,7 +271,7 @@ public machine test_target_context_and_admission_lookups()
     require_true(dr1.found && dr1.value == 0u64 && dr3.found && dr3.value == 2u64 && !dr0.found && !dr4.found);
     let dense_entry_res: |tc|::TerminalEntryResult = |tc|::resolve_entry(
         true,
-        @ctx,
+        @context,
         id_a,
         @dense_rec_ids[..],
         |tc|::TargetMachineCallable { kind: |tc|::TARGET_CALLABLE_MACHINE, id: 2u32 }

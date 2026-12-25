@@ -156,28 +156,28 @@ public machine test_written_effect_ordinal_index()
     let empty_row: |ms|::WrittenEffectRow = |ms|::WrittenEffectRow { parameter: 0u64, path_tag: 0u64, origins_mask: 0u64 };
     mutable written: [|ms|::WrittenEffectRow; 3] = [empty_row, empty_row, empty_row];
     mutable order: [u64; 3] = [0u64, 0u64, 0u64];
-    mutable len: u64 = 0u64;
+    mutable length: u64 = 0u64;
 
     // Insert out-of-order effects, then merge origins into an existing destination.
-    assert_true(|ms|::written_effect_index_merge(@mutable written[..], @mutable order[..], @mutable len, 2u64, 10u64, 1u64));
-    assert_true(|ms|::written_effect_index_merge(@mutable written[..], @mutable order[..], @mutable len, 1u64, 20u64, 2u64));
-    assert_true(|ms|::written_effect_index_merge(@mutable written[..], @mutable order[..], @mutable len, 1u64, 5u64, 4u64));
-    assert_true(len == 3u64);
-    assert_true(|ms|::written_effect_index_merge(@mutable written[..], @mutable order[..], @mutable len, 1u64, 20u64, 8u64));
-    assert_true(len == 3u64);
+    assert_true(|ms|::written_effect_index_merge(@mutable written[..], @mutable order[..], @mutable length, 2u64, 10u64, 1u64));
+    assert_true(|ms|::written_effect_index_merge(@mutable written[..], @mutable order[..], @mutable length, 1u64, 20u64, 2u64));
+    assert_true(|ms|::written_effect_index_merge(@mutable written[..], @mutable order[..], @mutable length, 1u64, 5u64, 4u64));
+    assert_true(length == 3u64);
+    assert_true(|ms|::written_effect_index_merge(@mutable written[..], @mutable order[..], @mutable length, 1u64, 20u64, 8u64));
+    assert_true(length == 3u64);
 
     // Discovery order preserved in `written` while `order` indexes in sorted key order.
     assert_true(order[0u64] == 2u64 && order[1u64] == 1u64 && order[2u64] == 0u64);
-    let hit1: |ms|::WrittenEffectHit = |ms|::written_effect_index_find(@written[..], @order[..], len, 1u64, 20u64);
+    let hit1: |ms|::WrittenEffectHit = |ms|::written_effect_index_find(@written[..], @order[..], length, 1u64, 20u64);
     assert_true(hit1.found && hit1.row_index == 1u64 && hit1.origins_mask == 10u64);
-    let hit2: |ms|::WrittenEffectHit = |ms|::written_effect_index_find(@written[..], @order[..], len, 2u64, 10u64);
+    let hit2: |ms|::WrittenEffectHit = |ms|::written_effect_index_find(@written[..], @order[..], length, 2u64, 10u64);
     assert_true(hit2.found && hit2.row_index == 0u64 && hit2.origins_mask == 1u64);
 
     // Negative twins: absent destination misses, and inserting into full table fails closed.
-    let miss: |ms|::WrittenEffectHit = |ms|::written_effect_index_find(@written[..], @order[..], len, 3u64, 0u64);
+    let miss: |ms|::WrittenEffectHit = |ms|::written_effect_index_find(@written[..], @order[..], length, 3u64, 0u64);
     assert_true(!miss.found);
-    assert_true(!|ms|::written_effect_index_merge(@mutable written[..], @mutable order[..], @mutable len, 3u64, 0u64, 16u64));
-    assert_true(len == 3u64);
+    assert_true(!|ms|::written_effect_index_merge(@mutable written[..], @mutable order[..], @mutable length, 3u64, 0u64, 16u64));
+    assert_true(length == 3u64);
 }
 
 public machine test_summary_invalidation_bfs_chains_cycles_and_unpublished_gap()
@@ -198,7 +198,7 @@ public machine test_summary_invalidation_bfs_chains_cycles_and_unpublished_gap()
     mutable surviving_out: [bool8; 8];
 
     // Mutating rank 3 invalidates {0, 1, 2, 3}; surviving published are {4, 5, 6}.
-    let res: |ms|::SurvivingSummariesResult = |ms|::surviving_summaries_after_mutation_csr(
+    let outcome: |ms|::SurvivingSummariesResult = |ms|::surviving_summaries_after_mutation_csr(
         @published[..],
         @mutated[..],
         @callee_offsets[..],
@@ -211,7 +211,7 @@ public machine test_summary_invalidation_bfs_chains_cycles_and_unpublished_gap()
         @mutable invalidated[..],
         @mutable surviving_out[..]
     );
-    assert_true(res.ok && res.surviving_count == 3u64 && !surviving_out[0u64] && !surviving_out[1u64] && !surviving_out[2u64] && !surviving_out[3u64]
+    assert_true(outcome.ok && outcome.surviving_count == 3u64 && !surviving_out[0u64] && !surviving_out[1u64] && !surviving_out[2u64] && !surviving_out[3u64]
         && surviving_out[4u64] && surviving_out[5u64] && surviving_out[6u64] && !surviving_out[7u64]);
 }
 
@@ -272,11 +272,11 @@ public machine test_fail_closed_rosters_masks_orders_and_tags()
     ];
     mutable unsorted_order: [u64; 3] = [0u64, 1u64, 0u64];
     mutable oob_order: [u64; 3] = [2u64, 0u64, 0u64];
-    mutable len: u64 = 2u64;
+    mutable length: u64 = 2u64;
     assert_true(!|ms|::written_effect_index_find(@written[..], @unsorted_order[..], 2u64, 1u64, 5u64).found);
     assert_true(!|ms|::written_effect_index_find(@written[..], @oob_order[..], 2u64, 1u64, 5u64).found);
-    assert_true(!|ms|::written_effect_index_merge(@mutable written[..], @mutable unsorted_order[..], @mutable len, 3u64, 0u64, 4u64));
-    assert_true(len == 2u64 && written[2u64].parameter == 0u64);
+    assert_true(!|ms|::written_effect_index_merge(@mutable written[..], @mutable unsorted_order[..], @mutable length, 3u64, 0u64, 4u64));
+    assert_true(length == 2u64 && written[2u64].parameter == 0u64);
 
     // Unknown access retains full debt conservatively; unknown symbolic tags reject.
     let unknown_debt: |idp|::InputDebtFlags = |idp|::retained_input_debt_flags(99u64, true);
@@ -445,18 +445,18 @@ public machine test_unbounded_summaries_provider_roster_and_csr_invalidation()
     assert_true(!csr_bad_edge.ok);
 
     machine init_seq_u64(
-        buf: @mutable [u64],
+        buffer: @mutable [u64],
         start: u64,
         stride: u64,
-        idx: u64
+        index: u64
     )
-        requires start <= 100000u64 && stride <= 100u64 && buf.length <= 1000u64 && idx <= buf.length
-        terminates by buf.length - idx {
-        transition (idx == buf.length) {
+        requires start <= 100000u64 && stride <= 100u64 && buffer.length <= 1000u64 && index <= buffer.length
+        terminates by buffer.length - index {
+        transition (index == buffer.length) {
             true -> {},
             false -> {
-                buf[idx] = start + idx * stride;
-                init_seq_u64(buf, start, stride, idx + 1u64)
+                buffer[index] = start + index * stride;
+                init_seq_u64(buffer, start, stride, index + 1u64)
             }
         }
     }
@@ -491,16 +491,16 @@ public machine test_unbounded_summaries_provider_roster_and_csr_invalidation()
         machine init_nodes(
             pub_buf: @mutable [bool8],
             mut_buf: @mutable [bool8],
-            idx: u64
+            index: u64
         )
-            requires pub_buf.length == 80u64 && mut_buf.length == 80u64 && idx <= 80u64
-            terminates by 80u64 - idx {
-            transition (idx == 80u64) {
+            requires pub_buf.length == 80u64 && mut_buf.length == 80u64 && index <= 80u64
+            terminates by 80u64 - index {
+            transition (index == 80u64) {
                 true -> {},
                 false -> {
-                    pub_buf[idx] = true;
-                    mut_buf[idx] = false;
-                    init_nodes(pub_buf, mut_buf, idx + 1u64)
+                    pub_buf[index] = true;
+                    mut_buf[index] = false;
+                    init_nodes(pub_buf, mut_buf, index + 1u64)
                 }
             }
         }
@@ -508,16 +508,16 @@ public machine test_unbounded_summaries_provider_roster_and_csr_invalidation()
         machine fill_chain_0_69(
             offs: @mutable [u64],
             edgs: @mutable [u64],
-            idx: u64
+            index: u64
         )
-            requires offs.length == 81u64 && edgs.length == 78u64 && idx <= 69u64
-            terminates by 69u64 - idx {
-            transition (idx == 69u64) {
+            requires offs.length == 81u64 && edgs.length == 78u64 && index <= 69u64
+            terminates by 69u64 - index {
+            transition (index == 69u64) {
                 true -> {},
                 false -> {
-                    edgs[idx] = idx + 1u64;
-                    offs[idx + 1u64] = idx + 1u64;
-                    fill_chain_0_69(offs, edgs, idx + 1u64)
+                    edgs[index] = index + 1u64;
+                    offs[index + 1u64] = index + 1u64;
+                    fill_chain_0_69(offs, edgs, index + 1u64)
                 }
             }
         }

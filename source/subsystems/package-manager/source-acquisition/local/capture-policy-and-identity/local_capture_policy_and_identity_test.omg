@@ -95,14 +95,14 @@ public machine test_source_tree_v4_multichunk_file()
 
     machine fill_pattern(
         bytes: @mutable [u8],
-        i: u64
+        index: u64
     )
-        requires i <= bytes.length
-        terminates by bytes.length - i {
-        transition i < bytes.length {
+        requires index <= bytes.length
+        terminates by bytes.length - index {
+        transition index < bytes.length {
             true -> {
-                bytes[i] = (i % 251u64) as u8;
-                fill_pattern(bytes, i + 1u64)
+                bytes[index] = (index % 251u64) as u8;
+                fill_pattern(bytes, index + 1u64)
             },
             _ -> {}
         }
@@ -138,35 +138,35 @@ public machine test_excluded_from_capture_and_root_control_file()
 public machine test_canonical_relative_path_bytes_single_alloc()
     satisfies LocalCapturePolicyAndIdentityTests::run
     crashes? Trap {
-    mutable src: [u8; 64] = |lc|::zero64();
+    mutable source: [u8; 64] = |lc|::zero64();
     // "src\\sub//a.omg/" (15 bytes) -> "src/sub/a.omg" (13 bytes)
-    src[0u64] = 115u8;
-    src[1u64] = 114u8;
-    src[2u64] = 99u8;
-    src[3u64] = 92u8;
-    src[4u64] = 115u8;
-    src[5u64] = 117u8;
-    src[6u64] = 98u8;
-    src[7u64] = 47u8;
-    src[8u64] = 47u8;
-    src[9u64] = 97u8;
-    src[10u64] = 46u8;
-    src[11u64] = 111u8;
-    src[12u64] = 109u8;
-    src[13u64] = 103u8;
-    src[14u64] = 47u8;
+    source[0u64] = 115u8;
+    source[1u64] = 114u8;
+    source[2u64] = 99u8;
+    source[3u64] = 92u8;
+    source[4u64] = 115u8;
+    source[5u64] = 117u8;
+    source[6u64] = 98u8;
+    source[7u64] = 47u8;
+    source[8u64] = 47u8;
+    source[9u64] = 97u8;
+    source[10u64] = 46u8;
+    source[11u64] = 111u8;
+    source[12u64] = 109u8;
+    source[13u64] = 103u8;
+    source[14u64] = 47u8;
 
-    let res: |lc|::CanonicalPathResult = |lc|::canonical_relative_path_bytes(@src, 15u64);
-    assert_true(res.ok);
-    assert_true(res.len == 13u64);
-    assert_true(res.component_heap_allocs == 0u64);
-    assert_true(res.bytes[3u64] == 47u8);
-    assert_true(res.bytes[7u64] == 47u8);
-    assert_true(res.bytes[8u64] == 97u8);
-    assert_true(res.bytes[12u64] == 103u8);
+    let outcome: |lc|::CanonicalPathResult = |lc|::canonical_relative_path_bytes(@source, 15u64);
+    assert_true(outcome.ok);
+    assert_true(outcome.len == 13u64);
+    assert_true(outcome.component_heap_allocs == 0u64);
+    assert_true(outcome.bytes[3u64] == 47u8);
+    assert_true(outcome.bytes[7u64] == 47u8);
+    assert_true(outcome.bytes[8u64] == 97u8);
+    assert_true(outcome.bytes[12u64] == 103u8);
 
     // Overlong path (> 64 bytes) fails closed with ok == false instead of collapsing to empty path.
-    let too_long: |lc|::CanonicalPathResult = |lc|::canonical_relative_path_bytes(@src, 65u64);
+    let too_long: |lc|::CanonicalPathResult = |lc|::canonical_relative_path_bytes(@source, 65u64);
     assert_true(!too_long.ok && too_long.len == 0u64);
 }
 
@@ -264,15 +264,15 @@ public machine test_wired_capture_policy_and_identity_entrypoints()
 
 machine fill_frozen_entries_loop(
     entries: @mutable [|lc|::FrozenEntry],
-    idx: u64
+    index: u64
 )
     requires entries.length <= 1024u64
-    requires idx <= entries.length
-    terminates by entries.length - idx {
-    transition (idx >= entries.length) {
+    requires index <= entries.length
+    terminates by entries.length - index {
+    transition (index >= entries.length) {
         true -> {},
         false -> {
-            let is_dir: bool8 = idx % 4u64 == 0u64;
+            let is_dir: bool8 = index % 4u64 == 0u64;
             let kind: u64 = match is_dir {
                 true -> |lc|::NODE_DIRECTORY,
                 false -> |lc|::NODE_FILE
@@ -281,13 +281,13 @@ machine fill_frozen_entries_loop(
                 true -> 0u64,
                 false -> 50u64
             };
-            entries[idx] = |lc|::FrozenEntry {
-                path_key: (idx + 1u64) * 10u64,
+            entries[index] = |lc|::FrozenEntry {
+                path_key: (index + 1u64) * 10u64,
                 node_kind: kind,
-                executable: idx % 2u64 == 1u64,
+                executable: index % 2u64 == 1u64,
                 byte_len: byte_len
             };
-            fill_frozen_entries_loop(entries, idx + 1u64)
+            fill_frozen_entries_loop(entries, index + 1u64)
         }
     }
 }
@@ -357,34 +357,34 @@ public machine test_unbounded_slice_canonical_path_and_frozen_summary_48()
 }
 
 machine fill_sentinel_loop(
-    buf: @mutable [u8],
+    buffer: @mutable [u8],
     value: u8,
-    idx: u64
+    index: u64
 )
-    requires idx <= buf.length
-    terminates by buf.length - idx {
-    transition idx < buf.length {
+    requires index <= buffer.length
+    terminates by buffer.length - index {
+    transition index < buffer.length {
         false -> {},
         true -> {
-            buf[idx] = value;
-            fill_sentinel_loop(buf, value, idx + 1u64)
+            buffer[index] = value;
+            fill_sentinel_loop(buffer, value, index + 1u64)
         }
     }
 }
 
 machine all_sentinel_loop(
-    buf: @[u8],
+    buffer: @[u8],
     expected: u8,
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx <= buf.length
-    terminates by buf.length - idx {
-    transition idx < buf.length {
+    requires index <= buffer.length
+    terminates by buffer.length - index {
+    transition index < buffer.length {
         false -> true,
         true ->
-            match buf[idx] == expected {
+            match buffer[index] == expected {
                 false -> false,
-                true -> all_sentinel_loop(buf, expected, idx + 1u64)
+                true -> all_sentinel_loop(buffer, expected, index + 1u64)
             }
     }
 }

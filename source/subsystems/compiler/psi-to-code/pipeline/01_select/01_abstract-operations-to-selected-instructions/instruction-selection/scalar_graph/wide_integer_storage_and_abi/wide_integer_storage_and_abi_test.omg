@@ -244,19 +244,19 @@ machine count_tag_loop(
     start: u64,
     end: u64,
     target_tag: u64,
-    acc: u64
+    accumulator: u64
 ) -> u64
     requires end <= insts.length
     requires start <= end
-    requires acc <= insts.length
+    requires accumulator <= insts.length
     terminates by end - start {
     match start >= end {
-        true -> acc,
+        true -> accumulator,
         false -> {
             let inst: |wl|::WideInst = insts[start];
-            let next_acc: u64 = match inst_kind_tag(inst.kind) == target_tag && acc < insts.length {
-                true -> acc + 1u64,
-                false -> acc
+            let next_acc: u64 = match inst_kind_tag(inst.kind) == target_tag && accumulator < insts.length {
+                true -> accumulator + 1u64,
+                false -> accumulator
             };
             count_tag_loop(insts, start + 1u64, end, target_tag, next_acc)
         }
@@ -280,7 +280,7 @@ public machine test_wide_lowering_storage_abi_and_128bit_pair_paths()
     crashes? Trap {
     mutable insts: [|wl|::WideInst; 256];
     mutable slots: [|wl|::WideFrameSlot; 64];
-    mutable regs: [|wl|::WideRegRecord; 256];
+    mutable registers: [|wl|::WideRegRecord; 256];
     mutable wide_defs: [|wl|::WideDef; 32];
     mutable narrow_defs: [|wl|::NarrowDef; 32];
     mutable pairs: [|wl|::WidePairEntry; 32];
@@ -290,7 +290,17 @@ public machine test_wide_lowering_storage_abi_and_128bit_pair_paths()
     let s120: u64 = |wl|::ensure_wide_scalar_slot(@mutable st, @mutable slots[..], 1u64, 120u64);
     assert_true(s120 == 1u64);
     let load_start: u64 = st.inst_len;
-    assert_true(|wl_abi|::emit_load_wide_from_memory(@mutable st, @mutable insts[..], @mutable slots[..], @mutable regs[..], s120, 120u64, true, 50u64, 16u64));
+    assert_true(|wl_abi|::emit_load_wide_from_memory(
+        @mutable st,
+        @mutable insts[..],
+        @mutable slots[..],
+        @mutable registers[..],
+        s120,
+        120u64,
+        true,
+        50u64,
+        16u64
+    ));
     let load_end: u64 = st.inst_len;
     assert_true(load_end <= insts.length && load_start <= load_end);
     // 1 full limb load + 3 tail loads (4/2/1) + 1 canonicalize top-limb load = 5 Load insts.
@@ -299,7 +309,7 @@ public machine test_wide_lowering_storage_abi_and_128bit_pair_paths()
     assert_true(count_tag(@insts[..], load_start, load_end, 19u64) == 1u64);
 
     let store_start: u64 = st.inst_len;
-    assert_true(|wl_abi|::emit_store_wide_to_memory(@mutable st, @mutable insts[..], @mutable slots[..], @mutable regs[..], s120, 120u64, 50u64, 0u64));
+    assert_true(|wl_abi|::emit_store_wide_to_memory(@mutable st, @mutable insts[..], @mutable slots[..], @mutable registers[..], s120, 120u64, 50u64, 0u64));
     let store_end: u64 = st.inst_len;
     assert_true(store_end <= insts.length && store_start <= store_end);
     // 1 full limb store + 3 tail stores (4/2/1) = 4 Store insts, 0 sign canonicalize.
@@ -348,7 +358,7 @@ public machine test_wide_lowering_storage_abi_and_128bit_pair_paths()
         @mutable st,
         @mutable insts[..],
         @mutable slots[..],
-        @mutable regs[..],
+        @mutable registers[..],
         @mutable wide_defs[..],
         ep_in,
         @split_locs[..]
@@ -362,7 +372,7 @@ public machine test_wide_lowering_storage_abi_and_128bit_pair_paths()
         @mutable st,
         @mutable insts[..],
         @mutable slots[..],
-        @mutable regs[..],
+        @mutable registers[..],
         @wide_defs[..],
         200u64,
         0u64,
@@ -395,7 +405,7 @@ public machine test_wide_lowering_storage_abi_and_128bit_pair_paths()
         @mutable st,
         @mutable insts[..],
         @mutable slots[..],
-        @mutable regs[..],
+        @mutable registers[..],
         @mutable wide_defs[..],
         @narrow_defs[..],
         call_spec,
@@ -412,7 +422,7 @@ public machine test_wide_lowering_storage_abi_and_128bit_pair_paths()
     let ret_count: u64 = |wl_abi|::emit_wide_return(
         @mutable st,
         @mutable insts[..],
-        @mutable regs[..],
+        @mutable registers[..],
         @wide_defs[..],
         10u64,
         192u64,
@@ -461,7 +471,7 @@ public machine test_wide_lowering_storage_abi_and_128bit_pair_paths()
         @mutable st,
         @mutable insts[..],
         @mutable slots[..],
-        @mutable regs[..],
+        @mutable registers[..],
         @mutable wide_defs[..],
         @mutable narrow_defs[..],
         @mutable pairs[..],
@@ -476,7 +486,7 @@ public machine test_wide_lowering_storage_abi_and_128bit_pair_paths()
         @mutable st,
         @mutable insts[..],
         @mutable slots[..],
-        @mutable regs[..],
+        @mutable registers[..],
         @mutable wide_defs[..],
         @mutable narrow_defs[..],
         @mutable pairs[..],
@@ -494,7 +504,7 @@ public machine test_wide_lowering_storage_abi_and_128bit_pair_paths()
         @mutable st,
         @mutable insts[..],
         @mutable slots[..],
-        @mutable regs[..],
+        @mutable registers[..],
         @mutable wide_defs[..],
         @mutable narrow_defs[..],
         @mutable pairs[..],
@@ -509,7 +519,7 @@ public machine test_wide_lowering_storage_abi_and_128bit_pair_paths()
         @mutable st,
         @mutable insts[..],
         @mutable slots[..],
-        @mutable regs[..],
+        @mutable registers[..],
         @mutable wide_defs[..],
         @mutable narrow_defs[..],
         @mutable pairs[..],
@@ -524,7 +534,7 @@ public machine test_wide_lowering_storage_abi_and_128bit_pair_paths()
         @mutable st,
         @mutable insts[..],
         @mutable slots[..],
-        @mutable regs[..],
+        @mutable registers[..],
         @mutable wide_defs[..],
         @mutable narrow_defs[..],
         @mutable pairs[..],
@@ -549,7 +559,7 @@ public machine test_wide_lowering_multiword_arithmetic_barrett_compare_and_conve
     crashes? Trap {
     mutable insts: [|wl|::WideInst; 1024];
     mutable slots: [|wl|::WideFrameSlot; 64];
-    mutable regs: [|wl|::WideRegRecord; 1024];
+    mutable registers: [|wl|::WideRegRecord; 1024];
     mutable wide_defs: [|wl|::WideDef; 32];
     mutable narrow_defs: [|wl|::NarrowDef; 32];
     mutable pairs: [|wl|::WidePairEntry; 32];
@@ -572,7 +582,7 @@ public machine test_wide_lowering_multiword_arithmetic_barrett_compare_and_conve
         @mutable st,
         @mutable insts[..],
         @mutable slots[..],
-        @mutable regs[..],
+        @mutable registers[..],
         @mutable wide_defs[..],
         @mutable pairs[..],
         10u64,
@@ -584,7 +594,7 @@ public machine test_wide_lowering_multiword_arithmetic_barrett_compare_and_conve
         @mutable st,
         @mutable insts[..],
         @mutable slots[..],
-        @mutable regs[..],
+        @mutable registers[..],
         @mutable wide_defs[..],
         @mutable pairs[..],
         3u64,
@@ -606,7 +616,7 @@ public machine test_wide_lowering_multiword_arithmetic_barrett_compare_and_conve
         @mutable st,
         @mutable insts[..],
         @mutable slots[..],
-        @mutable regs[..],
+        @mutable registers[..],
         @mutable wide_defs[..],
         @mutable narrow_defs[..],
         @mutable pairs[..],
@@ -634,7 +644,7 @@ public machine test_wide_lowering_multiword_arithmetic_barrett_compare_and_conve
         @mutable st,
         @mutable insts[..],
         @mutable slots[..],
-        @mutable regs[..],
+        @mutable registers[..],
         @mutable wide_defs[..],
         @mutable narrow_defs[..],
         @mutable pairs[..],
@@ -658,7 +668,7 @@ public machine test_wide_lowering_multiword_arithmetic_barrett_compare_and_conve
         @mutable st,
         @mutable insts[..],
         @mutable slots[..],
-        @mutable regs[..],
+        @mutable registers[..],
         @mutable wide_defs[..],
         @mutable narrow_defs[..],
         @mutable pairs[..],
@@ -680,7 +690,7 @@ public machine test_wide_lowering_multiword_arithmetic_barrett_compare_and_conve
         @mutable st,
         @mutable insts[..],
         @mutable slots[..],
-        @mutable regs[..],
+        @mutable registers[..],
         @mutable wide_defs[..],
         @mutable narrow_defs[..],
         @mutable pairs[..],
@@ -704,7 +714,7 @@ public machine test_wide_lowering_multiword_arithmetic_barrett_compare_and_conve
         @mutable st,
         @mutable insts[..],
         @mutable slots[..],
-        @mutable regs[..],
+        @mutable registers[..],
         @mutable wide_defs[..],
         @mutable narrow_defs[..],
         @mutable pairs[..],
@@ -724,7 +734,7 @@ public machine test_wide_lowering_multiword_arithmetic_barrett_compare_and_conve
         @mutable st,
         @mutable insts[..],
         @mutable slots[..],
-        @mutable regs[..],
+        @mutable registers[..],
         @mutable wide_defs[..],
         @mutable narrow_defs[..],
         @mutable pairs[..],
@@ -746,7 +756,7 @@ public machine test_wide_lowering_multiword_arithmetic_barrett_compare_and_conve
         @mutable st,
         @mutable insts[..],
         @mutable slots[..],
-        @mutable regs[..],
+        @mutable registers[..],
         @mutable wide_defs[..],
         @mutable narrow_defs[..],
         @mutable pairs[..],
@@ -760,7 +770,7 @@ public machine test_wide_lowering_multiword_arithmetic_barrett_compare_and_conve
         @mutable st,
         @mutable insts[..],
         @mutable slots[..],
-        @mutable regs[..],
+        @mutable registers[..],
         @mutable wide_defs[..],
         @mutable narrow_defs[..],
         @mutable pairs[..],
@@ -781,23 +791,23 @@ public machine test_wired_wide_integer_storage_and_abi_entrypoints()
 
 machine init_72_reg_locations(
     locs: @mutable [|w|::WideLocationSpec],
-    idx: u64
+    index: u64
 )
-    requires locs.length == 72u64 && idx <= 72u64
-    terminates by 72u64 - idx {
-    transition idx < 72u64 {
+    requires locs.length == 72u64 && index <= 72u64
+    terminates by 72u64 - index {
+    transition index < 72u64 {
         false -> {},
         true -> {
-            locs[idx] = |w|::WideLocationSpec {
+            locs[index] = |w|::WideLocationSpec {
                 kind: |w|::LOC_KIND_REGISTER,
                 stack_byte_offset: 0u64,
-                value_byte_offset: idx * 8u64,
+                value_byte_offset: index * 8u64,
                 byte_size: 8u64,
                 alignment: 8u64,
                 has_copy_stack: false,
                 copy_stack_byte_offset: 0u64
             };
-            init_72_reg_locations(locs, idx + 1u64)
+            init_72_reg_locations(locs, index + 1u64)
         }
     }
 }

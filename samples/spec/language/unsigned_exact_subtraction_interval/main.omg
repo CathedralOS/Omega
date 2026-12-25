@@ -20,8 +20,8 @@ machine evaluate(
 
 machine main()
     crashes? Trap {
-    let res: i32 = evaluate();
-    transition res == 30 {
+    let outcome: i32 = evaluate();
+    transition outcome == 30 {
         true -> done(),
         _ -> bad()
     }

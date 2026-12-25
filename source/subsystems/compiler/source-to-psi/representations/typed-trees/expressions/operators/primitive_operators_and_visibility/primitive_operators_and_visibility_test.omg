@@ -56,43 +56,13 @@ public machine test_primitive_integer_float_and_boundary_identity()
     ];
     let unused_ret: |po|::TextSpan = |po|::TextSpan { start: 0u32, len: 0u32 };
     mutable out: [u8; 32] = [
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8
+        0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8,
+        0u8, 0u8
     ];
-    let len: u64 = |po|::write_boundary_operator_identity(@pool[..], @path_spans[..], @param_spans[..], false, unused_ret, @mutable out[..]);
+    let length: u64 = |po|::write_boundary_operator_identity(@pool[..], @path_spans[..], @param_spans[..], false, unused_ret, @mutable out[..]);
     // "operator::A::b(x,y)->unit" = 25 bytes
-    require_true(len == 25u64 && out[0u64] == 111u8 && out[10u64] == 65u8 && out[13u64] == 98u8 && out[14u64] == 40u8 && out[15u64] == 120u8 && out[16u64] == 44u8
-        && out[17u64] == 121u8 && out[21u64] == 117u8 && out[24u64] == 116u8);
+    require_true(length == 25u64 && out[0u64] == 111u8 && out[10u64] == 65u8 && out[13u64] == 98u8 && out[14u64] == 40u8 && out[15u64] == 120u8
+        && out[16u64] == 44u8 && out[17u64] == 121u8 && out[21u64] == 117u8 && out[24u64] == 116u8);
 }
 
 public machine test_declaration_visibility_and_authored_selection()

@@ -382,92 +382,92 @@ public machine test_wired_all_domain_casts_and_queries_entrypoints()
 
 machine init_sorted_init_map_4200(
     entries: @mutable [|osa|::InitializerOwnerMap],
-    idx: u64
+    index: u64
 )
-    requires entries.length == 4200u64 && idx <= 4200u64
-    terminates by 4200u64 - idx {
-    transition idx < 4200u64 {
+    requires entries.length == 4200u64 && index <= 4200u64
+    terminates by 4200u64 - index {
+    transition index < 4200u64 {
         false -> {},
         true -> {
-            entries[idx] = |osa|::InitializerOwnerMap {
-                eval_entry_symbol: (idx * 2u64 + 10u64) as u32,
+            entries[index] = |osa|::InitializerOwnerMap {
+                eval_entry_symbol: (index * 2u64 + 10u64) as u32,
                 const_decl_symbol: 777u32
             };
-            init_sorted_init_map_4200(entries, idx + 1u64)
+            init_sorted_init_map_4200(entries, index + 1u64)
         }
     }
 }
 
 machine init_raw_owners_4200(
     owners: @mutable [u32],
-    idx: u64
+    index: u64
 )
-    requires owners.length == 4200u64 && idx <= 4200u64
-    terminates by 4200u64 - idx {
-    transition idx < 4200u64 {
+    requires owners.length == 4200u64 && index <= 4200u64
+    terminates by 4200u64 - index {
+    transition index < 4200u64 {
         false -> {},
         true -> {
-            let bucket: u64 = idx % 3u64;
-            owners[idx] = match bucket {
+            let bucket: u64 = index % 3u64;
+            owners[index] = match bucket {
                 0u64 -> 0u32,
-                1u64 -> (idx * 2u64 + 10u64) as u32,
+                1u64 -> (index * 2u64 + 10u64) as u32,
                 _ -> 777u32
             };
-            init_raw_owners_4200(owners, idx + 1u64)
+            init_raw_owners_4200(owners, index + 1u64)
         }
     }
 }
 
 machine init_unsorted_init_map_24(
     entries: @mutable [|osa|::InitializerOwnerMap],
-    idx: u64
+    index: u64
 )
-    requires entries.length == 24u64 && idx <= 24u64
-    terminates by 24u64 - idx {
-    transition idx < 24u64 {
+    requires entries.length == 24u64 && index <= 24u64
+    terminates by 24u64 - index {
+    transition index < 24u64 {
         false -> {},
         true -> {
-            entries[idx] = |osa|::InitializerOwnerMap {
-                eval_entry_symbol: (100u64 - idx) as u32,
+            entries[index] = |osa|::InitializerOwnerMap {
+                eval_entry_symbol: (100u64 - index) as u32,
                 const_decl_symbol: 500u32
             };
-            init_unsorted_init_map_24(entries, idx + 1u64)
+            init_unsorted_init_map_24(entries, index + 1u64)
         }
     }
 }
 
 machine init_bytes_const_4200(
-    buf: @mutable [u8],
+    buffer: @mutable [u8],
     value: u8,
-    idx: u64
+    index: u64
 )
-    requires buf.length == 4200u64 && idx <= 4200u64
-    terminates by 4200u64 - idx {
-    transition idx < 4200u64 {
+    requires buffer.length == 4200u64 && index <= 4200u64
+    terminates by 4200u64 - index {
+    transition index < 4200u64 {
         false -> {},
         true -> {
-            buf[idx] = value;
-            init_bytes_const_4200(buf, value, idx + 1u64)
+            buffer[index] = value;
+            init_bytes_const_4200(buffer, value, index + 1u64)
         }
     }
 }
 
 machine init_step_kinds_4200(
     kinds: @mutable [u8],
-    idx: u64
+    index: u64
 )
-    requires kinds.length == 4200u64 && idx <= 4200u64
-    terminates by 4200u64 - idx {
-    transition idx < 4200u64 {
+    requires kinds.length == 4200u64 && index <= 4200u64
+    terminates by 4200u64 - index {
+    transition index < 4200u64 {
         false -> {},
         true -> {
-            let rem: u64 = idx % 3u64;
-            kinds[idx] = match rem {
+            let remaining: u64 = index % 3u64;
+            kinds[index] = match remaining {
                 0u64 -> |osa|::STEP_KIND_KEEP,
                 1u64 -> |osa|::STEP_KIND_ADD,
                 _ -> |osa|::STEP_KIND_REMOVE
             };
-            init_step_kinds_4200(kinds, idx + 1u64)
+            init_step_kinds_4200(kinds, index + 1u64)
         }
     }
 }

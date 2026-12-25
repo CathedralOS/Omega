@@ -183,27 +183,27 @@ public machine test_checked_site_dedup_48_indexed_and_fast_paths()
     machine fill_sites_48(
         sorted_out: @mutable [|ar|::CheckedSiteRecord],
         rev_dup_out: @mutable [|ar|::CheckedSiteRecord],
-        idx: u64
+        index: u64
     )
-        requires sorted_out.length == 48u64 && rev_dup_out.length == 48u64 && idx <= 48u64
-        terminates by 48u64 - idx {
-        transition idx < 48u64 {
+        requires sorted_out.length == 48u64 && rev_dup_out.length == 48u64 && index <= 48u64
+        terminates by 48u64 - index {
+        transition index < 48u64 {
             false -> done(),
             true -> {
-                sorted_out[idx] = |ar|::CheckedSiteRecord {
-                    machine_id: idx / 16u64 + 1u64,
-                    site_id: idx + 1u64,
+                sorted_out[index] = |ar|::CheckedSiteRecord {
+                    machine_id: index / 16u64 + 1u64,
+                    site_id: index + 1u64,
                     service_id: 1u64,
-                    mechanism_id: (idx + 1u64) * 10u64
+                    mechanism_id: (index + 1u64) * 10u64
                 };
-                let dup_key: u64 = (47u64 - idx) / 2u64;
-                rev_dup_out[idx] = |ar|::CheckedSiteRecord {
+                let dup_key: u64 = (47u64 - index) / 2u64;
+                rev_dup_out[index] = |ar|::CheckedSiteRecord {
                     machine_id: dup_key / 8u64 + 1u64,
                     site_id: dup_key + 1u64,
                     service_id: 1u64,
                     mechanism_id: (dup_key + 1u64) * 10u64
                 };
-                fill_sites_48(sorted_out, rev_dup_out, idx + 1u64)
+                fill_sites_48(sorted_out, rev_dup_out, index + 1u64)
             }
         }
 

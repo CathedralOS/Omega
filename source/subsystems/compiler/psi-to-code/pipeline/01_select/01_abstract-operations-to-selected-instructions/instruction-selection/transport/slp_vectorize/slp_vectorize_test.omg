@@ -157,7 +157,7 @@ public machine test_slp_u64x2_commutative_pack_and_overlap_rejection()
     mutable worklist: [|slp|::MatchPair; 64];
     mutable checkpoints: [|slp|::CommutativeCheckpoint; 32];
 
-    let res: |slp|::SlpCandidateResult = |slp|::find_slp_candidate(
+    let outcome: |slp|::SlpCandidateResult = |slp|::find_slp_candidate(
         @rows[..],
         6u64,
         @occurrences[..],
@@ -168,7 +168,7 @@ public machine test_slp_u64x2_commutative_pack_and_overlap_rejection()
         @mutable worklist[..],
         @mutable checkpoints[..]
     );
-    require_true(res.matched && res.window_start == 0u64 && res.window_end == 8u64 && res.pack_count == 4u64);
+    require_true(outcome.matched && outcome.window_start == 0u64 && outcome.window_end == 8u64 && outcome.pack_count == 4u64);
     require_true(packs[0u64].packed_kind == |slp|::PACKED_LOAD_128 && packs[0u64].byte_offset == 0u32);
     require_true(packs[1u64].packed_kind == |slp|::PACKED_LOAD_128 && packs[1u64].byte_offset == 16u32);
     require_true(packs[2u64].packed_kind == |slp|::PACKED_ADD_U64X2);
@@ -472,19 +472,19 @@ public machine test_slp_match_and_trace_with_scratch()
 machine insert_reverse_overflow_units(
     header: @mutable |slp|::SlpImplicitUnitSetHeader,
     overflow_units: @mutable [u32],
-    i: u64,
+    index: u64,
     count: u64
 )
-    requires i <= count && count <= 1000u64 && header.overflow_count <= overflow_units.length
+    requires index <= count && count <= 1000u64 && header.overflow_count <= overflow_units.length
     ensures header.overflow_count <= overflow_units.length
     crashes? Trap
-    terminates by count - i {
-    transition i < count {
+    terminates by count - index {
+    transition index < count {
         false -> {},
         true -> {
-            let unit_id: u32 = (200u64 + (count - 1u64 - i) * 3u64) as u32;
+            let unit_id: u32 = (200u64 + (count - 1u64 - index) * 3u64) as u32;
             require_true(|slp|::slp_implicit_unit_set_insert_slice(header, overflow_units, unit_id));
-            insert_reverse_overflow_units(header, overflow_units, i + 1u64, count)
+            insert_reverse_overflow_units(header, overflow_units, index + 1u64, count)
         }
     }
 }
@@ -492,20 +492,20 @@ machine insert_reverse_overflow_units(
 machine verify_overflow_units(
     header: @|slp|::SlpImplicitUnitSetHeader,
     overflow_units: @[u32],
-    i: u64,
+    index: u64,
     count: u64
 )
-    requires i <= count && count <= overflow_units.length && count <= 1000u64
+    requires index <= count && count <= overflow_units.length && count <= 1000u64
     crashes? Trap
-    terminates by count - i {
-    transition i < count {
+    terminates by count - index {
+    transition index < count {
         false -> {},
         true -> {
-            let expected: u32 = (200u64 + i * 3u64) as u32;
-            require_true(overflow_units[i] == expected);
+            let expected: u32 = (200u64 + index * 3u64) as u32;
+            require_true(overflow_units[index] == expected);
             require_true(|slp|::slp_implicit_unit_set_contains_slice(header, overflow_units, expected));
             require_true(!|slp|::slp_implicit_unit_set_contains_slice(header, overflow_units, expected + 1u32));
-            verify_overflow_units(header, overflow_units, i + 1u64, count)
+            verify_overflow_units(header, overflow_units, index + 1u64, count)
         }
     }
 }

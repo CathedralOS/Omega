@@ -31,13 +31,13 @@ machine assert_check(
 
 machine push_term(
     terms: @mutable [|tw|::TermNode],
-    len: u32,
+    length: u32,
     node: |tw|::TermNode
 ) -> |tw|::TermOpResult
     crashes? Trap {
-    let res: |tw|::TermOpResult = |tw|::term_push(terms, len, node);
-    assert_check(res.status == |tw|::KERNEL_OK);
-    res
+    let outcome: |tw|::TermOpResult = |tw|::term_push(terms, length, node);
+    assert_check(outcome.status == |tw|::KERNEL_OK);
+    outcome
 }
 
 // Mirrors `shifted_comparison_matches_capture_avoiding_shift_on_shared_scopes` 1:1.
@@ -721,19 +721,19 @@ data ChainResult [copy] {
 
 machine build_lambda_chain(
     terms: @mutable [|tw|::TermNode],
-    len: u32,
+    length: u32,
     dom: u32,
     body: u32,
-    rem: u32
+    remaining: u32
 ) -> ChainResult
-    terminates by rem
+    terminates by remaining
     crashes? Trap {
-    transition rem == 0u32 {
-        true -> ChainResult { handle: body, next_len: len },
+    transition remaining == 0u32 {
+        true -> ChainResult { handle: body, next_len: length },
         _ -> {
             let step: |tw|::TermOpResult = push_term(
                 terms,
-                len,
+                length,
                 |tw|::TermNode {
                     tag: |tw|::TERM_LAMBDA,
                     payload: 0u32,
@@ -743,7 +743,7 @@ machine build_lambda_chain(
                     c3: 0u32
                 }
             );
-            build_lambda_chain(terms, step.next_len, dom, step.handle, rem - 1u32)
+            build_lambda_chain(terms, step.next_len, dom, step.handle, remaining - 1u32)
         }
     }
 }

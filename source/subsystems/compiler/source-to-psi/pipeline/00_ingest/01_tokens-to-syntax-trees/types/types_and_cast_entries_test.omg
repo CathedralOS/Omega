@@ -499,8 +499,8 @@ public machine test_wired_all_types_and_cast_entries_entrypoints()
     let math_res: |math_types|::Read = |entry|::stage01_types_mathematical_term("", @stream, cursor, 1u32, @mutable tables);
     assert_true(!(math_res in |math_types|::Read::Parsed));
 
-    let err: |refs|::TypeError = |entry|::stage01_types_inline_callable_error();
-    assert_true(err in |refs|::TypeError::Invalid);
+    let error: |refs|::TypeError = |entry|::stage01_types_inline_callable_error();
+    assert_true(error in |refs|::TypeError::Invalid);
 
     let name_res: |snames|::NameResult = |entry|::stage01_types_parse_static_name(@stream, cursor, 1u32, false, @mutable tables.type_references);
     assert_true(name_res in |snames|::NameResult::Expected);

@@ -15,14 +15,14 @@ machine main()
 
     machine grid_rmw(
         grid: @mutable [[i32 in |numeric_policy|::Wrapping; 4]; 3],
-        i: u64,
-        j: u64
+        index: u64,
+        inner_index: u64
     )
         crashes? Trap
-        requires i <= 2
-        requires j <= 3 {
+        requires index <= 2
+        requires inner_index <= 3 {
         grid[1][2] = 41i32 as + |numeric_policy|::Wrapping;
-        grid[i][j] = grid[i][j] + (1i32 as + |numeric_policy|::Wrapping);
+        grid[index][inner_index] = grid[index][inner_index] + (1i32 as + |numeric_policy|::Wrapping);
         let got: i32 in |numeric_policy|::Wrapping = grid[1][2];
         transition got == (42i32 as + |numeric_policy|::Wrapping) {
             true -> prepare_rows(),
@@ -40,15 +40,15 @@ machine main()
 
     machine member_rmw(
         rows: @mutable [Row; 3],
-        i: u64,
+        index: u64,
         rj: u64
     )
         crashes? Trap
-        requires i <= 2
+        requires index <= 2
         requires rj <= 1 {
         rows[2].cells[1] = 41i32 as + |numeric_policy|::Wrapping;
         rows[2].tag = 7i32 as + |numeric_policy|::Wrapping;
-        rows[i].cells[rj] = rows[i].cells[rj] + (1i32 as + |numeric_policy|::Wrapping);
+        rows[index].cells[rj] = rows[index].cells[rj] + (1i32 as + |numeric_policy|::Wrapping);
         let got: i32 in |numeric_policy|::Wrapping = rows[2].cells[1] + rows[2].tag;
         transition got == (49i32 as + |numeric_policy|::Wrapping) {
             true -> done(),

@@ -921,34 +921,34 @@ public machine test_multiword_slot_reads_and_partial_writes()
     machine chain(
         offsets: @mutable [u64],
         targets: @mutable [u64],
-        i: u64
+        index: u64
     )
-        requires offsets.length == 41 && targets.length == 39 && i <= 39
-        terminates by 39 - i {
-        transition i < 39 {
+        requires offsets.length == 41 && targets.length == 39 && index <= 39
+        terminates by 39 - index {
+        transition index < 39 {
             false -> {
                 offsets[39] = 39;
                 offsets[40] = 39;
             },
             true -> {
-                offsets[i] = i;
-                targets[i] = i + 1;
-                chain(offsets, targets, i + 1)
+                offsets[index] = index;
+                targets[index] = index + 1;
+                chain(offsets, targets, index + 1)
             }
         }
     }
 
     machine seed_chunks(
         chunks: @mutable [|vp|::ChunkDesc],
-        i: u64
+        index: u64
     )
-        requires chunks.length == 66 && i <= 66
-        terminates by 66 - i {
-        transition i < 66 {
+        requires chunks.length == 66 && index <= 66
+        terminates by 66 - index {
+        transition index < 66 {
             false -> {},
             true -> {
-                chunks[i] = |vp|::ChunkDesc { slot_id: i as u32, chunk_offset: 0 };
-                seed_chunks(chunks, i + 1)
+                chunks[index] = |vp|::ChunkDesc { slot_id: index as u32, chunk_offset: 0 };
+                seed_chunks(chunks, index + 1)
             }
         }
     }
@@ -2041,15 +2041,15 @@ public machine test_pending_high_chunk_is_flushed_before_observation()
 
     machine fill_chunks(
         chunks: @mutable [|vp|::ChunkDesc],
-        i: u64
+        index: u64
     )
-        requires i <= chunks.length && chunks.length == 66
-        terminates by chunks.length - i {
-        transition i < chunks.length {
+        requires index <= chunks.length && chunks.length == 66
+        terminates by chunks.length - index {
+        transition index < chunks.length {
             false -> {},
             true -> {
-                chunks[i] = |vp|::ChunkDesc { slot_id: i as u32, chunk_offset: 0 };
-                fill_chunks(chunks, i + 1)
+                chunks[index] = |vp|::ChunkDesc { slot_id: index as u32, chunk_offset: 0 };
+                fill_chunks(chunks, index + 1)
             }
         }
     }

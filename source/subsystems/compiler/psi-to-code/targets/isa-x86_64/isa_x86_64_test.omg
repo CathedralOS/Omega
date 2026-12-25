@@ -79,28 +79,28 @@ machine assert_true(
 }
 
 machine bytes_eq_loop(
-    a: @[u8],
-    b: @[u8],
-    idx: u64
+    left_slice: @[u8],
+    bytes: @[u8],
+    index: u64
 ) -> bool8
-    requires a.length == b.length && idx <= a.length
-    terminates by a.length - idx {
-    transition idx < a.length {
+    requires left_slice.length == bytes.length && index <= left_slice.length
+    terminates by left_slice.length - index {
+    transition index < left_slice.length {
         false -> true,
         true ->
-            match a[idx] == b[idx] {
-                true -> bytes_eq_loop(a, b, idx + 1u64),
+            match left_slice[index] == bytes[index] {
+                true -> bytes_eq_loop(left_slice, bytes, index + 1u64),
                 false -> false
             }
     }
 }
 
 machine bytes_eq(
-    a: @[u8],
-    b: @[u8]
+    left_slice: @[u8],
+    bytes: @[u8]
 ) -> bool8 {
-    match a.length == b.length {
-        true -> bytes_eq_loop(a, b, 0u64),
+    match left_slice.length == bytes.length {
+        true -> bytes_eq_loop(left_slice, bytes, 0u64),
         false -> false
     }
 }
@@ -125,8 +125,8 @@ public machine test_mxcsr_and_hosted_kernel(
     assert_true(!|ifl|::encode_stmxcsr_rsp_displacement(2147483648u32).ok);
 
     // Hosted Linux write_line literal independently decoded by target-x86_64::write_line.
-    let msg: [u8; 5] = [104u8, 101u8, 108u8, 108u8, 111u8]; // "hello"
-    let wle: |hk|::WriteLineEncoded = |hk|::encode_linux_write_line_literal(@msg[..], @mutable bufs.wl_buf[..]);
+    let message: [u8; 5] = [104u8, 101u8, 108u8, 108u8, 111u8]; // "hello"
+    let wle: |hk|::WriteLineEncoded = |hk|::encode_linux_write_line_literal(@message[..], @mutable bufs.wl_buf[..]);
     assert_true(wle.ok && wle.total_len == 58u64 && wle.data_start == 52u64 && wle.data_end == 58u64);
     let wld: |wl|::WriteLineDecode = |wl|::decode(@bufs.wl_buf[0u64..58u64]);
     assert_true(wld.ok && wld.literal_start == 52u64 && wld.literal_end == 57u64);
@@ -332,10 +332,10 @@ public machine test_selected_emit_and_control(
     assert_true(bufs.sel_buf[9u64] == 233u8 && bufs.sel_buf[10u64] == 242u8 && bufs.sel_buf[11u64] == 255u8 && bufs.sel_buf[12u64] == 255u8 && bufs.sel_buf[13u64] == 255u8);
 
     // Jump encode/validate and corruption/range rejection.
-    let j: |sfe|::SmallForm = |sfe|::encode_jump(-16i64);
-    assert_true(j.ok && j.len == 5u8 && j.bytes[0u64] == 233u8 && j.bytes[1u64] == 240u8 && j.bytes[4u64] == 255u8);
-    assert_true(|sfe|::validate_jump(-16i64, @j.bytes[0u64..5u64]));
-    assert_true(!|sfe|::validate_jump(-12i64, @j.bytes[0u64..5u64]));
+    let inner_index: |sfe|::SmallForm = |sfe|::encode_jump(-16i64);
+    assert_true(inner_index.ok && inner_index.len == 5u8 && inner_index.bytes[0u64] == 233u8 && inner_index.bytes[1u64] == 240u8 && inner_index.bytes[4u64] == 255u8);
+    assert_true(|sfe|::validate_jump(-16i64, @inner_index.bytes[0u64..5u64]));
+    assert_true(!|sfe|::validate_jump(-12i64, @inner_index.bytes[0u64..5u64]));
     assert_true(!|sfe|::encode_jump(2147483648i64).ok);
 
     // Conditional branches: near & short, all condition codes, malformed vs mismatch vs range.
@@ -592,7 +592,7 @@ machine check_saturating_forms(
             let form: u8 = |x86_effects|::saturating_form_of(operation, carrier);
             let count: u64 = |x86_effects|::saturating_form_operand_count(form);
             let size: u64 = |x86_effects|::saturating_form_byte_count(form) as u64;
-            let regs: [u8; 4] = match |x86_effects|::saturating_form_is_fixed_rax_rdx(form) {
+            let registers: [u8; 4] = match |x86_effects|::saturating_form_is_fixed_rax_rdx(form) {
                 true -> [0, 15, 0, 2],
                 false -> [9, 15, 10, 11]
             };
@@ -600,9 +600,9 @@ machine check_saturating_forms(
             transition size > 0 && size <= 41 {
                 true -> {
                     out[0] = 204;
-                    let short: |sfe|::AppendResult = |sff|::encode_saturating_form(operation, carrier, @regs[..count], @mutable out[..size - 1]);
+                    let short: |sfe|::AppendResult = |sff|::encode_saturating_form(operation, carrier, @registers[..count], @mutable out[..size - 1]);
                     assert_true(!short.ok && short.next_len == 0 && out[0] == 204);
-                    let full: |sfe|::AppendResult = |sff|::encode_saturating_form(operation, carrier, @regs[..count], @mutable out[..size]);
+                    let full: |sfe|::AppendResult = |sff|::encode_saturating_form(operation, carrier, @registers[..count], @mutable out[..size]);
                     assert_true(full.ok && full.next_len == size);
                     check_saturating_forms(index + 1, out)
                 },
@@ -642,27 +642,39 @@ public machine test_trapping_convert_forms(
 )
     crashes? Trap {
     let convert: u8 = |x86_effects|::TRAP_OP_CONVERT;
-    let regs: [u8; 3] = [10, 0, 11];
+    let registers: [u8; 3] = [10, 0, 11];
     // Both changes of sign at 64 bits require bit 63 to be clear.
-    let to_unsigned: |sfe|::AppendResult = |sff|::encode_trapping_integer_form(convert, |sizes|::INT_CARRIER_U64, true, @regs[..], @mutable bufs.sel_buf[..14]);
+    let to_unsigned: |sfe|::AppendResult = |sff|::encode_trapping_integer_form(
+        convert,
+        |sizes|::INT_CARRIER_U64,
+        true,
+        @registers[..],
+        @mutable bufs.sel_buf[..14]
+    );
     assert_true(to_unsigned.ok && to_unsigned.next_len == 14 && bufs.sel_buf[6] == 63);
     assert_true(bufs.sel_buf[7] == 116 && bufs.sel_buf[8] == 2 && bufs.sel_buf[9] == 15 && bufs.sel_buf[10] == 11);
     assert_true(bufs.sel_buf[11] == 76 && bufs.sel_buf[12] == 137 && bufs.sel_buf[13] == 208);
-    let to_signed: |sfe|::AppendResult = |sff|::encode_trapping_integer_form(convert, |sizes|::INT_CARRIER_I64, false, @regs[..], @mutable bufs.sel_buf[..]);
+    let to_signed: |sfe|::AppendResult = |sff|::encode_trapping_integer_form(
+        convert,
+        |sizes|::INT_CARRIER_I64,
+        false,
+        @registers[..],
+        @mutable bufs.sel_buf[..]
+    );
     assert_true(to_signed.ok && to_signed.next_len == 14 && bufs.sel_buf[6] == 63);
-    let narrow: |sfe|::AppendResult = |sff|::encode_trapping_integer_form(convert, |sizes|::INT_CARRIER_I8, false, @regs[..], @mutable bufs.sel_buf[..]);
+    let narrow: |sfe|::AppendResult = |sff|::encode_trapping_integer_form(convert, |sizes|::INT_CARRIER_I8, false, @registers[..], @mutable bufs.sel_buf[..]);
     assert_true(narrow.ok && narrow.next_len == 14 && bufs.sel_buf[6] == 7);
-    let signed: |sfe|::AppendResult = |sff|::encode_trapping_integer_form(convert, |sizes|::INT_CARRIER_I32, true, @regs[..], @mutable bufs.sel_buf[..]);
+    let signed: |sfe|::AppendResult = |sff|::encode_trapping_integer_form(convert, |sizes|::INT_CARRIER_I32, true, @registers[..], @mutable bufs.sel_buf[..]);
     assert_true(signed.ok && signed.next_len == 13 && bufs.sel_buf[1] == 99);
-    let identity: |sfe|::AppendResult = |sff|::encode_trapping_integer_form(convert, |sizes|::INT_CARRIER_I64, true, @regs[..], @mutable bufs.sel_buf[..3]);
+    let identity: |sfe|::AppendResult = |sff|::encode_trapping_integer_form(convert, |sizes|::INT_CARRIER_I64, true, @registers[..], @mutable bufs.sel_buf[..3]);
     assert_true(identity.ok && identity.next_len == 3 && bufs.sel_buf[1] == 137);
     let alias: [u8; 3] = [10, 0, 10];
     bufs.sel_buf[0] = 222;
-    let short: |sfe|::AppendResult = |sff|::encode_trapping_integer_form(convert, |sizes|::INT_CARRIER_I8, true, @regs[..], @mutable bufs.sel_buf[..13]);
+    let short: |sfe|::AppendResult = |sff|::encode_trapping_integer_form(convert, |sizes|::INT_CARRIER_I8, true, @registers[..], @mutable bufs.sel_buf[..13]);
     assert_true(!short.ok && short.next_len == 0 && bufs.sel_buf[0] == 222);
     assert_true(!|sff|::encode_trapping_integer_form(convert, |sizes|::INT_CARRIER_I8, true, @alias[..], @mutable bufs.sel_buf[..]).ok);
-    assert_true(!|sff|::encode_trapping_integer_form(convert, |sizes|::INT_CARRIER_I8, true, @regs[..2], @mutable bufs.sel_buf[..]).ok);
-    assert_true(!|sff|::encode_trapping_integer_form(convert, 8, true, @regs[..], @mutable bufs.sel_buf[..]).ok);
+    assert_true(!|sff|::encode_trapping_integer_form(convert, |sizes|::INT_CARRIER_I8, true, @registers[..2], @mutable bufs.sel_buf[..]).ok);
+    assert_true(!|sff|::encode_trapping_integer_form(convert, 8, true, @registers[..], @mutable bufs.sel_buf[..]).ok);
     assert_true(bufs.sel_buf[0] == 222);
 }
 
@@ -697,8 +709,8 @@ public machine test_trapping_binary_forms(
     // RAX / R9 -> RAX with RDX clobbered. Check the two independent UD2
     // edges, the exact JNE displacement and the final remainder move.
     let div: u8 = |x86_effects|::TRAP_OP_DIVIDE;
-    let rem: u8 = |x86_effects|::TRAP_OP_REMAINDER;
-    let result16: |sfe|::AppendResult = |sff|::encode_trapping_binary(rem, true, 16, 0, 9, 0, 2, @mutable bufs.sel_buf[..]);
+    let remaining: u8 = |x86_effects|::TRAP_OP_REMAINDER;
+    let result16: |sfe|::AppendResult = |sff|::encode_trapping_binary(remaining, true, 16, 0, 9, 0, 2, @mutable bufs.sel_buf[..]);
     let expected: [u8; 31] = [
         77, 133, 201, 117, 2, 15, 11, 73, 131, 249, 255, 117, 10, 72, 61, 0, 128, 255, 255, 117, 2, 15, 11, 72, 153, 73, 247, 249, 72, 137, 208
     ];
@@ -713,7 +725,7 @@ public machine test_trapping_binary_forms(
     let unsigned_bytes: [u8; 13] = [77, 133, 201, 117, 2, 15, 11, 72, 49, 210, 73, 247, 241];
     assert_true(unsigned.ok && unsigned.next_len == 13 && same(@bufs.sel_buf[..13], @unsigned_bytes[..], 0));
     bufs.sel_buf[0] = 255;
-    assert_true(!|sff|::encode_trapping_binary(rem, true, 16, 0, 9, 0, 2, @mutable bufs.sel_buf[..30]).ok);
+    assert_true(!|sff|::encode_trapping_binary(remaining, true, 16, 0, 9, 0, 2, @mutable bufs.sel_buf[..30]).ok);
     assert_true(!|sff|::encode_trapping_binary(div, false, 64, 0, 2, 0, 2, @mutable bufs.sel_buf[..]).ok);
     assert_true(!|sff|::encode_trapping_binary(div, false, 64, 1, 9, 0, 2, @mutable bufs.sel_buf[..]).ok);
     assert_true(!|sff|::encode_trapping_binary(255, false, 64, 1, 9, 0, 2, @mutable bufs.sel_buf[..]).ok);
@@ -1196,8 +1208,8 @@ public machine test_packed_simd_and_avx2(
 )
     crashes? Trap {
     // 2-byte C5 VEX (vpaddw xmm0, xmm1, xmm2) & 3-byte C4 VEX (vpaddw ymm9, ymm10, ymm11) + immediate rejection.
-    let v2: |ps|::VexEncoded = |ps|::encode_vex_fixed(|ps|::vex_reg_bin(false, |ps|::VEX_MAP_0F, |ps|::VEX_PP_66, false, 253u8, 0u8, 1u8, 2u8));
-    assert_true(v2.ok && v2.len == 4u8 && v2.bytes[0u64] == 197u8 && v2.bytes[2u64] == 253u8 && v2.bytes[3u64] == 194u8);
+    let third_value: |ps|::VexEncoded = |ps|::encode_vex_fixed(|ps|::vex_reg_bin(false, |ps|::VEX_MAP_0F, |ps|::VEX_PP_66, false, 253u8, 0u8, 1u8, 2u8));
+    assert_true(third_value.ok && third_value.len == 4u8 && third_value.bytes[0u64] == 197u8 && third_value.bytes[2u64] == 253u8 && third_value.bytes[3u64] == 194u8);
     let v3: |ps|::VexEncoded = |ps|::encode_vex_fixed(|ps|::vex_reg_bin(true, |ps|::VEX_MAP_0F, |ps|::VEX_PP_66, false, 253u8, 9u8, 10u8, 11u8));
     assert_true(v3.ok && v3.len == 5u8 && v3.bytes[0u64] == 196u8 && v3.bytes[1u64] == 65u8 && v3.bytes[2u64] == 45u8 && v3.bytes[3u64] == 253u8);
     let bad_imm: |ps|::VexEncoded = |ps|::encode_vex_fixed(|ps|::vex_reg_bin_imm(false, |ps|::VEX_MAP_0F, |ps|::VEX_PP_66, false, 113u8, 4u8, 0u8, 1u8, 16u8));
@@ -2592,20 +2604,20 @@ public machine test_wired_all_isa_x86_64_entrypoints(
 
 machine init_48_labeled_steps_loop(
     steps: @mutable [|sfe|::LabeledStep],
-    idx: u64
+    index: u64
 )
-    requires steps.length == 48u64 && idx <= 48u64
-    terminates by 48u64 - idx {
-    transition idx < 48u64 {
+    requires steps.length == 48u64 && index <= 48u64
+    terminates by 48u64 - index {
+    transition index < 48u64 {
         false -> {},
         true -> {
-            let next_target: u8 = match idx + 1u64 < 48u64 {
-                true -> (idx + 1u64) as u8,
+            let next_target: u8 = match index + 1u64 < 48u64 {
+                true -> (index + 1u64) as u8,
                 false -> 0u8
             };
-            steps[idx] = |sfe|::LabeledStep {
+            steps[index] = |sfe|::LabeledStep {
                 has_label: true,
-                label: idx as u8,
+                label: index as u8,
                 kind: |sfe|::STEP_JMP_REL32,
                 r0: 0u8,
                 r1: 0u8,
@@ -2613,7 +2625,7 @@ machine init_48_labeled_steps_loop(
                 imm_or_cc: 0u32,
                 target_label: next_target
             };
-            init_48_labeled_steps_loop(steps, idx + 1u64)
+            init_48_labeled_steps_loop(steps, index + 1u64)
         }
     }
 }

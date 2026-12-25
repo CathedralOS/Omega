@@ -10,10 +10,10 @@ data PaddedFrame {
 
 machine main()
     crashes? Trap {
-    let s: u64 = size_of::<PaddedFrame>();
-    let a: u64 = align_of::<PaddedFrame>();
+    let slice: u64 = size_of::<PaddedFrame>();
+    let left: u64 = align_of::<PaddedFrame>();
     let extra: u64 = align_of::<u32>();
-    let local_geometry: u64 = s + a + extra;
+    let local_geometry: u64 = slice + left + extra;
     let diff: u64 = local_geometry - 100u64;
     transition diff == 0 {
         true -> done(),

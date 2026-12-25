@@ -230,8 +230,8 @@ public machine test_empty_product_and_invalid_binding_mode()
 
     mutable req: |bindings|::RootBindingRequest;
     req.mode = 255u8;
-    let res: |bindings|::SingleRootBindingResolution = |bindings|::resolve_authored_root_binding(req, @rows[..]);
-    require_true(res.status == |bindings|::ROOT_BIND_INVALID_MODE);
+    let outcome: |bindings|::SingleRootBindingResolution = |bindings|::resolve_authored_root_binding(req, @rows[..]);
+    require_true(outcome.status == |bindings|::ROOT_BIND_INVALID_MODE);
 }
 
 public machine test_root_binding_capacity_and_late_duplicate()
@@ -263,21 +263,21 @@ public machine test_root_binding_capacity_and_late_duplicate()
 
     machine fill_root_binding_requests(
         reqs: @mutable [|bindings|::RootBindingRequest],
-        idx: u64
+        index: u64
     )
         reaches none
-        requires idx <= reqs.length
+        requires index <= reqs.length
         requires reqs.length <= 24u64
-        terminates by reqs.length - idx {
-        match idx == reqs.length {
+        terminates by reqs.length - index {
+        match index == reqs.length {
             true -> {},
             false -> {
-                reqs[idx] = |bindings|::RootBindingRequest {
-                    slot_id: 100u64 + idx,
+                reqs[index] = |bindings|::RootBindingRequest {
+                    slot_id: 100u64 + index,
                     mode: |bindings|::BINDING_MODE_DESCRIBED,
-                    described_slot_id: 100u64 + idx,
+                    described_slot_id: 100u64 + index,
                     described_rejoin_ok: true,
-                    described_symbol_id: 1000u64 + idx,
+                    described_symbol_id: 1000u64 + index,
                     candidate_start: 0u64,
                     candidate_count: 0u64,
                     has_non_empty_span: false,
@@ -285,7 +285,7 @@ public machine test_root_binding_capacity_and_late_duplicate()
                     scope_path_id: 0u64,
                     probe_id: 0u64
                 };
-                fill_root_binding_requests(reqs, idx + 1u64)
+                fill_root_binding_requests(reqs, index + 1u64)
             }
         }
     }

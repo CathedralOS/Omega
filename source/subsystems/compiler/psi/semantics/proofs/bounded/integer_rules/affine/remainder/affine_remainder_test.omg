@@ -50,8 +50,8 @@ public machine test_polynomial_normalization()
     // Keys [1, 1, 2, 2, 3] with coeffs [5, -5, 3, 4, 0]: key 1 cancels, key 2 combines to 7, key 3 skipped.
     let keys: [u64; 5] = [1u64, 1u64, 2u64, 2u64, 3u64];
     let coeffs: [i64; 5] = [5i64, -5i64, 3i64, 4i64, 0i64];
-    let res: |ar|::MonomialSummary = |ar|::summarize_normalized_polynomial_slice(@keys[..], @coeffs[..], |ar|::MAX_MULTIPLE_MONOMIALS);
-    assert_true(res.valid && res.kept_count == 1u64 && res.cancelled_count == 1u64);
+    let outcome: |ar|::MonomialSummary = |ar|::summarize_normalized_polynomial_slice(@keys[..], @coeffs[..], |ar|::MAX_MULTIPLE_MONOMIALS);
+    assert_true(outcome.valid && outcome.kept_count == 1u64 && outcome.cancelled_count == 1u64);
 
     // All distinct non-zero terms keep all 3.
     let d_keys: [u64; 3] = [1u64, 2u64, 3u64];
@@ -168,12 +168,12 @@ public machine test_affine_remainder_unbounded_slices()
         transition pair < 20u64 {
             false -> {},
             true -> {
-                let p: u64 = pair * 2u64;
-                let v: i64 = (pair + 1u64) as i64;
-                keys[p] = pair;
-                coeffs[p] = v;
-                keys[p + 1u64] = pair;
-                coeffs[p + 1u64] = -v;
+                let position: u64 = pair * 2u64;
+                let value: i64 = (pair + 1u64) as i64;
+                keys[position] = pair;
+                coeffs[position] = value;
+                keys[position + 1u64] = pair;
+                coeffs[position + 1u64] = -value;
                 fill_cancelling(keys, coeffs, pair + 1u64)
             }
         }
@@ -182,17 +182,17 @@ public machine test_affine_remainder_unbounded_slices()
     machine fill_distinct(
         keys: @mutable [u64],
         coeffs: @mutable [i64],
-        i: u64
+        index: u64
     )
         requires keys.length >= 112u64 && coeffs.length >= 112u64
-        requires i <= 72u64
-        terminates by 72u64 - i {
-        transition i < 72u64 {
+        requires index <= 72u64
+        terminates by 72u64 - index {
+        transition index < 72u64 {
             false -> {},
             true -> {
-                keys[40u64 + i] = 100u64 + i;
-                coeffs[40u64 + i] = (i + 1u64) as i64;
-                fill_distinct(keys, coeffs, i + 1u64)
+                keys[40u64 + index] = 100u64 + index;
+                coeffs[40u64 + index] = (index + 1u64) as i64;
+                fill_distinct(keys, coeffs, index + 1u64)
             }
         }
     }

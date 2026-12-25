@@ -32,39 +32,39 @@ data NumState [copy] {
 }
 
 machine wrap_add(
-    a: u64,
-    b: u64
+    left: u64,
+    right: u64
 ) -> u64
     terminates? {
-    let r: u64 in |numeric_policy|::Wrapping = (a as + |numeric_policy|::Wrapping) + (b as + |numeric_policy|::Wrapping);
-    r as - |numeric_policy|::Wrapping
+    let range_value: u64 in |numeric_policy|::Wrapping = (left as + |numeric_policy|::Wrapping) + (right as + |numeric_policy|::Wrapping);
+    range_value as - |numeric_policy|::Wrapping
 }
 
 machine wrap_mul(
-    a: u64,
-    b: u64
+    left: u64,
+    right: u64
 ) -> u64
     terminates? {
-    let r: u64 in |numeric_policy|::Wrapping = (a as + |numeric_policy|::Wrapping) * (b as + |numeric_policy|::Wrapping);
-    r as - |numeric_policy|::Wrapping
+    let range_value: u64 in |numeric_policy|::Wrapping = (left as + |numeric_policy|::Wrapping) * (right as + |numeric_policy|::Wrapping);
+    range_value as - |numeric_policy|::Wrapping
 }
 
 machine clamp_unit(
-    v: f64
+    value: f64
 ) -> f64
     terminates? {
-    transition v > 1.5 {
-        true -> (v - 2.0),
-        false -> check_lo(v)
+    transition value > 1.5 {
+        true -> (value - 2.0),
+        false -> check_lo(value)
     }
 
     machine check_lo(
-        v: f64
+        value: f64
     ) -> f64
         terminates? {
-        transition v < -1.5 {
-            true -> (v + 2.0),
-            false -> v
+        transition value < -1.5 {
+            true -> (value + 2.0),
+            false -> value
         }
     }
 }
@@ -114,31 +114,31 @@ machine run_numerical(
     machine inner(
         iter: u64,
         iters: u64,
-        k: u64,
-        x: f64,
-        y: f64,
+        key: u64,
+        first_value: f64,
+        second_value: f64,
         vx: f64,
         vy: f64,
         acc_u: u64
     ) -> NumState
         requires iter < iters
         terminates? {
-        transition k < INNER_STEPS {
+        transition key < INNER_STEPS {
             true -> {
                 // Symplectic velocity-Verlet-like step with bounded nonlinear coupling
                 // using exact dyadic constants so IEEE-754 results are deterministic.
-                let r2: f64 = x * x + y * y + 0.25;
-                let ax: f64 = -0.0625 * x - 0.015625 * y * r2;
-                let ay: f64 = -0.0625 * y + 0.015625 * x * r2;
+                let r2: f64 = first_value * first_value + second_value * second_value + 0.25;
+                let ax: f64 = -0.0625 * first_value - 0.015625 * second_value * r2;
+                let ay: f64 = -0.0625 * second_value + 0.015625 * first_value * r2;
                 let nvx: f64 = clamp_unit(vx + 0.125 * ax);
                 let nvy: f64 = clamp_unit(vy + 0.125 * ay);
-                let nx: f64 = clamp_unit(x + 0.125 * nvx);
-                let ny: f64 = clamp_unit(y + 0.125 * nvy);
-                let u1: u64 = wrap_add(wrap_mul(acc_u, 6364136223846793005), k ^ iter ^ 1442695040888963407);
+                let nx: f64 = clamp_unit(first_value + 0.125 * nvx);
+                let ny: f64 = clamp_unit(second_value + 0.125 * nvy);
+                let u1: u64 = wrap_add(wrap_mul(acc_u, 6364136223846793005), key ^ iter ^ 1442695040888963407);
                 let u2: u64 = u1 ^ (u1 >> 29);
-                inner(iter, iters, k + 1, nx, ny, nvx, nvy, u2)
+                inner(iter, iters, key + 1, nx, ny, nvx, nvy, u2)
             },
-            false -> outer(iter + 1, iters, NumState { x: x, y: y, vx: vx, vy: vy, acc_u: acc_u })
+            false -> outer(iter + 1, iters, NumState { x: first_value, y: second_value, vx: vx, vy: vy, acc_u: acc_u })
         }
     }
 }

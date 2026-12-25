@@ -14,9 +14,9 @@ machine main()
     let packet: [u8; 4] = [11, 23, 29, 31];
     let windows: [@[u8]; 2] = [@packet[0..2], @packet[2..3]];
     let first: @[u8] = windows[0];
-    let a: u8 = read(first);
-    let b: u8 = read(windows[1]);
-    let observed: bool8 = a == 11 && b == 29;
+    let first_byte: u8 = read(first);
+    let byte: u8 = read(windows[1]);
+    let observed: bool8 = first_byte == 11 && byte == 29;
     transition observed {
         true -> done(),
         false -> bad()

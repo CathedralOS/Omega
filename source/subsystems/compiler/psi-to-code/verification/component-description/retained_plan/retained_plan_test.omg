@@ -182,7 +182,7 @@ public machine test_valid_plan_and_checked_adapter_extraction()
     mutable out_rows: [|rp|::RetainedPlanRow; 2];
     mutable covered: [u8; 2];
     mutable slots: [u64; 1];
-    let res: |rp|::ProviderPlanSummary = |rp|::read_provider_plan_input_unbounded(
+    let outcome: |rp|::ProviderPlanSummary = |rp|::read_provider_plan_input_unbounded(
         valid_header(),
         @methods[..],
         2,
@@ -204,10 +204,10 @@ public machine test_valid_plan_and_checked_adapter_extraction()
         @mutable covered[..],
         @mutable slots[..0]
     );
-    require_true(res.status == |rp|::STATUS_OK);
-    require_true(res.provider_id == 42);
-    require_true(res.target_id == 7);
-    require_true(res.row_count == 2);
+    require_true(outcome.status == |rp|::STATUS_OK);
+    require_true(outcome.provider_id == 42);
+    require_true(outcome.target_id == 7);
+    require_true(outcome.row_count == 2);
     require_true(out_rows[0].requirement_id == 101);
     require_true(out_rows[0].declared_requirement_id == 100);
     require_true(out_rows[0].calling_signature == 77);
@@ -254,7 +254,7 @@ public machine test_refusals_for_tampering_and_schema_violations()
     // 1. Over-budget / commitment mismatch refused.
     mutable bad_hdr: |rp|::ProviderPlanHeader = valid_header();
     bad_hdr.bytes_len = |rp|::MAX_BYTES + 1;
-    let r1: |rp|::ProviderPlanSummary = |rp|::read_provider_plan_input_unbounded(
+    let second_value: |rp|::ProviderPlanSummary = |rp|::read_provider_plan_input_unbounded(
         bad_hdr,
         @methods[..],
         2,
@@ -276,7 +276,7 @@ public machine test_refusals_for_tampering_and_schema_violations()
         @mutable covered[..],
         @mutable slots[..0]
     );
-    require_true(r1.status == |rp|::ERR_COMMITMENT_OR_BOUNDS);
+    require_true(second_value.status == |rp|::ERR_COMMITMENT_OR_BOUNDS);
 
     // 2. Missing coverage of method[1] refused.
     let r2: |rp|::ProviderPlanSummary = |rp|::read_provider_plan_input_unbounded(
@@ -686,68 +686,75 @@ machine init_unbounded_methods_48(
     iv: @mutable [|rp|::SyncInvocation],
     pr: @mutable [|rp|::ProgressPremise],
     ca: @mutable [|rp|::CallingApplication],
-    i: u64
+    index: u64
 )
-    requires methods.length == 48 && ec.length == 48 && rc.length == 48 && ms.length == 48 && iv.length == 48 && pr.length == 48 && ca.length == 48 && i <= 48
-    terminates by 48 - i {
-    transition i < 48 {
+    requires methods.length == 48
+        && ec.length == 48
+        && rc.length == 48
+        && ms.length == 48
+        && iv.length == 48
+        && pr.length == 48
+        && ca.length == 48
+        && index <= 48
+    terminates by 48 - index {
+    transition index < 48 {
         true -> {
-            let name_id: u64 = 1000 + i * 10;
-            let req_id: u64 = 50000 + (47 - i) * 17;
-            methods[i] = |rp|::MethodSchema {
+            let name_id: u64 = 1000 + index * 10;
+            let req_id: u64 = 50000 + (47 - index) * 17;
+            methods[index] = |rp|::MethodSchema {
                 name_id: name_id,
                 requirement_id: req_id,
                 parameter_count: 2,
                 has_result: 1,
-                claim_start: i,
+                claim_start: index,
                 claim_count: 1,
-                result_claim_start: i,
+                result_claim_start: index,
                 result_claim_count: 1,
-                membership_start: i,
+                membership_start: index,
                 membership_count: 1,
-                invocation_start: i,
+                invocation_start: index,
                 invocation_count: 1,
-                premise_start: i,
+                premise_start: index,
                 premise_count: 1,
-                calling_app_start: i,
+                calling_app_start: index,
                 calling_app_count: 1
             };
-            ec[i] = |rp|::EntryClaim {
+            ec[index] = |rp|::EntryClaim {
                 position: 0,
-                carrier_id: 10 + i,
-                domain_id: 20 + i,
+                carrier_id: 10 + index,
+                domain_id: 20 + index,
                 carry_valid: 1
             };
-            rc[i] = |rp|::ResultClaim { domain_id: 30 + i, carry_valid: 1 };
-            ms[i] = |rp|::DomainMembership {
+            rc[index] = |rp|::ResultClaim { domain_id: 30 + index, carry_valid: 1 };
+            ms[index] = |rp|::DomainMembership {
                 subject_kind: |rp|::SUBJECT_NORMAL_RESULT,
                 subject_index: 0,
-                path_hash: 100 + i,
-                domain_id: 40 + i
+                path_hash: 100 + index,
+                domain_id: 40 + index
             };
-            iv[i] = |rp|::SyncInvocation {
+            iv[index] = |rp|::SyncInvocation {
                 kind: |rp|::INVOCATION_PARAMETER,
                 parameter_index: 1,
                 service_id: 0,
                 path_hash: 0
             };
-            pr[i] = |rp|::ProgressPremise {
+            pr[index] = |rp|::ProgressPremise {
                 profile_id: 1,
                 subject_tag: 1,
                 parameter: 0,
-                projections_hash: 200 + i,
+                projections_hash: 200 + index,
                 routes_ordered: 1
             };
-            ca[i] = |rp|::CallingApplication {
+            ca[index] = |rp|::CallingApplication {
                 actual_requirement: req_id,
-                declaring_application: 300 + i,
-                operands_hash: 400 + i,
+                declaring_application: 300 + index,
+                operands_hash: 400 + index,
                 operands_valid: 1,
-                report_coordinate: 500 + i,
+                report_coordinate: 500 + index,
                 commitment_len: 32,
                 commitment_nonzero: 1
             };
-            init_unbounded_methods_48(methods, ec, rc, ms, iv, pr, ca, i + 1)
+            init_unbounded_methods_48(methods, ec, rc, ms, iv, pr, ca, index + 1)
         },
         _ -> {}
     }
@@ -762,7 +769,7 @@ machine init_unbounded_rows_64(
     terminates by 48 - m_i {
     transition m_i < 48 {
         true -> {
-            let m: |rp|::MethodSchema = methods[m_i];
+            let mask: |rp|::MethodSchema = methods[m_i];
             let base_tag: u64 = match m_i % 4 {
                 0 -> |rp|::BINDING_EVALUATED,
                 1 -> |rp|::BINDING_SCALAR,
@@ -771,9 +778,9 @@ machine init_unbounded_rows_64(
             };
             let is_adapter: bool8 = base_tag == |rp|::BINDING_CHECKED_ADAPTER;
             let base_row: |rp|::RawProviderRow = |rp|::RawProviderRow {
-                name_id: m.name_id,
-                requirement_id: m.requirement_id,
-                declared_requirement_id: m.requirement_id,
+                name_id: mask.name_id,
+                requirement_id: mask.requirement_id,
+                declared_requirement_id: mask.requirement_id,
                 has_calling_signature: 0,
                 calling_signature: 0,
                 partition_hash: 1,
@@ -798,9 +805,9 @@ machine init_unbounded_rows_64(
                     let r_i: u64 = m_i * 2;
                     rows[r_i] = base_row;
                     rows[r_i + 1] = |rp|::RawProviderRow {
-                        name_id: m.name_id,
+                        name_id: mask.name_id,
                         requirement_id: 90000 + m_i * 13,
-                        declared_requirement_id: m.requirement_id,
+                        declared_requirement_id: mask.requirement_id,
                         has_calling_signature: 1,
                         calling_signature: 700 + m_i,
                         partition_hash: 2,

@@ -633,59 +633,59 @@ public machine test_propositions_logical_unbounded_slices()
 
     machine fill_atoms50(
         props: @mutable [|pl|::PropNode],
-        i: u32
+        index: u32
     )
-        requires props.length >= 50u64 && i <= 50u32
-        terminates by 50u32 - i {
-        transition i < 50u32 {
+        requires props.length >= 50u64 && index <= 50u32
+        terminates by 50u32 - index {
+        transition index < 50u32 {
             false -> {},
             true -> {
-                props[i as u64] = |pl|::PropNode {
+                props[index as u64] = |pl|::PropNode {
                     kind: |pl|::PROP_ATOM,
-                    atom_tag: 100u32 + i,
+                    atom_tag: 100u32 + index,
                     lhs: 0u32,
                     rhs: 0u32,
                     child_start: 0u32,
                     child_len: 0u32
                 };
-                fill_atoms50(props, i + 1u32)
+                fill_atoms50(props, index + 1u32)
             }
         }
     }
 
     machine fill_imps(
         props: @mutable [|pl|::PropNode],
-        k: u32
+        key: u32
     )
-        requires props.length >= 99u64 && k >= 1u32 && k <= 49u32
-        terminates by 49u32 - k {
-        transition k < 49u32 {
+        requires props.length >= 99u64 && key >= 1u32 && key <= 49u32
+        terminates by 49u32 - key {
+        transition key < 49u32 {
             false -> {},
             true -> {
-                props[(50u32 + k) as u64] = |pl|::PropNode {
+                props[(50u32 + key) as u64] = |pl|::PropNode {
                     kind: |pl|::PROP_IMPLICATION,
                     atom_tag: 0u32,
-                    lhs: 48u32 - k,
-                    rhs: 49u32 + k,
+                    lhs: 48u32 - key,
+                    rhs: 49u32 + key,
                     child_start: 0u32,
                     child_len: 0u32
                 };
-                fill_imps(props, k + 1u32)
+                fill_imps(props, key + 1u32)
             }
         }
     }
 
     machine fill_children40(
         children: @mutable [u32],
-        i: u32
+        index: u32
     )
-        requires children.length >= 40u64 && i <= 40u32
-        terminates by 40u32 - i {
-        transition i < 40u32 {
+        requires children.length >= 40u64 && index <= 40u32
+        terminates by 40u32 - index {
+        transition index < 40u32 {
             false -> {},
             true -> {
-                children[i as u64] = i;
-                fill_children40(children, i + 1u32)
+                children[index as u64] = index;
+                fill_children40(children, index + 1u32)
             }
         }
     }

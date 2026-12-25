@@ -40,17 +40,17 @@ public machine test_cleanup_and_arrivals_keep_distinct_place_words()
     actions[19] = 65;
     actions[27] = 1;
     actions[28] = 1;
-    mutable pos: |cursor|::Cursor;
-    let half: |homes|::RemainingRoots = |homes|::cleanup(@actions[..], @mutable pos, @mutable locals, 2, false);
+    mutable cursor_position: |cursor|::Cursor;
+    let half: |homes|::RemainingRoots = |homes|::cleanup(@actions[..], @mutable cursor_position, @mutable locals, 2, false);
     |fixtures|::require_true(half.ok && |sets|::equal(half.roots, pair));
     |fixtures|::require_true(|homes|::record_arrival(@mutable locals, 42, half.roots));
     |fixtures|::require_true(!|homes|::record_arrival(@mutable locals, 42, low));
-    pos.offset = 0;
-    let all: |homes|::RemainingRoots = |homes|::cleanup(@actions[..], @mutable pos, @mutable locals, 4, false);
-    |fixtures|::require_true(all.ok && |sets|::empty(all.roots) && pos.offset == actions.length);
+    cursor_position.offset = 0;
+    let all: |homes|::RemainingRoots = |homes|::cleanup(@actions[..], @mutable cursor_position, @mutable locals, 4, false);
+    |fixtures|::require_true(all.ok && |sets|::empty(all.roots) && cursor_position.offset == actions.length);
     actions[1] = 1;
-    pos.offset = 0;
-    |fixtures|::require_true(!|homes|::cleanup(@actions[..], @mutable pos, @mutable locals, 4, false).ok);
+    cursor_position.offset = 0;
+    |fixtures|::require_true(!|homes|::cleanup(@actions[..], @mutable cursor_position, @mutable locals, 4, false).ok);
 }
 
 public machine test_block_parameter_uses_its_declared_position_and_record_layout()
@@ -341,11 +341,11 @@ public machine test_structural_case_resolves_named_payloads_and_refines_each_edg
         locals.members[0] = |homes|::Member { id: 11, first: 1, width: 1, next: 1, .. };
         locals.members[1] = |homes|::Member { id: 12, first: 2, width: 1, next: 2, .. };
         locals.copies = |sets|::single(1);
-        mutable pos: |cursor|::Cursor;
+        mutable cursor_position: |cursor|::Cursor;
         table.count = 0;
         table.used = 0;
-        let dispatch: |cases|::Dispatch = |cases|::read(bytes, @mutable pos, @mutable locals, table);
-        dispatch.count == 2 && pos.offset == bytes.length && |cases|::has_target(table, dispatch, 3) && !|cases|::has_target(table, dispatch, 4)
+        let dispatch: |cases|::Dispatch = |cases|::read(bytes, @mutable cursor_position, @mutable locals, table);
+        dispatch.count == 2 && cursor_position.offset == bytes.length && |cases|::has_target(table, dispatch, 3) && !|cases|::has_target(table, dispatch, 4)
             && |homes|::enter_branch(@mutable locals, 2) && locals.excluded == 1 && |homes|::enter_branch(@mutable locals, 3) && locals.excluded == 2
     }
 }
@@ -498,20 +498,20 @@ public machine test_owned_calls_retire_only_the_live_copy_on_their_edge()
     locals.copies = |sets|::single(2);
     |fixtures|::require_true(|homes|::bind_sum(@mutable locals, 1));
     let actions: @[u8] = "\x04\x02\0\0\0\0\0\0\0\x04\x01\0\0\0\0\0\0\0";
-    mutable pos: |cursor|::Cursor;
+    mutable cursor_position: |cursor|::Cursor;
     |fixtures|::require_true(|homes|::record_arrival(@mutable locals, 3, |sets|::PlaceSet { .. }));
     |fixtures|::require_true(|homes|::pass_record(@mutable locals, 2, |tags|::ACCESS_SHARED_BORROW));
-    |fixtures|::require_true(!|homes|::cleanup(actions, @mutable pos, @mutable locals, 1, true).ok);
+    |fixtures|::require_true(!|homes|::cleanup(actions, @mutable cursor_position, @mutable locals, 1, true).ok);
     |fixtures|::require_true(|homes|::pass_record(@mutable locals, 2, |tags|::ACCESS_OWNED));
     |fixtures|::require_true(|homes|::pass_record(@mutable locals, 1, |tags|::ACCESS_OWNED));
-    pos.offset = 0;
-    |fixtures|::require_true(!|homes|::cleanup(actions, @mutable pos, @mutable locals, 2, false).ok);
-    pos.offset = 0;
-    |fixtures|::require_true(|homes|::cleanup(actions, @mutable pos, @mutable locals, 2, true).ok && pos.offset == actions.length);
+    cursor_position.offset = 0;
+    |fixtures|::require_true(!|homes|::cleanup(actions, @mutable cursor_position, @mutable locals, 2, false).ok);
+    cursor_position.offset = 0;
+    |fixtures|::require_true(|homes|::cleanup(actions, @mutable cursor_position, @mutable locals, 2, true).ok && cursor_position.offset == actions.length);
     |fixtures|::require_true(!|homes|::live_sum(@locals, 1) && !|homes|::array_index(@locals, 2, 3));
     |fixtures|::require_true(!|homes|::pass_record(@mutable locals, 2, |tags|::ACCESS_OWNED));
-    pos.offset = 0;
-    |fixtures|::require_true(!|homes|::cleanup(actions, @mutable pos, @mutable locals, 1, true).ok);
+    cursor_position.offset = 0;
+    |fixtures|::require_true(!|homes|::cleanup(actions, @mutable cursor_position, @mutable locals, 1, true).ok);
     |fixtures|::require_true(|homes|::enter_branch(@mutable locals, 3));
     |fixtures|::require_true(|homes|::live_sum(@locals, 1) && |homes|::array_index(@locals, 2, 3));
 }
@@ -541,36 +541,36 @@ public machine test_cleanup_tracks_each_owner_and_checks_establishment_order()
     actions[1] = 1;
     actions[9] = 1;
     actions[10] = 64;
-    mutable pos: |cursor|::Cursor;
-    let left: |homes|::RemainingRoots = |homes|::cleanup(@actions[..], @mutable pos, @mutable locals, 1, false);
-    |fixtures|::require_true(left.ok && |sets|::equal(left.roots, high) && pos.offset == 9);
+    mutable cursor_position: |cursor|::Cursor;
+    let left: |homes|::RemainingRoots = |homes|::cleanup(@actions[..], @mutable cursor_position, @mutable locals, 1, false);
+    |fixtures|::require_true(left.ok && |sets|::equal(left.roots, high) && cursor_position.offset == 9);
     |fixtures|::require_true(|homes|::record_arrival(@mutable locals, 30, left.roots));
-    pos.offset = 0;
-    let right: |homes|::RemainingRoots = |homes|::cleanup(@actions[..], @mutable pos, @mutable locals, 2, false);
-    |fixtures|::require_true(right.ok && |sets|::empty(right.roots) && pos.offset == 18);
+    cursor_position.offset = 0;
+    let right: |homes|::RemainingRoots = |homes|::cleanup(@actions[..], @mutable cursor_position, @mutable locals, 2, false);
+    |fixtures|::require_true(right.ok && |sets|::empty(right.roots) && cursor_position.offset == 18);
     |fixtures|::require_true(!|homes|::record_arrival(@mutable locals, 30, right.roots));
     // This machine follows 64 earlier places. Neither a prior machine's
     // last place nor a later place may alias a local ownership bit.
     locals.wire_base = 64;
     actions[1] = 65;
     actions[10] = 128;
-    pos.offset = 0;
-    let shifted: |homes|::RemainingRoots = |homes|::cleanup(@actions[..], @mutable pos, @mutable locals, 2, false);
-    |fixtures|::require_true(shifted.ok && |sets|::empty(shifted.roots) && pos.offset == 18);
+    cursor_position.offset = 0;
+    let shifted: |homes|::RemainingRoots = |homes|::cleanup(@actions[..], @mutable cursor_position, @mutable locals, 2, false);
+    |fixtures|::require_true(shifted.ok && |sets|::empty(shifted.roots) && cursor_position.offset == 18);
     actions[1] = 64;
-    pos.offset = 0;
-    |fixtures|::require_true(!|homes|::cleanup(@actions[..], @mutable pos, @mutable locals, 1, false).ok);
+    cursor_position.offset = 0;
+    |fixtures|::require_true(!|homes|::cleanup(@actions[..], @mutable cursor_position, @mutable locals, 1, false).ok);
     actions[1] = 129;
-    pos.offset = 0;
-    |fixtures|::require_true(!|homes|::cleanup(@actions[..], @mutable pos, @mutable locals, 1, false).ok);
+    cursor_position.offset = 0;
+    |fixtures|::require_true(!|homes|::cleanup(@actions[..], @mutable cursor_position, @mutable locals, 1, false).ok);
     locals.wire_base = 0;
     actions[10] = 64;
     actions[1] = 64;
-    pos.offset = 0;
-    |fixtures|::require_true(!|homes|::cleanup(@actions[..], @mutable pos, @mutable locals, 2, false).ok);
+    cursor_position.offset = 0;
+    |fixtures|::require_true(!|homes|::cleanup(@actions[..], @mutable cursor_position, @mutable locals, 2, false).ok);
     actions[10] = 1;
-    pos.offset = 0;
-    |fixtures|::require_true(!|homes|::cleanup(@actions[..], @mutable pos, @mutable locals, 2, false).ok);
+    cursor_position.offset = 0;
+    |fixtures|::require_true(!|homes|::cleanup(@actions[..], @mutable cursor_position, @mutable locals, 2, false).ok);
     |fixtures|::require_true(|homes|::pass_record(@mutable locals, 64, |tags|::ACCESS_OWNED));
     |fixtures|::require_true(!|homes|::readable_record(@locals, 64) && |homes|::readable_record(@locals, 1));
     |fixtures|::require_true(!|homes|::pass_record(@mutable locals, 64, |tags|::ACCESS_OWNED));
@@ -710,16 +710,16 @@ public machine test_mutable_sum_invalidates_only_the_borrowed_case()
     bytes[22] = 23;
     mutable layout: |body|::FieldLayout;
     layout.fields[1] = |body|::unsigned_type(64);
-    mutable pos: |cursor|::Cursor;
+    mutable cursor_position: |cursor|::Cursor;
     mutable read: |body|::ScalarOperation;
     read.kind = |structural|::OP_PRIMITIVE_SCALAR_READ_PROJECTED;
     read.result.scalar_type = layout.fields[1];
-    |fixtures|::require_true(|body|::read_scalar_projection(@bytes[..], @mutable pos, @mutable read, @locals, @layout, false, @mutable rt_pool));
-    |fixtures|::require_true(pos.offset == bytes.length && read.left == 1 && read.constant == 1);
+    |fixtures|::require_true(|body|::read_scalar_projection(@bytes[..], @mutable cursor_position, @mutable read, @locals, @layout, false, @mutable rt_pool));
+    |fixtures|::require_true(cursor_position.offset == bytes.length && read.left == 1 && read.constant == 1);
     |fixtures|::require_true(|homes|::pass_record(@mutable locals, 1, |tags|::ACCESS_MUTABLE_BORROW));
     read.kind = |structural|::OP_PRIMITIVE_SCALAR_READ_PROJECTED;
-    pos.offset = 0;
-    |fixtures|::require_true(!|body|::read_scalar_projection(@bytes[..], @mutable pos, @mutable read, @locals, @layout, false, @mutable rt_pool));
+    cursor_position.offset = 0;
+    |fixtures|::require_true(!|body|::read_scalar_projection(@bytes[..], @mutable cursor_position, @mutable read, @locals, @layout, false, @mutable rt_pool));
     |fixtures|::require_true(|homes|::field_position(@locals, 1, @path, 23, true) == locals.scalars.length);
     |fixtures|::require_true(|homes|::field_position(@locals, 1, @path, 14, false) == locals.scalars.length);
     |fixtures|::require_true(|homes|::field_position(@locals, 2, @path, 23, true) == 1);
@@ -790,8 +790,8 @@ public machine test_case_requirement_selects_only_a_declared_by_value_parameter(
         locals: @mutable |homes|::Locals,
         formals: u64
     ) -> |conditions|::Comparison {
-        mutable pos: |cursor|::Cursor;
-        |conditions|::read_entry(bytes, locals, formals, @mutable pos)
+        mutable cursor_position: |cursor|::Cursor;
+        |conditions|::read_entry(bytes, locals, formals, @mutable cursor_position)
     }
 }
 
@@ -862,8 +862,8 @@ public machine test_linear_place_moves_and_refuses_discard_root()
     mutable actions: [u8; 9];
     actions[0] = 1;
     actions[1] = 1;
-    mutable pos: |cursor|::Cursor;
-    let discarded_linear: |homes|::RemainingRoots = |homes|::cleanup(@actions[..], @mutable pos, @mutable locals, 1, false);
+    mutable cursor_position: |cursor|::Cursor;
+    let discarded_linear: |homes|::RemainingRoots = |homes|::cleanup(@actions[..], @mutable cursor_position, @mutable locals, 1, false);
     |fixtures|::require_true(!discarded_linear.ok);
 
     // Positive twin: borrowing preserves a linear root and owned move consumes it.
@@ -879,8 +879,8 @@ public machine test_linear_place_moves_and_refuses_discard_root()
     locals.slots[0].multiplicity = |tags|::MULTIPLICITY_AFFINE;
     locals.roots = |sets|::single(1);
     locals.plain = locals.roots;
-    pos.offset = 0;
-    let discarded_affine: |homes|::RemainingRoots = |homes|::cleanup(@actions[..], @mutable pos, @mutable locals, 1, false);
+    cursor_position.offset = 0;
+    let discarded_affine: |homes|::RemainingRoots = |homes|::cleanup(@actions[..], @mutable cursor_position, @mutable locals, 1, false);
     |fixtures|::require_true(discarded_affine.ok && |sets|::empty(discarded_affine.roots));
 }
 
@@ -968,17 +968,17 @@ public machine test_projected_move_transfer_member_and_plain_linear_retire_twins
     mutable retire_action: [u8; 9];
     retire_action[0] = |operands|::TAG_CLEANUP_RETIRE_HOME;
     retire_action[1] = 1;
-    mutable pos: |cursor|::Cursor;
+    mutable cursor_position: |cursor|::Cursor;
 
     // Negative twin: nested linear member refuses plain RetireHome.
     plain_locals.members[1].nested = true;
-    let nested_retire: |homes|::RemainingRoots = |homes|::cleanup(@retire_action[..], @mutable pos, @mutable plain_locals, 1, false);
+    let nested_retire: |homes|::RemainingRoots = |homes|::cleanup(@retire_action[..], @mutable cursor_position, @mutable plain_locals, 1, false);
     |fixtures|::require_true(!nested_retire.ok);
 
     // Positive twin: flat scalar linear home retires cleanly via RetireHome.
     plain_locals.members[1].nested = false;
-    pos.offset = 0;
-    let flat_retire: |homes|::RemainingRoots = |homes|::cleanup(@retire_action[..], @mutable pos, @mutable plain_locals, 1, false);
+    cursor_position.offset = 0;
+    let flat_retire: |homes|::RemainingRoots = |homes|::cleanup(@retire_action[..], @mutable cursor_position, @mutable plain_locals, 1, false);
     |fixtures|::require_true(flat_retire.ok && |sets|::empty(flat_retire.roots));
 }
 

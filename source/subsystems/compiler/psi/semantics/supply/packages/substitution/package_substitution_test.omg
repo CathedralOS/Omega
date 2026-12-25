@@ -942,7 +942,7 @@ public machine test_unbounded_substitution_slices_beyond_64()
         act_q: @mutable [|ps|::PathQualRow],
         fields: @mutable [|ps|::FieldRow],
         reqs: @mutable [|ps|::ReqClause],
-        i: u64
+        index: u64
     )
         requires pairs.length == 70u64
             && pub_d.length == 70u64
@@ -951,42 +951,42 @@ public machine test_unbounded_substitution_slices_beyond_64()
             && act_q.length == 70u64
             && fields.length == 140u64
             && reqs.length == 140u64
-            && i <= 70u64
-        terminates by 70u64 - i {
-        transition i < 70u64 {
+            && index <= 70u64
+        terminates by 70u64 - index {
+        transition index < 70u64 {
             false -> {},
             true -> {
-                let rev: u64 = 69u64 - i;
-                pairs[i] = |ps|::DomainPair { from_domain: 100u64 + i, to_domain: 500u64 + i };
-                pub_d[i] = 100u64 + i;
-                act_d[rev] = 500u64 + i;
-                pub_q[i] = |ps|::PathQualRow { path_tag: 10u64 + i, domain_id: 100u64 + i };
-                act_q[rev] = |ps|::PathQualRow { path_tag: 10u64 + i, domain_id: 500u64 + i };
-                fields[i] = |ps|::FieldRow {
-                    id: 100u64 + i,
-                    decl_identity: 1u64 + i,
+                let rev: u64 = 69u64 - index;
+                pairs[index] = |ps|::DomainPair { from_domain: 100u64 + index, to_domain: 500u64 + index };
+                pub_d[index] = 100u64 + index;
+                act_d[rev] = 500u64 + index;
+                pub_q[index] = |ps|::PathQualRow { path_tag: 10u64 + index, domain_id: 100u64 + index };
+                act_q[rev] = |ps|::PathQualRow { path_tag: 10u64 + index, domain_id: 500u64 + index };
+                fields[index] = |ps|::FieldRow {
+                    id: 100u64 + index,
+                    decl_identity: 1u64 + index,
                     kind: |ps|::FIELD_SCALAR,
                     payload_id: 1u64,
                     meta_tag: 0u64
                 };
-                fields[70u64 + i] = |ps|::FieldRow {
-                    id: 300u64 + i,
-                    decl_identity: 1u64 + i,
+                fields[70u64 + index] = |ps|::FieldRow {
+                    id: 300u64 + index,
+                    decl_identity: 1u64 + index,
                     kind: |ps|::FIELD_SCALAR,
                     payload_id: 1u64,
                     meta_tag: 0u64
                 };
-                reqs[i] = |ps|::ReqClause {
+                reqs[index] = |ps|::ReqClause {
                     root_place: |ps|::SELF_ROOT_PLACE,
-                    first_field_id: 100u64 + i,
-                    clause_body_tag: 1000u64 + i
+                    first_field_id: 100u64 + index,
+                    clause_body_tag: 1000u64 + index
                 };
                 reqs[70u64 + rev] = |ps|::ReqClause {
                     root_place: |ps|::SELF_ROOT_PLACE,
-                    first_field_id: 300u64 + i,
-                    clause_body_tag: 1000u64 + i
+                    first_field_id: 300u64 + index,
+                    clause_body_tag: 1000u64 + index
                 };
-                fill_70(pairs, pub_d, act_d, pub_q, act_q, fields, reqs, i + 1u64)
+                fill_70(pairs, pub_d, act_d, pub_q, act_q, fields, reqs, index + 1u64)
             }
         }
     }

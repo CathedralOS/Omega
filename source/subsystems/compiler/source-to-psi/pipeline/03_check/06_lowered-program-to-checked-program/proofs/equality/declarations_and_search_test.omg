@@ -1633,72 +1633,72 @@ public machine test_record_declaration_table_inline_overwrite_and_spill()
         zero_entry,
         zero_entry
     ];
-    let e: u64 = |equality_core|::RECORD_DECL_EMPTY_SLOT;
+    let entry: u64 = |equality_core|::RECORD_DECL_EMPTY_SLOT;
     mutable slots: [u64; 64] = [
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e
+        entry,
+        entry,
+        entry,
+        entry,
+        entry,
+        entry,
+        entry,
+        entry,
+        entry,
+        entry,
+        entry,
+        entry,
+        entry,
+        entry,
+        entry,
+        entry,
+        entry,
+        entry,
+        entry,
+        entry,
+        entry,
+        entry,
+        entry,
+        entry,
+        entry,
+        entry,
+        entry,
+        entry,
+        entry,
+        entry,
+        entry,
+        entry,
+        entry,
+        entry,
+        entry,
+        entry,
+        entry,
+        entry,
+        entry,
+        entry,
+        entry,
+        entry,
+        entry,
+        entry,
+        entry,
+        entry,
+        entry,
+        entry,
+        entry,
+        entry,
+        entry,
+        entry,
+        entry,
+        entry,
+        entry,
+        entry,
+        entry,
+        entry,
+        entry,
+        entry,
+        entry,
+        entry,
+        entry,
+        entry
     ];
     mutable table: |equality_core|::RecordDeclarationTableState = |equality_core|::new_record_declaration_table_state();
 
@@ -1726,16 +1726,16 @@ public machine test_record_declaration_table_inline_overwrite_and_spill()
 
 machine fill_bool_flags_step(
     flags: @mutable [bool8],
-    val: bool8,
-    idx: u64
+    value: bool8,
+    index: u64
 )
-    requires idx <= flags.length
-    terminates by flags.length - idx {
-    match idx == flags.length {
+    requires index <= flags.length
+    terminates by flags.length - index {
+    match index == flags.length {
         true -> {},
         false -> {
-            flags[idx] = val;
-            fill_bool_flags_step(flags, val, idx + 1u64)
+            flags[index] = value;
+            fill_bool_flags_step(flags, value, index + 1u64)
         }
     }
 }
@@ -1746,34 +1746,34 @@ machine init_many_binders_step(
     actual_vals: @mutable [|equality_core|::ClauseValueSpec],
     carrier: |equality_core|::FieldCarrierSpec,
     count: u64,
-    idx: u64
+    index: u64
 )
-    requires idx <= count
+    requires index <= count
     requires count <= 1024u64
     requires count <= binders.length
     requires count <= orig_vals.length
     requires count <= actual_vals.length
-    terminates by count - idx {
-    match idx == count {
+    terminates by count - index {
+    match index == count {
         true -> {},
         false -> {
-            let bid: u64 = 100u64 + idx;
-            binders[idx] = |equality_core|::LawBinderSpec { kind: |equality_core|::LAW_BINDER_STRUCTURAL, binder_id: bid };
-            orig_vals[idx] = |equality_core|::ClauseValueSpec {
+            let bid: u64 = 100u64 + index;
+            binders[index] = |equality_core|::LawBinderSpec { kind: |equality_core|::LAW_BINDER_STRUCTURAL, binder_id: bid };
+            orig_vals[index] = |equality_core|::ClauseValueSpec {
                 operand_kind: |equality_core|::OPERAND_INPUT,
                 root_or_value_id: bid,
                 path_is_empty: true,
                 carrier: carrier,
                 resolved_term: 1u64
             };
-            actual_vals[idx] = |equality_core|::ClauseValueSpec {
+            actual_vals[index] = |equality_core|::ClauseValueSpec {
                 operand_kind: |equality_core|::OPERAND_INPUT,
-                root_or_value_id: 500u64 + idx,
+                root_or_value_id: 500u64 + index,
                 path_is_empty: true,
                 carrier: carrier,
                 resolved_term: 1u64
             };
-            init_many_binders_step(binders, orig_vals, actual_vals, carrier, count, idx + 1u64)
+            init_many_binders_step(binders, orig_vals, actual_vals, carrier, count, index + 1u64)
         }
     }
 }
@@ -1783,18 +1783,18 @@ machine init_scalar_chain_premises_step(
     scalar_type: |equality_core|::ScalarTypeSpec,
     dummy_type: |equality_core|::ScalarTypeSpec,
     count: u64,
-    idx: u64
+    index: u64
 )
-    requires idx <= count
+    requires index <= count
     requires count <= 1024u64
     requires count <= premises.length
-    terminates by count - idx {
-    match idx == count {
+    terminates by count - index {
+    match index == count {
         true -> {},
         false -> {
             let lhs: |equality_core|::ScalarTermSummary = |equality_core|::ScalarTermSummary {
                 kind: |equality_core|::SCALAR_TERM_VALUE,
-                term_id: 1000u64 + idx,
+                term_id: 1000u64 + index,
                 scalar_type: scalar_type,
                 left_kind: 0u8,
                 left_type: dummy_type,
@@ -1803,20 +1803,20 @@ machine init_scalar_chain_premises_step(
             };
             let rhs: |equality_core|::ScalarTermSummary = |equality_core|::ScalarTermSummary {
                 kind: |equality_core|::SCALAR_TERM_VALUE,
-                term_id: 1001u64 + idx,
+                term_id: 1001u64 + index,
                 scalar_type: scalar_type,
                 left_kind: 0u8,
                 left_type: dummy_type,
                 right_kind: 0u8,
                 right_type: dummy_type
             };
-            premises[idx] = |equality_core|::ScalarEqualityPremise {
-                row_id: 200u64 + idx,
+            premises[index] = |equality_core|::ScalarEqualityPremise {
+                row_id: 200u64 + index,
                 justification_kind: |equality_core|::JUSTIFICATION_ENTRY_REQUIREMENT,
                 left: lhs,
                 right: rhs
             };
-            init_scalar_chain_premises_step(premises, scalar_type, dummy_type, count, idx + 1u64)
+            init_scalar_chain_premises_step(premises, scalar_type, dummy_type, count, index + 1u64)
         }
     }
 }
@@ -1828,17 +1828,17 @@ machine build_right_apply_chain_step(
     current_term: u64,
     slots: @mutable [u8],
     depth: u64,
-    idx: u64
+    index: u64
 ) -> u64
-    requires idx <= depth
+    requires index <= depth
     requires depth <= slots.length
-    terminates by depth - idx {
-    match idx == depth || node_count >= nodes.length {
+    terminates by depth - index {
+    match index == depth || node_count >= nodes.length {
         true -> current_term,
         false -> {
             nodes[node_count] = make_apply_node(fn_term, current_term);
-            slots[idx] = 1u8;
-            build_right_apply_chain_step(nodes, node_count + 1u64, fn_term, node_count, slots, depth, idx + 1u64)
+            slots[index] = 1u8;
+            build_right_apply_chain_step(nodes, node_count + 1u64, fn_term, node_count, slots, depth, index + 1u64)
         }
     }
 }
@@ -2002,17 +2002,17 @@ public machine test_unbounded_slice_citation_scalar_closure_order_and_rewrite()
 machine init_constant_chain_nodes_step(
     nodes: @mutable [|abstraction|::TermNode],
     count: u64,
-    idx: u64
+    index: u64
 )
-    requires idx <= count
+    requires index <= count
     requires count <= 512u64
     requires count <= nodes.length
-    terminates by count - idx {
-    match idx == count {
+    terminates by count - index {
+    match index == count {
         true -> {},
         false -> {
-            nodes[idx] = make_constant_node(1000u64 + idx);
-            init_constant_chain_nodes_step(nodes, count, idx + 1u64)
+            nodes[index] = make_constant_node(1000u64 + index);
+            init_constant_chain_nodes_step(nodes, count, index + 1u64)
         }
     }
 }
@@ -2020,22 +2020,22 @@ machine init_constant_chain_nodes_step(
 machine init_constant_chain_rules_step(
     rules: @mutable [|equality_core|::EqualityRule],
     count: u64,
-    idx: u64
+    index: u64
 )
-    requires idx <= count
+    requires index <= count
     requires count <= 512u64
     requires count <= rules.length
-    terminates by count - idx {
-    match idx == count {
+    terminates by count - index {
+    match index == count {
         true -> {},
         false -> {
-            rules[idx] = |equality_core|::EqualityRule {
+            rules[index] = |equality_core|::EqualityRule {
                 carrier: 0u64,
-                from_term: idx,
-                to_term: idx + 1u64,
-                proof_id: idx + 1u64
+                from_term: index,
+                to_term: index + 1u64,
+                proof_id: index + 1u64
             };
-            init_constant_chain_rules_step(rules, count, idx + 1u64)
+            init_constant_chain_rules_step(rules, count, index + 1u64)
         }
     }
 }
@@ -2045,41 +2045,41 @@ machine init_deep_product_chain_step(
     fields: @mutable [|equality_core|::ProductFieldSpec],
     leaf_carrier: |equality_core|::FieldCarrierSpec,
     depth: u64,
-    idx: u64
+    index: u64
 )
-    requires idx <= depth
+    requires index <= depth
     requires depth <= 64u64
     requires depth <= records.length
     requires depth <= fields.length
-    terminates by depth - idx {
-    match idx == depth {
+    terminates by depth - index {
+    match index == depth {
         true -> {},
         false -> {
-            let is_leaf: bool8 = idx + 1u64 == depth;
-            records[idx] = |equality_core|::ProductRecordSpec {
-                record_type_id: 2000u64 + idx,
+            let is_leaf: bool8 = index + 1u64 == depth;
+            records[index] = |equality_core|::ProductRecordSpec {
+                record_type_id: 2000u64 + index,
                 has_quotient_carrier: false,
                 has_scalar_restriction: false,
-                field_start: idx,
+                field_start: index,
                 field_count: 1u64
             };
             match is_leaf {
                 true -> {
-                    fields[idx] = |equality_core|::ProductFieldSpec {
+                    fields[index] = |equality_core|::ProductFieldSpec {
                         field_id: 1u64,
-                        field_identity: 9000u64 + idx,
+                        field_identity: 9000u64 + index,
                         carrier: leaf_carrier
                     };
                 },
                 false -> {
-                    fields[idx] = |equality_core|::ProductFieldSpec {
+                    fields[index] = |equality_core|::ProductFieldSpec {
                         field_id: 1u64,
-                        field_identity: 9000u64 + idx,
-                        carrier: make_structural_carrier(2001u64 + idx)
+                        field_identity: 9000u64 + index,
+                        carrier: make_structural_carrier(2001u64 + index)
                     };
                 }
             };
-            init_deep_product_chain_step(records, fields, leaf_carrier, depth, idx + 1u64)
+            init_deep_product_chain_step(records, fields, leaf_carrier, depth, index + 1u64)
         }
     }
 }

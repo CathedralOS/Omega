@@ -138,9 +138,9 @@ public machine test_refusals_and_error_cases(
     let pair_ok: |osel|::PsiOptBuildResult = |osel|::psi_opt_sel_new(@pair_in[..]);
     require_true(pair_ok.ok);
     mutable wire: |osel|::PsiOptEncodeResult = |osel|::psi_opt_sel_encode(pair_ok.selections);
-    let tmp: u8 = wire.bytes[16];
+    let temporary: u8 = wire.bytes[16];
     wire.bytes[16] = wire.bytes[17];
-    wire.bytes[17] = tmp;
+    wire.bytes[17] = temporary;
     let dec_rev: |osel|::PsiOptDecodeResult = |osel|::psi_opt_sel_decode(@wire.bytes[0u64..18u64]);
     require_true(dec_rev.status == |osel|::PSI_OPT_DEC_NON_CANONICAL_ORDER);
 

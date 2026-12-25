@@ -68,17 +68,17 @@ machine test_reach_reset(
 }
 
 machine copy_u32_into(
-    dst: @mutable [u32],
-    src: @[u32],
+    destination: @mutable [u32],
+    source: @[u32],
     base: u64,
-    idx: u64
+    index: u64
 )
-    requires idx <= src.length && base <= dst.length && src.length <= dst.length - base
-    terminates by src.length - idx {
-    transition idx < src.length {
+    requires index <= source.length && base <= destination.length && source.length <= destination.length - base
+    terminates by source.length - index {
+    transition index < source.length {
         true -> {
-            dst[base + idx] = src[idx];
-            copy_u32_into(dst, src, base, idx + 1u64)
+            destination[base + index] = source[index];
+            copy_u32_into(destination, source, base, index + 1u64)
         },
         _ -> {}
     }
@@ -184,8 +184,8 @@ public machine test_staggered_children_keep_earlier_contribution(
     require_true(test_reach_add_row(bufs, @empty[0..0], @d2[..]));
     require_true(test_reach_add_row(bufs, @f3[..], @empty[0..0]));
 
-    let res: |rch|::ReachCsrResult = test_reach_resolve(bufs);
-    require_true(res.status == |rch|::REACH_OK);
+    let outcome: |rch|::ReachCsrResult = test_reach_resolve(bufs);
+    require_true(outcome.status == |rch|::REACH_OK);
 
     let exp0: [u32; 2] = [11u32, 22u32];
     let exp1: [u32; 1] = [11u32];
@@ -216,8 +216,8 @@ public machine test_shared_children_and_duplicate_edges(
     require_true(test_reach_add_row(bufs, @f2[..], @d2[..]));
     require_true(test_reach_add_row(bufs, @f3[..], @empty[0..0]));
 
-    let res: |rch|::ReachCsrResult = test_reach_resolve(bufs);
-    require_true(res.status == |rch|::REACH_OK);
+    let outcome: |rch|::ReachCsrResult = test_reach_resolve(bufs);
+    require_true(outcome.status == |rch|::REACH_OK);
 
     let exp0: [u32; 3] = [1u32, 2u32, 3u32];
     require_true(row_matches(bufs, 0u64, @exp0[..]));
@@ -301,15 +301,15 @@ public machine test_pass_through_chain_aliases_canonical_child_output(
     require_true(test_reach_add_row(bufs, @empty[0..0], @d1[..]));
     require_true(test_reach_add_row(bufs, @f2[..], @empty[0..0]));
 
-    let res: |rch|::ReachCsrResult = test_reach_resolve(bufs);
-    require_true(res.status == |rch|::REACH_OK);
+    let outcome: |rch|::ReachCsrResult = test_reach_resolve(bufs);
+    require_true(outcome.status == |rch|::REACH_OK);
 
     let expected: [u32; 3] = [1u32, 3u32, 9u32];
     require_true(row_matches(bufs, 0u64, @expected[..]));
     require_true(row_matches(bufs, 1u64, @expected[..]));
     require_true(row_matches(bufs, 2u64, @expected[..]));
     // Pass-through rows alias row 2's canonical slice without duplicating items in `out_items`.
-    require_true(res.out_items_len == 3u64);
+    require_true(outcome.out_items_len == 3u64);
 
     // Oversized row_count fails closed with REACH_ERR_CAPACITY instead of clamping.
     bufs.row_count = 17u64;
@@ -346,46 +346,46 @@ machine csr_row_matches(
     match row < out_start.length && row < out_end.length {
         false -> false,
         true -> {
-            let s: u64 = out_start[row] as u64;
-            let e: u64 = out_end[row] as u64;
-            match s <= e && e <= out_items.length && e - s == expected.length {
+            let slice: u64 = out_start[row] as u64;
+            let entry: u64 = out_end[row] as u64;
+            match slice <= entry && entry <= out_items.length && entry - slice == expected.length {
                 false -> false,
-                true -> csr_slice_matches_step(s, e, out_items, expected, 0u64)
+                true -> csr_slice_matches_step(slice, entry, out_items, expected, 0u64)
             }
         }
     }
 }
 
 machine init_eighty_chain_step(
-    idx: u64,
+    index: u64,
     row_fixed_start: @mutable [u32],
     row_fixed_end: @mutable [u32],
     in_deps: @mutable [u32],
     row_dep_start: @mutable [u32],
     row_dep_end: @mutable [u32]
 )
-    requires 1u64 <= idx && idx <= 78u64
+    requires 1u64 <= index && index <= 78u64
     requires 80u64 <= row_fixed_start.length && 80u64 <= row_fixed_end.length
     requires 82u64 <= in_deps.length && 80u64 <= row_dep_start.length && 80u64 <= row_dep_end.length
-    terminates by 78u64 - idx {
-    transition idx == 78u64 {
+    terminates by 78u64 - index {
+    transition index == 78u64 {
         true -> {},
         false -> {
-            match idx == 40u64 {
+            match index == 40u64 {
                 true -> {
-                    row_fixed_start[idx] = 1u32;
-                    row_fixed_end[idx] = 2u32;
+                    row_fixed_start[index] = 1u32;
+                    row_fixed_end[index] = 2u32;
                 },
                 false -> {
-                    row_fixed_start[idx] = 0u32;
-                    row_fixed_end[idx] = 0u32;
+                    row_fixed_start[index] = 0u32;
+                    row_fixed_end[index] = 0u32;
                 }
             };
-            let dep_slot: u64 = 2u64 + idx;
-            in_deps[dep_slot] = (idx + 1u64) as u32;
-            row_dep_start[idx] = dep_slot as u32;
-            row_dep_end[idx] = (dep_slot + 1u64) as u32;
-            init_eighty_chain_step(idx + 1u64, row_fixed_start, row_fixed_end, in_deps, row_dep_start, row_dep_end)
+            let dep_slot: u64 = 2u64 + index;
+            in_deps[dep_slot] = (index + 1u64) as u32;
+            row_dep_start[index] = dep_slot as u32;
+            row_dep_end[index] = (dep_slot + 1u64) as u32;
+            init_eighty_chain_step(index + 1u64, row_fixed_start, row_fixed_end, in_deps, row_dep_start, row_dep_end)
         }
     }
 }
@@ -446,7 +446,7 @@ public machine test_reach_resolve_csr_eighty_rows_and_fail_closed_twins(
     mutable unresolved_rows: [u32; 80];
     mutable unresolved_rem: [u32; 80];
 
-    let res: |rch|::ReachCsrResult = |fe|::fe_reach_resolve_csr(
+    let outcome: |rch|::ReachCsrResult = |fe|::fe_reach_resolve_csr(
         80u64,
         @in_fixed[..],
         @row_fixed_start[..],
@@ -465,9 +465,9 @@ public machine test_reach_resolve_csr_eighty_rows_and_fail_closed_twins(
         @mutable unresolved_rows[..],
         @mutable unresolved_rem[..]
     );
-    require_true(res.status == |rch|::REACH_OK);
+    require_true(outcome.status == |rch|::REACH_OK);
     // Pass-through rows alias without copying: only rows 79 (3), 78 (4), 40 (5), and 0 (6) materialize => 18 items!
-    require_true(res.out_items_len == 18u64);
+    require_true(outcome.out_items_len == 18u64);
 
     let exp79: [u32; 3] = [10u32, 20u32, 30u32];
     let exp78: [u32; 4] = [10u32, 20u32, 30u32, 780u32];

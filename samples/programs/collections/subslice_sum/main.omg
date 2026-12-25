@@ -33,13 +33,13 @@ data Main {
 
 // Looping value-returning machine: acc + s[0] at each step, recurse on s[1..].
 machine walk(
-    s: @[i32 in |numeric_policy|::Wrapping],
-    acc: i32 in |numeric_policy|::Wrapping
+    slice: @[i32 in |numeric_policy|::Wrapping],
+    accumulator: i32 in |numeric_policy|::Wrapping
 ) -> i32
-    terminates by s -> Slice::Length {
-    transition s.length > 0 {
-        true -> walk(s[1..], acc + s[0]),
-        false -> (acc as - |numeric_policy|::Wrapping)
+    terminates by slice -> Slice::Length {
+    transition slice.length > 0 {
+        true -> walk(slice[1..], accumulator + slice[0]),
+        false -> (accumulator as - |numeric_policy|::Wrapping)
     }
 }
 
@@ -59,10 +59,10 @@ machine main(
     main.arr[5] = 25i32 as + |numeric_policy|::Wrapping;
 
     // Sum all 6 elements via shrinking-window recursion: 3+7+12+18+5+25 = 70.
-    let s: @[i32 in |numeric_policy|::Wrapping] = @main.arr[..];
-    let t: i32 = walk(s, 0i32 as + |numeric_policy|::Wrapping);
+    let slice: @[i32 in |numeric_policy|::Wrapping] = @main.arr[..];
+    let target: i32 = walk(slice, 0i32 as + |numeric_policy|::Wrapping);
 
-    transition t == 70 {
+    transition target == 70 {
         true -> blocks? good(main),
         _ -> blocks? bad(main)
     }

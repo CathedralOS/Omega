@@ -39,69 +39,69 @@ machine require_true(
 }
 
 machine zero_bytes_loop(
-    buf: @mutable [u8],
-    len: u64,
-    idx: u64
+    buffer: @mutable [u8],
+    byte_length: u64,
+    index: u64
 )
-    requires len <= buf.length && idx <= len
-    terminates by len - idx {
-    transition idx < len {
+    requires byte_length <= buffer.length && index <= byte_length
+    terminates by byte_length - index {
+    transition index < byte_length {
         false -> {},
         true -> {
-            buf[idx] = 0u8;
-            zero_bytes_loop(buf, len, idx + 1u64)
+            buffer[index] = 0u8;
+            zero_bytes_loop(buffer, byte_length, index + 1u64)
         }
     }
 }
 
 machine write_u16_le(
-    buf: @mutable [u8],
-    off: u64,
-    val: u16
+    buffer: @mutable [u8],
+    offset: u64,
+    value: u16
 )
-    requires buf.length >= 2u64 && off <= buf.length - 2u64 {
-    buf[off] = (val & 255u16) as u8;
-    buf[off + 1u64] = ((val >> 8u16) & 255u16) as u8;
+    requires buffer.length >= 2u64 && offset <= buffer.length - 2u64 {
+    buffer[offset] = (value & 255u16) as u8;
+    buffer[offset + 1u64] = ((value >> 8u16) & 255u16) as u8;
 }
 
 machine write_u32_le(
-    buf: @mutable [u8],
-    off: u64,
-    val: u32
+    buffer: @mutable [u8],
+    offset: u64,
+    value: u32
 )
-    requires buf.length >= 4u64 && off <= buf.length - 4u64 {
-    buf[off] = (val & 255u32) as u8;
-    buf[off + 1u64] = ((val >> 8u32) & 255u32) as u8;
-    buf[off + 2u64] = ((val >> 16u32) & 255u32) as u8;
-    buf[off + 3u64] = ((val >> 24u32) & 255u32) as u8;
+    requires buffer.length >= 4u64 && offset <= buffer.length - 4u64 {
+    buffer[offset] = (value & 255u32) as u8;
+    buffer[offset + 1u64] = ((value >> 8u32) & 255u32) as u8;
+    buffer[offset + 2u64] = ((value >> 16u32) & 255u32) as u8;
+    buffer[offset + 3u64] = ((value >> 24u32) & 255u32) as u8;
 }
 
 machine write_u32_be(
-    buf: @mutable [u8],
-    off: u64,
-    val: u32
+    buffer: @mutable [u8],
+    offset: u64,
+    value: u32
 )
-    requires buf.length >= 4u64 && off <= buf.length - 4u64 {
-    buf[off] = ((val >> 24u32) & 255u32) as u8;
-    buf[off + 1u64] = ((val >> 16u32) & 255u32) as u8;
-    buf[off + 2u64] = ((val >> 8u32) & 255u32) as u8;
-    buf[off + 3u64] = (val & 255u32) as u8;
+    requires buffer.length >= 4u64 && offset <= buffer.length - 4u64 {
+    buffer[offset] = ((value >> 24u32) & 255u32) as u8;
+    buffer[offset + 1u64] = ((value >> 16u32) & 255u32) as u8;
+    buffer[offset + 2u64] = ((value >> 8u32) & 255u32) as u8;
+    buffer[offset + 3u64] = (value & 255u32) as u8;
 }
 
 machine write_u64_le(
-    buf: @mutable [u8],
-    off: u64,
-    val: u64
+    buffer: @mutable [u8],
+    offset: u64,
+    value: u64
 )
-    requires buf.length >= 8u64 && off <= buf.length - 8u64 {
-    buf[off] = (val & 255u64) as u8;
-    buf[off + 1u64] = ((val >> 8u64) & 255u64) as u8;
-    buf[off + 2u64] = ((val >> 16u64) & 255u64) as u8;
-    buf[off + 3u64] = ((val >> 24u64) & 255u64) as u8;
-    buf[off + 4u64] = ((val >> 32u64) & 255u64) as u8;
-    buf[off + 5u64] = ((val >> 40u64) & 255u64) as u8;
-    buf[off + 6u64] = ((val >> 48u64) & 255u64) as u8;
-    buf[off + 7u64] = ((val >> 56u64) & 255u64) as u8;
+    requires buffer.length >= 8u64 && offset <= buffer.length - 8u64 {
+    buffer[offset] = (value & 255u64) as u8;
+    buffer[offset + 1u64] = ((value >> 8u64) & 255u64) as u8;
+    buffer[offset + 2u64] = ((value >> 16u64) & 255u64) as u8;
+    buffer[offset + 3u64] = ((value >> 24u64) & 255u64) as u8;
+    buffer[offset + 4u64] = ((value >> 32u64) & 255u64) as u8;
+    buffer[offset + 5u64] = ((value >> 40u64) & 255u64) as u8;
+    buffer[offset + 6u64] = ((value >> 48u64) & 255u64) as u8;
+    buffer[offset + 7u64] = ((value >> 56u64) & 255u64) as u8;
 }
 
 machine fill_minimal_elf64_x64(

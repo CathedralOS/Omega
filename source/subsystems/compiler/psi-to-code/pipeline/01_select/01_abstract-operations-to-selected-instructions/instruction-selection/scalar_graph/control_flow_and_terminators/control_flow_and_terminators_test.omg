@@ -62,8 +62,8 @@ public machine test_float_and_integer_conditional_branches()
 public machine test_op_control_process_exit_and_no_normal()
     satisfies ControlFlowAndTerminatorsTests::run
     crashes? Trap {
-    let w: |cft|::OpControlRegion = |cft|::plan_when_nonzero_blocks(1u64, 5u64);
-    assert_true(w.ok && w.body_block == 5u64 && w.continuation_block == 6u64 && w.next_block == 7u64);
+    let width: |cft|::OpControlRegion = |cft|::plan_when_nonzero_blocks(1u64, 5u64);
+    assert_true(width.ok && width.body_block == 5u64 && width.continuation_block == 6u64 && width.next_block == 7u64);
 
     let lp: |cft|::OpControlRegion = |cft|::plan_while_nonzero_blocks(1u64, 7u64);
     assert_true(lp.ok && lp.test_block == 7u64 && lp.body_block == 8u64 && lp.continuation_block == 9u64 && lp.next_block == 10u64);
@@ -83,8 +83,8 @@ public machine test_op_control_process_exit_and_no_normal()
     let ind: |cft|::NoNormalResultPlan = |cft|::plan_no_normal_result_operands(true, true, false, 0u64, true);
     assert_true(ind.ok && ind.adds_local_slot && ind.extra_operands == 1u64);
     assert_true(!|cft|::plan_no_normal_result_operands(true, true, true, 0u64, true).ok);
-    let reg: |cft|::NoNormalResultPlan = |cft|::plan_no_normal_result_operands(true, false, false, 2u64, true);
-    assert_true(reg.ok && !reg.adds_local_slot && reg.extra_operands == 2u64);
+    let register: |cft|::NoNormalResultPlan = |cft|::plan_no_normal_result_operands(true, false, false, 2u64, true);
+    assert_true(register.ok && !register.adds_local_slot && register.extra_operands == 2u64);
 }
 
 public machine test_branch_use_summary_and_suffix_fusion()

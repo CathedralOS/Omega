@@ -9,9 +9,9 @@ machine add_saturating(
 ) -> i32
     requires lhs >= 40u8 && lhs <= 80u8
     requires rhs >= 10u8 && rhs <= 20u8 {
-    let a: u8 in |numeric_policy|::Saturating = lhs as + |numeric_policy|::Saturating;
-    let b: u8 in |numeric_policy|::Saturating = rhs as + |numeric_policy|::Saturating;
-    let s_sat: u8 in |numeric_policy|::Saturating = a + b;
+    let first_byte: u8 in |numeric_policy|::Saturating = lhs as + |numeric_policy|::Saturating;
+    let byte: u8 in |numeric_policy|::Saturating = rhs as + |numeric_policy|::Saturating;
+    let s_sat: u8 in |numeric_policy|::Saturating = first_byte + byte;
     let sum: u8 = s_sat as - |numeric_policy|::Saturating;
     let headroom: u8 = 100u8 - sum;
     let margin: u8 = sum - 50u8;
@@ -33,8 +33,8 @@ machine add_saturating(
 
 machine main()
     crashes? Trap {
-    let res: i32 = add_saturating(60u8, 15u8);
-    transition res == 0 {
+    let outcome: i32 = add_saturating(60u8, 15u8);
+    transition outcome == 0 {
         true -> done(),
         _ -> bad()
     }

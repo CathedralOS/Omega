@@ -241,48 +241,48 @@ machine fill_witness_types_and_pairs(
     types: @mutable [|pkg|::TypeMeta],
     opened_w: @mutable [u64],
     pairs: @mutable [|pkg|::TypePair],
-    idx: u64,
+    index: u64,
     total: u64
 )
-    requires total <= types.length && total <= opened_w.length && total <= pairs.length && idx <= total && total <= 64u64
-    terminates by total - idx {
-    transition idx < total {
+    requires total <= types.length && total <= opened_w.length && total <= pairs.length && index <= total && total <= 64u64
+    terminates by total - index {
+    transition index < total {
         false -> {},
         true -> {
-            let wid: u64 = 100u64 + idx;
-            let actual_id: u64 = 200u64 + idx;
-            types[idx] = |pkg|::TypeMeta {
+            let wid: u64 = 100u64 + index;
+            let actual_id: u64 = 200u64 + index;
+            types[index] = |pkg|::TypeMeta {
                 id: actual_id,
                 shape_kind: |pkg|::SHAPE_RECORD,
                 has_cleanup: false,
                 has_requires: false
             };
-            opened_w[idx] = wid;
-            pairs[idx] = |pkg|::TypePair { formal: wid, actual: actual_id };
-            fill_witness_types_and_pairs(types, opened_w, pairs, idx + 1u64, total)
+            opened_w[index] = wid;
+            pairs[index] = |pkg|::TypePair { formal: wid, actual: actual_id };
+            fill_witness_types_and_pairs(types, opened_w, pairs, index + 1u64, total)
         }
     }
 }
 
 machine fill_projected_sites_40(
     sites: @mutable [|pkg|::PackageSiteRow],
-    idx: u64,
+    index: u64,
     total: u64
 )
-    requires total <= sites.length && idx <= total && total <= 64u64
-    terminates by total - idx {
-    transition idx < total {
+    requires total <= sites.length && index <= total && total <= 64u64
+    terminates by total - index {
+    transition index < total {
         false -> {},
         true -> {
-            sites[idx] = |pkg|::PackageSiteRow {
+            sites[index] = |pkg|::PackageSiteRow {
                 machine_id: 10u64,
-                operation_id: 1u64 + idx,
+                operation_id: 1u64 + index,
                 event_kind: |pkg|::EVENT_PROJECT,
                 opening_index: 0u64,
                 projected_kind: |pkg|::PROJ_DESCRIPTOR,
-                projected_id: 500u64 + idx
+                projected_id: 500u64 + index
             };
-            fill_projected_sites_40(sites, idx + 1u64, total)
+            fill_projected_sites_40(sites, index + 1u64, total)
         }
     }
 }
@@ -340,17 +340,17 @@ public machine test_witness_bindings_and_projection_keys()
     require_true(|pkg|::validate_package_sites(@schemas[..], @openings[..], @sites41[..], @invoke_last_ok[..], @mutable projected[..]) == |pkg|::SITE_OK);
 
     machine copy_pairs24(
-        src: @[|pkg|::TypePair],
-        dst: @mutable [|pkg|::TypePair],
-        idx: u64
+        source: @[|pkg|::TypePair],
+        destination: @mutable [|pkg|::TypePair],
+        index: u64
     )
-        requires src.length == 24u64 && dst.length >= 24u64 && idx <= 24u64
-        terminates by 24u64 - idx {
-        transition idx < 24u64 {
+        requires source.length == 24u64 && destination.length >= 24u64 && index <= 24u64
+        terminates by 24u64 - index {
+        transition index < 24u64 {
             false -> {},
             true -> {
-                dst[idx] = src[idx];
-                copy_pairs24(src, dst, idx + 1u64)
+                destination[index] = source[index];
+                copy_pairs24(source, destination, index + 1u64)
             }
         }
     }

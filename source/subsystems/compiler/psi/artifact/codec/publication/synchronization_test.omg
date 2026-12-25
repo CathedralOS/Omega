@@ -114,10 +114,10 @@ public machine test_sync_row_admission_and_report_accounting()
         transition tag < 256u16 {
             false -> {},
             true -> {
-                let t: u8 = tag as u8;
-                let row: |sync|::SynchronizationRow = |sync|::sync_row_other(t);
-                require_true(|sync|::sync_row_reviewed(row) == (t == 0u8));
-                require_true(|sync|::sync_row_reviewed_for_publication(row) == (t == 0u8 || t == 141u8 || t == 142u8));
+                let target: u8 = tag as u8;
+                let row: |sync|::SynchronizationRow = |sync|::sync_row_other(target);
+                require_true(|sync|::sync_row_reviewed(row) == (target == 0u8));
+                require_true(|sync|::sync_row_reviewed_for_publication(row) == (target == 0u8 || target == 141u8 || target == 142u8));
                 check_all_other_tags(tag + 1u16)
             }
         }
@@ -1165,7 +1165,7 @@ public machine test_package_policies_heapsort_dedup_and_exact_capacity_compactio
     mutable seen: [bool8; 32] = zero_value::<[bool8; 32]>();
     mutable queue: [u64; 32] = zero_value::<[u64; 32]>();
 
-    let res: |sync|::PolicyReviewResult = |sync|::package_policies(
+    let outcome: |sync|::PolicyReviewResult = |sync|::package_policies(
         @summary,
         @no_boundaries[..],
         @machines[..],
@@ -1176,7 +1176,7 @@ public machine test_package_policies_heapsort_dedup_and_exact_capacity_compactio
         @mutable seen[..],
         @mutable queue[..]
     );
-    require_true(res.status == |sync|::POLICY_OK && res.root_count == 24u64);
+    require_true(outcome.status == |sync|::POLICY_OK && outcome.root_count == 24u64);
     verify_sorted_roots(@roots_exact[..], 0u64, 24u64);
 
     // Negative twin: undersized roots buffer (23 < 24 unique roots) fails closed with POLICY_ERR_SCRATCH_OVERFLOW.
@@ -1198,15 +1198,15 @@ public machine test_package_policies_heapsort_dedup_and_exact_capacity_compactio
         ops_buf: @mutable [|sync|::SyncOperationRow],
         blocks_buf: @mutable [|sync|::SyncBlockRow],
         machines_buf: @mutable [|sync|::SyncMachineRow],
-        i: u64,
-        n: u64
+        index: u64,
+        count: u64
     )
-        requires n <= 24u64 && i <= n && ops_buf.length >= 25u64 && blocks_buf.length >= 25u64 && machines_buf.length >= 25u64
-        terminates by n - i {
-        transition i < n {
+        requires count <= 24u64 && index <= count && ops_buf.length >= 25u64 && blocks_buf.length >= 25u64 && machines_buf.length >= 25u64
+        terminates by count - index {
+        transition index < count {
             false -> {},
             true -> {
-                let slot: u64 = i + 1u64;
+                let slot: u64 = index + 1u64;
                 ops_buf[slot] = |sync|::SyncOperationRow {
                     row: |sync|::sync_row_other(|sync|::TAG_ORDINARY),
                     has_suspension_crossing: false,
@@ -1223,7 +1223,7 @@ public machine test_package_policies_heapsort_dedup_and_exact_capacity_compactio
                     has_cleanup_invoke: false
                 };
                 machines_buf[slot] = |sync|::SyncMachineRow {
-                    machine_id: 10u64 + i,
+                    machine_id: 10u64 + index,
                     block_start: slot,
                     block_count: 1u64,
                     published_may_block: false,
@@ -1232,42 +1232,42 @@ public machine test_package_policies_heapsort_dedup_and_exact_capacity_compactio
                     declared_must_suspend: false,
                     is_callback_registrar_or_body: false
                 };
-                seed_policy_machines(ops_buf, blocks_buf, machines_buf, i + 1u64, n)
+                seed_policy_machines(ops_buf, blocks_buf, machines_buf, index + 1u64, count)
             }
         }
     }
 
     machine seed_declared_rows(
         decl_buf: @mutable [|sync|::DeclaredPolicyRow],
-        i: u64,
-        n: u64
+        index: u64,
+        count: u64
     )
-        requires n <= 24u64 && i <= n && decl_buf.length >= 52u64
-        terminates by n - i {
-        transition i < n {
+        requires count <= 24u64 && index <= count && decl_buf.length >= 52u64
+        terminates by count - index {
+        transition index < count {
             false -> {},
             true -> {
-                let mid: u64 = 33u64 - i;
-                decl_buf[i * 2u64] = |sync|::DeclaredPolicyRow { machine_id: mid, policy_declaration_ok: true };
-                decl_buf[i * 2u64 + 1u64] = |sync|::DeclaredPolicyRow { machine_id: mid, policy_declaration_ok: true };
-                seed_declared_rows(decl_buf, i + 1u64, n)
+                let mid: u64 = 33u64 - index;
+                decl_buf[index * 2u64] = |sync|::DeclaredPolicyRow { machine_id: mid, policy_declaration_ok: true };
+                decl_buf[index * 2u64 + 1u64] = |sync|::DeclaredPolicyRow { machine_id: mid, policy_declaration_ok: true };
+                seed_declared_rows(decl_buf, index + 1u64, count)
             }
         }
     }
 
     machine verify_sorted_roots(
         roots: @[u64],
-        i: u64,
-        n: u64
+        index: u64,
+        count: u64
     )
-        requires n <= roots.length && n <= 24u64 && i <= n
+        requires count <= roots.length && count <= 24u64 && index <= count
         crashes? Trap
-        terminates by n - i {
-        transition i < n {
+        terminates by count - index {
+        transition index < count {
             false -> {},
             true -> {
-                require_true(roots[i] == 10u64 + i);
-                verify_sorted_roots(roots, i + 1u64, n)
+                require_true(roots[index] == 10u64 + index);
+                verify_sorted_roots(roots, index + 1u64, count)
             }
         }
     }

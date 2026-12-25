@@ -1007,18 +1007,18 @@ public machine test_packed_f32x8_128_fallback_and_negative_twins()
 
 machine fill_sem_keys_loop(
     keys: @mutable [u32],
-    idx: u64
+    index: u64
 )
-    requires idx <= keys.length
-    terminates by keys.length - idx {
-    transition idx == keys.length {
+    requires index <= keys.length
+    terminates by keys.length - index {
+    transition index == keys.length {
         true -> {},
         false -> {
-            transition idx >= 4294967294u64 {
+            transition index >= 4294967294u64 {
                 true -> {},
                 false -> {
-                    keys[idx] = (idx as u32) + 1u32;
-                    fill_sem_keys_loop(keys, idx + 1u64)
+                    keys[index] = (index as u32) + 1u32;
+                    fill_sem_keys_loop(keys, index + 1u64)
                 }
             }
         }

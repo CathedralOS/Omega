@@ -98,8 +98,8 @@ public machine test_selected_execution_and_boundary_planning()
         }
     ];
     mutable sorted: [|fe|::BodyBindingPair; 4];
-    let n: u64 = |ep|::collect_checked_adapter_bindings(@adapter_rows[..], @mutable sorted[..]);
-    require_ok(n == 2u64 && sorted[0u64].boundary_id == 10u64 && sorted[1u64].boundary_id == 20u64);
+    let count: u64 = |ep|::collect_checked_adapter_bindings(@adapter_rows[..], @mutable sorted[..]);
+    require_ok(count == 2u64 && sorted[0u64].boundary_id == 10u64 && sorted[1u64].boundary_id == 20u64);
 
     // 3. Exact agreement passes; mismatch refuses; competing exact bodies for same boundary refuses.
     let logical_ok: [|fe|::BodyBindingPair; 2] = [
@@ -110,8 +110,8 @@ public machine test_selected_execution_and_boundary_planning()
         |fe|::BodyBindingPair { boundary_id: 10u64, machine_id: 100u64 },
         |fe|::BodyBindingPair { boundary_id: 20u64, machine_id: 201u64 }
     ];
-    require_ok(|ep|::verify_selected_logical_body_agreement(@sorted[..n], @logical_ok[..]).status_code == |ep|::EXEC_OK);
-    require_ok(|ep|::verify_selected_logical_body_agreement(@sorted[..n], @logical_diff[..]).status_code == |ep|::EXEC_ERR_CHANGED_LOGICAL_BODY);
+    require_ok(|ep|::verify_selected_logical_body_agreement(@sorted[..count], @logical_ok[..]).status_code == |ep|::EXEC_OK);
+    require_ok(|ep|::verify_selected_logical_body_agreement(@sorted[..count], @logical_diff[..]).status_code == |ep|::EXEC_ERR_CHANGED_LOGICAL_BODY);
 
     let competing: [|fe|::BodyBindingPair; 2] = [
         |fe|::BodyBindingPair { boundary_id: 10u64, machine_id: 100u64 },

@@ -71,10 +71,10 @@ machine test_policy_with_rows(
 
 machine test_classify_mechanism(
     policy: @TestPolicy,
-    m: |tap|::MechanismIdentity
+    mask: |tap|::MechanismIdentity
 ) -> |tap|::ClassificationResult
     reaches none {
-    |tap|::classify_mechanism_slice(policy.status, @policy.rows[..], policy.row_count, m)
+    |tap|::classify_mechanism_slice(policy.status, @policy.rows[..], policy.row_count, mask)
 }
 
 machine test_with_reviewed_operations(

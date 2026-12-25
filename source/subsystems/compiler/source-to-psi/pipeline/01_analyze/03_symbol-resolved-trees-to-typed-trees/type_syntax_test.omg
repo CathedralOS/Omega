@@ -194,8 +194,8 @@ public machine test_mathematical_integer_signatures()
     let left: u32 = |rside|::intern_name(@mutable resolved.names, "dividend");
     let right: u32 = |rside|::intern_name(@mutable resolved.names, "divisor");
     let owner: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_MACHINE, |rside|::ROOT_SYMBOL, name, true, 0, 0, 0);
-    let a: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_PARAMETER, owner, left, false, 0, 0, 0);
-    let b: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_PARAMETER, owner, right, false, 1, 0, 0);
+    let first: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_PARAMETER, owner, left, false, 0, 0, 0);
+    let second: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_PARAMETER, owner, right, false, 1, 0, 0);
     mutable typed: |tside|::TypedSyntaxSideTable;
     |type_declarations|::init_typed_side_table(@resolved, @mutable typed);
     let signed: u32 = |type_declarations|::get_sym_type(@typed, int_sym);
@@ -226,7 +226,7 @@ public machine test_mathematical_integer_signatures()
     |type_declarations|::type_machine_signature(@tables, @resolved, @parameters, declaration, owner, @mutable typed);
     let signature: u32 = |type_declarations|::get_sym_type(@typed, owner);
     require_ok(|tside|::is_ok(@typed) && |tside|::type_kind(@typed.pool, signature) == |tside|::TY_KIND_MACHINE);
-    require_ok(|type_declarations|::get_sym_type(@typed, a) == signed && |type_declarations|::get_sym_type(@typed, b) == signed);
+    require_ok(|type_declarations|::get_sym_type(@typed, first) == signed && |type_declarations|::get_sym_type(@typed, second) == signed);
     require_ok(typed.pool.args[0] == signed && typed.pool.args[1] == signed);
     require_ok(|tside|::type_data_c(@typed.pool, signature) == signed);
 }
@@ -1439,20 +1439,20 @@ public machine test_comparisons_keep_distinct_fixed_integer_operands()
         };
         mutable typed: |tside|::TypedSyntaxSideTable;
         |type_declarations|::init_typed_side_table(resolved, @mutable typed);
-        let a: u64 = resolved.expr_syms[0] as u64;
-        let b: u64 = resolved.expr_syms[1] as u64;
-        transition a > 0 && a <= typed.sym_types.length && b > 0 && b <= typed.sym_types.length {
+        let first: u64 = resolved.expr_syms[0] as u64;
+        let second: u64 = resolved.expr_syms[1] as u64;
+        transition first > 0 && first <= typed.sym_types.length && second > 0 && second <= typed.sym_types.length {
             false -> require_ok(false),
             true -> {
-                typed.sym_types[a - 1] = lhs;
-                match parameters.items[0].type_reference.arena_index == 3 && a <= typed.binding_domains.length {
+                typed.sym_types[first - 1] = lhs;
+                match parameters.items[0].type_reference.arena_index == 3 && first <= typed.binding_domains.length {
                     true -> {
-                        typed.binding_domains[a - 1] = 1;
-                        |tside|::mark_symbol_dirty(@mutable typed, |tside|::COLD_BINDING_DOMAINS, a - 1);
+                        typed.binding_domains[first - 1] = 1;
+                        |tside|::mark_symbol_dirty(@mutable typed, |tside|::COLD_BINDING_DOMAINS, first - 1);
                     },
                     false -> {}
                 };
-                typed.sym_types[b - 1] = rhs;
+                typed.sym_types[second - 1] = rhs;
                 let declaration: |machines|::Machine = |machines|::Machine { statements: make_span(0, 1), .. };
                 mutable clauses: |machines|::ClausePage = zero_value::<|machines|::ClausePage>();
                 |fixtures|::prepare(@mutable tables.spellings, "compare a b");
@@ -1556,8 +1556,8 @@ public machine test_cyclic_reference_has_no_ranking_default()
     let name: u32 = |rside|::intern_name(@mutable resolved.names, "walk");
     let subject: u32 = |rside|::intern_name(@mutable resolved.names, "n");
     let owner: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_MACHINE, |rside|::ROOT_SYMBOL, name, true, 0, 0, 4);
-    let n: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_PARAMETER, owner, subject, false, 0, 5, 6);
-    resolved.expr_syms[0] = n;
+    let total_count: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_PARAMETER, owner, subject, false, 0, 5, 6);
+    resolved.expr_syms[0] = total_count;
     mutable tables: |trees|::SyntaxTreeTables;
     |trees|::clear(@mutable tables);
     tables.text.sources[0].generation = 1;
@@ -1580,7 +1580,7 @@ public machine test_cyclic_reference_has_no_ranking_default()
         false -> require_ok(false),
         true -> {
             typed.pool.data_a[index - 1] = reference;
-            |type_declarations|::set_sym_type(@mutable typed, n, reference);
+            |type_declarations|::set_sym_type(@mutable typed, total_count, reference);
             |fixtures|::prepare(@mutable tables.spellings, "walk n");
             |typer|::type_machine_body(@tables, @resolved, @parameters, @clauses, declaration, owner, @mutable typed);
             require_ok(|tside|::is_ok(@typed) && typed.expr_types[0] == reference);
@@ -1590,21 +1590,21 @@ public machine test_cyclic_reference_has_no_ranking_default()
     };
 
     |type_declarations|::init_typed_side_table(@resolved, @mutable typed);
-    |type_declarations|::set_sym_type(@mutable typed, n, |tside|::TYPE_U64);
+    |type_declarations|::set_sym_type(@mutable typed, total_count, |tside|::TYPE_U64);
     |fixtures|::prepare(@mutable tables.spellings, "walk n");
     |typer|::type_machine_body(@tables, @resolved, @parameters, @clauses, declaration, owner, @mutable typed);
     require_ok(|tside|::is_ok(@typed));
 
     |type_declarations|::init_typed_side_table(@resolved, @mutable typed);
     let integer: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_MATHEMATICAL_INTEGER, 0, 0, 0);
-    |type_declarations|::set_sym_type(@mutable typed, n, integer);
+    |type_declarations|::set_sym_type(@mutable typed, total_count, integer);
     |fixtures|::prepare(@mutable tables.spellings, "walk n");
     |typer|::type_machine_body(@tables, @resolved, @parameters, @clauses, declaration, owner, @mutable typed);
     require_ok(typed.refusal.kind == |tside|::TYPE_REFUSAL_TYPE_MISMATCH);
 
     |type_declarations|::init_typed_side_table(@resolved, @mutable typed);
     let natural: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_MATHEMATICAL_INTEGER, 1, 0, 0);
-    |type_declarations|::set_sym_type(@mutable typed, n, natural);
+    |type_declarations|::set_sym_type(@mutable typed, total_count, natural);
     |fixtures|::prepare(@mutable tables.spellings, "walk n");
     |typer|::type_machine_body(@tables, @resolved, @parameters, @clauses, declaration, owner, @mutable typed);
     require_ok(typed.refusal.kind == |tside|::TYPE_REFUSAL_TYPE_MISMATCH);
@@ -2570,12 +2570,12 @@ public machine test_predicate_reads_only_a_guarded_unique_payload()
     let name: u32 = |rside|::intern_name(@mutable resolved.names, "ready");
     let receiver: u32 = |rside|::intern_name(@mutable resolved.names, "self");
     let owner: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_DATA, |rside|::ROOT_SYMBOL, choice, true, 0, 0, 0);
-    let a: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_VARIANT, owner, first, true, 0, 0, 0);
-    let b: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_VARIANT, owner, last, true, 1, 0, 0);
-    let field: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_FIELD, b, name, true, 0, 0, 0);
+    let left_value: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_VARIANT, owner, first, true, 0, 0, 0);
+    let second: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_VARIANT, owner, last, true, 1, 0, 0);
+    let field: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_FIELD, second, name, true, 0, 0, 0);
     let subject: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_PARAMETER, owner, receiver, false, 0, 0, 0);
     resolved.expr_syms[0] = subject;
-    resolved.expr_syms[1] = b;
+    resolved.expr_syms[1] = second;
     resolved.expr_syms[2] = subject;
     mutable tables: |trees|::SyntaxTreeTables;
     |trees|::clear(@mutable tables);
@@ -2606,21 +2606,21 @@ public machine test_predicate_reads_only_a_guarded_unique_payload()
     };
     tables.expressions.nodes[4] = |exprs|::ExpressionNode::Binary { expression: guard };
     |fixtures|::prepare(@mutable tables.spellings, "self in Choice::Last && self.ready");
-    check(@tables, @resolved, @clauses, owner, a, b, subject, field, true);
-    resolved.expr_syms[1] = a;
-    check(@tables, @resolved, @clauses, owner, a, b, subject, field, false);
-    resolved.expr_syms[1] = b;
+    check(@tables, @resolved, @clauses, owner, left_value, second, subject, field, true);
+    resolved.expr_syms[1] = left_value;
+    check(@tables, @resolved, @clauses, owner, left_value, second, subject, field, false);
+    resolved.expr_syms[1] = second;
     mutable disjunction: |exprs|::TableBinaryExpression = guard;
     disjunction.operator = |exprs|::BinaryOperator::Or;
     tables.expressions.nodes[4] = |exprs|::ExpressionNode::Binary { expression: disjunction };
-    check(@tables, @resolved, @clauses, owner, a, b, subject, field, false);
+    check(@tables, @resolved, @clauses, owner, left_value, second, subject, field, false);
     tables.expressions.nodes[4] = |exprs|::ExpressionNode::Binary { expression: guard };
-    _ = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_FIELD, a, name, true, 1, 0, 0);
+    _ = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_FIELD, left_value, name, true, 1, 0, 0);
     // When multiple variants share a payload field name, a guarded conjunction still selects the guarded variant's field,
     // while an unguarded disjunction remains refused.
-    check(@tables, @resolved, @clauses, owner, a, b, subject, field, true);
+    check(@tables, @resolved, @clauses, owner, left_value, second, subject, field, true);
     tables.expressions.nodes[4] = |exprs|::ExpressionNode::Binary { expression: disjunction };
-    check(@tables, @resolved, @clauses, owner, a, b, subject, field, false);
+    check(@tables, @resolved, @clauses, owner, left_value, second, subject, field, false);
 
     // A payload read inside embed still needs the case guard outside the call.
     let builtin_name: u32 = |rside|::intern_name(@mutable resolved.names, "embed");
@@ -2646,18 +2646,18 @@ public machine test_predicate_reads_only_a_guarded_unique_payload()
     guarded_call.right = make_handle(5);
     tables.expressions.nodes[6] = |exprs|::ExpressionNode::Binary { expression: guarded_call };
     clauses.facts[0] = |machines|::ProofFact::Expression { value: make_handle(6) };
-    check(@tables, @resolved, @clauses, owner, a, b, subject, field, true);
+    check(@tables, @resolved, @clauses, owner, left_value, second, subject, field, true);
     guarded_call.operator = |exprs|::BinaryOperator::Or;
     tables.expressions.nodes[6] = |exprs|::ExpressionNode::Binary { expression: guarded_call };
-    check(@tables, @resolved, @clauses, owner, a, b, subject, field, false);
+    check(@tables, @resolved, @clauses, owner, left_value, second, subject, field, false);
 
     machine check(
         tables: @|trees|::SyntaxTreeTables,
         resolved: @|rside|::ResolvedSyntaxSideTable,
         clauses: @|machines|::ClausePage,
         owner: u32,
-        a: u32,
-        b: u32,
+        left: u32,
+        right: u32,
         subject: u32,
         field: u32,
         accepted: bool8
@@ -2666,8 +2666,8 @@ public machine test_predicate_reads_only_a_guarded_unique_payload()
         mutable typed: |tside|::TypedSyntaxSideTable;
         |type_declarations|::init_typed_side_table(resolved, @mutable typed);
         let ty: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_DATA, owner, 0, 0);
-        |type_declarations|::set_sym_type(@mutable typed, a, ty);
-        |type_declarations|::set_sym_type(@mutable typed, b, ty);
+        |type_declarations|::set_sym_type(@mutable typed, left, ty);
+        |type_declarations|::set_sym_type(@mutable typed, right, ty);
         |type_declarations|::set_sym_type(@mutable typed, subject, ty);
         let embedded: bool8 = tables.expressions.nodes[4] in |exprs|::ExpressionNode::Call;
         |type_declarations|::set_sym_type(
@@ -2678,10 +2678,10 @@ public machine test_predicate_reads_only_a_guarded_unique_payload()
                 false -> |tside|::TYPE_BOOL
             }
         );
-        match a > 0 && b > 0 && a as u64 <= typed.variant_owner.length && b as u64 <= typed.variant_owner.length {
+        match left > 0 && right > 0 && left as u64 <= typed.variant_owner.length && right as u64 <= typed.variant_owner.length {
             true -> {
-                typed.variant_owner[(a - 1) as u64] = owner;
-                typed.variant_owner[(b - 1) as u64] = owner;
+                typed.variant_owner[(left - 1) as u64] = owner;
+                typed.variant_owner[(right - 1) as u64] = owner;
             },
             false -> {
                 crash Trap;
@@ -4243,20 +4243,20 @@ machine addition_chain_leaf(
 
 machine build_right_deep_add_chain_step(
     exprs_table: @mutable |exprs|::ExpressionTable,
-    idx: u64,
+    index: u64,
     leaf_count: u64
 )
-    requires leaf_count >= 2u64, leaf_count <= 600u64, idx < leaf_count
-    terminates by leaf_count - idx {
-    transition idx == 0u64 {
+    requires leaf_count >= 2u64, leaf_count <= 600u64, index < leaf_count
+    terminates by leaf_count - index {
+    transition index == 0u64 {
         true -> {
             exprs_table.nodes[0] = addition_chain_leaf(exprs_table);
             build_right_deep_add_chain_step(exprs_table, 1u64, leaf_count)
         },
         false -> {
-            let prev_root: u64 = idx + idx - 2u64;
-            let lit_slot: u64 = idx + idx - 1u64;
-            let bin_slot: u64 = idx + idx;
+            let prev_root: u64 = index + index - 2u64;
+            let lit_slot: u64 = index + index - 1u64;
+            let bin_slot: u64 = index + index;
             exprs_table.nodes[lit_slot] = addition_chain_leaf(exprs_table);
             exprs_table.nodes[bin_slot] = |exprs|::ExpressionNode::Binary {
                 expression: |exprs|::TableBinaryExpression {
@@ -4267,8 +4267,8 @@ machine build_right_deep_add_chain_step(
                     ..
                 }
             };
-            transition idx + 1u64 < leaf_count {
-                true -> build_right_deep_add_chain_step(exprs_table, idx + 1u64, leaf_count),
+            transition index + 1u64 < leaf_count {
+                true -> build_right_deep_add_chain_step(exprs_table, index + 1u64, leaf_count),
                 false -> {}
             }
         }
@@ -4277,20 +4277,20 @@ machine build_right_deep_add_chain_step(
 
 machine build_left_deep_add_chain_step(
     exprs_table: @mutable |exprs|::ExpressionTable,
-    idx: u64,
+    index: u64,
     leaf_count: u64
 )
-    requires leaf_count >= 2u64, leaf_count <= 600u64, idx < leaf_count
-    terminates by leaf_count - idx {
-    transition idx == 0u64 {
+    requires leaf_count >= 2u64, leaf_count <= 600u64, index < leaf_count
+    terminates by leaf_count - index {
+    transition index == 0u64 {
         true -> {
             exprs_table.nodes[0] = addition_chain_leaf(exprs_table);
             build_left_deep_add_chain_step(exprs_table, 1u64, leaf_count)
         },
         false -> {
-            let prev_root: u64 = idx + idx - 2u64;
-            let lit_slot: u64 = idx + idx - 1u64;
-            let bin_slot: u64 = idx + idx;
+            let prev_root: u64 = index + index - 2u64;
+            let lit_slot: u64 = index + index - 1u64;
+            let bin_slot: u64 = index + index;
             exprs_table.nodes[lit_slot] = addition_chain_leaf(exprs_table);
             exprs_table.nodes[bin_slot] = |exprs|::ExpressionNode::Binary {
                 expression: |exprs|::TableBinaryExpression {
@@ -4301,8 +4301,8 @@ machine build_left_deep_add_chain_step(
                     ..
                 }
             };
-            transition idx + 1u64 < leaf_count {
-                true -> build_left_deep_add_chain_step(exprs_table, idx + 1u64, leaf_count),
+            transition index + 1u64 < leaf_count {
+                true -> build_left_deep_add_chain_step(exprs_table, index + 1u64, leaf_count),
                 false -> {}
             }
         }
@@ -4444,24 +4444,24 @@ public machine test_deep_fields_preserve_storage_and_wrapper_order()
 }
 
 machine init_witness_bindings_step(
-    buf: @mutable [|pkg_esc|::WitnessBinding],
-    idx: u64,
+    buffer: @mutable [|pkg_esc|::WitnessBinding],
+    index: u64,
     base_arena: u32
 )
-    requires idx <= buf.length, base_arena <= 1000000u32, buf.length <= 1000u64
-    terminates by buf.length - idx {
-    transition idx < buf.length {
+    requires index <= buffer.length, base_arena <= 1000000u32, buffer.length <= 1000u64
+    terminates by buffer.length - index {
+    transition index < buffer.length {
         false -> {},
         true -> {
-            buf[idx] = |pkg_esc|::WitnessBinding {
+            buffer[index] = |pkg_esc|::WitnessBinding {
                 symbol: |pkg_esc|::SymbolKey {
                     valid: true,
-                    arena_index: base_arena + (idx as u32),
+                    arena_index: base_arena + (index as u32),
                     generation: 1u32
                 },
                 stale: false
             };
-            init_witness_bindings_step(buf, idx + 1u64, base_arena)
+            init_witness_bindings_step(buffer, index + 1u64, base_arena)
         }
     }
 }
@@ -5858,7 +5858,7 @@ public machine test_local_type_capacity_and_overflow_twins()
     require_ok(|local_ty|::declare_block_local_open(@mutable context.table, @mutable context.rows[..], @mutable context.slots[..], overflow_sym) == |local_ty|::LT_ERR_CAPACITY);
 
     machine declare_loop(
-        ctx: @mutable |work|::LocalTypeContext,
+        context: @mutable |work|::LocalTypeContext,
         next_sym: u32,
         remaining: u32
     )
@@ -5869,9 +5869,9 @@ public machine test_local_type_capacity_and_overflow_twins()
             true -> {},
             false -> {
                 let sym: |local_ty|::SymbolKey = |local_ty|::SymbolKey { valid: true, arena_index: next_sym, generation: 1u32 };
-                require_ok(|local_ty|::declare_block_local_open(@mutable ctx.table, @mutable ctx.rows[..], @mutable ctx.slots[..], sym) == |local_ty|::LT_OK);
-                require_ok(|local_ty|::publish_local_type_open(@ctx.table, @mutable ctx.rows[..], @ctx.slots[..], sym, next_sym) == |local_ty|::LT_OK);
-                declare_loop(ctx, next_sym +| 1u32, remaining - 1u32)
+                require_ok(|local_ty|::declare_block_local_open(@mutable context.table, @mutable context.rows[..], @mutable context.slots[..], sym) == |local_ty|::LT_OK);
+                require_ok(|local_ty|::publish_local_type_open(@context.table, @mutable context.rows[..], @context.slots[..], sym, next_sym) == |local_ty|::LT_OK);
+                declare_loop(context, next_sym +| 1u32, remaining - 1u32)
             }
         }
     }

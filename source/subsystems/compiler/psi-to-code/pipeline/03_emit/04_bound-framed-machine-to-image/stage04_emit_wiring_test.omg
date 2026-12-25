@@ -841,11 +841,11 @@ public machine test_native_image_modules(
     require_ok(|img_exports|::validate_shared_library_exports(@digest_syms[..], 8u64, 8u64, @exports_ok[..], @sym_pool[..], false) == |img_exports|::EXPORT_VALID);
     require_ok(|img_exports|::validate_shared_library_exports(@digest_syms[..], 8u64, 8u64, @exports_dup[..], @sym_pool[..], false) == |img_exports|::EXPORT_ERR_DUPLICATE_NAME);
 
-    let regs: [|img_exports|::RegisterWireEntry; 1] = [|img_exports|::RegisterWireEntry { register_class: 0u8, register_index: 3u8 }];
+    let registers: [|img_exports|::RegisterWireEntry; 1] = [|img_exports|::RegisterWireEntry { register_class: 0u8, register_index: 3u8 }];
     mutable fp_dig: [u8; 32];
     mutable eff_dig: [u8; 32];
-    |img_exports|::state_footprint_evidence_digest(@mutable bufs.enc, @regs[..], 1u32, @mutable fp_dig[..]);
-    |img_exports|::state_effects_evidence_digest(@mutable bufs.enc, @fp_dig[..], @regs[..], 1u32, @mutable eff_dig[..]);
+    |img_exports|::state_footprint_evidence_digest(@mutable bufs.enc, @registers[..], 1u32, @mutable fp_dig[..]);
+    |img_exports|::state_effects_evidence_digest(@mutable bufs.enc, @fp_dig[..], @registers[..], 1u32, @mutable eff_dig[..]);
     require_ok(!|na_pi|::bytes32_eq(fp_dig, zero32));
     require_ok(!|na_pi|::bytes32_eq(eff_dig, zero32));
     require_ok(!|na_pi|::bytes32_eq(fp_dig, eff_dig));

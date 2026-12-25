@@ -241,69 +241,69 @@ public machine test_fail_closed_counts_tags_and_large_inventory_bytes()
 
 machine fill_sorted_members_48_loop(
     members: @mutable [|mod|::DeclarationEntry],
-    idx: u64
+    index: u64
 )
-    requires members.length == 48u64 && idx <= 48u64
-    terminates by 48u64 - idx {
-    transition (idx >= 48u64) {
+    requires members.length == 48u64 && index <= 48u64
+    terminates by 48u64 - index {
+    transition (index >= 48u64) {
         true -> {},
         false -> {
-            members[idx] = |mod|::DeclarationEntry {
-                member_id: (idx + 1u64) * 10u64,
+            members[index] = |mod|::DeclarationEntry {
+                member_id: (index + 1u64) * 10u64,
                 kind: |mod|::ENTRY_KIND_FILE,
                 size: 25u64
             };
-            fill_sorted_members_48_loop(members, idx + 1u64)
+            fill_sorted_members_48_loop(members, index + 1u64)
         }
     }
 }
 
 machine fill_unsorted_unique_members_48_loop(
     members: @mutable [|mod|::DeclarationEntry],
-    idx: u64
+    index: u64
 )
-    requires members.length == 48u64 && idx <= 48u64
-    terminates by 48u64 - idx {
-    transition (idx >= 48u64) {
+    requires members.length == 48u64 && index <= 48u64
+    terminates by 48u64 - index {
+    transition (index >= 48u64) {
         true -> {},
         false -> {
-            let scrambled: u64 = ((idx * 17u64 + 11u64) % 48u64) + 1u64;
-            members[idx] = |mod|::DeclarationEntry {
+            let scrambled: u64 = ((index * 17u64 + 11u64) % 48u64) + 1u64;
+            members[index] = |mod|::DeclarationEntry {
                 member_id: scrambled * 100u64,
                 kind: |mod|::ENTRY_KIND_FILE,
                 size: 20u64
             };
-            fill_unsorted_unique_members_48_loop(members, idx + 1u64)
+            fill_unsorted_unique_members_48_loop(members, index + 1u64)
         }
     }
 }
 
 machine fill_sorted_roster_64_loop(
     roster: @mutable [u64],
-    idx: u64
+    index: u64
 )
-    requires roster.length == 64u64 && idx <= 64u64
-    terminates by 64u64 - idx {
-    transition (idx >= 64u64) {
+    requires roster.length == 64u64 && index <= 64u64
+    terminates by 64u64 - index {
+    transition (index >= 64u64) {
         true -> {},
         false -> {
-            roster[idx] = 1000u64 + idx * 7u64;
-            fill_sorted_roster_64_loop(roster, idx + 1u64)
+            roster[index] = 1000u64 + index * 7u64;
+            fill_sorted_roster_64_loop(roster, index + 1u64)
         }
     }
 }
 
 machine fill_inventory_64_loop(
     entries: @mutable [|mod|::InventoryEntry],
-    idx: u64
+    index: u64
 )
-    requires entries.length == 64u64 && idx <= 64u64
-    terminates by 64u64 - idx {
-    transition (idx >= 64u64) {
+    requires entries.length == 64u64 && index <= 64u64
+    terminates by 64u64 - index {
+    transition (index >= 64u64) {
         true -> {},
         false -> {
-            let rem: u64 = idx % 8u64;
-            entries[idx] = match rem {
+            let remaining: u64 = index % 8u64;
+            entries[index] = match remaining {
                 0u64 ->
                     |mod|::InventoryEntry {
                         kind: |mod|::ENTRY_KIND_FILE,
@@ -369,7 +369,7 @@ machine fill_inventory_64_loop(
                         byte_len: 200u64
                     }
             };
-            fill_inventory_64_loop(entries, idx + 1u64)
+            fill_inventory_64_loop(entries, index + 1u64)
         }
     }
 }

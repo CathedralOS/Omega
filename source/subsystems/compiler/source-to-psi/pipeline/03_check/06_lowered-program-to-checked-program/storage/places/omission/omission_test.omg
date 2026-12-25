@@ -23,12 +23,12 @@ machine assert_true(
 machine blank_op(
     kind: u8,
     block_id: u64,
-    pos: u64
+    position: u64
 ) -> |om|::OpInfo {
     |om|::OpInfo {
         kind: kind,
         block_id: block_id,
-        pos_in_block: pos,
+        pos_in_block: position,
         has_result_place: false,
         result_place: 0u64,
         has_case: false,
@@ -111,7 +111,7 @@ public machine test_omission_transfers_valid_chain_and_lookup()
     let inits: [|om|::OmittedFieldInit; 1] = [|om|::OmittedFieldInit { child: 0u64, parent: 1u64, field_id: 3u64 }];
     mutable transfers: [|om|::TransferRow; 4];
     mutable t_segs: [|om|::Seg; 8];
-    let res: |om|::OmissionBuildResult = |om|::verify_omission_transfers(
+    let outcome: |om|::OmissionBuildResult = |om|::verify_omission_transfers(
         @ops[..],
         @op_dest_segs[..],
         @field_entries[..],
@@ -121,15 +121,15 @@ public machine test_omission_transfers_valid_chain_and_lookup()
         @mutable transfers[..],
         @mutable t_segs[..]
     );
-    assert_true(res.status == |om|::STATUS_OK);
-    assert_true(res.transfer_count == 2u64);
-    assert_true(res.seg_count == 3u64);
+    assert_true(outcome.status == |om|::STATUS_OK);
+    assert_true(outcome.transfer_count == 2u64);
+    assert_true(outcome.seg_count == 3u64);
     // Sorted by operand: 0 -> 1, then 1 -> 2.
     assert_true(transfers[0u64].operand == 0u64 && transfers[0u64].consumer == 1u64);
     assert_true(transfers[1u64].operand == 1u64 && transfers[1u64].consumer == 2u64);
-    assert_true(|om|::transfers_starts(@sites[..], @transfers[..], res.transfer_count, 0u64));
-    assert_true(|om|::transfers_starts(@sites[..], @transfers[..], res.transfer_count, 1u64));
-    assert_true(!|om|::transfers_starts(@sites[..], @transfers[..], res.transfer_count, 2u64));
+    assert_true(|om|::transfers_starts(@sites[..], @transfers[..], outcome.transfer_count, 0u64));
+    assert_true(|om|::transfers_starts(@sites[..], @transfers[..], outcome.transfer_count, 1u64));
+    assert_true(!|om|::transfers_starts(@sites[..], @transfers[..], outcome.transfer_count, 2u64));
 
     // Empty fast path returns STATUS_OK with zero transfers and zero segments.
     let empty_result: |om|::OmissionBuildResult = |om|::verify_omission_transfers(
@@ -254,7 +254,7 @@ public machine test_visit_initialization_places_composes_beneath()
     let start_segs: [|om|::Seg; 1] = [|om|::seg_fixed_index(2u64)];
     mutable debts: [|om|::InitializationDebt; 4];
     mutable debt_segs: [|om|::Seg; 16];
-    let res: |om|::DebtBuildResult = |om|::visit_initialization_places(
+    let outcome: |om|::DebtBuildResult = |om|::visit_initialization_places(
         @transfers[..],
         2u64,
         @t_segs[..],
@@ -265,8 +265,8 @@ public machine test_visit_initialization_places_composes_beneath()
         @mutable debts[..],
         @mutable debt_segs[..]
     );
-    assert_true(res.status == |om|::STATUS_OK);
-    assert_true(res.debt_count == 3u64);
+    assert_true(outcome.status == |om|::STATUS_OK);
+    assert_true(outcome.debt_count == 3u64);
 
     // Hop 0: op 0 -> transferred to 1, root 10, [FixedIndex(2)]
     assert_true(debts[0u64].opened_by == 0u64 && debts[0u64].has_transferred_to && debts[0u64].transferred_to == 1u64);

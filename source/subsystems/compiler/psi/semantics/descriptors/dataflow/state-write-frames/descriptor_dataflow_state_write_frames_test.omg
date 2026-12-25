@@ -821,10 +821,10 @@ public machine test_sorted_static_callback_site_lookup()
     assert_true(|al|::root_storage(@bad_roots[..2u64], 5u64) == |al|::RootStorage::Dependent);
     assert_true(|al|::index_root(@mutable bad_roots[..], 2u64, 9u64, |al|::RootStorage::DirectRoot) == 2u64);
 
-    let p1: |rd|::DestPath = |rd|::dest_path_make(1u64, 1u64, 0u64, 0u64, 0u64);
+    let second_param: |rd|::DestPath = |rd|::dest_path_make(1u64, 1u64, 0u64, 0u64, 0u64);
     let p2: |rd|::DestPath = |rd|::dest_path_make(1u64, 2u64, 0u64, 0u64, 0u64);
-    let unsorted_existing: [|rd|::DestPath; 2] = [p2, p1];
-    let ok_updates: [|al|::AliasUpdate; 1] = [alias_update(p1)];
+    let unsorted_existing: [|rd|::DestPath; 2] = [p2, second_param];
+    let ok_updates: [|al|::AliasUpdate; 1] = [alias_update(second_param)];
     mutable alias_out: [|rd|::DestPath; 2];
     assert_true(
         match |al|::insert_aliases(|al|::RootStorage::Dependent, @unsorted_existing[..], @ok_updates[..], @mutable alias_out[..]) {
@@ -832,7 +832,7 @@ public machine test_sorted_static_callback_site_lookup()
             _ -> false
         }
     );
-    let dup_updates: [|al|::AliasUpdate; 2] = [alias_update(p1), alias_update(p1)];
+    let dup_updates: [|al|::AliasUpdate; 2] = [alias_update(second_param), alias_update(second_param)];
     assert_true(
         match |al|::replace_alias_subtrees(|al|::RootStorage::Dependent, @unsorted_existing[..0u64], @dup_updates[..], @mutable alias_out[..]) {
             |al|::AliasBatch::InvalidPath -> true,
@@ -861,8 +861,8 @@ public machine test_wired_all_state_write_frames_entrypoints()
     satisfies DescriptorDataflowStateWriteFramesTests::run
     crashes? Trap {
     mutable rows: [|al|::RootAlias; 2];
-    let n: u64 = |entry|::state_write_frames_index_root(@mutable rows[..], 0u64, 0u64, |al|::RootStorage::Dependent);
-    assert_true(n == 0u64);
+    let count: u64 = |entry|::state_write_frames_index_root(@mutable rows[..], 0u64, 0u64, |al|::RootStorage::Dependent);
+    assert_true(count == 0u64);
 
     let dp: |rd|::DestPath = |entry|::state_write_frames_dest_path_make(1u64, 5u64, 0u64, 0u64, 0u64);
     assert_true(dp.len == 1u64 && dp.segs[0u64] == 5u64);
@@ -951,20 +951,20 @@ public machine test_unbounded_destination_spans_and_site_lookup()
     assert_true(|entry|::state_write_frames_find_sorted_site_row(@sites[..], 3u64, 99u8, 42u64) == |wf|::NO_SITE_INDEX);
 
     machine init_deep_segs(
-        buf: @mutable [u64],
-        idx: u64
+        buffer: @mutable [u64],
+        index: u64
     )
-        requires buf.length == 22u64 && idx <= 22u64
-        terminates by 22u64 - idx {
-        transition idx == 22u64 {
+        requires buffer.length == 22u64 && index <= 22u64
+        terminates by 22u64 - index {
+        transition index == 22u64 {
             true -> {},
             false -> {
-                let rel: u64 = match idx < 12u64 {
-                    true -> idx,
-                    false -> idx - 12u64
+                let rel: u64 = match index < 12u64 {
+                    true -> index,
+                    false -> index - 12u64
                 };
-                buf[idx] = 10u64 + rel;
-                init_deep_segs(buf, idx + 1u64)
+                buffer[index] = 10u64 + rel;
+                init_deep_segs(buffer, index + 1u64)
             }
         }
     }

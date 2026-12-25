@@ -38,83 +38,83 @@ machine require_true(
 machine fill_install_sorted(
     cands: @mutable [|pib|::CandidateRow],
     sel: @mutable [|pib|::SelectedAdapterRow],
-    b: u64,
+    right: u64,
     n_boundaries: u64
 )
-    requires b <= n_boundaries && n_boundaries <= 1000 && n_boundaries * 2 <= cands.length && n_boundaries <= sel.length
-    terminates by n_boundaries - b {
-    transition b < n_boundaries {
+    requires right <= n_boundaries && n_boundaries <= 1000 && n_boundaries * 2 <= cands.length && n_boundaries <= sel.length
+    terminates by n_boundaries - right {
+    transition right < n_boundaries {
         true -> {
-            let bid: u64 = (b + 1) * 10;
-            let req: u64 = (b + 1) * 100;
-            let decl: u64 = (b + 1) * 1000 + 1;
-            let prov: u64 = (b + 1) * 1000 + 2;
-            let idx0: u64 = b * 2;
-            let idx1: u64 = idx0 + 1;
-            match idx0 < cands.length && idx1 < cands.length {
+            let bid: u64 = (right + 1) * 10;
+            let req: u64 = (right + 1) * 100;
+            let decl: u64 = (right + 1) * 1000 + 1;
+            let prov: u64 = (right + 1) * 1000 + 2;
+            let first_index: u64 = right * 2;
+            let second_index: u64 = first_index + 1;
+            match first_index < cands.length && second_index < cands.length {
                 true -> {
-                    cands[idx0] = |pib|::CandidateRow {
+                    cands[first_index] = |pib|::CandidateRow {
                         boundary_id: bid,
                         requirement_id: req,
                         provider_declaration: decl,
                         provider_identity: prov,
-                        candidate_identity: b * 2 + 1,
-                        candidate_machine: b * 2 + 1001
+                        candidate_identity: right * 2 + 1,
+                        candidate_machine: right * 2 + 1001
                     };
-                    cands[idx1] = |pib|::CandidateRow {
+                    cands[second_index] = |pib|::CandidateRow {
                         boundary_id: bid,
                         requirement_id: req,
                         provider_declaration: decl,
                         provider_identity: prov,
-                        candidate_identity: b * 2 + 2,
-                        candidate_machine: b * 2 + 2002
+                        candidate_identity: right * 2 + 2,
+                        candidate_machine: right * 2 + 2002
                     };
                 },
                 _ -> {}
             };
-            sel[b] = |pib|::SelectedAdapterRow {
+            sel[right] = |pib|::SelectedAdapterRow {
                 requirement_id: req,
                 provider_declaration: decl,
                 provider_identity: prov,
-                machine_identity: b * 2 + 2
+                machine_identity: right * 2 + 2
             };
-            fill_install_sorted(cands, sel, b + 1, n_boundaries)
+            fill_install_sorted(cands, sel, right + 1, n_boundaries)
         },
         _ -> {}
     }
 }
 
 machine reverse_cands_loop(
-    src: @[|pib|::CandidateRow],
-    dst: @mutable [|pib|::CandidateRow],
-    i: u64,
-    n: u64
+    source: @[|pib|::CandidateRow],
+    destination: @mutable [|pib|::CandidateRow],
+    index: u64,
+    count: u64
 )
-    requires i <= n && n <= src.length && n <= dst.length
-    terminates by n - i {
-    transition i < n {
+    requires index <= count && count <= source.length && count <= destination.length
+    terminates by count - index {
+    transition index < count {
         true -> {
-            let rev: u64 = n - 1 - i;
-            dst[i] = src[rev];
-            reverse_cands_loop(src, dst, i + 1, n)
+            let rev: u64 = count - 1 - index;
+            destination[index] = source[rev];
+            reverse_cands_loop(source, destination, index + 1, count)
         },
         _ -> {}
     }
 }
 
 machine reverse_sel_loop(
-    src: @[|pib|::SelectedAdapterRow],
-    dst: @mutable [|pib|::SelectedAdapterRow],
-    i: u64,
-    n: u64
+    source: @[|pib|::SelectedAdapterRow],
+    destination: @mutable [|pib|::SelectedAdapterRow],
+    index: u64,
+    count: u64
 )
-    requires i <= n && n <= src.length && n <= dst.length
-    terminates by n - i {
-    transition i < n {
+    requires index <= count && count <= source.length && count <= destination.length
+    terminates by count - index {
+    transition index < count {
         true -> {
-            let rev: u64 = n - 1 - i;
-            dst[i] = src[rev];
-            reverse_sel_loop(src, dst, i + 1, n)
+            let rev: u64 = count - 1 - index;
+            destination[index] = source[rev];
+            reverse_sel_loop(source, destination, index + 1, count)
         },
         _ -> {}
     }
@@ -122,19 +122,19 @@ machine reverse_sel_loop(
 
 machine verify_selections(
     out: @[|pib|::CandidateRow],
-    b: u64,
+    right: u64,
     n_boundaries: u64
 )
-    requires b <= n_boundaries && n_boundaries <= 1000 && n_boundaries <= out.length
+    requires right <= n_boundaries && n_boundaries <= 1000 && n_boundaries <= out.length
     crashes? Trap
     reaches none
-    terminates by n_boundaries - b {
-    transition b < n_boundaries {
+    terminates by n_boundaries - right {
+    transition right < n_boundaries {
         true -> {
-            let bid: u64 = (b + 1) * 10;
-            let expected_machine: u64 = b * 2 + 2002;
-            require_true(out[b].boundary_id == bid && out[b].candidate_machine == expected_machine);
-            verify_selections(out, b + 1, n_boundaries)
+            let bid: u64 = (right + 1) * 10;
+            let expected_machine: u64 = right * 2 + 2002;
+            require_true(out[right].boundary_id == bid && out[right].candidate_machine == expected_machine);
+            verify_selections(out, right + 1, n_boundaries)
         },
         _ -> {}
     }
@@ -356,17 +356,17 @@ public machine test_provider_installation()
 }
 
 machine fill_ambig_sel_copy(
-    src: @[|pib|::SelectedAdapterRow],
-    dst: @mutable [|pib|::SelectedAdapterRow],
-    i: u64,
-    n: u64
+    source: @[|pib|::SelectedAdapterRow],
+    destination: @mutable [|pib|::SelectedAdapterRow],
+    index: u64,
+    count: u64
 )
-    requires i <= n && n <= src.length && n <= dst.length
-    terminates by n - i {
-    transition i < n {
+    requires index <= count && count <= source.length && count <= destination.length
+    terminates by count - index {
+    transition index < count {
         true -> {
-            dst[i] = src[i];
-            fill_ambig_sel_copy(src, dst, i + 1, n)
+            destination[index] = source[index];
+            fill_ambig_sel_copy(source, destination, index + 1, count)
         },
         _ -> {}
     }

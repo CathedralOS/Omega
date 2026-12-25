@@ -1283,18 +1283,18 @@ public machine test_wired_all_clause_resolution_entrypoints()
 
 machine fill_40_deep_add_chain(
     nodes: @mutable [|domain_zero_gates|::ZeroFoldExpressionNode],
-    i: u64
+    index: u64
 )
-    requires nodes.length == 42u64 && i >= 2u64 && i <= 42u64
-    terminates by 42u64 - i {
-    match i == 42u64 {
+    requires nodes.length == 42u64 && index >= 2u64 && index <= 42u64
+    terminates by 42u64 - index {
+    match index == 42u64 {
         true -> {},
         false -> {
-            let prev_idx: u32 = match i == 2u64 {
+            let prev_idx: u32 = match index == 2u64 {
                 true -> 0u32,
-                false -> (i - 1u64) as u32
+                false -> (index - 1u64) as u32
             };
-            nodes[i] = |domain_zero_gates|::ZeroFoldExpressionNode {
+            nodes[index] = |domain_zero_gates|::ZeroFoldExpressionNode {
                 node_kind: |domain_zero_gates|::FOLD_EXPRESSION_BINARY,
                 symbol: |domain_zero_gates|::CLAUSE_ABSENT,
                 integer_value: 0i64,
@@ -1303,7 +1303,7 @@ machine fill_40_deep_add_chain(
                 left_expression: prev_idx,
                 right_expression: 1u32
             };
-            fill_40_deep_add_chain(nodes, i + 1u64)
+            fill_40_deep_add_chain(nodes, index + 1u64)
         }
     }
 }

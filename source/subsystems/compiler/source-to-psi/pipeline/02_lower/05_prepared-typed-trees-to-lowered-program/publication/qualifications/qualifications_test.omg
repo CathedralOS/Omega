@@ -64,7 +64,7 @@ public machine test_establishment_routes_sort_remap_and_duplicate_refusal()
     ];
     mutable remap: [u64; 3] = [0u64, 0u64, 0u64];
 
-    let res: |r|::EstablishmentRoutesOutcome = |r|::finalize_establishment_routes(
+    let outcome: |r|::EstablishmentRoutesOutcome = |r|::finalize_establishment_routes(
         |r|::ISSUANCE_ONLY,
         @mutable routes[..],
         3u64,
@@ -72,10 +72,10 @@ public machine test_establishment_routes_sort_remap_and_duplicate_refusal()
         3u64,
         @mutable remap[..]
     );
-    assert_eq_u64(res.status, |r|::ROUTE_OK);
-    assert_true(!res.is_unrestricted);
-    assert_eq_u64(res.route_count, 3u64);
-    assert_eq_u64(res.issuer_count, 3u64);
+    assert_eq_u64(outcome.status, |r|::ROUTE_OK);
+    assert_true(!outcome.is_unrestricted);
+    assert_eq_u64(outcome.route_count, 3u64);
+    assert_eq_u64(outcome.issuer_count, 3u64);
     // Sorted order: ExactMachine(orig 1) -> 0, CheckedRequirement(orig 2) -> 1, Boundary(orig 0) -> 2.
     assert_eq_u64(routes[0u64].kind, |r|::ROUTE_KIND_EXACT_MACHINE);
     assert_eq_u64(routes[1u64].kind, |r|::ROUTE_KIND_CHECKED_REQUIREMENT);
@@ -326,7 +326,7 @@ public machine test_complete_qualifications_coercions_and_normal_exit()
         }
     ];
 
-    let res: |c|::CompleteOutcome = |c|::complete_machine_qualifications(
+    let outcome: |c|::CompleteOutcome = |c|::complete_machine_qualifications(
         50u64,
         @coercions[..],
         true,
@@ -339,9 +339,9 @@ public machine test_complete_qualifications_coercions_and_normal_exit()
         @issuers[..],
         @mutable out[..]
     );
-    assert_eq_u64(res.status, |c|::QUAL_OK);
+    assert_eq_u64(outcome.status, |c|::QUAL_OK);
     // 3 new domains from coercion (2=Established(3), 3=Proved, 4=Vacuous; 1 skipped) + 1 NormalExit for routed domain 2.
-    assert_eq_u64(res.emitted_count, 4u64);
+    assert_eq_u64(outcome.emitted_count, 4u64);
     assert_eq_u64(out[0u64].domain_id, 2u64);
     assert_eq_u64(out[0u64].origin_kind, |c|::ORIGIN_ESTABLISHED);
     assert_eq_u64(out[0u64].route_ordinal, 3u64);
@@ -724,40 +724,40 @@ public machine test_open_addressed_qualification_tables_inline_and_spill()
         z_s,
         z_s
     ];
-    let e: u64 = 0u64;
+    let element: u64 = 0u64;
     mutable scalar_slots: [u64; 32] = [
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e
+        element,
+        element,
+        element,
+        element,
+        element,
+        element,
+        element,
+        element,
+        element,
+        element,
+        element,
+        element,
+        element,
+        element,
+        element,
+        element,
+        element,
+        element,
+        element,
+        element,
+        element,
+        element,
+        element,
+        element,
+        element,
+        element,
+        element,
+        element,
+        element,
+        element,
+        element,
+        element
     ];
 
     let z_st: |c|::StructuralDomainBinding = |c|::StructuralDomainBinding { symbol_id: 0u64, carrier: 0u64, domain_id: 0u64 };
@@ -785,38 +785,38 @@ public machine test_open_addressed_qualification_tables_inline_and_spill()
         z_st
     ];
     mutable structural_slots: [u64; 32] = [
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e
+        element,
+        element,
+        element,
+        element,
+        element,
+        element,
+        element,
+        element,
+        element,
+        element,
+        element,
+        element,
+        element,
+        element,
+        element,
+        element,
+        element,
+        element,
+        element,
+        element,
+        element,
+        element,
+        element,
+        element,
+        element,
+        element,
+        element,
+        element,
+        element,
+        element,
+        element,
+        element
     ];
 
     let z_i: |c|::IssuerBinding = |c|::IssuerBinding { machine_id: 0u64, domain_id: 0u64, route_ordinal: 0u64 };
@@ -844,38 +844,38 @@ public machine test_open_addressed_qualification_tables_inline_and_spill()
         z_i
     ];
     mutable issuer_slots: [u64; 32] = [
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e
+        element,
+        element,
+        element,
+        element,
+        element,
+        element,
+        element,
+        element,
+        element,
+        element,
+        element,
+        element,
+        element,
+        element,
+        element,
+        element,
+        element,
+        element,
+        element,
+        element,
+        element,
+        element,
+        element,
+        element,
+        element,
+        element,
+        element,
+        element,
+        element,
+        element,
+        element,
+        element
     ];
 
     let z_set: |c|::ScalarSetRow = |c|::ScalarSetRow { id: 0u64, start: 0u64, len: 0u64 };
@@ -902,40 +902,61 @@ public machine test_open_addressed_qualification_tables_inline_and_spill()
         z_set,
         z_set
     ];
-    mutable set_members: [u64; 20] = [e, e, e, e, e, e, e, e, e, e, e, e, e, e, e, e, e, e, e, e];
+    mutable set_members: [u64; 20] = [
+        element,
+        element,
+        element,
+        element,
+        element,
+        element,
+        element,
+        element,
+        element,
+        element,
+        element,
+        element,
+        element,
+        element,
+        element,
+        element,
+        element,
+        element,
+        element,
+        element
+    ];
     mutable set_slots: [u64; 32] = [
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e
+        element,
+        element,
+        element,
+        element,
+        element,
+        element,
+        element,
+        element,
+        element,
+        element,
+        element,
+        element,
+        element,
+        element,
+        element,
+        element,
+        element,
+        element,
+        element,
+        element,
+        element,
+        element,
+        element,
+        element,
+        element,
+        element,
+        element,
+        element,
+        element,
+        element,
+        element,
+        element
     ];
 
     // First 16 entries remain in inline mode.
@@ -1103,19 +1124,19 @@ public machine test_qualifications_entrypoints_wiring()
     let hit: |c|::FoundIdx = |entry|::find_scalar_domain_idx(@domains[..], 7u64);
     assert_true(hit.found && (hit.index == 0u64));
 
-    let a: |r|::EstablishmentRouteRow = |r|::EstablishmentRouteRow {
+    let left: |r|::EstablishmentRouteRow = |r|::EstablishmentRouteRow {
         kind: 1u64,
         declaration_id: 1u64,
         callable_identity_id: 1u64,
         original_ordinal: 0u64
     };
-    let b: |r|::EstablishmentRouteRow = |r|::EstablishmentRouteRow {
+    let right: |r|::EstablishmentRouteRow = |r|::EstablishmentRouteRow {
         kind: 1u64,
         declaration_id: 2u64,
         callable_identity_id: 1u64,
         original_ordinal: 1u64
     };
-    assert_true(|entry|::route_lt(a, b) && |entry|::route_eq(a, a));
+    assert_true(|entry|::route_lt(left, right) && |entry|::route_eq(left, left));
 }
 
 public machine test_boundary_route_kind_and_canonical_identity_twins()

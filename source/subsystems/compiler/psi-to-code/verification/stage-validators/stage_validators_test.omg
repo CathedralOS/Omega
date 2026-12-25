@@ -37,19 +37,19 @@ machine require_true(
 
 machine copy_literal(
     pool: @mutable [u8],
-    dst: u64,
-    src: @[u8],
-    idx: u64
+    destination: u64,
+    source: @[u8],
+    index: u64
 )
-    requires dst <= pool.length
-    requires src.length <= pool.length - dst
-    requires idx <= src.length
-    terminates by src.length - idx {
-    transition idx == src.length {
+    requires destination <= pool.length
+    requires source.length <= pool.length - destination
+    requires index <= source.length
+    terminates by source.length - index {
+    transition index == source.length {
         true -> {},
         false -> {
-            pool[dst + idx] = src[idx];
-            copy_literal(pool, dst, src, idx + 1u64)
+            pool[destination + index] = source[index];
+            copy_literal(pool, destination, source, index + 1u64)
         }
     }
 }

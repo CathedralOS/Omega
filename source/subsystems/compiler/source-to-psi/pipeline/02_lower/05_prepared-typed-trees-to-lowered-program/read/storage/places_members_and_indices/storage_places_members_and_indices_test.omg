@@ -42,12 +42,12 @@ public machine test_declared_erased_and_member_resolution()
     fields[0] = 10u64;
     fields[1] = 11u64;
     mutable cases: [|mem|::CaseSourceSpec; 4];
-    mutable p0: [u64; 4];
-    p0[0] = 20u64;
+    mutable first_param: [u64; 4];
+    first_param[0] = 20u64;
     cases[0] = |mem|::CaseSourceSpec {
         case_symbol: 100u64,
         payload_count: 1u64,
-        payload_symbols: p0
+        payload_symbols: first_param
     };
     mutable erased: [u64; 4];
     erased[0] = 30u64;

@@ -510,7 +510,7 @@ public machine test_liveness_fixpoint_with_edge_substitutions_and_constraints(
     mutable wide_operands: [|lf|::ConstraintOperand; 19];
     mutable edges: [|tr|::TiedEdge; 9];
     mutable early: [u32; 9];
-    mutable regs: [u32; 18];
+    mutable registers: [u32; 18];
     mutable comps: [|tr|::TiedComponent; 18];
     fill_nine_tied_pairs(@mutable wide_operands[..], 0u64);
     wide_operands[18u64] = |lf|::ConstraintOperand {
@@ -523,8 +523,22 @@ public machine test_liveness_fixpoint_with_edge_substitutions_and_constraints(
         tied_to_ordinal: 0u16,
         early_clobber: true
     };
-    require_true(|lf|::reject_unsupported_constraints(@wide_operands[..], 18u64, @mutable edges[..], @mutable early[..], @mutable regs[..], @mutable comps[..]) == |lf|::LIVE_OK);
-    require_true(|lf|::reject_unsupported_constraints(@wide_operands[..], 19u64, @mutable edges[..], @mutable early[..], @mutable regs[..], @mutable comps[..]) == |lf|::LIVE_ERR_UNSUPPORTED_EARLY_CLOBBER);
+    require_true(|lf|::reject_unsupported_constraints(
+        @wide_operands[..],
+        18u64,
+        @mutable edges[..],
+        @mutable early[..],
+        @mutable registers[..],
+        @mutable comps[..]
+    ) == |lf|::LIVE_OK);
+    require_true(|lf|::reject_unsupported_constraints(
+        @wide_operands[..],
+        19u64,
+        @mutable edges[..],
+        @mutable early[..],
+        @mutable registers[..],
+        @mutable comps[..]
+    ) == |lf|::LIVE_ERR_UNSUPPORTED_EARLY_CLOBBER);
 
     machine fill_nine_tied_pairs(
         operands: @mutable [|lf|::ConstraintOperand],
@@ -1396,18 +1410,18 @@ public machine test_liveness_multiword_worklist_past_64_vregs(
 }
 
 machine fill_tied_early_operands(
-    idx: u64,
+    index: u64,
     pair_count: u64,
     operands: @mutable [|lf|::ConstraintOperand]
 )
-    requires idx <= pair_count && pair_count + pair_count <= operands.length && pair_count <= 100u64
-    terminates by pair_count - idx {
-    match idx < pair_count {
+    requires index <= pair_count && pair_count + pair_count <= operands.length && pair_count <= 100u64
+    terminates by pair_count - index {
+    match index < pair_count {
         false -> {},
         true -> {
-            let base: u64 = idx + idx;
-            let inst_id: u32 = (idx as u32) + 1u32;
-            let src_vreg: u32 = ((idx + idx) as u32) + 100u32;
+            let base: u64 = index + index;
+            let inst_id: u32 = (index as u32) + 1u32;
+            let src_vreg: u32 = ((index + index) as u32) + 100u32;
             let def_vreg: u32 = src_vreg + 1u32;
             match base < operands.length && base + 1u64 < operands.length {
                 true -> {
@@ -1434,7 +1448,7 @@ machine fill_tied_early_operands(
                 },
                 false -> {}
             };
-            fill_tied_early_operands(idx + 1u64, pair_count, operands)
+            fill_tied_early_operands(index + 1u64, pair_count, operands)
         }
     }
 }
@@ -1450,7 +1464,7 @@ public machine test_constraints_unbounded_24_tied_edges_48_regs(
     mutable operands: [|lf|::ConstraintOperand; 49];
     mutable tied_edges: [|tr|::TiedEdge; 24];
     mutable early_defs: [u32; 24];
-    mutable regs: [u32; 48];
+    mutable registers: [u32; 48];
     mutable comps: [|tr|::TiedComponent; 48];
     fill_tied_early_operands(0u64, 24u64, @mutable operands[..]);
 
@@ -1460,7 +1474,7 @@ public machine test_constraints_unbounded_24_tied_edges_48_regs(
         48u64,
         @mutable tied_edges[..],
         @mutable early_defs[..],
-        @mutable regs[..],
+        @mutable registers[..],
         @mutable comps[..]
     );
     require_true(rc_ok == |lf|::LIVE_OK);
@@ -1481,7 +1495,7 @@ public machine test_constraints_unbounded_24_tied_edges_48_regs(
         49u64,
         @mutable tied_edges[..],
         @mutable early_defs[..],
-        @mutable regs[..],
+        @mutable registers[..],
         @mutable comps[..]
     );
     require_true(rc_conflict == |lf|::LIVE_ERR_UNSUPPORTED_EARLY_CLOBBER);
@@ -1492,7 +1506,7 @@ public machine test_constraints_unbounded_24_tied_edges_48_regs(
         48u64,
         @mutable tied_edges[0u64..16u64],
         @mutable early_defs[..],
-        @mutable regs[..],
+        @mutable registers[..],
         @mutable comps[..]
     );
     require_true(rc_small_edges == |lf|::LIVE_ERR_SHORT_SCRATCH);
@@ -1503,7 +1517,7 @@ public machine test_constraints_unbounded_24_tied_edges_48_regs(
         48u64,
         @mutable tied_edges[..],
         @mutable early_defs[..],
-        @mutable regs[0u64..32u64],
+        @mutable registers[0u64..32u64],
         @mutable comps[..]
     );
     require_true(rc_small_regs == |lf|::LIVE_ERR_SHORT_SCRATCH);
@@ -1512,7 +1526,7 @@ public machine test_constraints_unbounded_24_tied_edges_48_regs(
         48,
         @mutable tied_edges[..],
         @mutable early_defs[..23],
-        @mutable regs[..],
+        @mutable registers[..],
         @mutable comps[..]
     ) == |lf|::LIVE_ERR_SHORT_SCRATCH);
     require_true(|lf|::reject_unsupported_constraints(
@@ -1520,7 +1534,7 @@ public machine test_constraints_unbounded_24_tied_edges_48_regs(
         48,
         @mutable tied_edges[..],
         @mutable early_defs[..],
-        @mutable regs[..],
+        @mutable registers[..],
         @mutable comps[..47]
     ) == |lf|::LIVE_ERR_SHORT_SCRATCH);
 }
@@ -1533,7 +1547,7 @@ public machine test_simd_cost_profiles_and_wasm_group_width(
     require_true(bufs.tr_regs.length == 16u64);
 
     let m4: |sc|::SimdProfile = |sc|::simd_profile_apple_m4();
-    let v2: |sc|::SimdProfile = |sc|::simd_profile_arm64_neoverse_v2();
+    let third_value: |sc|::SimdProfile = |sc|::simd_profile_arm64_neoverse_v2();
     let n2: |sc|::SimdProfile = |sc|::simd_profile_arm64_neoverse_n2();
     let zen: |sc|::SimdProfile = |sc|::simd_profile_x86_64_zen4();
     let skl: |sc|::SimdProfile = |sc|::simd_profile_x86_64_skylake();
@@ -1552,8 +1566,8 @@ public machine test_simd_cost_profiles_and_wasm_group_width(
     let p_alpha: |sc|::SimdProfile = |sc|::simd_profile_for_target(|sc|::ARCH_ALPHA, |sc|::FMT_ALPHA_TAPE);
     let p_riscv: |sc|::SimdProfile = |sc|::simd_profile_for_target(|sc|::ARCH_RISCV64, |sc|::FMT_ELF);
     require_true(|sc|::simd_profile_eq(@p_mac_arm, @m4));
-    require_true(|sc|::simd_profile_eq(@p_lin_arm, @v2));
-    require_true(|sc|::simd_profile_eq(@p_win_arm, @v2));
+    require_true(|sc|::simd_profile_eq(@p_lin_arm, @third_value));
+    require_true(|sc|::simd_profile_eq(@p_win_arm, @third_value));
     require_true(|sc|::simd_profile_eq(@p_lin_x64, @zen));
     require_true(|sc|::simd_profile_eq(@p_mac_x64, @zen));
     require_true(|sc|::simd_profile_eq(@p_win_x64, @zen));
@@ -1584,18 +1598,18 @@ public machine test_simd_cost_profiles_and_wasm_group_width(
     require_true(|sc|::op_cost_eq(@m4.f64_alu, @c_2_2));
     require_true(|sc|::op_cost_eq(@m4.f64_mul, @c_3_2));
     require_true(|sc|::op_cost_eq(@gen.f32_alu, @gen.f64_alu) && |sc|::op_cost_eq(@gen.f32_mul, @gen.f64_mul));
-    require_true(|sc|::op_cost_eq(@v2.f32_alu, @v2.f64_alu) && |sc|::op_cost_eq(@n2.f32_alu, @n2.f64_alu));
-    require_true(v2.has_recurrent_pairwise_add && |sc|::op_cost_eq(@v2.recurrent_pairwise_add, @c_1_2));
+    require_true(|sc|::op_cost_eq(@third_value.f32_alu, @third_value.f64_alu) && |sc|::op_cost_eq(@n2.f32_alu, @n2.f64_alu));
+    require_true(third_value.has_recurrent_pairwise_add && |sc|::op_cost_eq(@third_value.recurrent_pairwise_add, @c_1_2));
     require_true(n2.has_recurrent_pairwise_add && |sc|::op_cost_eq(@n2.recurrent_pairwise_add, @c_1_4));
-    let v2_rec_mla: |sc|::OpCost = |sc|::simd_profile_recurrent_mla_i32(@v2);
+    let v2_rec_mla: |sc|::OpCost = |sc|::simd_profile_recurrent_mla_i32(@third_value);
     require_true(|sc|::op_cost_eq(@v2_rec_mla, @c_1_2));
     require_true(|sc|::simd_profile_loop_registers(@zen, true).vector_spill_cycles == 10u32);
     require_true(|sc|::simd_profile_loop_registers(@zen, false).vector_spill_cycles == 9u32);
     require_true(|sc|::register_budget_spill_cycles(@m4.registers, 24u16, 24u16) == 0u32);
     require_true(|sc|::register_budget_spill_cycles(@m4.registers, 25u16, 0u16) == 6u32);
-    require_true(|sc|::register_budget_spill_cycles(@v2.registers, 25u16, 0u16) == 5u32);
-    require_true(|sc|::simd_profile_loop_issue_q4(@v2, 3u32, 0u32, 3u32) == 4u32);
-    require_true(|sc|::simd_profile_loop_issue_q4(@v2, 3u32, 1u32, 4u32) == 6u32);
+    require_true(|sc|::register_budget_spill_cycles(@third_value.registers, 25u16, 0u16) == 5u32);
+    require_true(|sc|::simd_profile_loop_issue_q4(@third_value, 3u32, 0u32, 3u32) == 4u32);
+    require_true(|sc|::simd_profile_loop_issue_q4(@third_value, 3u32, 1u32, 4u32) == 6u32);
     require_true(|sc|::simd_profile_loop_issue_q4(@zen, 3u32, 0u32, 3u32) == 6u32);
     require_true(|sc|::simd_profile_loop_issue_q4(@zen, 4294967295u32, 0u32, 0u32) == 2147483648u32);
     require_true(|sc|::simd_profile_loop_issue_q4(@zen, 0u32, 4294967295u32, 0u32) == 4294967295u32);

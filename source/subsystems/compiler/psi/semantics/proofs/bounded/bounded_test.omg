@@ -222,32 +222,32 @@ public machine test_carrier_bounds_and_utf8_excerpt()
     require_true(!|bd|::check_integer_carrier_bound(unb_s, true, false, 0u64));
 
     // Bounded UTF-8 excerpt truncation backs up over multi-byte continuation bytes at byte 192.
-    mutable src: [u8; 200];
-    fill_ascii(@mutable src[..], 0u64);
+    mutable source: [u8; 200];
+    fill_ascii(@mutable source[..], 0u64);
     // Place a 3-byte UTF-8 sequence starting at index 191 (`0xE2 0x80 0xA6`), straddling 192.
-    src[191] = 226u8;
-    src[192] = 128u8;
-    src[193] = 166u8;
-    mutable dst: [u8; 200];
-    fill_ascii(@mutable dst[..], 0u64);
+    source[191] = 226u8;
+    source[192] = 128u8;
+    source[193] = 166u8;
+    mutable destination: [u8; 200];
+    fill_ascii(@mutable destination[..], 0u64);
 
-    let short_res: |bd|::ExcerptResult = |bd|::excerpt_render_bytes(@src[0u64..10u64], @mutable dst[..]);
+    let short_res: |bd|::ExcerptResult = |bd|::excerpt_render_bytes(@source[0u64..10u64], @mutable destination[..]);
     require_true(!short_res.truncated && short_res.len == 10u64);
 
-    let trunc_res: |bd|::ExcerptResult = |bd|::excerpt_render_bytes(@src[..], @mutable dst[..]);
+    let trunc_res: |bd|::ExcerptResult = |bd|::excerpt_render_bytes(@source[..], @mutable destination[..]);
     require_true(trunc_res.truncated && trunc_res.len == 194u64);
-    require_true(dst[191] == 226u8 && dst[192] == 128u8 && dst[193] == 166u8);
+    require_true(destination[191] == 226u8 && destination[192] == 128u8 && destination[193] == 166u8);
 
     machine fill_ascii(
-        buf: @mutable [u8],
-        i: u64
+        buffer: @mutable [u8],
+        index: u64
     )
-        requires i <= buf.length
-        terminates by buf.length - i {
-        transition i < buf.length {
+        requires index <= buffer.length
+        terminates by buffer.length - index {
+        transition index < buffer.length {
             true -> {
-                buf[i] = 97u8;
-                fill_ascii(buf, i + 1u64)
+                buffer[index] = 97u8;
+                fill_ascii(buffer, index + 1u64)
             },
             _ -> {}
         }
@@ -1614,36 +1614,36 @@ machine fill_ambient_assumptions(
     ambient: @mutable [u32],
     steps: @mutable [|pt|::ProofStep],
     proof_children: @mutable [u32],
-    idx: u64
+    index: u64
 )
-    requires idx <= 33u64
+    requires index <= 33u64
         && props.length >= 33u64
         && prop_children.length >= 33u64
         && ambient.length >= 33u64
         && steps.length >= 33u64
         && proof_children.length >= 33u64
-    terminates by 33u64 - idx {
-    match idx < 33u64 {
+    terminates by 33u64 - index {
+    match index < 33u64 {
         false -> {},
         true -> {
-            props[idx] = |pt|::PropRecord {
+            props[index] = |pt|::PropRecord {
                 kind: |pt|::PROP_KIND_ATOM,
-                atom_id: idx as u32,
+                atom_id: index as u32,
                 left_or_start: 0u32,
                 right_or_len: 0u32
             };
-            prop_children[idx] = idx as u32;
-            ambient[idx] = idx as u32;
-            steps[idx] = |pt|::ProofStep {
-                conclusion: idx as u32,
+            prop_children[index] = index as u32;
+            ambient[index] = index as u32;
+            steps[index] = |pt|::ProofStep {
+                conclusion: index as u32,
                 rule_kind: |pt|::PROOF_RULE_ASSUMPTION,
-                primary: idx as u32,
+                primary: index as u32,
                 secondary: 0u32,
                 children_start: 0u32,
                 children_len: 0u32
             };
-            proof_children[idx] = idx as u32;
-            fill_ambient_assumptions(props, prop_children, ambient, steps, proof_children, idx + 1u64)
+            proof_children[index] = index as u32;
+            fill_ambient_assumptions(props, prop_children, ambient, steps, proof_children, index + 1u64)
         }
     }
 }
@@ -2235,142 +2235,142 @@ public machine test_unbounded_into_deciders_beyond_64_nodes()
     require_true(|kdr|::decide_additive_dfa_into(8u16, false, 1u8, 3u8, @add_terms[..], @add_cmps[..], 0u16, 4u16, @mutable add_vals[..]) == |kdr|::KERNEL_DECIDE_FALSE);
 
     machine init_wrap_chain(
-        buf: @mutable [|wft|::WrapRingNode],
-        i: u64
+        buffer: @mutable [|wft|::WrapRingNode],
+        index: u64
     )
-        requires i <= buf.length && buf.length <= 72u64
-        terminates by buf.length - i {
-        transition i < buf.length {
+        requires index <= buffer.length && buffer.length <= 72u64
+        terminates by buffer.length - index {
+        transition index < buffer.length {
             true -> {
-                let prev: u16 = match i >= 2u64 {
-                    true -> (i - 1u64) as u16,
+                let prev: u16 = match index >= 2u64 {
+                    true -> (index - 1u64) as u16,
                     _ -> 0u16
                 };
-                let left_idx: u16 = match i == 2u64 {
+                let left_idx: u16 = match index == 2u64 {
                     true -> 0u16,
                     _ -> prev
                 };
-                buf[i] = |wft|::WrapRingNode {
+                buffer[index] = |wft|::WrapRingNode {
                     kind: |wft|::WRAP_ADD,
                     left: left_idx,
                     right: 1u16,
                     val: 0i64
                 };
-                init_wrap_chain(buf, i + 1u64)
+                init_wrap_chain(buffer, index + 1u64)
             },
             _ -> {}
         }
     }
 
     machine init_fm_nodes(
-        buf: @mutable [|fmd|::FloatMeaningNode],
-        i: u64
+        buffer: @mutable [|fmd|::FloatMeaningNode],
+        index: u64
     )
-        requires i <= buf.length
-        terminates by buf.length - i {
-        transition i < buf.length {
+        requires index <= buffer.length
+        terminates by buffer.length - index {
+        transition index < buffer.length {
             true -> {
-                buf[i] = |fmd|::FloatMeaningNode {
+                buffer[index] = |fmd|::FloatMeaningNode {
                     kind: |fmd|::FM_VAL_PROJ,
                     fmt: |fmd|::FMT_F32,
                     op: 0u8,
                     a: 0u16,
                     b: 0u16,
                     c: 0u16,
-                    lit_bits: i
+                    lit_bits: index
                 };
-                init_fm_nodes(buf, i + 1u64)
+                init_fm_nodes(buffer, index + 1u64)
             },
             _ -> {}
         }
     }
 
     machine init_fm_prems(
-        buf: @mutable [|fmd|::FloatMeaningEq],
-        i: u64
+        buffer: @mutable [|fmd|::FloatMeaningEq],
+        index: u64
     )
-        requires i <= buf.length && buf.length <= 68u64
-        terminates by buf.length - i {
-        transition i < buf.length {
+        requires index <= buffer.length && buffer.length <= 68u64
+        terminates by buffer.length - index {
+        transition index < buffer.length {
             true -> {
-                buf[i] = |fmd|::FloatMeaningEq { left: i as u16, right: (i + 2u64) as u16 };
-                init_fm_prems(buf, i + 1u64)
+                buffer[index] = |fmd|::FloatMeaningEq { left: index as u16, right: (index + 2u64) as u16 };
+                init_fm_prems(buffer, index + 1u64)
             },
             _ -> {}
         }
     }
 
     machine init_sub_nodes(
-        buf: @mutable [|fmd|::SubTermNode],
-        i: u64
+        buffer: @mutable [|fmd|::SubTermNode],
+        index: u64
     )
-        requires i <= buf.length && buf.length <= 72u64
-        terminates by buf.length - i {
-        transition i < buf.length {
+        requires index <= buffer.length && buffer.length <= 72u64
+        terminates by buffer.length - index {
+        transition index < buffer.length {
             true -> {
-                buf[i] = |fmd|::SubTermNode {
+                buffer[index] = |fmd|::SubTermNode {
                     kind: |fmd|::SUB_VAL,
-                    val_id: i as u16,
+                    val_id: index as u16,
                     left: 0u16,
                     right: 0u16,
                     lit: 0i64
                 };
-                init_sub_nodes(buf, i + 1u64)
+                init_sub_nodes(buffer, index + 1u64)
             },
             _ -> {}
         }
     }
 
     machine init_sub_defs(
-        buf: @mutable [|fmd|::ValueDefEq],
-        i: u64
+        buffer: @mutable [|fmd|::ValueDefEq],
+        index: u64
     )
-        requires i <= buf.length && buf.length <= 70u64
-        terminates by buf.length - i {
-        transition i < buf.length {
+        requires index <= buffer.length && buffer.length <= 70u64
+        terminates by buffer.length - index {
+        transition index < buffer.length {
             true -> {
-                buf[i] = |fmd|::ValueDefEq { val_id: (i + 1u64) as u16, rhs_node: i as u16 };
-                init_sub_defs(buf, i + 1u64)
+                buffer[index] = |fmd|::ValueDefEq { val_id: (index + 1u64) as u16, rhs_node: index as u16 };
+                init_sub_defs(buffer, index + 1u64)
             },
             _ -> {}
         }
     }
 
     machine init_bw_tape(
-        buf: @mutable [|kdr|::BitwiseOp],
-        i: u64
+        buffer: @mutable [|kdr|::BitwiseOp],
+        index: u64
     )
-        requires i <= buf.length && buf.length <= 72u64
-        terminates by buf.length - i {
-        transition i < buf.length {
+        requires index <= buffer.length && buffer.length <= 72u64
+        terminates by buffer.length - index {
+        transition index < buffer.length {
             true -> {
-                let prev: u8 = match i > 0u64 {
-                    true -> (i - 1u64) as u8,
+                let prev: u8 = match index > 0u64 {
+                    true -> (index - 1u64) as u8,
                     _ -> 0u8
                 };
-                buf[i] = |kdr|::BitwiseOp { kind: |kdr|::BW_NOT, a: prev, b: 0u8, const_val: 0u64 };
-                init_bw_tape(buf, i + 1u64)
+                buffer[index] = |kdr|::BitwiseOp { kind: |kdr|::BW_NOT, a: prev, b: 0u8, const_val: 0u64 };
+                init_bw_tape(buffer, index + 1u64)
             },
             _ -> {}
         }
     }
 
     machine init_add_terms(
-        buf: @mutable [|kdr|::AdditiveOp],
-        i: u64
+        buffer: @mutable [|kdr|::AdditiveOp],
+        index: u64
     )
-        requires i <= buf.length
-        terminates by buf.length - i {
-        transition i < buf.length {
+        requires index <= buffer.length
+        terminates by buffer.length - index {
+        transition index < buffer.length {
             true -> {
-                buf[i] = |kdr|::AdditiveOp {
+                buffer[index] = |kdr|::AdditiveOp {
                     kind: |kdr|::ADD_LITERAL,
                     a: 0u8,
                     b: 0u8,
                     carry_bit: 0u16,
-                    literal_val: i
+                    literal_val: index
                 };
-                init_add_terms(buf, i + 1u64)
+                init_add_terms(buffer, index + 1u64)
             },
             _ -> {}
         }
@@ -2634,24 +2634,24 @@ public machine test_proposition_depth_and_scoped_traversal()
         lhs_atom: u32,
         leaf_rhs: u32,
         count: u64,
-        i: u64
+        index: u64
     )
-        requires base <= props.length && count <= props.length - base && i <= count
+        requires base <= props.length && count <= props.length - base && index <= count
         requires base + count <= 150u64
-        terminates by count - i {
-        transition i < count {
+        terminates by count - index {
+        transition index < count {
             true -> {
-                let rhs: u32 = match i == 0u64 {
+                let rhs: u32 = match index == 0u64 {
                     true -> leaf_rhs,
-                    _ -> (base + i - 1u64) as u32
+                    _ -> (base + index - 1u64) as u32
                 };
-                props[base + i] = |pt|::PropRecord {
+                props[base + index] = |pt|::PropRecord {
                     kind: |pt|::PROP_KIND_IMPLICATION,
                     atom_id: 0u32,
                     left_or_start: lhs_atom,
                     right_or_len: rhs
                 };
-                build_imp_chain(props, base, lhs_atom, leaf_rhs, count, i + 1u64)
+                build_imp_chain(props, base, lhs_atom, leaf_rhs, count, index + 1u64)
             },
             _ -> {}
         }
@@ -2663,35 +2663,35 @@ public machine test_proposition_depth_and_scoped_traversal()
         ambient: @mutable [u32],
         steps: @mutable [|pt|::ProofStep],
         proof_children: @mutable [u32],
-        idx: u64
+        index: u64
     )
-        requires idx <= 40u64
+        requires index <= 40u64
             && props.length >= 40u64
             && prop_children.length >= 40u64
             && ambient.length >= 40u64
             && steps.length >= 40u64
             && proof_children.length >= 40u64
-        terminates by 40u64 - idx {
-        transition idx < 40u64 {
+        terminates by 40u64 - index {
+        transition index < 40u64 {
             true -> {
-                props[idx] = |pt|::PropRecord {
+                props[index] = |pt|::PropRecord {
                     kind: |pt|::PROP_KIND_ATOM,
-                    atom_id: (idx + 100u64) as u32,
+                    atom_id: (index + 100u64) as u32,
                     left_or_start: 0u32,
                     right_or_len: 0u32
                 };
-                prop_children[idx] = idx as u32;
-                ambient[idx] = idx as u32;
-                steps[idx] = |pt|::ProofStep {
-                    conclusion: idx as u32,
+                prop_children[index] = index as u32;
+                ambient[index] = index as u32;
+                steps[index] = |pt|::ProofStep {
+                    conclusion: index as u32,
                     rule_kind: |pt|::PROOF_RULE_ASSUMPTION,
-                    primary: idx as u32,
+                    primary: index as u32,
                     secondary: 0u32,
                     children_start: 0u32,
                     children_len: 0u32
                 };
-                proof_children[idx] = idx as u32;
-                fill_40_ambient(props, prop_children, ambient, steps, proof_children, idx + 1u64)
+                proof_children[index] = index as u32;
+                fill_40_ambient(props, prop_children, ambient, steps, proof_children, index + 1u64)
             },
             _ -> {}
         }
@@ -2700,25 +2700,25 @@ public machine test_proposition_depth_and_scoped_traversal()
     machine fill_37_imps(
         props: @mutable [|pt|::PropRecord],
         steps: @mutable [|pt|::ProofStep],
-        k: u64
+        key: u64
     )
-        requires k <= 37u64 && props.length >= 79u64 && steps.length >= 80u64
-        terminates by 37u64 - k {
-        transition k < 37u64 {
+        requires key <= 37u64 && props.length >= 79u64 && steps.length >= 80u64
+        terminates by 37u64 - key {
+        transition key < 37u64 {
             true -> {
-                let prop_idx: u64 = 41u64 + k;
-                let rhs_prop: u32 = match k == 0u64 {
+                let prop_idx: u64 = 41u64 + key;
+                let rhs_prop: u32 = match key == 0u64 {
                     true -> 78u32,
-                    _ -> (40u64 + k) as u32
+                    _ -> (40u64 + key) as u32
                 };
                 props[prop_idx] = |pt|::PropRecord {
                     kind: |pt|::PROP_KIND_IMPLICATION,
                     atom_id: 0u32,
-                    left_or_start: k as u32,
+                    left_or_start: key as u32,
                     right_or_len: rhs_prop
                 };
-                let step_idx: u64 = 43u64 + k;
-                let body_step: u32 = (42u64 + k) as u32;
+                let step_idx: u64 = 43u64 + key;
+                let body_step: u32 = (42u64 + key) as u32;
                 steps[step_idx] = |pt|::ProofStep {
                     conclusion: prop_idx as u32,
                     rule_kind: |pt|::PROOF_RULE_IMPLICATION_INTRO,
@@ -2727,56 +2727,56 @@ public machine test_proposition_depth_and_scoped_traversal()
                     children_start: 0u32,
                     children_len: 0u32
                 };
-                fill_37_imps(props, steps, k + 1u64)
+                fill_37_imps(props, steps, key + 1u64)
             },
             _ -> {}
         }
     }
 
     machine dirty_memo(
-        buf: @mutable [|pt|::ProofMemo],
-        i: u64
+        buffer: @mutable [|pt|::ProofMemo],
+        index: u64
     )
-        requires i <= buf.length
-        terminates by buf.length - i {
-        transition i < buf.length {
+        requires index <= buffer.length
+        terminates by buffer.length - index {
+        transition index < buffer.length {
             false -> {},
             true -> {
-                buf[i] = match i == 0u64 {
+                buffer[index] = match index == 0u64 {
                     true -> |pt|::ProofMemo::Local { scope: 999u32 },
                     false -> |pt|::ProofMemo::Global
                 };
-                dirty_memo(buf, i + 1u64)
+                dirty_memo(buffer, index + 1u64)
             }
         }
     }
 
     machine dirty_bools(
-        buf: @mutable [bool8],
-        i: u64
+        buffer: @mutable [bool8],
+        index: u64
     )
-        requires i <= buf.length
-        terminates by buf.length - i {
-        transition i < buf.length {
+        requires index <= buffer.length
+        terminates by buffer.length - index {
+        transition index < buffer.length {
             true -> {
-                buf[i] = true;
-                dirty_bools(buf, i + 1u64)
+                buffer[index] = true;
+                dirty_bools(buffer, index + 1u64)
             },
             _ -> {}
         }
     }
 
     machine dirty_u32s(
-        buf: @mutable [u32],
-        val: u32,
-        i: u64
+        buffer: @mutable [u32],
+        value: u32,
+        index: u64
     )
-        requires i <= buf.length
-        terminates by buf.length - i {
-        transition i < buf.length {
+        requires index <= buffer.length
+        terminates by buffer.length - index {
+        transition index < buffer.length {
             true -> {
-                buf[i] = val;
-                dirty_u32s(buf, val, i + 1u64)
+                buffer[index] = value;
+                dirty_u32s(buffer, value, index + 1u64)
             },
             _ -> {}
         }
@@ -3056,19 +3056,19 @@ public machine test_open_terms_unbounded_slices()
         exps: @mutable [u32],
         base_var: u32,
         coeff: i64,
-        i: u64
+        index: u64
     )
         requires terms.length >= 24u64 && coeffs.length >= 24u64 && vars.length >= 23u64 && exps.length >= 23u64
-        requires base_var <= 1000u32 && i <= 23u64
-        terminates by 23u64 - i {
-        transition i < 23u64 {
+        requires base_var <= 1000u32 && index <= 23u64
+        terminates by 23u64 - index {
+        transition index < 23u64 {
             false -> {},
             true -> {
-                vars[i] = base_var + (i as u32);
-                exps[i] = 1u32;
-                terms[i + 1u64] = |ot|::MonomialSpan { start: i, len: 1u64 };
-                coeffs[i + 1u64] = coeff;
-                fill_linear(terms, coeffs, vars, exps, base_var, coeff, i + 1u64)
+                vars[index] = base_var + (index as u32);
+                exps[index] = 1u32;
+                terms[index + 1u64] = |ot|::MonomialSpan { start: index, len: 1u64 };
+                coeffs[index + 1u64] = coeff;
+                fill_linear(terms, coeffs, vars, exps, base_var, coeff, index + 1u64)
             }
         }
     }
@@ -3208,26 +3208,26 @@ public machine test_long_shift_chain_and_full_i64_truth_bounds()
 
     machine fill_shift_steps(
         steps: @mutable [|shift|::ShiftChainStep],
-        i: u64
+        index: u64
     )
-        requires steps.length == 70u64 && i <= 70u64
-        terminates by 70u64 - i {
-        transition i < 70u64 {
+        requires steps.length == 70u64 && index <= 70u64
+        terminates by 70u64 - index {
+        transition index < 70u64 {
             false -> {},
             true -> {
-                let dir: u8 = match (i % 2u64) == 0u64 {
+                let dir: u8 = match (index % 2u64) == 0u64 {
                     true -> |shift|::SHIFT_LEFT,
                     _ -> |shift|::SHIFT_RIGHT
                 };
-                steps[i] = |shift|::ShiftChainStep {
-                    definition_axiom: (i + 1u64) as u32,
+                steps[index] = |shift|::ShiftChainStep {
+                    definition_axiom: (index + 1u64) as u32,
                     direction: dir,
                     value_carrier: 2u8,
-                    operand_val: (100u64 + i) as u32,
-                    next_val: (101u64 + i) as u32,
+                    operand_val: (100u64 + index) as u32,
+                    next_val: (101u64 + index) as u32,
                     count: 1u16
                 };
-                fill_shift_steps(steps, i + 1u64)
+                fill_shift_steps(steps, index + 1u64)
             }
         }
     }
@@ -3249,30 +3249,31 @@ public machine test_float_congruence_propagates_to_outer_applications()
 
     machine fill_apps(
         input: @mutable [|fmd|::FloatMeaningNode],
-        idx: u64
+        index: u64
     )
-        requires input.length == 68 && idx <= 68
-        terminates by 68u64 - idx {
-        transition idx < 68u64 {
+        requires input.length == 68 && index <= 68
+        terminates by 68u64 - index {
+        transition index < 68u64 {
             false -> {},
             true -> {
-                input[idx] = match idx < 66u64 {
-                    true -> |fmd|::FloatMeaningNode {
+                input[index] = match index < 66u64 {
+                    true ->
+                        |fmd|::FloatMeaningNode {
                             kind: |fmd|::FM_VAL_APP,
                             fmt: |fmd|::FMT_F32,
                             op: |fmd|::FM_OP_ADD,
-                            a: (idx + 2u64) as u16,
+                            a: (index + 2u64) as u16,
                             b: 66u16,
                             ..
                         },
                     false -> |fmd|::FloatMeaningNode {
                             kind: |fmd|::FM_VAL_PROJ,
                             fmt: |fmd|::FMT_F32,
-                            a: idx as u16,
+                            a: index as u16,
                             ..
                         }
                 };
-                fill_apps(input, idx + 1u64)
+                fill_apps(input, index + 1u64)
             }
         }
     }

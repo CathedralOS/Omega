@@ -153,8 +153,8 @@ public machine test_read_coordinates_observation_key_and_captured_selector()
         |sel|::ReadCoordinate { kind: 0u64, payload: 0u64 },
         |sel|::ReadCoordinate { kind: 0u64, payload: 0u64 }
     ];
-    let n: u64 = |sel|::build_observation_key(@raw_segs[..], @values[..], @mutable out_key[..], 3u64);
-    assert_true(n == 3u64);
+    let count: u64 = |sel|::build_observation_key(@raw_segs[..], @values[..], @mutable out_key[..], 3u64);
+    assert_true(count == 3u64);
     assert_true(out_key[0u64].kind == |sel|::SEG_FIELD && out_key[0u64].payload == 1u64);
     assert_true(out_key[1u64].kind == |sel|::SEG_FIXED_INDEX && out_key[1u64].payload == 3u64);
     assert_true(out_key[2u64].kind == |sel|::SEG_RUNTIME_INDEX && out_key[2u64].payload == 2u64);

@@ -334,23 +334,23 @@ machine intern_distinct_loop(
     lens: @mutable [u64],
     pool: @mutable [u8],
     cursors: @mutable |id|::ProviderIdentityCursors,
-    idx: u64,
+    index: u64,
     count: u64
 )
-    requires cursors.count <= starts.length && cursors.count <= lens.length && cursors.pool_len <= pool.length && idx <= count && count <= 200u64
+    requires cursors.count <= starts.length && cursors.count <= lens.length && cursors.pool_len <= pool.length && index <= count && count <= 200u64
     ensures cursors.count <= starts.length && cursors.count <= lens.length && cursors.pool_len <= pool.length
-    terminates by count - idx
+    terminates by count - index
     crashes? Trap {
-    transition idx < count {
+    transition index < count {
         false -> {},
         true -> {
-            let hi: u8 = ((idx / 100u64) + 48u64) as u8;
-            let mid: u8 = (((idx / 10u64) % 10u64) + 48u64) as u8;
-            let lo: u8 = ((idx % 10u64) + 48u64) as u8;
+            let hi: u8 = ((index / 100u64) + 48u64) as u8;
+            let mid: u8 = (((index / 10u64) % 10u64) + 48u64) as u8;
+            let lo: u8 = ((index % 10u64) + 48u64) as u8;
             let name: [u8; 5] = [80u8, 58u8, hi, mid, lo];
             let assigned: |id|::ProviderIdentityId = |id|::provider_slices_intern(starts, lens, pool, cursors, @name[..]);
-            require_true(|id|::provider_id_is_valid(assigned) && assigned.raw == ((idx + 1u64) as u32));
-            intern_distinct_loop(starts, lens, pool, cursors, idx + 1u64, count)
+            require_true(|id|::provider_id_is_valid(assigned) && assigned.raw == ((index + 1u64) as u32));
+            intern_distinct_loop(starts, lens, pool, cursors, index + 1u64, count)
         }
     }
 }

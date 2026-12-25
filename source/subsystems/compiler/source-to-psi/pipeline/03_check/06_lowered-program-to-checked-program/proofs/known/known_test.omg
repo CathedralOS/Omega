@@ -584,17 +584,17 @@ public machine test_wired_known_entrypoints()
 
 machine fill_reverse_raw_values_step(
     raw: @mutable [u64],
-    idx: u64
+    index: u64
 )
-    requires idx <= raw.length
+    requires index <= raw.length
     requires raw.length <= 64u64
-    terminates by raw.length - idx {
-    transition idx < raw.length {
+    terminates by raw.length - index {
+    transition index < raw.length {
         false -> {},
         true -> {
-            let bucket: u64 = (raw.length - 1u64 - idx) / 2u64;
-            raw[idx] = (bucket + 1u64) * 2u64;
-            fill_reverse_raw_values_step(raw, idx + 1u64)
+            let bucket: u64 = (raw.length - 1u64 - index) / 2u64;
+            raw[index] = (bucket + 1u64) * 2u64;
+            fill_reverse_raw_values_step(raw, index + 1u64)
         }
     }
 }
@@ -602,18 +602,18 @@ machine fill_reverse_raw_values_step(
 machine verify_sorted_members_step(
     members: @[u64],
     count: u64,
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx <= count
+    requires index <= count
     requires count <= members.length
     requires count <= 64u64
-    terminates by count - idx {
-    transition idx < count {
+    terminates by count - index {
+    transition index < count {
         false -> true,
         true ->
-            match members[idx] == (idx + 1u64) * 2u64 {
+            match members[index] == (index + 1u64) * 2u64 {
                 false -> false,
-                true -> verify_sorted_members_step(members, count, idx + 1u64)
+                true -> verify_sorted_members_step(members, count, index + 1u64)
             }
     }
 }

@@ -51,10 +51,10 @@ machine make_digest(
     tag: u8
 ) -> [u8; 32]
     reaches none {
-    mutable d: [u8; 32];
-    d[0u64] = tag;
-    d[31u64] = tag;
-    d
+    mutable depth: [u8; 32];
+    depth[0u64] = tag;
+    depth[31u64] = tag;
+    depth
 }
 
 public machine test_resolve_policy_decisions_and_refusals(
@@ -499,7 +499,7 @@ public machine test_shortest_dependency_paths_and_limits(
     require_true(tree_status == |pth|::PATH_OK);
 
     // Root path has 0 steps.
-    let p0: |pth|::ExtractedPathSliceResult = |pth|::extract_dependency_path_into(
+    let first_param: |pth|::ExtractedPathSliceResult = |pth|::extract_dependency_path_into(
         0u32,
         5u64,
         @parents[..],
@@ -508,7 +508,7 @@ public machine test_shortest_dependency_paths_and_limits(
         @mutable budget,
         @mutable steps[..]
     );
-    require_true(p0.status == |pth|::PATH_OK && p0.steps_len == 0u64);
+    require_true(first_param.status == |pth|::PATH_OK && first_param.steps_len == 0u64);
 
     // Shortest canonical path to 3 is 0 -> 1 -> 3.
     let p3: |pth|::ExtractedPathSliceResult = |pth|::extract_dependency_path_into(
@@ -805,17 +805,17 @@ machine test_bytes_eq(
     }
 
     machine step(
-        a: @[u8],
-        b: @[u8],
+        left_slice: @[u8],
+        bytes: @[u8],
         byte_index: u64
     ) -> bool8
-        requires a.length == b.length && byte_index <= a.length
+        requires left_slice.length == bytes.length && byte_index <= left_slice.length
         reaches none
-        terminates by a.length - byte_index {
-        transition byte_index < a.length {
+        terminates by left_slice.length - byte_index {
+        transition byte_index < left_slice.length {
             true -> {
-                transition a[byte_index] == b[byte_index] {
-                    true -> step(a, b, byte_index + 1u64),
+                transition left_slice[byte_index] == bytes[byte_index] {
+                    true -> step(left_slice, bytes, byte_index + 1u64),
                     false -> false
                 }
             },
@@ -857,27 +857,27 @@ machine test_contains_subslice(
 machine copy_pool_text(
     pool: @mutable [u8],
     offset: u64,
-    src: @[u8]
+    source: @[u8]
 ) -> |dr|::TextSpan
-    requires offset <= pool.length && src.length <= pool.length - offset
-    ensures result.offset == offset && result.length == src.length
+    requires offset <= pool.length && source.length <= pool.length - offset
+    ensures result.offset == offset && result.length == source.length
     reaches none {
-    step(pool, offset, src, 0u64);
-    |dr|::TextSpan { offset: offset, length: src.length }
+    step(pool, offset, source, 0u64);
+    |dr|::TextSpan { offset: offset, length: source.length }
 
     machine step(
-        dst: @mutable [u8],
+        destination: @mutable [u8],
         base: u64,
         bytes: @[u8],
         byte_index: u64
     )
-        requires base <= dst.length && bytes.length <= dst.length - base && byte_index <= bytes.length
+        requires base <= destination.length && bytes.length <= destination.length - base && byte_index <= bytes.length
         reaches none
         terminates by bytes.length - byte_index {
         transition byte_index < bytes.length {
             true -> {
-                dst[base + byte_index] = bytes[byte_index];
-                step(dst, base, bytes, byte_index + 1u64)
+                destination[base + byte_index] = bytes[byte_index];
+                step(destination, base, bytes, byte_index + 1u64)
             },
             false -> {}
         }
@@ -885,8 +885,8 @@ machine copy_pool_text(
 }
 
 machine replace_pending_in_doc(
-    src: @[u8],
-    dst: @mutable [u8],
+    source: @[u8],
+    destination: @mutable [u8],
     src_pos: u64,
     dst_pos: u64,
     occurrence_index: u64,
@@ -894,24 +894,24 @@ machine replace_pending_in_doc(
     second_choice: @[u8],
     third_choice: @[u8]
 ) -> u64
-    requires src_pos <= src.length && dst_pos <= dst.length
-    ensures result <= dst.length
+    requires src_pos <= source.length && dst_pos <= destination.length
+    ensures result <= destination.length
     reaches none
-    terminates by src.length - src_pos {
-    transition src_pos < src.length {
+    terminates by source.length - src_pos {
+    transition src_pos < source.length {
         false -> dst_pos,
         true -> {
-            let is_pending: bool8 = src.length - src_pos >= 9u64 && test_bytes_eq(@src[src_pos..src_pos + 9u64], " pending\n");
+            let is_pending: bool8 = source.length - src_pos >= 9u64 && test_bytes_eq(@source[src_pos..src_pos + 9u64], " pending\n");
             transition is_pending {
                 true -> {
                     match occurrence_index {
                         0u64 -> {
-                            transition first_choice.length <= dst.length - dst_pos {
+                            transition first_choice.length <= destination.length - dst_pos {
                                 true -> {
-                                    _ = copy_pool_text(dst, dst_pos, first_choice);
+                                    _ = copy_pool_text(destination, dst_pos, first_choice);
                                     replace_pending_in_doc(
-                                        src,
-                                        dst,
+                                        source,
+                                        destination,
                                         src_pos + 9u64,
                                         dst_pos + first_choice.length,
                                         1u64,
@@ -924,12 +924,12 @@ machine replace_pending_in_doc(
                             }
                         },
                         1u64 -> {
-                            transition second_choice.length <= dst.length - dst_pos {
+                            transition second_choice.length <= destination.length - dst_pos {
                                 true -> {
-                                    _ = copy_pool_text(dst, dst_pos, second_choice);
+                                    _ = copy_pool_text(destination, dst_pos, second_choice);
                                     replace_pending_in_doc(
-                                        src,
-                                        dst,
+                                        source,
+                                        destination,
                                         src_pos + 9u64,
                                         dst_pos + second_choice.length,
                                         2u64,
@@ -942,12 +942,12 @@ machine replace_pending_in_doc(
                             }
                         },
                         _ -> {
-                            transition third_choice.length <= dst.length - dst_pos {
+                            transition third_choice.length <= destination.length - dst_pos {
                                 true -> {
-                                    _ = copy_pool_text(dst, dst_pos, third_choice);
+                                    _ = copy_pool_text(destination, dst_pos, third_choice);
                                     replace_pending_in_doc(
-                                        src,
-                                        dst,
+                                        source,
+                                        destination,
                                         src_pos + 9u64,
                                         dst_pos + third_choice.length,
                                         3u64,
@@ -962,10 +962,19 @@ machine replace_pending_in_doc(
                     }
                 },
                 false -> {
-                    transition dst_pos < dst.length {
+                    transition dst_pos < destination.length {
                         true -> {
-                            dst[dst_pos] = src[src_pos];
-                            replace_pending_in_doc(src, dst, src_pos + 1u64, dst_pos + 1u64, occurrence_index, first_choice, second_choice, third_choice)
+                            destination[dst_pos] = source[src_pos];
+                            replace_pending_in_doc(
+                                source,
+                                destination,
+                                src_pos + 1u64,
+                                dst_pos + 1u64,
+                                occurrence_index,
+                                first_choice,
+                                second_choice,
+                                third_choice
+                            )
                         },
                         false -> dst_pos
                     }
@@ -1675,23 +1684,23 @@ public machine test_unified_decision_compare_and_paths_entrypoints(
 
 machine fill_chain_edges(
     edges: @mutable [|pth|::DependencyEdge],
-    idx: u64,
+    index: u64,
     count: u64
 )
-    requires count <= edges.length && count <= 1024u64 && idx <= count
+    requires count <= edges.length && count <= 1024u64 && index <= count
     reaches none
-    terminates by count - idx {
-    transition idx < count {
+    terminates by count - index {
+    transition index < count {
         true -> {
-            edges[idx] = |pth|::DependencyEdge {
-                requester_idx: idx as u32,
-                selected_idx: (idx + 1u64) as u32,
+            edges[index] = |pth|::DependencyEdge {
+                requester_idx: index as u32,
+                selected_idx: (index + 1u64) as u32,
                 purpose: 0u8,
                 dependency_index: 0u32,
-                alias_id: idx + 100u64,
+                alias_id: index + 100u64,
                 alias_bytes: 2u64
             };
-            fill_chain_edges(edges, idx + 1u64, count)
+            fill_chain_edges(edges, index + 1u64, count)
         },
         _ -> {}
     }
@@ -1812,20 +1821,20 @@ public machine test_unbounded_shortest_path_bfs_and_in_place_extraction(
 machine fill_unbounded_subjects_and_decisions(
     specs: @mutable [|dec|::PackagePolicyChangeSubjectSpec],
     decs: @mutable [|dec|::PackagePolicyDecision],
-    idx: u64,
+    index: u64,
     count: u64
 )
-    requires count <= specs.length && count <= decs.length && count <= 200u64 && idx <= count
+    requires count <= specs.length && count <= decs.length && count <= 200u64 && index <= count
     reaches none
-    terminates by count - idx {
-    transition idx < count {
+    terminates by count - index {
+    transition index < count {
         true -> {
             // Insert in descending digest order so sorting + binary-search shifting is exercised.
-            let tag: u8 = (count - idx) as u8;
+            let tag: u8 = (count - index) as u8;
             let subj: |dec|::PackagePolicyDecisionSubject = |dec|::PackagePolicyDecisionSubject { kind: |dec|::SUBJECT_ROW, digest: make_digest(tag) };
-            specs[idx] = |dec|::PackagePolicyChangeSubjectSpec { subject: subj, requires_decision: true };
-            decs[idx] = |dec|::PackagePolicyDecision { subject: subj, disposition: |dec|::DISPOSITION_ACCEPT };
-            fill_unbounded_subjects_and_decisions(specs, decs, idx + 1u64, count)
+            specs[index] = |dec|::PackagePolicyChangeSubjectSpec { subject: subj, requires_decision: true };
+            decs[index] = |dec|::PackagePolicyDecision { subject: subj, disposition: |dec|::DISPOSITION_ACCEPT };
+            fill_unbounded_subjects_and_decisions(specs, decs, index + 1u64, count)
         },
         _ -> {}
     }
@@ -1834,36 +1843,36 @@ machine fill_unbounded_subjects_and_decisions(
 machine fill_unbounded_acceptance_rows(
     baseline: @mutable [|cmp|::AcceptanceRowSummary],
     candidate: @mutable [|cmp|::AcceptanceRowSummary],
-    idx: u64,
+    index: u64,
     count: u64
 )
-    requires count <= baseline.length && count <= candidate.length && count <= 200u64 && idx <= count
+    requires count <= baseline.length && count <= candidate.length && count <= 200u64 && index <= count
     reaches none
-    terminates by count - idx {
-    transition idx < count {
+    terminates by count - index {
+    transition index < count {
         true -> {
-            baseline[idx] = |cmp|::AcceptanceRowSummary {
+            baseline[index] = |cmp|::AcceptanceRowSummary {
                 kind: 1u8,
                 key_hi: 0u64,
-                key_lo: idx * 2u64,
-                content_hash: 100u64 + idx,
+                key_lo: index * 2u64,
+                content_hash: 100u64 + index,
                 owned_bytes: 16u64,
                 update_requires_decision: true,
                 initial_requires_decision: true,
                 audit_recommended_on_change: false
             };
             // Even indices modified (different hash), odd indices added (key_lo = idx * 2 + 1).
-            candidate[idx] = |cmp|::AcceptanceRowSummary {
+            candidate[index] = |cmp|::AcceptanceRowSummary {
                 kind: 1u8,
                 key_hi: 0u64,
-                key_lo: idx * 2u64 + (idx % 2u64),
-                content_hash: 500u64 + idx,
+                key_lo: index * 2u64 + (index % 2u64),
+                content_hash: 500u64 + index,
                 owned_bytes: 24u64,
                 update_requires_decision: true,
                 initial_requires_decision: false,
                 audit_recommended_on_change: true
             };
-            fill_unbounded_acceptance_rows(baseline, candidate, idx + 1u64, count)
+            fill_unbounded_acceptance_rows(baseline, candidate, index + 1u64, count)
         },
         _ -> {}
     }
@@ -1872,27 +1881,27 @@ machine fill_unbounded_acceptance_rows(
 machine fill_unbounded_bindings(
     old_b: @mutable [|cmp|::BindingSelection],
     new_b: @mutable [|cmp|::BindingSelection],
-    idx: u64,
+    index: u64,
     count: u64
 )
-    requires count <= old_b.length && count <= new_b.length && count <= 200u64 && idx <= count
+    requires count <= old_b.length && count <= new_b.length && count <= 200u64 && index <= count
     reaches none
-    terminates by count - idx {
-    transition idx < count {
+    terminates by count - index {
+    transition index < count {
         true -> {
-            old_b[idx] = |cmp|::BindingSelection {
+            old_b[index] = |cmp|::BindingSelection {
                 requester: 1u64,
                 purpose: 0u8,
-                alias_id: idx,
-                selected_key: 1000u64 + idx
+                alias_id: index,
+                selected_key: 1000u64 + index
             };
-            new_b[idx] = |cmp|::BindingSelection {
+            new_b[index] = |cmp|::BindingSelection {
                 requester: 1u64,
                 purpose: 0u8,
-                alias_id: idx,
-                selected_key: 2000u64 + idx
+                alias_id: index,
+                selected_key: 2000u64 + index
             };
-            fill_unbounded_bindings(old_b, new_b, idx + 1u64, count)
+            fill_unbounded_bindings(old_b, new_b, index + 1u64, count)
         },
         _ -> {}
     }
@@ -2124,16 +2133,16 @@ public machine test_document_recovery_unbounded_slices(
     require_true(stream_short.status == |doc|::DOC_ERR_ALLOCATION_FAILED);
 
     machine copy_20(
-        dst: @mutable [u8],
-        src: @[u8],
-        i: u64
+        destination: @mutable [u8],
+        source: @[u8],
+        index: u64
     )
-        requires dst.length == 20u64 && src.length == 20u64 && i <= 20u64
-        terminates by 20u64 - i {
-        transition i < 20u64 {
+        requires destination.length == 20u64 && source.length == 20u64 && index <= 20u64
+        terminates by 20u64 - index {
+        transition index < 20u64 {
             true -> {
-                dst[i] = src[i];
-                copy_20(dst, src, i + 1u64)
+                destination[index] = source[index];
+                copy_20(destination, source, index + 1u64)
             },
             _ -> {}
         }
@@ -2144,21 +2153,21 @@ public machine test_document_recovery_unbounded_slices(
         specs: @mutable [|dec|::PackagePolicyChangeSubjectSpec],
         tpl: @mutable [u8],
         act: @mutable [u8],
-        i: u64
+        index: u64
     )
-        requires subjects.length == 48u64 && specs.length == 48u64 && tpl.length == 1028u64 && act.length == 980u64 && i <= 48u64
-        terminates by 48u64 - i {
-        transition i < 48u64 {
+        requires subjects.length == 48u64 && specs.length == 48u64 && tpl.length == 1028u64 && act.length == 980u64 && index <= 48u64
+        terminates by 48u64 - index {
+        transition index < 48u64 {
             true -> {
-                mutable d: [u8; 32];
-                d[0u64] = (i + 1u64) as u8;
-                let subj: |dec|::PackagePolicyDecisionSubject = |dec|::PackagePolicyDecisionSubject { kind: |dec|::SUBJECT_ROW, digest: d };
-                subjects[i] = subj;
-                specs[i] = |dec|::PackagePolicyChangeSubjectSpec { subject: subj, requires_decision: true };
-                let tens: u8 = (48u64 + (i / 10u64)) as u8;
-                let ones: u8 = (48u64 + (i % 10u64)) as u8;
-                let tbase: u64 = 20u64 + i * 21u64;
-                let abase: u64 = 20u64 + i * 20u64;
+                mutable depth: [u8; 32];
+                depth[0u64] = (index + 1u64) as u8;
+                let subj: |dec|::PackagePolicyDecisionSubject = |dec|::PackagePolicyDecisionSubject { kind: |dec|::SUBJECT_ROW, digest: depth };
+                subjects[index] = subj;
+                specs[index] = |dec|::PackagePolicyChangeSubjectSpec { subject: subj, requires_decision: true };
+                let tens: u8 = (48u64 + (index / 10u64)) as u8;
+                let ones: u8 = (48u64 + (index % 10u64)) as u8;
+                let tbase: u64 = 20u64 + index * 21u64;
+                let abase: u64 = 20u64 + index * 20u64;
                 // "decision sDD pending\n" (21 bytes) & "decision sDD accept\n" (20 bytes)
                 let pref: [u8; 10] = "decision s";
                 copy_10(@mutable tpl[tbase..tbase + 10u64], @pref[..], 0u64);
@@ -2171,57 +2180,57 @@ public machine test_document_recovery_unbounded_slices(
                 act[abase + 10u64] = tens;
                 act[abase + 11u64] = ones;
                 act[abase + 12u64] = 32u8;
-                let acc: [u8; 7] = "accept\n";
-                copy_7(@mutable act[abase + 13u64..abase + 20u64], @acc[..], 0u64);
-                fill_48_doc_rows(subjects, specs, tpl, act, i + 1u64)
+                let accumulator: [u8; 7] = "accept\n";
+                copy_7(@mutable act[abase + 13u64..abase + 20u64], @accumulator[..], 0u64);
+                fill_48_doc_rows(subjects, specs, tpl, act, index + 1u64)
             },
             _ -> {}
         }
     }
 
     machine copy_10(
-        dst: @mutable [u8],
-        src: @[u8],
-        i: u64
+        destination: @mutable [u8],
+        source: @[u8],
+        index: u64
     )
-        requires dst.length == 10u64 && src.length == 10u64 && i <= 10u64
-        terminates by 10u64 - i {
-        transition i < 10u64 {
+        requires destination.length == 10u64 && source.length == 10u64 && index <= 10u64
+        terminates by 10u64 - index {
+        transition index < 10u64 {
             true -> {
-                dst[i] = src[i];
-                copy_10(dst, src, i + 1u64)
+                destination[index] = source[index];
+                copy_10(destination, source, index + 1u64)
             },
             _ -> {}
         }
     }
 
     machine copy_8(
-        dst: @mutable [u8],
-        src: @[u8],
-        i: u64
+        destination: @mutable [u8],
+        source: @[u8],
+        index: u64
     )
-        requires dst.length == 8u64 && src.length == 8u64 && i <= 8u64
-        terminates by 8u64 - i {
-        transition i < 8u64 {
+        requires destination.length == 8u64 && source.length == 8u64 && index <= 8u64
+        terminates by 8u64 - index {
+        transition index < 8u64 {
             true -> {
-                dst[i] = src[i];
-                copy_8(dst, src, i + 1u64)
+                destination[index] = source[index];
+                copy_8(destination, source, index + 1u64)
             },
             _ -> {}
         }
     }
 
     machine copy_7(
-        dst: @mutable [u8],
-        src: @[u8],
-        i: u64
+        destination: @mutable [u8],
+        source: @[u8],
+        index: u64
     )
-        requires dst.length == 7u64 && src.length == 7u64 && i <= 7u64
-        terminates by 7u64 - i {
-        transition i < 7u64 {
+        requires destination.length == 7u64 && source.length == 7u64 && index <= 7u64
+        terminates by 7u64 - index {
+        transition index < 7u64 {
             true -> {
-                dst[i] = src[i];
-                copy_7(dst, src, i + 1u64)
+                destination[index] = source[index];
+                copy_7(destination, source, index + 1u64)
             },
             _ -> {}
         }
@@ -2232,17 +2241,17 @@ public machine test_document_recovery_unbounded_slices(
         decs: @mutable [|dec|::PackagePolicyDecision],
         act: @[u8],
         subjects: @[|dec|::PackagePolicyDecisionSubject],
-        i: u64
+        index: u64
     )
-        requires subjects.length == 48u64 && i <= 48u64
-        terminates by 48u64 - i {
-        transition i < 48u64 {
+        requires subjects.length == 48u64 && index <= 48u64
+        terminates by 48u64 - index {
+        transition index < 48u64 {
             true -> {
                 mutable pfx: [u8; 13] = "decision s00 ";
-                pfx[10u64] = (48u64 + (i / 10u64)) as u8;
-                pfx[11u64] = (48u64 + (i % 10u64)) as u8;
-                |de|::dec_verify_streaming_choice_into(vh, decs, act, @pfx[..], subjects[i]);
-                stream_48_choices(vh, decs, act, subjects, i + 1u64)
+                pfx[10u64] = (48u64 + (index / 10u64)) as u8;
+                pfx[11u64] = (48u64 + (index % 10u64)) as u8;
+                |de|::dec_verify_streaming_choice_into(vh, decs, act, @pfx[..], subjects[index]);
+                stream_48_choices(vh, decs, act, subjects, index + 1u64)
             },
             _ -> {}
         }
@@ -2361,34 +2370,34 @@ public machine test_decision_heapsort_scaling_and_indexed_bindings_facade(
     machine fill_interleaved_specs96(
         specs: @mutable [|dec|::PackagePolicyChangeSubjectSpec],
         decs: @mutable [|dec|::PackagePolicyDecision],
-        idx: u64
+        index: u64
     )
-        requires specs.length == 96u64 && decs.length == 64u64 && idx <= 96u64
-        terminates by 96u64 - idx {
-        transition idx < 96u64 {
+        requires specs.length == 96u64 && decs.length == 64u64 && index <= 96u64
+        terminates by 96u64 - index {
+        transition index < 96u64 {
             false -> {},
             true -> {
-                let kind: u8 = match idx == 95u64 {
+                let kind: u8 = match index == 95u64 {
                     true -> |dec|::SUBJECT_ROOT_ROLE,
                     false ->
-                        match idx % 3u64 == 0u64 {
+                        match index % 3u64 == 0u64 {
                             true -> |dec|::SUBJECT_SOURCE_REPLACEMENT,
                             false -> |dec|::SUBJECT_ROW
                         }
                 };
-                let seed: u8 = match idx == 95u64 {
+                let seed: u8 = match index == 95u64 {
                     true -> 0u8,
-                    false -> (220u64 - idx * 2u64) as u8
+                    false -> (220u64 - index * 2u64) as u8
                 };
                 let subj: |dec|::PackagePolicyDecisionSubject = |dec|::PackagePolicyDecisionSubject { kind: kind, digest: make_digest(seed) };
-                let req: bool8 = idx < 63u64 || idx == 95u64;
-                specs[idx] = |dec|::PackagePolicyChangeSubjectSpec { subject: subj, requires_decision: req };
-                match idx < 63u64 {
+                let req: bool8 = index < 63u64 || index == 95u64;
+                specs[index] = |dec|::PackagePolicyChangeSubjectSpec { subject: subj, requires_decision: req };
+                match index < 63u64 {
                     true -> {
-                        decs[62u64 - idx] = |dec|::PackagePolicyDecision { subject: subj, disposition: |dec|::DISPOSITION_ACCEPT };
+                        decs[62u64 - index] = |dec|::PackagePolicyDecision { subject: subj, disposition: |dec|::DISPOSITION_ACCEPT };
                     },
                     false -> {
-                        match idx == 95u64 {
+                        match index == 95u64 {
                             true -> {
                                 decs[63u64] = |dec|::PackagePolicyDecision { subject: subj, disposition: |dec|::DISPOSITION_ACCEPT };
                             },
@@ -2396,26 +2405,26 @@ public machine test_decision_heapsort_scaling_and_indexed_bindings_facade(
                         };
                     }
                 };
-                fill_interleaved_specs96(specs, decs, idx + 1u64)
+                fill_interleaved_specs96(specs, decs, index + 1u64)
             }
         }
     }
 
     machine verify_sorted_decs(
         decs: @[|dec|::PackagePolicyDecision],
-        idx: u64
+        index: u64
     ) -> bool8
-        requires idx <= decs.length
-        terminates by decs.length - idx {
-        transition idx < decs.length {
+        requires index <= decs.length
+        terminates by decs.length - index {
+        transition index < decs.length {
             false -> true,
             true -> {
-                transition idx == 0u64 {
+                transition index == 0u64 {
                     true -> verify_sorted_decs(decs, 1u64),
                     false -> {
-                        match |dec|::subject_cmp(decs[idx - 1u64].subject, decs[idx].subject) < 0i8 {
+                        match |dec|::subject_cmp(decs[index - 1u64].subject, decs[index].subject) < 0i8 {
                             false -> false,
-                            true -> verify_sorted_decs(decs, idx + 1u64)
+                            true -> verify_sorted_decs(decs, index + 1u64)
                         }
                     }
                 }
@@ -2424,18 +2433,18 @@ public machine test_decision_heapsort_scaling_and_indexed_bindings_facade(
     }
 
     machine verify_decs_equal(
-        a: @[|dec|::PackagePolicyDecision],
-        b: @[|dec|::PackagePolicyDecision],
-        idx: u64
+        left_slice: @[|dec|::PackagePolicyDecision],
+        bytes: @[|dec|::PackagePolicyDecision],
+        index: u64
     ) -> bool8
-        requires a.length == b.length && idx <= a.length
-        terminates by a.length - idx {
-        transition idx < a.length {
+        requires left_slice.length == bytes.length && index <= left_slice.length
+        terminates by left_slice.length - index {
+        transition index < left_slice.length {
             false -> true,
             true -> {
-                match |dec|::subject_eq(a[idx].subject, b[idx].subject) && a[idx].disposition == b[idx].disposition {
+                match |dec|::subject_eq(left_slice[index].subject, bytes[index].subject) && left_slice[index].disposition == bytes[index].disposition {
                     false -> false,
-                    true -> verify_decs_equal(a, b, idx + 1u64)
+                    true -> verify_decs_equal(left_slice, bytes, index + 1u64)
                 }
             }
         }
@@ -2443,22 +2452,22 @@ public machine test_decision_heapsort_scaling_and_indexed_bindings_facade(
 
     machine fill_bindings60(
         inputs: @mutable [|dec_bind|::SemanticBindingInput],
-        idx: u64
+        index: u64
     )
-        requires inputs.length == 60u64 && idx <= 60u64
-        terminates by 60u64 - idx {
-        transition idx < 60u64 {
+        requires inputs.length == 60u64 && index <= 60u64
+        terminates by 60u64 - index {
+        transition index < 60u64 {
             false -> {},
             true -> {
-                let role: u8 = (idx / 20u64) as u8;
-                let group_ord: u64 = idx % 20u64;
+                let role: u8 = (index / 20u64) as u8;
+                let group_ord: u64 = index % 20u64;
                 let consumer_id: u64 = 500u64 + (group_ord / 2u64);
                 let purpose: u8 = (group_ord % 2u64) as u8;
                 let target_id: u32 = match purpose == |dec_bind|::PURPOSE_PRODUCT {
                     true -> 10u32,
                     false -> 20u32
                 };
-                inputs[idx] = |dec_bind|::SemanticBindingInput {
+                inputs[index] = |dec_bind|::SemanticBindingInput {
                     consumer_id: consumer_id,
                     has_custody: true,
                     in_roster: true,
@@ -2468,22 +2477,22 @@ public machine test_decision_heapsort_scaling_and_indexed_bindings_facade(
                     build_exec_profile: 20u32,
                     role: role
                 };
-                fill_bindings60(inputs, idx + 1u64)
+                fill_bindings60(inputs, index + 1u64)
             }
         }
     }
 
     machine dirty_slots(
         slots: @mutable [u64],
-        idx: u64
+        index: u64
     )
-        requires idx <= slots.length
-        terminates by slots.length - idx {
-        transition idx < slots.length {
+        requires index <= slots.length
+        terminates by slots.length - index {
+        transition index < slots.length {
             false -> {},
             true -> {
-                slots[idx] = ((idx % 11u64) * 5u64) % 11u64;
-                dirty_slots(slots, idx + 1u64)
+                slots[index] = ((index % 11u64) * 5u64) % 11u64;
+                dirty_slots(slots, index + 1u64)
             }
         }
     }

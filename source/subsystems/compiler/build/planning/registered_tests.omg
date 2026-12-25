@@ -175,11 +175,11 @@ public machine native_termination_matches(
         _ -> {
             transition psi.kind == PSI_TERM_CRASHED {
                 true -> {
-                    let m: u8 = |obs|::matches_crash_presentation_for_target(native.status, native.target_profile, native.host_profile, psi.crash_cause);
+                    let mask: u8 = |obs|::matches_crash_presentation_for_target(native.status, native.target_profile, native.host_profile, psi.crash_cause);
                     let ambig: bool8 = native.can_exit && |obs|::exit_obs_code(native.status).some;
-                    transition m == |obs|::MATCH_TRUE && ambig {
+                    transition mask == |obs|::MATCH_TRUE && ambig {
                         true -> |obs|::MATCH_UNVERIFIED,
-                        _ -> m
+                        _ -> mask
                     }
                 },
                 _ -> {
@@ -188,7 +188,7 @@ public machine native_termination_matches(
                             transition !native.can_exit {
                                 true -> |obs|::MATCH_FALSE,
                                 _ -> {
-                                    let m: u8 = |obs|::matches_host_presentation(native.status, psi.exit_code, native.is_unix_host);
+                                    let member: u8 = |obs|::matches_host_presentation(native.status, psi.exit_code, native.is_unix_host);
                                     let trap_m: u8 = |obs|::matches_crash_presentation_for_target(
                                         native.status,
                                         native.target_profile,
@@ -196,9 +196,9 @@ public machine native_termination_matches(
                                         |obs|::CRASH_TRAP
                                     );
                                     let ambig: bool8 = native.is_unix_host || returned || trap_m == |obs|::MATCH_TRUE;
-                                    transition m == |obs|::MATCH_TRUE && ambig {
+                                    transition member == |obs|::MATCH_TRUE && ambig {
                                         true -> |obs|::MATCH_UNVERIFIED,
-                                        _ -> m
+                                        _ -> member
                                     }
                                 }
                             }
@@ -224,9 +224,9 @@ public machine compare_file_observations(
             transition !psi_present {
                 true -> FileDiffResult { verdict: FILE_CMP_EQUAL, offset: 0u64 },
                 _ -> {
-                    let d: ByteDiff = first_byte_difference(psi_bytes, native_bytes);
-                    transition d.differs {
-                        true -> FileDiffResult { verdict: FILE_CMP_BYTE_DIFF, offset: d.offset },
+                    let depth: ByteDiff = first_byte_difference(psi_bytes, native_bytes);
+                    transition depth.differs {
+                        true -> FileDiffResult { verdict: FILE_CMP_BYTE_DIFF, offset: depth.offset },
                         _ -> FileDiffResult { verdict: FILE_CMP_EQUAL, offset: 0u64 }
                     }
                 }

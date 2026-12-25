@@ -15,29 +15,29 @@ use {omega}/language/core/math/seq.omg;
 
 // Reflexivity. Lean analog: `rfl`.
 machine nat_reflexive(
-    a: |nat|::Nat
+    left: |nat|::Nat
 )
-    ensures |proof|::Identity::<|nat|::Nat>(a, a) {
+    ensures |proof|::Identity::<|nat|::Nat>(left, left) {
 }
 
 // Constructor INJECTIVITY: same-case equations decompose pairwise.
 // Lean analog: `Nat.succ.injEq` / `Nat.succ_injective`.
 machine succ_injective(
-    a: |nat|::Nat,
-    b: |nat|::Nat
+    left: |nat|::Nat,
+    right: |nat|::Nat
 )
-    requires |proof|::Identity::<|nat|::Nat>(|nat|::Nat::Succ { prev: a }, |nat|::Nat::Succ { prev: b })
-    ensures |proof|::Identity::<|nat|::Nat>(a, b) {
+    requires |proof|::Identity::<|nat|::Nat>(|nat|::Nat::Succ { prev: left }, |nat|::Nat::Succ { prev: right })
+    ensures |proof|::Identity::<|nat|::Nat>(left, right) {
 }
 
 // Case DISJOINTNESS: distinct constructors of one type never equal.
 // Lean analog: `Nat.zero_ne_succ`. (Stated as a refuted requires: the
 // contradictory hypothesis discharges any conclusion -- ex falso.)
 machine zero_ne_succ(
-    a: |nat|::Nat
+    left: |nat|::Nat
 )
-    requires |proof|::Identity::<|nat|::Nat>(|nat|::Nat::Zero, |nat|::Nat::Succ { prev: a })
-    ensures |proof|::Identity::<|nat|::Nat>(a, |nat|::Nat::Succ { prev: a }) {
+    requires |proof|::Identity::<|nat|::Nat>(|nat|::Nat::Zero, |nat|::Nat::Succ { prev: left })
+    ensures |proof|::Identity::<|nat|::Nat>(left, |nat|::Nat::Succ { prev: left }) {
 }
 
 // --- Compute mode: unfolding a proof machine's definition ----------------
@@ -67,12 +67,12 @@ machine length_nil_is_zero()
 // Its inductive body never finitely unfolds for symbolic arguments, so
 // citation is the only route. Lean analog: `have h := List.length_append s t`.
 machine cite_append_length(
-    s: |seq|::Seq<u64>,
-    t: |seq|::Seq<u64>
+    slice: |seq|::Seq<u64>,
+    target: |seq|::Seq<u64>
 ) -> |nat|::Nat
-    requires |proof|::Identity::<|nat|::Nat>(|seq|::length(s), |nat|::Nat::Zero)
+    requires |proof|::Identity::<|nat|::Nat>(|seq|::length(slice), |nat|::Nat::Zero)
     ensures |proof|::Identity::<|nat|::Nat>(result, |nat|::Nat::Zero) {
-    _ = |seq|::length_append(s, t);
+    _ = |seq|::length_append(slice, target);
     transition {
         _ -> |nat|::Nat::Zero
     }

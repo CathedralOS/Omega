@@ -63,7 +63,7 @@ public machine test_floating_control_plan_validates_envelope_alignment_and_spans
         |fc|::empty_span_obligation()
     ];
     mutable seq_ids: [u64; 8];
-    let res: |fc|::FloatingControlPlanResult = |fc|::derive_floating_control_plan(
+    let outcome: |fc|::FloatingControlPlanResult = |fc|::derive_floating_control_plan(
         req,
         frame,
         @block_inst_ids[..],
@@ -77,10 +77,10 @@ public machine test_floating_control_plan_validates_envelope_alignment_and_spans
         @mutable seq_ids[..],
         0u64
     );
-    assert_true(res.error_code == |fc|::FC_OK);
-    assert_true(res.saved_slot_byte_offset == 24u64);
-    assert_true(res.save_inst_id == 10u64 && res.restore_inst_id == 40u64);
-    assert_true(res.span_count == 2u64 && res.seq_len == 3u64);
+    assert_true(outcome.error_code == |fc|::FC_OK);
+    assert_true(outcome.saved_slot_byte_offset == 24u64);
+    assert_true(outcome.save_inst_id == 10u64 && outcome.restore_inst_id == 40u64);
+    assert_true(outcome.span_count == 2u64 && outcome.seq_len == 3u64);
     assert_true(spans[0u64].kind == |fc|::SPAN_BEFORE && spans[0u64].first_inst_id == 10u64 && spans[0u64].second_inst_id == 20u64);
     assert_true(spans[1u64].kind == |fc|::SPAN_CONTIGUOUS_RANGE && spans[1u64].range_len == 3u64);
     assert_true(seq_ids[0u64] == 20u64 && seq_ids[1u64] == 30u64 && seq_ids[2u64] == 40u64);
@@ -2370,8 +2370,8 @@ public machine test_foreign_call_durable_homes_and_producer_resolution()
     ];
     mutable scratch: [|fct|::DurableProducerCandidate; 4] = cands;
     mutable offsets: [|fct|::DurableHomeOffset; 4];
-    let res: |fct|::DurableHomeLayoutResult = |fct|::compute_durable_home_offsets(@cands[..], @mutable scratch[..], @mutable offsets[..]);
-    assert_true(res.ok && res.count == 3u64 && res.total_bytes == 28u32);
+    let outcome: |fct|::DurableHomeLayoutResult = |fct|::compute_durable_home_offsets(@cands[..], @mutable scratch[..], @mutable offsets[..]);
+    assert_true(outcome.ok && outcome.count == 3u64 && outcome.total_bytes == 28u32);
     assert_true(offsets[0u64].operation_id == 100u64 && offsets[0u64].byte_offset == 0u32);
     assert_true(offsets[1u64].operation_id == 200u64 && offsets[1u64].byte_offset == 8u32);
     assert_true(offsets[2u64].operation_id == 300u64 && offsets[2u64].byte_offset == 16u32);

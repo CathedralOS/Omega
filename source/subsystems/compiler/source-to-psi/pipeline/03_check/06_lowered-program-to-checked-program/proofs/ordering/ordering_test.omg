@@ -93,7 +93,7 @@ public machine test_shifted_chain_and_equality_reversal()
         relation: |po|::REL_LESS_THAN,
         fact_index: 99u64
     };
-    let r1: |po|::SearchResult = |po|::meet_at_zero_search(
+    let second_value: |po|::SearchResult = |po|::meet_at_zero_search(
         @out_offsets[..],
         @out_edges[..],
         @in_offsets[..],
@@ -112,9 +112,9 @@ public machine test_shifted_chain_and_equality_reversal()
         @mutable back_steps[..],
         @mutable cycle_scratch[..]
     );
-    assert_true(r1.kind == |po|::SEARCH_PATH);
-    assert_true(r1.step_count == 2u64);
-    assert_true(r1.distance == 6i64);
+    assert_true(second_value.kind == |po|::SEARCH_PATH);
+    assert_true(second_value.step_count == 2u64);
+    assert_true(second_value.distance == 6i64);
     assert_true(out_steps[0u64].fact_or_subject == 0u64);
     assert_true(!out_steps[0u64].reverse);
     assert_true(out_steps[1u64].fact_or_subject == 1u64);
@@ -377,7 +377,7 @@ public machine test_positive_cycle_contradiction()
 
     assert_true(meta.positive_start_count <= 8u64);
     assert_true(meta.active_subject_count <= 4u64);
-    let c: |po|::SearchResult = |po|::contradiction_search(
+    let count: |po|::SearchResult = |po|::contradiction_search(
         @out_offsets[..],
         @out_edges[..],
         @carriers[..],
@@ -395,8 +395,8 @@ public machine test_positive_cycle_contradiction()
         @mutable out_steps[..],
         @mutable cycle_scratch[..]
     );
-    assert_true(c.kind == |po|::SEARCH_CYCLE);
-    assert_true(c.step_count == 3u64);
+    assert_true(count.kind == |po|::SEARCH_CYCLE);
+    assert_true(count.step_count == 3u64);
 
     // Carrier-bound contradiction: x: u8 (0..=255) and 300 <= x (Zero -> x weight +300; x -> Zero weight -255 => +45 cycle!).
     let raw_carrier_contra: [|po|::OrderEdge; 1] = [|po|::OrderEdge { left: |po|::Endpoint { subject: |po|::SUBJECT_ZERO, offset: 300i64 }, right: |po|::Endpoint { subject: 1u64, offset: 0i64 }, relation: |po|::REL_LESS_OR_EQUAL, fact_index: 42u64, }];
@@ -559,7 +559,7 @@ public machine test_counterexample_and_weighted_projection()
     assert_true(seeded.edge_count == 4u64);
 
     // Premise: count >= 10 (i.e. 10 <= count) and rest <= 50.
-    let p1: |ce|::EdgePushResult = |ce|::add_atom_edges(
+    let second_param: |ce|::EdgePushResult = |ce|::add_atom_edges(
         @mutable edges[..],
         seeded.edge_count,
         3u64,
@@ -569,11 +569,11 @@ public machine test_counterexample_and_weighted_projection()
             relation: |ce|::ATOM_LESS_OR_EQUAL
         }
     );
-    assert_true(p1.ok);
-    assert_true(p1.edge_count <= 16u64);
+    assert_true(second_param.ok);
+    assert_true(second_param.edge_count <= 16u64);
     let p2: |ce|::EdgePushResult = |ce|::add_atom_edges(
         @mutable edges[..],
-        p1.edge_count,
+        second_param.edge_count,
         3u64,
         |ce|::OrderAtom {
             left: |ce|::OrderTerm { node: 1u64, offset: 0i64 },
@@ -910,8 +910,8 @@ machine relax_reverse_subjects_loop(
         true -> {},
         false -> {
             let subject: u64 = remaining;
-            let r1: |po|::DistanceRelaxOutcome = |po|::small_distance_relax(table, overflow_slots, subject, 10i64);
-            assert_true(r1.was_new && r1.improved);
+            let second_value: |po|::DistanceRelaxOutcome = |po|::small_distance_relax(table, overflow_slots, subject, 10i64);
+            assert_true(second_value.was_new && second_value.improved);
             let r2: |po|::DistanceRelaxOutcome = |po|::small_distance_relax(table, overflow_slots, subject, 8i64);
             assert_true(!r2.was_new && !r2.improved);
             let r3: |po|::DistanceRelaxOutcome = |po|::small_distance_relax(table, overflow_slots, subject, 15i64);

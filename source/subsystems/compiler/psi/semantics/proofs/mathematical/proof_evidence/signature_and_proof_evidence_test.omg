@@ -32,16 +32,16 @@ machine assert_check(
 }
 
 machine fill_u32_const(
-    buf: @mutable [u32],
-    val: u32,
-    idx: u64
+    buffer: @mutable [u32],
+    value: u32,
+    index: u64
 )
-    requires idx <= buf.length
-    terminates by buf.length - idx {
-    transition idx < buf.length {
+    requires index <= buffer.length
+    terminates by buffer.length - index {
+    transition index < buffer.length {
         true -> {
-            buf[idx] = val;
-            fill_u32_const(buf, val, idx + 1u64)
+            buffer[index] = value;
+            fill_u32_const(buffer, value, index + 1u64)
         },
         _ -> {}
     }
@@ -49,17 +49,17 @@ machine fill_u32_const(
 
 machine fill_fst_chain_300(
     terms: @mutable [|tw|::TermNode],
-    idx: u64
+    index: u64
 )
-    requires terms.length == 300u64 && idx >= 2u64 && idx <= 300u64
-    terminates by 300u64 - idx {
-    transition idx < 300u64 {
+    requires terms.length == 300u64 && index >= 2u64 && index <= 300u64
+    terminates by 300u64 - index {
+    transition index < 300u64 {
         true -> {
-            let prev: u32 = match idx == 2u64 {
+            let prev: u32 = match index == 2u64 {
                 true -> 0u32,
-                _ -> (idx - 1u64) as u32
+                _ -> (index - 1u64) as u32
             };
-            terms[idx] = |tw|::TermNode {
+            terms[index] = |tw|::TermNode {
                 tag: |tw|::TERM_FST,
                 payload: 0u32,
                 c0: prev,
@@ -67,7 +67,7 @@ machine fill_fst_chain_300(
                 c2: 0u32,
                 c3: 0u32
             };
-            fill_fst_chain_300(terms, idx + 1u64)
+            fill_fst_chain_300(terms, index + 1u64)
         },
         _ -> {}
     }

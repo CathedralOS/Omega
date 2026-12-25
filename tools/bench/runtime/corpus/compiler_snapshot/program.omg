@@ -1166,118 +1166,118 @@ public data TraitAncestorList [copy] {
 // --- FNV-1a 64-bit span hashing & open-addressed lookup helpers (D13) ---
 
 public machine fnv1a_span(
-    src: @[u8],
+    source: @[u8],
     start: u64,
-    len: u64
+    byte_length: u64
 ) -> u64
     terminates? {
-    transition len {
+    transition byte_length {
         1 ->
-            match start < src.length {
-                true -> h1(src, start),
+            match start < source.length {
+                true -> h1(source, start),
                 _ -> 14695981039346656037
             },
         2 ->
-            match start < 1000000000 && start + 2 <= src.length {
-                true -> h2(src, start),
+            match start < 1000000000 && start + 2 <= source.length {
+                true -> h2(source, start),
                 _ -> 14695981039346656037
             },
         3 ->
-            match start < 1000000000 && start + 3 <= src.length {
-                true -> h3(src, start),
+            match start < 1000000000 && start + 3 <= source.length {
+                true -> h3(source, start),
                 _ -> 14695981039346656037
             },
         4 ->
-            match start < 1000000000 && start + 4 <= src.length {
-                true -> h4(src, start),
+            match start < 1000000000 && start + 4 <= source.length {
+                true -> h4(source, start),
                 _ -> 14695981039346656037
             },
         0 -> 14695981039346656037,
         _ ->
-            match start <= src.length && len <= src.length - start {
-                true -> step(src, start, len, 0, 14695981039346656037),
+            match start <= source.length && byte_length <= source.length - start {
+                true -> step(source, start, byte_length, 0, 14695981039346656037),
                 _ -> 14695981039346656037
             }
     }
 
     machine h1(
-        src: @[u8],
-        s: u64
+        source: @[u8],
+        slice: u64
     ) -> u64
-        requires s < src.length
+        requires slice < source.length
         terminates? {
-        let p: u64 in |numeric_policy|::Wrapping = 1099511628211u64 as + |numeric_policy|::Wrapping;
-        let x0: u64 in |numeric_policy|::Wrapping = (14695981039346656037u64 ^ (src[s] as u64)) as + |numeric_policy|::Wrapping;
-        (x0 * p) as - |numeric_policy|::Wrapping
+        let position: u64 in |numeric_policy|::Wrapping = 1099511628211u64 as + |numeric_policy|::Wrapping;
+        let x0: u64 in |numeric_policy|::Wrapping = (14695981039346656037u64 ^ (source[slice] as u64)) as + |numeric_policy|::Wrapping;
+        (x0 * position) as - |numeric_policy|::Wrapping
     }
 
     machine h2(
-        src: @[u8],
-        s: u64
+        source: @[u8],
+        slice: u64
     ) -> u64
-        requires s < 1000000000, s + 2 <= src.length
+        requires slice < 1000000000, slice + 2 <= source.length
         terminates? {
-        let p: u64 in |numeric_policy|::Wrapping = 1099511628211u64 as + |numeric_policy|::Wrapping;
-        let h0: u64 = (((14695981039346656037u64 ^ (src[s] as u64)) as + |numeric_policy|::Wrapping) * p) as - |numeric_policy|::Wrapping;
-        (((h0 ^ (src[s + 1] as u64)) as + |numeric_policy|::Wrapping) * p) as - |numeric_policy|::Wrapping
+        let position: u64 in |numeric_policy|::Wrapping = 1099511628211u64 as + |numeric_policy|::Wrapping;
+        let h0: u64 = (((14695981039346656037u64 ^ (source[slice] as u64)) as + |numeric_policy|::Wrapping) * position) as - |numeric_policy|::Wrapping;
+        (((h0 ^ (source[slice + 1] as u64)) as + |numeric_policy|::Wrapping) * position) as - |numeric_policy|::Wrapping
     }
 
     machine h3(
-        src: @[u8],
-        s: u64
+        source: @[u8],
+        slice: u64
     ) -> u64
-        requires s < 1000000000, s + 3 <= src.length
+        requires slice < 1000000000, slice + 3 <= source.length
         terminates? {
-        let p: u64 in |numeric_policy|::Wrapping = 1099511628211u64 as + |numeric_policy|::Wrapping;
-        let h0: u64 = (((14695981039346656037u64 ^ (src[s] as u64)) as + |numeric_policy|::Wrapping) * p) as - |numeric_policy|::Wrapping;
-        let h1: u64 = (((h0 ^ (src[s + 1] as u64)) as + |numeric_policy|::Wrapping) * p) as - |numeric_policy|::Wrapping;
-        (((h1 ^ (src[s + 2] as u64)) as + |numeric_policy|::Wrapping) * p) as - |numeric_policy|::Wrapping
+        let position: u64 in |numeric_policy|::Wrapping = 1099511628211u64 as + |numeric_policy|::Wrapping;
+        let h0: u64 = (((14695981039346656037u64 ^ (source[slice] as u64)) as + |numeric_policy|::Wrapping) * position) as - |numeric_policy|::Wrapping;
+        let h1: u64 = (((h0 ^ (source[slice + 1] as u64)) as + |numeric_policy|::Wrapping) * position) as - |numeric_policy|::Wrapping;
+        (((h1 ^ (source[slice + 2] as u64)) as + |numeric_policy|::Wrapping) * position) as - |numeric_policy|::Wrapping
     }
 
     machine h4(
-        src: @[u8],
-        s: u64
+        source: @[u8],
+        slice: u64
     ) -> u64
-        requires s < 1000000000, s + 4 <= src.length
+        requires slice < 1000000000, slice + 4 <= source.length
         terminates? {
-        let p: u64 in |numeric_policy|::Wrapping = 1099511628211u64 as + |numeric_policy|::Wrapping;
-        let h0: u64 = (((14695981039346656037u64 ^ (src[s] as u64)) as + |numeric_policy|::Wrapping) * p) as - |numeric_policy|::Wrapping;
-        let h1: u64 = (((h0 ^ (src[s + 1] as u64)) as + |numeric_policy|::Wrapping) * p) as - |numeric_policy|::Wrapping;
-        let h2: u64 = (((h1 ^ (src[s + 2] as u64)) as + |numeric_policy|::Wrapping) * p) as - |numeric_policy|::Wrapping;
-        (((h2 ^ (src[s + 3] as u64)) as + |numeric_policy|::Wrapping) * p) as - |numeric_policy|::Wrapping
+        let position: u64 in |numeric_policy|::Wrapping = 1099511628211u64 as + |numeric_policy|::Wrapping;
+        let h0: u64 = (((14695981039346656037u64 ^ (source[slice] as u64)) as + |numeric_policy|::Wrapping) * position) as - |numeric_policy|::Wrapping;
+        let h1: u64 = (((h0 ^ (source[slice + 1] as u64)) as + |numeric_policy|::Wrapping) * position) as - |numeric_policy|::Wrapping;
+        let h2: u64 = (((h1 ^ (source[slice + 2] as u64)) as + |numeric_policy|::Wrapping) * position) as - |numeric_policy|::Wrapping;
+        (((h2 ^ (source[slice + 3] as u64)) as + |numeric_policy|::Wrapping) * position) as - |numeric_policy|::Wrapping
     }
 
     machine step(
-        src: @[u8],
+        source: @[u8],
         start: u64,
-        len: u64,
-        i: u64,
-        h: u64
+        byte_length: u64,
+        index: u64,
+        handle: u64
     ) -> u64
-        requires start <= src.length, len <= src.length - start, i < len
+        requires start <= source.length, byte_length <= source.length - start, index < byte_length
         terminates? {
-        let x: u64 in |numeric_policy|::Wrapping = (h ^ (src[start + i] as u64)) as + |numeric_policy|::Wrapping;
-        let p: u64 in |numeric_policy|::Wrapping = 1099511628211u64 as + |numeric_policy|::Wrapping;
-        let nh: u64 = (x * p) as - |numeric_policy|::Wrapping;
-        transition i + 1 < len {
-            true -> step(src, start, len, i + 1, nh),
+        let first_value: u64 in |numeric_policy|::Wrapping = (handle ^ (source[start + index] as u64)) as + |numeric_policy|::Wrapping;
+        let position: u64 in |numeric_policy|::Wrapping = 1099511628211u64 as + |numeric_policy|::Wrapping;
+        let nh: u64 = (first_value * position) as - |numeric_policy|::Wrapping;
+        transition index + 1 < byte_length {
+            true -> step(source, start, byte_length, index + 1, nh),
             _ -> nh
         }
     }
 }
 
 public machine fnv1a_mix_u64(
-    h: u64,
-    v: u64
+    handle: u64,
+    value: u64
 ) -> u64
     terminates? {
-    let x: u64 in |numeric_policy|::Wrapping = (h ^ v) as + |numeric_policy|::Wrapping;
-    let p: u64 in |numeric_policy|::Wrapping = 1099511628211u64 as + |numeric_policy|::Wrapping;
-    (x * p) as - |numeric_policy|::Wrapping
+    let first_value: u64 in |numeric_policy|::Wrapping = (handle ^ value) as + |numeric_policy|::Wrapping;
+    let position: u64 in |numeric_policy|::Wrapping = 1099511628211u64 as + |numeric_policy|::Wrapping;
+    (first_value * position) as - |numeric_policy|::Wrapping
 }
 
 machine spans_equal_arena(
-    src: @[u8],
+    source: @[u8],
     a_s: u64,
     a_l: u64,
     b_s: u64,
@@ -1285,153 +1285,153 @@ machine spans_equal_arena(
 ) -> bool8
     terminates? {
     transition a_l == b_l {
-        true -> eq_len(src, a_s, b_s, a_l),
+        true -> eq_len(source, a_s, b_s, a_l),
         _ -> false
     }
 
     machine eq_len(
-        src: @[u8],
+        source: @[u8],
         a_s: u64,
         b_s: u64,
-        len: u64
+        byte_length: u64
     ) -> bool8
         terminates? {
-        transition len {
+        transition byte_length {
             1 ->
-                match a_s < src.length && b_s < src.length {
-                    true -> eq1(src, a_s, b_s),
+                match a_s < source.length && b_s < source.length {
+                    true -> eq1(source, a_s, b_s),
                     _ -> false
                 },
             2 ->
-                match a_s < 1000000000 && b_s < 1000000000 && a_s + 2 <= src.length && b_s + 2 <= src.length {
-                    true -> eq2(src, a_s, b_s),
+                match a_s < 1000000000 && b_s < 1000000000 && a_s + 2 <= source.length && b_s + 2 <= source.length {
+                    true -> eq2(source, a_s, b_s),
                     _ -> false
                 },
             3 ->
-                match a_s < 1000000000 && b_s < 1000000000 && a_s + 3 <= src.length && b_s + 3 <= src.length {
-                    true -> eq3(src, a_s, b_s),
+                match a_s < 1000000000 && b_s < 1000000000 && a_s + 3 <= source.length && b_s + 3 <= source.length {
+                    true -> eq3(source, a_s, b_s),
                     _ -> false
                 },
             4 ->
-                match a_s < 1000000000 && b_s < 1000000000 && a_s + 4 <= src.length && b_s + 4 <= src.length {
-                    true -> eq4(src, a_s, b_s),
+                match a_s < 1000000000 && b_s < 1000000000 && a_s + 4 <= source.length && b_s + 4 <= source.length {
+                    true -> eq4(source, a_s, b_s),
                     _ -> false
                 },
             0 -> true,
             _ ->
-                match a_s <= src.length && len <= src.length - a_s && b_s <= src.length && len <= src.length - b_s {
-                    true -> step(src, a_s, b_s, len, 0),
+                match a_s <= source.length && byte_length <= source.length - a_s && b_s <= source.length && byte_length <= source.length - b_s {
+                    true -> step(source, a_s, b_s, byte_length, 0),
                     _ -> false
                 }
         }
     }
 
     machine eq1(
-        src: @[u8],
-        a: u64,
-        b: u64
+        source: @[u8],
+        left: u64,
+        right: u64
     ) -> bool8
-        requires a < src.length, b < src.length
+        requires left < source.length, right < source.length
         terminates? {
-        src[a] == src[b]
+        source[left] == source[right]
     }
 
     machine eq2(
-        src: @[u8],
-        a: u64,
-        b: u64
+        source: @[u8],
+        left: u64,
+        right: u64
     ) -> bool8
-        requires a < 1000000000, b < 1000000000, a + 2 <= src.length, b + 2 <= src.length
+        requires left < 1000000000, right < 1000000000, left + 2 <= source.length, right + 2 <= source.length
         terminates? {
-        src[a] == src[b] && src[a + 1] == src[b + 1]
+        source[left] == source[right] && source[left + 1] == source[right + 1]
     }
 
     machine eq3(
-        src: @[u8],
-        a: u64,
-        b: u64
+        source: @[u8],
+        left: u64,
+        right: u64
     ) -> bool8
-        requires a < 1000000000, b < 1000000000, a + 3 <= src.length, b + 3 <= src.length
+        requires left < 1000000000, right < 1000000000, left + 3 <= source.length, right + 3 <= source.length
         terminates? {
-        src[a] == src[b] && src[a + 1] == src[b + 1] && src[a + 2] == src[b + 2]
+        source[left] == source[right] && source[left + 1] == source[right + 1] && source[left + 2] == source[right + 2]
     }
 
     machine eq4(
-        src: @[u8],
-        a: u64,
-        b: u64
+        source: @[u8],
+        left: u64,
+        right: u64
     ) -> bool8
-        requires a < 1000000000, b < 1000000000, a + 4 <= src.length, b + 4 <= src.length
+        requires left < 1000000000, right < 1000000000, left + 4 <= source.length, right + 4 <= source.length
         terminates? {
-        src[a] == src[b] && src[a + 1] == src[b + 1] && src[a + 2] == src[b + 2] && src[a + 3] == src[b + 3]
+        source[left] == source[right] && source[left + 1] == source[right + 1] && source[left + 2] == source[right + 2] && source[left + 3] == source[right + 3]
     }
 
     machine step(
-        src: @[u8],
+        source: @[u8],
         a_s: u64,
         b_s: u64,
-        len: u64,
-        i: u64
+        byte_length: u64,
+        index: u64
     ) -> bool8
-        requires a_s <= src.length, len <= src.length - a_s, b_s <= src.length, len <= src.length - b_s, i < len
+        requires a_s <= source.length, byte_length <= source.length - a_s, b_s <= source.length, byte_length <= source.length - b_s, index < byte_length
         terminates? {
         transition {
-            src[a_s + i] != src[b_s + i] -> false,
-            i + 1 < len -> step(src, a_s, b_s, len, i + 1),
+            source[a_s + index] != source[b_s + index] -> false,
+            index + 1 < byte_length -> step(source, a_s, b_s, byte_length, index + 1),
             _ -> true
         }
     }
 }
 
 machine decl_is_dup(
-    src: @[u8],
+    source: @[u8],
     prog: @ProgramArena,
-    d: Decl,
-    cur: u64
+    declaration: Decl,
+    current: u64
 ) -> bool8
     terminates? {
-    transition cur > 0 && cur < 512 {
-        true -> do_chk(src, prog, d, cur),
+    transition current > 0 && current < 512 {
+        true -> do_chk(source, prog, declaration, current),
         _ -> false
     }
 
     machine do_chk(
-        src: @[u8],
+        source: @[u8],
         prog: @ProgramArena,
-        d: Decl,
-        cur: u64
+        declaration: Decl,
+        current: u64
     ) -> bool8
-        requires cur < 512
+        requires current < 512
         terminates? {
-        let ex: Decl = prog.decls[cur];
-        let base_eq: bool8 = ex.parent_decl == d.parent_decl && ex.file_id == d.file_id && ex.kind == d.kind && spans_equal_arena(
-            src,
+        let ex: Decl = prog.decls[current];
+        let base_eq: bool8 = ex.parent_decl == declaration.parent_decl && ex.file_id == declaration.file_id && ex.kind == declaration.kind && spans_equal_arena(
+            source,
             ex.name_start,
             ex.name_len,
-            d.name_start,
-            d.name_len
+            declaration.name_start,
+            declaration.name_len
         );
-        transition base_eq && d.kind == DECL_DOMAIN {
-            true -> same_dom_carrier(src, prog, ex.const_val, d.const_val),
+        transition base_eq && declaration.kind == DECL_DOMAIN {
+            true -> same_dom_carrier(source, prog, ex.const_val, declaration.const_val),
             _ -> base_eq
         }
     }
 
     machine same_dom_carrier(
-        src: @[u8],
+        source: @[u8],
         prog: @ProgramArena,
         b1: u64,
         b2: u64
     ) -> bool8
         terminates? {
         transition b1 >= 4 && b1 < 64 && b2 >= 4 && b2 < 64 {
-            true -> cmp_carriers(src, prog, b1, b2),
+            true -> cmp_carriers(source, prog, b1, b2),
             _ -> true
         }
     }
 
     machine cmp_carriers(
-        src: @[u8],
+        source: @[u8],
         prog: @ProgramArena,
         b1: u64,
         b2: u64
@@ -1440,14 +1440,14 @@ machine decl_is_dup(
         terminates? {
         let d1: DomainEntry = prog.domains[b1];
         let d2: DomainEntry = prog.domains[b2];
-        spans_equal_arena(src, d1.carrier_start, d1.carrier_len, d2.carrier_start, d2.carrier_len)
+        spans_equal_arena(source, d1.carrier_start, d1.carrier_len, d2.carrier_start, d2.carrier_len)
     }
 }
 
 machine decl_matches_query(
-    src: @[u8],
+    source: @[u8],
     prog: @ProgramArena,
-    cur: u64,
+    current: u64,
     parent_decl: u64,
     file_id: u64,
     want_kind: u8,
@@ -1456,15 +1456,15 @@ machine decl_matches_query(
     name_l: u64
 ) -> bool8
     terminates? {
-    transition cur > 0 && cur <= prog.decl_count && cur < 512 {
-        true -> do_m(src, prog, cur, parent_decl, file_id, want_kind, require_pub, name_s, name_l),
+    transition current > 0 && current <= prog.decl_count && current < 512 {
+        true -> do_m(source, prog, current, parent_decl, file_id, want_kind, require_pub, name_s, name_l),
         _ -> false
     }
 
     machine do_m(
-        src: @[u8],
+        source: @[u8],
         prog: @ProgramArena,
-        cur: u64,
+        current: u64,
         parent_decl: u64,
         file_id: u64,
         want_kind: u8,
@@ -1472,71 +1472,77 @@ machine decl_matches_query(
         name_s: u64,
         name_l: u64
     ) -> bool8
-        requires cur < 512
+        requires current < 512
         terminates? {
-        let d: Decl = prog.decls[cur];
-        let pub_ok: bool8 = !require_pub || (d.flags & FLAG_PUBLIC) != 0;
-        let fid_ok: bool8 = file_id == 0 || d.file_id == file_id;
-        let kind_ok: bool8 = want_kind == 0 || d.kind == want_kind;
-        d.parent_decl == parent_decl && kind_ok && fid_ok && pub_ok && spans_equal_arena(src, d.name_start, d.name_len, name_s, name_l)
+        let declaration: Decl = prog.decls[current];
+        let pub_ok: bool8 = !require_pub || (declaration.flags & FLAG_PUBLIC) != 0;
+        let fid_ok: bool8 = file_id == 0 || declaration.file_id == file_id;
+        let kind_ok: bool8 = want_kind == 0 || declaration.kind == want_kind;
+        declaration.parent_decl == parent_decl && kind_ok && fid_ok && pub_ok && spans_equal_arena(
+            source,
+            declaration.name_start,
+            declaration.name_len,
+            name_s,
+            name_l
+        )
     }
 }
 
 public machine index_decl(
-    src: @[u8],
+    source: @[u8],
     prog: @mutable ProgramArena,
     did: u64
 ) -> bool8
     terminates? {
     transition did > 0 && did <= prog.decl_count && did < 512 {
-        true -> start_ins(src, prog, did),
+        true -> start_ins(source, prog, did),
         _ -> false
     }
 
     machine start_ins(
-        src: @[u8],
+        source: @[u8],
         prog: @mutable ProgramArena,
         did: u64
     ) -> bool8
         requires did < 512
         terminates? {
-        let d: Decl = prog.decls[did];
-        let h: u64 = fnv1a_mix_u64(fnv1a_span(src, d.name_start, d.name_len), d.parent_decl);
-        walk(src, prog, did, d, h & 1023, 0)
+        let declaration: Decl = prog.decls[did];
+        let handle: u64 = fnv1a_mix_u64(fnv1a_span(source, declaration.name_start, declaration.name_len), declaration.parent_decl);
+        walk(source, prog, did, declaration, handle & 1023, 0)
     }
 
     machine walk(
-        src: @[u8],
+        source: @[u8],
         prog: @mutable ProgramArena,
         did: u64,
-        d: Decl,
+        declaration: Decl,
         slot: u64,
         steps: u64
     ) -> bool8
         requires did < 512, slot < 1024
         terminates? {
         transition steps < 1024 {
-            true -> step(src, prog, did, d, slot, steps),
-            _ -> fail_program(prog, d.name_start)
+            true -> step(source, prog, did, declaration, slot, steps),
+            _ -> fail_program(prog, declaration.name_start)
         }
     }
 
     machine step(
-        src: @[u8],
+        source: @[u8],
         prog: @mutable ProgramArena,
         did: u64,
-        d: Decl,
+        declaration: Decl,
         slot: u64,
         steps: u64
     ) -> bool8
         requires did < 512, slot < 1024, steps < 1024
         terminates? {
-        let cur: u64 = prog.decl_buckets[slot] as u64;
+        let current: u64 = prog.decl_buckets[slot] as u64;
         transition {
-            cur == 0 -> write_b(prog, did, slot),
-            cur < 512 && decl_is_dup(src, prog, d, cur) -> fail_program(prog, d.name_start),
-            cur < 512 -> walk(src, prog, did, d, (slot + 1) & 1023, steps + 1),
-            _ -> fail_program(prog, d.name_start)
+            current == 0 -> write_b(prog, did, slot),
+            current < 512 && decl_is_dup(source, prog, declaration, current) -> fail_program(prog, declaration.name_start),
+            current < 512 -> walk(source, prog, did, declaration, (slot + 1) & 1023, steps + 1),
+            _ -> fail_program(prog, declaration.name_start)
         }
     }
 
@@ -1561,7 +1567,7 @@ public machine index_decl(
 }
 
 public machine lookup_decl_scoped(
-    src: @[u8],
+    source: @[u8],
     prog: @ProgramArena,
     parent_decl: u64,
     file_id: u64,
@@ -1571,11 +1577,11 @@ public machine lookup_decl_scoped(
     name_l: u64
 ) -> u64
     terminates? {
-    let h: u64 = fnv1a_mix_u64(fnv1a_span(src, name_s, name_l), parent_decl);
-    walk(src, prog, parent_decl, file_id, want_kind, require_pub, name_s, name_l, h & 1023, 0)
+    let handle: u64 = fnv1a_mix_u64(fnv1a_span(source, name_s, name_l), parent_decl);
+    walk(source, prog, parent_decl, file_id, want_kind, require_pub, name_s, name_l, handle & 1023, 0)
 
     machine walk(
-        src: @[u8],
+        source: @[u8],
         prog: @ProgramArena,
         parent_decl: u64,
         file_id: u64,
@@ -1589,13 +1595,13 @@ public machine lookup_decl_scoped(
         requires slot < 1024
         terminates? {
         transition steps < 1024 {
-            true -> step(src, prog, parent_decl, file_id, want_kind, require_pub, name_s, name_l, slot, steps),
+            true -> step(source, prog, parent_decl, file_id, want_kind, require_pub, name_s, name_l, slot, steps),
             _ -> 0
         }
     }
 
     machine step(
-        src: @[u8],
+        source: @[u8],
         prog: @ProgramArena,
         parent_decl: u64,
         file_id: u64,
@@ -1608,11 +1614,11 @@ public machine lookup_decl_scoped(
     ) -> u64
         requires slot < 1024, steps < 1024
         terminates? {
-        let cur: u64 = prog.decl_buckets[slot] as u64;
+        let current: u64 = prog.decl_buckets[slot] as u64;
         transition {
-            cur == 0 -> 0,
-            decl_matches_query(src, prog, cur, parent_decl, file_id, want_kind, require_pub, name_s, name_l) -> cur,
-            cur < 512 -> walk(src, prog, parent_decl, file_id, want_kind, require_pub, name_s, name_l, (slot + 1) & 1023, steps + 1),
+            current == 0 -> 0,
+            decl_matches_query(source, prog, current, parent_decl, file_id, want_kind, require_pub, name_s, name_l) -> current,
+            current < 512 -> walk(source, prog, parent_decl, file_id, want_kind, require_pub, name_s, name_l, (slot + 1) & 1023, steps + 1),
             _ -> 0
         }
     }
@@ -1633,7 +1639,7 @@ public machine seed_builtin_types(
     prog: @mutable ProgramArena
 )
     terminates? {
-    let np: u8 = TYF_NO_PADDING;
+    let param_count: u8 = TYF_NO_PADDING;
     let np_all: u8 = TYF_NO_PADDING | TYF_ALL_BITS_VALID;
     // Pre-seeded builtin TypeIds 1..=26 (matching arena/flat_ir.omg TY_* constants):
     prog.types[1] = TypeEntry {
@@ -1652,7 +1658,7 @@ public machine seed_builtin_types(
     prog.types[2] = TypeEntry {
         kind: TYK_PRIM,
         flags: TYF_BOOL,
-        layout_flags: np,
+        layout_flags: param_count,
         copy_kind: COPY_COPY,
         lifetime_id: 0,
         elem_ty: 0,
@@ -1717,7 +1723,7 @@ public machine seed_builtin_types(
     prog.types[7] = TypeEntry {
         kind: TYK_BORROW,
         flags: 0,
-        layout_flags: np,
+        layout_flags: param_count,
         copy_kind: COPY_COPY,
         lifetime_id: 0,
         elem_ty: 0,
@@ -1730,7 +1736,7 @@ public machine seed_builtin_types(
     prog.types[8] = TypeEntry {
         kind: TYK_BORROW,
         flags: TYF_MUT,
-        layout_flags: np,
+        layout_flags: param_count,
         copy_kind: COPY_AFFINE,
         lifetime_id: 0,
         elem_ty: 0,
@@ -1756,7 +1762,7 @@ public machine seed_builtin_types(
     prog.types[10] = TypeEntry {
         kind: TYK_SLICE,
         flags: 0,
-        layout_flags: np,
+        layout_flags: param_count,
         copy_kind: COPY_COPY,
         lifetime_id: 0,
         elem_ty: 0,
@@ -1860,7 +1866,7 @@ public machine seed_builtin_types(
     prog.types[18] = TypeEntry {
         kind: TYK_BORROW,
         flags: TYF_WRITE,
-        layout_flags: np,
+        layout_flags: param_count,
         copy_kind: COPY_AFFINE,
         lifetime_id: 0,
         elem_ty: 0,
@@ -1977,7 +1983,7 @@ public machine seed_builtin_types(
     prog.types[27] = TypeEntry {
         kind: TYK_REFLECT_DESC,
         flags: 0,
-        layout_flags: np,
+        layout_flags: param_count,
         copy_kind: COPY_COPY,
         lifetime_id: 0,
         elem_ty: 0,
@@ -1990,7 +1996,7 @@ public machine seed_builtin_types(
     prog.types[28] = TypeEntry {
         kind: TYK_REFLECT_DESC,
         flags: 0,
-        layout_flags: np,
+        layout_flags: param_count,
         copy_kind: COPY_COPY,
         lifetime_id: 0,
         elem_ty: 0,
@@ -2003,7 +2009,7 @@ public machine seed_builtin_types(
     prog.types[29] = TypeEntry {
         kind: TYK_REFLECT_DESC,
         flags: 0,
-        layout_flags: np,
+        layout_flags: param_count,
         copy_kind: COPY_COPY,
         lifetime_id: 0,
         elem_ty: 0,
@@ -2029,7 +2035,7 @@ public machine seed_builtin_types(
     prog.types[31] = TypeEntry {
         kind: TYK_REFLECT_DESC,
         flags: 0,
-        layout_flags: np,
+        layout_flags: param_count,
         copy_kind: COPY_COPY,
         lifetime_id: 0,
         elem_ty: 0,
@@ -2043,12 +2049,12 @@ public machine seed_builtin_types(
 }
 
 machine type_entry_eq(
-    a: TypeEntry,
-    b: TypeEntry
+    left: TypeEntry,
+    right: TypeEntry
 ) -> bool8
     terminates? {
-    a.kind == b.kind && a.flags == b.flags && a.copy_kind == b.copy_kind && a.lifetime_id == b.lifetime_id && a.elem_ty == b.elem_ty && a.decl_id == b.decl_id
-        && a.array_len == b.array_len && a.bit_width == b.bit_width
+    left.kind == right.kind && left.flags == right.flags && left.copy_kind == right.copy_kind && left.lifetime_id == right.lifetime_id && left.elem_ty == right.elem_ty
+        && left.decl_id == right.decl_id && left.array_len == right.array_len && left.bit_width == right.bit_width
 }
 
 // Intern a structural TypeEntry into prog.types[1..=255] (2-state scan).
@@ -2074,11 +2080,11 @@ public machine intern_type(
     machine walk(
         prog: @mutable ProgramArena,
         entry: TypeEntry,
-        i: u64
+        index: u64
     ) -> u16
         terminates? {
-        transition i <= prog.type_count && i < 256 {
-            true -> step(prog, entry, i),
+        transition index <= prog.type_count && index < 256 {
+            true -> step(prog, entry, index),
             _ -> append(prog, entry)
         }
     }
@@ -2086,13 +2092,13 @@ public machine intern_type(
     machine step(
         prog: @mutable ProgramArena,
         entry: TypeEntry,
-        i: u64
+        index: u64
     ) -> u16
-        requires i < 256
+        requires index < 256
         terminates? {
-        transition type_entry_eq(prog.types[i], entry) {
-            true -> (i as u16),
-            _ -> walk(prog, entry, i + 1)
+        transition type_entry_eq(prog.types[index], entry) {
+            true -> (index as u16),
+            _ -> walk(prog, entry, index + 1)
         }
     }
 
@@ -2136,36 +2142,36 @@ public machine reset_effects(
 
     machine clear_eff(
         eff: @mutable EffectTable,
-        i: u64,
-        lim: u64
+        index: u64,
+        limit: u64
     )
         terminates? {
-        transition i <= lim && i < 512 {
-            true -> step_e(eff, i, lim),
+        transition index <= limit && index < 512 {
+            true -> step_e(eff, index, limit),
             _ -> {}
         }
     }
 
     machine step_e(
         eff: @mutable EffectTable,
-        i: u64,
-        lim: u64
+        index: u64,
+        limit: u64
     )
-        requires i < 512
+        requires index < 512
         terminates? {
-        eff.boundary_bit[i] = 0;
-        eff.boundary_parent_mask[i] = 0;
-        eff.decl_reaches[i] = 0;
-        eff.decl_crashes[i] = 0;
-        eff.decl_invokes[i] = 0;
-        eff.decl_op_flags[i] = 0;
-        eff.decl_must_flags[i] = 0;
-        eff.derived_reaches[i] = 0;
-        eff.derived_crashes[i] = 0;
-        eff.derived_invokes[i] = 0;
-        eff.derived_op_flags[i] = 0;
+        eff.boundary_bit[index] = 0;
+        eff.boundary_parent_mask[index] = 0;
+        eff.decl_reaches[index] = 0;
+        eff.decl_crashes[index] = 0;
+        eff.decl_invokes[index] = 0;
+        eff.decl_op_flags[index] = 0;
+        eff.decl_must_flags[index] = 0;
+        eff.derived_reaches[index] = 0;
+        eff.derived_crashes[index] = 0;
+        eff.derived_invokes[index] = 0;
+        eff.derived_op_flags[index] = 0;
         transition {
-            _ -> clear_eff(eff, i + 1, lim)
+            _ -> clear_eff(eff, index + 1, limit)
         }
     }
 }
@@ -2232,87 +2238,87 @@ public machine reset_term(
 
     machine clear_decls(
         term: @mutable TermTable,
-        i: u64,
-        lim: u64
+        index: u64,
+        limit: u64
     )
         terminates? {
-        transition i <= lim && i < 512 {
-            true -> step_d(term, i, lim),
+        transition index <= limit && index < 512 {
+            true -> step_d(term, index, limit),
             _ -> {}
         }
     }
 
     machine step_d(
         term: @mutable TermTable,
-        i: u64,
-        lim: u64
+        index: u64,
+        limit: u64
     )
-        requires i < 512
+        requires index < 512
         terminates? {
-        term.has_terminates[i] = 0;
-        term.rank_start[i] = 0;
-        term.rank_len[i] = 0;
-        term.rank_arity[i] = 0;
-        term.rank_view[i] = 0;
-        term.rank_comp_first[i] = 0;
-        term.scc_id[i] = 0;
-        term.in_cycle[i] = 0;
-        term.cg_head[i] = 0;
+        term.has_terminates[index] = 0;
+        term.rank_start[index] = 0;
+        term.rank_len[index] = 0;
+        term.rank_arity[index] = 0;
+        term.rank_view[index] = 0;
+        term.rank_comp_first[index] = 0;
+        term.scc_id[index] = 0;
+        term.in_cycle[index] = 0;
+        term.cg_head[index] = 0;
         transition {
-            _ -> clear_decls(term, i + 1, lim)
+            _ -> clear_decls(term, index + 1, limit)
         }
     }
 
     machine clear_edges(
         term: @mutable TermTable,
-        i: u64,
-        lim: u64
+        index: u64,
+        limit: u64
     )
         terminates? {
-        transition i <= lim && i < 2048 {
-            true -> step_e(term, i, lim),
+        transition index <= limit && index < 2048 {
+            true -> step_e(term, index, limit),
             _ -> {}
         }
     }
 
     machine step_e(
         term: @mutable TermTable,
-        i: u64,
-        lim: u64
+        index: u64,
+        limit: u64
     )
-        requires i < 2048
+        requires index < 2048
         terminates? {
-        term.edge_from[i] = 0;
-        term.edge_to[i] = 0;
-        term.edge_next[i] = 0;
-        term.edge_status[i] = 0;
+        term.edge_from[index] = 0;
+        term.edge_to[index] = 0;
+        term.edge_next[index] = 0;
+        term.edge_status[index] = 0;
         transition {
-            _ -> clear_edges(term, i + 1, lim)
+            _ -> clear_edges(term, index + 1, limit)
         }
     }
 
     machine clear_sccs(
         term: @mutable TermTable,
-        i: u64,
-        lim: u64
+        index: u64,
+        limit: u64
     )
         terminates? {
-        transition i <= lim && i < 512 {
-            true -> step_s(term, i, lim),
+        transition index <= limit && index < 512 {
+            true -> step_s(term, index, limit),
             _ -> {}
         }
     }
 
     machine step_s(
         term: @mutable TermTable,
-        i: u64,
-        lim: u64
+        index: u64,
+        limit: u64
     )
-        requires i < 512
+        requires index < 512
         terminates? {
-        term.scc_size[i] = 0;
+        term.scc_size[index] = 0;
         transition {
-            _ -> clear_sccs(term, i + 1, lim)
+            _ -> clear_sccs(term, index + 1, limit)
         }
     }
 }
@@ -2357,20 +2363,20 @@ public machine push_rank_comp(
     err_pos: u64
 ) -> u16
     terminates? {
-    let cur: u64 = prog.term.rank_comp_count as u64;
-    transition cur < 1023 {
-        true -> write_rc(prog, comp, cur),
+    let current: u64 = prog.term.rank_comp_count as u64;
+    transition current < 1023 {
+        true -> write_rc(prog, comp, current),
         _ -> fail_rc(prog, err_pos)
     }
 
     machine write_rc(
         prog: @mutable ProgramArena,
         comp: RankCompSpan,
-        cur: u64
+        current: u64
     ) -> u16
-        requires cur < 1023
+        requires current < 1023
         terminates? {
-        let next: u64 = cur + 1;
+        let next: u64 = current + 1;
         prog.term.dirty = 1;
         prog.term.rank_comps[next] = comp;
         prog.term.rank_comp_count = next as u16;
@@ -2379,10 +2385,10 @@ public machine push_rank_comp(
 
     machine fail_rc(
         prog: @mutable ProgramArena,
-        pos: u64
+        position: u64
     ) -> u16
         terminates? {
-        _ = fail_program(prog, pos);
+        _ = fail_program(prog, position);
         0
     }
 }
@@ -2400,28 +2406,28 @@ public machine lookup_call_edge(
 
     machine walk(
         term: @TermTable,
-        e: u64,
+        entry: u64,
         to_d: u64,
         steps: u64
     ) -> u64
         terminates? {
-        transition e > 0 && e < 2048 && steps < 2048 {
-            true -> step(term, e, to_d, steps),
+        transition entry > 0 && entry < 2048 && steps < 2048 {
+            true -> step(term, entry, to_d, steps),
             _ -> 0
         }
     }
 
     machine step(
         term: @TermTable,
-        e: u64,
+        entry: u64,
         to_d: u64,
         steps: u64
     ) -> u64
-        requires e < 2048, steps < 2048
+        requires entry < 2048, steps < 2048
         terminates? {
-        transition (term.edge_to[e] as u64) == to_d {
-            true -> e,
-            _ -> walk(term, term.edge_next[e] as u64, to_d, steps + 1)
+        transition (term.edge_to[entry] as u64) == to_d {
+            true -> entry,
+            _ -> walk(term, term.edge_next[entry] as u64, to_d, steps + 1)
         }
     }
 }
@@ -2463,53 +2469,53 @@ public machine push_call_edge(
 
     machine fail_e(
         prog: @mutable ProgramArena,
-        pos: u64
+        position: u64
     ) -> u64
         terminates? {
-        _ = fail_program(prog, pos);
+        _ = fail_program(prog, position);
         0
     }
 }
 
 public machine intern_invoke_bit(
-    src: @[u8],
+    source: @[u8],
     eff: @mutable EffectTable,
     ns: u64,
     nl: u64
 ) -> u8
     terminates? {
     transition nl > 0 {
-        true -> walk(src, eff, ns, nl, 0),
+        true -> walk(source, eff, ns, nl, 0),
         _ -> 0
     }
 
     machine walk(
-        src: @[u8],
+        source: @[u8],
         eff: @mutable EffectTable,
         ns: u64,
         nl: u64,
-        i: u64
+        index: u64
     ) -> u8
         terminates? {
-        let cnt: u64 = eff.invoke_name_count as u64;
-        transition i < cnt && i < 63 {
-            true -> step(src, eff, ns, nl, i),
-            _ -> append(eff, ns, nl, cnt)
+        let count: u64 = eff.invoke_name_count as u64;
+        transition index < count && index < 63 {
+            true -> step(source, eff, ns, nl, index),
+            _ -> append(eff, ns, nl, count)
         }
     }
 
     machine step(
-        src: @[u8],
+        source: @[u8],
         eff: @mutable EffectTable,
         ns: u64,
         nl: u64,
-        i: u64
+        index: u64
     ) -> u8
-        requires i < 63
+        requires index < 63
         terminates? {
-        transition spans_equal_arena(src, eff.invoke_name_start[i], eff.invoke_name_len[i], ns, nl) {
-            true -> ((i + 1) as u8),
-            _ -> walk(src, eff, ns, nl, i + 1)
+        transition spans_equal_arena(source, eff.invoke_name_start[index], eff.invoke_name_len[index], ns, nl) {
+            true -> ((index + 1) as u8),
+            _ -> walk(source, eff, ns, nl, index + 1)
         }
     }
 
@@ -2517,11 +2523,11 @@ public machine intern_invoke_bit(
         eff: @mutable EffectTable,
         ns: u64,
         nl: u64,
-        cnt: u64
+        count: u64
     ) -> u8
         terminates? {
-        transition cnt < 63 {
-            true -> write_n(eff, ns, nl, cnt),
+        transition count < 63 {
+            true -> write_n(eff, ns, nl, count),
             _ -> 0
         }
     }
@@ -2530,56 +2536,56 @@ public machine intern_invoke_bit(
         eff: @mutable EffectTable,
         ns: u64,
         nl: u64,
-        cnt: u64
+        count: u64
     ) -> u8
-        requires cnt < 63
+        requires count < 63
         terminates? {
-        eff.invoke_name_start[cnt] = ns;
-        eff.invoke_name_len[cnt] = nl;
-        eff.invoke_name_count = (cnt + 1) as u8;
-        (cnt + 1) as u8
+        eff.invoke_name_start[count] = ns;
+        eff.invoke_name_len[count] = nl;
+        eff.invoke_name_count = (count + 1) as u8;
+        (count + 1) as u8
     }
 }
 
 public machine lookup_invoke_bit(
-    src: @[u8],
+    source: @[u8],
     eff: @EffectTable,
     ns: u64,
     nl: u64
 ) -> u8
     terminates? {
     transition nl > 0 {
-        true -> walk(src, eff, ns, nl, 0),
+        true -> walk(source, eff, ns, nl, 0),
         _ -> 0
     }
 
     machine walk(
-        src: @[u8],
+        source: @[u8],
         eff: @EffectTable,
         ns: u64,
         nl: u64,
-        i: u64
+        index: u64
     ) -> u8
         terminates? {
-        let cnt: u64 = eff.invoke_name_count as u64;
-        transition i < cnt && i < 63 {
-            true -> step(src, eff, ns, nl, i),
+        let count: u64 = eff.invoke_name_count as u64;
+        transition index < count && index < 63 {
+            true -> step(source, eff, ns, nl, index),
             _ -> 0
         }
     }
 
     machine step(
-        src: @[u8],
+        source: @[u8],
         eff: @EffectTable,
         ns: u64,
         nl: u64,
-        i: u64
+        index: u64
     ) -> u8
-        requires i < 63
+        requires index < 63
         terminates? {
-        transition spans_equal_arena(src, eff.invoke_name_start[i], eff.invoke_name_len[i], ns, nl) {
-            true -> ((i + 1) as u8),
-            _ -> walk(src, eff, ns, nl, i + 1)
+        transition spans_equal_arena(source, eff.invoke_name_start[index], eff.invoke_name_len[index], ns, nl) {
+            true -> ((index + 1) as u8),
+            _ -> walk(source, eff, ns, nl, index + 1)
         }
     }
 }
@@ -2598,8 +2604,8 @@ public machine has_policy_conflict(
     mask: u64
 ) -> bool8
     terminates? {
-    let p: u64 = mask & DOM_MASK_NUMERIC_POLICY;
-    p == 3 || p == 5 || p == 6 || p == 7
+    let position: u64 = mask & DOM_MASK_NUMERIC_POLICY;
+    position == 3 || position == 5 || position == 6 || position == 7
 }
 
 public machine seed_builtin_domains(
@@ -2688,12 +2694,12 @@ public machine push_domain(
     err_pos: u64
 ) -> u8
     terminates? {
-    let cur: u64 = match prog.domain_count < 3 {
+    let current: u64 = match prog.domain_count < 3 {
         true -> 3,
         _ -> prog.domain_count
     };
-    transition cur < 63 {
-        true -> write_dom(prog, entry, cur + 1),
+    transition current < 63 {
+        true -> write_dom(prog, entry, current + 1),
         _ -> fail_dom(prog, err_pos)
     }
 
@@ -2715,10 +2721,10 @@ public machine push_domain(
 
     machine fail_dom(
         prog: @mutable ProgramArena,
-        pos: u64
+        position: u64
     ) -> u8
         terminates? {
-        _ = fail_program(prog, pos);
+        _ = fail_program(prog, position);
         0
     }
 }
@@ -2738,38 +2744,38 @@ public machine reset_access_policies(
 
     machine clear_ap(
         ap: @mutable AccessPolicyTable,
-        i: u64,
-        lim: u64
+        index: u64,
+        limit: u64
     )
         terminates? {
-        transition i <= lim && i < 64 {
-            true -> step_a(ap, i, lim),
+        transition index <= limit && index < 64 {
+            true -> step_a(ap, index, limit),
             _ -> {}
         }
     }
 
     machine step_a(
         ap: @mutable AccessPolicyTable,
-        i: u64,
-        lim: u64
+        index: u64,
+        limit: u64
     )
-        requires i < 64
+        requires index < 64
         terminates? {
-        ap.has_policy[i] = 0;
-        ap.issuance_kind[i] = 0;
-        ap.issuance_first[i] = 0;
-        ap.issuance_count[i] = 0;
-        ap.reader_restricted[i] = 0;
-        ap.reader_first[i] = 0;
-        ap.reader_count[i] = 0;
-        ap.writer_restricted[i] = 0;
-        ap.writer_first[i] = 0;
-        ap.writer_count[i] = 0;
-        ap.obs_kind[i] = 0;
-        ap.policy_start[i] = 0;
-        ap.policy_len[i] = 0;
+        ap.has_policy[index] = 0;
+        ap.issuance_kind[index] = 0;
+        ap.issuance_first[index] = 0;
+        ap.issuance_count[index] = 0;
+        ap.reader_restricted[index] = 0;
+        ap.reader_first[index] = 0;
+        ap.reader_count[index] = 0;
+        ap.writer_restricted[index] = 0;
+        ap.writer_first[index] = 0;
+        ap.writer_count[index] = 0;
+        ap.obs_kind[index] = 0;
+        ap.policy_start[index] = 0;
+        ap.policy_len[index] = 0;
         transition {
-            _ -> clear_ap(ap, i + 1, lim)
+            _ -> clear_ap(ap, index + 1, limit)
         }
     }
 }
@@ -2803,25 +2809,25 @@ public machine push_access_route(
 public machine route_list_contains(
     ap: @AccessPolicyTable,
     first: u64,
-    cnt: u64,
+    count: u64,
     did: u64
 ) -> bool8
     terminates? {
-    transition first > 0 && cnt > 0 && first < 256 && cnt < 256 {
-        true -> walk(ap, first, cnt, did, 0),
+    transition first > 0 && count > 0 && first < 256 && count < 256 {
+        true -> walk(ap, first, count, did, 0),
         _ -> false
     }
 
     machine walk(
         ap: @AccessPolicyTable,
         first: u64,
-        cnt: u64,
+        count: u64,
         did: u64,
-        k: u64
+        key: u64
     ) -> bool8
         terminates? {
-        transition k < cnt && first < 256 && k < 256 && first + k < 256 {
-            true -> step(ap, first, cnt, did, k, first + k),
+        transition key < count && first < 256 && key < 256 && first + key < 256 {
+            true -> step(ap, first, count, did, key, first + key),
             _ -> false
         }
     }
@@ -2829,16 +2835,16 @@ public machine route_list_contains(
     machine step(
         ap: @AccessPolicyTable,
         first: u64,
-        cnt: u64,
+        count: u64,
         did: u64,
-        k: u64,
+        key: u64,
         slot: u64
     ) -> bool8
-        requires k < 256, slot < 256
+        requires key < 256, slot < 256
         terminates? {
         transition (ap.route_decls[slot] as u64) == did {
             true -> true,
-            _ -> walk(ap, first, cnt, did, k + 1)
+            _ -> walk(ap, first, count, did, key + 1)
         }
     }
 }
@@ -2857,29 +2863,29 @@ public machine reset_work(
 
     machine clear_wk(
         wk: @mutable WorkTable,
-        i: u64,
-        lim: u64
+        index: u64,
+        limit: u64
     )
         terminates? {
-        transition i <= lim && i < 512 {
-            true -> step_w(wk, i, lim),
+        transition index <= limit && index < 512 {
+            true -> step_w(wk, index, limit),
             _ -> {}
         }
     }
 
     machine step_w(
         wk: @mutable WorkTable,
-        i: u64,
-        lim: u64
+        index: u64,
+        limit: u64
     )
-        requires i < 512
+        requires index < 512
         terminates? {
-        wk.work_status[i] = 0;
-        wk.work_bound[i] = 0;
-        wk.work_req_ceiling[i] = 0;
-        wk.wcsu_bytes[i] = 0;
+        wk.work_status[index] = 0;
+        wk.work_bound[index] = 0;
+        wk.work_req_ceiling[index] = 0;
+        wk.wcsu_bytes[index] = 0;
         transition {
-            _ -> clear_wk(wk, i + 1, lim)
+            _ -> clear_wk(wk, index + 1, limit)
         }
     }
 }
@@ -2917,114 +2923,114 @@ public machine reset_layout_plans(
 
     machine clear_plans(
         lp: @mutable LayoutPlanTable,
-        i: u64,
-        lim: u64
+        index: u64,
+        limit: u64
     )
         terminates? {
-        transition i <= lim && i < 64 {
-            true -> step_p(lp, i, lim),
+        transition index <= limit && index < 64 {
+            true -> step_p(lp, index, limit),
             _ -> {}
         }
     }
 
     machine step_p(
         lp: @mutable LayoutPlanTable,
-        i: u64,
-        lim: u64
+        index: u64,
+        limit: u64
     )
-        requires i < 64
+        requires index < 64
         terminates? {
-        lp.plan_target_decl[i] = 0;
-        lp.plan_policy_decl[i] = 0;
-        lp.plan_byte_order[i] = 0;
-        lp.plan_flags[i] = 0;
-        lp.plan_size_fixed[i] = 0;
-        lp.plan_align[i] = 0;
-        lp.plan_first_entry[i] = 0;
-        lp.plan_entry_count[i] = 0;
+        lp.plan_target_decl[index] = 0;
+        lp.plan_policy_decl[index] = 0;
+        lp.plan_byte_order[index] = 0;
+        lp.plan_flags[index] = 0;
+        lp.plan_size_fixed[index] = 0;
+        lp.plan_align[index] = 0;
+        lp.plan_first_entry[index] = 0;
+        lp.plan_entry_count[index] = 0;
         transition {
-            _ -> clear_plans(lp, i + 1, lim)
+            _ -> clear_plans(lp, index + 1, limit)
         }
     }
 
     machine clear_entries(
         lp: @mutable LayoutPlanTable,
-        i: u64,
-        lim: u64
+        index: u64,
+        limit: u64
     )
         terminates? {
-        transition i <= lim && i < 256 {
-            true -> step_e(lp, i, lim),
+        transition index <= limit && index < 256 {
+            true -> step_e(lp, index, limit),
             _ -> {}
         }
     }
 
     machine step_e(
         lp: @mutable LayoutPlanTable,
-        i: u64,
-        lim: u64
+        index: u64,
+        limit: u64
     )
-        requires i < 256
+        requires index < 256
         terminates? {
-        lp.entry_field_key[i] = 0;
-        lp.entry_kind[i] = 0;
-        lp.entry_offset[i] = 0;
-        lp.entry_width[i] = 0;
-        lp.entry_aux[i] = 0;
+        lp.entry_field_key[index] = 0;
+        lp.entry_kind[index] = 0;
+        lp.entry_offset[index] = 0;
+        lp.entry_width[index] = 0;
+        lp.entry_aux[index] = 0;
         transition {
-            _ -> clear_entries(lp, i + 1, lim)
+            _ -> clear_entries(lp, index + 1, limit)
         }
     }
 
     machine clear_decls(
         lp: @mutable LayoutPlanTable,
-        i: u64,
-        lim: u64
+        index: u64,
+        limit: u64
     )
         terminates? {
-        transition i <= lim && i < 512 {
-            true -> step_d(lp, i, lim),
+        transition index <= limit && index < 512 {
+            true -> step_d(lp, index, limit),
             _ -> {}
         }
     }
 
     machine step_d(
         lp: @mutable LayoutPlanTable,
-        i: u64,
-        lim: u64
+        index: u64,
+        limit: u64
     )
-        requires i < 512
+        requires index < 512
         terminates? {
-        lp.decl_layout_plan[i] = 0;
-        lp.decl_explicit_align[i] = 0;
+        lp.decl_layout_plan[index] = 0;
+        lp.decl_explicit_align[index] = 0;
         transition {
-            _ -> clear_decls(lp, i + 1, lim)
+            _ -> clear_decls(lp, index + 1, limit)
         }
     }
 
     machine clear_members(
         lp: @mutable LayoutPlanTable,
-        i: u64,
-        lim: u64
+        index: u64,
+        limit: u64
     )
         terminates? {
-        transition i <= lim && i < 512 {
-            true -> step_m(lp, i, lim),
+        transition index <= limit && index < 512 {
+            true -> step_m(lp, index, limit),
             _ -> {}
         }
     }
 
     machine step_m(
         lp: @mutable LayoutPlanTable,
-        i: u64,
-        lim: u64
+        index: u64,
+        limit: u64
     )
-        requires i < 512
+        requires index < 512
         terminates? {
-        lp.member_stable_id[i] = 0;
-        lp.member_has_stable_id[i] = 0;
+        lp.member_stable_id[index] = 0;
+        lp.member_has_stable_id[index] = 0;
         transition {
-            _ -> clear_members(lp, i + 1, lim)
+            _ -> clear_members(lp, index + 1, limit)
         }
     }
 }
@@ -3041,15 +3047,15 @@ public machine push_layout_plan(
     entry_count: u8
 ) -> u16
     terminates? {
-    let cur: u64 = lp.plan_count as u64;
-    transition cur < 63 {
-        true -> write_p(lp, cur, target_decl, policy_decl, byte_order, flags, size_fixed, align, first_entry, entry_count),
+    let current: u64 = lp.plan_count as u64;
+    transition current < 63 {
+        true -> write_p(lp, current, target_decl, policy_decl, byte_order, flags, size_fixed, align, first_entry, entry_count),
         _ -> 0
     }
 
     machine write_p(
         lp: @mutable LayoutPlanTable,
-        cur: u64,
+        current: u64,
         target_decl: u16,
         policy_decl: u16,
         byte_order: u8,
@@ -3059,9 +3065,9 @@ public machine push_layout_plan(
         first_entry: u16,
         entry_count: u8
     ) -> u16
-        requires cur < 63
+        requires current < 63
         terminates? {
-        let next: u64 = cur + 1;
+        let next: u64 = current + 1;
         lp.dirty = 1;
         lp.plan_target_decl[next] = target_decl;
         lp.plan_policy_decl[next] = policy_decl;
@@ -3085,24 +3091,24 @@ public machine push_layout_entry(
     aux: u64
 ) -> u16
     terminates? {
-    let cur: u64 = lp.entry_count as u64;
-    transition cur < 255 {
-        true -> write_e(lp, cur, field_key, kind, offset, width, aux),
+    let current: u64 = lp.entry_count as u64;
+    transition current < 255 {
+        true -> write_e(lp, current, field_key, kind, offset, width, aux),
         _ -> 0
     }
 
     machine write_e(
         lp: @mutable LayoutPlanTable,
-        cur: u64,
+        current: u64,
         field_key: u16,
         kind: u8,
         offset: u64,
         width: u16,
         aux: u64
     ) -> u16
-        requires cur < 255
+        requires current < 255
         terminates? {
-        let next: u64 = cur + 1;
+        let next: u64 = current + 1;
         lp.dirty = 1;
         lp.entry_field_key[next] = field_key;
         lp.entry_kind[next] = kind;
@@ -3126,12 +3132,12 @@ public machine lookup_layout_plan(
         lp: @LayoutPlanTable,
         td: u16,
         pd: u16,
-        i: u64
+        index: u64
     ) -> u16
         terminates? {
-        let cnt: u64 = lp.plan_count as u64;
-        transition i <= cnt && i < 64 {
-            true -> step(lp, td, pd, i),
+        let count: u64 = lp.plan_count as u64;
+        transition index <= count && index < 64 {
+            true -> step(lp, td, pd, index),
             _ -> 0
         }
     }
@@ -3140,13 +3146,13 @@ public machine lookup_layout_plan(
         lp: @LayoutPlanTable,
         td: u16,
         pd: u16,
-        i: u64
+        index: u64
     ) -> u16
-        requires i < 64
+        requires index < 64
         terminates? {
-        transition lp.plan_target_decl[i] == td && lp.plan_policy_decl[i] == pd {
-            true -> (i as u16),
-            _ -> walk(lp, td, pd, i + 1)
+        transition lp.plan_target_decl[index] == td && lp.plan_policy_decl[index] == pd {
+            true -> (index as u16),
+            _ -> walk(lp, td, pd, index + 1)
         }
     }
 }
@@ -3165,28 +3171,28 @@ public machine reset_callables(
 
     machine clear_c(
         ct: @mutable CallableTable,
-        i: u64,
-        lim: u64
+        index: u64,
+        limit: u64
     )
         terminates? {
-        transition i <= lim && i < 512 {
-            true -> step_c(ct, i, lim),
+        transition index <= limit && index < 512 {
+            true -> step_c(ct, index, limit),
             _ -> {}
         }
     }
 
     machine step_c(
         ct: @mutable CallableTable,
-        i: u64,
-        lim: u64
+        index: u64,
+        limit: u64
     )
-        requires i < 512
+        requires index < 512
         terminates? {
-        ct.flags[i] = 0;
-        ct.ret_ty[i] = 0;
-        ct.family_count[i] = 0;
+        ct.flags[index] = 0;
+        ct.ret_ty[index] = 0;
+        ct.family_count[index] = 0;
         transition {
-            _ -> clear_c(ct, i + 1, lim)
+            _ -> clear_c(ct, index + 1, limit)
         }
     }
 }
@@ -3205,29 +3211,29 @@ public machine reset_some_table(
 
     machine clear_s(
         st: @mutable SomeTable,
-        i: u64,
-        lim: u64
+        index: u64,
+        limit: u64
     )
         terminates? {
-        transition i <= lim && i < 512 {
-            true -> step_s(st, i, lim),
+        transition index <= limit && index < 512 {
+            true -> step_s(st, index, limit),
             _ -> {}
         }
     }
 
     machine step_s(
         st: @mutable SomeTable,
-        i: u64,
-        lim: u64
+        index: u64,
+        limit: u64
     )
-        requires i < 512
+        requires index < 512
         terminates? {
-        st.some_count[i] = 0;
-        st.some_flags[i] = 0;
-        st.some_gparam_idx[i] = 0;
-        st.witness_field_mask[i] = 0;
+        st.some_count[index] = 0;
+        st.some_flags[index] = 0;
+        st.some_gparam_idx[index] = 0;
+        st.witness_field_mask[index] = 0;
         transition {
-            _ -> clear_s(st, i + 1, lim)
+            _ -> clear_s(st, index + 1, limit)
         }
     }
 }
@@ -3246,29 +3252,29 @@ public machine reset_const_eval(
 
     machine clear_ce(
         ce: @mutable ConstEvalTable,
-        i: u64,
-        lim: u64
+        index: u64,
+        limit: u64
     )
         terminates? {
-        transition i <= lim && i < 512 {
-            true -> step_ce(ce, i, lim),
+        transition index <= limit && index < 512 {
+            true -> step_ce(ce, index, limit),
             _ -> {}
         }
     }
 
     machine step_ce(
         ce: @mutable ConstEvalTable,
-        i: u64,
-        lim: u64
+        index: u64,
+        limit: u64
     )
-        requires i < 512
+        requires index < 512
         terminates? {
-        ce.owner_decl[i] = 0;
-        ce.eval_flags[i] = 0;
-        ce.const_ty[i] = 0;
-        ce.const_work[i] = 0;
+        ce.owner_decl[index] = 0;
+        ce.eval_flags[index] = 0;
+        ce.const_ty[index] = 0;
+        ce.const_work[index] = 0;
         transition {
-            _ -> clear_ce(ce, i + 1, lim)
+            _ -> clear_ce(ce, index + 1, limit)
         }
     }
 }
@@ -3287,205 +3293,205 @@ public machine reset_write_frames(
 
     machine clear_wf(
         wf: @mutable WriteFrameTable,
-        i: u64,
-        lim: u64
+        index: u64,
+        limit: u64
     )
         terminates? {
-        transition i <= lim && i < 512 {
-            true -> step_wf(wf, i, lim),
+        transition index <= limit && index < 512 {
+            true -> step_wf(wf, index, limit),
             _ -> {}
         }
     }
 
     machine step_wf(
         wf: @mutable WriteFrameTable,
-        i: u64,
-        lim: u64
+        index: u64,
+        limit: u64
     )
-        requires i < 512
+        requires index < 512
         terminates? {
-        wf.param_write_mask[i] = 0;
-        wf.frame_flags[i] = 0;
+        wf.param_write_mask[index] = 0;
+        wf.frame_flags[index] = 0;
         transition {
-            _ -> clear_wf(wf, i + 1, lim)
+            _ -> clear_wf(wf, index + 1, limit)
         }
     }
 }
 
 public machine reset_act_plans(
-    t: @mutable ActivationPlanTable
+    table: @mutable ActivationPlanTable
 )
     terminates? {
-    let was_dirty: u8 = t.dirty;
-    let prev: u64 = t.count;
-    t.dirty = 0;
-    t.count = 0;
+    let was_dirty: u8 = table.dirty;
+    let prev: u64 = table.count;
+    table.dirty = 0;
+    table.count = 0;
     match was_dirty != 0 {
-        true -> clear_ap(t, 1, prev),
+        true -> clear_ap(table, 1, prev),
         _ -> {}
     };
 
     machine clear_ap(
-        t: @mutable ActivationPlanTable,
-        i: u64,
-        lim: u64
+        table: @mutable ActivationPlanTable,
+        index: u64,
+        limit: u64
     )
         terminates? {
-        transition i <= lim && i < 64 {
-            true -> step_ap(t, i, lim),
+        transition index <= limit && index < 64 {
+            true -> step_ap(table, index, limit),
             _ -> {}
         }
     }
 
     machine step_ap(
-        t: @mutable ActivationPlanTable,
-        i: u64,
-        lim: u64
+        table: @mutable ActivationPlanTable,
+        index: u64,
+        limit: u64
     )
-        requires i < 64
+        requires index < 64
         terminates? {
-        t.worker_decl[i] = 0;
-        t.storage_plan[i] = 0;
-        t.flags[i] = 0;
-        t.retained_bytes[i] = 0;
-        t.exec_bytes[i] = 0;
-        t.wcsu_bytes[i] = 0;
-        t.claim_bound_bytes[i] = 0;
-        t.crossing_count[i] = 0;
+        table.worker_decl[index] = 0;
+        table.storage_plan[index] = 0;
+        table.flags[index] = 0;
+        table.retained_bytes[index] = 0;
+        table.exec_bytes[index] = 0;
+        table.wcsu_bytes[index] = 0;
+        table.claim_bound_bytes[index] = 0;
+        table.crossing_count[index] = 0;
         transition {
-            _ -> clear_ap(t, i + 1, lim)
+            _ -> clear_ap(table, index + 1, limit)
         }
     }
 }
 
 public machine reset_content_schemas(
-    t: @mutable ContentSchemaTable
+    table: @mutable ContentSchemaTable
 )
     terminates? {
-    let was_dirty: u8 = t.dirty;
-    let prev: u64 = t.count;
-    t.dirty = 0;
-    t.count = 0;
+    let was_dirty: u8 = table.dirty;
+    let prev: u64 = table.count;
+    table.dirty = 0;
+    table.count = 0;
     match was_dirty != 0 {
-        true -> clear_cs(t, 1, prev),
+        true -> clear_cs(table, 1, prev),
         _ -> {}
     };
 
     machine clear_cs(
-        t: @mutable ContentSchemaTable,
-        i: u64,
-        lim: u64
+        table: @mutable ContentSchemaTable,
+        index: u64,
+        limit: u64
     )
         terminates? {
-        transition i <= lim && i < 64 {
-            true -> step_cs(t, i, lim),
+        transition index <= limit && index < 64 {
+            true -> step_cs(table, index, limit),
             _ -> {}
         }
     }
 
     machine step_cs(
-        t: @mutable ContentSchemaTable,
-        i: u64,
-        lim: u64
+        table: @mutable ContentSchemaTable,
+        index: u64,
+        limit: u64
     )
-        requires i < 64
+        requires index < 64
         terminates? {
-        t.owner_decl[i] = 0;
-        t.proj_decl[i] = 0;
-        t.algebra_kind[i] = 0;
-        t.flags[i] = 0;
-        t.space_hash[i] = 0;
-        t.field_a[i] = 0;
-        t.field_b[i] = 0;
+        table.owner_decl[index] = 0;
+        table.proj_decl[index] = 0;
+        table.algebra_kind[index] = 0;
+        table.flags[index] = 0;
+        table.space_hash[index] = 0;
+        table.field_a[index] = 0;
+        table.field_b[index] = 0;
         transition {
-            _ -> clear_cs(t, i + 1, lim)
+            _ -> clear_cs(table, index + 1, limit)
         }
     }
 }
 
 public machine reset_entry_stacks(
-    t: @mutable EntryStackTable
+    table: @mutable EntryStackTable
 )
     terminates? {
-    let was_dirty: u8 = t.dirty;
-    let prev_r: u64 = t.realization_count;
-    let prev_e: u64 = t.epoch_count;
-    t.dirty = 0;
-    t.realization_count = 0;
-    t.epoch_count = 0;
+    let was_dirty: u8 = table.dirty;
+    let prev_r: u64 = table.realization_count;
+    let prev_e: u64 = table.epoch_count;
+    table.dirty = 0;
+    table.realization_count = 0;
+    table.epoch_count = 0;
     match was_dirty != 0 {
-        true -> clear_all(t, prev_r, prev_e),
+        true -> clear_all(table, prev_r, prev_e),
         _ -> {}
     };
 
     machine clear_all(
-        t: @mutable EntryStackTable,
+        table: @mutable EntryStackTable,
         pr: u64,
         pe: u64
     )
         terminates? {
-        clear_r(t, 1, pr);
-        clear_e(t, 1, pe);
+        clear_r(table, 1, pr);
+        clear_e(table, 1, pe);
     }
 
     machine clear_r(
-        t: @mutable EntryStackTable,
-        i: u64,
-        lim: u64
+        table: @mutable EntryStackTable,
+        index: u64,
+        limit: u64
     )
         terminates? {
-        transition i <= lim && i < 32 {
-            true -> step_r(t, i, lim),
+        transition index <= limit && index < 32 {
+            true -> step_r(table, index, limit),
             _ -> {}
         }
     }
 
     machine step_r(
-        t: @mutable EntryStackTable,
-        i: u64,
-        lim: u64
+        table: @mutable EntryStackTable,
+        index: u64,
+        limit: u64
     )
-        requires i < 32
+        requires index < 32
         terminates? {
-        t.entry_decl[i] = 0;
-        t.first_epoch[i] = 0;
-        t.num_epochs[i] = 0;
-        t.nest_kind[i] = 0;
-        t.nest_max_depth[i] = 0;
-        t.body_wcsu[i] = 0;
-        t.composed_wcsu[i] = 0;
-        t.flags[i] = 0;
+        table.entry_decl[index] = 0;
+        table.first_epoch[index] = 0;
+        table.num_epochs[index] = 0;
+        table.nest_kind[index] = 0;
+        table.nest_max_depth[index] = 0;
+        table.body_wcsu[index] = 0;
+        table.composed_wcsu[index] = 0;
+        table.flags[index] = 0;
         transition {
-            _ -> clear_r(t, i + 1, lim)
+            _ -> clear_r(table, index + 1, limit)
         }
     }
 
     machine clear_e(
-        t: @mutable EntryStackTable,
-        i: u64,
-        lim: u64
+        table: @mutable EntryStackTable,
+        index: u64,
+        limit: u64
     )
         terminates? {
-        transition i <= lim && i < 64 {
-            true -> step_e(t, i, lim),
+        transition index <= limit && index < 64 {
+            true -> step_e(table, index, limit),
             _ -> {}
         }
     }
 
     machine step_e(
-        t: @mutable EntryStackTable,
-        i: u64,
-        lim: u64
+        table: @mutable EntryStackTable,
+        index: u64,
+        limit: u64
     )
-        requires i < 64
+        requires index < 64
         terminates? {
-        t.epoch_stage[i] = 0;
-        t.epoch_domain[i] = 0;
-        t.epoch_nest_allow[i] = 0;
-        t.epoch_occ_bytes[i] = 0;
-        t.epoch_other_bytes[i] = 0;
+        table.epoch_stage[index] = 0;
+        table.epoch_domain[index] = 0;
+        table.epoch_nest_allow[index] = 0;
+        table.epoch_occ_bytes[index] = 0;
+        table.epoch_other_bytes[index] = 0;
         transition {
-            _ -> clear_e(t, i + 1, lim)
+            _ -> clear_e(table, index + 1, limit)
         }
     }
 }
@@ -3655,181 +3661,181 @@ public machine push_entry_stack_epoch(
 // --- M18 dirty-gated table reset & push helpers ---
 
 machine reset_foreign_binds(
-    t: @mutable ForeignBindTable
+    table: @mutable ForeignBindTable
 )
     terminates? {
-    let was: u8 = t.dirty;
-    let lim: u64 = t.count;
-    t.dirty = 0;
-    t.count = 0;
-    match was != 0 && lim > 0 {
-        true -> clear_fb(t, 1, lim),
+    let was: u8 = table.dirty;
+    let limit: u64 = table.count;
+    table.dirty = 0;
+    table.count = 0;
+    match was != 0 && limit > 0 {
+        true -> clear_fb(table, 1, limit),
         _ -> {}
     };
 
     machine clear_fb(
-        t: @mutable ForeignBindTable,
-        i: u64,
-        lim: u64
+        table: @mutable ForeignBindTable,
+        index: u64,
+        limit: u64
     )
         terminates? {
-        transition i <= lim && i < 64 {
-            true -> step_fb(t, i, lim),
+        transition index <= limit && index < 64 {
+            true -> step_fb(table, index, limit),
             _ -> {}
         }
     }
 
     machine step_fb(
-        t: @mutable ForeignBindTable,
-        i: u64,
-        lim: u64
+        table: @mutable ForeignBindTable,
+        index: u64,
+        limit: u64
     )
-        requires i < 64
+        requires index < 64
         terminates? {
-        t.decl_id[i] = 0;
-        t.kind[i] = 0;
-        t.flags[i] = 0;
-        t.abi_id[i] = 0;
-        t.sym_hash[i] = 0;
-        t.lib_hash[i] = 0;
-        t.param_mask[i] = 0;
-        t.field_offset[i] = 0;
+        table.decl_id[index] = 0;
+        table.kind[index] = 0;
+        table.flags[index] = 0;
+        table.abi_id[index] = 0;
+        table.sym_hash[index] = 0;
+        table.lib_hash[index] = 0;
+        table.param_mask[index] = 0;
+        table.field_offset[index] = 0;
         transition {
-            _ -> clear_fb(t, i + 1, lim)
+            _ -> clear_fb(table, index + 1, limit)
         }
     }
 }
 
 machine reset_opaques(
-    t: @mutable OpaqueTable
+    table: @mutable OpaqueTable
 )
     terminates? {
-    let was: u8 = t.dirty;
-    let lim: u64 = t.count;
-    t.dirty = 0;
-    t.count = 0;
-    match was != 0 && lim > 0 {
-        true -> clear_op(t, 1, lim),
+    let was: u8 = table.dirty;
+    let limit: u64 = table.count;
+    table.dirty = 0;
+    table.count = 0;
+    match was != 0 && limit > 0 {
+        true -> clear_op(table, 1, limit),
         _ -> {}
     };
 
     machine clear_op(
-        t: @mutable OpaqueTable,
-        i: u64,
-        lim: u64
+        table: @mutable OpaqueTable,
+        index: u64,
+        limit: u64
     )
         terminates? {
-        transition i <= lim && i < 64 {
-            true -> step_op(t, i, lim),
+        transition index <= limit && index < 64 {
+            true -> step_op(table, index, limit),
             _ -> {}
         }
     }
 
     machine step_op(
-        t: @mutable OpaqueTable,
-        i: u64,
-        lim: u64
+        table: @mutable OpaqueTable,
+        index: u64,
+        limit: u64
     )
-        requires i < 64
+        requires index < 64
         terminates? {
-        t.decl_id[i] = 0;
-        t.state [i] = 0;
-        t.flags[i] = 0;
-        t.byte_size[i] = 0;
-        t.align[i] = 0;
-        t.conf_hash[i] = 0;
+        table.decl_id[index] = 0;
+        table.state [index] = 0;
+        table.flags[index] = 0;
+        table.byte_size[index] = 0;
+        table.align[index] = 0;
+        table.conf_hash[index] = 0;
         transition {
-            _ -> clear_op(t, i + 1, lim)
+            _ -> clear_op(table, index + 1, limit)
         }
     }
 }
 
 machine reset_callbacks(
-    t: @mutable CallbackTable
+    table: @mutable CallbackTable
 )
     terminates? {
-    let was: u8 = t.dirty;
-    let lim: u64 = t.count;
-    t.dirty = 0;
-    t.count = 0;
-    match was != 0 && lim > 0 {
-        true -> clear_cb(t, 1, lim),
+    let was: u8 = table.dirty;
+    let limit: u64 = table.count;
+    table.dirty = 0;
+    table.count = 0;
+    match was != 0 && limit > 0 {
+        true -> clear_cb(table, 1, limit),
         _ -> {}
     };
 
     machine clear_cb(
-        t: @mutable CallbackTable,
-        i: u64,
-        lim: u64
+        table: @mutable CallbackTable,
+        index: u64,
+        limit: u64
     )
         terminates? {
-        transition i <= lim && i < 64 {
-            true -> step_cb(t, i, lim),
+        transition index <= limit && index < 64 {
+            true -> step_cb(table, index, limit),
             _ -> {}
         }
     }
 
     machine step_cb(
-        t: @mutable CallbackTable,
-        i: u64,
-        lim: u64
+        table: @mutable CallbackTable,
+        index: u64,
+        limit: u64
     )
-        requires i < 64
+        requires index < 64
         terminates? {
-        t.slot_decl[i] = 0;
-        t.target_decl[i] = 0;
-        t.record_decl[i] = 0;
-        t.flags[i] = 0;
-        t.invokes_mask[i] = 0;
-        t.thunk_rva[i] = 0;
-        t.req_hash[i] = 0;
+        table.slot_decl[index] = 0;
+        table.target_decl[index] = 0;
+        table.record_decl[index] = 0;
+        table.flags[index] = 0;
+        table.invokes_mask[index] = 0;
+        table.thunk_rva[index] = 0;
+        table.req_hash[index] = 0;
         transition {
-            _ -> clear_cb(t, i + 1, lim)
+            _ -> clear_cb(table, index + 1, limit)
         }
     }
 }
 
 machine reset_ext_roots(
-    t: @mutable ExternalRootTable
+    table: @mutable ExternalRootTable
 )
     terminates? {
-    let was: u8 = t.dirty;
-    let lim: u64 = t.count;
-    t.dirty = 0;
-    t.count = 0;
-    match was != 0 && lim > 0 {
-        true -> clear_er(t, 1, lim),
+    let was: u8 = table.dirty;
+    let limit: u64 = table.count;
+    table.dirty = 0;
+    table.count = 0;
+    match was != 0 && limit > 0 {
+        true -> clear_er(table, 1, limit),
         _ -> {}
     };
 
     machine clear_er(
-        t: @mutable ExternalRootTable,
-        i: u64,
-        lim: u64
+        table: @mutable ExternalRootTable,
+        index: u64,
+        limit: u64
     )
         terminates? {
-        transition i <= lim && i < 64 {
-            true -> step_er(t, i, lim),
+        transition index <= limit && index < 64 {
+            true -> step_er(table, index, limit),
             _ -> {}
         }
     }
 
     machine step_er(
-        t: @mutable ExternalRootTable,
-        i: u64,
-        lim: u64
+        table: @mutable ExternalRootTable,
+        index: u64,
+        limit: u64
     )
-        requires i < 64
+        requires index < 64
         terminates? {
-        t.owner_decl[i] = 0;
-        t.install_op[i] = 0;
-        t.kind[i] = 0;
-        t.ap_state[i] = 0;
-        t.installed[i] = 0;
-        t.target_hash[i] = 0;
-        t.stack_bytes[i] = 0;
+        table.owner_decl[index] = 0;
+        table.install_op[index] = 0;
+        table.kind[index] = 0;
+        table.ap_state[index] = 0;
+        table.installed[index] = 0;
+        table.target_hash[index] = 0;
+        table.stack_bytes[index] = 0;
         transition {
-            _ -> clear_er(t, i + 1, lim)
+            _ -> clear_er(table, index + 1, limit)
         }
     }
 }
@@ -3853,8 +3859,8 @@ public machine push_foreign_bind(
 
     machine write_fb(
         prog: @mutable ProgramArena,
-        d: u16,
-        k: u8,
+        depth: u16,
+        key: u8,
         fl: u8,
         abi: u8,
         sh: u64,
@@ -3866,8 +3872,8 @@ public machine push_foreign_bind(
         terminates? {
         let next: u64 = prog.foreign_binds.count + 1;
         prog.foreign_binds.dirty = 1;
-        prog.foreign_binds.decl_id[next] = d;
-        prog.foreign_binds.kind[next] = k;
+        prog.foreign_binds.decl_id[next] = depth;
+        prog.foreign_binds.kind[next] = key;
         prog.foreign_binds.flags[next] = fl;
         prog.foreign_binds.abi_id[next] = abi;
         prog.foreign_binds.sym_hash[next] = sh;
@@ -3896,7 +3902,7 @@ public machine push_opaque_repr(
 
     machine write_op(
         prog: @mutable ProgramArena,
-        d: u16,
+        depth: u16,
         st: u8,
         fl: u8,
         bs: u32,
@@ -3907,7 +3913,7 @@ public machine push_opaque_repr(
         terminates? {
         let next: u64 = prog.opaques.count + 1;
         prog.opaques.dirty = 1;
-        prog.opaques.decl_id[next] = d;
+        prog.opaques.decl_id[next] = depth;
         prog.opaques.state [next] = st;
         prog.opaques.flags[next] = fl;
         prog.opaques.byte_size[next] = bs;
@@ -3980,7 +3986,7 @@ public machine push_ext_root(
         prog: @mutable ProgramArena,
         od: u16,
         io: u16,
-        k: u8,
+        key: u8,
         aps: u8,
         ins: u8,
         th: u64,
@@ -3992,7 +3998,7 @@ public machine push_ext_root(
         prog.ext_roots.dirty = 1;
         prog.ext_roots.owner_decl[next] = od;
         prog.ext_roots.install_op[next] = io;
-        prog.ext_roots.kind[next] = k;
+        prog.ext_roots.kind[next] = key;
         prog.ext_roots.ap_state[next] = aps;
         prog.ext_roots.installed[next] = ins;
         prog.ext_roots.target_hash[next] = th;
@@ -4005,256 +4011,256 @@ public machine push_ext_root(
 // --- M19 dirty-gated table reset & push helpers ---
 
 machine reset_quotients(
-    t: @mutable QuotientTable
+    table: @mutable QuotientTable
 )
     terminates? {
-    let was: u8 = t.dirty;
-    let lim: u64 = t.count;
-    t.dirty = 0;
-    t.count = 0;
-    match was != 0 && lim > 0 {
-        true -> clear_q(t, 1, lim),
+    let was: u8 = table.dirty;
+    let limit: u64 = table.count;
+    table.dirty = 0;
+    table.count = 0;
+    match was != 0 && limit > 0 {
+        true -> clear_q(table, 1, limit),
         _ -> {}
     };
 
     machine clear_q(
-        t: @mutable QuotientTable,
-        i: u64,
-        lim: u64
+        table: @mutable QuotientTable,
+        index: u64,
+        limit: u64
     )
         terminates? {
-        transition i <= lim && i < 16 {
-            true -> step_q(t, i, lim),
+        transition index <= limit && index < 16 {
+            true -> step_q(table, index, limit),
             _ -> {}
         }
     }
 
     machine step_q(
-        t: @mutable QuotientTable,
-        i: u64,
-        lim: u64
+        table: @mutable QuotientTable,
+        index: u64,
+        limit: u64
     )
-        requires i < 16
+        requires index < 16
         terminates? {
-        t.decl_id[i] = 0;
-        t.carrier_decl[i] = 0;
-        t.flags[i] = 0;
-        t.rel_hash[i] = 0;
+        table.decl_id[index] = 0;
+        table.carrier_decl[index] = 0;
+        table.flags[index] = 0;
+        table.rel_hash[index] = 0;
         transition {
-            _ -> clear_q(t, i + 1, lim)
+            _ -> clear_q(table, index + 1, limit)
         }
     }
 }
 
 machine reset_preopt(
-    t: @mutable PreOptSummary
+    table: @mutable PreOptSummary
 )
     terminates? {
-    let was: u8 = t.dirty;
-    let lim: u64 = t.count;
-    t.dirty = 0;
-    t.count = 0;
-    match was != 0 && lim > 0 {
-        true -> clear_p(t, 1, lim),
+    let was: u8 = table.dirty;
+    let limit: u64 = table.count;
+    table.dirty = 0;
+    table.count = 0;
+    match was != 0 && limit > 0 {
+        true -> clear_p(table, 1, limit),
         _ -> {}
     };
 
     machine clear_p(
-        t: @mutable PreOptSummary,
-        i: u64,
-        lim: u64
+        table: @mutable PreOptSummary,
+        index: u64,
+        limit: u64
     )
         terminates? {
-        transition i <= lim && i < 16 {
-            true -> step_p(t, i, lim),
+        transition index <= limit && index < 16 {
+            true -> step_p(table, index, limit),
             _ -> {}
         }
     }
 
     machine step_p(
-        t: @mutable PreOptSummary,
-        i: u64,
-        lim: u64
+        table: @mutable PreOptSummary,
+        index: u64,
+        limit: u64
     )
-        requires i < 16
+        requires index < 16
         terminates? {
-        t.decl_id[i] = 0;
-        t.crash_mask[i] = 0;
-        t.svc_mask[i] = 0;
-        t.phys_mask[i] = 0;
-        t.opt_enabled_mask[i] = 0;
-        t.history_retained[i] = 0;
+        table.decl_id[index] = 0;
+        table.crash_mask[index] = 0;
+        table.svc_mask[index] = 0;
+        table.phys_mask[index] = 0;
+        table.opt_enabled_mask[index] = 0;
+        table.history_retained[index] = 0;
         transition {
-            _ -> clear_p(t, i + 1, lim)
+            _ -> clear_p(table, index + 1, limit)
         }
     }
 }
 
 machine reset_struct_preds(
-    t: @mutable StructPredTable
+    table: @mutable StructPredTable
 )
     terminates? {
-    let was: u8 = t.dirty;
-    let lim: u64 = t.count;
-    t.dirty = 0;
-    t.count = 0;
-    match was != 0 && lim > 0 {
-        true -> clear_sp(t, 1, lim),
+    let was: u8 = table.dirty;
+    let limit: u64 = table.count;
+    table.dirty = 0;
+    table.count = 0;
+    match was != 0 && limit > 0 {
+        true -> clear_sp(table, 1, limit),
         _ -> {}
     };
 
     machine clear_sp(
-        t: @mutable StructPredTable,
-        i: u64,
-        lim: u64
+        table: @mutable StructPredTable,
+        index: u64,
+        limit: u64
     )
         terminates? {
-        transition i <= lim && i < 16 {
-            true -> step_sp(t, i, lim),
+        transition index <= limit && index < 16 {
+            true -> step_sp(table, index, limit),
             _ -> {}
         }
     }
 
     machine step_sp(
-        t: @mutable StructPredTable,
-        i: u64,
-        lim: u64
+        table: @mutable StructPredTable,
+        index: u64,
+        limit: u64
     )
-        requires i < 16
+        requires index < 16
         terminates? {
-        t.decl_id[i] = 0;
-        t.shape_kind[i] = 0;
-        t.field_count[i] = 0;
-        t.relevant_count[i] = 0;
-        t.flags[i] = 0;
+        table.decl_id[index] = 0;
+        table.shape_kind[index] = 0;
+        table.field_count[index] = 0;
+        table.relevant_count[index] = 0;
+        table.flags[index] = 0;
         transition {
-            _ -> clear_sp(t, i + 1, lim)
+            _ -> clear_sp(table, index + 1, limit)
         }
     }
 }
 
 machine reset_modules(
-    m: @mutable ModuleTable,
+    module_entry: @mutable ModuleTable,
     prev_files: u64,
     prev_imps: u64,
     keep_deps: bool8
 )
     terminates? {
-    let was: u8 = m.dirty;
-    let prev_deps: u64 = m.dep_count;
-    m.dirty = match keep_deps && prev_deps > 0 {
+    let was: u8 = module_entry.dirty;
+    let prev_deps: u64 = module_entry.dep_count;
+    module_entry.dirty = match keep_deps && prev_deps > 0 {
         true -> 1,
         _ -> 0
     };
-    m.active_fid = 0;
+    module_entry.active_fid = 0;
     match !keep_deps {
         true -> {
-            m.dep_count = 0;
+            module_entry.dep_count = 0;
         },
         _ -> {}
     };
     match was != 0 {
-        true -> clear_all(m, prev_files, prev_imps, prev_deps, keep_deps),
+        true -> clear_all(module_entry, prev_files, prev_imps, prev_deps, keep_deps),
         _ -> {}
     };
 
     machine clear_all(
-        m: @mutable ModuleTable,
+        module_entry: @mutable ModuleTable,
         pf: u64,
         pi: u64,
         pd: u64,
         keep_deps: bool8
     )
         terminates? {
-        clear_f(m, 1, pf);
-        clear_i(m, 1, pi);
+        clear_f(module_entry, 1, pf);
+        clear_i(module_entry, 1, pi);
         match !keep_deps {
-            true -> clear_d(m, 1, pd),
+            true -> clear_d(module_entry, 1, pd),
             _ -> {}
         };
     }
 
     machine clear_f(
-        m: @mutable ModuleTable,
-        i: u64,
-        lim: u64
+        module_entry: @mutable ModuleTable,
+        index: u64,
+        limit: u64
     )
         terminates? {
-        transition i <= lim && i < 64 {
-            true -> step_f(m, i, lim),
+        transition index <= limit && index < 64 {
+            true -> step_f(module_entry, index, limit),
             _ -> {}
         }
     }
 
     machine step_f(
-        m: @mutable ModuleTable,
-        i: u64,
-        lim: u64
+        module_entry: @mutable ModuleTable,
+        index: u64,
+        limit: u64
     )
-        requires i < 64
+        requires index < 64
         terminates? {
-        m.file_pkg_id[i] = 0;
-        m.file_is_gen[i] = 0;
+        module_entry.file_pkg_id[index] = 0;
+        module_entry.file_is_gen[index] = 0;
         transition {
-            _ -> clear_f(m, i + 1, lim)
+            _ -> clear_f(module_entry, index + 1, limit)
         }
     }
 
     machine clear_i(
-        m: @mutable ModuleTable,
-        i: u64,
-        lim: u64
+        module_entry: @mutable ModuleTable,
+        index: u64,
+        limit: u64
     )
         terminates? {
-        transition i <= lim && i < 128 {
-            true -> step_i(m, i, lim),
+        transition index <= limit && index < 128 {
+            true -> step_i(module_entry, index, limit),
             _ -> {}
         }
     }
 
     machine step_i(
-        m: @mutable ModuleTable,
-        i: u64,
-        lim: u64
+        module_entry: @mutable ModuleTable,
+        index: u64,
+        limit: u64
     )
-        requires i < 128
+        requires index < 128
         terminates? {
-        m.imp_root_start[i] = 0;
-        m.imp_root_len[i] = 0;
-        m.imp_rel_start[i] = 0;
-        m.imp_rel_len[i] = 0;
-        m.imp_eff_alias_start[i] = 0;
-        m.imp_eff_alias_len[i] = 0;
+        module_entry.imp_root_start[index] = 0;
+        module_entry.imp_root_len[index] = 0;
+        module_entry.imp_rel_start[index] = 0;
+        module_entry.imp_rel_len[index] = 0;
+        module_entry.imp_eff_alias_start[index] = 0;
+        module_entry.imp_eff_alias_len[index] = 0;
         transition {
-            _ -> clear_i(m, i + 1, lim)
+            _ -> clear_i(module_entry, index + 1, limit)
         }
     }
 
     machine clear_d(
-        m: @mutable ModuleTable,
-        i: u64,
-        lim: u64
+        module_entry: @mutable ModuleTable,
+        index: u64,
+        limit: u64
     )
         terminates? {
-        transition i <= lim && i < 32 {
-            true -> step_d(m, i, lim),
+        transition index <= limit && index < 32 {
+            true -> step_d(module_entry, index, limit),
             _ -> {}
         }
     }
 
     machine step_d(
-        m: @mutable ModuleTable,
-        i: u64,
-        lim: u64
+        module_entry: @mutable ModuleTable,
+        index: u64,
+        limit: u64
     )
-        requires i < 32
+        requires index < 32
         terminates? {
-        m.dep_from_pkg[i] = 0;
-        m.dep_to_pkg[i] = 0;
-        m.dep_name_start[i] = 0;
-        m.dep_name_len[i] = 0;
+        module_entry.dep_from_pkg[index] = 0;
+        module_entry.dep_to_pkg[index] = 0;
+        module_entry.dep_name_start[index] = 0;
+        module_entry.dep_name_len[index] = 0;
         transition {
-            _ -> clear_d(m, i + 1, lim)
+            _ -> clear_d(module_entry, index + 1, limit)
         }
     }
 }
@@ -4262,74 +4268,74 @@ machine reset_modules(
 // Validate a package-relative logical filename (`(component "/")* stem ".omg"`).
 // Components may contain ASCII alphanumerics, `_`, or `-`; never empty, `.`, `..`, `\`, or non-`.omg`.
 public machine is_logical_filename(
-    src: @[u8],
+    source: @[u8],
     start: u64,
-    len: u64
+    byte_length: u64
 ) -> bool8
     terminates? {
-    transition len >= 5 && start < 1000000000 && len < 1000000000 {
-        true -> check_bounds(src, start, start + len),
+    transition byte_length >= 5 && start < 1000000000 && byte_length < 1000000000 {
+        true -> check_bounds(source, start, start + byte_length),
         _ -> false
     }
 
     machine check_bounds(
-        src: @[u8],
-        s: u64,
+        source: @[u8],
+        slice: u64,
         end: u64
     ) -> bool8
-        requires s < 1000000000, end < 2000000000
+        requires slice < 1000000000, end < 2000000000
         terminates? {
-        transition end >= 5 && s <= end - 5 && end <= src.length {
-            true -> check_ext(src, s, end),
+        transition end >= 5 && slice <= end - 5 && end <= source.length {
+            true -> check_ext(source, slice, end),
             _ -> false
         }
     }
 
     machine check_ext(
-        src: @[u8],
-        s: u64,
+        source: @[u8],
+        slice: u64,
         end: u64
     ) -> bool8
-        requires s < 1000000000, end < 2000000000, end >= 5, s <= end - 5, end <= src.length
+        requires slice < 1000000000, end < 2000000000, end >= 5, slice <= end - 5, end <= source.length
         terminates? {
         let stem_end: u64 = end - 4;
-        let ext_ok: bool8 = src[stem_end] == 46 && src[stem_end + 1] == 111 && src[stem_end + 2] == 109 && src[stem_end + 3] == 103;
+        let ext_ok: bool8 = source[stem_end] == 46 && source[stem_end + 1] == 111 && source[stem_end + 2] == 109 && source[stem_end + 3] == 103;
         transition ext_ok {
-            true -> walk(src, s, stem_end, 0),
+            true -> walk(source, slice, stem_end, 0),
             _ -> false
         }
     }
 
     machine walk(
-        src: @[u8],
-        i: u64,
+        source: @[u8],
+        index: u64,
         end: u64,
         comp_len: u64
     ) -> bool8
-        requires end < 2000000000, end <= src.length
+        requires end < 2000000000, end <= source.length
         terminates? {
-        transition i < end {
-            true -> step(src, i, end, comp_len),
+        transition index < end {
+            true -> step(source, index, end, comp_len),
             _ -> (comp_len > 0)
         }
     }
 
     machine step(
-        src: @[u8],
-        i: u64,
+        source: @[u8],
+        index: u64,
         end: u64,
         comp_len: u64
     ) -> bool8
-        requires i < end, end < 2000000000, end <= src.length
+        requires index < end, end < 2000000000, end <= source.length
         terminates? {
-        let b: u8 = src[i];
-        let is_ok: bool8 = (b >= 65 && b <= 90) || (b >= 97 && b <= 122) || (b >= 48 && b <= 57) || b == 95 || b == 45;
+        let byte: u8 = source[index];
+        let is_ok: bool8 = (byte >= 65 && byte <= 90) || (byte >= 97 && byte <= 122) || (byte >= 48 && byte <= 57) || byte == 95 || byte == 45;
         transition {
-            b == 47 && comp_len > 0 -> walk(src, i + 1, end, 0),
+            byte == 47 && comp_len > 0 -> walk(source, index + 1, end, 0),
             is_ok ->
                 walk(
-                    src,
-                    i + 1,
+                    source,
+                    index + 1,
                     end,
                     match comp_len < 1000000000 {
                         true -> comp_len + 1,
@@ -4343,83 +4349,84 @@ public machine is_logical_filename(
 
 // Builtin type spellings (`bool8`, `f32`, `f64`, `address`, `i`, `u`, `i<digits>`, `u<digits>`).
 public machine is_builtin_type_name(
-    src: @[u8],
+    source: @[u8],
     start: u64,
-    len: u64
+    byte_length: u64
 ) -> bool8
     terminates? {
-    transition len > 0 && start < 1000000000 && len < 1000000000 && start < src.length && len <= src.length - start {
-        true -> check_b(src, start, len),
+    transition byte_length > 0 && start < 1000000000 && byte_length < 1000000000 && start < source.length && byte_length <= source.length - start {
+        true -> check_b(source, start, byte_length),
         _ -> false
     }
 
     machine check_b(
-        src: @[u8],
-        s: u64,
-        l: u64
+        source: @[u8],
+        slice: u64,
+        left_bound: u64
     ) -> bool8
-        requires s < 1000000000, l > 0, l < 1000000000, s < src.length, l <= src.length - s
+        requires slice < 1000000000, left_bound > 0, left_bound < 1000000000, slice < source.length, left_bound <= source.length - slice
         terminates? {
-        let b0: u8 = src[s];
+        let b0: u8 = source[slice];
         transition {
-            (b0 == 105 || b0 == 117) && all_digits(src, s + 1, s + l) -> true,
-            l == 3 && s + 3 <= src.length -> is_flt(src, s),
-            l == 4 && s + 4 <= src.length -> is_bool(src, s),
-            l == 7 && s + 7 <= src.length -> is_addr(src, s),
+            (b0 == 105 || b0 == 117) && all_digits(source, slice + 1, slice + left_bound) -> true,
+            left_bound == 3 && slice + 3 <= source.length -> is_flt(source, slice),
+            left_bound == 4 && slice + 4 <= source.length -> is_bool(source, slice),
+            left_bound == 7 && slice + 7 <= source.length -> is_addr(source, slice),
             _ -> false
         }
     }
 
     machine is_flt(
-        src: @[u8],
-        s: u64
+        source: @[u8],
+        slice: u64
     ) -> bool8
-        requires s < 1000000000, s + 3 <= src.length
+        requires slice < 1000000000, slice + 3 <= source.length
         terminates? {
-        src[s] == 102 && ((src[s + 1] == 51 && src[s + 2] == 50) || (src[s + 1] == 54 && src[s + 2] == 52))
+        source[slice] == 102 && ((source[slice + 1] == 51 && source[slice + 2] == 50) || (source[slice + 1] == 54 && source[slice + 2] == 52))
     }
 
     machine is_bool(
-        src: @[u8],
-        s: u64
+        source: @[u8],
+        slice: u64
     ) -> bool8
-        requires s < 1000000000, s + 4 <= src.length
+        requires slice < 1000000000, slice + 4 <= source.length
         terminates? {
-        src[s] == 98 && src[s + 1] == 111 && src[s + 2] == 111 && src[s + 3] == 108
+        source[slice] == 98 && source[slice + 1] == 111 && source[slice + 2] == 111 && source[slice + 3] == 108
     }
 
     machine is_addr(
-        src: @[u8],
-        s: u64
+        source: @[u8],
+        slice: u64
     ) -> bool8
-        requires s < 1000000000, s + 7 <= src.length
+        requires slice < 1000000000, slice + 7 <= source.length
         terminates? {
-        src[s] == 97 && src[s + 1] == 100 && src[s + 2] == 100 && src[s + 3] == 114 && src[s + 4] == 101 && src[s + 5] == 115 && src[s + 6] == 115
+        source[slice] == 97 && source[slice + 1] == 100 && source[slice + 2] == 100 && source[slice + 3] == 114 && source[slice + 4] == 101 && source[slice + 5] == 115
+            && source[slice + 6] == 115
     }
 
     machine all_digits(
-        src: @[u8],
-        i: u64,
+        source: @[u8],
+        index: u64,
         end: u64
     ) -> bool8
-        requires end < 2000000000, end <= src.length
+        requires end < 2000000000, end <= source.length
         terminates? {
-        transition i < end {
-            true -> step_d(src, i, end),
+        transition index < end {
+            true -> step_d(source, index, end),
             _ -> true
         }
     }
 
     machine step_d(
-        src: @[u8],
-        i: u64,
+        source: @[u8],
+        index: u64,
         end: u64
     ) -> bool8
-        requires i < end, end < 2000000000, end <= src.length
+        requires index < end, end < 2000000000, end <= source.length
         terminates? {
-        let b: u8 = src[i];
-        transition b >= 48 && b <= 57 {
-            true -> all_digits(src, i + 1, end),
+        let byte: u8 = source[index];
+        transition byte >= 48 && byte <= 57 {
+            true -> all_digits(source, index + 1, end),
             _ -> false
         }
     }
@@ -4475,7 +4482,7 @@ public machine set_import_meta(
         ls: u64,
         ll: u64,
         es: u64,
-        el: u64
+        element: u64
     )
         requires imp_id < 128
         terminates? {
@@ -4485,7 +4492,7 @@ public machine set_import_meta(
         prog.mods.imp_rel_start[imp_id] = ls;
         prog.mods.imp_rel_len[imp_id] = ll;
         prog.mods.imp_eff_alias_start[imp_id] = es;
-        prog.mods.imp_eff_alias_len[imp_id] = el;
+        prog.mods.imp_eff_alias_len[imp_id] = element;
     }
 }
 
@@ -4524,116 +4531,122 @@ public machine register_pkg_dep(
 }
 
 machine span_is_omega(
-    src: @[u8],
-    s: u64,
-    l: u64
+    source: @[u8],
+    slice: u64,
+    left_bound: u64
 ) -> bool8
     terminates? {
-    transition l == 5 && s < 1000000000 && s + 5 <= src.length {
-        true -> chk(src, s),
+    transition left_bound == 5 && slice < 1000000000 && slice + 5 <= source.length {
+        true -> chk(source, slice),
         _ -> false
     }
 
     machine chk(
-        src: @[u8],
-        s: u64
+        source: @[u8],
+        slice: u64
     ) -> bool8
-        requires s < 1000000000, s + 5 <= src.length
+        requires slice < 1000000000, slice + 5 <= source.length
         terminates? {
-        src[s] == 111 && src[s + 1] == 109 && src[s + 2] == 101 && src[s + 3] == 103 && src[s + 4] == 97
+        source[slice] == 111 && source[slice + 1] == 109 && source[slice + 2] == 101 && source[slice + 3] == 103 && source[slice + 4] == 97
     }
 }
 
 public machine resolve_pkg_dep(
-    src: @[u8],
+    source: @[u8],
     prog: @ProgramArena,
     from_pkg: u16,
     root_s: u64,
     root_l: u64
 ) -> u16
     terminates? {
-    transition span_is_omega(src, root_s, root_l) {
+    transition span_is_omega(source, root_s, root_l) {
         true -> PKG_OMEGA,
-        _ -> walk(src, prog, from_pkg, root_s, root_l, 1)
+        _ -> walk(source, prog, from_pkg, root_s, root_l, 1)
     }
 
     machine walk(
-        src: @[u8],
+        source: @[u8],
         prog: @ProgramArena,
         from_pkg: u16,
         rs: u64,
         rl: u64,
-        i: u64
+        index: u64
     ) -> u16
         terminates? {
-        transition i <= prog.mods.dep_count && i < 32 {
-            true -> step(src, prog, from_pkg, rs, rl, i),
+        transition index <= prog.mods.dep_count && index < 32 {
+            true -> step(source, prog, from_pkg, rs, rl, index),
             _ -> PKG_INVALID
         }
     }
 
     machine step(
-        src: @[u8],
+        source: @[u8],
         prog: @ProgramArena,
         from_pkg: u16,
         rs: u64,
         rl: u64,
-        i: u64
+        index: u64
     ) -> u16
-        requires i < 32
+        requires index < 32
         terminates? {
-        transition prog.mods.dep_from_pkg[i] == from_pkg && spans_equal_arena(src, prog.mods.dep_name_start[i], prog.mods.dep_name_len[i], rs, rl) {
-            true -> prog.mods.dep_to_pkg[i],
-            _ -> walk(src, prog, from_pkg, rs, rl, i + 1)
+        transition prog.mods.dep_from_pkg[index] == from_pkg && spans_equal_arena(
+                source,
+                prog.mods.dep_name_start[index],
+                prog.mods.dep_name_len[index],
+                rs,
+                rl
+            ) {
+            true -> prog.mods.dep_to_pkg[index],
+            _ -> walk(source, prog, from_pkg, rs, rl, index + 1)
         }
     }
 }
 
 public machine lookup_file_in_pkg(
-    src: @[u8],
+    source: @[u8],
     prog: @ProgramArena,
     pkg_id: u16,
     rel_s: u64,
     rel_l: u64
 ) -> u64
     terminates? {
-    walk(src, prog, pkg_id, rel_s, rel_l, 1)
+    walk(source, prog, pkg_id, rel_s, rel_l, 1)
 
     machine walk(
-        src: @[u8],
+        source: @[u8],
         prog: @ProgramArena,
         pkg_id: u16,
         rs: u64,
         rl: u64,
-        i: u64
+        index: u64
     ) -> u64
         terminates? {
-        transition i <= prog.file_count && i < 64 {
-            true -> step(src, prog, pkg_id, rs, rl, i),
+        transition index <= prog.file_count && index < 64 {
+            true -> step(source, prog, pkg_id, rs, rl, index),
             _ -> 0
         }
     }
 
     machine step(
-        src: @[u8],
+        source: @[u8],
         prog: @ProgramArena,
         pkg_id: u16,
         rs: u64,
         rl: u64,
-        i: u64
+        index: u64
     ) -> u64
-        requires i < 64
+        requires index < 64
         terminates? {
-        let f: SourceFile = prog.files[i];
-        transition prog.mods.file_pkg_id[i] == pkg_id && spans_equal_arena(src, f.path_start, f.path_len, rs, rl) {
-            true -> i,
-            _ -> walk(src, prog, pkg_id, rs, rl, i + 1)
+        let field_value: SourceFile = prog.files[index];
+        transition prog.mods.file_pkg_id[index] == pkg_id && spans_equal_arena(source, field_value.path_start, field_value.path_len, rs, rl) {
+            true -> index,
+            _ -> walk(source, prog, pkg_id, rs, rl, index + 1)
         }
     }
 }
 
 public machine resolve_file_alias(
-    src: @[u8],
+    source: @[u8],
     prog: @ProgramArena,
     cur_fid: u64,
     alias_s: u64,
@@ -4641,83 +4654,83 @@ public machine resolve_file_alias(
 ) -> u64
     terminates? {
     transition cur_fid > 0 && cur_fid < 64 {
-        true -> walk(src, prog, cur_fid, prog.mods.file_pkg_id[cur_fid], alias_s, alias_l, 1),
+        true -> walk(source, prog, cur_fid, prog.mods.file_pkg_id[cur_fid], alias_s, alias_l, 1),
         _ -> 0
     }
 
     machine walk(
-        src: @[u8],
+        source: @[u8],
         prog: @ProgramArena,
         cur_fid: u64,
         cur_pkg: u16,
         as_s: u64,
         as_l: u64,
-        i: u64
+        index: u64
     ) -> u64
         terminates? {
-        transition i <= prog.import_count && i < 128 {
-            true -> step(src, prog, cur_fid, cur_pkg, as_s, as_l, i),
+        transition index <= prog.import_count && index < 128 {
+            true -> step(source, prog, cur_fid, cur_pkg, as_s, as_l, index),
             _ -> 0
         }
     }
 
     machine step(
-        src: @[u8],
+        source: @[u8],
         prog: @ProgramArena,
         cur_fid: u64,
         cur_pkg: u16,
         as_s: u64,
         as_l: u64,
-        i: u64
+        index: u64
     ) -> u64
-        requires i < 128
+        requires index < 128
         terminates? {
-        let imp: Import = prog.imports[i];
-        let eff_s: u64 = match prog.mods.imp_eff_alias_len[i] > 0 {
-            true -> prog.mods.imp_eff_alias_start[i],
+        let imp: Import = prog.imports[index];
+        let eff_s: u64 = match prog.mods.imp_eff_alias_len[index] > 0 {
+            true -> prog.mods.imp_eff_alias_start[index],
             _ -> imp.alias_start
         };
-        let eff_l: u64 = match prog.mods.imp_eff_alias_len[i] > 0 {
-            true -> prog.mods.imp_eff_alias_len[i],
+        let eff_l: u64 = match prog.mods.imp_eff_alias_len[index] > 0 {
+            true -> prog.mods.imp_eff_alias_len[index],
             _ -> imp.alias_len
         };
-        transition imp.file_id == cur_fid && eff_l > 0 && spans_equal_arena(src, eff_s, eff_l, as_s, as_l) {
-            true -> match_target(src, prog, cur_pkg, i),
-            _ -> walk(src, prog, cur_fid, cur_pkg, as_s, as_l, i + 1)
+        transition imp.file_id == cur_fid && eff_l > 0 && spans_equal_arena(source, eff_s, eff_l, as_s, as_l) {
+            true -> match_target(source, prog, cur_pkg, index),
+            _ -> walk(source, prog, cur_fid, cur_pkg, as_s, as_l, index + 1)
         }
     }
 
     machine match_target(
-        src: @[u8],
+        source: @[u8],
         prog: @ProgramArena,
         cur_pkg: u16,
-        i: u64
+        index: u64
     ) -> u64
-        requires i < 128
+        requires index < 128
         terminates? {
-        let rs: u64 = prog.mods.imp_root_start[i];
-        let rl: u64 = prog.mods.imp_root_len[i];
-        let rel_s: u64 = match prog.mods.imp_rel_len[i] > 0 {
-            true -> prog.mods.imp_rel_start[i],
-            _ -> prog.imports[i].path_start
+        let rs: u64 = prog.mods.imp_root_start[index];
+        let rl: u64 = prog.mods.imp_root_len[index];
+        let rel_s: u64 = match prog.mods.imp_rel_len[index] > 0 {
+            true -> prog.mods.imp_rel_start[index],
+            _ -> prog.imports[index].path_start
         };
-        let rel_l: u64 = match prog.mods.imp_rel_len[i] > 0 {
-            true -> prog.mods.imp_rel_len[i],
-            _ -> prog.imports[i].path_len
+        let rel_l: u64 = match prog.mods.imp_rel_len[index] > 0 {
+            true -> prog.mods.imp_rel_len[index],
+            _ -> prog.imports[index].path_len
         };
         let tgt_pkg: u16 = match rl > 0 {
-            true -> resolve_pkg_dep(src, prog, cur_pkg, rs, rl),
+            true -> resolve_pkg_dep(source, prog, cur_pkg, rs, rl),
             _ -> cur_pkg
         };
         transition tgt_pkg != PKG_INVALID {
-            true -> lookup_file_in_pkg(src, prog, tgt_pkg, rel_s, rel_l),
+            true -> lookup_file_in_pkg(source, prog, tgt_pkg, rel_s, rel_l),
             _ -> 0
         }
     }
 }
 
 public machine lookup_qualified_decl_in_file(
-    src: @[u8],
+    source: @[u8],
     prog: @ProgramArena,
     cur_fid: u64,
     alias_s: u64,
@@ -4727,14 +4740,14 @@ public machine lookup_qualified_decl_in_file(
     want_kind: u8
 ) -> u64
     terminates? {
-    let target_fid: u64 = resolve_file_alias(src, prog, cur_fid, alias_s, alias_l);
+    let target_fid: u64 = resolve_file_alias(source, prog, cur_fid, alias_s, alias_l);
     transition cur_fid > 0 && cur_fid < 64 && target_fid > 0 && target_fid < 64 {
-        true -> lookup_vis(src, prog, cur_fid, target_fid, name_s, name_l, want_kind),
+        true -> lookup_vis(source, prog, cur_fid, target_fid, name_s, name_l, want_kind),
         _ -> 0
     }
 
     machine lookup_vis(
-        src: @[u8],
+        source: @[u8],
         prog: @ProgramArena,
         cur_fid: u64,
         target_fid: u64,
@@ -4747,50 +4760,50 @@ public machine lookup_qualified_decl_in_file(
         // Package-private declarations are accessible within their owning package;
         // cross-package callers require a direct dependency and a `public` declaration.
         let same_pkg: bool8 = prog.mods.file_pkg_id[cur_fid] == prog.mods.file_pkg_id[target_fid];
-        lookup_decl_scoped(src, prog, 0, target_fid, want_kind, !same_pkg, name_s, name_l)
+        lookup_decl_scoped(source, prog, 0, target_fid, want_kind, !same_pkg, name_s, name_l)
     }
 }
 
 // Canonical public declaration address keyed by (pkg_id, logical_file_path, decl_name).
 // Returns 0 for non-public declarations. Moving a public declaration to another logical file changes its address.
 public machine public_decl_address(
-    src: @[u8],
+    source: @[u8],
     prog: @ProgramArena,
     did: u64
 ) -> u64
     terminates? {
     transition did > 0 && did <= prog.decl_count && did < 512 {
-        true -> compute_addr(src, prog, did),
+        true -> compute_addr(source, prog, did),
         _ -> 0
     }
 
     machine compute_addr(
-        src: @[u8],
+        source: @[u8],
         prog: @ProgramArena,
         did: u64
     ) -> u64
         requires did < 512
         terminates? {
-        let d: Decl = prog.decls[did];
-        let is_pub: bool8 = (d.flags & FLAG_PUBLIC) != 0;
-        transition is_pub && d.file_id > 0 && d.file_id < 64 {
-            true -> hash_pub(src, prog, d, d.file_id),
+        let declaration: Decl = prog.decls[did];
+        let is_pub: bool8 = (declaration.flags & FLAG_PUBLIC) != 0;
+        transition is_pub && declaration.file_id > 0 && declaration.file_id < 64 {
+            true -> hash_pub(source, prog, declaration, declaration.file_id),
             _ -> 0
         }
     }
 
     machine hash_pub(
-        src: @[u8],
+        source: @[u8],
         prog: @ProgramArena,
-        d: Decl,
+        declaration: Decl,
         fid: u64
     ) -> u64
         requires fid < 64
         terminates? {
-        let f: SourceFile = prog.files[fid];
+        let field_value: SourceFile = prog.files[fid];
         let pkg_h: u64 = fnv1a_mix_u64(14695981039346656037u64, prog.mods.file_pkg_id[fid] as u64);
-        let path_h: u64 = fnv1a_mix_u64(pkg_h, fnv1a_span(src, f.path_start, f.path_len));
-        let addr: u64 = fnv1a_mix_u64(path_h, fnv1a_span(src, d.name_start, d.name_len));
+        let path_h: u64 = fnv1a_mix_u64(pkg_h, fnv1a_span(source, field_value.path_start, field_value.path_len));
+        let addr: u64 = fnv1a_mix_u64(path_h, fnv1a_span(source, declaration.name_start, declaration.name_len));
         match addr == 0 {
             true -> 1,
             _ -> addr
@@ -4808,149 +4821,149 @@ public data QualNameSpan [copy] {
 
 // Parse `|alias|::Name` from a trimmed type/name span.
 public machine split_file_qual_span(
-    src: @[u8],
+    source: @[u8],
     start: u64,
-    len: u64
+    byte_length: u64
 ) -> QualNameSpan
     terminates? {
-    transition len >= 6 && start < 1000000000 && len < 1000000000 && start < src.length && len <= src.length - start {
-        true -> check_pipe(src, start, len),
+    transition byte_length >= 6 && start < 1000000000 && byte_length < 1000000000 && start < source.length && byte_length <= source.length - start {
+        true -> check_pipe(source, start, byte_length),
         _ -> QualNameSpan {
                 is_qual: false,
                 alias_s: 0,
                 alias_l: 0,
                 name_s: start,
-                name_l: len
+                name_l: byte_length
             }
     }
 
     machine check_pipe(
-        src: @[u8],
+        source: @[u8],
         start: u64,
-        len: u64
+        byte_length: u64
     ) -> QualNameSpan
-        requires len >= 6, start < 1000000000, len < 1000000000, start < src.length, len <= src.length - start
+        requires byte_length >= 6, start < 1000000000, byte_length < 1000000000, start < source.length, byte_length <= source.length - start
         terminates? {
-        transition src[start] == 124 {
-            true -> find_pipe(src, start + 1, start + len, start + 1),
+        transition source[start] == 124 {
+            true -> find_pipe(source, start + 1, start + byte_length, start + 1),
             _ -> QualNameSpan {
                     is_qual: false,
                     alias_s: 0,
                     alias_l: 0,
                     name_s: start,
-                    name_l: len
+                    name_l: byte_length
                 }
         }
     }
 
     machine find_pipe(
-        src: @[u8],
+        source: @[u8],
         a_s: u64,
         end: u64,
-        i: u64
+        index: u64
     ) -> QualNameSpan
-        requires end < 2000000000, end <= src.length
+        requires end < 2000000000, end <= source.length
         terminates? {
-        transition end >= 3 && i < end - 2 {
-            true -> step(src, a_s, end, i),
+        transition end >= 3 && index < end - 2 {
+            true -> step(source, a_s, end, index),
             _ -> QualNameSpan { is_qual: false, alias_s: 0, alias_l: 0, name_s: 0, name_l: 0 }
         }
     }
 
     machine step(
-        src: @[u8],
+        source: @[u8],
         a_s: u64,
         end: u64,
-        i: u64
+        index: u64
     ) -> QualNameSpan
-        requires end < 2000000000, end <= src.length, end >= 3, i < end - 2
+        requires end < 2000000000, end <= source.length, end >= 3, index < end - 2
         terminates? {
-        transition src[i] == 124 && src[i + 1] == 58 && src[i + 2] == 58 && i > a_s && i + 3 < end {
+        transition source[index] == 124 && source[index + 1] == 58 && source[index + 2] == 58 && index > a_s && index + 3 < end {
             true -> QualNameSpan {
                     is_qual: true,
                     alias_s: a_s,
-                    alias_l: i - a_s,
-                    name_s: i + 3,
-                    name_l: end - (i + 3)
+                    alias_l: index - a_s,
+                    name_s: index + 3,
+                    name_l: end - (index + 3)
                 },
-            _ -> find_pipe(src, a_s, end, i + 1)
+            _ -> find_pipe(source, a_s, end, index + 1)
         }
     }
 }
 
 public machine reset_deadlock_graph(
-    g: @mutable DeadlockGraph
+    group: @mutable DeadlockGraph
 )
     terminates? {
-    let was_dirty: u8 = g.dirty;
-    g.dirty = 0;
-    g.lock_count = 0;
-    g.sig_count = 0;
-    g.last_err = 0;
-    g.irq_lock_mask = 0;
-    g.thread_unmasked_mask = 0;
-    g.sig_completed_mask = 0;
-    g.sig_reset_mask = 0;
+    let was_dirty: u8 = group.dirty;
+    group.dirty = 0;
+    group.lock_count = 0;
+    group.sig_count = 0;
+    group.last_err = 0;
+    group.irq_lock_mask = 0;
+    group.thread_unmasked_mask = 0;
+    group.sig_completed_mask = 0;
+    group.sig_reset_mask = 0;
     match was_dirty != 0 {
-        true -> clear_all(g),
+        true -> clear_all(group),
         _ -> {}
     };
 
     machine clear_all(
-        g: @mutable DeadlockGraph
+        group: @mutable DeadlockGraph
     )
         terminates? {
-        clear_16(g, 0);
-        clear_32(g, 0);
+        clear_16(group, 0);
+        clear_32(group, 0);
     }
 
     machine clear_16(
-        g: @mutable DeadlockGraph,
-        i: u64
+        group: @mutable DeadlockGraph,
+        index: u64
     )
         terminates? {
-        transition i < 16 {
-            true -> step_16(g, i),
+        transition index < 16 {
+            true -> step_16(group, index),
             _ -> {}
         }
     }
 
     machine step_16(
-        g: @mutable DeadlockGraph,
-        i: u64
+        group: @mutable DeadlockGraph,
+        index: u64
     )
-        requires i < 16
+        requires index < 16
         terminates? {
-        g.edge_adj[i] = 0;
-        g.wait_adj[i] = 0;
-        g.held_rank[i] = 0;
+        group.edge_adj[index] = 0;
+        group.wait_adj[index] = 0;
+        group.held_rank[index] = 0;
         transition {
-            _ -> clear_16(g, i + 1)
+            _ -> clear_16(group, index + 1)
         }
     }
 
     machine clear_32(
-        g: @mutable DeadlockGraph,
-        i: u64
+        group: @mutable DeadlockGraph,
+        index: u64
     )
         terminates? {
-        transition i < 32 {
-            true -> step_32(g, i),
+        transition index < 32 {
+            true -> step_32(group, index),
             _ -> {}
         }
     }
 
     machine step_32(
-        g: @mutable DeadlockGraph,
-        i: u64
+        group: @mutable DeadlockGraph,
+        index: u64
     )
-        requires i < 32
+        requires index < 32
         terminates? {
-        g.blk_in_held[i] = 0;
-        g.blk_out_held[i] = 0;
-        g.blk_visited[i] = 0;
+        group.blk_in_held[index] = 0;
+        group.blk_out_held[index] = 0;
+        group.blk_visited[index] = 0;
         transition {
-            _ -> clear_32(g, i + 1)
+            _ -> clear_32(group, index + 1)
         }
     }
 }
@@ -5152,75 +5165,75 @@ machine reset_program_ex(
 
     machine clear_dirty(
         prog: @mutable ProgramArena,
-        i: u64,
-        lim: u64
+        index: u64,
+        limit: u64
     )
         terminates? {
-        transition i < lim && i < 512 {
-            true -> step_d(prog, i, lim),
+        transition index < limit && index < 512 {
+            true -> step_d(prog, index, limit),
             _ -> {}
         }
     }
 
     machine step_d(
         prog: @mutable ProgramArena,
-        i: u64,
-        lim: u64
+        index: u64,
+        limit: u64
     )
-        requires i < 512
+        requires index < 512
         terminates? {
-        let b: u64 = prog.dirty_buckets[i] as u64;
-        match b < 1024 {
+        let right: u64 = prog.dirty_buckets[index] as u64;
+        match right < 1024 {
             true -> {
-                prog.decl_buckets[b] = 0;
+                prog.decl_buckets[right] = 0;
             },
             _ -> {}
         };
         transition {
-            _ -> clear_dirty(prog, i + 1, lim)
+            _ -> clear_dirty(prog, index + 1, limit)
         }
     }
 }
 
 public machine fail_program(
     prog: @mutable ProgramArena,
-    pos: u64
+    position: u64
 ) -> bool8
     terminates? {
     prog.ok = false;
-    prog.err_pos = pos;
+    prog.err_pos = position;
     false
 }
 
 public machine push_file(
     prog: @mutable ProgramArena,
-    f: SourceFile,
+    field_value: SourceFile,
     err_pos: u64
 ) -> u64
     terminates? {
     transition prog.file_count < 63 {
-        true -> write_f(prog, f),
+        true -> write_f(prog, field_value),
         _ -> fail_f(prog, err_pos)
     }
 
     machine write_f(
         prog: @mutable ProgramArena,
-        f: SourceFile
+        field_value: SourceFile
     ) -> u64
         requires prog.file_count < 63
         terminates? {
         let next: u64 = prog.file_count + 1;
-        prog.files[next] = f;
+        prog.files[next] = field_value;
         prog.file_count = next;
         next
     }
 
     machine fail_f(
         prog: @mutable ProgramArena,
-        pos: u64
+        position: u64
     ) -> u64
         terminates? {
-        _ = fail_program(prog, pos);
+        _ = fail_program(prog, position);
         0
     }
 }
@@ -5251,23 +5264,23 @@ public machine push_import(
 
 public machine push_param(
     prog: @mutable ProgramArena,
-    p: Param,
+    parameter: Param,
     err_pos: u64
 ) -> bool8
     terminates? {
     transition prog.param_count < 1023 {
-        true -> write_param(prog, p),
+        true -> write_param(prog, parameter),
         _ -> fail_program(prog, err_pos)
     }
 
     machine write_param(
         prog: @mutable ProgramArena,
-        p: Param
+        parameter: Param
     ) -> bool8
         requires prog.param_count < 1023
         terminates? {
         let next: u64 = prog.param_count + 1;
-        prog.params[next] = p;
+        prog.params[next] = parameter;
         prog.param_flags[next] = 0;
         prog.param_count = next;
         true
@@ -5276,23 +5289,23 @@ public machine push_param(
 
 public machine push_member(
     prog: @mutable ProgramArena,
-    m: Member,
+    mask: Member,
     err_pos: u64
 ) -> bool8
     terminates? {
     transition prog.member_count < 511 {
-        true -> write_member(prog, m),
+        true -> write_member(prog, mask),
         _ -> fail_program(prog, err_pos)
     }
 
     machine write_member(
         prog: @mutable ProgramArena,
-        m: Member
+        mask: Member
     ) -> bool8
         requires prog.member_count < 511
         terminates? {
         let next: u64 = prog.member_count + 1;
-        prog.members[next] = m;
+        prog.members[next] = mask;
         prog.member_flags[next] = 0;
         prog.member_count = next;
         true
@@ -5301,23 +5314,23 @@ public machine push_member(
 
 public machine push_decl(
     prog: @mutable ProgramArena,
-    d: Decl,
+    declaration: Decl,
     err_pos: u64
 ) -> bool8
     terminates? {
     transition prog.decl_count < 511 {
-        true -> write_decl(prog, d),
+        true -> write_decl(prog, declaration),
         _ -> fail_program(prog, err_pos)
     }
 
     machine write_decl(
         prog: @mutable ProgramArena,
-        d: Decl
+        declaration: Decl
     ) -> bool8
         requires prog.decl_count < 511
         terminates? {
         let next: u64 = prog.decl_count + 1;
-        prog.decls[next] = d;
+        prog.decls[next] = declaration;
         prog.decl_proof_flags[next] = 0;
         prog.decl_count = next;
         true
@@ -5326,23 +5339,23 @@ public machine push_decl(
 
 public machine push_req(
     prog: @mutable ProgramArena,
-    r: ReqClause,
+    range_value: ReqClause,
     err_pos: u64
 ) -> bool8
     terminates? {
     transition prog.req_count < 511 {
-        true -> write_req(prog, r),
+        true -> write_req(prog, range_value),
         _ -> fail_program(prog, err_pos)
     }
 
     machine write_req(
         prog: @mutable ProgramArena,
-        r: ReqClause
+        range_value: ReqClause
     ) -> bool8
         requires prog.req_count < 511
         terminates? {
         let next: u64 = prog.req_count + 1;
-        prog.reqs[next] = r;
+        prog.reqs[next] = range_value;
         prog.req_count = next;
         true
     }
@@ -5350,23 +5363,23 @@ public machine push_req(
 
 public machine push_variant(
     prog: @mutable ProgramArena,
-    v: Variant,
+    value: Variant,
     err_pos: u64
 ) -> bool8
     terminates? {
     transition prog.variant_count < 127 {
-        true -> write_var(prog, v),
+        true -> write_var(prog, value),
         _ -> fail_program(prog, err_pos)
     }
 
     machine write_var(
         prog: @mutable ProgramArena,
-        v: Variant
+        value: Variant
     ) -> bool8
         requires prog.variant_count < 127
         terminates? {
         let next: u64 = prog.variant_count + 1;
-        prog.variants[next] = v;
+        prog.variants[next] = value;
         prog.variant_count = next;
         true
     }
@@ -5374,23 +5387,23 @@ public machine push_variant(
 
 public machine push_contract(
     prog: @mutable ProgramArena,
-    c: ContractSpan,
+    count: ContractSpan,
     err_pos: u64
 ) -> bool8
     terminates? {
     transition prog.contract_count < 511 {
-        true -> write_c(prog, c),
+        true -> write_c(prog, count),
         _ -> fail_program(prog, err_pos)
     }
 
     machine write_c(
         prog: @mutable ProgramArena,
-        c: ContractSpan
+        count: ContractSpan
     ) -> bool8
         requires prog.contract_count < 511
         terminates? {
         let next: u64 = prog.contract_count + 1;
-        prog.contracts[next] = c;
+        prog.contracts[next] = count;
         prog.contract_count = next;
         true
     }
@@ -5445,13 +5458,13 @@ public machine push_gparam(
 }
 
 public machine width_to_bytes(
-    w: u64
+    width: u64
 ) -> u64
     terminates? {
     transition {
-        w <= 8 -> 1,
-        w <= 16 -> 2,
-        w <= 32 -> 4,
+        width <= 8 -> 1,
+        width <= 16 -> 2,
+        width <= 32 -> 4,
         _ -> 8
     }
 }
@@ -5459,34 +5472,34 @@ public machine width_to_bytes(
 public machine fail_program_kind(
     prog: @mutable ProgramArena,
     kind: u8,
-    pos: u64
+    position: u64
 ) -> bool8
     terminates? {
     prog.ok = false;
     prog.err_kind = kind;
-    prog.err_pos = pos;
+    prog.err_pos = position;
     false
 }
 
 public machine push_trait_op(
     prog: @mutable ProgramArena,
-    op: TraitOp,
+    operation: TraitOp,
     err_pos: u64
 ) -> bool8
     terminates? {
     transition prog.trait_op_count < 255 {
-        true -> write_op(prog, op),
+        true -> write_op(prog, operation),
         _ -> fail_program(prog, err_pos)
     }
 
     machine write_op(
         prog: @mutable ProgramArena,
-        op: TraitOp
+        operation: TraitOp
     ) -> bool8
         requires prog.trait_op_count < 255
         terminates? {
         let next: u64 = prog.trait_op_count + 1;
-        prog.trait_ops[next] = op;
+        prog.trait_ops[next] = operation;
         prog.trait_op_count = next;
         true
     }
@@ -5564,24 +5577,24 @@ public machine reset_providers(
 
     machine clear_edges(
         prov: @mutable ProviderTable,
-        i: u64
+        index: u64
     )
         terminates? {
-        transition i < 64 {
-            true -> step_e(prov, i),
+        transition index < 64 {
+            true -> step_e(prov, index),
             _ -> {}
         }
     }
 
     machine step_e(
         prov: @mutable ProviderTable,
-        i: u64
+        index: u64
     )
-        requires i < 64
+        requires index < 64
         terminates? {
-        prov.edge_unsafe_mask[i] = 0;
+        prov.edge_unsafe_mask[index] = 0;
         transition {
-            _ -> clear_edges(prov, i + 1)
+            _ -> clear_edges(prov, index + 1)
         }
     }
 }
@@ -5726,15 +5739,15 @@ public machine lookup_provider(
         prov: @ProviderTable,
         sdecl: u64,
         shash: u64,
-        i: u64,
+        index: u64,
         spec_hit: u64,
         spec_cnt: u64,
         any_hit: u64,
         any_cnt: u64
     ) -> ProviderLookupRes
         terminates? {
-        transition i <= prov.count && i < 64 {
-            true -> step(prov, sdecl, shash, i, spec_hit, spec_cnt, any_hit, any_cnt),
+        transition index <= prov.count && index < 64 {
+            true -> step(prov, sdecl, shash, index, spec_hit, spec_cnt, any_hit, any_cnt),
             _ -> finish(prov, spec_hit, spec_cnt, any_hit, any_cnt)
         }
     }
@@ -5743,21 +5756,21 @@ public machine lookup_provider(
         prov: @ProviderTable,
         sdecl: u64,
         shash: u64,
-        i: u64,
+        index: u64,
         spec_hit: u64,
         spec_cnt: u64,
         any_hit: u64,
         any_cnt: u64
     ) -> ProviderLookupRes
-        requires i < 64
+        requires index < 64
         terminates? {
-        let m_slot: bool8 = prov.slot_decl[i] == sdecl && prov.slot_arg_hash[i] == shash;
-        let tid: u8 = prov.target_id[i];
+        let m_slot: bool8 = prov.slot_decl[index] == sdecl && prov.slot_arg_hash[index] == shash;
+        let tid: u8 = prov.target_id[index];
         transition {
             m_slot && prov.active_target != 0 && tid == prov.active_target && spec_cnt < 64 ->
-                walk(prov, sdecl, shash, i + 1, i, spec_cnt + 1, any_hit, any_cnt),
-            m_slot && tid == 0 && any_cnt < 64 -> walk(prov, sdecl, shash, i + 1, spec_hit, spec_cnt, i, any_cnt + 1),
-            _ -> walk(prov, sdecl, shash, i + 1, spec_hit, spec_cnt, any_hit, any_cnt)
+                walk(prov, sdecl, shash, index + 1, index, spec_cnt + 1, any_hit, any_cnt),
+            m_slot && tid == 0 && any_cnt < 64 -> walk(prov, sdecl, shash, index + 1, spec_hit, spec_cnt, index, any_cnt + 1),
+            _ -> walk(prov, sdecl, shash, index + 1, spec_hit, spec_cnt, any_hit, any_cnt)
         }
     }
 
@@ -5906,12 +5919,12 @@ machine append_direct_parents(
         pc: u64,
         tas: u64,
         tal: u64,
-        k: u64,
+        key: u64,
         out: @mutable TraitAncestorList
     )
         terminates? {
-        transition k < pc && fp <= 128 && k < 128 && fp + k < 128 && out.count < 8 {
-            true -> step_p(prog, fp, pc, tas, tal, k, fp + k, out),
+        transition key < pc && fp <= 128 && key < 128 && fp + key < 128 && out.count < 8 {
+            true -> step_p(prog, fp, pc, tas, tal, key, fp + key, out),
             _ -> {}
         }
     }
@@ -5922,16 +5935,16 @@ machine append_direct_parents(
         pc: u64,
         tas: u64,
         tal: u64,
-        k: u64,
+        key: u64,
         slot: u64,
         out: @mutable TraitAncestorList
     )
-        requires k < 128, slot < 128, out.count < 8
+        requires key < 128, slot < 128, out.count < 8
         terminates? {
         let tp: TraitParent = prog.trait_parents[slot];
         push_anc(out, tp.parent_trait, tp.type_args_start, tp.type_args_len, tas, tal);
         transition {
-            _ -> walk_p(prog, fp, pc, tas, tal, k + 1, out)
+            _ -> walk_p(prog, fp, pc, tas, tal, key + 1, out)
         }
     }
 }
@@ -5995,12 +6008,12 @@ public data StreamDeclIndex {
 }
 
 public machine fnv1a_span32(
-    src: @[u8],
+    source: @[u8],
     start: u64,
-    len: u64
+    length: u64
 ) -> u32
     terminates? {
-    (fnv1a_span(src, start, len) & 4294967295u64) as u32
+    (fnv1a_span(source, start, length) & 4294967295u64) as u32
 }
 
 public machine reset_stream_decl_index(
@@ -6023,24 +6036,24 @@ public machine reset_stream_decl_index(
 
     machine clear_b(
         sidx: @mutable StreamDeclIndex,
-        i: u64
+        index: u64
     )
         terminates? {
-        transition i < 8192 {
-            true -> step_b(sidx, i),
+        transition index < 8192 {
+            true -> step_b(sidx, index),
             _ -> {}
         }
     }
 
     machine step_b(
         sidx: @mutable StreamDeclIndex,
-        i: u64
+        index: u64
     )
-        requires i < 8192
+        requires index < 8192
         terminates? {
-        sidx.buckets[i] = 0;
+        sidx.buckets[index] = 0;
         transition {
-            _ -> clear_b(sidx, i + 1)
+            _ -> clear_b(sidx, index + 1)
         }
     }
 }
@@ -6066,11 +6079,11 @@ public machine stream_alias_lookup(
     machine walk(
         sidx: @StreamDeclIndex,
         ah: u64,
-        i: u64
+        index: u64
     ) -> u64
         terminates? {
-        transition i < sidx.cur_alias_count && i < 64 {
-            true -> step(sidx, ah, i),
+        transition index < sidx.cur_alias_count && index < 64 {
+            true -> step(sidx, ah, index),
             _ -> 0
         }
     }
@@ -6078,78 +6091,78 @@ public machine stream_alias_lookup(
     machine step(
         sidx: @StreamDeclIndex,
         ah: u64,
-        i: u64
+        index: u64
     ) -> u64
-        requires i < 64
+        requires index < 64
         terminates? {
-        transition sidx.cur_aliases[i].alias_hash == ah {
-            true -> (i + 1),
-            _ -> walk(sidx, ah, i + 1)
+        transition sidx.cur_aliases[index].alias_hash == ah {
+            true -> (index + 1),
+            _ -> walk(sidx, ah, index + 1)
         }
     }
 }
 
 public machine stream_decl_record_imports(
-    src: @[u8],
+    source: @[u8],
     prog: @ProgramArena,
     cur_pkg: u16,
     sidx: @mutable StreamDeclIndex
 )
     terminates? {
-    walk(src, prog, cur_pkg, sidx, 1)
+    walk(source, prog, cur_pkg, sidx, 1)
 
     machine walk(
-        src: @[u8],
+        source: @[u8],
         prog: @ProgramArena,
         cur_pkg: u16,
         sidx: @mutable StreamDeclIndex,
-        i: u64
+        index: u64
     )
         terminates? {
-        transition i <= prog.import_count && i < 128 {
-            true -> step(src, prog, cur_pkg, sidx, i),
+        transition index <= prog.import_count && index < 128 {
+            true -> step(source, prog, cur_pkg, sidx, index),
             _ -> {}
         }
     }
 
     machine step(
-        src: @[u8],
+        source: @[u8],
         prog: @ProgramArena,
         cur_pkg: u16,
         sidx: @mutable StreamDeclIndex,
-        i: u64
+        index: u64
     )
-        requires i < 128
+        requires index < 128
         terminates? {
-        let imp: Import = prog.imports[i];
-        let eff_s: u64 = match prog.mods.imp_eff_alias_len[i] > 0 {
-            true -> prog.mods.imp_eff_alias_start[i],
+        let imp: Import = prog.imports[index];
+        let eff_s: u64 = match prog.mods.imp_eff_alias_len[index] > 0 {
+            true -> prog.mods.imp_eff_alias_start[index],
             _ -> imp.alias_start
         };
-        let eff_l: u64 = match prog.mods.imp_eff_alias_len[i] > 0 {
-            true -> prog.mods.imp_eff_alias_len[i],
+        let eff_l: u64 = match prog.mods.imp_eff_alias_len[index] > 0 {
+            true -> prog.mods.imp_eff_alias_len[index],
             _ -> imp.alias_len
         };
-        let rs: u64 = prog.mods.imp_root_start[i];
-        let rl: u64 = prog.mods.imp_root_len[i];
-        let rel_s: u64 = match prog.mods.imp_rel_len[i] > 0 {
-            true -> prog.mods.imp_rel_start[i],
+        let rs: u64 = prog.mods.imp_root_start[index];
+        let rl: u64 = prog.mods.imp_root_len[index];
+        let rel_s: u64 = match prog.mods.imp_rel_len[index] > 0 {
+            true -> prog.mods.imp_rel_start[index],
             _ -> imp.path_start
         };
-        let rel_l: u64 = match prog.mods.imp_rel_len[i] > 0 {
-            true -> prog.mods.imp_rel_len[i],
+        let rel_l: u64 = match prog.mods.imp_rel_len[index] > 0 {
+            true -> prog.mods.imp_rel_len[index],
             _ -> imp.path_len
         };
         let tgt_pkg: u16 = match rl > 0 {
-            true -> resolve_pkg_dep(src, prog, cur_pkg, rs, rl),
+            true -> resolve_pkg_dep(source, prog, cur_pkg, rs, rl),
             _ -> cur_pkg
         };
         let ah: u64 = match eff_l > 0 {
-            true -> fnv1a_span(src, eff_s, eff_l),
+            true -> fnv1a_span(source, eff_s, eff_l),
             _ -> 0
         };
         let fh: u32 = match rel_l > 0 {
-            true -> fnv1a_span32(src, rel_s, rel_l),
+            true -> fnv1a_span32(source, rel_s, rel_l),
             _ -> 0
         };
         let exists: u64 = match ah != 0 {
@@ -6161,7 +6174,7 @@ public machine stream_decl_record_imports(
             _ -> {}
         };
         transition {
-            _ -> walk(src, prog, cur_pkg, sidx, i + 1)
+            _ -> walk(source, prog, cur_pkg, sidx, index + 1)
         }
     }
 
@@ -6173,21 +6186,21 @@ public machine stream_decl_record_imports(
     )
         requires sidx.cur_alias_count < 64
         terminates? {
-        let idx: u64 = sidx.cur_alias_count;
-        sidx.cur_aliases[idx] = StreamAliasEntry {
+        let index: u64 = sidx.cur_alias_count;
+        sidx.cur_aliases[index] = StreamAliasEntry {
             alias_hash: ah,
             target_file_hash: fh,
             target_pkg_id: tgt_pkg,
             reserved: 0
         };
-        sidx.cur_alias_count = idx + 1;
+        sidx.cur_alias_count = index + 1;
     }
 }
 
 machine resolve_stream_scalar_ty(
-    src: @[u8],
-    s: u64,
-    l: u64
+    source: @[u8],
+    slice: u64,
+    left_bound: u64
 ) -> u16
     terminates? {
     let k_bool: [u8; 5] = "bool8";
@@ -6204,74 +6217,75 @@ machine resolve_stream_scalar_ty(
     let k_nev: [u8; 5] = "Never";
     let k_addr: [u8; 7] = "address";
     transition {
-        l == 0 -> 1, // TY_UNIT
-        span_eq_lit_a(src, s, l, @k_bool[..]) -> 2,
-        span_eq_lit_a(src, s, l, @k_u8[..]) -> 3,
-        span_eq_lit_a(src, s, l, @k_u32[..]) -> 4,
-        span_eq_lit_a(src, s, l, @k_u64[..]) -> 5,
-        span_eq_lit_a(src, s, l, @k_u16[..]) -> 9,
-        span_eq_lit_a(src, s, l, @k_i8[..]) -> 13,
-        span_eq_lit_a(src, s, l, @k_i16[..]) -> 14,
-        span_eq_lit_a(src, s, l, @k_i32[..]) -> 15,
-        span_eq_lit_a(src, s, l, @k_i64[..]) -> 16,
-        span_eq_lit_a(src, s, l, @k_nev[..]) -> 17,
-        span_eq_lit_a(src, s, l, @k_addr[..]) -> 24,
-        span_eq_lit_a(src, s, l, @k_f32[..]) -> 25,
-        span_eq_lit_a(src, s, l, @k_f64[..]) -> 26,
-        s < 1000000000 && l >= 2 && s < src.length && src[s] == 91 -> 6, // TY_ARRAY ([T; N])
-        s < 1000000000 && l >= 2 && s + 1 < src.length && src[s] == 64 -> chk_at(src, s + 1, l - 1),
+        left_bound == 0 -> 1, // TY_UNIT
+        span_eq_lit_a(source, slice, left_bound, @k_bool[..]) -> 2,
+        span_eq_lit_a(source, slice, left_bound, @k_u8[..]) -> 3,
+        span_eq_lit_a(source, slice, left_bound, @k_u32[..]) -> 4,
+        span_eq_lit_a(source, slice, left_bound, @k_u64[..]) -> 5,
+        span_eq_lit_a(source, slice, left_bound, @k_u16[..]) -> 9,
+        span_eq_lit_a(source, slice, left_bound, @k_i8[..]) -> 13,
+        span_eq_lit_a(source, slice, left_bound, @k_i16[..]) -> 14,
+        span_eq_lit_a(source, slice, left_bound, @k_i32[..]) -> 15,
+        span_eq_lit_a(source, slice, left_bound, @k_i64[..]) -> 16,
+        span_eq_lit_a(source, slice, left_bound, @k_nev[..]) -> 17,
+        span_eq_lit_a(source, slice, left_bound, @k_addr[..]) -> 24,
+        span_eq_lit_a(source, slice, left_bound, @k_f32[..]) -> 25,
+        span_eq_lit_a(source, slice, left_bound, @k_f64[..]) -> 26,
+        slice < 1000000000 && left_bound >= 2 && slice < source.length && source[slice] == 91 -> 6, // TY_ARRAY ([T; N])
+        slice < 1000000000 && left_bound >= 2 && slice + 1 < source.length && source[slice] == 64 -> chk_at(source, slice + 1, left_bound - 1),
         _ -> 0
     }
 
     machine chk_at(
-        src: @[u8],
-        p1: u64,
-        rem: u64
+        source: @[u8],
+        second_param: u64,
+        remaining: u64
     ) -> u16
-        requires p1 < src.length
+        requires second_param < source.length
         terminates? {
         let k_mut: [u8; 7] = "mutable";
         let k_wr: [u8; 5] = "write";
-        let end: u64 = match rem <= src.length - p1 {
-            true -> p1 + rem,
-            _ -> src.length
+        let end: u64 = match remaining <= source.length - second_param {
+            true -> second_param + remaining,
+            _ -> source.length
         };
         transition {
-            src[p1] == 91 ->
-                match bracket_has_semi(src, p1 + 1, end) {
+            source[second_param] == 91 ->
+                match bracket_has_semi(source, second_param + 1, end) {
                     true -> 7,
                     _ -> 10
                 },
-            rem >= 7 && src.length - p1 >= 7 && span_eq_lit_a(src, p1, 7, @k_mut[..]) -> chk_mut_after(src, p1 + 7, end),
-            rem >= 5 && span_eq_lit_a(src, p1, 5, @k_wr[..]) -> 18, // TY_BORROW_WRITE
+            remaining >= 7 && source.length - second_param >= 7 && span_eq_lit_a(source, second_param, 7, @k_mut[..]) ->
+                chk_mut_after(source, second_param + 7, end),
+            remaining >= 5 && span_eq_lit_a(source, second_param, 5, @k_wr[..]) -> 18, // TY_BORROW_WRITE
             _ -> 7 // TY_BORROW
         }
 
         machine chk_mut_after(
-            src: @[u8],
-            p: u64,
+            source: @[u8],
+            position: u64,
             end: u64
         ) -> u16
-            requires end <= src.length
+            requires end <= source.length
             terminates? {
-            transition p < end {
-                true -> peek_m(src, p, end),
+            transition position < end {
+                true -> peek_m(source, position, end),
                 _ -> 8
             }
         }
 
         machine peek_m(
-            src: @[u8],
-            p: u64,
+            source: @[u8],
+            position: u64,
             end: u64
         ) -> u16
-            requires p < end, end <= src.length
+            requires position < end, end <= source.length
             terminates? {
-            let b: u8 = src[p];
+            let byte: u8 = source[position];
             transition {
-                b == 32 || b == 9 || b == 10 || b == 13 -> chk_mut_after(src, p + 1, end),
-                b == 91 ->
-                    match bracket_has_semi(src, p + 1, end) {
+                byte == 32 || byte == 9 || byte == 10 || byte == 13 -> chk_mut_after(source, position + 1, end),
+                byte == 91 ->
+                    match bracket_has_semi(source, position + 1, end) {
                         true -> 8,
                         _ -> 99
                     },
@@ -6280,70 +6294,70 @@ machine resolve_stream_scalar_ty(
         }
 
         machine bracket_has_semi(
-            src: @[u8],
-            p: u64,
+            source: @[u8],
+            position: u64,
             end: u64
         ) -> bool8
-            requires end <= src.length
+            requires end <= source.length
             terminates? {
-            transition p < end {
-                true -> step_b(src, p, end),
+            transition position < end {
+                true -> step_b(source, position, end),
                 _ -> false
             }
         }
 
         machine step_b(
-            src: @[u8],
-            p: u64,
+            source: @[u8],
+            position: u64,
             end: u64
         ) -> bool8
-            requires p < end, end <= src.length
+            requires position < end, end <= source.length
             terminates? {
-            let b: u8 = src[p];
+            let byte: u8 = source[position];
             transition {
-                b == 59 -> true,
-                b == 93 -> false,
-                _ -> bracket_has_semi(src, p + 1, end)
+                byte == 59 -> true,
+                byte == 93 -> false,
+                _ -> bracket_has_semi(source, position + 1, end)
             }
         }
     }
 
     machine span_eq_lit_a(
-        src: @[u8],
-        s: u64,
-        l: u64,
+        source: @[u8],
+        slice: u64,
+        left_bound: u64,
         lit: @[u8]
     ) -> bool8
         terminates? {
-        transition l == lit.length && s <= src.length && l <= src.length - s {
-            true -> walk_l(src, s, lit, 0),
+        transition left_bound == lit.length && slice <= source.length && left_bound <= source.length - slice {
+            true -> walk_l(source, slice, lit, 0),
             _ -> false
         }
 
         machine walk_l(
-            src: @[u8],
-            s: u64,
+            source: @[u8],
+            slice: u64,
             lit: @[u8],
-            i: u64
+            index: u64
         ) -> bool8
-            requires s <= src.length, lit.length <= src.length - s
+            requires slice <= source.length, lit.length <= source.length - slice
             terminates? {
-            transition i < lit.length {
-                true -> step_l(src, s, lit, i),
+            transition index < lit.length {
+                true -> step_l(source, slice, lit, index),
                 _ -> true
             }
         }
 
         machine step_l(
-            src: @[u8],
-            s: u64,
+            source: @[u8],
+            slice: u64,
             lit: @[u8],
-            i: u64
+            index: u64
         ) -> bool8
-            requires s <= src.length, lit.length <= src.length - s, i < lit.length
+            requires slice <= source.length, lit.length <= source.length - slice, index < lit.length
             terminates? {
-            transition src[s + i] == lit[i] {
-                true -> walk_l(src, s, lit, i + 1),
+            transition source[slice + index] == lit[index] {
+                true -> walk_l(source, slice, lit, index + 1),
                 _ -> false
             }
         }
@@ -6371,12 +6385,12 @@ public machine stream_decl_lookup(
         nh: u64,
         wk: u8,
         rpub: bool8,
-        cur: u64,
+        current: u64,
         steps: u64
     ) -> u64
         terminates? {
-        transition cur > 0 && cur < 8192 && steps < 64 {
-            true -> step(sidx, pkg_id, fhash, nh, wk, rpub, cur, steps),
+        transition current > 0 && current < 8192 && steps < 64 {
+            true -> step(sidx, pkg_id, fhash, nh, wk, rpub, current, steps),
             _ -> 0
         }
     }
@@ -6388,23 +6402,23 @@ public machine stream_decl_lookup(
         nh: u64,
         wk: u8,
         rpub: bool8,
-        cur: u64,
+        current: u64,
         steps: u64
     ) -> u64
-        requires cur < 8192, steps < 64
+        requires current < 8192, steps < 64
         terminates? {
-        let e: StreamDeclSummary = sidx.entries[cur];
-        let hit: bool8 = e.name_hash == nh && e.pkg_id == pkg_id && (fhash == 0 || e.file_path_hash == fhash) && (wk == 0 || e.kind == wk) && (!rpub
-            || (e.flags & FLAG_PUBLIC) != 0);
+        let entry: StreamDeclSummary = sidx.entries[current];
+        let hit: bool8 = entry.name_hash == nh && entry.pkg_id == pkg_id && (fhash == 0 || entry.file_path_hash == fhash) && (wk == 0 || entry.kind == wk)
+            && (!rpub || (entry.flags & FLAG_PUBLIC) != 0);
         transition hit {
-            true -> cur,
-            _ -> walk(sidx, pkg_id, fhash, nh, wk, rpub, sidx.next_chain[cur] as u64, steps + 1)
+            true -> current,
+            _ -> walk(sidx, pkg_id, fhash, nh, wk, rpub, sidx.next_chain[current] as u64, steps + 1)
         }
     }
 }
 
 public machine stream_decl_record_batch(
-    src: @[u8],
+    source: @[u8],
     prog: @ProgramArena,
     pkg_id: u16,
     file_path_hash: u32,
@@ -6413,10 +6427,10 @@ public machine stream_decl_record_batch(
 )
     terminates? {
     sidx.active = 1;
-    walk(src, prog, pkg_id, file_path_hash, include_private, sidx, 1)
+    walk(source, prog, pkg_id, file_path_hash, include_private, sidx, 1)
 
     machine walk(
-        src: @[u8],
+        source: @[u8],
         prog: @ProgramArena,
         pkg_id: u16,
         fhash: u32,
@@ -6426,13 +6440,13 @@ public machine stream_decl_record_batch(
     )
         terminates? {
         transition did <= prog.decl_count && did < 512 {
-            true -> step(src, prog, pkg_id, fhash, inc_priv, sidx, did),
+            true -> step(source, prog, pkg_id, fhash, inc_priv, sidx, did),
             _ -> {}
         }
     }
 
     machine step(
-        src: @[u8],
+        source: @[u8],
         prog: @ProgramArena,
         pkg_id: u16,
         fhash: u32,
@@ -6442,32 +6456,32 @@ public machine stream_decl_record_batch(
     )
         requires did < 512
         terminates? {
-        let d: Decl = prog.decls[did];
-        let is_top: bool8 = d.parent_decl == 0 && d.file_id == 1 && d.kind != DECL_NONE && d.name_len > 0;
-        let is_pub: bool8 = (d.flags & FLAG_PUBLIC) != 0;
+        let declaration: Decl = prog.decls[did];
+        let is_top: bool8 = declaration.parent_decl == 0 && declaration.file_id == 1 && declaration.kind != DECL_NONE && declaration.name_len > 0;
+        let is_pub: bool8 = (declaration.flags & FLAG_PUBLIC) != 0;
         match is_top && (is_pub || inc_priv) {
-            true -> record_one(src, prog, d, pkg_id, fhash, sidx),
+            true -> record_one(source, prog, declaration, pkg_id, fhash, sidx),
             _ -> {}
         };
         transition {
-            _ -> walk(src, prog, pkg_id, fhash, inc_priv, sidx, did + 1)
+            _ -> walk(source, prog, pkg_id, fhash, inc_priv, sidx, did + 1)
         }
     }
 
     machine record_one(
-        src: @[u8],
+        source: @[u8],
         prog: @ProgramArena,
-        d: Decl,
+        declaration: Decl,
         pkg_id: u16,
         fhash: u32,
         sidx: @mutable StreamDeclIndex
     )
         terminates? {
-        let nh: u64 = fnv1a_span(src, d.name_start, d.name_len);
-        let dup: u64 = stream_decl_lookup(sidx, pkg_id, fhash, nh, d.kind, false);
+        let nh: u64 = fnv1a_span(source, declaration.name_start, declaration.name_len);
+        let dup: u64 = stream_decl_lookup(sidx, pkg_id, fhash, nh, declaration.kind, false);
         transition {
             dup > 0 -> {},
-            sidx.count < 8191 -> insert_one(src, prog, d, nh, pkg_id, fhash, sidx),
+            sidx.count < 8191 -> insert_one(source, prog, declaration, nh, pkg_id, fhash, sidx),
             _ -> {
                 match sidx.overflow_count < 1000000000 {
                     true -> {
@@ -6480,132 +6494,132 @@ public machine stream_decl_record_batch(
     }
 
     machine record_sum_variants(
-        src: @[u8],
+        source: @[u8],
         prog: @ProgramArena,
         fv: u64,
         vc: u64,
         sidx: @mutable StreamDeclIndex,
-        k: u64,
-        acc: u16
+        key: u64,
+        accumulator: u16
     ) -> u16
         terminates? {
-        transition k < vc && k < 64 && fv < 128 && fv + k < 128 && sidx.field_count < 16384 {
-            true -> step_v(src, prog, fv, vc, sidx, k, fv + k, acc),
-            _ -> acc
+        transition key < vc && key < 64 && fv < 128 && fv + key < 128 && sidx.field_count < 16384 {
+            true -> step_v(source, prog, fv, vc, sidx, key, fv + key, accumulator),
+            _ -> accumulator
         }
 
         machine step_v(
-            src: @[u8],
+            source: @[u8],
             prog: @ProgramArena,
             fv: u64,
             vc: u64,
             sidx: @mutable StreamDeclIndex,
-            k: u64,
+            key: u64,
             vslot: u64,
-            acc: u16
+            accumulator: u16
         ) -> u16
-            requires k < 64, vslot < 128, sidx.field_count < 16384
+            requires key < 64, vslot < 128, sidx.field_count < 16384
             terminates? {
-            let v: Variant = prog.variants[vslot];
-            let vnh: u64 = match v.name_len > 0 {
-                true -> fnv1a_span(src, v.name_start, v.name_len),
-                _ -> v.name_start
+            let value: Variant = prog.variants[vslot];
+            let vnh: u64 = match value.name_len > 0 {
+                true -> fnv1a_span(source, value.name_start, value.name_len),
+                _ -> value.name_start
             };
             let fslot: u64 = sidx.field_count;
-            let fc32: u32 = match v.field_count <= 255 {
-                true -> (v.field_count as u32),
+            let fc32: u32 = match value.field_count <= 255 {
+                true -> (value.field_count as u32),
                 _ -> 255
             };
-            let ps32: u32 = match v.payload_size <= 1048576 {
-                true -> (v.payload_size as u32),
+            let ps32: u32 = match value.payload_size <= 1048576 {
+                true -> (value.payload_size as u32),
                 _ -> 1048576
             };
-            let pa16: u16 = match v.payload_align <= 65535 {
-                true -> (v.payload_align as u16),
+            let pa16: u16 = match value.payload_align <= 65535 {
+                true -> (value.payload_align as u16),
                 _ -> 1
             };
             sidx.fields[fslot] = StreamFieldSummary {
                 name_hash: vnh,
                 elem_name_hash: 0,
-                byte_offset: v.tag as u32,
+                byte_offset: value.tag as u32,
                 array_len: fc32,
                 elem_stride: ps32,
                 type_id: 65535,
                 elem_type_id: pa16
             };
             sidx.field_count = fslot + 1;
-            let pushed_f: u16 = match v.field_count > 0 {
-                true -> record_data_fields(src, prog, v.first_field, v.field_count, sidx, 0, 0),
+            let pushed_f: u16 = match value.field_count > 0 {
+                true -> record_data_fields(source, prog, value.first_field, value.field_count, sidx, 0, 0),
                 _ -> 0
             };
-            let nacc: u16 = match (acc as u64) + 1 + (pushed_f as u64) <= 65535 {
-                true -> (((acc as u64) + 1 + (pushed_f as u64)) as u16),
-                _ -> acc
+            let nacc: u16 = match (accumulator as u64) + 1 + (pushed_f as u64) <= 65535 {
+                true -> (((accumulator as u64) + 1 + (pushed_f as u64)) as u16),
+                _ -> accumulator
             };
             transition {
-                _ -> record_sum_variants(src, prog, fv, vc, sidx, k + 1, nacc)
+                _ -> record_sum_variants(source, prog, fv, vc, sidx, key + 1, nacc)
             }
         }
     }
 
     machine record_data_fields(
-        src: @[u8],
+        source: @[u8],
         prog: @ProgramArena,
         fm: u64,
         mc: u64,
         sidx: @mutable StreamDeclIndex,
-        k: u64,
-        acc: u16
+        key: u64,
+        accumulator: u16
     ) -> u16
         terminates? {
         transition {
-            k < mc && k < 256 && fm < 512 && fm + k < 512 && sidx.field_count < 16384 -> step_f(src, prog, fm, mc, sidx, k, fm + k, acc),
-            k < mc && k < 256 && fm < 512 && fm + k < 512 -> {
+            key < mc && key < 256 && fm < 512 && fm + key < 512 && sidx.field_count < 16384 -> step_f(source, prog, fm, mc, sidx, key, fm + key, accumulator),
+            key < mc && key < 256 && fm < 512 && fm + key < 512 -> {
                 match sidx.overflow_count < 1000000000 {
                     true -> {
                         sidx.overflow_count = sidx.overflow_count + 1;
                     },
                     _ -> {}
                 };
-                acc
+                accumulator
             },
-            _ -> acc
+            _ -> accumulator
         }
 
         machine step_f(
-            src: @[u8],
+            source: @[u8],
             prog: @ProgramArena,
             fm: u64,
             mc: u64,
             sidx: @mutable StreamDeclIndex,
-            k: u64,
+            key: u64,
             mslot: u64,
-            acc: u16
+            accumulator: u16
         ) -> u16
-            requires k < 256, mslot < 512, sidx.field_count < 16384
+            requires key < 256, mslot < 512, sidx.field_count < 16384
             terminates? {
-            let m: Member = prog.members[mslot];
-            let fnh: u64 = match m.name_len > 0 {
-                true -> fnv1a_span(src, m.name_start, m.name_len),
-                _ -> m.name_start
+            let mask: Member = prog.members[mslot];
+            let fnh: u64 = match mask.name_len > 0 {
+                true -> fnv1a_span(source, mask.name_start, mask.name_len),
+                _ -> mask.name_start
             };
-            let rty: u16 = match m.type_len > 0 {
-                true -> resolve_stream_scalar_ty(src, m.type_start, m.type_len),
+            let rty: u16 = match mask.type_len > 0 {
+                true -> resolve_stream_scalar_ty(source, mask.type_start, mask.type_len),
                 _ ->
-                    match m.type_id > 0 && m.type_id < 100 && m.type_start == 0 {
-                        true -> m.type_id,
+                    match mask.type_id > 0 && mask.type_id < 100 && mask.type_start == 0 {
+                        true -> mask.type_id,
                         _ -> 0
                     }
             };
-            let has_te: bool8 = (rty == 0 || rty == 6) && m.type_id > 0 && m.type_id < 256;
+            let has_te: bool8 = (rty == 0 || rty == 6) && mask.type_id > 0 && mask.type_id < 256;
             let sf: StreamFieldSummary = match has_te {
-                true -> build_te_field(src, prog, fnh, m.byte_offset, m.type_id as u64),
+                true -> build_te_field(source, prog, fnh, mask.byte_offset, mask.type_id as u64),
                 _ ->
                     StreamFieldSummary {
                         name_hash: fnh,
                         elem_name_hash: 0,
-                        byte_offset: match m.byte_offset <= 4294967295u64 {
-                            true -> (m.byte_offset as u32),
+                        byte_offset: match mask.byte_offset <= 4294967295u64 {
+                            true -> (mask.byte_offset as u32),
                             _ -> 4294967295u32
                         },
                         array_len: 0,
@@ -6617,17 +6631,17 @@ public machine stream_decl_record_batch(
             let fidx: u64 = sidx.field_count;
             sidx.fields[fidx] = sf;
             sidx.field_count = fidx + 1;
-            let nacc: u16 = match acc < 65535 {
-                true -> acc + 1,
-                _ -> acc
+            let nacc: u16 = match accumulator < 65535 {
+                true -> accumulator + 1,
+                _ -> accumulator
             };
             transition {
-                _ -> record_data_fields(src, prog, fm, mc, sidx, k + 1, nacc)
+                _ -> record_data_fields(source, prog, fm, mc, sidx, key + 1, nacc)
             }
         }
 
         machine build_te_field(
-            src: @[u8],
+            source: @[u8],
             prog: @ProgramArena,
             fnh: u64,
             byte_off: u64,
@@ -6641,7 +6655,7 @@ public machine stream_decl_record_batch(
                 _ -> 4294967295u32
             };
             transition {
-                te.kind == TYK_ARRAY -> build_arr_field(src, prog, fnh, boff, te),
+                te.kind == TYK_ARRAY -> build_arr_field(source, prog, fnh, boff, te),
                 te.kind == TYK_SLICE ->
                     StreamFieldSummary {
                         name_hash: fnh,
@@ -6655,7 +6669,7 @@ public machine stream_decl_record_batch(
                 (te.kind == TYK_RECORD || te.kind == TYK_SUM) && te.decl_id > 0 && te.decl_id < 512 ->
                     StreamFieldSummary {
                         name_hash: fnh,
-                        elem_name_hash: decl_nh(src, prog, te.decl_id),
+                        elem_name_hash: decl_nh(source, prog, te.decl_id),
                         byte_offset: boff,
                         array_len: 0,
                         elem_stride: match te.byte_size <= 4294967295u64 {
@@ -6688,7 +6702,7 @@ public machine stream_decl_record_batch(
         }
 
         machine build_arr_field(
-            src: @[u8],
+            source: @[u8],
             prog: @ProgramArena,
             fnh: u64,
             boff: u32,
@@ -6709,7 +6723,7 @@ public machine stream_decl_record_batch(
             };
             let et_idx: u64 = te.elem_ty as u64;
             transition et_idx > 0 && et_idx < 256 {
-                true -> finish_arr(src, prog, fnh, boff, alen, stride, et_idx),
+                true -> finish_arr(source, prog, fnh, boff, alen, stride, et_idx),
                 _ ->
                     StreamFieldSummary {
                         name_hash: fnh,
@@ -6724,7 +6738,7 @@ public machine stream_decl_record_batch(
         }
 
         machine finish_arr(
-            src: @[u8],
+            source: @[u8],
             prog: @ProgramArena,
             fnh: u64,
             boff: u32,
@@ -6745,7 +6759,7 @@ public machine stream_decl_record_batch(
                     }
             };
             let enh: u64 = match is_data && ete.decl_id < 512 {
-                true -> decl_nh(src, prog, ete.decl_id),
+                true -> decl_nh(source, prog, ete.decl_id),
                 _ -> 0
             };
             StreamFieldSummary {
@@ -6778,151 +6792,152 @@ public machine stream_decl_record_batch(
         }
 
         machine decl_nh(
-            src: @[u8],
+            source: @[u8],
             prog: @ProgramArena,
             did: u64
         ) -> u64
             requires did < 512
             terminates? {
-            let d: Decl = prog.decls[did];
-            match d.name_len > 0 {
-                true -> fnv1a_span(src, d.name_start, d.name_len),
-                _ -> d.name_start
+            let declaration: Decl = prog.decls[did];
+            match declaration.name_len > 0 {
+                true -> fnv1a_span(source, declaration.name_start, declaration.name_len),
+                _ -> declaration.name_start
             }
         }
     }
 
     machine record_mach_params(
-        src: @[u8],
+        source: @[u8],
         prog: @ProgramArena,
         fp: u64,
         pc: u64,
         sidx: @mutable StreamDeclIndex,
-        k: u64,
-        acc: u16
+        key: u64,
+        accumulator: u16
     ) -> u16
         terminates? {
         transition {
-            k < pc && k < 64 && fp < 1024 && fp + k < 1024 && sidx.param_ty_count < 16384 -> step_p(src, prog, fp, pc, sidx, k, fp + k, acc),
-            k < pc && k < 64 && fp < 1024 && fp + k < 1024 -> {
+            key < pc && key < 64 && fp < 1024 && fp + key < 1024 && sidx.param_ty_count < 16384 ->
+                step_p(source, prog, fp, pc, sidx, key, fp + key, accumulator),
+            key < pc && key < 64 && fp < 1024 && fp + key < 1024 -> {
                 match sidx.overflow_count < 1000000000 {
                     true -> {
                         sidx.overflow_count = sidx.overflow_count + 1;
                     },
                     _ -> {}
                 };
-                acc
+                accumulator
             },
-            _ -> acc
+            _ -> accumulator
         }
 
         machine step_p(
-            src: @[u8],
+            source: @[u8],
             prog: @ProgramArena,
             fp: u64,
             pc: u64,
             sidx: @mutable StreamDeclIndex,
-            k: u64,
+            key: u64,
             pslot: u64,
-            acc: u16
+            accumulator: u16
         ) -> u16
-            requires k < 64, pslot < 1024, sidx.param_ty_count < 16384
+            requires key < 64, pslot < 1024, sidx.param_ty_count < 16384
             terminates? {
-            let p: Param = prog.params[pslot];
-            let pty_raw: u16 = match p.type_id > 0 && p.type_id < 100 {
-                true -> p.type_id,
-                _ -> resolve_stream_scalar_ty(src, p.type_start, p.type_len)
+            let parameter: Param = prog.params[pslot];
+            let pty_raw: u16 = match parameter.type_id > 0 && parameter.type_id < 100 {
+                true -> parameter.type_id,
+                _ -> resolve_stream_scalar_ty(source, parameter.type_start, parameter.type_len)
             };
-            let pty: u16 = match pty_raw == 0 && p.type_len > 0 {
+            let pty: u16 = match pty_raw == 0 && parameter.type_len > 0 {
                 true -> 100,
                 _ -> pty_raw
             };
             let pidx: u64 = sidx.param_ty_count;
             sidx.param_tys[pidx] = pty;
             sidx.param_ty_count = pidx + 1;
-            let nacc: u16 = match acc < 65535 {
-                true -> acc + 1,
-                _ -> acc
+            let nacc: u16 = match accumulator < 65535 {
+                true -> accumulator + 1,
+                _ -> accumulator
             };
             transition {
-                _ -> record_mach_params(src, prog, fp, pc, sidx, k + 1, nacc)
+                _ -> record_mach_params(source, prog, fp, pc, sidx, key + 1, nacc)
             }
         }
     }
 
     machine extract_stream_type_name_hash(
-        src: @[u8],
-        s: u64,
-        l: u64
+        source: @[u8],
+        slice: u64,
+        left_bound: u64
     ) -> u64
         terminates? {
-        transition l > 0 && s <= src.length && l <= src.length - s && src.length <= 1000000000 {
-            true -> scan(src, s, s + l, s),
+        transition left_bound > 0 && slice <= source.length && left_bound <= source.length - slice && source.length <= 1000000000 {
+            true -> scan(source, slice, slice + left_bound, slice),
             _ -> 0
         }
 
         machine scan(
-            src: @[u8],
-            cur: u64,
+            source: @[u8],
+            current: u64,
             end: u64,
             name_s: u64
         ) -> u64
-            requires end <= src.length, end <= 1000000000, cur <= end, name_s <= end
+            requires end <= source.length, end <= 1000000000, current <= end, name_s <= end
             terminates? {
-            transition cur < end {
-                true -> step_n(src, cur, end, name_s),
-                _ -> finish_n(src, name_s, end)
+            transition current < end {
+                true -> step_n(source, current, end, name_s),
+                _ -> finish_n(source, name_s, end)
             }
         }
 
         machine step_n(
-            src: @[u8],
-            cur: u64,
+            source: @[u8],
+            current: u64,
             end: u64,
             name_s: u64
         ) -> u64
-            requires end <= src.length, end <= 1000000000, cur < end, name_s <= end
+            requires end <= source.length, end <= 1000000000, current < end, name_s <= end
             terminates? {
-            let b: u8 = src[cur];
-            let nxt: u64 = cur + 1;
+            let byte: u8 = source[current];
+            let nxt: u64 = current + 1;
             transition {
-                b == 58 && nxt < end -> check_col(src, nxt, end, name_s),
-                b == 60 || b == 32 || b == 9 || b == 10 || b == 13 -> finish_n(src, name_s, cur),
-                _ -> scan(src, nxt, end, name_s)
+                byte == 58 && nxt < end -> check_col(source, nxt, end, name_s),
+                byte == 60 || byte == 32 || byte == 9 || byte == 10 || byte == 13 -> finish_n(source, name_s, current),
+                _ -> scan(source, nxt, end, name_s)
             }
         }
 
         machine check_col(
-            src: @[u8],
+            source: @[u8],
             nxt: u64,
             end: u64,
             name_s: u64
         ) -> u64
-            requires end <= src.length, end <= 1000000000, nxt < end, name_s <= end
+            requires end <= source.length, end <= 1000000000, nxt < end, name_s <= end
             terminates? {
-            transition src[nxt] == 58 {
-                true -> scan(src, nxt + 1, end, nxt + 1),
-                _ -> scan(src, nxt, end, name_s)
+            transition source[nxt] == 58 {
+                true -> scan(source, nxt + 1, end, nxt + 1),
+                _ -> scan(source, nxt, end, name_s)
             }
         }
 
         machine finish_n(
-            src: @[u8],
+            source: @[u8],
             name_s: u64,
             name_e: u64
         ) -> u64
             terminates? {
             transition name_e > name_s {
-                true -> fnv1a_span(src, name_s, name_e - name_s),
+                true -> fnv1a_span(source, name_s, name_e - name_s),
                 _ -> 0
             }
         }
     }
 
     machine insert_one(
-        src: @[u8],
+        source: @[u8],
         prog: @ProgramArena,
-        d: Decl,
+        declaration: Decl,
         nh: u64,
         pkg_id: u16,
         fhash: u32,
@@ -6931,44 +6946,45 @@ public machine stream_decl_record_batch(
         requires sidx.count < 8191
         terminates? {
         let slot: u64 = sidx.count + 1;
-        let b: u64 = nh & 8191;
-        let is_arr_const: bool8 = d.kind == DECL_CONST && d.alias_type_len >= 2 && d.alias_type_start < src.length && src[d.alias_type_start] == 91;
+        let right: u64 = nh & 8191;
+        let is_arr_const: bool8 = declaration.kind == DECL_CONST && declaration.alias_type_len >= 2 && declaration.alias_type_start < source.length
+            && source[declaration.alias_type_start] == 91;
         let raw_rty: u16 = match is_arr_const {
             true -> 6,
             _ ->
-                match d.kind == DECL_MACHINE {
-                    true -> resolve_stream_scalar_ty(src, d.ret_type_start, d.ret_type_len),
+                match declaration.kind == DECL_MACHINE {
+                    true -> resolve_stream_scalar_ty(source, declaration.ret_type_start, declaration.ret_type_len),
                     _ ->
-                        match d.kind == DECL_DATA {
+                        match declaration.kind == DECL_DATA {
                             true ->
-                                match d.align > 0 && d.align < 65536 {
-                                    true -> (d.align as u16),
+                                match declaration.align > 0 && declaration.align < 65536 {
+                                    true -> (declaration.align as u16),
                                     _ -> 1
                                 },
-                            _ -> resolve_stream_scalar_ty(src, d.ret_type_start, d.ret_type_len)
+                            _ -> resolve_stream_scalar_ty(source, declaration.ret_type_start, declaration.ret_type_len)
                         }
                 }
         };
-        let is_data_ret: bool8 = d.kind == DECL_MACHINE && raw_rty == 0 && d.ret_type_len > 0;
+        let is_data_ret: bool8 = declaration.kind == DECL_MACHINE && raw_rty == 0 && declaration.ret_type_len > 0;
         let rty: u16 = match is_data_ret {
             true -> 100,
             _ -> raw_rty
         };
         let cval: u64 = match is_arr_const {
-            true -> ((d.alias_type_start & 1099511627775) << 24) | (d.alias_type_len & 16777215),
+            true -> ((declaration.alias_type_start & 1099511627775) << 24) | (declaration.alias_type_len & 16777215),
             _ ->
-                match d.kind == DECL_CONST {
-                    true -> d.const_val,
+                match declaration.kind == DECL_CONST {
+                    true -> declaration.const_val,
                     _ ->
                         match is_data_ret {
-                            true -> extract_stream_type_name_hash(src, d.ret_type_start, d.ret_type_len),
-                            _ -> d.byte_size
+                            true -> extract_stream_type_name_hash(source, declaration.ret_type_start, declaration.ret_type_len),
+                            _ -> declaration.byte_size
                         }
                 }
         };
-        let is_rec: bool8 = d.kind == DECL_DATA && (d.flags & FLAG_IS_SUM) == 0 && d.member_count > 0;
-        let is_sum: bool8 = d.kind == DECL_DATA && (d.flags & FLAG_IS_SUM) != 0 && d.member_count > 0;
-        let is_mach: bool8 = d.kind == DECL_MACHINE && d.param_count > 0;
+        let is_rec: bool8 = declaration.kind == DECL_DATA && (declaration.flags & FLAG_IS_SUM) == 0 && declaration.member_count > 0;
+        let is_sum: bool8 = declaration.kind == DECL_DATA && (declaration.flags & FLAG_IS_SUM) != 0 && declaration.member_count > 0;
+        let is_mach: bool8 = declaration.kind == DECL_MACHINE && declaration.param_count > 0;
         let fsub: u16 = match is_rec || is_sum {
             true ->
                 match sidx.field_count < 65536 {
@@ -6986,20 +7002,20 @@ public machine stream_decl_record_batch(
                 }
         };
         let scnt: u16 = match is_rec {
-            true -> record_data_fields(src, prog, d.first_member, d.member_count, sidx, 0, 0),
+            true -> record_data_fields(source, prog, declaration.first_member, declaration.member_count, sidx, 0, 0),
             _ ->
                 match is_sum {
-                    true -> record_sum_variants(src, prog, d.first_member, d.member_count, sidx, 0, 0),
+                    true -> record_sum_variants(source, prog, declaration.first_member, declaration.member_count, sidx, 0, 0),
                     _ ->
                         match is_mach {
-                            true -> record_mach_params(src, prog, d.first_param, d.param_count, sidx, 0, 0),
+                            true -> record_mach_params(source, prog, declaration.first_param, declaration.param_count, sidx, 0, 0),
                             _ -> 0
                         }
                 }
         };
-        let ar_raw: u64 = match d.kind == DECL_DATA {
-            true -> d.member_count,
-            _ -> d.param_count
+        let ar_raw: u64 = match declaration.kind == DECL_DATA {
+            true -> declaration.member_count,
+            _ -> declaration.param_count
         };
         let ar: u8 = match ar_raw <= 255 {
             true -> (ar_raw as u8),
@@ -7013,13 +7029,13 @@ public machine stream_decl_record_batch(
             sub_count: scnt,
             pkg_id: pkg_id,
             ret_ty: rty,
-            kind: d.kind,
-            flags: d.flags,
-            copy_kind: d.copy_kind,
+            kind: declaration.kind,
+            flags: declaration.flags,
+            copy_kind: declaration.copy_kind,
             param_count: ar
         };
-        sidx.next_chain[slot] = sidx.buckets[b];
-        sidx.buckets[b] = slot as u16;
+        sidx.next_chain[slot] = sidx.buckets[right];
+        sidx.buckets[right] = slot as u16;
         sidx.count = slot;
     }
 }

@@ -1,26 +1,26 @@
 // Expected exit: 0
 machine may_park(
-    x: u32
+    first_value: u32
 ) -> u32
-    requires x < 100
+    requires first_value < 100
     suspends? {
-    x + 1
+    first_value + 1
 }
 
 machine caller(
-    x: u32
+    first_value: u32
 ) -> u32
-    requires x < 100
+    requires first_value < 100
     suspends? {
-    let v: u32 = suspends? may_park(x);
-    v
+    let value: u32 = suspends? may_park(first_value);
+    value
 }
 
 machine main()
     crashes? Trap
     suspends? {
-    let v: u32 = suspends? caller(41);
-    transition v == 42 {
+    let value: u32 = suspends? caller(41);
+    transition value == 42 {
         true -> done(),
         false -> bad()
     }

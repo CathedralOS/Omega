@@ -41,22 +41,22 @@ machine assert_true(
 }
 
 machine digest_eq(
-    a: [u8; 32],
-    b: [u8; 32]
+    left_slice: [u8; 32],
+    bytes: [u8; 32]
 ) -> bool8 {
-    cmp(a, b, 0u64)
+    cmp(left_slice, bytes, 0u64)
 
     machine cmp(
-        a: [u8; 32],
-        b: [u8; 32],
-        i: u64
+        left_slice: [u8; 32],
+        bytes: [u8; 32],
+        index: u64
     ) -> bool8
-        requires i <= 32u64
-        terminates by 32u64 - i {
-        transition i < 32u64 {
+        requires index <= 32u64
+        terminates by 32u64 - index {
+        transition index < 32u64 {
             true ->
-                match a[i] == b[i] {
-                    true -> cmp(a, b, i + 1u64),
+                match left_slice[index] == bytes[index] {
+                    true -> cmp(left_slice, bytes, index + 1u64),
                     _ -> false
                 },
             _ -> true
@@ -65,25 +65,25 @@ machine digest_eq(
 }
 
 machine bytes_eq(
-    a: @[u8],
-    b: @[u8]
+    left_slice: @[u8],
+    bytes: @[u8]
 ) -> bool8 {
-    match a.length == b.length {
-        true -> cmp(a, b, 0u64),
+    match left_slice.length == bytes.length {
+        true -> cmp(left_slice, bytes, 0u64),
         _ -> false
     }
 
     machine cmp(
-        a: @[u8],
-        b: @[u8],
-        i: u64
+        left_slice: @[u8],
+        bytes: @[u8],
+        index: u64
     ) -> bool8
-        requires i <= a.length && a.length == b.length
-        terminates by a.length - i {
-        transition i < a.length {
+        requires index <= left_slice.length && left_slice.length == bytes.length
+        terminates by left_slice.length - index {
+        transition index < left_slice.length {
             true ->
-                match a[i] == b[i] {
-                    true -> cmp(a, b, i + 1u64),
+                match left_slice[index] == bytes[index] {
+                    true -> cmp(left_slice, bytes, index + 1u64),
                     _ -> false
                 },
             _ -> true
@@ -92,31 +92,31 @@ machine bytes_eq(
 }
 
 machine append_bytes(
-    buf: @mutable [u8],
-    pos: u64,
-    src: @[u8]
+    buffer: @mutable [u8],
+    position: u64,
+    source: @[u8]
 ) -> |cu|::TextSpan
-    requires pos <= buf.length {
-    match buf.length - pos >= src.length {
+    requires position <= buffer.length {
+    match buffer.length - position >= source.length {
         true -> {
-            copy_loop(buf, pos, src, 0u64);
-            |cu|::TextSpan { start: pos, len: src.length }
+            copy_loop(buffer, position, source, 0u64);
+            |cu|::TextSpan { start: position, len: source.length }
         },
         _ -> |cu|::TextSpan { start: 0u64, len: 0u64 }
     }
 
     machine copy_loop(
-        buf: @mutable [u8],
-        pos: u64,
-        src: @[u8],
-        i: u64
+        buffer: @mutable [u8],
+        position: u64,
+        source: @[u8],
+        index: u64
     )
-        requires pos <= buf.length && i <= src.length && buf.length - pos >= src.length
-        terminates by src.length - i {
-        transition i < src.length {
+        requires position <= buffer.length && index <= source.length && buffer.length - position >= source.length
+        terminates by source.length - index {
+        transition index < source.length {
             true -> {
-                buf[pos + i] = src[i];
-                copy_loop(buf, pos, src, i + 1u64)
+                buffer[position + index] = source[index];
+                copy_loop(buffer, position, source, index + 1u64)
             },
             _ -> {}
         }
@@ -160,38 +160,8 @@ public machine test_source_commitments_preserve_published_framing(
     assert_true(got.status == |cu|::CUSTODY_OK);
 
     let expected_toolchain: [u8; 32] = [
-        239u8,
-        4u8,
-        175u8,
-        175u8,
-        243u8,
-        158u8,
-        101u8,
-        6u8,
-        239u8,
-        119u8,
-        121u8,
-        13u8,
-        139u8,
-        251u8,
-        255u8,
-        171u8,
-        229u8,
-        51u8,
-        149u8,
-        252u8,
-        251u8,
-        47u8,
-        34u8,
-        92u8,
-        255u8,
-        205u8,
-        89u8,
-        165u8,
-        116u8,
-        253u8,
-        170u8,
-        234u8
+        239u8, 4u8, 175u8, 175u8, 243u8, 158u8, 101u8, 6u8, 239u8, 119u8, 121u8, 13u8, 139u8, 251u8, 255u8, 171u8, 229u8, 51u8, 149u8, 252u8, 251u8, 47u8, 34u8,
+        92u8, 255u8, 205u8, 89u8, 165u8, 116u8, 253u8, 170u8, 234u8
     ];
     assert_true(digest_eq(got.digest, expected_toolchain));
 
@@ -216,38 +186,8 @@ public machine test_source_commitments_preserve_published_framing(
     let rel_lit: [u8; 9] = "entry.omg";
     let entry_got: [u8; 32] = |sp|::entry_contract_digest(@mutable bufs.enc, @manifest_lit[..], @rel_lit[..], @src_lit[..]);
     let expected_entry: [u8; 32] = [
-        254u8,
-        0u8,
-        63u8,
-        7u8,
-        51u8,
-        248u8,
-        235u8,
-        83u8,
-        5u8,
-        43u8,
-        134u8,
-        118u8,
-        164u8,
-        195u8,
-        245u8,
-        139u8,
-        94u8,
-        177u8,
-        49u8,
-        37u8,
-        192u8,
-        210u8,
-        195u8,
-        166u8,
-        150u8,
-        247u8,
-        175u8,
-        172u8,
-        208u8,
-        145u8,
-        255u8,
-        39u8
+        254u8, 0u8, 63u8, 7u8, 51u8, 248u8, 235u8, 83u8, 5u8, 43u8, 134u8, 118u8, 164u8, 195u8, 245u8, 139u8, 94u8, 177u8, 49u8, 37u8, 192u8, 210u8, 195u8,
+        166u8, 150u8, 247u8, 175u8, 172u8, 208u8, 145u8, 255u8, 39u8
     ];
     assert_true(digest_eq(entry_got, expected_entry));
 }
@@ -377,38 +317,8 @@ public machine test_prelude_capture_logical_filename_and_retained_decl(
 
     let pkg_key: |sp|::PackageKeyIdentity = |sp|::PackageKeyIdentity {
         digest: [
-            7u8,
-            7u8,
-            7u8,
-            7u8,
-            7u8,
-            7u8,
-            7u8,
-            7u8,
-            7u8,
-            7u8,
-            7u8,
-            7u8,
-            7u8,
-            7u8,
-            7u8,
-            7u8,
-            7u8,
-            7u8,
-            7u8,
-            7u8,
-            7u8,
-            7u8,
-            7u8,
-            7u8,
-            7u8,
-            7u8,
-            7u8,
-            7u8,
-            7u8,
-            7u8,
-            7u8,
-            7u8
+            7u8, 7u8, 7u8, 7u8, 7u8, 7u8, 7u8, 7u8, 7u8, 7u8, 7u8, 7u8, 7u8, 7u8, 7u8, 7u8, 7u8, 7u8, 7u8, 7u8, 7u8, 7u8, 7u8, 7u8, 7u8, 7u8, 7u8, 7u8, 7u8,
+            7u8, 7u8, 7u8
         ]
     };
     let later: |cu|::SourceFile = |cu|::SourceFile {

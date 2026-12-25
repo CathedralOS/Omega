@@ -99,8 +99,8 @@ public machine test_roster_preparation_and_publication_custody(
     require_true(c_inv.status == |sq|::CUSTODY_ERR_MISSING_OR_STALE);
 
     // LoweredSourcePublication round-trip & provider selection / questions records.
-    let q: |sq|::RawSelectionQuestions = |sq|::questions_for_declarations(0u64, 3u64);
-    require_true(q.declarations_len == 3u64 && q.invocation_declarations_len == 0u64);
+    let quotient: |sq|::RawSelectionQuestions = |sq|::questions_for_declarations(0u64, 3u64);
+    require_true(quotient.declarations_len == 3u64 && quotient.invocation_declarations_len == 0u64);
     let p_sel: |ps|::ProviderSelections = |ps|::ProviderSelections {
         source_identity: 123u64,
         choices_start: 0u64,

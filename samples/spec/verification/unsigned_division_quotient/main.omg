@@ -3,8 +3,8 @@
 
 machine compute(
 ) -> i32 {
-    let q: u64 = 400u64 / 4u64;
-    let quotient: u64 = q;
+    let query: u64 = 400u64 / 4u64;
+    let quotient: u64 = query;
     let diff: u64 = quotient - 100u64;
     diff as i32
 }

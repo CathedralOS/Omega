@@ -47,31 +47,31 @@ machine reset_bufs(
 }
 
 machine reset_bool_loop(
-    buf: @mutable [bool8],
+    buffer: @mutable [bool8],
     slot_index: u64
 ) -> u64
-    requires slot_index <= buf.length
-    terminates by buf.length - slot_index {
-    transition slot_index >= buf.length {
+    requires slot_index <= buffer.length
+    terminates by buffer.length - slot_index {
+    transition slot_index >= buffer.length {
         true -> 0u64,
         false -> {
-            buf[slot_index] = false;
-            reset_bool_loop(buf, slot_index + 1u64)
+            buffer[slot_index] = false;
+            reset_bool_loop(buffer, slot_index + 1u64)
         }
     }
 }
 
 machine reset_u64_loop(
-    buf: @mutable [u64],
+    buffer: @mutable [u64],
     slot_index: u64
 ) -> u64
-    requires slot_index <= buf.length
-    terminates by buf.length - slot_index {
-    transition slot_index >= buf.length {
+    requires slot_index <= buffer.length
+    terminates by buffer.length - slot_index {
+    transition slot_index >= buffer.length {
         true -> 0u64,
         false -> {
-            buf[slot_index] = 0u64;
-            reset_u64_loop(buf, slot_index + 1u64)
+            buffer[slot_index] = 0u64;
+            reset_u64_loop(buffer, slot_index + 1u64)
         }
     }
 }
@@ -102,14 +102,14 @@ machine make_cmp_pair(
 }
 
 machine make_cmp_zero(
-    v: u64
+    value: u64
 ) -> |fs|::InstRec {
     |fs|::InstRec {
         kind: |fs|::INST_CMP_ZERO,
         cond: |conditions|::NONE,
         imm_val: 0u64,
         op_count: 1u8,
-        op0: v,
+        op0: value,
         op0_access: |fs|::ACCESS_USE,
         op1: 0u64,
         op1_access: |fs|::ACCESS_NONE,
@@ -126,7 +126,7 @@ machine make_cmp_zero(
 }
 
 machine make_cmp_imm(
-    v: u64,
+    value: u64,
     imm: u64
 ) -> |fs|::InstRec {
     |fs|::InstRec {
@@ -134,7 +134,7 @@ machine make_cmp_imm(
         cond: |conditions|::NONE,
         imm_val: imm,
         op_count: 1u8,
-        op0: v,
+        op0: value,
         op0_access: |fs|::ACCESS_USE,
         op1: 0u64,
         op1_access: |fs|::ACCESS_NONE,
@@ -151,7 +151,7 @@ machine make_cmp_imm(
 }
 
 machine make_mat_bool(
-    dst: u64,
+    destination: u64,
     cond: u8
 ) -> |fs|::InstRec {
     |fs|::InstRec {
@@ -159,7 +159,7 @@ machine make_mat_bool(
         cond: cond,
         imm_val: 0u64,
         op_count: 1u8,
-        op0: dst,
+        op0: destination,
         op0_access: |fs|::ACCESS_DEF,
         op1: 0u64,
         op1_access: |fs|::ACCESS_NONE,
@@ -176,15 +176,15 @@ machine make_mat_bool(
 }
 
 machine make_mat_i64(
-    dst: u64,
-    val: u64
+    destination: u64,
+    value: u64
 ) -> |fs|::InstRec {
     |fs|::InstRec {
         kind: |fs|::INST_MAT_I64,
         cond: |conditions|::NONE,
-        imm_val: val,
+        imm_val: value,
         op_count: 1u8,
-        op0: dst,
+        op0: destination,
         op0_access: |fs|::ACCESS_DEF,
         op1: 0u64,
         op1_access: |fs|::ACCESS_NONE,
@@ -201,9 +201,9 @@ machine make_mat_i64(
 }
 
 machine make_select(
-    t: u64,
-    f: u64,
-    dst: u64,
+    target: u64,
+    field_value: u64,
+    destination: u64,
     cond: u8
 ) -> |fs|::InstRec {
     |fs|::InstRec {
@@ -211,11 +211,11 @@ machine make_select(
         cond: cond,
         imm_val: 0u64,
         op_count: 3u8,
-        op0: t,
+        op0: target,
         op0_access: |fs|::ACCESS_USE,
-        op1: f,
+        op1: field_value,
         op1_access: |fs|::ACCESS_USE,
-        op2: dst,
+        op2: destination,
         op2_access: |fs|::ACCESS_DEF,
         reads_nzcv: true,
         writes_nzcv: false,
@@ -251,7 +251,7 @@ public machine test_fold_cset_compare_select_and_dce(
     bufs.use_counts[5u64] = 1u64;
     bufs.use_counts[6u64] = 1u64;
 
-    let res: |fr|::FoldResult = |fr|::fold_block_flag_reuse(
+    let outcome: |fr|::FoldResult = |fr|::fold_block_flag_reuse(
         @mutable bufs.insts[..],
         6u64,
         |fs|::term_other(false),
@@ -263,9 +263,9 @@ public machine test_fold_cset_compare_select_and_dce(
         @mutable bufs.targets[..],
         @mutable bufs.delete_flags[..]
     );
-    require_true(res.changed);
+    require_true(outcome.changed);
     // Surviving: cmp(0), csel UGE(1), csel ULT(2); both cmp_zero AND dead cset v2 deleted!
-    require_true(res.kept_len == 3u64);
+    require_true(outcome.kept_len == 3u64);
     require_true(bufs.insts[0u64].kind == |fs|::INST_CMP_PAIR);
     require_true(bufs.insts[1u64].kind == |fs|::INST_SELECT_I64 && bufs.insts[1u64].cond == |conditions|::UGE);
     require_true(bufs.insts[2u64].kind == |fs|::INST_SELECT_I64 && bufs.insts[2u64].cond == |conditions|::ULT);
@@ -302,7 +302,7 @@ public machine test_flag_reuse_through_copy_and_duplicate_compare(
     bufs.use_counts[4] = 2;
     bufs.use_counts[5] = 1;
     bufs.use_counts[6] = 1;
-    let res: |fr|::FoldResult = |fr|::fold_block_flag_reuse(
+    let outcome: |fr|::FoldResult = |fr|::fold_block_flag_reuse(
         @mutable bufs.insts[..],
         7,
         |fs|::term_other(true),
@@ -314,7 +314,7 @@ public machine test_flag_reuse_through_copy_and_duplicate_compare(
         @mutable bufs.targets[..],
         @mutable bufs.delete_flags[..]
     );
-    require_true(res.changed && res.kept_len == 3);
+    require_true(outcome.changed && outcome.kept_len == 3);
     require_true(bufs.insts[0].kind == |fs|::INST_CMP_PAIR);
     require_true(bufs.insts[1].kind == |fs|::INST_SELECT_I64 && bufs.insts[1].cond == |conditions|::UGE);
     require_true(bufs.insts[2].kind == |fs|::INST_SELECT_I64 && bufs.insts[2].cond == |conditions|::ULT);
@@ -355,7 +355,7 @@ public machine test_fold_boolean_select_to_branch_terminator(
         can_transfer_work: true
     };
 
-    let res: |fr|::FoldResult = |fr|::fold_block_flag_reuse(
+    let outcome: |fr|::FoldResult = |fr|::fold_block_flag_reuse(
         @mutable bufs.insts[..],
         5u64,
         term,
@@ -367,10 +367,10 @@ public machine test_fold_boolean_select_to_branch_terminator(
         @mutable bufs.targets[..],
         @mutable bufs.delete_flags[..]
     );
-    require_true(res.changed);
+    require_true(outcome.changed);
     // Only cmp(0) survives; mov #1, mov #0, csel v4, and cmp v4,#1 all eliminated!
-    require_true(res.kept_len == 1u64 && bufs.insts[0u64].kind == |fs|::INST_CMP_PAIR);
-    require_true(res.term.kind == |fs|::TERM_CBR_COND && res.term.cond == |conditions|::ILT);
+    require_true(outcome.kept_len == 1u64 && bufs.insts[0u64].kind == |fs|::INST_CMP_PAIR);
+    require_true(outcome.term.kind == |fs|::TERM_CBR_COND && outcome.term.cond == |conditions|::ILT);
 }
 
 public machine test_elide_duplicate_compare_and_invalidate_on_def(
@@ -394,7 +394,7 @@ public machine test_elide_duplicate_compare_and_invalidate_on_def(
     bufs.use_counts[1u64] = 3u64;
     bufs.use_counts[5u64] = 1u64;
 
-    let res: |fr|::FoldResult = |fr|::fold_block_flag_reuse(
+    let outcome: |fr|::FoldResult = |fr|::fold_block_flag_reuse(
         @mutable bufs.insts[..],
         5u64,
         |fs|::term_other(true),
@@ -406,8 +406,8 @@ public machine test_elide_duplicate_compare_and_invalidate_on_def(
         @mutable bufs.targets[..],
         @mutable bufs.delete_flags[..]
     );
-    require_true(res.changed);
-    require_true(res.kept_len == 4u64);
+    require_true(outcome.changed);
+    require_true(outcome.kept_len == 4u64);
     require_true(bufs.insts[0u64].kind == |fs|::INST_CMP_PAIR);
     require_true(bufs.insts[1u64].kind == |fs|::INST_SELECT_I64);
     require_true(bufs.insts[2u64].kind == |fs|::INST_MAT_I64);
@@ -673,7 +673,7 @@ public machine test_flag_reuse_settlement_guard(
     );
     require_true(!neg.changed && neg.kept_len == 4u64);
 
-    let pos: |fr|::FoldResult = |fr|::fold_block_flag_reuse(
+    let position: |fr|::FoldResult = |fr|::fold_block_flag_reuse(
         @mutable bufs.insts[..],
         4u64,
         |fs|::term_other(false),
@@ -685,7 +685,7 @@ public machine test_flag_reuse_settlement_guard(
         @mutable bufs.targets[..],
         @mutable bufs.delete_flags[..]
     );
-    require_true(pos.changed && pos.kept_len == 2u64);
+    require_true(position.changed && position.kept_len == 2u64);
 }
 
 public machine test_flag_reuse_condition_inverse_and_empty_block(
@@ -697,7 +697,7 @@ public machine test_flag_reuse_condition_inverse_and_empty_block(
     let empty_cmp: |fs|::LiveCompare = |fs|::live_cmp_none();
     require_true(empty_cmp.kind == |fs|::LCMP_NONE);
 
-    let res: |fr|::FoldResult = |fr|::fold_block_flag_reuse(
+    let outcome: |fr|::FoldResult = |fr|::fold_block_flag_reuse(
         @mutable bufs.insts[..],
         0u64,
         |fs|::term_other(false),
@@ -709,5 +709,5 @@ public machine test_flag_reuse_condition_inverse_and_empty_block(
         @mutable bufs.targets[..],
         @mutable bufs.delete_flags[..]
     );
-    require_true(!res.changed && res.kept_len == 0u64);
+    require_true(!outcome.changed && outcome.kept_len == 0u64);
 }

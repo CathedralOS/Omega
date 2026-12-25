@@ -46,23 +46,23 @@ machine require_true(
 }
 
 machine fill32(
-    v: u8
+    value: u8
 ) -> [u8; 32] {
-    mutable d: [u8; 32];
-    go(@mutable d, v, 0u64);
-    d
+    mutable depth: [u8; 32];
+    go(@mutable depth, value, 0u64);
+    depth
 
     machine go(
-        d: @mutable [u8; 32],
-        v: u8,
-        i: u64
+        depth: @mutable [u8; 32],
+        value: u8,
+        index: u64
     )
-        requires i <= 32u64
-        terminates by 32u64 - i {
-        transition i < 32u64 {
+        requires index <= 32u64
+        terminates by 32u64 - index {
+        transition index < 32u64 {
             true -> {
-                d[i] = v;
-                go(d, v, i + 1u64)
+                depth[index] = value;
+                go(depth, value, index + 1u64)
             },
             _ -> {}
         }
@@ -654,22 +654,22 @@ public machine test_unbounded_boundary_applications_slices_above_caps(
         rows: @mutable [|oa|::BoundaryOpaqueRepresentationApplication],
         req: |oa|::TextSpan,
         app: |oa|::TextSpan,
-        i: u64
+        index: u64
     )
-        requires i <= 48u64 && 48u64 <= rows.length
-        terminates by 48u64 - i {
-        transition i < 48u64 {
+        requires index <= 48u64 && 48u64 <= rows.length
+        terminates by 48u64 - index {
+        transition index < 48u64 {
             true -> {
-                let rev: u64 = 48u64 - i;
-                rows[i] = |oa|::BoundaryOpaqueRepresentationApplication {
+                let rev: u64 = 48u64 - index;
+                rows[index] = |oa|::BoundaryOpaqueRepresentationApplication {
                     abi_requirement: req,
                     abi_declaring_app: app,
                     requirement_identity: rev as u32,
-                    shape_root: (100u64 - i) as u16,
+                    shape_root: (100u64 - index) as u16,
                     application_report_fingerprint: 17u64,
                     selected_application_commitment: fill32(1u8)
                 };
-                fill_opaque_rows(rows, req, app, i + 1u64)
+                fill_opaque_rows(rows, req, app, index + 1u64)
             },
             _ -> {}
         }
@@ -679,31 +679,31 @@ public machine test_unbounded_boundary_applications_slices_above_caps(
         args: @mutable [|cov|::BoundaryApplicationArgument],
         vt: |oa|::TextSpan,
         ve: |oa|::TextSpan,
-        i: u64
+        index: u64
     )
-        requires i <= 72u64 && 72u64 <= args.length
-        terminates by 72u64 - i {
-        transition i < 72u64 {
+        requires index <= 72u64 && 72u64 <= args.length
+        terminates by 72u64 - index {
+        transition index < 72u64 {
             true -> {
-                args[i] = match (i & 1u64) == 0u64 {
+                args[index] = match (index & 1u64) == 0u64 {
                     true ->
                         |cov|::BoundaryApplicationArgument {
                             kind: |cov|::ARG_TYPE,
-                            binder_ordinal: i as u32,
-                            type_or_carrier_identity: (i + 1u64) as u32,
+                            binder_ordinal: index as u32,
+                            type_or_carrier_identity: (index + 1u64) as u32,
                             value_type: |oa|::TextSpan { start: 0u32, len: 0u32 },
                             value_encoding: |oa|::TextSpan { start: 0u32, len: 0u32 }
                         },
                     _ ->
                         |cov|::BoundaryApplicationArgument {
                             kind: |cov|::ARG_CONST,
-                            binder_ordinal: i as u32,
-                            type_or_carrier_identity: (i + 1u64) as u32,
+                            binder_ordinal: index as u32,
+                            type_or_carrier_identity: (index + 1u64) as u32,
                             value_type: vt,
                             value_encoding: ve
                         }
                 };
-                fill_bulk_args(args, vt, ve, i + 1u64)
+                fill_bulk_args(args, vt, ve, index + 1u64)
             },
             _ -> {}
         }
@@ -714,26 +714,26 @@ public machine test_unbounded_boundary_applications_slices_above_caps(
         demand_ops: @mutable [u64],
         comps_in: @mutable [|real|::BoundaryApplicationRealizationCompanion],
         ov: |oa|::TextSpan,
-        i: u64
+        index: u64
     )
-        requires i <= 48u64 && 48u64 <= demand_rows.length && 48u64 <= demand_ops.length && 48u64 <= comps_in.length
-        terminates by 48u64 - i {
-        transition i < 48u64 {
+        requires index <= 48u64 && 48u64 <= demand_rows.length && 48u64 <= demand_ops.length && 48u64 <= comps_in.length
+        terminates by 48u64 - index {
+        transition index < 48u64 {
             true -> {
-                let op: u64 = i + 1u64;
-                let rev_op: u64 = 48u64 - i;
-                let has_exact_args: bool8 = i < 36u64;
-                demand_ops[i] = op;
-                demand_rows[i] = |cov|::TerminalBoundaryApplicationDemand {
-                    terminal_operation: op,
-                    declaration_identity: op as u32,
+                let operation: u64 = index + 1u64;
+                let rev_op: u64 = 48u64 - index;
+                let has_exact_args: bool8 = index < 36u64;
+                demand_ops[index] = operation;
+                demand_rows[index] = |cov|::TerminalBoundaryApplicationDemand {
+                    terminal_operation: operation,
+                    declaration_identity: operation as u32,
                     overload: ov,
                     application_kind: match has_exact_args {
                         true -> |cov|::APP_EXACT,
                         _ -> |cov|::APP_EMPTY
                     },
                     args_start: match has_exact_args {
-                        true -> (i * 2u64) as u32,
+                        true -> (index * 2u64) as u32,
                         _ -> 0u32
                     },
                     args_len: match has_exact_args {
@@ -743,8 +743,8 @@ public machine test_unbounded_boundary_applications_slices_above_caps(
                 };
                 let r_ng: |real|::BoundaryApplicationRealization = |real|::realization_nongeneric(rev_op as u32, rev_op as u32, fill32(3u8));
                 let c_res: |real|::CompanionResult = |real|::companion_new(rev_op, fill32(1u8), r_ng);
-                comps_in[i] = c_res.companion;
-                fill_bulk_demands_and_companions(demand_rows, demand_ops, comps_in, ov, i + 1u64)
+                comps_in[index] = c_res.companion;
+                fill_bulk_demands_and_companions(demand_rows, demand_ops, comps_in, ov, index + 1u64)
             },
             _ -> {}
         }

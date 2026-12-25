@@ -649,32 +649,32 @@ public machine test_crossings_csr_indexed_48_sorted_and_reversed()
         rc: @mutable [u64],
         scar: @mutable [|ta|::FlatLiveCarryRow],
         rcar: @mutable [|ta|::FlatLiveCarryRow],
-        i: u64
+        index: u64
     )
-        requires sc.length == 48u64 && rc.length == 48u64 && scar.length == 48u64 && rcar.length == 48u64 && i <= 48u64
-        terminates by 48u64 - i {
-        transition i < 48u64 {
+        requires sc.length == 48u64 && rc.length == 48u64 && scar.length == 48u64 && rcar.length == 48u64 && index <= 48u64
+        terminates by 48u64 - index {
+        transition index < 48u64 {
             false -> done(),
             true -> {
-                sc[i] = 100u64 + i;
-                rc[47u64 - i] = 100u64 + i;
-                let claim_count: u64 = match i == 0u64 {
+                sc[index] = 100u64 + index;
+                rc[47u64 - index] = 100u64 + index;
+                let claim_count: u64 = match index == 0u64 {
                     true -> 48u64,
                     false -> 1u64
                 };
-                scar[i] = |ta|::FlatLiveCarryRow {
-                    place: i + 1u64,
+                scar[index] = |ta|::FlatLiveCarryRow {
+                    place: index + 1u64,
                     value_type: 1u64,
                     claim_start: 0u64,
                     claim_count: claim_count
                 };
-                rcar[47u64 - i] = |ta|::FlatLiveCarryRow {
-                    place: i + 1u64,
+                rcar[47u64 - index] = |ta|::FlatLiveCarryRow {
+                    place: index + 1u64,
                     value_type: 1u64,
                     claim_start: 0u64,
                     claim_count: claim_count
                 };
-                fill_48_carries_and_claims(sc, rc, scar, rcar, i + 1u64)
+                fill_48_carries_and_claims(sc, rc, scar, rcar, index + 1u64)
             }
         }
 

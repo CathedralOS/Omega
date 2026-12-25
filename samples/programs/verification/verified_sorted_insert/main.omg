@@ -227,37 +227,37 @@ machine narrow(
 machine insert(
     context: @mutable Main,
     key: i32,
-    pos: u64,
+    position: u64,
     live: u64,
     cursor: u64
 ) -> u64
     crashes? Trap
-    requires pos <= cursor
+    requires position <= cursor
     requires cursor <= live
     requires live <= 15
     ensures result == live + 1
     terminates by cursor -> |nat|::Nat::Descending in 0..=15 {
-    transition cursor > pos {
-        true -> shift(context, key, pos, live, cursor),
-        false -> place(context, key, pos, live)
+    transition cursor > position {
+        true -> shift(context, key, position, live, cursor),
+        false -> place(context, key, position, live)
     }
 
     machine shift(
         context: @mutable Main,
         key: i32,
-        pos: u64,
+        position: u64,
         live: u64,
         cursor: u64
     ) -> u64
         crashes? Trap
-        requires pos < cursor
+        requires position < cursor
         requires cursor <= live
         requires live <= 15
         ensures result == live + 1 {
         context.values[cursor] = context.values[cursor - 1];
         let next: u64 = cursor - 1;
-        transition next >= pos {
-            true -> insert(context, key, pos, live, next),
+        transition next >= position {
+            true -> insert(context, key, position, live, next),
             false -> trap()
         }
     }
@@ -265,13 +265,13 @@ machine insert(
     machine place(
         context: @mutable Main,
         key: i32,
-        pos: u64,
+        position: u64,
         live: u64
     ) -> u64
-        requires pos <= live
+        requires position <= live
         requires live <= 15
         ensures result == live + 1 {
-        context.values[pos] = key;
+        context.values[position] = key;
         context.live = live + 1;
         transition {
             _ -> (live + 1)
@@ -330,8 +330,8 @@ machine main(
         let p5: u64 = search(@main.values, 0, 4, 4, 5);
         let p2: u64 = search(@main.values, 0, 4, 4, 2);
         let p20: u64 = search(@main.values, 0, 4, 4, 20);
-        let p1: u64 = search(@main.values, 0, 4, 4, 1);
-        transition p5 == 3 && p2 == 1 && p20 == 4 && p1 == 1 {
+        let second_param: u64 = search(@main.values, 0, 4, 4, 1);
+        transition p5 == 3 && p2 == 1 && p20 == 4 && second_param == 1 {
             true -> insert_stage(main),
             false -> bad(main)
         }

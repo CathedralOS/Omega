@@ -503,8 +503,8 @@ public machine test_wired_all_token_input_entrypoints(
     crashes? Trap {
     // token_input: cursor_new, cursor_code, cursor_advance
     |cm|::stream_init(@mutable bufs.stream, 3u32);
-    let p0: bool8 = |cm|::stream_push_raw(@mutable bufs.stream, |cm|::KIND_IDENTIFIER, 0u32);
-    require_true(p0);
+    let first_param: bool8 = |cm|::stream_push_raw(@mutable bufs.stream, |cm|::KIND_IDENTIFIER, 0u32);
+    require_true(first_param);
     |cm|::stream_finish(@mutable bufs.stream);
     let cur0: |ti|::ParserCursor = |ti|::cursor_new(@bufs.stream, 5u32);
     require_true(|ti|::cursor_code(@bufs.stream, cur0) == |cm|::KIND_IDENTIFIER);

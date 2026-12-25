@@ -9,10 +9,10 @@ machine compute_local(
     requires dividend >= 0i64 && divisor == 4i64 {
     let local_dividend: i64 = dividend;
     let local_divisor: i64 = divisor;
-    let rem: i64 = local_dividend % local_divisor;
-    let idx: u64 = rem as u64;
-    let arr: [u8; 4] = [10, 20, 30, 40];
-    arr[idx]
+    let remaining: i64 = local_dividend % local_divisor;
+    let index: u64 = remaining as u64;
+    let array: [u8; 4] = [10, 20, 30, 40];
+    array[index]
 }
 
 machine probe(

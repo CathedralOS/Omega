@@ -930,31 +930,31 @@ machine build_70_imports_loop(
     imp_cursor: u64,
     names_pool: @mutable [u8],
     name_spans: @mutable [|cv|::ComponentNameSpan],
-    idx: u64,
+    index: u64,
     count: u64
 ) -> u64
-    requires count <= name_spans.length && count <= 80u64 && idx <= count
-    terminates by count - idx
+    requires count <= name_spans.length && count <= 80u64 && index <= count
+    terminates by count - index
     crashes? Trap {
-    transition idx >= count {
+    transition index >= count {
         true -> imp_cursor,
         false -> {
-            let c0: u8 = (0x61u64 + (idx / 26u64)) as u8;
-            let c1: u8 = (0x61u64 + (idx % 26u64)) as u8;
-            let name_off: u64 = idx * 3u64;
+            let c0: u8 = (0x61u64 + (index / 26u64)) as u8;
+            let c1: u8 = (0x61u64 + (index % 26u64)) as u8;
+            let name_off: u64 = index * 3u64;
             let _n0: u64 = append_byte(names_pool, name_off, c0);
             let _n1: u64 = append_byte(names_pool, name_off + 1u64, c1);
             let _n2: u64 = append_byte(names_pool, name_off + 2u64, 0x7Au8);
-            name_spans[idx] = |cv|::ComponentNameSpan { start_offset: name_off, byte_length: 3u64 };
+            name_spans[index] = |cv|::ComponentNameSpan { start_offset: name_off, byte_length: 3u64 };
 
-            let p0: u64 = append_byte(import_payload, imp_cursor, 0x00u8);
-            let p1: u64 = append_byte(import_payload, p0, 0x03u8);
-            let p2: u64 = append_byte(import_payload, p1, c0);
+            let first_param: u64 = append_byte(import_payload, imp_cursor, 0x00u8);
+            let second_param: u64 = append_byte(import_payload, first_param, 0x03u8);
+            let p2: u64 = append_byte(import_payload, second_param, c0);
             let p3: u64 = append_byte(import_payload, p2, c1);
             let p4: u64 = append_byte(import_payload, p3, 0x7Au8);
             let p5: u64 = append_byte(import_payload, p4, 0x01u8);
             let p6: u64 = append_byte(import_payload, p5, 0x00u8);
-            build_70_imports_loop(import_payload, p6, names_pool, name_spans, idx + 1u64, count)
+            build_70_imports_loop(import_payload, p6, names_pool, name_spans, index + 1u64, count)
         }
     }
 }

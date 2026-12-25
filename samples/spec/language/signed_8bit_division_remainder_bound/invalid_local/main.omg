@@ -2,10 +2,10 @@
 // Place: local. Both the bounded signed i8 operands and their remainder result are transported through local bindings.
 // Expected exit: 0
 machine verify_rem(
-    rem: i8
+    remaining: i8
 ) -> i32
-    requires rem >= 0 && rem <= 15 {
-    let headroom: i8 = 15 - rem;
+    requires remaining >= 0 && remaining <= 15 {
+    let headroom: i8 = 15 - remaining;
     (headroom - 4) as i32
 }
 
@@ -14,9 +14,9 @@ machine compute_local(
     divisor: i8
 ) -> i32
     requires dividend >= 0 && dividend <= 100 && divisor >= 16 && divisor <= 17 {
-    let rem: i8 = dividend % divisor;
-    let r: i8 = rem;
-    let transported: i8 = r;
+    let remaining: i8 = dividend % divisor;
+    let range_value: i8 = remaining;
+    let transported: i8 = range_value;
     verify_rem(transported)
 }
 
@@ -27,8 +27,8 @@ machine evaluate(
 
 machine main()
     crashes? Trap {
-    let res: i32 = evaluate();
-    transition res == 0 {
+    let outcome: i32 = evaluate();
+    transition outcome == 0 {
         true -> done(),
         _ -> bad()
     }

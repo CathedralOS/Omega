@@ -16,8 +16,8 @@ machine compute_local(
 ) -> i32
     requires narrow >= 30 && narrow <= 100 {
     let wide: i64 = narrow as i64;
-    let w: i64 = wide;
-    let transported: i64 = w;
+    let width: i64 = wide;
+    let transported: i64 = width;
     verify_wide(transported)
 }
 
@@ -28,8 +28,8 @@ machine evaluate(
 
 machine main()
     crashes? Trap {
-    let res: i32 = evaluate();
-    transition res == 0 {
+    let outcome: i32 = evaluate();
+    transition outcome == 0 {
         true -> done(),
         _ -> bad()
     }

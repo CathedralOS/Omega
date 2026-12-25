@@ -16,10 +16,10 @@ data Packet [copy]
 }
 
 machine extract_payload(
-    p: Packet
+    position: Packet
 ) -> u64
     ensures result >= 40 && result <= 80 {
-    transition p {
+    transition position {
         Packet::Alpha { v } -> v,
         Packet::Beta { v } -> v,
         Packet::Gamma { v } -> v,
@@ -29,26 +29,26 @@ machine extract_payload(
 }
 
 machine verify_payload(
-    res: u64
+    outcome: u64
 ) -> u64
-    requires res >= 40 && res <= 80 {
-    let headroom: u64 = 80u64 - res;
-    let margin: u64 = res - 40u64;
+    requires outcome >= 40 && outcome <= 80 {
+    let headroom: u64 = 80u64 - outcome;
+    let margin: u64 = outcome - 40u64;
     headroom + margin
 }
 
 machine payload_local(
-    p: Packet
+    position: Packet
 ) -> u64 {
-    let local_p: Packet = p;
-    let res: u64 = extract_payload(local_p);
-    verify_payload(res)
+    let local_p: Packet = position;
+    let outcome: u64 = extract_payload(local_p);
+    verify_payload(outcome)
 }
 
 machine probe(
 ) -> u64 {
-    let p: Packet = Packet::Epsilon { v: 60u64 };
-    payload_local(p)
+    let position: Packet = Packet::Epsilon { v: 60u64 };
+    payload_local(position)
 }
 
 machine main()

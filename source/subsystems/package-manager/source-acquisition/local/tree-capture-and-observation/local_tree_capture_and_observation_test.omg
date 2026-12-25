@@ -204,19 +204,19 @@ public machine test_fail_closed_capture_policy_counts_tags_and_overflow()
 
 machine fill_captured_entries_loop(
     entries: @mutable [|ltco|::CapturedEntry],
-    idx: u64
+    index: u64
 )
     requires entries.length <= 1024u64
-    requires idx <= entries.length
-    terminates by entries.length - idx {
-    transition (idx >= entries.length) {
+    requires index <= entries.length
+    terminates by entries.length - index {
+    transition (index >= entries.length) {
         true -> {},
         false -> {
-            let rem: u64 = idx % 3u64;
-            let kind: u64 = match rem == 0u64 {
+            let remaining: u64 = index % 3u64;
+            let kind: u64 = match remaining == 0u64 {
                 true -> |ltco|::ENTRY_DIR,
                 false ->
-                    match rem == 1u64 {
+                    match remaining == 1u64 {
                         true -> |ltco|::ENTRY_FILE,
                         false -> |ltco|::ENTRY_SYMLINK
                     }
@@ -225,13 +225,13 @@ machine fill_captured_entries_loop(
                 true -> 100u64,
                 false -> 0u64
             };
-            entries[idx] = |ltco|::CapturedEntry {
-                sort_key: (idx + 1u64) * 10u64,
+            entries[index] = |ltco|::CapturedEntry {
+                sort_key: (index + 1u64) * 10u64,
                 kind: kind,
                 byte_len: byte_len,
                 executable: false
             };
-            fill_captured_entries_loop(entries, idx + 1u64)
+            fill_captured_entries_loop(entries, index + 1u64)
         }
     }
 }

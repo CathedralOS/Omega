@@ -70,9 +70,9 @@ public machine test_value_pieces_expansion_sorting_and_gap_rejection()
         |bv|::empty_piece(),
         |bv|::empty_piece()
     ];
-    let res: |bv|::BuildPiecesResult = |bv|::build_value_pieces(@locs[..], false, 13u32, @mutable pieces[..]);
-    assert_eq_u64(res.status, |bv|::BR_STATUS_OK);
-    assert_eq_u64(res.piece_count, 3u64);
+    let outcome: |bv|::BuildPiecesResult = |bv|::build_value_pieces(@locs[..], false, 13u32, @mutable pieces[..]);
+    assert_eq_u64(outcome.status, |bv|::BR_STATUS_OK);
+    assert_eq_u64(outcome.piece_count, 3u64);
     assert_true(pieces[0u64].is_register);
     assert_eq_u64(pieces[0u64].value_byte_offset as u64, 0u64);
     assert_eq_u64(pieces[0u64].byte_size as u64, 8u64);
@@ -484,16 +484,16 @@ public machine test_aligned_home_storage()
 
 machine fill_reverse_value_locs_step(
     locs: @mutable [|bv|::ValueLocationSpec],
-    idx: u64
+    index: u64
 )
-    requires idx <= 48u64
+    requires index <= 48u64
     requires locs.length == 48u64
-    terminates by 48u64 - idx {
-    transition idx < 48u64 {
+    terminates by 48u64 - index {
+    transition index < 48u64 {
         false -> {},
         true -> {
-            let rev: u64 = 47u64 - idx;
-            locs[idx] = |bv|::ValueLocationSpec {
+            let rev: u64 = 47u64 - index;
+            locs[index] = |bv|::ValueLocationSpec {
                 loc_kind: |bv|::LOC_STACK,
                 reg_id: 0u64,
                 stack_byte_offset: (rev * 8u64) as u32,
@@ -502,24 +502,24 @@ machine fill_reverse_value_locs_step(
                 indirect_ptr_is_reg: false,
                 indirect_has_copy: false
             };
-            fill_reverse_value_locs_step(locs, idx + 1u64)
+            fill_reverse_value_locs_step(locs, index + 1u64)
         }
     }
 }
 
 machine verify_sorted_pieces_step(
     pieces: @[|bv|::ValuePiece],
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx <= 48u64
+    requires index <= 48u64
     requires pieces.length == 48u64
-    terminates by 48u64 - idx {
-    transition idx < 48u64 {
+    terminates by 48u64 - index {
+    transition index < 48u64 {
         false -> true,
         true ->
-            match (pieces[idx].value_byte_offset as u64) == idx * 8u64 && pieces[idx].byte_size == 8u8 {
+            match (pieces[index].value_byte_offset as u64) == index * 8u64 && pieces[index].byte_size == 8u8 {
                 false -> false,
-                true -> verify_sorted_pieces_step(pieces, idx + 1u64)
+                true -> verify_sorted_pieces_step(pieces, index + 1u64)
             }
     }
 }
@@ -530,9 +530,9 @@ public machine test_large_bridge_value_coverage()
     mutable locs: [|bv|::ValueLocationSpec; 48];
     fill_reverse_value_locs_step(@mutable locs[..], 0u64);
     mutable pieces: [|bv|::ValuePiece; 48];
-    let res: |bv|::BuildPiecesResult = |bv|::build_value_pieces(@locs[..], false, 384u32, @mutable pieces[..]);
-    assert_eq_u64(res.status, |bv|::BR_STATUS_OK);
-    assert_eq_u64(res.piece_count, 48u64);
+    let outcome: |bv|::BuildPiecesResult = |bv|::build_value_pieces(@locs[..], false, 384u32, @mutable pieces[..]);
+    assert_eq_u64(outcome.status, |bv|::BR_STATUS_OK);
+    assert_eq_u64(outcome.piece_count, 48u64);
     assert_true(verify_sorted_pieces_step(@pieces[..], 0u64));
     assert_eq_u64(|bv|::build_value_pieces(@locs[..], false, 384, @mutable pieces[..47]).status, |bv|::BR_STATUS_CAPACITY_EXCEEDED);
     locs[20].value_byte_offset = 999;

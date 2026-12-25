@@ -20,29 +20,29 @@ machine assert_eq(
 
 machine fill_hex64(
     ch: u8,
-    len: u64
+    length: u64
 ) -> [u8; 64] {
-    mutable buf: [u8; 64] = [
+    mutable buffer: [u8; 64] = [
         0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8,
         0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8,
         0u8, 0u8, 0u8, 0u8
     ];
-    fill_hex64_loop(@mutable buf, ch, 0u64, len);
-    buf
+    fill_hex64_loop(@mutable buffer, ch, 0u64, length);
+    buffer
 }
 
 machine fill_hex64_loop(
-    buf: @mutable [u8; 64],
+    buffer: @mutable [u8; 64],
     ch: u8,
-    idx: u64,
+    index: u64,
     end: u64
 )
-    requires idx <= end
-    terminates by end - idx {
-    transition (idx < end && idx < 64u64) {
+    requires index <= end
+    terminates by end - index {
+    transition (index < end && index < 64u64) {
         true -> {
-            buf[idx] = ch;
-            fill_hex64_loop(buf, ch, idx + 1u64, end)
+            buffer[index] = ch;
+            fill_hex64_loop(buffer, ch, index + 1u64, end)
         },
         false -> {}
     }
@@ -115,11 +115,11 @@ public machine test_tree_insertion_fast_paths_and_two_phase_auth()
     // 2. Sorted ascending inserts take O(1) fast-append path (zero binary searches).
     mutable slots: [|auth|::DirectorySlot; 8];
     let h0: |auth|::DirectoryTableHeader = |auth|::empty_directory_header();
-    let r1: |auth|::SliceInsertOutcome = |auth|::insert_directory_entry_in_slice(@mutable slots[..], h0, 10u64, true);
-    assert_eq(r1.err, |auth|::AUTH_OK);
-    assert_eq(r1.found_index, 0u64);
+    let second_value: |auth|::SliceInsertOutcome = |auth|::insert_directory_entry_in_slice(@mutable slots[..], h0, 10u64, true);
+    assert_eq(second_value.err, |auth|::AUTH_OK);
+    assert_eq(second_value.found_index, 0u64);
 
-    let r2: |auth|::SliceInsertOutcome = |auth|::insert_directory_entry_in_slice(@mutable slots[..], r1.header, 20u64, false);
+    let r2: |auth|::SliceInsertOutcome = |auth|::insert_directory_entry_in_slice(@mutable slots[..], second_value.header, 20u64, false);
     assert_eq(r2.err, |auth|::AUTH_OK);
     assert_eq(r2.found_index, 1u64);
     assert_eq(r2.header.fast_append_hits, 2u64);
@@ -206,18 +206,18 @@ public machine test_tree_insertion_fast_paths_and_two_phase_auth()
 }
 
 machine fill_slice_bytes_loop(
-    buf: @mutable [u8],
+    buffer: @mutable [u8],
     ch: u8,
     start: u64,
-    idx: u64,
+    index: u64,
     count: u64
 )
-    requires idx <= count && start <= buf.length && count <= buf.length - start
-    terminates by count - idx {
-    transition (idx < count) {
+    requires index <= count && start <= buffer.length && count <= buffer.length - start
+    terminates by count - index {
+    transition (index < count) {
         true -> {
-            buf[start + idx] = ch;
-            fill_slice_bytes_loop(buf, ch, start, idx + 1u64, count)
+            buffer[start + index] = ch;
+            fill_slice_bytes_loop(buffer, ch, start, index + 1u64, count)
         },
         false -> {}
     }
@@ -226,20 +226,20 @@ machine fill_slice_bytes_loop(
 machine insert_ascending_even_32_loop(
     slots: @mutable [|auth|::DirectorySlot],
     hdr: |auth|::DirectoryTableHeader,
-    idx: u64
+    index: u64
 ) -> |auth|::DirectoryTableHeader
-    requires idx <= 32u64
-    terminates by 32u64 - idx
+    requires index <= 32u64
+    terminates by 32u64 - index
     crashes? Trap {
-    transition (idx < 32u64) {
+    transition (index < 32u64) {
         false -> hdr,
         true -> {
-            let key: u64 = (idx + 1u64) * 10u64;
-            let is_tree: bool8 = (idx % 2u64) == 0u64;
-            let res: |auth|::SliceInsertOutcome = |auth|::insert_directory_entry_in_slice(slots, hdr, key, is_tree);
-            assert_eq(res.err, |auth|::AUTH_OK);
-            assert_eq(res.found_index, idx);
-            insert_ascending_even_32_loop(slots, res.header, idx + 1u64)
+            let key: u64 = (index + 1u64) * 10u64;
+            let is_tree: bool8 = (index % 2u64) == 0u64;
+            let outcome: |auth|::SliceInsertOutcome = |auth|::insert_directory_entry_in_slice(slots, hdr, key, is_tree);
+            assert_eq(outcome.err, |auth|::AUTH_OK);
+            assert_eq(outcome.found_index, index);
+            insert_ascending_even_32_loop(slots, outcome.header, index + 1u64)
         }
     }
 }
@@ -247,34 +247,34 @@ machine insert_ascending_even_32_loop(
 machine insert_interleaved_8_loop(
     slots: @mutable [|auth|::DirectorySlot],
     hdr: |auth|::DirectoryTableHeader,
-    idx: u64
+    index: u64
 ) -> |auth|::DirectoryTableHeader
-    requires idx <= 8u64
-    terminates by 8u64 - idx
+    requires index <= 8u64
+    terminates by 8u64 - index
     crashes? Trap {
-    transition (idx < 8u64) {
+    transition (index < 8u64) {
         false -> hdr,
         true -> {
-            let key: u64 = ((idx + 1u64) * 10u64) + 5u64;
-            let res: |auth|::SliceInsertOutcome = |auth|::insert_directory_entry_in_slice(slots, hdr, key, true);
-            assert_eq(res.err, |auth|::AUTH_OK);
-            insert_interleaved_8_loop(slots, res.header, idx + 1u64)
+            let key: u64 = ((index + 1u64) * 10u64) + 5u64;
+            let outcome: |auth|::SliceInsertOutcome = |auth|::insert_directory_entry_in_slice(slots, hdr, key, true);
+            assert_eq(outcome.err, |auth|::AUTH_OK);
+            insert_interleaved_8_loop(slots, outcome.header, index + 1u64)
         }
     }
 }
 
 machine verify_strictly_ascending_40_loop(
     slots: @[|auth|::DirectorySlot],
-    idx: u64
+    index: u64
 )
-    requires slots.length >= 40u64 && idx <= 39u64
-    terminates by 39u64 - idx
+    requires slots.length >= 40u64 && index <= 39u64
+    terminates by 39u64 - index
     crashes? Trap {
-    transition (idx < 39u64) {
+    transition (index < 39u64) {
         false -> {},
         true -> {
-            match slots[idx].key < slots[idx + 1u64].key {
-                true -> verify_strictly_ascending_40_loop(slots, idx + 1u64),
+            match slots[index].key < slots[index + 1u64].key {
+                true -> verify_strictly_ascending_40_loop(slots, index + 1u64),
                 false -> {
                     crash Trap;
                 }
@@ -416,37 +416,37 @@ public machine test_trusted_slice_ops_and_heapsort_directory_builder()
     assert_eq(|auth|::resolve_parent_directory_in_slice_trusted(@trusted_slots[..], t3.header, 0u64).err, |auth|::INSERT_ERR_EMPTY_ENTRY);
 
     machine seed_rev_40(
-        dst: @mutable [|auth|::DirectorySlot],
-        i: u64,
-        n: u64
+        destination: @mutable [|auth|::DirectorySlot],
+        index: u64,
+        count: u64
     )
-        requires n <= 40u64 && i <= n && dst.length >= 40u64
-        terminates by n - i {
-        transition (i < n) {
+        requires count <= 40u64 && index <= count && destination.length >= 40u64
+        terminates by count - index {
+        transition (index < count) {
             false -> {},
             true -> {
-                let k: u64 = 49u64 - i;
-                dst[i] = |auth|::DirectorySlot { key: k, is_tree: (k % 2u64) == 0u64 };
-                seed_rev_40(dst, i + 1u64, n)
+                let kind: u64 = 49u64 - index;
+                destination[index] = |auth|::DirectorySlot { key: kind, is_tree: (kind % 2u64) == 0u64 };
+                seed_rev_40(destination, index + 1u64, count)
             }
         }
     }
 
     machine verify_asc_40(
-        src: @[|auth|::DirectorySlot],
-        i: u64,
-        n: u64
+        source: @[|auth|::DirectorySlot],
+        index: u64,
+        count: u64
     )
-        requires n <= 40u64 && i <= n && src.length >= 40u64
+        requires count <= 40u64 && index <= count && source.length >= 40u64
         crashes? Trap
-        terminates by n - i {
-        transition (i < n) {
+        terminates by count - index {
+        transition (index < count) {
             false -> {},
             true -> {
-                let expected: u64 = 10u64 + i;
-                assert_eq(src[i].key, expected);
-                match src[i].is_tree == ((expected % 2u64) == 0u64) {
-                    true -> verify_asc_40(src, i + 1u64, n),
+                let expected: u64 = 10u64 + index;
+                assert_eq(source[index].key, expected);
+                match source[index].is_tree == ((expected % 2u64) == 0u64) {
+                    true -> verify_asc_40(source, index + 1u64, count),
                     false -> {
                         crash Trap;
                     }

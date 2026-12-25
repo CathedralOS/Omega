@@ -21,17 +21,17 @@ machine assert_true(
 }
 
 machine b32_4(
-    a: u8,
-    b: u8,
-    c: u8,
-    d: u8
+    first_byte: u8,
+    byte: u8,
+    char_byte: u8,
+    depth: u8
 ) -> |fr|::Bytes32 {
     |fr|::Bytes32 {
         bytes: [
-            a,
-            b,
-            c,
-            d,
+            first_byte,
+            byte,
+            char_byte,
+            depth,
             0u8,
             0u8,
             0u8,
@@ -66,21 +66,21 @@ machine b32_4(
 }
 
 machine b32_6(
-    a: u8,
-    b: u8,
-    c: u8,
-    d: u8,
-    e: u8,
-    f: u8
+    first_byte: u8,
+    byte: u8,
+    char_byte: u8,
+    depth: u8,
+    element: u8,
+    field_value: u8
 ) -> |fr|::Bytes32 {
     |fr|::Bytes32 {
         bytes: [
-            a,
-            b,
-            c,
-            d,
-            e,
-            f,
+            first_byte,
+            byte,
+            char_byte,
+            depth,
+            element,
+            field_value,
             0u8,
             0u8,
             0u8,
@@ -115,22 +115,22 @@ machine b32_6(
 public machine test_writer_coalesced_runs_verifying_and_escapes()
     satisfies SubjectTextFramingTests::run
     crashes? Trap {
-    mutable w: |fr|::WriterState = |fr|::writer_new(160u64, 512u64);
+    mutable writer: |fr|::WriterState = |fr|::writer_new(160u64, 512u64);
     let label: |fr|::Bytes32 = b32_4(110u8, 97u8, 109u8, 101u8);
     let ascii6: |fr|::Bytes32 = b32_6(107u8, 101u8, 114u8, 110u8, 101u8, 108u8);
-    |fr|::writer_row1(@mutable w, label, ascii6);
-    assert_true(|fr|::writer_finish(@mutable w) == |fr|::ERR_OK);
+    |fr|::writer_row1(@mutable writer, label, ascii6);
+    assert_true(|fr|::writer_finish(@mutable writer) == |fr|::ERR_OK);
     // "name \"kernel\"\n" => 14 bytes.
     // append calls: label(1) + " \""(1) + coalesced "kernel"(1) + "\""(1) + "\n"(1) = 5 calls (not 10!)
-    assert_true(w.position == 14u64);
-    assert_true(w.append_calls == 5u64);
+    assert_true(writer.position == 14u64);
+    assert_true(writer.append_calls == 5u64);
 
     // Verifying writer accepts identical canonical output and rejects mutations.
-    mutable v_ok: |fr|::WriterState = |fr|::writer_verifying(160u64, w.buf, w.position, 512u64);
+    mutable v_ok: |fr|::WriterState = |fr|::writer_verifying(160u64, writer.buf, writer.position, 512u64);
     |fr|::writer_row1(@mutable v_ok, label, ascii6);
     assert_true(|fr|::writer_finish(@mutable v_ok) == |fr|::ERR_OK);
 
-    mutable v_bad: |fr|::WriterState = |fr|::writer_verifying(160u64, w.buf, w.position, 512u64);
+    mutable v_bad: |fr|::WriterState = |fr|::writer_verifying(160u64, writer.buf, writer.position, 512u64);
     |fr|::writer_row1(@mutable v_bad, label, label);
     assert_true(|fr|::writer_finish(@mutable v_bad) == |fr|::ERR_NOT_CANONICAL);
 
@@ -155,26 +155,26 @@ public machine test_writer_coalesced_runs_verifying_and_escapes()
 public machine test_reader_fast_copy_and_single_pass_number()
     satisfies SubjectTextFramingTests::run
     crashes? Trap {
-    mutable w: |fr|::WriterState = |fr|::writer_new(160u64, 512u64);
+    mutable writer: |fr|::WriterState = |fr|::writer_new(160u64, 512u64);
     let label: |fr|::Bytes32 = b32_4(110u8, 97u8, 109u8, 101u8);
     let ascii6: |fr|::Bytes32 = b32_6(107u8, 101u8, 114u8, 110u8, 101u8, 108u8);
-    |fr|::writer_row1(@mutable w, label, ascii6);
-    |fr|::writer_number(@mutable w, b32_4(112u8, 107u8, 103u8, 115u8), 42u64);
-    assert_true(|fr|::writer_finish(@mutable w) == |fr|::ERR_OK);
+    |fr|::writer_row1(@mutable writer, label, ascii6);
+    |fr|::writer_number(@mutable writer, b32_4(112u8, 107u8, 103u8, 115u8), 42u64);
+    assert_true(|fr|::writer_finish(@mutable writer) == |fr|::ERR_OK);
 
-    mutable r: |fr|::ReaderState = |fr|::reader_new(w.buf, w.position, 160u64, 512u64);
-    assert_true(|fr|::reader_expect(@mutable r, label) == |fr|::ERR_OK);
-    let val: |fr|::BytesResult = |fr|::reader_bytes(@mutable r, 32u64);
-    assert_true(val.err == |fr|::ERR_OK);
-    assert_true(|fr|::bytes32_eq(val.bytes, ascii6));
+    mutable reader: |fr|::ReaderState = |fr|::reader_new(writer.buf, writer.position, 160u64, 512u64);
+    assert_true(|fr|::reader_expect(@mutable reader, label) == |fr|::ERR_OK);
+    let item_value: |fr|::BytesResult = |fr|::reader_bytes(@mutable reader, 32u64);
+    assert_true(item_value.err == |fr|::ERR_OK);
+    assert_true(|fr|::bytes32_eq(item_value.bytes, ascii6));
     // Unescaped string takes fast-copy path: 0 pass-2 decodes!
-    assert_true(r.pass2_decodes == 0u64);
+    assert_true(reader.pass2_decodes == 0u64);
 
-    assert_true(|fr|::reader_expect(@mutable r, b32_4(112u8, 107u8, 103u8, 115u8)) == |fr|::ERR_OK);
-    let num: |fr|::NumberResult = |fr|::reader_number(@mutable r, 100u64);
-    assert_true(num.err == |fr|::ERR_OK);
-    assert_true(num.value == 42u64);
-    assert_true(|fr|::reader_finish(@mutable r) == |fr|::ERR_OK);
+    assert_true(|fr|::reader_expect(@mutable reader, b32_4(112u8, 107u8, 103u8, 115u8)) == |fr|::ERR_OK);
+    let number: |fr|::NumberResult = |fr|::reader_number(@mutable reader, 100u64);
+    assert_true(number.err == |fr|::ERR_OK);
+    assert_true(number.value == 42u64);
+    assert_true(|fr|::reader_finish(@mutable reader) == |fr|::ERR_OK);
 
     // Single-pass number error precedence: non-digit after overflow -> ERR_INVALID_COUNT!
     mutable buf_bad: [u8; 160] = |fr|::zero160();
@@ -205,7 +205,7 @@ public machine test_reader_fast_copy_and_single_pass_number()
     assert_true(rem_res.err == |fr|::ERR_COUNT_REMAINING);
 
     // Zero-allocation borrowed fast path charges 0 budget bytes on unescaped strings!
-    mutable r_borrow: |fr|::ReaderState = |fr|::reader_new(w.buf, w.position, 160u64, 0u64);
+    mutable r_borrow: |fr|::ReaderState = |fr|::reader_new(writer.buf, writer.position, 160u64, 0u64);
     assert_true(|fr|::reader_expect(@mutable r_borrow, label) == |fr|::ERR_OK);
     let borrowed: |fr|::BytesResult = |fr|::reader_borrowed_or_owned_bytes(@mutable r_borrow, 32u64);
     assert_true(borrowed.err == |fr|::ERR_OK);
@@ -213,9 +213,9 @@ public machine test_reader_fast_copy_and_single_pass_number()
     assert_true(r_borrow.budget_used == 0u64 && r_borrow.pass2_decodes == 0u64);
 
     // Oversized reader_new and writer_verifying fail closed instead of clamping to 160.
-    let r_over: |fr|::ReaderState = |fr|::reader_new(w.buf, 161u64, 160u64, 512u64);
+    let r_over: |fr|::ReaderState = |fr|::reader_new(writer.buf, 161u64, 160u64, 512u64);
     assert_true(r_over.err == |fr|::ERR_RECORD_LIMIT);
-    let w_over_ver: |fr|::WriterState = |fr|::writer_verifying(160u64, w.buf, 161u64, 512u64);
+    let w_over_ver: |fr|::WriterState = |fr|::writer_verifying(160u64, writer.buf, 161u64, 512u64);
     assert_true(w_over_ver.err == |fr|::ERR_RECORD_LIMIT);
 
     // Oversized Bytes32.len (> 32) fails closed in writer_append_b32 and writer_quoted_field.
@@ -271,7 +271,7 @@ public machine test_reader_fast_copy_and_single_pass_number()
 public machine test_source_resolution_and_request_roundtrip()
     satisfies SubjectTextFramingTests::run
     crashes? Trap {
-    let res: |sr|::ResolutionRecord = |sr|::ResolutionRecord {
+    let outcome: |sr|::ResolutionRecord = |sr|::ResolutionRecord {
         kind: |sr|::RES_WORKSPACE,
         commit: [0u8, 0u8, 0u8, 0u8],
         tree: [0u8, 0u8, 0u8, 0u8],
@@ -287,27 +287,27 @@ public machine test_source_resolution_and_request_roundtrip()
         alias_name: b32_4(99u8, 111u8, 114u8, 101u8)
     };
 
-    mutable w: |fr|::WriterState = |fr|::writer_new(160u64, 512u64);
-    |sr|::write_resolution(@mutable w, res);
-    |sr|::write_request(@mutable w, req);
-    assert_true(|fr|::writer_finish(@mutable w) == |fr|::ERR_OK);
+    mutable writer: |fr|::WriterState = |fr|::writer_new(160u64, 512u64);
+    |sr|::write_resolution(@mutable writer, outcome);
+    |sr|::write_request(@mutable writer, req);
+    assert_true(|fr|::writer_finish(@mutable writer) == |fr|::ERR_OK);
     // Budget charged includes the preserved 64-byte digest charge plus writer capacity.
-    assert_true(w.budget_used >= 64u64);
+    assert_true(writer.budget_used >= 64u64);
 
-    mutable r: |fr|::ReaderState = |fr|::reader_new(w.buf, w.position, 160u64, 512u64);
-    let r_res: |sr|::ReadResolutionResult = |sr|::read_resolution(@mutable r);
+    mutable reader: |fr|::ReaderState = |fr|::reader_new(writer.buf, writer.position, 160u64, 512u64);
+    let r_res: |sr|::ReadResolutionResult = |sr|::read_resolution(@mutable reader);
     assert_true(r_res.err == |fr|::ERR_OK);
     assert_true(r_res.kind == |sr|::RES_WORKSPACE);
-    assert_true(|fr|::bytes32_eq(r_res.content_hex, |fr|::encode_hex4(res.content)));
+    assert_true(|fr|::bytes32_eq(r_res.content_hex, |fr|::encode_hex4(outcome.content)));
 
-    let r_req: |sr|::ReadDepRequestResult = |sr|::read_request(@mutable r, 32u64);
+    let r_req: |sr|::ReadDepRequestResult = |sr|::read_request(@mutable reader, 32u64);
     assert_true(r_req.err == |fr|::ERR_OK);
     assert_true(r_req.record.kind == |sr|::REQ_PATH);
     assert_true(|fr|::bytes32_eq(r_req.record.field_a, req.field_a));
     assert_true(r_req.record.has_alias);
     assert_true(|fr|::bytes32_eq(r_req.record.alias_name, req.alias_name));
-    assert_true(r.pass2_decodes == 0u64);
-    assert_true(|fr|::reader_finish(@mutable r) == |fr|::ERR_OK);
+    assert_true(reader.pass2_decodes == 0u64);
+    assert_true(|fr|::reader_finish(@mutable reader) == |fr|::ERR_OK);
 
     // Git resolution and Git request round-trip cleanly instead of being rewritten as local/path.
     let git_res: |sr|::ResolutionRecord = |sr|::ResolutionRecord {
@@ -364,27 +364,27 @@ public machine test_source_resolution_and_request_roundtrip()
     mutable w_bad_hex: |fr|::WriterState = |fr|::writer_new(160u64, 512u64);
     |fr|::writer_row1(@mutable w_bad_hex, b32_4(114u8, 101u8, 115u8, 111u8), b32_4(90u8, 90u8, 90u8, 90u8));
     // Construct "resolution workspace \"ZZZZ\"\n" directly from valid workspace buffer by mutating hex digit to 'Z'.
-    mutable bad_hex_buf: [u8; 160] = w.buf;
+    mutable bad_hex_buf: [u8; 160] = writer.buf;
     bad_hex_buf[22u64] = 90u8;
-    mutable r_bad_hex: |fr|::ReaderState = |fr|::reader_new(bad_hex_buf, w.position, 160u64, 512u64);
+    mutable r_bad_hex: |fr|::ReaderState = |fr|::reader_new(bad_hex_buf, writer.position, 160u64, 512u64);
     assert_true(|sr|::read_resolution(@mutable r_bad_hex).err == |fr|::ERR_INVALID_HEX);
 }
 
 machine copy_bytes_loop(
-    dst: @mutable [u8],
+    destination: @mutable [u8],
     dst_offset: u64,
-    src: @[u8],
-    idx: u64
+    source: @[u8],
+    index: u64
 )
-    requires dst_offset <= dst.length
-    requires src.length <= dst.length - dst_offset
-    requires idx <= src.length
-    terminates by src.length - idx {
-    transition idx < src.length {
+    requires dst_offset <= destination.length
+    requires source.length <= destination.length - dst_offset
+    requires index <= source.length
+    terminates by source.length - index {
+    transition index < source.length {
         false -> {},
         true -> {
-            dst[dst_offset + idx] = src[idx];
-            copy_bytes_loop(dst, dst_offset, src, idx + 1u64)
+            destination[dst_offset + index] = source[index];
+            copy_bytes_loop(destination, dst_offset, source, index + 1u64)
         }
     }
 }
@@ -396,48 +396,48 @@ data PoolCursor [copy] {
 machine append_pool_bytes(
     pool: @mutable [u8],
     cursor: @mutable PoolCursor,
-    src: @[u8]
+    source: @[u8]
 ) -> |scw|::WireSpan
     crashes? Trap {
     let start: u64 = cursor.used;
-    transition start <= pool.length && src.length <= pool.length - start {
+    transition start <= pool.length && source.length <= pool.length - start {
         false -> {
             crash Trap;
         },
         true -> {
-            copy_bytes_loop(pool, start, src, 0u64);
-            cursor.used = start + src.length;
-            |scw|::WireSpan { offset: start, length: src.length }
+            copy_bytes_loop(pool, start, source, 0u64);
+            cursor.used = start + source.length;
+            |scw|::WireSpan { offset: start, length: source.length }
         }
     }
 }
 
 machine slices_equal_loop(
-    a: @[u8],
-    b: @[u8],
-    idx: u64
+    left_slice: @[u8],
+    bytes: @[u8],
+    index: u64
 ) -> bool8
-    requires a.length == b.length
-    requires idx <= a.length
-    terminates by a.length - idx {
-    transition idx < a.length {
+    requires left_slice.length == bytes.length
+    requires index <= left_slice.length
+    terminates by left_slice.length - index {
+    transition index < left_slice.length {
         false -> true,
         true -> {
-            transition a[idx] == b[idx] {
+            transition left_slice[index] == bytes[index] {
                 false -> false,
-                true -> slices_equal_loop(a, b, idx + 1u64)
+                true -> slices_equal_loop(left_slice, bytes, index + 1u64)
             }
         }
     }
 }
 
 machine slices_equal(
-    a: @[u8],
-    b: @[u8]
+    left_slice: @[u8],
+    bytes: @[u8]
 ) -> bool8 {
-    transition a.length == b.length {
+    transition left_slice.length == bytes.length {
         false -> false,
-        true -> slices_equal_loop(a, b, 0u64)
+        true -> slices_equal_loop(left_slice, bytes, 0u64)
     }
 }
 
@@ -446,13 +446,13 @@ machine span_matches(
     span: |scw|::WireSpan,
     expected: @[u8]
 ) -> bool8 {
-    let off: u64 = span.offset;
-    let len: u64 = span.length;
-    transition off <= pool.length && len <= pool.length - off {
+    let byte_offset: u64 = span.offset;
+    let byte_length: u64 = span.length;
+    transition byte_offset <= pool.length && byte_length <= pool.length - byte_offset {
         false -> false,
         true -> {
-            let tail: @[u8] = @pool[off..pool.length];
-            slices_equal(@tail[0u64..len], expected)
+            let tail: @[u8] = @pool[byte_offset..pool.length];
+            slices_equal(@tail[0u64..byte_length], expected)
         }
     }
 }
@@ -499,12 +499,12 @@ machine make_digest(
 machine find_pattern_at(
     haystack: @[u8],
     needle: @[u8],
-    pos: u64
+    position: u64
 ) -> bool8 {
-    transition needle.length <= haystack.length && pos <= haystack.length - needle.length {
+    transition needle.length <= haystack.length && position <= haystack.length - needle.length {
         false -> false,
         true -> {
-            let tail: @[u8] = @haystack[pos..haystack.length];
+            let tail: @[u8] = @haystack[position..haystack.length];
             slices_equal(@tail[0u64..needle.length], needle)
         }
     }
@@ -513,18 +513,18 @@ machine find_pattern_at(
 machine find_pattern_loop(
     haystack: @[u8],
     needle: @[u8],
-    pos: u64,
+    position: u64,
     limit: u64
 ) -> u64
-    requires pos <= limit
+    requires position <= limit
     requires limit <= haystack.length
     ensures result <= haystack.length
-    terminates by limit - pos {
-    transition find_pattern_at(haystack, needle, pos) {
-        true -> pos,
+    terminates by limit - position {
+    transition find_pattern_at(haystack, needle, position) {
+        true -> position,
         false -> {
-            transition pos < limit {
-                true -> find_pattern_loop(haystack, needle, pos + 1u64, limit),
+            transition position < limit {
+                true -> find_pattern_loop(haystack, needle, position + 1u64, limit),
                 false -> haystack.length
             }
         }
@@ -543,53 +543,53 @@ machine find_pattern(
 }
 
 machine splice_finish(
-    src: @[u8],
+    source: @[u8],
     cut_start: u64,
     cut_end: u64,
     replacement: @[u8],
-    dst: @mutable [u8],
+    destination: @mutable [u8],
     after_rep: u64,
     tail_len: u64
 ) -> u64
     requires cut_start <= cut_end
-    requires cut_end <= src.length
-    requires cut_start <= dst.length
-    requires replacement.length <= dst.length - cut_start
+    requires cut_end <= source.length
+    requires cut_start <= destination.length
+    requires replacement.length <= destination.length - cut_start
     requires after_rep <= 4096u64
     requires tail_len <= 4096u64
-    requires tail_len == src.length - cut_end
-    ensures result <= dst.length
+    requires tail_len == source.length - cut_end
+    ensures result <= destination.length
     crashes? Trap {
     let out_len: u64 = after_rep + tail_len;
-    transition after_rep <= dst.length && out_len <= dst.length && tail_len <= dst.length - after_rep {
+    transition after_rep <= destination.length && out_len <= destination.length && tail_len <= destination.length - after_rep {
         false -> {
             crash Trap;
         },
         true -> {
-            copy_bytes_loop(dst, 0u64, @src[0u64..cut_start], 0u64);
-            copy_bytes_loop(dst, cut_start, replacement, 0u64);
-            copy_bytes_loop(dst, after_rep, @src[cut_end..src.length], 0u64);
+            copy_bytes_loop(destination, 0u64, @source[0u64..cut_start], 0u64);
+            copy_bytes_loop(destination, cut_start, replacement, 0u64);
+            copy_bytes_loop(destination, after_rep, @source[cut_end..source.length], 0u64);
             out_len
         }
     }
 }
 
 machine splice_replace_bytes(
-    src: @[u8],
+    source: @[u8],
     cut_start: u64,
     cut_end: u64,
     replacement: @[u8],
-    dst: @mutable [u8]
+    destination: @mutable [u8]
 ) -> u64
-    ensures result <= dst.length
+    ensures result <= destination.length
     crashes? Trap {
-    transition cut_start <= cut_end && cut_end <= src.length {
+    transition cut_start <= cut_end && cut_end <= source.length {
         false -> {
             crash Trap;
         },
         true -> {
-            let tail_len: u64 = src.length - cut_end;
-            transition cut_start <= dst.length && replacement.length <= dst.length - cut_start {
+            let tail_len: u64 = source.length - cut_end;
+            transition cut_start <= destination.length && replacement.length <= destination.length - cut_start {
                 false -> {
                     crash Trap;
                 },
@@ -599,7 +599,7 @@ machine splice_replace_bytes(
                         false -> {
                             crash Trap;
                         },
-                        true -> splice_finish(src, cut_start, cut_end, replacement, dst, after_rep, tail_len)
+                        true -> splice_finish(source, cut_start, cut_end, replacement, destination, after_rep, tail_len)
                     }
                 }
             }
@@ -644,17 +644,17 @@ machine check_reencode_matches(
 }
 
 machine mutate_byte_at(
-    buf: @mutable [u8],
-    pos: u64,
-    val: u8
+    buffer: @mutable [u8],
+    position: u64,
+    value: u8
 )
     crashes? Trap {
-    transition pos < buf.length {
+    transition position < buffer.length {
         false -> {
             crash Trap;
         },
         true -> {
-            buf[pos] = val;
+            buffer[position] = value;
         }
     }
 }
@@ -820,7 +820,7 @@ public machine test_source_closure_v8_wire_encode_recover_and_verify()
             mutable rec_edges: [|scw|::WireEdgeEntry; 4] = zero_value::<[|scw|::WireEdgeEntry; 4]>();
             mutable rec_pool: [u8; 2048] = zero_value::<[u8; 2048]>();
 
-            let rec: |scw|::SourceClosureRecoveryResult = |scw|::recover_and_verify_source_closure_v8(
+            let record: |scw|::SourceClosureRecoveryResult = |scw|::recover_and_verify_source_closure_v8(
                 @wire_buf[0u64..enc.written],
                 limits,
                 @mutable rec_pkgs[..],
@@ -829,30 +829,30 @@ public machine test_source_closure_v8_wire_encode_recover_and_verify()
                 @mutable rec_edges[..],
                 @mutable rec_pool[..]
             );
-            assert_true(rec.status == |scw|::SCW_OK);
-            assert_true(rec.header.target_id == |scw|::TARGET_LINUX_X86_64);
-            assert_true(rec.header.root.role == |scw|::ROLE_APPLICATION);
-            assert_true(rec.header.root.request_kind == |scw|::ROOT_REQ_WORKSPACE_MEMBER);
-            assert_true(rec.header.package_count == 2u64);
-            assert_true(rec.header.authored_count == 2u64);
-            assert_true(rec.header.service_count == 2u64);
-            assert_true(rec.header.edge_count == 1u64);
-            assert_true(span_matches(@rec_pool[0u64..rec.pool_used], rec_pkgs[0u64].source.key.name, "app"));
-            assert_true(span_matches(@rec_pool[0u64..rec.pool_used], rec_pkgs[1u64].source.key.name, @special_raw[..]));
+            assert_true(record.status == |scw|::SCW_OK);
+            assert_true(record.header.target_id == |scw|::TARGET_LINUX_X86_64);
+            assert_true(record.header.root.role == |scw|::ROLE_APPLICATION);
+            assert_true(record.header.root.request_kind == |scw|::ROOT_REQ_WORKSPACE_MEMBER);
+            assert_true(record.header.package_count == 2u64);
+            assert_true(record.header.authored_count == 2u64);
+            assert_true(record.header.service_count == 2u64);
+            assert_true(record.header.edge_count == 1u64);
+            assert_true(span_matches(@rec_pool[0u64..record.pool_used], rec_pkgs[0u64].source.key.name, "app"));
+            assert_true(span_matches(@rec_pool[0u64..record.pool_used], rec_pkgs[1u64].source.key.name, @special_raw[..]));
             assert_true(rec_pkgs[1u64].source.key.lineage.kind == |scw|::LINEAGE_GIT_HTTPS);
             assert_true(rec_pkgs[1u64].source.key.lineage.has_port);
             assert_true(rec_pkgs[1u64].source.key.lineage.port == 8443u16);
-            assert_true(span_matches(@rec_pool[0u64..rec.pool_used], rec_edges[0u64].resolved_alias, "core"));
+            assert_true(span_matches(@rec_pool[0u64..record.pool_used], rec_edges[0u64].resolved_alias, "core"));
 
             // Re-encoding the recovered subject must reproduce the exact canonical bytes.
             check_reencode_matches(
                 @wire_buf[0u64..enc.written],
-                @rec.header,
+                @record.header,
                 @rec_pkgs[..],
                 @rec_auth[..],
                 @rec_svcs[..],
                 @rec_edges[..],
-                @rec_pool[0u64..rec.pool_used]
+                @rec_pool[0u64..record.pool_used]
             );
 
             // Negative 1: record byte limit exceeded -> SCW_ERR_RECORD_LIMIT.
@@ -1337,7 +1337,7 @@ public machine test_source_closure_v8_catalog_dependencies_and_same_source_graph
     mutable rec_cats: [|scw|::WireCatalogDependency; 4] = zero_value::<[|scw|::WireCatalogDependency; 4]>();
     mutable rec_pool: [u8; 2048] = zero_value::<[u8; 2048]>();
 
-    let rec: |scw|::SourceClosureCatalogRecoveryResult = |scw|::recover_and_verify_source_closure_v8_with_catalog(
+    let record: |scw|::SourceClosureCatalogRecoveryResult = |scw|::recover_and_verify_source_closure_v8_with_catalog(
         @wire_linux[0u64..enc_linux.written],
         limits,
         @mutable rec_pkgs[..],
@@ -1347,12 +1347,12 @@ public machine test_source_closure_v8_catalog_dependencies_and_same_source_graph
         @mutable rec_cats[..],
         @mutable rec_pool[..]
     );
-    assert_true(rec.status == |scw|::SCW_OK);
-    assert_true(rec.catalog_count == 2u64);
-    assert_true(rec.total_packages == 3u64);
-    assert_true(rec.total_services == 3u64);
+    assert_true(record.status == |scw|::SCW_OK);
+    assert_true(record.catalog_count == 2u64);
+    assert_true(record.total_packages == 3u64);
+    assert_true(record.total_services == 3u64);
     assert_true(rec_cats[0u64].observer_kind == |scw|::CATALOG_OBSERVER_MEMBER && rec_cats[0u64].has_preparation && rec_cats[0u64].preparation_stage == 2u64);
-    assert_true(span_matches(@rec_pool[0u64..rec.pool_used], rec_cats[0u64].preparation_successor, "stage2/build.omg"));
+    assert_true(span_matches(@rec_pool[0u64..record.pool_used], rec_cats[0u64].preparation_successor, "stage2/build.omg"));
     assert_true(rec_cats[1u64].observer_kind == |scw|::CATALOG_OBSERVER_WORKSPACE && !rec_cats[1u64].has_preparation && rec_cats[1u64].purpose == |scw|::PURPOSE_PRODUCT);
     assert_true(rec_cats[0u64].provider_header.package_count == 1u64 && rec_cats[0u64].provider_package_offset == 1u64);
     assert_true(rec_cats[1u64].provider_header.package_count == 1u64 && rec_cats[1u64].provider_package_offset == 2u64);
@@ -1401,15 +1401,15 @@ public machine test_unified_subject_text_framing_entrypoints()
     satisfies SubjectTextFramingTests::run
     crashes? Trap {
     // text_framing + source_and_requests: write/read bundled resolution round-trip + fail-closed tiny writer limit.
-    mutable w: |fr|::WriterState = |entry|::writer_new(160u64, 1024u64);
+    mutable writer: |fr|::WriterState = |entry|::writer_new(160u64, 1024u64);
     let res_in: |sr|::ResolutionRecord = |sr|::ResolutionRecord {
         kind: |sr|::RES_BUNDLED,
         commit: [0u8, 0u8, 0u8, 0u8],
         tree: [0u8, 0u8, 0u8, 0u8],
         content: [0u8, 0u8, 0u8, 0u8]
     };
-    |entry|::write_resolution(@mutable w, res_in);
-    assert_true(w.err == |fr|::ERR_OK && w.position > 0u64);
+    |entry|::write_resolution(@mutable writer, res_in);
+    assert_true(writer.err == |fr|::ERR_OK && writer.position > 0u64);
     mutable tiny_w: |fr|::WriterState = |entry|::writer_new(1u64, 1u64);
     |entry|::write_resolution(@mutable tiny_w, res_in);
     assert_true(tiny_w.err != |fr|::ERR_OK);

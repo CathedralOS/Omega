@@ -113,8 +113,8 @@ public machine test_derive_boundaries_source_start_incoming_and_incompatible()
         site_operand: 0u16
     };
     mutable out: [|fvc|::AuthenticatedBoundary; 4] = [zero_b, zero_b, zero_b, zero_b];
-    let res: |fvc|::DeriveResult = |fvc|::derive_register_boundaries(7u32, @segs[..], @mutable out[..]);
-    require_ok(res.status == |fvc|::EVIDENCE_OK && res.boundary_count == 2u64 && out[0u64].virtual_register == 7u32 && out[0u64].source_segment == 1u32
+    let outcome: |fvc|::DeriveResult = |fvc|::derive_register_boundaries(7u32, @segs[..], @mutable out[..]);
+    require_ok(outcome.status == |fvc|::EVIDENCE_OK && outcome.boundary_count == 2u64 && out[0u64].virtual_register == 7u32 && out[0u64].source_segment == 1u32
         && out[0u64].from_view == 1u16 && out[0u64].to_view == 2u16 && !out[0u64].has_incoming && out[1u64].source_segment == 0u32 && out[1u64].from_view == 1u16
         && out[1u64].to_view == 3u16 && out[1u64].has_incoming && out[1u64].connector_source == 1u32);
 
@@ -218,8 +218,8 @@ public machine test_copy_emissions_shared_exit_vs_individual_fallback()
     mutable scratch_indices: [u64; 4];
     mutable scratch_runs: [|fvc|::GroupRun; 4];
     mutable out: [|fvc|::CopyEmissionSummary; 4] = [zero_e, zero_e, zero_e, zero_e];
-    let n: u64 = |fvc|::plan_copy_emissions_with_scratch(@boundaries[..], @mutable scratch_indices[..], @mutable scratch_runs[..], @mutable out[..]);
-    require_ok(n == 3u64 && out[0u64].has_shared_exit && out[0u64].member_count == 2u64 && out[0u64].exit_source_block == 1u32 && out[0u64].exit_terminator == 50u32
+    let count: u64 = |fvc|::plan_copy_emissions_with_scratch(@boundaries[..], @mutable scratch_indices[..], @mutable scratch_runs[..], @mutable out[..]);
+    require_ok(count == 3u64 && out[0u64].has_shared_exit && out[0u64].member_count == 2u64 && out[0u64].exit_source_block == 1u32 && out[0u64].exit_terminator == 50u32
         && !out[1u64].has_shared_exit && out[1u64].member_count == 1u64 && !out[2u64].has_shared_exit && out[2u64].member_count == 1u64);
 }
 
@@ -364,7 +364,7 @@ public machine test_unsorted_interleaved_copy_emissions_and_canonical_destinatio
         site_instruction: 90u32,
         site_operand: 1u16
     };
-    let a0: |fvc|::AuthenticatedBoundary = |fvc|::AuthenticatedBoundary {
+    let first_arg: |fvc|::AuthenticatedBoundary = |fvc|::AuthenticatedBoundary {
         virtual_register: 1u32,
         source_segment: 0u32,
         source_domain: 10u32,
@@ -409,7 +409,7 @@ public machine test_unsorted_interleaved_copy_emissions_and_canonical_destinatio
         site_instruction: 40u32,
         site_operand: 0u16
     };
-    let a1: |fvc|::AuthenticatedBoundary = |fvc|::AuthenticatedBoundary {
+    let second_arg: |fvc|::AuthenticatedBoundary = |fvc|::AuthenticatedBoundary {
         virtual_register: 1u32,
         source_segment: 0u32,
         source_domain: 10u32,
@@ -424,7 +424,7 @@ public machine test_unsorted_interleaved_copy_emissions_and_canonical_destinatio
         site_instruction: 20u32,
         site_operand: 0u16
     };
-    let interleaved: [|fvc|::AuthenticatedBoundary; 5] = [c0, a0, b0, c1, a1];
+    let interleaved: [|fvc|::AuthenticatedBoundary; 5] = [c0, first_arg, b0, c1, second_arg];
     let zero_summary: |fvc|::CopyEmissionSummary = |fvc|::CopyEmissionSummary {
         member_count: 0u64,
         has_shared_exit: false,
@@ -450,7 +450,7 @@ public machine test_unsorted_interleaved_copy_emissions_and_canonical_destinatio
     // Unsorted distinct destinations must pass; unsorted duplicate must fail.
     mutable dest_keys: [u64; 5];
     require_ok(|fvc|::destinations_are_canonical_with_scratch(@interleaved[..], @mutable dest_keys[..]));
-    let with_dup: [|fvc|::AuthenticatedBoundary; 4] = [c0, a0, b0, a0];
+    let with_dup: [|fvc|::AuthenticatedBoundary; 4] = [c0, first_arg, b0, first_arg];
     require_ok(!|fvc|::destinations_are_canonical_with_scratch(@with_dup[..], @mutable dest_keys[..]));
 }
 
@@ -515,14 +515,14 @@ public machine test_block_closing_home_table_rehash_and_clear()
 
 machine fill_slots_nonzero_loop(
     slots: @mutable [u32],
-    idx: u64
+    index: u64
 )
-    requires idx <= slots.length
-    terminates by slots.length - idx {
-    transition idx < slots.length {
+    requires index <= slots.length
+    terminates by slots.length - index {
+    transition index < slots.length {
         true -> {
-            slots[idx] = 60u32;
-            fill_slots_nonzero_loop(slots, idx + 1u64)
+            slots[index] = 60u32;
+            fill_slots_nonzero_loop(slots, index + 1u64)
         },
         false -> {}
     }
@@ -758,15 +758,15 @@ public machine test_unbounded_canonical_destinations_and_closing_home_slice()
 
     machine init_120_unsorted_boundaries(
         out: @mutable [|fvc|::AuthenticatedBoundary],
-        idx: u64
+        index: u64
     )
-        requires out.length == 120u64 && idx <= 120u64
-        terminates by 120u64 - idx {
-        transition idx == 120u64 {
+        requires out.length == 120u64 && index <= 120u64
+        terminates by 120u64 - index {
+        transition index == 120u64 {
             true -> {},
             false -> {
-                let rev: u32 = (119u64 - idx) as u32;
-                out[idx] = |fvc|::AuthenticatedBoundary {
+                let rev: u32 = (119u64 - index) as u32;
+                out[index] = |fvc|::AuthenticatedBoundary {
                     virtual_register: 1u32,
                     source_segment: 0u32,
                     source_domain: 10u32,
@@ -779,9 +779,9 @@ public machine test_unbounded_canonical_destinations_and_closing_home_slice()
                     connector_source: 0u32,
                     connector_terminator: 0u32,
                     site_instruction: 1000u32 + rev,
-                    site_operand: (idx & 3u64) as u16
+                    site_operand: (index & 3u64) as u16
                 };
-                init_120_unsorted_boundaries(out, idx + 1u64)
+                init_120_unsorted_boundaries(out, index + 1u64)
             }
         }
     }
@@ -790,16 +790,16 @@ public machine test_unbounded_canonical_destinations_and_closing_home_slice()
         st: @mutable |fvc|::BlockClosingHomeTableState,
         ents: @mutable [|fvc|::ClosingHomeEntry],
         sl: @mutable [u32],
-        idx: u64
+        index: u64
     )
-        requires idx <= 16u64
+        requires index <= 16u64
         crashes? Trap
-        terminates by 16u64 - idx {
-        transition idx == 16u64 {
+        terminates by 16u64 - index {
+        transition index == 16u64 {
             true -> {},
             false -> {
-                require_ok(|fvc|::block_closing_home_slice_upsert(st, ents, sl, idx as u32, (100u64 + idx) as u32, idx as u16));
-                insert_16_blocks(st, ents, sl, idx + 1u64)
+                require_ok(|fvc|::block_closing_home_slice_upsert(st, ents, sl, index as u32, (100u64 + index) as u32, index as u16));
+                insert_16_blocks(st, ents, sl, index + 1u64)
             }
         }
     }
@@ -808,16 +808,16 @@ public machine test_unbounded_canonical_destinations_and_closing_home_slice()
         st: @mutable |fvc|::BlockClosingHomeTableState,
         ents: @mutable [|fvc|::ClosingHomeEntry],
         sl: @mutable [u32],
-        idx: u64
+        index: u64
     )
-        requires idx >= 16u64 && idx <= 100u64
+        requires index >= 16u64 && index <= 100u64
         crashes? Trap
-        terminates by 100u64 - idx {
-        transition idx == 100u64 {
+        terminates by 100u64 - index {
+        transition index == 100u64 {
             true -> {},
             false -> {
-                require_ok(|fvc|::block_closing_home_slice_upsert(st, ents, sl, idx as u32, (100u64 + idx) as u32, idx as u16));
-                insert_84_blocks(st, ents, sl, idx + 1u64)
+                require_ok(|fvc|::block_closing_home_slice_upsert(st, ents, sl, index as u32, (100u64 + index) as u32, index as u16));
+                insert_84_blocks(st, ents, sl, index + 1u64)
             }
         }
     }

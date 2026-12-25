@@ -179,7 +179,7 @@ public machine process_exit_reach_test(
     mutable pending: [u64; 6];
 
     require_true(|instructions|::psi_can_end_the_process_slice(@buffers.machines[..6u64]));
-    let r1: |instructions|::ProcessExitReachResult = |instructions|::psi_can_end_the_process_from_csr_into(
+    let second_value: |instructions|::ProcessExitReachResult = |instructions|::psi_can_end_the_process_from_csr_into(
         @buffers.machines[..6u64],
         @direct_pool[..],
         @boundary_pool[..],
@@ -189,7 +189,7 @@ public machine process_exit_reach_test(
         @mutable visited[..],
         @mutable pending[..]
     );
-    require_true(r1.ok && !r1.can_end);
+    require_true(second_value.ok && !second_value.can_end);
 
     let r3: |instructions|::ProcessExitReachResult = |instructions|::psi_can_end_the_process_from_csr_into(
         @buffers.machines[..6u64],
@@ -580,35 +580,35 @@ public machine test_instructions_unbounded_slices(
     require_true(!|moe|::mo_psi_excludes_zero_exit_status_csr(@sites_csr[..], @csr_bad[..], @direct_pool[..], @cleanup_pool[..], @provs[..], true, 0u32, false));
 
     machine fill_chain32(
-        m: @mutable [|instructions|::MachineProcessSliceSummary],
+        machine_entry: @mutable [|instructions|::MachineProcessSliceSummary],
         direct_pool: @mutable [u32],
-        i: u64
+        index: u64
     )
-        requires m.length >= 32u64 && direct_pool.length >= 31u64 && i <= 31u64
-        terminates by 31u64 - i {
-        transition i < 31u64 {
+        requires machine_entry.length >= 32u64 && direct_pool.length >= 31u64 && index <= 31u64
+        terminates by 31u64 - index {
+        transition index < 31u64 {
             false -> {},
             true -> {
-                m[i].id = i as u32;
-                m[i].direct_callees_start = i;
-                m[i].direct_callees_len = 1u64;
-                direct_pool[i] = (i + 1u64) as u32;
-                fill_chain32(m, direct_pool, i + 1u64)
+                machine_entry[index].id = index as u32;
+                machine_entry[index].direct_callees_start = index;
+                machine_entry[index].direct_callees_len = 1u64;
+                direct_pool[index] = (index + 1u64) as u32;
+                fill_chain32(machine_entry, direct_pool, index + 1u64)
             }
         }
     }
 
     machine init_csr_ids(
-        m: @mutable [|instructions|::MachineProcessSliceSummary],
-        i: u64
+        machine_entry: @mutable [|instructions|::MachineProcessSliceSummary],
+        index: u64
     )
-        requires i <= m.length && m.length <= 1000u64
-        terminates by m.length - i {
-        transition i < m.length {
+        requires index <= machine_entry.length && machine_entry.length <= 1000u64
+        terminates by machine_entry.length - index {
+        transition index < machine_entry.length {
             false -> {},
             true -> {
-                m[i].id = i as u32;
-                init_csr_ids(m, i + 1u64)
+                machine_entry[index].id = index as u32;
+                init_csr_ids(machine_entry, index + 1u64)
             }
         }
     }

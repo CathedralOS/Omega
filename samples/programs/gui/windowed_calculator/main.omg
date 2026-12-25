@@ -2831,147 +2831,147 @@ machine accept_digit(
 
 machine accept_operator(
     main: @mutable Main,
-    op: i32,
+    operation: i32,
     key_code: i32
 )
-    requires op >= 0 && op <= 4
+    requires operation >= 0 && operation <= 4
     requires key_code >= 0 && key_code <= 31 {
     main.last_key = key_code;
     main.cooldown = 6;
     transition main.error > 0 {
         true -> done(main),
-        _ -> operator_dispatch(main, op)
+        _ -> operator_dispatch(main, operation)
     }
 
     machine operator_dispatch(
         main: @mutable Main,
-        op: i32
+        operation: i32
     )
-        requires op >= 0 && op <= 4 {
+        requires operation >= 0 && operation <= 4 {
         transition main.pending == 0 {
-            true -> store_first(main, op),
-            _ -> evaluate_for_operator(main, op)
+            true -> store_first(main, operation),
+            _ -> evaluate_for_operator(main, operation)
         }
     }
 
     machine store_first(
         main: @mutable Main,
-        op: i32
+        operation: i32
     )
-        requires op >= 0 && op <= 4 {
+        requires operation >= 0 && operation <= 4 {
         main.accumulator = main.current;
         main.current = 0 as + |numeric_policy|::Saturating;
         main.typing = 0;
-        main.pending = op;
+        main.pending = operation;
     }
 
     machine evaluate_for_operator(
         main: @mutable Main,
-        op: i32
+        operation: i32
     )
-        requires op >= 0 && op <= 4 {
+        requires operation >= 0 && operation <= 4 {
         transition main.pending == 1 {
-            true -> eval_add(main, op),
-            _ -> eval_sub_check(main, op)
+            true -> eval_add(main, operation),
+            _ -> eval_sub_check(main, operation)
         }
     }
 
     machine eval_sub_check(
         main: @mutable Main,
-        op: i32
+        operation: i32
     )
-        requires op >= 0 && op <= 4 {
+        requires operation >= 0 && operation <= 4 {
         transition main.pending == 2 {
-            true -> eval_sub(main, op),
-            _ -> eval_mul_check(main, op)
+            true -> eval_sub(main, operation),
+            _ -> eval_mul_check(main, operation)
         }
     }
 
     machine eval_mul_check(
         main: @mutable Main,
-        op: i32
+        operation: i32
     )
-        requires op >= 0 && op <= 4 {
+        requires operation >= 0 && operation <= 4 {
         transition main.pending == 3 {
-            true -> eval_mul(main, op),
-            _ -> eval_div_check(main, op)
+            true -> eval_mul(main, operation),
+            _ -> eval_div_check(main, operation)
         }
     }
 
     machine eval_div_check(
         main: @mutable Main,
-        op: i32
+        operation: i32
     )
-        requires op >= 0 && op <= 4 {
+        requires operation >= 0 && operation <= 4 {
         transition main.pending == 4 {
-            true -> eval_div_guard(main, op),
-            _ -> finish_operator(main, op)
+            true -> eval_div_guard(main, operation),
+            _ -> finish_operator(main, operation)
         }
     }
 
     machine eval_add(
         main: @mutable Main,
-        op: i32
+        operation: i32
     )
-        requires op >= 0 && op <= 4 {
+        requires operation >= 0 && operation <= 4 {
         main.accumulator = main.accumulator + main.current;
         transition {
-            _ -> finish_operator(main, op)
+            _ -> finish_operator(main, operation)
         }
     }
 
     machine eval_sub(
         main: @mutable Main,
-        op: i32
+        operation: i32
     )
-        requires op >= 0 && op <= 4 {
+        requires operation >= 0 && operation <= 4 {
         main.accumulator = main.accumulator - main.current;
         transition {
-            _ -> finish_operator(main, op)
+            _ -> finish_operator(main, operation)
         }
     }
 
     machine eval_mul(
         main: @mutable Main,
-        op: i32
+        operation: i32
     )
-        requires op >= 0 && op <= 4 {
+        requires operation >= 0 && operation <= 4 {
         main.accumulator = main.accumulator * main.current;
         transition {
-            _ -> finish_operator(main, op)
+            _ -> finish_operator(main, operation)
         }
     }
 
     machine eval_div_guard(
         main: @mutable Main,
-        op: i32
+        operation: i32
     )
-        requires op >= 0 && op <= 4 {
+        requires operation >= 0 && operation <= 4 {
         transition main.current == 0 {
             true -> divide_error(main),
-            _ -> eval_div(main, op)
+            _ -> eval_div(main, operation)
         }
     }
 
     machine eval_div(
         main: @mutable Main,
-        op: i32
+        operation: i32
     )
-        requires op >= 0 && op <= 4 && main.current != 0 {
+        requires operation >= 0 && operation <= 4 && main.current != 0 {
         main.accumulator = main.accumulator / main.current;
         transition {
-            _ -> finish_operator(main, op)
+            _ -> finish_operator(main, operation)
         }
     }
 
     machine finish_operator(
         main: @mutable Main,
-        op: i32
+        operation: i32
     )
-        requires op >= 0 && op <= 4 {
+        requires operation >= 0 && operation <= 4 {
         main.current = 0 as + |numeric_policy|::Saturating;
         main.typing = 0;
-        main.pending = op;
+        main.pending = operation;
     }
 
     machine divide_error(

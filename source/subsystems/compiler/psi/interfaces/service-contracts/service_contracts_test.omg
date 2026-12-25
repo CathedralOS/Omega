@@ -509,25 +509,25 @@ public machine test_wired_service_contracts_entrypoints()
 
 machine fill_ref_chain_80(
     types: @mutable [|nonobs|::TypeSummary],
-    idx: u64,
+    index: u64,
     base_id: u64
 )
-    requires types.length >= 80u64 && idx <= 80u64 && base_id <= 10000u64
+    requires types.length >= 80u64 && index <= 80u64 && base_id <= 10000u64
     reaches none
-    terminates by 80u64 - idx {
-    transition idx == 80u64 {
+    terminates by 80u64 - index {
+    transition index == 80u64 {
         true -> {},
         false -> {
-            let is_leaf: bool8 = idx == 79u64;
-            types[idx] = |nonobs|::TypeSummary {
-                id: base_id + idx,
+            let is_leaf: bool8 = index == 79u64;
+            types[index] = |nonobs|::TypeSummary {
+                id: base_id + index,
                 shape: match is_leaf {
                     true -> |nonobs|::SHAPE_PRIMITIVE,
                     false -> |nonobs|::SHAPE_REFERENCE
                 },
                 child_type: match is_leaf {
                     true -> 0u64,
-                    false -> base_id + idx + 1u64
+                    false -> base_id + index + 1u64
                 },
                 access: |nonobs|::ACCESS_SHARED,
                 has_access: true,
@@ -538,48 +538,48 @@ machine fill_ref_chain_80(
                 cases_start: 0u64,
                 cases_len: 0u64
             };
-            fill_ref_chain_80(types, idx + 1u64, base_id)
+            fill_ref_chain_80(types, index + 1u64, base_id)
         }
     }
 }
 
 machine dirty_bool_slice(
-    arr: @mutable [bool8],
-    idx: u64
+    array: @mutable [bool8],
+    index: u64
 )
-    requires idx <= arr.length
+    requires index <= array.length
     reaches none
-    terminates by arr.length - idx {
-    transition idx == arr.length {
+    terminates by array.length - index {
+    transition index == array.length {
         true -> {},
         false -> {
-            arr[idx] = true;
-            dirty_bool_slice(arr, idx + 1u64)
+            array[index] = true;
+            dirty_bool_slice(array, index + 1u64)
         }
     }
 }
 
 machine fill_rev_schemas(
-    dst: @mutable [|sch|::ServiceSchemaRow],
-    idx: u64,
+    destination: @mutable [|sch|::ServiceSchemaRow],
+    index: u64,
     count: u64,
     base_decl: u64,
     is_existing: bool8
 )
-    requires count <= dst.length && count <= 1000u64 && base_decl <= 10000u64 && idx <= count
+    requires count <= destination.length && count <= 1000u64 && base_decl <= 10000u64 && index <= count
     reaches none
-    terminates by count - idx {
-    transition idx == count {
+    terminates by count - index {
+    transition index == count {
         true -> {},
         false -> {
-            let rev: u64 = (count - 1u64) - idx;
-            dst[idx] = |sch|::ServiceSchemaRow {
+            let rev: u64 = (count - 1u64) - index;
+            destination[index] = |sch|::ServiceSchemaRow {
                 declaration: (base_decl + rev) as u32,
                 application: (100u64 + rev) as u32,
                 surface_digest: 1000u64 + rev,
                 is_existing: is_existing
             };
-            fill_rev_schemas(dst, idx + 1u64, count, base_decl, is_existing)
+            fill_rev_schemas(destination, index + 1u64, count, base_decl, is_existing)
         }
     }
 }

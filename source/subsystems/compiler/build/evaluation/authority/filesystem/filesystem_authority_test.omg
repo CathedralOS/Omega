@@ -59,11 +59,11 @@ public machine test_operations_codec_and_grants()
     require_true(|fa|::operation_from_canonical_name(@n_bad[..]) == |fa|::OP_UNKNOWN);
 
     // Observation framed encoding
-    mutable buf: [u8; 16];
+    mutable buffer: [u8; 16];
     let payload: [u8; 5] = "hello";
-    let wr: |cb|::WriteResult = |fa|::push_framed(@mutable buf[..], 0, @payload[..]);
+    let wr: |cb|::WriteResult = |fa|::push_framed(@mutable buffer[..], 0, @payload[..]);
     require_true(wr.ok && wr.next_pos == 13);
-    require_true(buf[0] == 5u8 && buf[1] == 0u8 && buf[8] == 104u8 && buf[12] == 111u8);
+    require_true(buffer[0] == 5u8 && buffer[1] == 0u8 && buffer[8] == 104u8 && buffer[12] == 111u8);
 
     // Canonical root-relative path checks
     let empty_b: [u8; 1] = [0u8];
@@ -204,8 +204,8 @@ public machine test_metadata_index_and_staging()
     require_true(|md|::validate_metadata_index(1u32, @huge_file[..], @paths[..]) == |md|::META_LENGTH_EXCEEDS_I64);
 
     // Staging sponsor growth admission
-    let lim: |st|::FilesystemSponsorLimits = |st|::default_sponsor_limits();
-    let acct: |st|::StagingAccountState = |st|::StagingAccountState { limits: lim, entries: 4095, logical_bytes: 1000 };
+    let limit: |st|::FilesystemSponsorLimits = |st|::default_sponsor_limits();
+    let acct: |st|::StagingAccountState = |st|::StagingAccountState { limits: limit, entries: 4095, logical_bytes: 1000 };
     require_true(|st|::admit_growth(acct, 1, 512, 512) == |st|::STAGING_OK);
     require_true(|st|::admit_growth(acct, 2, 0, 0) == |st|::STAGING_ENTRY_LIMIT_EXCEEDED);
     require_true(|st|::admit_growth(acct, 1, |st|::COMPILER_DEFAULT_STAGING_TOTAL_LOGICAL_BYTES, 0) == |st|::STAGING_TOTAL_BYTES_LIMIT_EXCEEDED);
@@ -318,22 +318,7 @@ public machine test_filesystem_authority_fail_closed_guards()
 
     // 2. normalize_absolute_posix leaves caller buffer untouched on root escape.
     mutable norm_guard: [u8; 16] = [
-        88u8,
-        88u8,
-        88u8,
-        88u8,
-        88u8,
-        88u8,
-        88u8,
-        88u8,
-        88u8,
-        88u8,
-        88u8,
-        88u8,
-        88u8,
-        88u8,
-        88u8,
-        88u8
+        88u8, 88u8, 88u8, 88u8, 88u8, 88u8, 88u8, 88u8, 88u8, 88u8, 88u8, 88u8, 88u8, 88u8, 88u8, 88u8
     ];
     let escape_path: [u8; 8] = "/a/../..";
     let esc_res: |st|::PathNormalizeResult = |st|::normalize_absolute_posix(@escape_path[..], @mutable norm_guard[..]);

@@ -69,7 +69,7 @@ public machine test_owner_sorted_rows_push_and_queries(
     satisfies SymbolTableSliceTests::run
     crashes? Trap {
     // Mixed out-of-order and monotonic tail pushes: (3,0), (1,1), (3,2), (2,3), (1,4), (5,5).
-    let p0: |osr|::OsrPushSliceResult = |osr|::osr_push_slice(
+    let first_param: |osr|::OsrPushSliceResult = |osr|::osr_push_slice(
         @mutable bufs.osr_rows[..],
         0u64,
         |osr|::OwnedEntry {
@@ -77,19 +77,19 @@ public machine test_owner_sorted_rows_push_and_queries(
             label: 0u32
         }
     );
-    require_true(p0.ok);
-    let p1: |osr|::OsrPushSliceResult = |osr|::osr_push_slice(
+    require_true(first_param.ok);
+    let second_param: |osr|::OsrPushSliceResult = |osr|::osr_push_slice(
         @mutable bufs.osr_rows[..],
-        p0.next_len,
+        first_param.next_len,
         |osr|::OwnedEntry {
             owner: |osr|::OwnerKey { arena_index: 1u32, generation: 1u32 },
             label: 1u32
         }
     );
-    require_true(p1.ok);
+    require_true(second_param.ok);
     let p2: |osr|::OsrPushSliceResult = |osr|::osr_push_slice(
         @mutable bufs.osr_rows[..],
-        p1.next_len,
+        second_param.next_len,
         |osr|::OwnedEntry {
             owner: |osr|::OwnerKey { arena_index: 3u32, generation: 1u32 },
             label: 2u32
@@ -126,8 +126,12 @@ public machine test_owner_sorted_rows_push_and_queries(
     require_true(|osr|::osr_is_sorted_valid_slice(@bufs.osr_rows[..], p5.next_len));
 
     // Owner 1 has 2 rows in exact insertion order [1, 4].
-    let r1: |osr|::OwnerRange = |osr|::osr_positions_owned_by_slice(@bufs.osr_rows[..], p5.next_len, |osr|::OwnerKey { arena_index: 1u32, generation: 1u32 });
-    require_true(r1.start == 0u64 && r1.end == 2u64);
+    let second_value: |osr|::OwnerRange = |osr|::osr_positions_owned_by_slice(
+        @bufs.osr_rows[..],
+        p5.next_len,
+        |osr|::OwnerKey { arena_index: 1u32, generation: 1u32 }
+    );
+    require_true(second_value.start == 0u64 && second_value.end == 2u64);
     require_true(bufs.osr_rows[0u64].label == 1u32 && bufs.osr_rows[1u64].label == 4u32);
 
     // Owner 2 has 1 row [3] (hits single-row fast path).
@@ -716,27 +720,27 @@ public machine test_wired_all_symbol_table_entrypoints(
 
 machine push_80_owner_rows(
     rows: @mutable [|osr|::OwnedEntry],
-    len: u64,
-    i: u64
+    byte_length: u64,
+    index: u64
 ) -> u64
-    requires rows.length == 80u64 && i <= 80u64
-    terminates by 80u64 - i {
-    transition i < 80u64 {
-        false -> len,
+    requires rows.length == 80u64 && index <= 80u64
+    terminates by 80u64 - index {
+    transition index < 80u64 {
+        false -> byte_length,
         true -> {
             // Insert descending owner indices (79..0) mod 20 so every push exercises binary search + shift.
-            let owner_idx: u32 = ((79u64 - i) % 20u64) as u32;
-            let res: |osr|::OsrPushSliceResult = |ste|::symt_osr_push_slice(
+            let owner_idx: u32 = ((79u64 - index) % 20u64) as u32;
+            let outcome: |osr|::OsrPushSliceResult = |ste|::symt_osr_push_slice(
                 rows,
-                len,
+                byte_length,
                 |osr|::OwnedEntry {
                     owner: |osr|::OwnerKey { arena_index: owner_idx, generation: 1u32 },
-                    label: i as u32
+                    label: index as u32
                 }
             );
-            match res.ok {
-                true -> push_80_owner_rows(rows, res.next_len, i + 1u64),
-                false -> len
+            match outcome.ok {
+                true -> push_80_owner_rows(rows, outcome.next_len, index + 1u64),
+                false -> byte_length
             }
         }
     }
@@ -747,11 +751,11 @@ machine intern_37_domains(
     domain_count: u64,
     byte_pool: @mutable [u8],
     byte_len: u64,
-    i: u64
+    index: u64
 ) -> |st|::SdtSliceInternResult
-    requires i <= 37u64
-    terminates by 37u64 - i {
-    transition i < 37u64 {
+    requires index <= 37u64
+    terminates by 37u64 - index {
+    transition index < 37u64 {
         false -> |st|::SdtSliceInternResult {
                 ok: true,
                 id: 0u32,
@@ -761,14 +765,14 @@ machine intern_37_domains(
         true -> {
             let tag: [u8; 4] = [
                 68u8,
-                (48u64 + (i / 10u64)) as u8,
-                (48u64 + (i % 10u64)) as u8,
+                (48u64 + (index / 10u64)) as u8,
+                (48u64 + (index % 10u64)) as u8,
                 95u8
             ];
-            let res: |st|::SdtSliceInternResult = |ste|::symt_sdt_slice_intern(spans, domain_count, byte_pool, byte_len, @tag[..]);
-            match res.ok {
-                true -> intern_37_domains(spans, res.next_domain_count, byte_pool, res.next_byte_len, i + 1u64),
-                false -> res
+            let outcome: |st|::SdtSliceInternResult = |ste|::symt_sdt_slice_intern(spans, domain_count, byte_pool, byte_len, @tag[..]);
+            match outcome.ok {
+                true -> intern_37_domains(spans, outcome.next_domain_count, byte_pool, outcome.next_byte_len, index + 1u64),
+                false -> outcome
             }
         }
     }
@@ -779,11 +783,11 @@ machine intern_40_abstract_chain(
     row_count: u64,
     service_len: u64,
     prev_id: u32,
-    i: u64
+    index: u64
 ) -> |st|::SrrSliceInternResult
-    requires i <= 40u64
-    terminates by 40u64 - i {
-    transition i < 40u64 {
+    requires index <= 40u64
+    terminates by 40u64 - index {
+    transition index < 40u64 {
         false -> |st|::SrrSliceInternResult {
                 ok: true,
                 id: prev_id,
@@ -791,26 +795,26 @@ machine intern_40_abstract_chain(
                 next_service_len: service_len
             },
         true -> {
-            let res: |st|::SrrSliceInternResult = |ste|::symt_srr_slice_intern_abstract(rows, row_count, service_len, prev_id);
-            match res.ok {
-                true -> intern_40_abstract_chain(rows, res.next_row_count, res.next_service_len, res.id, i + 1u64),
-                false -> res
+            let outcome: |st|::SrrSliceInternResult = |ste|::symt_srr_slice_intern_abstract(rows, row_count, service_len, prev_id);
+            match outcome.ok {
+                true -> intern_40_abstract_chain(rows, outcome.next_row_count, outcome.next_service_len, outcome.id, index + 1u64),
+                false -> outcome
             }
         }
     }
 }
 
 machine dirty_bools(
-    buf: @mutable [bool8],
-    i: u64
+    buffer: @mutable [bool8],
+    index: u64
 )
-    requires i <= buf.length
-    terminates by buf.length - i {
-    transition i < buf.length {
+    requires index <= buffer.length
+    terminates by buffer.length - index {
+    transition index < buffer.length {
         false -> {},
         true -> {
-            buf[i] = true;
-            dirty_bools(buf, i + 1u64)
+            buffer[index] = true;
+            dirty_bools(buffer, index + 1u64)
         }
     }
 }
@@ -1011,23 +1015,23 @@ machine insert_600_symbol_rows(
     rows: @mutable [|stor|::SymbolNode],
     meta: |stor|::SymRowsMeta,
     prev: |stor|::SymbolHandle,
-    i: u64
+    index: u64
 ) -> |stor|::SymRowsInsertResult
-    requires i <= 600u64
-    terminates by 600u64 - i {
-    transition i < 600u64 {
+    requires index <= 600u64
+    terminates by 600u64 - index {
+    transition index < 600u64 {
         false -> |stor|::SymRowsInsertResult { ok: true, handle: prev, meta: meta },
         true -> {
             let node: |stor|::SymbolNode = |stor|::SymbolNode {
-                kind: ((i % 7u64) + 1u64) as u8,
+                kind: ((index % 7u64) + 1u64) as u8,
                 parent: prev,
                 children: |stor|::sym_span_empty(),
-                name_id: (i + 100u64) as u32
+                name_id: (index + 100u64) as u32
             };
-            let res: |stor|::SymRowsInsertResult = |ste|::symt_sym_rows_insert_slice(rows, meta, node);
-            match res.ok {
-                true -> insert_600_symbol_rows(rows, res.meta, res.handle, i + 1u64),
-                false -> res
+            let outcome: |stor|::SymRowsInsertResult = |ste|::symt_sym_rows_insert_slice(rows, meta, node);
+            match outcome.ok {
+                true -> insert_600_symbol_rows(rows, outcome.meta, outcome.handle, index + 1u64),
+                false -> outcome
             }
         }
     }
@@ -1041,34 +1045,49 @@ public machine test_unbounded_symbol_rows_storage_slices(
     // 600 symbol rows exceed legacy SYM_MAX_ROWS (512) and span 38 pages (37 full + 8 pending).
     mutable rows: [|stor|::SymbolNode; 600];
     let init_meta: |stor|::SymRowsMeta = |ste|::symt_sym_rows_meta_init();
-    let res: |stor|::SymRowsInsertResult = insert_600_symbol_rows(@mutable rows[..], init_meta, |ste|::symt_sym_handle_invalid(), 0u64);
-    require_true(res.ok && res.meta.len == 600u64 && res.meta.page_count == 38u64 && res.meta.pending == 8u64);
-    require_true(res.handle.arena_index == 600u32 && res.handle.generation == 1u32);
+    let outcome: |stor|::SymRowsInsertResult = insert_600_symbol_rows(@mutable rows[..], init_meta, |ste|::symt_sym_handle_invalid(), 0u64);
+    require_true(outcome.ok && outcome.meta.len == 600u64 && outcome.meta.page_count == 38u64 && outcome.meta.pending == 8u64);
+    require_true(outcome.handle.arena_index == 600u32 && outcome.handle.generation == 1u32);
 
     // Endpoint-only span validation across the 512-row boundary and out to row 600.
     let first_h: |stor|::SymbolHandle = |stor|::SymbolHandle { arena_index: 1u32, generation: 1u32 };
     let mid_h: |stor|::SymbolHandle = |stor|::SymbolHandle { arena_index: 513u32, generation: 1u32 };
-    let last_h: |stor|::SymbolHandle = res.handle;
-    require_true(|ste|::symt_sym_rows_is_valid_slice(@rows[..], res.meta.len, res.meta.generation, mid_h));
-    require_true(|ste|::symt_sym_rows_is_valid_slice(@rows[..], res.meta.len, res.meta.generation, last_h));
-    require_true(|ste|::symt_sym_rows_contains_span_slice(@rows[..], res.meta.len, res.meta.generation, |stor|::HandleSpan { start: first_h, count: 600u32 }));
-    require_true(|ste|::symt_sym_rows_contains_span_slice(@rows[..], res.meta.len, res.meta.generation, |stor|::HandleSpan { start: mid_h, count: 88u32 }));
+    let last_h: |stor|::SymbolHandle = outcome.handle;
+    require_true(|ste|::symt_sym_rows_is_valid_slice(@rows[..], outcome.meta.len, outcome.meta.generation, mid_h));
+    require_true(|ste|::symt_sym_rows_is_valid_slice(@rows[..], outcome.meta.len, outcome.meta.generation, last_h));
+    require_true(|ste|::symt_sym_rows_contains_span_slice(
+        @rows[..],
+        outcome.meta.len,
+        outcome.meta.generation,
+        |stor|::HandleSpan { start: first_h, count: 600u32 }
+    ));
+    require_true(|ste|::symt_sym_rows_contains_span_slice(
+        @rows[..],
+        outcome.meta.len,
+        outcome.meta.generation,
+        |stor|::HandleSpan { start: mid_h, count: 88u32 }
+    ));
 
     // Reading rows beyond 512 returns exact stored payloads and lexical chain reaches root.
     mutable got: |stor|::SymbolNode = zero_value::<|stor|::SymbolNode>();
-    require_true(|ste|::symt_sym_rows_get_slice(@rows[..], res.meta.len, res.meta.generation, last_h, @mutable got));
+    require_true(|ste|::symt_sym_rows_get_slice(@rows[..], outcome.meta.len, outcome.meta.generation, last_h, @mutable got));
     require_true(got.name_id == 699u32 && got.parent.arena_index == 599u32);
     require_true(|ste|::symt_has_lexical_inheritance_path(@rows[..], 1u32, last_h, first_h));
     require_true(!|ste|::symt_has_lexical_inheritance_path(@rows[..], 1u32, first_h, last_h));
 
     // Negative twins: overflow at capacity, past-end span, wrong generation, zero generation.
-    let overflow: |stor|::SymRowsInsertResult = |ste|::symt_sym_rows_insert_slice(@mutable rows[..], res.meta, got);
+    let overflow: |stor|::SymRowsInsertResult = |ste|::symt_sym_rows_insert_slice(@mutable rows[..], outcome.meta, got);
     require_true(!overflow.ok && overflow.handle.arena_index == 0u32 && overflow.meta.len == 600u64);
-    require_true(!|ste|::symt_sym_rows_contains_span_slice(@rows[..], res.meta.len, res.meta.generation, |stor|::HandleSpan { start: mid_h, count: 89u32 }));
     require_true(!|ste|::symt_sym_rows_contains_span_slice(
         @rows[..],
-        res.meta.len,
-        res.meta.generation,
+        outcome.meta.len,
+        outcome.meta.generation,
+        |stor|::HandleSpan { start: mid_h, count: 89u32 }
+    ));
+    require_true(!|ste|::symt_sym_rows_contains_span_slice(
+        @rows[..],
+        outcome.meta.len,
+        outcome.meta.generation,
         |stor|::HandleSpan {
             start: |stor|::SymbolHandle { arena_index: 1u32, generation: 2u32 },
             count: 1u32
@@ -1076,7 +1095,7 @@ public machine test_unbounded_symbol_rows_storage_slices(
     ));
     let zero_gen_meta: |stor|::SymRowsMeta = |stor|::SymRowsMeta { len: 0u64, page_count: 0u64, pending: 0u64, generation: 0u32 };
     require_true(!|ste|::symt_sym_rows_insert_slice(@mutable rows[..], zero_gen_meta, got).ok);
-    require_true(!|ste|::symt_sym_rows_get_slice(@rows[..], res.meta.len, 2u32, last_h, @mutable got));
+    require_true(!|ste|::symt_sym_rows_get_slice(@rows[..], outcome.meta.len, 2u32, last_h, @mutable got));
 }
 
 public machine test_bodyless_primitive_service_symbols(

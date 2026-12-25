@@ -214,20 +214,20 @@ machine zero_call_type(
 
 machine fill_folded_chain(
     edges: @mutable [|c|::FoldedNominalEdge],
-    idx: u64
+    index: u64
 )
-    requires idx <= edges.length && edges.length <= 100u64
-    terminates by edges.length - idx {
-    transition idx < edges.length {
+    requires index <= edges.length && edges.length <= 100u64
+    terminates by edges.length - index {
+    transition index < edges.length {
         false -> {},
         true -> {
-            edges[idx] = |c|::FoldedNominalEdge {
+            edges[index] = |c|::FoldedNominalEdge {
                 caller: 7u64,
-                actual: idx,
-                expected: idx + 1u64,
+                actual: index,
+                expected: index + 1u64,
                 validated: true
             };
-            fill_folded_chain(edges, idx + 1u64)
+            fill_folded_chain(edges, index + 1u64)
         }
     }
 }
@@ -250,9 +250,9 @@ machine fill_ref_chain(
                 _ -> id_base + (offset - 1u64)
             };
             let decl_id: u32 = (10u64 + offset) as u32;
-            mutable t: |c|::CallTypeDesc = zero_call_type(id_base + offset, |c|::SHAPE_REFERENCE, decl_id, child);
-            t.access = |c|::ACCESS_SHARED;
-            types[base_idx + offset] = t;
+            mutable type_entry: |c|::CallTypeDesc = zero_call_type(id_base + offset, |c|::SHAPE_REFERENCE, decl_id, child);
+            type_entry.access = |c|::ACCESS_SHARED;
+            types[base_idx + offset] = type_entry;
             fill_ref_chain(types, base_idx, count, id_base, leaf_id, offset + 1u64)
         }
     }

@@ -262,25 +262,25 @@ public machine test_closed_conformances_predicates_and_reach(
 machine init_reachable_call_chain(
     sites: @mutable [|callable_reachable|::CallSiteDesc],
     edge_count: u64,
-    idx: u64
+    index: u64
 )
     requires edge_count <= 63u64
     requires edge_count <= sites.length
-    requires idx <= edge_count
-    terminates by edge_count - idx {
-    transition idx == edge_count {
+    requires index <= edge_count
+    terminates by edge_count - index {
+    transition index == edge_count {
         true -> {},
         false -> {
-            sites[idx] = |callable_reachable|::CallSiteDesc {
-                caller: idx,
+            sites[index] = |callable_reachable|::CallSiteDesc {
+                caller: index,
                 target_kind: |callable_reachable|::TARGET_DIRECT,
-                direct_callee: idx + 1u64,
+                direct_callee: index + 1u64,
                 constructed_mask: 0u64,
                 actual_kind: |callable_reachable|::ACTUAL_NONE,
                 actual_mask: 0u64,
                 registrar_roots_mask: 0u64
             };
-            init_reachable_call_chain(sites, edge_count, idx + 1u64)
+            init_reachable_call_chain(sites, edge_count, index + 1u64)
         }
     }
 }
@@ -289,31 +289,31 @@ machine init_caller_domain_chain(
     domains: @mutable [|caller_matching|::DomainDeclRow],
     req_edges: @mutable [u64],
     count: u64,
-    idx: u64
+    index: u64
 )
     requires count >= 2u64
     requires count <= 64u64
     requires count <= domains.length
     requires count - 1u64 <= req_edges.length
-    requires idx <= count
-    terminates by count - idx {
-    transition idx == count {
+    requires index <= count
+    terminates by count - index {
+    transition index == count {
         true -> {},
         false -> {
-            match idx + 1u64 < count {
+            match index + 1u64 < count {
                 true -> {
-                    domains[idx] = |caller_matching|::DomainDeclRow {
-                        id: idx + 1u64,
-                        req_start: idx,
+                    domains[index] = |caller_matching|::DomainDeclRow {
+                        id: index + 1u64,
+                        req_start: index,
                         req_len: 1u64,
                         has_routes: true,
                         caller_authorized: true
                     };
-                    req_edges[idx] = idx + 2u64;
+                    req_edges[index] = index + 2u64;
                 },
                 false -> {
-                    domains[idx] = |caller_matching|::DomainDeclRow {
-                        id: idx + 1u64,
+                    domains[index] = |caller_matching|::DomainDeclRow {
+                        id: index + 1u64,
                         req_start: 0u64,
                         req_len: 0u64,
                         has_routes: true,
@@ -321,7 +321,7 @@ machine init_caller_domain_chain(
                     };
                 }
             };
-            init_caller_domain_chain(domains, req_edges, count, idx + 1u64)
+            init_caller_domain_chain(domains, req_edges, count, index + 1u64)
         }
     }
 }
@@ -329,32 +329,32 @@ machine init_caller_domain_chain(
 machine init_inline_type_chain(
     decls: @mutable [|boundary_access|::InlineTypeDecl],
     count: u64,
-    idx: u64
+    index: u64
 )
     requires count >= 2u64
     requires count <= 64u64
     requires count <= decls.length
-    requires idx <= count
-    terminates by count - idx {
-    transition idx == count {
+    requires index <= count
+    terminates by count - index {
+    transition index == count {
         true -> {},
         false -> {
-            match idx + 1u64 < count {
+            match index + 1u64 < count {
                 true -> {
-                    decls[idx] = |boundary_access|::InlineTypeDecl {
-                        type_id: idx + 1u64,
+                    decls[index] = |boundary_access|::InlineTypeDecl {
+                        type_id: index + 1u64,
                         has_erased_lifetimes: false,
                         shape_kind: 4u64,
                         scalar_kind: 0u64,
                         has_custom_storage: false,
                         leaf_fields_inline_ok: true,
-                        child_a: idx + 2u64,
+                        child_a: index + 2u64,
                         child_b: 0u64
                     };
                 },
                 false -> {
-                    decls[idx] = |boundary_access|::InlineTypeDecl {
-                        type_id: idx + 1u64,
+                    decls[index] = |boundary_access|::InlineTypeDecl {
+                        type_id: index + 1u64,
                         has_erased_lifetimes: false,
                         shape_kind: 0u64,
                         scalar_kind: 1u64,
@@ -365,7 +365,7 @@ machine init_inline_type_chain(
                     };
                 }
             };
-            init_inline_type_chain(decls, count, idx + 1u64)
+            init_inline_type_chain(decls, count, index + 1u64)
         }
     }
 }
@@ -979,29 +979,29 @@ machine init_catalog_witness_pool_and_types(
     opened_witnesses: @mutable [u64],
     subst_pairs: @mutable [|package_catalog|::TypePair],
     count: u64,
-    idx: u64
+    index: u64
 )
     requires count <= 32u64
     requires count + 2u64 <= types.length
     requires count + 1u64 <= witness_ids.length
     requires count <= opened_witnesses.length
     requires count <= subst_pairs.length
-    requires idx <= count
-    terminates by count - idx {
-    transition idx == count {
+    requires index <= count
+    terminates by count - index {
+    transition index == count {
         true -> {},
         false -> {
-            let wid: u64 = 200u64 + idx;
-            types[2u64 + idx] = |package_catalog|::TypeMeta {
+            let wid: u64 = 200u64 + index;
+            types[2u64 + index] = |package_catalog|::TypeMeta {
                 id: wid,
                 shape_kind: |package_catalog|::SHAPE_OPAQUE,
                 has_cleanup: false,
                 has_requires: false
             };
-            witness_ids[1u64 + idx] = wid;
-            opened_witnesses[idx] = wid;
-            subst_pairs[idx] = |package_catalog|::TypePair { formal: wid, actual: wid };
-            init_catalog_witness_pool_and_types(types, witness_ids, opened_witnesses, subst_pairs, count, idx + 1u64)
+            witness_ids[1u64 + index] = wid;
+            opened_witnesses[index] = wid;
+            subst_pairs[index] = |package_catalog|::TypePair { formal: wid, actual: wid };
+            init_catalog_witness_pool_and_types(types, witness_ids, opened_witnesses, subst_pairs, count, index + 1u64)
         }
     }
 }
@@ -1009,24 +1009,24 @@ machine init_catalog_witness_pool_and_types(
 machine init_catalog_projected_sites(
     sites: @mutable [|package_catalog|::PackageSiteRow],
     count: u64,
-    idx: u64
+    index: u64
 )
     requires count <= 64u64
     requires count <= sites.length
-    requires idx <= count
-    terminates by count - idx {
-    transition idx == count {
+    requires index <= count
+    terminates by count - index {
+    transition index == count {
         true -> {},
         false -> {
-            sites[idx] = |package_catalog|::PackageSiteRow {
+            sites[index] = |package_catalog|::PackageSiteRow {
                 machine_id: 1u64,
-                operation_id: 5u64 + idx,
+                operation_id: 5u64 + index,
                 event_kind: |package_catalog|::EVENT_PROJECT,
                 opening_index: 0u64,
                 projected_kind: |package_catalog|::PROJ_OWNER,
-                projected_id: 1u64 + idx
+                projected_id: 1u64 + index
             };
-            init_catalog_projected_sites(sites, count, idx + 1u64)
+            init_catalog_projected_sites(sites, count, index + 1u64)
         }
     }
 }
@@ -1036,31 +1036,31 @@ machine init_supply_service_chain(
     edges: @mutable [|supply_services|::CallEdgeRow],
     initial_rows: @mutable [u64],
     count: u64,
-    idx: u64
+    index: u64
 )
     requires count >= 2u64
     requires count <= 16u64
     requires count <= services.length
     requires count - 1u64 <= edges.length
     requires count <= initial_rows.length
-    requires idx <= count
-    terminates by count - idx {
-    transition idx == count {
+    requires index <= count
+    terminates by count - index {
+    transition index == count {
         true -> {},
         false -> {
-            let pmask: u64 = match idx == 0u64 {
+            let pmask: u64 = match index == 0u64 {
                 true -> 0u64,
-                false -> 1u64 << (idx - 1u64)
+                false -> 1u64 << (index - 1u64)
             };
-            services[idx] = |supply_services|::ServiceDeclRow { service_id: (idx + 1u64) as u32, parents_mask: pmask };
-            initial_rows[idx] = (1u64 << (idx + 1u64)) - 1u64;
-            match idx + 1u64 < count {
+            services[index] = |supply_services|::ServiceDeclRow { service_id: (index + 1u64) as u32, parents_mask: pmask };
+            initial_rows[index] = (1u64 << (index + 1u64)) - 1u64;
+            match index + 1u64 < count {
                 true -> {
-                    edges[idx] = |supply_services|::CallEdgeRow { caller_idx: idx, callee_idx: idx + 1u64 };
+                    edges[index] = |supply_services|::CallEdgeRow { caller_idx: index, callee_idx: index + 1u64 };
                 },
                 false -> {}
             };
-            init_supply_service_chain(services, edges, initial_rows, count, idx + 1u64)
+            init_supply_service_chain(services, edges, initial_rows, count, index + 1u64)
         }
     }
 }
@@ -1068,25 +1068,25 @@ machine init_supply_service_chain(
 machine init_supply_owned_chain(
     nodes: @mutable [|supply_owned|::OwnedOriginNode],
     count: u64,
-    idx: u64
+    index: u64
 )
     requires count >= 2u64
     requires count <= 32u64
     requires count <= nodes.length
-    requires idx <= count
-    terminates by count - idx {
-    transition idx == count {
+    requires index <= count
+    terminates by count - index {
+    transition index == count {
         true -> {},
         false -> {
-            match idx == 0u64 {
+            match index == 0u64 {
                 true -> {
-                    nodes[idx] = |supply_owned|::OwnedOriginNode { kind: 1u64, opening_or_prev_place: 77u64 };
+                    nodes[index] = |supply_owned|::OwnedOriginNode { kind: 1u64, opening_or_prev_place: 77u64 };
                 },
                 false -> {
-                    nodes[idx] = |supply_owned|::OwnedOriginNode { kind: 2u64, opening_or_prev_place: idx };
+                    nodes[index] = |supply_owned|::OwnedOriginNode { kind: 2u64, opening_or_prev_place: index };
                 }
             };
-            init_supply_owned_chain(nodes, count, idx + 1u64)
+            init_supply_owned_chain(nodes, count, index + 1u64)
         }
     }
 }
@@ -1571,21 +1571,21 @@ public machine test_witnesses_and_supply_tables(
 machine init_promise_domain_edge_chain(
     edges: @mutable [|membership_promises|::DomainEdge],
     count: u64,
-    idx: u64
+    index: u64
 )
     requires count <= 32u64
     requires count <= edges.length
-    requires idx <= count
-    terminates by count - idx {
-    transition idx == count {
+    requires index <= count
+    terminates by count - index {
+    transition index == count {
         true -> {},
         false -> {
-            edges[idx] = |membership_promises|::DomainEdge {
+            edges[index] = |membership_promises|::DomainEdge {
                 domain_kind: |membership_promises|::DOM_STRUCTURAL,
-                from_id: 13u64 + idx,
-                req_id: 12u64 + idx
+                from_id: 13u64 + index,
+                req_id: 12u64 + index
             };
-            init_promise_domain_edge_chain(edges, count, idx + 1u64)
+            init_promise_domain_edge_chain(edges, count, index + 1u64)
         }
     }
 }
@@ -1593,17 +1593,17 @@ machine init_promise_domain_edge_chain(
 machine init_unit_interval_partition(
     outputs: @mutable [|content_intervals|::HalfOpenInterval],
     count: u64,
-    idx: u64
+    index: u64
 )
     requires count <= 64u64
     requires count <= outputs.length
-    requires idx <= count
-    terminates by count - idx {
-    transition idx == count {
+    requires index <= count
+    terminates by count - index {
+    transition index == count {
         true -> {},
         false -> {
-            outputs[idx] = |content_intervals|::HalfOpenInterval { start: idx, end: idx + 1u64 };
-            init_unit_interval_partition(outputs, count, idx + 1u64)
+            outputs[index] = |content_intervals|::HalfOpenInterval { start: index, end: index + 1u64 };
+            init_unit_interval_partition(outputs, count, index + 1u64)
         }
     }
 }
@@ -1612,30 +1612,30 @@ machine init_quotient_opacity_chain(
     nodes: @mutable [|quotient_opacity|::QuotientTypeNode],
     edges: @mutable [u64],
     count: u64,
-    idx: u64
+    index: u64
 )
     requires count >= 2u64
     requires count <= 64u64
     requires count <= nodes.length
     requires count - 1u64 <= edges.length
-    requires idx <= count
-    terminates by count - idx {
-    transition idx == count {
+    requires index <= count
+    terminates by count - index {
+    transition index == count {
         true -> {},
         false -> {
-            match idx + 1u64 < count {
+            match index + 1u64 < count {
                 true -> {
-                    nodes[idx] = |quotient_opacity|::QuotientTypeNode {
+                    nodes[index] = |quotient_opacity|::QuotientTypeNode {
                         present: true,
                         is_opaque_quotient: false,
                         shape_kind: |quotient_opacity|::SHAPE_FIXED_ARRAY,
-                        child_start: idx,
-                        child_end: idx + 1u64
+                        child_start: index,
+                        child_end: index + 1u64
                     };
-                    edges[idx] = idx + 1u64;
+                    edges[index] = index + 1u64;
                 },
                 false -> {
-                    nodes[idx] = |quotient_opacity|::QuotientTypeNode {
+                    nodes[index] = |quotient_opacity|::QuotientTypeNode {
                         present: true,
                         is_opaque_quotient: false,
                         shape_kind: |quotient_opacity|::SHAPE_LEAF,
@@ -1644,7 +1644,7 @@ machine init_quotient_opacity_chain(
                     };
                 }
             };
-            init_quotient_opacity_chain(nodes, edges, count, idx + 1u64)
+            init_quotient_opacity_chain(nodes, edges, count, index + 1u64)
         }
     }
 }
@@ -1654,29 +1654,33 @@ machine init_closed_reach_services_chain(
     parent_ids: @mutable [u64],
     row: @mutable [u64],
     count: u64,
-    idx: u64
+    index: u64
 )
     requires count >= 2u64
     requires count <= 16u64
     requires count <= services.length
     requires count - 1u64 <= parent_ids.length
     requires count <= row.length
-    requires idx <= count
-    terminates by count - idx {
-    transition idx == count {
+    requires index <= count
+    terminates by count - index {
+    transition index == count {
         true -> {},
         false -> {
-            match idx == 0u64 {
+            match index == 0u64 {
                 true -> {
-                    services[idx] = |closed_reach|::ServiceDecl { id: 1u64, parents_start: 0u64, parents_len: 0u64 };
+                    services[index] = |closed_reach|::ServiceDecl { id: 1u64, parents_start: 0u64, parents_len: 0u64 };
                 },
                 false -> {
-                    services[idx] = |closed_reach|::ServiceDecl { id: idx + 1u64, parents_start: idx - 1u64, parents_len: 1u64 };
-                    parent_ids[idx - 1u64] = idx;
+                    services[index] = |closed_reach|::ServiceDecl {
+                        id: index + 1u64,
+                        parents_start: index - 1u64,
+                        parents_len: 1u64
+                    };
+                    parent_ids[index - 1u64] = index;
                 }
             };
-            row[idx] = idx + 1u64;
-            init_closed_reach_services_chain(services, parent_ids, row, count, idx + 1u64)
+            row[index] = index + 1u64;
+            init_closed_reach_services_chain(services, parent_ids, row, count, index + 1u64)
         }
     }
 }
@@ -1684,15 +1688,15 @@ machine init_closed_reach_services_chain(
 machine fill_callback_bindings(
     bindings: @mutable [|closed_reach|::CallbackBinding],
     template: |closed_reach|::CallbackBinding,
-    idx: u64
+    index: u64
 )
-    requires idx <= bindings.length
-    terminates by bindings.length - idx {
-    transition idx == bindings.length {
+    requires index <= bindings.length
+    terminates by bindings.length - index {
+    transition index == bindings.length {
         true -> {},
         false -> {
-            bindings[idx] = template;
-            fill_callback_bindings(bindings, template, idx + 1u64)
+            bindings[index] = template;
+            fill_callback_bindings(bindings, template, index + 1u64)
         }
     }
 }

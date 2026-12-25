@@ -26,7 +26,7 @@ machine main(
     reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
     |console|::Console::write_line("shapes_area: circle + rectangle + triangle areas via value-returning machines");
     // Circle radius 3: r*r*3 = 27.
-    let a1: i32 in |numeric_policy|::Saturating = circle_area(3 as + |numeric_policy|::Saturating);
+    let second_arg: i32 in |numeric_policy|::Saturating = circle_area(3 as + |numeric_policy|::Saturating);
 
     // Rectangle 5x8: 5*8 = 40.
     let a2: i32 in |numeric_policy|::Saturating = rect_area(5 as + |numeric_policy|::Saturating, 8 as + |numeric_policy|::Saturating);
@@ -34,7 +34,7 @@ machine main(
     // Triangle base=6, height=1: 6*1/2 = 3.
     let a3: i32 in |numeric_policy|::Saturating = tri_area(6 as + |numeric_policy|::Saturating, 1 as + |numeric_policy|::Saturating);
 
-    main.total = a1 + a2 + a3;
+    main.total = second_arg + a2 + a3;
 
     transition main.total == 70 {
         true -> blocks? good(main),
@@ -66,10 +66,10 @@ machine main(
 
 // Approximate circle area: r * r * 3.
 machine circle_area(
-    r: i32 in |numeric_policy|::Saturating
+    range_value: i32 in |numeric_policy|::Saturating
 ) -> i32 in |numeric_policy|::Saturating
     terminates? {
-    let rr: i32 in |numeric_policy|::Saturating = r * r;
+    let rr: i32 in |numeric_policy|::Saturating = range_value * range_value;
     transition {
         _ -> (rr * 3)
     }
@@ -77,23 +77,23 @@ machine circle_area(
 
 // Rectangle area: w * h.
 machine rect_area(
-    w: i32 in |numeric_policy|::Saturating,
-    h: i32 in |numeric_policy|::Saturating
+    width: i32 in |numeric_policy|::Saturating,
+    handle: i32 in |numeric_policy|::Saturating
 ) -> i32 in |numeric_policy|::Saturating
     terminates? {
     transition {
-        _ -> (w * h)
+        _ -> (width * handle)
     }
 }
 
 // Triangle area: integer b * h / 2.
 machine tri_area(
-    b: i32 in |numeric_policy|::Saturating,
-    h: i32 in |numeric_policy|::Saturating
+    right: i32 in |numeric_policy|::Saturating,
+    handle: i32 in |numeric_policy|::Saturating
 ) -> i32 in |numeric_policy|::Saturating
     terminates? {
     transition {
-        _ -> (b * h / 2)
+        _ -> (right * handle / 2)
     }
 }
 

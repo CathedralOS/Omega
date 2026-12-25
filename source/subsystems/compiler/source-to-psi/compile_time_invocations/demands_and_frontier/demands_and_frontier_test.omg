@@ -2085,49 +2085,49 @@ public machine test_symbol_and_frontier_status()
 machine fill_20_scopes_and_base_entries(
     base_scopes: @mutable [|demand_types|::TargetLayoutScopeRecord],
     base_entries: @mutable [|demand_types|::SymbolKey],
-    idx: u64
+    index: u64
 )
-    requires idx <= 20u64 && base_scopes.length >= 20u64 && base_entries.length >= 20u64
-    terminates by 20u64 - idx {
-    transition idx < 20u64 {
+    requires index <= 20u64 && base_scopes.length >= 20u64 && base_entries.length >= 20u64
+    terminates by 20u64 - index {
+    transition index < 20u64 {
         false -> {},
         true -> {
             // Scope 19 contains the registration operation symbol (900, 1); all others hold unique symbols.
-            let sym: |demand_types|::SymbolKey = match idx == 19u64 {
+            let sym: |demand_types|::SymbolKey = match index == 19u64 {
                 true -> make_symbol(900u32, 1u32),
-                false -> make_symbol((idx + 1u64) as u32, 1u32)
+                false -> make_symbol((index + 1u64) as u32, 1u32)
             };
-            base_entries[idx] = sym;
-            base_scopes[idx] = |demand_types|::TargetLayoutScopeRecord {
-                target_id: idx + 1u64,
+            base_entries[index] = sym;
+            base_scopes[index] = |demand_types|::TargetLayoutScopeRecord {
+                target_id: index + 1u64,
                 checks_subject: false,
-                entry_start: idx,
+                entry_start: index,
                 entry_count: 1u64,
                 provider_start: 0u64,
                 provider_count: 0u64
             };
-            fill_20_scopes_and_base_entries(base_scopes, base_entries, idx + 1u64)
+            fill_20_scopes_and_base_entries(base_scopes, base_entries, index + 1u64)
         }
     }
 }
 
 machine fill_36_entry_applications(
     apps: @mutable [|scopes|::EntryApplicationRecord],
-    idx: u64
+    index: u64
 )
-    requires idx <= 36u64 && apps.length >= 36u64
-    terminates by 36u64 - idx {
-    transition idx < 36u64 {
+    requires index <= 36u64 && apps.length >= 36u64
+    terminates by 36u64 - index {
+    transition index < 36u64 {
         false -> {},
         true -> {
-            apps[idx] = |scopes|::EntryApplicationRecord {
+            apps[index] = |scopes|::EntryApplicationRecord {
                 source_identity: 42u64,
-                application_index: idx,
+                application_index: index,
                 application_valid: true,
                 registration_operation: make_symbol(900u32, 1u32),
-                closed_symbol: make_symbol((1000u64 + idx) as u32, 1u32)
+                closed_symbol: make_symbol((1000u64 + index) as u32, 1u32)
             };
-            fill_36_entry_applications(apps, idx + 1u64)
+            fill_36_entry_applications(apps, index + 1u64)
         }
     }
 }
@@ -2200,20 +2200,20 @@ public machine test_scope_propagation_across_twenty_targets()
 
 machine fill_160_unevaluated_constants(
     constants: @mutable [|frontier_engine|::ConstDeclarationRow],
-    idx: u64
+    index: u64
 )
-    requires idx <= 160u64 && constants.length >= 160u64
-    terminates by 160u64 - idx {
-    transition idx < 160u64 {
+    requires index <= 160u64 && constants.length >= 160u64
+    terminates by 160u64 - index {
+    transition index < 160u64 {
         false -> {},
         true -> {
-            constants[idx] = |frontier_engine|::ConstDeclarationRow {
-                symbol: make_symbol((3000u64 + idx) as u32, 1u32),
+            constants[index] = |frontier_engine|::ConstDeclarationRow {
+                symbol: make_symbol((3000u64 + index) as u32, 1u32),
                 has_evaluated_value: false,
                 has_valid_evaluation_entry: false,
                 evaluation_entry_symbol: |demand_types|::NO_SYMBOL_KEY
             };
-            fill_160_unevaluated_constants(constants, idx + 1u64)
+            fill_160_unevaluated_constants(constants, index + 1u64)
         }
     }
 }
@@ -2222,18 +2222,21 @@ machine fill_200_materialized_expressions(
     expressions: @mutable [|frontier_engine|::ExpressionCandidateRow],
     owners: @mutable [|demand_types|::SymbolKey],
     spans: @mutable [|frontier_engine|::SymbolSpanRow],
-    idx: u64
+    index: u64
 )
-    requires idx <= 200u64 && expressions.length >= 200u64 && owners.length >= 200u64 && spans.length >= 200u64
-    terminates by 200u64 - idx {
-    transition idx < 200u64 {
+    requires index <= 200u64 && expressions.length >= 200u64 && owners.length >= 200u64 && spans.length >= 200u64
+    terminates by 200u64 - index {
+    transition index < 200u64 {
         false -> {},
         true -> {
-            let owner_sym: |demand_types|::SymbolKey = make_symbol((4000u64 + idx) as u32, 1u32);
-            owners[idx] = owner_sym;
-            spans[idx] = |frontier_engine|::SymbolSpanRow { symbol: owner_sym, span: make_span(1u64, idx, idx + 1u64) };
-            expressions[idx] = |frontier_engine|::ExpressionCandidateRow {
-                expression_id: idx as u32,
+            let owner_sym: |demand_types|::SymbolKey = make_symbol((4000u64 + index) as u32, 1u32);
+            owners[index] = owner_sym;
+            spans[index] = |frontier_engine|::SymbolSpanRow {
+                symbol: owner_sym,
+                span: make_span(1u64, index, index + 1u64)
+            };
+            expressions[index] = |frontier_engine|::ExpressionCandidateRow {
+                expression_id: index as u32,
                 has_materialization_source: true,
                 is_integer_or_boolean_literal: false,
                 is_call: false,
@@ -2241,10 +2244,10 @@ machine fill_200_materialized_expressions(
                 is_array_literal: false,
                 element_start: 0u64,
                 element_count: 0u64,
-                owner_start: idx,
+                owner_start: index,
                 owner_count: 1u64
             };
-            fill_200_materialized_expressions(expressions, owners, spans, idx + 1u64)
+            fill_200_materialized_expressions(expressions, owners, spans, index + 1u64)
         }
     }
 }
@@ -2253,16 +2256,16 @@ machine populate_80_authority_packages(
     header: @mutable |frontier_engine|::AuthorityScopeHeader,
     packages: @mutable [u64],
     grants: @mutable [|frontier_engine|::AuthorityGrantEdge],
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx <= 80u64
-    terminates by 80u64 - idx {
-    transition idx < 80u64 {
+    requires index <= 80u64
+    terminates by 80u64 - index {
+    transition index < 80u64 {
         false -> true,
         true ->
-            match |frontier_engine|::authority_scope_add_package_slices(header, packages, grants, 100u64 + idx) {
+            match |frontier_engine|::authority_scope_add_package_slices(header, packages, grants, 100u64 + index) {
                 false -> false,
-                true -> populate_80_authority_packages(header, packages, grants, idx + 1u64)
+                true -> populate_80_authority_packages(header, packages, grants, index + 1u64)
             }
     }
 }

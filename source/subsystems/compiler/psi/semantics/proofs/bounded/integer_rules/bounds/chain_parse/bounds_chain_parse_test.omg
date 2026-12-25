@@ -74,17 +74,17 @@ public machine test_shift_validation_and_completion()
 }
 
 machine fill_has_lit_32(
-    buf: @mutable [bool8],
-    idx: u64
+    buffer: @mutable [bool8],
+    index: u64
 )
-    requires buf.length == 32u64
-    requires idx <= 32u64
-    terminates by 32u64 - idx {
-    transition idx == 32u64 {
+    requires buffer.length == 32u64
+    requires index <= 32u64
+    terminates by 32u64 - index {
+    transition index == 32u64 {
         true -> {},
         false -> {
-            buf[idx] = (idx & 1u64) == 0u64;
-            fill_has_lit_32(buf, idx + 1u64)
+            buffer[index] = (index & 1u64) == 0u64;
+            fill_has_lit_32(buffer, index + 1u64)
         }
     }
 }

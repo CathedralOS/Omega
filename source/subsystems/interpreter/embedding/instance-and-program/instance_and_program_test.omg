@@ -1683,8 +1683,8 @@ public machine test_entry_scalar_and_boolean_field_merge_and_error_attribution()
 
     // 1. Merging retains both scalar and boolean fields in order.
     mutable merged: [|pexec|::EntryScalarFieldSpec; 2];
-    let res: |pexec|::MergeEntryFieldsResult = |iap_ep|::iap_merge_entry_scalar_fields(@scalars[..], @booleans[..], @mutable merged[..]);
-    require_true(res.ok && res.written == 2u64);
+    let outcome: |pexec|::MergeEntryFieldsResult = |iap_ep|::iap_merge_entry_scalar_fields(@scalars[..], @booleans[..], @mutable merged[..]);
+    require_true(outcome.ok && outcome.written == 2u64);
     require_true(merged[0u64].field_id == 1u64 && !merged[0u64].is_boolean && merged[0u64].value == 42u64);
     require_true(merged[1u64].field_id == 2u64 && merged[1u64].is_boolean && merged[1u64].value == 1u64);
 

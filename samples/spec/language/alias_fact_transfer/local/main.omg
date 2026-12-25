@@ -30,11 +30,11 @@ machine observe_player(
 
 machine entry()
     crashes? Trap {
-    mutable a: Main = Main { player: Player { health: 42 }, observed: 0 };
-    observe_player(@mutable a);
-    mutable b: Main = Main { player: Player { health: 1 }, observed: 0 };
-    observe_player(@mutable b);
-    transition a.observed == 42 && b.observed == 1 {
+    mutable left: Main = Main { player: Player { health: 42 }, observed: 0 };
+    observe_player(@mutable left);
+    mutable right: Main = Main { player: Player { health: 1 }, observed: 0 };
+    observe_player(@mutable right);
+    transition left.observed == 42 && right.observed == 1 {
         true -> done(),
         _ -> bad()
     }

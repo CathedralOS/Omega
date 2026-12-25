@@ -222,16 +222,16 @@ public machine test_many_bindings_preserve_order_and_fail_closed_on_short_output
         batch: @mutable [|bd|::RetainedNativeBinding; 48],
         installed_apps: @mutable [|physical|::InstalledCalling; 48],
         demand: @mutable [u64; 48],
-        i: u64
+        index: u64
     )
-        requires i <= 48
-        terminates by 48 - i {
-        transition i < 48 {
+        requires index <= 48
+        terminates by 48 - index {
+        transition index < 48 {
             true -> {
-                batch[i] = binding(48 - i);
-                installed_apps[i] = installed(48 - i);
-                demand[i] = i + 1;
-                fill(batch, installed_apps, demand, i + 1)
+                batch[index] = binding(48 - index);
+                installed_apps[index] = installed(48 - index);
+                demand[index] = index + 1;
+                fill(batch, installed_apps, demand, index + 1)
             },
             false -> {}
         }

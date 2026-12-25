@@ -35,8 +35,8 @@ public machine objective(
     first: f64,
     second: f64
 ) -> f64 {
-    let a: f64 = residual(@problem.rays[0], first, second);
-    let b: f64 = residual(@problem.rays[1], first, second);
-    let c: f64 = residual(@problem.rays[2], first, second);
-    a * a + b * b + c * c
+    let left: f64 = residual(@problem.rays[0], first, second);
+    let right: f64 = residual(@problem.rays[1], first, second);
+    let count: f64 = residual(@problem.rays[2], first, second);
+    left * left + right * right + count * count
 }

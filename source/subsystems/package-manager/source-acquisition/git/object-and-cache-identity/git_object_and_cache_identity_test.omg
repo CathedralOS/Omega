@@ -108,17 +108,17 @@ public machine test_git_cache_metadata_exact_capacity()
 }
 
 machine fill_hex_bytes_loop(
-    buf: @mutable [u8],
+    buffer: @mutable [u8],
     byte_val: u8,
-    idx: u64
+    index: u64
 )
-    requires idx <= buf.length
-    terminates by buf.length - idx {
-    transition (idx >= buf.length) {
+    requires index <= buffer.length
+    terminates by buffer.length - index {
+    transition (index >= buffer.length) {
         true -> {},
         false -> {
-            buf[idx] = byte_val;
-            fill_hex_bytes_loop(buf, byte_val, idx + 1u64)
+            buffer[index] = byte_val;
+            fill_hex_bytes_loop(buffer, byte_val, index + 1u64)
         }
     }
 }

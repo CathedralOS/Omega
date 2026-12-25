@@ -192,17 +192,17 @@ public machine test_aarch64_fixed_activation_binary_encoders()
     assert_true(|fae|::slice_read_u32_le(@out[..], 112u64) == 0xd65f03c0u32); // failure ret
 
     // 5. encode_aarch64_prepare: with and without argument copy.
-    let p0: |fae|::SliceEmitResult = |fae|::encode_aarch64_prepare(layout, 4096u32, 16u32, 576u32, 0u32, @mutable out[..]);
-    assert_true(p0.ok && p0.len >= 100u64 && p0.len <= 200u64 && (p0.len & 3u64) == 0u64);
-    let p0_ret_ok: bool8 = match p0.len >= 4u64 && p0.len <= 200u64 {
-        true -> |fae|::slice_read_u32_le(@out[..], p0.len - 4u64) == 0xd65f03c0u32,
+    let first_param: |fae|::SliceEmitResult = |fae|::encode_aarch64_prepare(layout, 4096u32, 16u32, 576u32, 0u32, @mutable out[..]);
+    assert_true(first_param.ok && first_param.len >= 100u64 && first_param.len <= 200u64 && (first_param.len & 3u64) == 0u64);
+    let p0_ret_ok: bool8 = match first_param.len >= 4u64 && first_param.len <= 200u64 {
+        true -> |fae|::slice_read_u32_le(@out[..], first_param.len - 4u64) == 0xd65f03c0u32,
         false -> false
     };
     assert_true(p0_ret_ok);
 
     let p16: |fae|::SliceEmitResult = |fae|::encode_aarch64_prepare(layout, 4096u32, 16u32, 576u32, 16u32, @mutable out[..]);
-    let p16_ok: bool8 = match p0.len <= 200u64 {
-        true -> p16.ok && p16.len == p0.len + 32u64,
+    let p16_ok: bool8 = match first_param.len <= 200u64 {
+        true -> p16.ok && p16.len == first_param.len + 32u64,
         false -> false
     };
     assert_true(p16_ok);

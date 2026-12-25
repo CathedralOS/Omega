@@ -742,67 +742,67 @@ public machine test_published_write_frame_mappings(
 }
 
 machine fill_digest32(
-    val: u8
+    value: u8
 ) -> [u8; 32] {
     [
-        val,
-        val,
-        val,
-        val,
-        val,
-        val,
-        val,
-        val,
-        val,
-        val,
-        val,
-        val,
-        val,
-        val,
-        val,
-        val,
-        val,
-        val,
-        val,
-        val,
-        val,
-        val,
-        val,
-        val,
-        val,
-        val,
-        val,
-        val,
-        val,
-        val,
-        val,
-        val
+        value,
+        value,
+        value,
+        value,
+        value,
+        value,
+        value,
+        value,
+        value,
+        value,
+        value,
+        value,
+        value,
+        value,
+        value,
+        value,
+        value,
+        value,
+        value,
+        value,
+        value,
+        value,
+        value,
+        value,
+        value,
+        value,
+        value,
+        value,
+        value,
+        value,
+        value,
+        value
     ]
 }
 
 machine digests_equal_loop(
-    a: [u8; 32],
-    b: [u8; 32],
-    idx: u64
+    left_slice: [u8; 32],
+    bytes: [u8; 32],
+    index: u64
 ) -> bool8
-    requires idx <= 32u64
-    terminates by 32u64 - idx {
-    transition idx >= 32u64 {
+    requires index <= 32u64
+    terminates by 32u64 - index {
+    transition index >= 32u64 {
         true -> true,
         false -> {
-            transition a[idx] != b[idx] {
+            transition left_slice[index] != bytes[index] {
                 true -> false,
-                false -> digests_equal_loop(a, b, idx + 1u64)
+                false -> digests_equal_loop(left_slice, bytes, index + 1u64)
             }
         }
     }
 }
 
 machine digests_equal(
-    a: [u8; 32],
-    b: [u8; 32]
+    left_slice: [u8; 32],
+    bytes: [u8; 32]
 ) -> bool8 {
-    digests_equal_loop(a, b, 0u64)
+    digests_equal_loop(left_slice, bytes, 0u64)
 }
 
 // Test 4: Template contract commitment binds base, telescope, all 5 bool deps, and write frame.

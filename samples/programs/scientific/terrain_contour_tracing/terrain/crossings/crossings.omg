@@ -101,10 +101,10 @@ public machine crossings(
         requires start < 9
         requires end < 9
         requires edge_index < 12 {
-        let a: i32 in |numeric_policy|::Wrapping = terrain.heights[start];
-        let b: i32 in |numeric_policy|::Wrapping = terrain.heights[end];
-        transition (a > terrain.level) != (b > terrain.level) {
-            true -> interpolate(terrain, graph, edge_index, a, b, column, row, is_horizontal),
+        let left: i32 in |numeric_policy|::Wrapping = terrain.heights[start];
+        let right: i32 in |numeric_policy|::Wrapping = terrain.heights[end];
+        transition (left > terrain.level) != (right > terrain.level) {
+            true -> interpolate(terrain, graph, edge_index, left, right, column, row, is_horizontal),
             false -> edge(terrain, graph, edge_index + 1)
         }
     }
@@ -113,17 +113,17 @@ public machine crossings(
         terrain: @|model|::Terrain,
         graph: @mutable |model|::Contours,
         edge_index: u64,
-        a: i32 in |numeric_policy|::Wrapping,
-        b: i32 in |numeric_policy|::Wrapping,
+        left: i32 in |numeric_policy|::Wrapping,
+        right: i32 in |numeric_policy|::Wrapping,
         column: u64,
         row: u64,
         is_horizontal: bool8
     )
         terminates?
         requires edge_index < 12 {
-        let denominator: i32 in |numeric_policy|::Wrapping = b - a;
+        let denominator: i32 in |numeric_policy|::Wrapping = right - left;
         transition denominator != 0 {
-            true -> store(terrain, graph, edge_index, a, denominator, column, row, is_horizontal),
+            true -> store(terrain, graph, edge_index, left, denominator, column, row, is_horizontal),
             false -> failed(graph)
         }
     }
@@ -132,7 +132,7 @@ public machine crossings(
         terrain: @|model|::Terrain,
         graph: @mutable |model|::Contours,
         edge_index: u64,
-        a: i32 in |numeric_policy|::Wrapping,
+        left: i32 in |numeric_policy|::Wrapping,
         denominator: i32 in |numeric_policy|::Wrapping,
         column: u64,
         row: u64,
@@ -141,7 +141,7 @@ public machine crossings(
         terminates?
         requires edge_index < 12
         requires denominator != 0 {
-        let fraction: i32 in |numeric_policy|::Wrapping = (terrain.level - a) * 2520 / denominator;
+        let fraction: i32 in |numeric_policy|::Wrapping = (terrain.level - left) * 2520 / denominator;
         graph.x[edge_index] = (|numeric_conversion|::narrow_u64_to_i32_wrapping(column) as i32 + |numeric_policy|::Wrapping) * 2520;
         graph.y[edge_index] = (|numeric_conversion|::narrow_u64_to_i32_wrapping(row) as i32 + |numeric_policy|::Wrapping) * 2520;
         transition is_horizontal {

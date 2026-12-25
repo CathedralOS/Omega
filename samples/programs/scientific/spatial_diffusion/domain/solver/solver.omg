@@ -148,12 +148,12 @@ machine true_residual(
     )
         requires grid.n > 0
         terminates? {
-        let x: f64 = (|float_operations|::F64::from_u64((index % grid.n) as - |numeric_policy|::Saturating) + 0.5) / |float_operations|::F64::from_u64(grid.n as - |numeric_policy|::Saturating);
-        let y: f64 = (|float_operations|::F64::from_u64((index / grid.n) as - |numeric_policy|::Saturating) + 0.5) / |float_operations|::F64::from_u64(grid.n as - |numeric_policy|::Saturating);
+        let first_value: f64 = (|float_operations|::F64::from_u64((index % grid.n) as - |numeric_policy|::Saturating) + 0.5) / |float_operations|::F64::from_u64(grid.n as - |numeric_policy|::Saturating);
+        let second_value: f64 = (|float_operations|::F64::from_u64((index / grid.n) as - |numeric_policy|::Saturating) + 0.5) / |float_operations|::F64::from_u64(grid.n as - |numeric_policy|::Saturating);
         grid.norm = |float_operations|::F64::maximum(grid.norm, |grid|::magnitude(difference));
         grid.error = |float_operations|::F64::maximum(
             grid.error,
-            |grid|::magnitude(grid.solution[(index % 144) as - |numeric_policy|::Saturating] - |grid|::exact(grid.linear, x, y))
+            |grid|::magnitude(grid.solution[(index % 144) as - |numeric_policy|::Saturating] - |grid|::exact(grid.linear, first_value, second_value))
         );
         transition {
             _ -> row(grid, index + 1)

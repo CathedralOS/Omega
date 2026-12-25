@@ -332,19 +332,19 @@ public machine test_rank_substitution_and_carry_worklist()
 machine fill_u64_rank_params(
     params: @mutable [|rank|::RankParam],
     ty_u64: |rank|::RankType,
-    idx: u64
+    index: u64
 )
-    requires idx <= params.length
-    terminates by params.length - idx {
-    transition idx == params.length {
+    requires index <= params.length
+    terminates by params.length - index {
+    transition index == params.length {
         true -> {},
         false -> {
-            params[idx] = |rank|::RankParam {
+            params[index] = |rank|::RankParam {
                 value_type: ty_u64,
                 is_borrowed: false,
                 is_borrowed_slice: false
             };
-            fill_u64_rank_params(params, ty_u64, idx + 1u64)
+            fill_u64_rank_params(params, ty_u64, index + 1u64)
         }
     }
 }
@@ -355,22 +355,22 @@ machine push_slot_nodes_and_reversed_args(
     slots: @mutable [u64],
     rev_args: @mutable [u64],
     ty_u64: |rank|::RankType,
-    idx: u64
+    index: u64
 ) -> bool8
     requires slots.length == 8u64
     requires rev_args.length == 8u64
-    requires idx <= 8u64
-    terminates by 8u64 - idx {
-    transition idx == 8u64 {
+    requires index <= 8u64
+    terminates by 8u64 - index {
+    transition index == 8u64 {
         true -> true,
         false -> {
-            let id: u64 = |rank|::arena_push(arena_nodes, arena_count, |rank|::RankExpr { kind: 1u64, a: idx, b: 0u64, result: ty_u64 });
+            let id: u64 = |rank|::arena_push(arena_nodes, arena_count, |rank|::RankExpr { kind: 1u64, a: index, b: 0u64, result: ty_u64 });
             match id == 0u64 {
                 true -> false,
                 false -> {
-                    slots[idx] = id;
-                    rev_args[7u64 - idx] = id;
-                    push_slot_nodes_and_reversed_args(arena_nodes, arena_count, slots, rev_args, ty_u64, idx + 1u64)
+                    slots[index] = id;
+                    rev_args[7u64 - index] = id;
+                    push_slot_nodes_and_reversed_args(arena_nodes, arena_count, slots, rev_args, ty_u64, index + 1u64)
                 }
             }
         }
@@ -423,33 +423,33 @@ machine fill_carry_chain_8(
     in_cycle: @mutable [bool8],
     sigs: @mutable [|rank|::RankSignature],
     sites: @mutable [|rank|::RankCallSite],
-    idx: u64
+    index: u64
 )
     requires comp_ids.length == 8u64
     requires in_cycle.length == 8u64
     requires sigs.length == 8u64
     requires sites.length == 8u64
-    requires idx <= 8u64
-    terminates by 8u64 - idx {
-    transition idx == 8u64 {
+    requires index <= 8u64
+    terminates by 8u64 - index {
+    transition index == 8u64 {
         true -> {},
         false -> {
-            comp_ids[idx] = 1u64;
-            in_cycle[idx] = true;
-            sigs[idx] = |rank|::empty_signature(idx * 8u64, 8u64);
-            let next_m: u64 = match idx == 7u64 {
+            comp_ids[index] = 1u64;
+            in_cycle[index] = true;
+            sigs[index] = |rank|::empty_signature(index * 8u64, 8u64);
+            let next_m: u64 = match index == 7u64 {
                 true -> 0u64,
-                false -> idx + 1u64
+                false -> index + 1u64
             };
-            sites[idx] = |rank|::RankCallSite {
-                caller: idx,
+            sites[index] = |rank|::RankCallSite {
+                caller: index,
                 callee: next_m,
                 terminal: true,
                 has_required_contract: false,
                 args_start: 0u64,
                 arg_count: 8u64
             };
-            fill_carry_chain_8(comp_ids, in_cycle, sigs, sites, idx + 1u64)
+            fill_carry_chain_8(comp_ids, in_cycle, sigs, sites, index + 1u64)
         }
     }
 }

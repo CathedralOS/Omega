@@ -229,16 +229,16 @@ machine verify_shift_counts_loop(
 
 machine verify_8bit_all_values(
     is_signed: bool8,
-    v: u64
+    value: u64
 ) -> bool8
-    requires v <= 256u64
-    terminates by 256u64 - v {
-    match v < 256u64 {
+    requires value <= 256u64
+    terminates by 256u64 - value {
+    match value < 256u64 {
         false -> true,
         true ->
-            match verify_shift_counts_loop(is_signed, 8u64, v, 0u64) {
+            match verify_shift_counts_loop(is_signed, 8u64, value, 0u64) {
                 false -> false,
-                true -> verify_8bit_all_values(is_signed, v + 1u64)
+                true -> verify_8bit_all_values(is_signed, value + 1u64)
             }
     }
 }

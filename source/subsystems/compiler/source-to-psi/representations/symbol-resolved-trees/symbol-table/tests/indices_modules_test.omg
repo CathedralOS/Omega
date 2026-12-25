@@ -87,8 +87,8 @@ public machine test_module_child_roster_grouping_and_lookup(
     require_true(counts.ok && counts.module_len == 3u64 && counts.child_len == 5u64);
 
     // m1 preserves exact roster order [20, 21].
-    let r1: |osr|::OwnerRange = |idx|::mcr_members_range_slice(@bufs.modules_out[..], counts.module_len, m1);
-    require_true(r1.start == 0u64 && r1.end == 2u64);
+    let second_value: |osr|::OwnerRange = |idx|::mcr_members_range_slice(@bufs.modules_out[..], counts.module_len, m1);
+    require_true(second_value.start == 0u64 && second_value.end == 2u64);
     require_true(bufs.children_out[0u64].arena_index == 20u32 && bufs.children_out[1u64].arena_index == 21u32);
 
     // m2 preserves exact roster order [10, 11], distinct from m2_gen2 [30].
@@ -215,9 +215,9 @@ machine verify_unbounded_runs(
         false -> {},
         true -> {
             let mkey: |osr|::OwnerKey = |osr|::OwnerKey { arena_index: mod_id, generation: 1u32 };
-            let r: |osr|::OwnerRange = |entry|::symt_mcr_members_range_slice(modules, 40u64, mkey);
+            let range_value: |osr|::OwnerRange = |entry|::symt_mcr_members_range_slice(modules, 40u64, mkey);
             let expected_start: u64 = idx_i * 2u64;
-            require_true(r.start == expected_start && r.end == expected_start + 2u64);
+            require_true(range_value.start == expected_start && range_value.end == expected_start + 2u64);
             require_true(children[expected_start].arena_index == 1000u32 + mod_id);
             require_true(children[expected_start + 1u64].arena_index == 2000u32 + mod_id);
             verify_unbounded_runs(modules, children, idx_i + 1u64, mod_id + 1u32)

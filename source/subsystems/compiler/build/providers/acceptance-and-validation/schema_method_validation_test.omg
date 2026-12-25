@@ -336,17 +336,17 @@ public machine test_schema_method_validation_unbounded_slices()
 
     machine init_routes_16(
         out: @mutable [|schema_method_validation|::ProgressRouteRow],
-        i: u64
+        index: u64
     )
-        requires out.length >= 16u64 && i <= 16u64
-        terminates by 16u64 - i {
-        transition i < 16u64 {
+        requires out.length >= 16u64 && index <= 16u64
+        terminates by 16u64 - index {
+        transition index < 16u64 {
             true -> {
-                out[i] = |schema_method_validation|::ProgressRouteRow {
+                out[index] = |schema_method_validation|::ProgressRouteRow {
                     route_kind: |schema_method_validation|::ROUTE_KIND_BOUNDARY_REQUIREMENT,
-                    requirement_identity: 100u64 + i
+                    requirement_identity: 100u64 + index
                 };
-                init_routes_16(out, i + 1u64)
+                init_routes_16(out, index + 1u64)
             },
             _ -> {}
         }
@@ -354,19 +354,19 @@ public machine test_schema_method_validation_unbounded_slices()
 
     machine init_entry_claims_16(
         out: @mutable [|schema_method_validation|::EntryClaimRow],
-        i: u64
+        index: u64
     )
-        requires out.length >= 16u64 && i <= 16u64
-        terminates by 16u64 - i {
-        transition i < 16u64 {
+        requires out.length >= 16u64 && index <= 16u64
+        terminates by 16u64 - index {
+        transition index < 16u64 {
             true -> {
-                out[i] = |schema_method_validation|::EntryClaimRow {
-                    parameter_index: i,
+                out[index] = |schema_method_validation|::EntryClaimRow {
+                    parameter_index: index,
                     carrier_identity: 10u64,
-                    domain_identity: 200u64 + i,
+                    domain_identity: 200u64 + index,
                     carry_policy: |schema_method_validation|::CARRY_POLICY_STRICT
                 };
-                init_entry_claims_16(out, i + 1u64)
+                init_entry_claims_16(out, index + 1u64)
             },
             _ -> {}
         }
@@ -374,17 +374,17 @@ public machine test_schema_method_validation_unbounded_slices()
 
     machine init_result_claims_16(
         out: @mutable [|schema_method_validation|::ResultClaimRow],
-        i: u64
+        index: u64
     )
-        requires out.length >= 16u64 && i <= 16u64
-        terminates by 16u64 - i {
-        transition i < 16u64 {
+        requires out.length >= 16u64 && index <= 16u64
+        terminates by 16u64 - index {
+        transition index < 16u64 {
             true -> {
-                out[i] = |schema_method_validation|::ResultClaimRow {
-                    domain_identity: 300u64 + i,
+                out[index] = |schema_method_validation|::ResultClaimRow {
+                    domain_identity: 300u64 + index,
                     carry_policy: |schema_method_validation|::CARRY_POLICY_STRICT
                 };
-                init_result_claims_16(out, i + 1u64)
+                init_result_claims_16(out, index + 1u64)
             },
             _ -> {}
         }
@@ -392,20 +392,20 @@ public machine test_schema_method_validation_unbounded_slices()
 
     machine init_apps_16(
         out: @mutable [|schema_method_validation|::CallingApplicationRow],
-        i: u64
+        index: u64
     )
-        requires out.length >= 16u64 && i <= 16u64
-        terminates by 16u64 - i {
-        transition i < 16u64 {
+        requires out.length >= 16u64 && index <= 16u64
+        terminates by 16u64 - index {
+        transition index < 16u64 {
             true -> {
-                out[i] = |schema_method_validation|::CallingApplicationRow {
-                    requirement_identity: 500u64 + i,
+                out[index] = |schema_method_validation|::CallingApplicationRow {
+                    requirement_identity: 500u64 + index,
                     abi_key: 1u64,
                     report_fingerprint: 2u64,
                     commitment_digest: 3u64,
                     promise_digest: 4u64
                 };
-                init_apps_16(out, i + 1u64)
+                init_apps_16(out, index + 1u64)
             },
             _ -> {}
         }
@@ -414,28 +414,28 @@ public machine test_schema_method_validation_unbounded_slices()
     machine init_methods_72(
         methods: @mutable [|schema_method_validation|::SchemaMethodSlot],
         rows: @mutable [|schema_method_validation|::SelectedRowBinding],
-        i: u64
+        index: u64
     )
-        requires methods.length >= 72u64 && rows.length >= 71u64 && i <= 72u64
-        terminates by 72u64 - i {
-        transition i < 72u64 {
+        requires methods.length >= 72u64 && rows.length >= 71u64 && index <= 72u64
+        terminates by 72u64 - index {
+        transition index < 72u64 {
             true -> {
-                methods[i] = |schema_method_validation|::SchemaMethodSlot {
-                    requirement_identity: 1000u64 + i,
-                    method_name_hash: 2000u64 + i,
-                    is_generic_template: i == 71u64
+                methods[index] = |schema_method_validation|::SchemaMethodSlot {
+                    requirement_identity: 1000u64 + index,
+                    method_name_hash: 2000u64 + index,
+                    is_generic_template: index == 71u64
                 };
-                match i < 71u64 {
+                match index < 71u64 {
                     true -> {
-                        rows[i] = |schema_method_validation|::SelectedRowBinding {
-                            declared_requirement_identity: 1000u64 + i,
-                            selected_requirement_identity: 1000u64 + i,
-                            method_name_hash: 2000u64 + i
+                        rows[index] = |schema_method_validation|::SelectedRowBinding {
+                            declared_requirement_identity: 1000u64 + index,
+                            selected_requirement_identity: 1000u64 + index,
+                            method_name_hash: 2000u64 + index
                         };
                     },
                     false -> {}
                 };
-                init_methods_72(methods, rows, i + 1u64)
+                init_methods_72(methods, rows, index + 1u64)
             },
             _ -> {}
         }

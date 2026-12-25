@@ -130,10 +130,17 @@ public machine test_reference_path_slots()
     let path_a: [u64; 2] = [1u64, 4u64];
     let path_a_short: [u64; 1] = [1u64];
 
-    let r1: |homes|::PathSlotEnsureResult = |homes|::ensure_reference_slot(@mutable refs[..], ref_count, @mutable pool[..], pool_used, @path_b[..], 16u64);
-    assert_true(r1.status == |homes|::HOME_OK);
-    ref_count = r1.new_count;
-    pool_used = r1.new_pool_used;
+    let second_value: |homes|::PathSlotEnsureResult = |homes|::ensure_reference_slot(
+        @mutable refs[..],
+        ref_count,
+        @mutable pool[..],
+        pool_used,
+        @path_b[..],
+        16u64
+    );
+    assert_true(second_value.status == |homes|::HOME_OK);
+    ref_count = second_value.new_count;
+    pool_used = second_value.new_pool_used;
 
     let r2: |homes|::PathSlotEnsureResult = |homes|::ensure_reference_slot(@mutable refs[..], ref_count, @mutable pool[..], pool_used, @path_a[..], 8u64);
     assert_true(r2.status == |homes|::HOME_OK);
@@ -152,10 +159,10 @@ public machine test_reference_path_slots()
     let r_bad: |homes|::PathSlotEnsureResult = |homes|::ensure_reference_slot(@mutable refs[..], ref_count, @mutable pool[..], pool_used, @path_a[..], 24u64);
     assert_true(r_bad.status == |homes|::HOME_ERR_MISMATCH);
 
-    let p0: |homes|::IndexLookup = |homes|::lookup_path_slot(@refs[..], ref_count, @pool[..], @path_a_short[..]);
-    assert_true(p0.found && p0.index == 0u64 && refs[0u64].byte_offset == 0u64);
-    let p1: |homes|::IndexLookup = |homes|::lookup_path_slot(@refs[..], ref_count, @pool[..], @path_a[..]);
-    assert_true(p1.found && p1.index == 1u64 && refs[1u64].byte_offset == 8u64);
+    let first_param: |homes|::IndexLookup = |homes|::lookup_path_slot(@refs[..], ref_count, @pool[..], @path_a_short[..]);
+    assert_true(first_param.found && first_param.index == 0u64 && refs[0u64].byte_offset == 0u64);
+    let second_param: |homes|::IndexLookup = |homes|::lookup_path_slot(@refs[..], ref_count, @pool[..], @path_a[..]);
+    assert_true(second_param.found && second_param.index == 1u64 && refs[1u64].byte_offset == 8u64);
     let p2: |homes|::IndexLookup = |homes|::lookup_path_slot(@refs[..], ref_count, @pool[..], @path_b[..]);
     assert_true(p2.found && p2.index == 2u64 && refs[2u64].byte_offset == 16u64);
 }

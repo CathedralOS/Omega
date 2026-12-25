@@ -15,37 +15,37 @@ public data Grid [copy] {
 }
 
 public machine minimum(
-    a: i32 in |numeric_policy|::Wrapping,
-    b: i32 in |numeric_policy|::Wrapping
+    left: i32 in |numeric_policy|::Wrapping,
+    right: i32 in |numeric_policy|::Wrapping
 ) -> i32 in |numeric_policy|::Wrapping {
-    transition a < b {
-        true -> a,
-        false -> b
+    transition left < right {
+        true -> left,
+        false -> right
     }
 }
 
 public machine maximum(
-    a: i32 in |numeric_policy|::Wrapping,
-    b: i32 in |numeric_policy|::Wrapping
+    left: i32 in |numeric_policy|::Wrapping,
+    right: i32 in |numeric_policy|::Wrapping
 ) -> i32 in |numeric_policy|::Wrapping {
-    transition a > b {
-        true -> a,
-        false -> b
+    transition left > right {
+        true -> left,
+        false -> right
     }
 }
 
 public machine overlap(
-    x: i32 in |numeric_policy|::Wrapping,
-    y: i32 in |numeric_policy|::Wrapping,
+    first_value: i32 in |numeric_policy|::Wrapping,
+    second_value: i32 in |numeric_policy|::Wrapping,
     width: i32 in |numeric_policy|::Wrapping,
     height: i32 in |numeric_policy|::Wrapping,
     source_x: i32 in |numeric_policy|::Wrapping,
     source_y: i32 in |numeric_policy|::Wrapping
 ) -> i32 in |numeric_policy|::Wrapping {
-    let left: i32 in |numeric_policy|::Wrapping = maximum(x, source_x);
-    let right: i32 in |numeric_policy|::Wrapping = minimum(x + width, source_x + 2);
-    let bottom: i32 in |numeric_policy|::Wrapping = maximum(y, source_y);
-    let top: i32 in |numeric_policy|::Wrapping = minimum(y + height, source_y + 2);
+    let left: i32 in |numeric_policy|::Wrapping = maximum(first_value, source_x);
+    let right: i32 in |numeric_policy|::Wrapping = minimum(first_value + width, source_x + 2);
+    let bottom: i32 in |numeric_policy|::Wrapping = maximum(second_value, source_y);
+    let top: i32 in |numeric_policy|::Wrapping = minimum(second_value + height, source_y + 2);
     transition right > left && top > bottom {
         true -> (right - left) * (top - bottom),
         false -> (0 as + |numeric_policy|::Wrapping)

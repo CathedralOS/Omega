@@ -28,9 +28,9 @@ machine span_whole(
 machine span_at(
     root: u64,
     start: u64,
-    len: u64
+    length: u64
 ) -> |ot|::LocationSpan {
-    |ot|::LocationSpan { root: root, seg_start: start, seg_len: len }
+    |ot|::LocationSpan { root: root, seg_start: start, seg_len: length }
 }
 
 machine check_write_span(
@@ -504,8 +504,8 @@ public machine test_unbounded_overlap_tracker_spans_past_4_segments()
 
     // 1. overlap_tracker_check_and_insert_spans past 4-segment cap:
     mutable dests: [|ot|::WriteDestinationSpan; 4];
-    let r1: |ot|::InsertOutcome = |ep|::overlap_tracker_check_and_insert_spans(@mutable dests[..], 0u64, @segs[..], p10, true, 1u64);
-    assert_true(r1.status == |ot|::InsertStatus::Accepted && r1.count == 1u64);
+    let second_value: |ot|::InsertOutcome = |ep|::overlap_tracker_check_and_insert_spans(@mutable dests[..], 0u64, @segs[..], p10, true, 1u64);
+    assert_true(second_value.status == |ot|::InsertStatus::Accepted && second_value.count == 1u64);
     // Sibling diverging at depth 9 is disjoint -> Accepted!
     let r2: |ot|::InsertOutcome = |ep|::overlap_tracker_check_and_insert_spans(@mutable dests[..], 1u64, @segs[..], p10_sib, true, 2u64);
     assert_true(r2.status == |ot|::InsertStatus::Accepted && r2.count == 2u64);
@@ -569,20 +569,20 @@ public machine test_unbounded_overlap_tracker_spans_past_4_segments()
     );
 
     machine init_segs_20(
-        buf: @mutable [u64],
-        idx: u64
+        buffer: @mutable [u64],
+        index: u64
     )
-        requires buf.length == 20u64 && idx <= 20u64
-        terminates by 20u64 - idx {
-        transition idx == 20u64 {
+        requires buffer.length == 20u64 && index <= 20u64
+        terminates by 20u64 - index {
+        transition index == 20u64 {
             true -> {},
             false -> {
-                let rel: u64 = match idx < 10u64 {
-                    true -> idx,
-                    false -> idx - 10u64
+                let rel: u64 = match index < 10u64 {
+                    true -> index,
+                    false -> index - 10u64
                 };
-                buf[idx] = rel + 1u64;
-                init_segs_20(buf, idx + 1u64)
+                buffer[index] = rel + 1u64;
+                init_segs_20(buffer, index + 1u64)
             }
         }
     }

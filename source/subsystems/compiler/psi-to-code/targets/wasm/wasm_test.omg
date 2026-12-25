@@ -89,11 +89,11 @@ public machine test_wasm_memory_arena_interning_and_layout(
     reaches |vm|::OsPageMemory
     crashes? Trap {
     // Intern first blob (5 bytes, align 1) at NULL_GUARD_END = 1024.
-    let r1: |mav|::StaticInternResult = |mav|::intern_static_blob(@mutable bufs.blobs[..], 0u64, 0u64, 111u64, 5u64, 1u64);
-    require_ok(r1.ok);
-    require_ok(r1.addr == 1024u64);
-    require_ok(r1.next_static_len == 5u64);
-    require_ok(r1.next_blob_count == 1u64);
+    let second_value: |mav|::StaticInternResult = |mav|::intern_static_blob(@mutable bufs.blobs[..], 0u64, 0u64, 111u64, 5u64, 1u64);
+    require_ok(second_value.ok);
+    require_ok(second_value.addr == 1024u64);
+    require_ok(second_value.next_static_len == 5u64);
+    require_ok(second_value.next_blob_count == 1u64);
 
     // Deduplicate identical blob with compatible alignment (align 4 divides 1024).
     let r1_dup: |mav|::StaticInternResult = |mav|::intern_static_blob(@mutable bufs.blobs[..], 1u64, 5u64, 111u64, 5u64, 4u64);
@@ -418,8 +418,8 @@ public machine test_wasm_cabi_realloc_synthesis(
     require_ok(sig.local_types[3u64] == |am|::VALTYPE_I64);
     require_ok(sig.local_types[6u64] == |am|::VALTYPE_I64);
 
-    let res: |am|::EmitStreamResult = |cr|::build_cabi_realloc_body(@mutable bufs.ops[..]);
-    require_ok(res.ok && res.count == |cr|::CABI_REALLOC_OP_COUNT);
+    let outcome: |am|::EmitStreamResult = |cr|::build_cabi_realloc_body(@mutable bufs.ops[..]);
+    require_ok(outcome.ok && outcome.count == |cr|::CABI_REALLOC_OP_COUNT);
 
     // Alignment clamp, zero-size early return, and in-place reuse fast paths.
     require_ok(bufs.ops[0u64].kind == |am|::OP_LOCAL_GET && bufs.ops[0u64].imm_u32 == |cr|::CABI_PARAM_ALIGN);
@@ -763,13 +763,13 @@ public machine test_stackifier_structures_reachable_loops_and_dispatches_multipl
     }
 
     machine branch(
-        a: u64,
-        b: u64
+        left: u64,
+        right: u64
     ) -> |ir|::AbstractTerminatorEntry {
         |ir|::AbstractTerminatorEntry {
             terminator_kind: |ir|::ADMIT_TERM_BRANCH,
-            true_target_block: a,
-            false_target_block: b,
+            true_target_block: left,
+            false_target_block: right,
             ..
         }
     }
@@ -1328,10 +1328,17 @@ public machine test_wasm_lower_storage_and_scalar_primitives(
     crashes? Trap {
     // FrameAllocator: empty frame = 0, deduplicate place 1, align place 2 to 8 -> total 16, scratch -> 32.
     require_ok(|lss|::frame_total_size(0u64) == 0u64);
-    let a1: |lss|::FrameAllocPlaceResult = |lss|::frame_alloc_place(@mutable bufs.place_slots[..], 0u64, 0u64, 1u32, 1u64, 1u64);
-    require_ok(a1.ok && a1.slot.offset == 0u64 && a1.next_slot_count == 1u64 && a1.next_cursor == 1u64);
+    let second_arg: |lss|::FrameAllocPlaceResult = |lss|::frame_alloc_place(@mutable bufs.place_slots[..], 0u64, 0u64, 1u32, 1u64, 1u64);
+    require_ok(second_arg.ok && second_arg.slot.offset == 0u64 && second_arg.next_slot_count == 1u64 && second_arg.next_cursor == 1u64);
 
-    let a1_dup: |lss|::FrameAllocPlaceResult = |lss|::frame_alloc_place(@mutable bufs.place_slots[..], a1.next_slot_count, a1.next_cursor, 1u32, 8u64, 8u64);
+    let a1_dup: |lss|::FrameAllocPlaceResult = |lss|::frame_alloc_place(
+        @mutable bufs.place_slots[..],
+        second_arg.next_slot_count,
+        second_arg.next_cursor,
+        1u32,
+        8u64,
+        8u64
+    );
     require_ok(a1_dup.ok && a1_dup.slot.offset == 0u64 && a1_dup.slot.size == 1u64 && a1_dup.next_slot_count == 1u64 && a1_dup.next_cursor == 1u64);
 
     let a2: |lss|::FrameAllocPlaceResult = |lss|::frame_alloc_place(@mutable bufs.place_slots[..], a1_dup.next_slot_count, a1_dup.next_cursor, 2u32, 8u64, 8u64);
@@ -1621,8 +1628,8 @@ public machine test_wasm_simd_v128_prefixed_encoding_and_address_helpers(
     require_ok(tiny_res.status == |leb|::CODEC_ERR_BUFFER_TOO_SMALL);
 
     // 7. Packed address-offset emitters (wasm32 + wasm64, zero-offset elision vs scaled+displaced).
-    let a0: |am|::EmitStreamResult = |simd|::emit_addr_offset_const(@mutable bufs.ops[..], 0u64, 2u32, 0u64, false);
-    require_ok(a0.ok && a0.count == 1u64 && bufs.ops[0u64].kind == |am|::OP_LOCAL_GET && bufs.ops[0u64].imm_u32 == 2u32);
+    let first_arg: |am|::EmitStreamResult = |simd|::emit_addr_offset_const(@mutable bufs.ops[..], 0u64, 2u32, 0u64, false);
+    require_ok(first_arg.ok && first_arg.count == 1u64 && bufs.ops[0u64].kind == |am|::OP_LOCAL_GET && bufs.ops[0u64].imm_u32 == 2u32);
 
     let a32: |am|::EmitStreamResult = |simd|::emit_addr_offset_const(@mutable bufs.ops[..], 0u64, 2u32, 16u64, false);
     require_ok(a32.ok && a32.count == 3u64 && bufs.ops[1u64].kind == |am|::OP_I32_CONST && bufs.ops[1u64].imm_u32 == 16u32 && bufs.ops[2u64].kind == |simd|::OP_I32_ADD_TAG);
@@ -2644,19 +2651,19 @@ public machine test_zext_sext_lowering_and_drop_stack_validation(
 
 machine init_300_wit_fields(
     fields: @mutable [u8],
-    idx: u64
+    index: u64
 )
     requires fields.length == 300u64
-    requires idx <= 300u64
-    terminates by 300u64 - idx {
-    match idx >= 300u64 {
+    requires index <= 300u64
+    terminates by 300u64 - index {
+    match index >= 300u64 {
         true -> {},
         false -> {
-            fields[idx] = match (idx & 1u64) == 0u64 {
+            fields[index] = match (index & 1u64) == 0u64 {
                 true -> |wwp|::WIT_U8,
                 false -> |wwp|::WIT_U64
             };
-            init_300_wit_fields(fields, idx + 1u64)
+            init_300_wit_fields(fields, index + 1u64)
         }
     }
 }
@@ -2664,42 +2671,42 @@ machine init_300_wit_fields(
 machine init_100_wit_topo_csr(
     dep_offsets: @mutable [u64],
     dep_targets: @mutable [u64],
-    idx: u64
+    index: u64
 )
     requires dep_offsets.length == 101u64
     requires dep_targets.length == 98u64
-    requires idx <= 100u64
-    terminates by 100u64 - idx {
-    match idx >= 100u64 {
+    requires index <= 100u64
+    terminates by 100u64 - index {
+    match index >= 100u64 {
         true -> {
             dep_offsets[100u64] = 98u64;
         },
         false -> {
-            match idx < 98u64 {
+            match index < 98u64 {
                 true -> {
-                    dep_offsets[idx] = idx;
-                    dep_targets[idx] = idx + 1u64;
+                    dep_offsets[index] = index;
+                    dep_targets[index] = index + 1u64;
                 },
                 false -> {
-                    dep_offsets[idx] = 98u64;
+                    dep_offsets[index] = 98u64;
                 }
             };
-            init_100_wit_topo_csr(dep_offsets, dep_targets, idx + 1u64)
+            init_100_wit_topo_csr(dep_offsets, dep_targets, index + 1u64)
         }
     }
 }
 
 machine poison_u64_buf(
-    buf: @mutable [u64],
-    idx: u64
+    buffer: @mutable [u64],
+    index: u64
 )
-    requires idx <= buf.length
-    terminates by buf.length - idx {
-    match idx >= buf.length {
+    requires index <= buffer.length
+    terminates by buffer.length - index {
+    match index >= buffer.length {
         true -> {},
         false -> {
-            buf[idx] = 999999u64;
-            poison_u64_buf(buf, idx + 1u64)
+            buffer[index] = 999999u64;
+            poison_u64_buf(buffer, index + 1u64)
         }
     }
 }
@@ -2993,36 +3000,36 @@ machine build_word_reduction_ops(
     }
 
     machine step(
-        dst: @mutable [|am|::WasmOp],
-        idx: u32,
+        destination: @mutable [|am|::WasmOp],
+        index: u32,
         total: u32,
         kind: u8,
         cursor: u64
     ) -> u64
-        requires dst.length >= 128u64 && total <= 10u32 && idx <= total && cursor <= (idx as u64) * 9u64
+        requires destination.length >= 128u64 && total <= 10u32 && index <= total && cursor <= (index as u64) * 9u64
         ensures result <= 90u64
-        terminates by total - idx {
-        transition idx >= total {
+        terminates by total - index {
+        transition index >= total {
             true -> cursor,
             false -> {
-                let word_local: u32 = idx + 1u32;
-                dst[cursor] = |am|::wasm_op_i64(|am|::OP_I64_CONST, idx as u64);
-                dst[cursor + 1u64] = |am|::wasm_op_u32(|am|::OP_LOCAL_SET, 60u32 + idx);
-                dst[cursor + 2u64] = |am|::wasm_op_u32(|am|::OP_LOCAL_GET, 0u32);
-                dst[cursor + 3u64] = |am|::wasm_op_mem(|am|::OP_I64_LOAD, 0u32, 8u64 * (idx as u64));
-                dst[cursor + 4u64] = |am|::wasm_op_u32(|am|::OP_LOCAL_SET, word_local);
-                transition idx == 0u32 {
-                    true -> step(dst, idx + 1u32, total, kind, cursor + 5u64),
+                let word_local: u32 = index + 1u32;
+                destination[cursor] = |am|::wasm_op_i64(|am|::OP_I64_CONST, index as u64);
+                destination[cursor + 1u64] = |am|::wasm_op_u32(|am|::OP_LOCAL_SET, 60u32 + index);
+                destination[cursor + 2u64] = |am|::wasm_op_u32(|am|::OP_LOCAL_GET, 0u32);
+                destination[cursor + 3u64] = |am|::wasm_op_mem(|am|::OP_I64_LOAD, 0u32, 8u64 * (index as u64));
+                destination[cursor + 4u64] = |am|::wasm_op_u32(|am|::OP_LOCAL_SET, word_local);
+                transition index == 0u32 {
+                    true -> step(destination, index + 1u32, total, kind, cursor + 5u64),
                     false -> {
-                        let prev_local: u32 = match idx == 1u32 {
+                        let prev_local: u32 = match index == 1u32 {
                             true -> 1u32,
-                            false -> 30u32 + idx - 1u32
+                            false -> 30u32 + index - 1u32
                         };
-                        dst[cursor + 5u64] = |am|::wasm_op_u32(|am|::OP_LOCAL_GET, prev_local);
-                        dst[cursor + 6u64] = |am|::wasm_op_u32(|am|::OP_LOCAL_GET, word_local);
-                        dst[cursor + 7u64] = |am|::wasm_op_simple(kind);
-                        dst[cursor + 8u64] = |am|::wasm_op_u32(|am|::OP_LOCAL_SET, 30u32 + idx);
-                        step(dst, idx + 1u32, total, kind, cursor + 9u64)
+                        destination[cursor + 5u64] = |am|::wasm_op_u32(|am|::OP_LOCAL_GET, prev_local);
+                        destination[cursor + 6u64] = |am|::wasm_op_u32(|am|::OP_LOCAL_GET, word_local);
+                        destination[cursor + 7u64] = |am|::wasm_op_simple(kind);
+                        destination[cursor + 8u64] = |am|::wasm_op_u32(|am|::OP_LOCAL_SET, 30u32 + index);
+                        step(destination, index + 1u32, total, kind, cursor + 9u64)
                     }
                 }
             }
@@ -3923,20 +3930,20 @@ machine count_op_kind(
     count: u64,
     kind: u8,
     cursor: u64,
-    acc: u64
+    accumulator: u64
 ) -> u64
     requires count <= ops.length && cursor <= count
     terminates by count - cursor {
     transition cursor < count {
-        false -> acc,
+        false -> accumulator,
         true -> {
             let hit: u64 = match ops[cursor].kind == kind {
                 true -> 1u64,
                 false -> 0u64
             };
-            let next_acc: u64 = match acc < count {
-                true -> acc + hit,
-                false -> acc
+            let next_acc: u64 = match accumulator < count {
+                true -> accumulator + hit,
+                false -> accumulator
             };
             count_op_kind(ops, count, kind, cursor + 1u64, next_acc)
         }
@@ -3948,20 +3955,20 @@ machine count_simd_subop(
     count: u64,
     subop: u32,
     cursor: u64,
-    acc: u64
+    accumulator: u64
 ) -> u64
     requires count <= ops.length && cursor <= count
     terminates by count - cursor {
     transition cursor < count {
-        false -> acc,
+        false -> accumulator,
         true -> {
             let hit: u64 = match ops[cursor].kind == |am|::OP_PREFIXED && ops[cursor].subopcode == subop {
                 true -> 1u64,
                 false -> 0u64
             };
-            let next_acc: u64 = match acc < count {
-                true -> acc + hit,
-                false -> acc
+            let next_acc: u64 = match accumulator < count {
+                true -> accumulator + hit,
+                false -> accumulator
             };
             count_simd_subop(ops, count, subop, cursor + 1u64, next_acc)
         }
@@ -4740,26 +4747,26 @@ public machine test_wasm_shadow_stack_wcsu_twins(
 
 machine bytes_contain(
     bytes: @[u8],
-    len: u64,
+    byte_length: u64,
     needle: u8
 ) -> bool8
-    requires len <= bytes.length {
-    scan(bytes, len, 0u64, needle)
+    requires byte_length <= bytes.length {
+    scan(bytes, byte_length, 0u64, needle)
 
     machine scan(
         data: @[u8],
         limit: u64,
-        idx: u64,
+        index: u64,
         target: u8
     ) -> bool8
-        requires limit <= data.length && idx <= limit
-        terminates by limit - idx {
-        match idx < limit {
+        requires limit <= data.length && index <= limit
+        terminates by limit - index {
+        match index < limit {
             false -> false,
             true ->
-                match data [idx] == target {
+                match data [index] == target {
                     true -> true,
-                    false -> scan(data, limit, idx + 1u64, target)
+                    false -> scan(data, limit, index + 1u64, target)
                 }
         }
     }

@@ -152,16 +152,25 @@ public machine test_signature_keeps_wide_ids_domains_and_service_ceiling(
     mutable digest: [u8; 32];
     check(|encoding|::write_len(@mutable writer, @mutable bufs.artifact[..], 1) == 0);
     check(|candidates|::write(@mutable writer, @mutable bufs.artifact[..], candidate, keys, @digest, @parameters[..], @domains[..], @services[..]));
-    let n: u64 = writer.offset;
-    check(n > 0 && n <= bufs.artifact.length);
+    let total_count: u64 = writer.offset;
+    check(total_count > 0 && total_count <= bufs.artifact.length);
     mutable rows: [|selected|::ProviderCandidateRow; 1];
-    let result: |selected|::CatalogResult = |selected|::decode_provider_candidate_catalog(@bufs.artifact[..n], 0, @mutable rows[..]);
-    check(result.status == 0 && result.count == 1 && result.next == n);
+    let result: |selected|::CatalogResult = |selected|::decode_provider_candidate_catalog(@bufs.artifact[..total_count], 0, @mutable rows[..]);
+    check(result.status == 0 && result.count == 1 && result.next == total_count);
     let row: |selected|::ProviderCandidateRow = rows[0];
     check(row.boundary == candidate.boundary && row.candidate == candidate.candidate && !row.has_source_candidate_package);
     check(row.signature_parameter_count == 1 && row.positional_parameter_count == 1 && row.required_domain_count == 1 && row.realized_service_ceiling_count == 2);
     writer.offset = 4;
-    check(!|candidates|::write(@mutable writer, @mutable bufs.artifact[..n - 1], candidate, keys, @digest, @parameters[..], @domains[..], @services[..]));
+    check(!|candidates|::write(
+        @mutable writer,
+        @mutable bufs.artifact[..total_count - 1],
+        candidate,
+        keys,
+        @digest,
+        @parameters[..],
+        @domains[..],
+        @services[..]
+    ));
 }
 
 // A checked declaration is a proof owner but does not add an executable
@@ -234,18 +243,25 @@ public machine test_checked_boundary_owns_declaration_and_envelope(
     check(module.status == 0 && module.counts.boundary_machine_count == 1 && module.counts.boundary_envelope_count == 2);
     check(tables.boundary_machines[0].has_declaration && !tables.boundary_envelopes[0].present && tables.boundary_envelopes[1].present);
     check(tables.boundary_envelopes[1].owner_id == 2 && tables.boundary_envelopes[1].envelope.terminates);
-    let n: u64 = module.identity_count;
+    let total_count: u64 = module.identity_count;
     let end: u64 = tables.proof_scope_end;
-    check(n <= ids.length && end <= bytes.length);
+    check(total_count <= ids.length && end <= bytes.length);
     mutable graph: |scope|::ScalarGraph;
     mutable cursor: |cursor|::Cursor = |cursor|::Cursor { offset: tables.proof_scope_start };
     mutable parameters: [u32; 32];
-    check(|scope|::decode_declaration_graph(@bytes[..end], @mutable cursor, @ids[..n], @mutable parameters[..], @tables.boundary_machines[..1], @mutable graph));
+    check(|scope|::decode_declaration_graph(
+        @bytes[..end],
+        @mutable cursor,
+        @ids[..total_count],
+        @mutable parameters[..],
+        @tables.boundary_machines[..1],
+        @mutable graph
+    ));
     check(cursor.offset == end && graph.count == 1 && graph.call_count == 2 && graph.rows[0].call_count == 2);
     check(graph.sites[0].boundary == 2 && graph.sites[0].callee == 0);
     check(graph.sites[1].boundary == 2 && graph.sites[1].callee == 0);
     check(tables.machines[0].body.operation_count == 2 && bufs.scratch.direct_call_count[0] == 0);
-    check(|scope|::boundary_declarations(@tables.boundary_machines[..1], @tables.boundary_envelopes[..2], n));
+    check(|scope|::boundary_declarations(@tables.boundary_machines[..1], @tables.boundary_envelopes[..2], total_count));
     check(|calling|::closed_boundary_envelopes(bytes, @tables.boundary_machines[..1], @tables.boundary_envelopes[..2]));
     check(!|calling|::closed_boundary_envelopes(bytes, @tables.boundary_machines[..1], @tables.boundary_envelopes[..1]));
     tables.boundary_envelopes[1].envelope.blocks = true;
@@ -421,7 +437,7 @@ public machine test_checked_stream_calls_reopen_with_their_execution(
 
     machine stream(
         bufs: @mutable |fixture|::PublishTestBufs,
-        i: u64,
+        index: u64,
         name: @[u8],
         result: @[u8],
         tag: u8
@@ -429,9 +445,9 @@ public machine test_checked_stream_calls_reopen_with_their_execution(
         crashes? Trap {
         let path: |wire|::ByteSpan = |program|::text(@mutable bufs.input, name);
         let output: |wire|::ByteSpan = |program|::text(@mutable bufs.input, result);
-        check(i < 2 && i < bufs.input.boundary_machines.length);
-        bufs.input.boundary_machines[i] = |canon|::PublishedBoundaryMachineSpec {
-            id: i + 1,
+        check(index < 2 && index < bufs.input.boundary_machines.length);
+        bufs.input.boundary_machines[index] = |canon|::PublishedBoundaryMachineSpec {
+            id: index + 1,
             name_start: path.start,
             name_len: path.len,
             owner_start: path.start,
@@ -439,9 +455,9 @@ public machine test_checked_stream_calls_reopen_with_their_execution(
             role: |calling|::BOUNDARY_ROLE_CALLABLE,
             kind: |calling|::BOUNDARY_REQUIREMENT_MACHINE,
             completion: |calling|::BOUNDARY_COMPLETION_NORMAL_RETURN,
-            first_fixed_reach: i,
+            first_fixed_reach: index,
             fixed_reach_count: 1,
-            first_service_ceiling: i,
+            first_service_ceiling: index,
             service_ceiling_count: 1,
             source: |canon|::PublishedBoundarySource {
                 present: true,

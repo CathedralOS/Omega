@@ -374,11 +374,11 @@ public machine test_wired_all_activation_storage_entrypoints()
         binding_case_id: 0u64,
         binding_field_identity: 0u64
     };
-    let res: |act|::ActivationClaimShapeResult = |entrypoints|::activation_storage_claim_shape(@empty_types[..], non_estab);
-    assert_true(res.error == |act|::ACT_ERR_NOT_ESTABLISH);
+    let outcome: |act|::ActivationClaimShapeResult = |entrypoints|::activation_storage_claim_shape(@empty_types[..], non_estab);
+    assert_true(outcome.error == |act|::ACT_ERR_NOT_ESTABLISH);
 
-    let p0: |fl|::ActivationPlace = |fl|::ActivationPlace { root: 1u64, depth: 0u8, seg0: 0u64, seg1: 0u64 };
-    let p1: |fl|::ActivationPlace = |fl|::ActivationPlace { root: 1u64, depth: 1u8, seg0: 2u64, seg1: 0u64 };
-    assert_true(|entrypoints|::activation_storage_places_equal(p0, p0));
-    assert_true(|entrypoints|::activation_storage_place_under(p1, p0));
+    let first_param: |fl|::ActivationPlace = |fl|::ActivationPlace { root: 1u64, depth: 0u8, seg0: 0u64, seg1: 0u64 };
+    let second_param: |fl|::ActivationPlace = |fl|::ActivationPlace { root: 1u64, depth: 1u8, seg0: 2u64, seg1: 0u64 };
+    assert_true(|entrypoints|::activation_storage_places_equal(first_param, first_param));
+    assert_true(|entrypoints|::activation_storage_place_under(second_param, first_param));
 }

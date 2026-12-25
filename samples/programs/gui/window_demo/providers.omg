@@ -12,13 +12,13 @@ public WindowsGuiProvider satisfies |app|::Gui {
         class_name: [u8; 7],
         title: [u8; 11],
         style: u32,
-        x: i32,
-        y: i32,
+        first_value: i32,
+        second_value: i32,
         width: i32,
         height: i32
     ) -> |appkit|::Window
         reaches ForeignCodeExecution + WindowManagement + SurfacePresentation + WindowEventObservation + WindowEventDispatch + GlobalInputObservation + ClockObservation + ExecutionDelay + FilesystemContentRead + FilesystemContentWrite + FilesystemMetadataQuery + FilesystemMetadataMutation + DirectoryEnumeration + FilesystemNamespaceMutation + |process_authority|::StandardInput + |process_authority|::StandardOutput + |process_exit|::ProcessExit {
-        let handle: u64 = |windows_gui_host|::WindowsGuiHost::window_create_client(@class_name[..], @title[..], style, x, y, width, height);
+        let handle: u64 = |windows_gui_host|::WindowsGuiHost::window_create_client(@class_name[..], @title[..], style, first_value, second_value, width, height);
         |appkit|::Window { window: handle, .. }
     }
 
@@ -169,15 +169,15 @@ public MacosGuiProvider satisfies |app|::Gui {
         class_name: [u8; 7],
         title: [u8; 11],
         style: u32,
-        x: i32,
-        y: i32,
+        first_value: i32,
+        second_value: i32,
         width: i32,
         height: i32
     ) -> |appkit|::Window
         requires title[10] == 0
         reaches NativeImageLoad + ForeignCodeExecution + WindowManagement + SurfacePresentation + WindowEventObservation + WindowEventDispatch + GlobalInputObservation + ClockObservation + ExecutionDelay + FilesystemContentRead + FilesystemContentWrite + FilesystemMetadataQuery + FilesystemMetadataMutation + DirectoryEnumeration + FilesystemNamespaceMutation + |process_authority|::StandardInput + |process_authority|::StandardOutput + |process_exit|::ProcessExit {
         transition width > 0 && height > 0 {
-            true -> |appkit|::open::<11>(@title, x, y, width, height, true),
+            true -> |appkit|::open::<11>(@title, first_value, second_value, width, height, true),
             false -> |appkit|::Window { .. }
         }
     }

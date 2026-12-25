@@ -29,37 +29,37 @@ public trait StepPolicy {
 
 public AddModPolicy satisfies MixPolicy {
     machine mix(
-        acc: u64,
+        accumulator: u64,
         elem: u64
     ) -> u64
-        requires acc <= 1000000 && elem <= 10000
+        requires accumulator <= 1000000 && elem <= 10000
         ensures result <= 1000000
         terminates? {
-        (acc + elem) % 999983
+        (accumulator + elem) % 999983
     }
 }
 
 public WeightedPolicy satisfies MixPolicy {
     machine mix(
-        acc: u64,
+        accumulator: u64,
         elem: u64
     ) -> u64
-        requires acc <= 1000000 && elem <= 10000
+        requires accumulator <= 1000000 && elem <= 10000
         ensures result <= 1000000
         terminates? {
-        ((acc * 3) + (elem * 7) + 11) % 999983
+        ((accumulator * 3) + (elem * 7) + 11) % 999983
     }
 }
 
 public XorFoldPolicy satisfies MixPolicy {
     machine mix(
-        acc: u64,
+        accumulator: u64,
         elem: u64
     ) -> u64
-        requires acc <= 1000000 && elem <= 10000
+        requires accumulator <= 1000000 && elem <= 10000
         ensures result <= 1000000
         terminates? {
-        ((acc ^ elem) % 999900) + 17
+        ((accumulator ^ elem) % 999900) + 17
     }
 }
 
@@ -123,139 +123,139 @@ public data Ring16<T [copy]> [copy]
 }
 
 public machine ring8_push<T [copy]>(
-    r: @mutable Ring8<T>,
+    range_value: @mutable Ring8<T>,
     item: T
 )
     terminates? {
-    let idx: u64 = r.count;
-    transition idx < 8 {
-        true -> put(r, idx, item),
+    let index: u64 = range_value.count;
+    transition index < 8 {
+        true -> put(range_value, index, item),
         false -> {}
     }
 
     machine put(
-        r: @mutable Ring8<T>,
-        idx: u64,
+        range_value: @mutable Ring8<T>,
+        index: u64,
         item: T
     )
-        requires idx < 8
+        requires index < 8
         terminates? {
-        r.slots[idx] = item;
-        r.count = idx + 1;
+        range_value.slots[index] = item;
+        range_value.count = index + 1;
     }
 }
 
 public machine ring16_push<T [copy]>(
-    r: @mutable Ring16<T>,
+    range_value: @mutable Ring16<T>,
     item: T
 )
     terminates? {
-    let idx: u64 = r.count;
-    transition idx < 16 {
-        true -> put(r, idx, item),
+    let index: u64 = range_value.count;
+    transition index < 16 {
+        true -> put(range_value, index, item),
         false -> {}
     }
 
     machine put(
-        r: @mutable Ring16<T>,
-        idx: u64,
+        range_value: @mutable Ring16<T>,
+        index: u64,
         item: T
     )
-        requires idx < 16
+        requires index < 16
         terminates? {
-        r.slots[idx] = item;
-        r.count = idx + 1;
+        range_value.slots[index] = item;
+        range_value.count = index + 1;
     }
 }
 
 public machine pair_swap<A [copy], B [copy]>(
-    p: Pair<A, B>
+    position: Pair<A, B>
 ) -> Pair<B, A>
     terminates? {
-    Pair { first: p.second, second: p.first }
+    Pair { first: position.second, second: position.first }
 }
 
 public machine triple_rotate<A [copy], B [copy], C [copy]>(
-    t: Triple<A, B, C>
+    target: Triple<A, B, C>
 ) -> Triple<B, C, A>
     terminates? {
-    Triple { a: t.b, b: t.c, c: t.a }
+    Triple { a: target.b, b: target.c, c: target.a }
 }
 
 public machine fold_ring8<const P: MixPolicy, const W: StepPolicy>(
-    r: @Ring8<u64>,
+    range_value: @Ring8<u64>,
     seed: u64
 ) -> u64
     requires seed <= 1000000
     ensures result <= 1000000
     terminates? {
-    walk(r, 0, seed)
+    walk(range_value, 0, seed)
 
     machine walk(
-        r: @Ring8<u64>,
-        i: u64,
-        acc: u64
+        range_value: @Ring8<u64>,
+        index: u64,
+        accumulator: u64
     ) -> u64
-        requires i <= r.count && acc <= 1000000
+        requires index <= range_value.count && accumulator <= 1000000
         ensures result <= 1000000
         terminates? {
-        transition i < r.count {
-            true -> step(r, i, acc),
-            false -> acc
+        transition index < range_value.count {
+            true -> step(range_value, index, accumulator),
+            false -> accumulator
         }
     }
 
     machine step(
-        r: @Ring8<u64>,
-        i: u64,
-        acc: u64
+        range_value: @Ring8<u64>,
+        index: u64,
+        accumulator: u64
     ) -> u64
-        requires i < r.count && acc <= 1000000
+        requires index < range_value.count && accumulator <= 1000000
         ensures result <= 1000000
         terminates? {
-        let elem: u64 = (r.slots[i] % 9000) + W::step_weight(i);
-        let next: u64 = P::mix(acc, elem);
+        let elem: u64 = (range_value.slots[index] % 9000) + W::step_weight(index);
+        let next: u64 = P::mix(accumulator, elem);
         transition {
-            _ -> walk(r, i + 1, next)
+            _ -> walk(range_value, index + 1, next)
         }
     }
 }
 
 public machine fold_ring16<const P: MixPolicy, const W: StepPolicy>(
-    r: @Ring16<u64>,
+    range_value: @Ring16<u64>,
     seed: u64
 ) -> u64
     requires seed <= 1000000
     ensures result <= 1000000
     terminates? {
-    walk(r, 0, seed)
+    walk(range_value, 0, seed)
 
     machine walk(
-        r: @Ring16<u64>,
-        i: u64,
-        acc: u64
+        range_value: @Ring16<u64>,
+        index: u64,
+        accumulator: u64
     ) -> u64
-        requires i <= r.count && acc <= 1000000
+        requires index <= range_value.count && accumulator <= 1000000
         ensures result <= 1000000
         terminates? {
-        transition i < r.count {
-            true -> step(r, i, acc),
-            false -> acc
+        transition index < range_value.count {
+            true -> step(range_value, index, accumulator),
+            false -> accumulator
         }
     }
 
     machine step(
-        r: @Ring16<u64>,
-        i: u64,
-        acc: u64
+        range_value: @Ring16<u64>,
+        index: u64,
+        accumulator: u64
     ) -> u64
-        requires i < r.count && acc <= 1000000
+        requires index < range_value.count && accumulator <= 1000000
         ensures result <= 1000000
         terminates? {
-        let elem: u64 = (r.slots[i] % 9000) + W::step_weight(i);
-        let next: u64 = P::mix(acc, elem);
+        let elem: u64 = (range_value.slots[index] % 9000) + W::step_weight(index);
+        let next: u64 = P::mix(accumulator, elem);
         transition {
-            _ -> walk(r, i + 1, next)
+            _ -> walk(range_value, index + 1, next)
         }
     }
 }
@@ -275,8 +275,8 @@ public machine main()
     ring16_push::<u64>(@mutable r16, 404);
 
     // Exercise generic data containers and polymorphic tuple rotations across distinct types.
-    let p1: Pair<u64, u32> = Pair { first: 100, second: 5 };
-    let sw1: Pair<u32, u64> = pair_swap::<u64, u32>(p1);
+    let second_param: Pair<u64, u32> = Pair { first: 100, second: 5 };
+    let sw1: Pair<u32, u64> = pair_swap::<u64, u32>(second_param);
     let back1: Pair<u64, u32> = pair_swap::<u32, u64>(sw1);
     mutable rp: Ring8<Pair<u64, u32>>;
     ring8_push::<Pair<u64, u32>>(@mutable rp, back1);

@@ -31,25 +31,25 @@ machine require_true(
 }
 
 machine bytes_eq(
-    a: @[u8],
-    b: @[u8]
+    left_slice: @[u8],
+    bytes: @[u8]
 ) -> bool8 {
-    transition a.length != b.length {
+    transition left_slice.length != bytes.length {
         true -> false,
-        _ -> walk(a, b, 0u64)
+        _ -> walk(left_slice, bytes, 0u64)
     }
 
     machine walk(
-        x: @[u8],
-        y: @[u8],
-        idx: u64
+        first_value: @[u8],
+        second_value: @[u8],
+        index: u64
     ) -> bool8
-        requires x.length == y.length && idx <= x.length
-        terminates by x.length - idx {
-        transition idx < x.length {
+        requires first_value.length == second_value.length && index <= first_value.length
+        terminates by first_value.length - index {
+        transition index < first_value.length {
             true ->
-                match x[idx] == y[idx] {
-                    true -> walk(x, y, idx + 1u64),
+                match first_value[index] == second_value[index] {
+                    true -> walk(first_value, second_value, index + 1u64),
                     _ -> false
                 },
             _ -> true
@@ -129,72 +129,12 @@ machine test_leaf_build_commitment_matches_v5()
     crashes? Trap {
     let body: @[u8] = "machine build(builder: @mutable BuildPlan) { builder.product = BuildProduct::Package { name: \"arch\" }; }";
     let root: [u8; 32] = [
-        9u8,
-        9u8,
-        9u8,
-        9u8,
-        9u8,
-        9u8,
-        9u8,
-        9u8,
-        9u8,
-        9u8,
-        9u8,
-        9u8,
-        9u8,
-        9u8,
-        9u8,
-        9u8,
-        9u8,
-        9u8,
-        9u8,
-        9u8,
-        9u8,
-        9u8,
-        9u8,
-        9u8,
-        9u8,
-        9u8,
-        9u8,
-        9u8,
-        9u8,
-        9u8,
-        9u8,
-        9u8
+        9u8, 9u8, 9u8, 9u8, 9u8, 9u8, 9u8, 9u8, 9u8, 9u8, 9u8, 9u8, 9u8, 9u8, 9u8, 9u8, 9u8, 9u8, 9u8, 9u8, 9u8, 9u8, 9u8, 9u8, 9u8, 9u8, 9u8, 9u8, 9u8, 9u8,
+        9u8, 9u8
     ];
     let expected_selected: [u8; 32] = [
-        128u8,
-        184u8,
-        19u8,
-        235u8,
-        199u8,
-        174u8,
-        17u8,
-        127u8,
-        155u8,
-        196u8,
-        35u8,
-        169u8,
-        145u8,
-        176u8,
-        97u8,
-        81u8,
-        170u8,
-        12u8,
-        45u8,
-        43u8,
-        234u8,
-        209u8,
-        169u8,
-        248u8,
-        214u8,
-        4u8,
-        69u8,
-        226u8,
-        87u8,
-        135u8,
-        129u8,
-        54u8
+        128u8, 184u8, 19u8, 235u8, 199u8, 174u8, 17u8, 127u8, 155u8, 196u8, 35u8, 169u8, 145u8, 176u8, 97u8, 81u8, 170u8, 12u8, 45u8, 43u8, 234u8, 209u8, 169u8,
+        248u8, 214u8, 4u8, 69u8, 226u8, 87u8, 135u8, 129u8, 54u8
     ];
     mutable enc: |dde|::DomainDigestEncoder;
     mutable units: [|sp|::ConsumedSourceUnitRow; 1];
@@ -236,11 +176,11 @@ machine test_checked_build_files_in_canonical_order()
     satisfies CheckedUnitsTests::run
     crashes? Trap {
     let key: |provenance|::PackageKeyIdentity = |provenance|::PackageKeyIdentity { digest: |dde|::content_identity("root") };
-    let a: |custody|::SourceFile = base_file(key);
-    mutable b: |custody|::SourceFile = a;
-    b.path = |custody|::TextSpan { start: 13, len: 8 };
-    b.source.start = 21;
-    mutable prelude: |custody|::SourceFile = a;
+    let left: |custody|::SourceFile = base_file(key);
+    mutable right: |custody|::SourceFile = left;
+    right.path = |custody|::TextSpan { start: 13, len: 8 };
+    right.source.start = 21;
+    mutable prelude: |custody|::SourceFile = left;
     prelude.origin = |custody|::SOURCE_ORIGIN_TOOLCHAIN;
     prelude.path = |custody|::TextSpan { start: 32, len: 15 };
     prelude.has_package_identity = false;
@@ -251,8 +191,8 @@ machine test_checked_build_files_in_canonical_order()
     library.origin = |custody|::SOURCE_ORIGIN_TOOLCHAIN_LIBRARY;
     mutable contract: |custody|::SourceFile = library;
     contract.origin = |custody|::SOURCE_ORIGIN_TOOLCHAIN_CONTRACT;
-    let files: [|custody|::SourceFile; 6] = [contract, a, library, prelude, b, a];
-    let ordered: [|custody|::SourceFile; 5] = [b, a, prelude, library, contract];
+    let files: [|custody|::SourceFile; 6] = [contract, left, library, prelude, right, left];
+    let ordered: [|custody|::SourceFile; 5] = [right, left, prelude, library, contract];
     mutable units: [|sp|::ConsumedSourceUnitRow; 5];
     mutable segments: [|sp|::SegmentSpan; 8];
     let first: |sc|::ConsumptionCommitmentResult = checked_digest(key, @files[..], @mutable units[..], @mutable segments[..]);
@@ -260,49 +200,19 @@ machine test_checked_build_files_in_canonical_order()
     // Rust source-provenance sorts and hashes these five distinct records
     // in the v5 frame for one package, no selected entries and no edges.
     let expected: [u8; 32] = [
-        71u8,
-        216u8,
-        32u8,
-        119u8,
-        213u8,
-        185u8,
-        43u8,
-        226u8,
-        73u8,
-        175u8,
-        217u8,
-        48u8,
-        199u8,
-        119u8,
-        149u8,
-        80u8,
-        46u8,
-        217u8,
-        125u8,
-        218u8,
-        83u8,
-        194u8,
-        33u8,
-        121u8,
-        127u8,
-        46u8,
-        106u8,
-        155u8,
-        195u8,
-        189u8,
-        64u8,
-        182u8
+        71u8, 216u8, 32u8, 119u8, 213u8, 185u8, 43u8, 226u8, 73u8, 175u8, 217u8, 48u8, 199u8, 119u8, 149u8, 80u8, 46u8, 217u8, 125u8, 218u8, 83u8, 194u8, 33u8,
+        121u8, 127u8, 46u8, 106u8, 155u8, 195u8, 189u8, 64u8, 182u8
     ];
     require_true(bytes_eq(@first.digest[..], @expected[..]));
-    check_custody_encoding(b, units[0], @segments[..]);
-    check_custody_encoding(a, units[1], @segments[..]);
+    check_custody_encoding(right, units[0], @segments[..]);
+    check_custody_encoding(left, units[1], @segments[..]);
     check_custody_encoding(prelude, units[2], @segments[..]);
     check_custody_encoding(library, units[3], @segments[..]);
     check_custody_encoding(contract, units[4], @segments[..]);
     let second: |sc|::ConsumptionCommitmentResult = checked_digest(key, @ordered[..], @mutable units[..], @mutable segments[..]);
     require_true(second.status == |sc|::CONSUMPTION_OK && bytes_eq(@first.digest[..], @second.digest[..]));
-    b.source.start = 12;
-    let changed: [|custody|::SourceFile; 5] = [b, a, prelude, library, contract];
+    right.source.start = 12;
+    let changed: [|custody|::SourceFile; 5] = [right, left, prelude, library, contract];
     let third: |sc|::ConsumptionCommitmentResult = checked_digest(key, @changed[..], @mutable units[..], @mutable segments[..]);
     require_true(third.status == |sc|::CONSUMPTION_OK && !bytes_eq(@first.digest[..], @third.digest[..]));
 }
@@ -311,40 +221,40 @@ machine test_checked_build_file_refusals()
     satisfies CheckedUnitsTests::run
     crashes? Trap {
     let key: |provenance|::PackageKeyIdentity = |provenance|::PackageKeyIdentity { digest: |dde|::content_identity("root") };
-    let a: |custody|::SourceFile = base_file(key);
-    mutable files: [|custody|::SourceFile; 2] = [a, a];
+    let left: |custody|::SourceFile = base_file(key);
+    mutable files: [|custody|::SourceFile; 2] = [left, left];
     mutable units: [|sp|::ConsumedSourceUnitRow; 2];
     mutable segments: [|sp|::SegmentSpan; 4];
     files[1].source.start = 21;
     require_true(checked_digest(key, @files[..], @mutable units[..], @mutable segments[..]).status == |sc|::CONSUMPTION_ERR_DUPLICATE_COORDINATE);
     require_true(checked_digest(key, @files[..1], @mutable units[..0], @mutable segments[..]).status != |sc|::CONSUMPTION_OK);
     require_true(checked_digest(key, @files[..1], @mutable units[..], @mutable segments[..1]).status != |sc|::CONSUMPTION_OK);
-    files[1] = a;
+    files[1] = left;
     files[1].has_package_identity = false;
     require_true(checked_digest(key, @files[..], @mutable units[..], @mutable segments[..]).status != |sc|::CONSUMPTION_OK);
-    files[1] = a;
+    files[1] = left;
     files[1].package_identity.digest = |dde|::content_identity("foreign");
     require_true(checked_digest(key, @files[..], @mutable units[..], @mutable segments[..]).status != |sc|::CONSUMPTION_OK);
-    files[1] = a;
+    files[1] = left;
     files[1].path = |custody|::TextSpan { start: 22, len: 10 };
     require_true(checked_digest(key, @files[..], @mutable units[..], @mutable segments[..]).status != |sc|::CONSUMPTION_OK);
-    files[1] = a;
+    files[1] = left;
     files[1].path = |custody|::TextSpan { start: 62, len: 11 };
     require_true(checked_digest(key, @files[..], @mutable units[..], @mutable segments[..]).status != |sc|::CONSUMPTION_OK);
-    files[1] = a;
+    files[1] = left;
     files[1].path = |custody|::TextSpan { start: 32, len: 15 };
     files[1].origin = |custody|::SOURCE_ORIGIN_TOOLCHAIN_LIBRARY;
     require_true(checked_digest(key, @files[..], @mutable units[..], @mutable segments[..]).status != |sc|::CONSUMPTION_OK);
-    files[1] = a;
+    files[1] = left;
     files[1].source.len = 18446744073709551615u64;
     require_true(checked_digest(key, @files[..], @mutable units[..], @mutable segments[..]).status == |sc|::CONSUMPTION_ERR_INVALID_SPAN);
-    files[1] = a;
+    files[1] = left;
     files[1].resolution_stratum = |custody|::STRATUM_DEP_ACTIVATION_EXT;
     require_true(checked_digest(key, @files[..], @mutable units[..], @mutable segments[..]).status != |sc|::CONSUMPTION_OK);
-    files[1] = a;
+    files[1] = left;
     files[1].dependency_scope = |provenance|::DEP_SCOPE_PRODUCT;
     require_true(checked_digest(key, @files[..], @mutable units[..], @mutable segments[..]).status != |sc|::CONSUMPTION_OK);
-    files[1] = a;
+    files[1] = left;
     files[1].origin = 99u8;
     require_true(checked_digest(key, @files[..], @mutable units[..], @mutable segments[..]).status != |sc|::CONSUMPTION_OK);
 }

@@ -8,9 +8,9 @@ machine compute_local(
 ) -> i32
     requires lhs >= 30u8 && lhs <= 80u8 && rhs >= 40u8 && rhs <= 120u8 {
     let sum: u8 = lhs + rhs;
-    let s: u8 = sum;
-    let headroom: u8 = 180u8 - s;
-    let margin: u8 = s - 70u8;
+    let slice: u8 = sum;
+    let headroom: u8 = 180u8 - slice;
+    let margin: u8 = slice - 70u8;
     let total: u8 = headroom + margin;
     match total == 110u8 {
         true -> 0i32,

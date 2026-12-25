@@ -197,12 +197,12 @@ machine evaluate(
 }
 
 machine difference(
-    a: i32 in |numeric_policy|::Saturating,
-    b: i32 in |numeric_policy|::Saturating
+    left: i32 in |numeric_policy|::Saturating,
+    right: i32 in |numeric_policy|::Saturating
 ) -> i32 in |numeric_policy|::Saturating {
-    transition a > b {
-        true -> result(a - b),
-        false -> result(b - a)
+    transition left > right {
+        true -> result(left - right),
+        false -> result(right - left)
     }
 
     machine result(

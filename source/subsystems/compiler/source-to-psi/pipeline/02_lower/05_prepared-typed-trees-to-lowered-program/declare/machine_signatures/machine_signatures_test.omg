@@ -45,9 +45,9 @@ public machine test_static_requirement_admission_and_owner_first_retain()
         |csig|::RetainedView { owner: 0u64, sig_id: 0u64 },
         |csig|::RetainedView { owner: 0u64, sig_id: 0u64 }
     ];
-    let r1: |csig|::RetainResult = |csig|::retain_signature_view_insert(@mutable views[..], 0u64, 10u64, 100u64);
-    assert_true(r1.inserted && r1.new_len == 1u64);
-    let r2: |csig|::RetainResult = |csig|::retain_signature_view_insert(@mutable views[..], r1.new_len, 10u64, 100u64);
+    let second_value: |csig|::RetainResult = |csig|::retain_signature_view_insert(@mutable views[..], 0u64, 10u64, 100u64);
+    assert_true(second_value.inserted && second_value.new_len == 1u64);
+    let r2: |csig|::RetainResult = |csig|::retain_signature_view_insert(@mutable views[..], second_value.new_len, 10u64, 100u64);
     assert_true(!r2.inserted && r2.new_len == 1u64);
     let r3: |csig|::RetainResult = |csig|::retain_signature_view_insert(@mutable views[..], r2.new_len, 20u64, 100u64);
     assert_true(r3.inserted && r3.new_len == 2u64);
@@ -106,7 +106,7 @@ public machine test_enclosing_const_binder_gating_and_remap()
             named_by_binder: true
         }
     ];
-    let res: |csig|::EnclosingBindersResult = |csig|::collect_enclosing_const_binders(
+    let outcome: |csig|::EnclosingBindersResult = |csig|::collect_enclosing_const_binders(
         true,
         5u64,
         true,
@@ -117,7 +117,7 @@ public machine test_enclosing_const_binder_gating_and_remap()
         1u64,
         1u64
     );
-    assert_true(!res.skipped_conformance_lookup && res.new_rigid_len == 2u64 && res.enclosing_count == 1u64);
+    assert_true(!outcome.skipped_conformance_lookup && outcome.new_rigid_len == 2u64 && outcome.enclosing_count == 1u64);
     assert_true(rigid[1u64].symbol == 22u64);
 
     // Remap bound scalar value IDs.
@@ -206,9 +206,9 @@ public machine test_machine_signatures_entrypoints_wiring()
     satisfies Stage05MachineSignaturesTests::run
     crashes? Trap {
     mutable views: [|csig|::RetainedView; 4];
-    let r1: |csig|::RetainResult = |entry|::retain_signature_view_insert(@mutable views[..], 0u64, 10u64, 100u64);
-    let r2: |csig|::RetainResult = |entry|::retain_signature_view_insert(@mutable views[..], r1.new_len, 10u64, 100u64);
-    assert_true(r1.inserted && (r1.new_len == 1u64) && !r2.inserted && (r2.new_len == 1u64));
+    let second_value: |csig|::RetainResult = |entry|::retain_signature_view_insert(@mutable views[..], 0u64, 10u64, 100u64);
+    let r2: |csig|::RetainResult = |entry|::retain_signature_view_insert(@mutable views[..], second_value.new_len, 10u64, 100u64);
+    assert_true(second_value.inserted && (second_value.new_len == 1u64) && !r2.inserted && (r2.new_len == 1u64));
 
     let scope: [|msig|::ScopeBinding; 2] = [
         |msig|::ScopeBinding { symbol: 1u64, val_kind: |msig|::VAL_CONCRETE, val_id: 10u64 },
@@ -221,70 +221,70 @@ machine init_200_params_and_alt_args(
     params: @mutable [|msig|::MachineParam],
     alt_args: @mutable [|msig|::AltArg],
     app_args: @mutable [|msig|::ScopeBinding],
-    idx: u64
+    index: u64
 )
     requires params.length == 200u64
     requires alt_args.length == 200u64
     requires app_args.length == 200u64
-    requires idx <= 200u64
-    terminates by 200u64 - idx {
-    match idx >= 200u64 {
+    requires index <= 200u64
+    terminates by 200u64 - index {
+    match index >= 200u64 {
         true -> {},
         false -> {
-            params[idx] = |msig|::MachineParam {
-                symbol: idx + 1000u64,
+            params[index] = |msig|::MachineParam {
+                symbol: index + 1000u64,
                 kind: |msig|::PARAM_TYPE,
-                requires_unqualified: (idx & 1u64) == 1u64
+                requires_unqualified: (index & 1u64) == 1u64
             };
-            let alt_kind: u64 = match idx % 4u64 {
+            let alt_kind: u64 = match index % 4u64 {
                 0u64 -> |msig|::ALT_SOURCE,
                 1u64 -> |msig|::ALT_CARRIER_FIXED,
                 2u64 -> |msig|::ALT_CARRIER_UNBOUNDED,
                 _ -> |msig|::ALT_CARRIER_OTHER
             };
-            alt_args[idx] = |msig|::AltArg { kind: alt_kind, val_or_ref: idx + 5000u64 };
-            app_args[idx] = |msig|::ScopeBinding { symbol: 0u64, val_kind: |msig|::VAL_CONCRETE, val_id: idx };
-            init_200_params_and_alt_args(params, alt_args, app_args, idx + 1u64)
+            alt_args[index] = |msig|::AltArg { kind: alt_kind, val_or_ref: index + 5000u64 };
+            app_args[index] = |msig|::ScopeBinding { symbol: 0u64, val_kind: |msig|::VAL_CONCRETE, val_id: index };
+            init_200_params_and_alt_args(params, alt_args, app_args, index + 1u64)
         }
     }
 }
 
 machine init_100_outer_scope(
     outer: @mutable [|msig|::ScopeBinding],
-    idx: u64
+    index: u64
 )
     requires outer.length == 100u64
-    requires idx <= 100u64
-    terminates by 100u64 - idx {
-    match idx >= 100u64 {
+    requires index <= 100u64
+    terminates by 100u64 - index {
+    match index >= 100u64 {
         true -> {},
         false -> {
             // 0..24 duplicate symbols from params (1000..1024), 25..49 non-rigid concrete (skipped), 50..99 fresh rigid (50 added).
-            let sym: u64 = match idx < 25u64 {
-                true -> idx + 1000u64,
-                false -> idx + 2000u64
+            let sym: u64 = match index < 25u64 {
+                true -> index + 1000u64,
+                false -> index + 2000u64
             };
-            let vk: u64 = match idx >= 25u64 && idx < 50u64 {
+            let vk: u64 = match index >= 25u64 && index < 50u64 {
                 true -> |msig|::VAL_CONCRETE,
                 false -> |msig|::VAL_RIGID
             };
-            outer[idx] = |msig|::ScopeBinding { symbol: sym, val_kind: vk, val_id: idx };
-            init_100_outer_scope(outer, idx + 1u64)
+            outer[index] = |msig|::ScopeBinding { symbol: sym, val_kind: vk, val_id: index };
+            init_100_outer_scope(outer, index + 1u64)
         }
     }
 }
 
 machine poison_seen_slots(
     slots: @mutable [u32],
-    idx: u64
+    index: u64
 )
-    requires idx <= slots.length
-    terminates by slots.length - idx {
-    match idx >= slots.length {
+    requires index <= slots.length
+    terminates by slots.length - index {
+    match index >= slots.length {
         true -> {},
         false -> {
-            slots[idx] = 0xfeedfaceu32;
-            poison_seen_slots(slots, idx + 1u64)
+            slots[index] = 0xfeedfaceu32;
+            poison_seen_slots(slots, index + 1u64)
         }
     }
 }

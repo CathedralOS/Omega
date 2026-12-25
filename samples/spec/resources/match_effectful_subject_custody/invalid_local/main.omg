@@ -7,7 +7,8 @@ use {omega}/language/core/types/reflect.omg;
 data Counter {
     count: u64 in |numeric_policy|::Wrapping;
 }
-data Token < 'c > access |layout|::DroppedBy<|reflect|::callable(drop_token)> {
+data Token<'c>
+    access |layout|::DroppedBy<|reflect|::callable(drop_token)> {
     counter: @'c mutable Counter;
     mark: u64;
 }
@@ -37,14 +38,14 @@ machine refill<'c>(
 }
 
 machine exercise(
-    a: @mutable Counter,
-    b: @mutable Counter,
-    c: @mutable Counter,
+    left: @mutable Counter,
+    right: @mutable Counter,
+    count: @mutable Counter,
     flag: bool8
 ) -> u64 {
-    mutable slot: Token = Token { counter: a, mark: 11 };
-    let other: Token = Token { counter: b, mark: 13 };
-    let held: Token = match refill(@mutable slot, c, flag) {
+    mutable slot: Token = Token { counter: left, mark: 11 };
+    let other: Token = Token { counter: right, mark: 13 };
+    let held: Token = match refill(@mutable slot, count, flag) {
         true -> relay(slot),
         false -> relay(other)
     };
@@ -54,15 +55,15 @@ machine exercise(
 
 machine main()
     crashes? Trap {
-    mutable a1: Counter = Counter { count: 0 as + |numeric_policy|::Wrapping };
+    mutable second_arg: Counter = Counter { count: 0 as + |numeric_policy|::Wrapping };
     mutable b1: Counter = Counter { count: 0 as + |numeric_policy|::Wrapping };
     mutable c1: Counter = Counter { count: 0 as + |numeric_policy|::Wrapping };
     mutable a2: Counter = Counter { count: 0 as + |numeric_policy|::Wrapping };
     mutable b2: Counter = Counter { count: 0 as + |numeric_policy|::Wrapping };
     mutable c2: Counter = Counter { count: 0 as + |numeric_policy|::Wrapping };
-    let m1: u64 = exercise(@mutable a1, @mutable b1, @mutable c1, true);
+    let m1: u64 = exercise(@mutable second_arg, @mutable b1, @mutable c1, true);
     let m2: u64 = exercise(@mutable a2, @mutable b2, @mutable c2, false);
-    transition m1 == 40 && a1.count == 11 && b1.count == 13 && c1.count == 40 && m2 == 40 && a2.count == 11 && b2.count == 40 && c2.count == 5 {
+    transition m1 == 40 && second_arg.count == 11 && b1.count == 13 && c1.count == 40 && m2 == 40 && a2.count == 11 && b2.count == 40 && c2.count == 5 {
         true -> done(),
         _ -> bad()
     }

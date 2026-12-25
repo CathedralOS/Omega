@@ -608,10 +608,10 @@ public machine test_linux_topology_allowlist_and_fd_slots()
     require_true(first.succeeded && second.succeeded && first.file_descriptor != second.file_descriptor);
 
     // Reads cap at LINUX_TOPOLOGY_READ_BYTES (4096) and advance offset cleanly.
-    let r1: |topo|::LinuxTopologyReadResult = |topo|::linux_topology_read_slot(@mutable slots[..], 4u64, first.file_descriptor, 8192u64);
+    let second_value: |topo|::LinuxTopologyReadResult = |topo|::linux_topology_read_slot(@mutable slots[..], 4u64, first.file_descriptor, 8192u64);
     let r2: |topo|::LinuxTopologyReadResult = |topo|::linux_topology_read_slot(@mutable slots[..], 4u64, first.file_descriptor, 8192u64);
     let r3: |topo|::LinuxTopologyReadResult = |topo|::linux_topology_read_slot(@mutable slots[..], 4u64, first.file_descriptor, 8192u64);
-    require_true(r1.is_valid && r1.start_offset == 0u64 && r1.bytes_read == 4096u64);
+    require_true(second_value.is_valid && second_value.start_offset == 0u64 && second_value.bytes_read == 4096u64);
     require_true(r2.is_valid && r2.start_offset == 4096u64 && r2.bytes_read == 904u64);
     require_true(r3.is_valid && r3.start_offset == 5000u64 && r3.bytes_read == 0u64);
 
@@ -1140,38 +1140,8 @@ public machine test_program_launch_grant_search_pin_writeback_and_outcomes()
 
     // 2. verify_pinned_executable_before_launch positive and negative twins.
     let digest_a: [u8; 32] = [
-        1u8,
-        2u8,
-        3u8,
-        4u8,
-        5u8,
-        6u8,
-        7u8,
-        8u8,
-        9u8,
-        10u8,
-        11u8,
-        12u8,
-        13u8,
-        14u8,
-        15u8,
-        16u8,
-        17u8,
-        18u8,
-        19u8,
-        20u8,
-        21u8,
-        22u8,
-        23u8,
-        24u8,
-        25u8,
-        26u8,
-        27u8,
-        28u8,
-        29u8,
-        30u8,
-        31u8,
-        32u8
+        1u8, 2u8, 3u8, 4u8, 5u8, 6u8, 7u8, 8u8, 9u8, 10u8, 11u8, 12u8, 13u8, 14u8, 15u8, 16u8, 17u8, 18u8, 19u8, 20u8, 21u8, 22u8, 23u8, 24u8, 25u8, 26u8, 27u8,
+        28u8, 29u8, 30u8, 31u8, 32u8
     ];
     mutable digest_b: [u8; 32] = digest_a;
     require_true(|plp|::verify_pinned_executable_before_launch(true, 10u64, 20u64, 10u64, 20u64, @digest_a[..], @digest_b[..]) == |plp|::PIN_VERIFY_OK);
@@ -1894,22 +1864,7 @@ public machine test_clock_selector_poll_timespec_and_windows_word_codecs()
     require_true(dec_ok.status == |clk|::TIMESPEC_STATUS_OK && dec_ok.duration_nanoseconds == 5000000123u64);
     // Negative seconds (-1i64 = 0xFF*8): Linux returns -22 (EINVAL), Darwin rejects.
     let neg_ts: [u8; 16] = [
-        255u8,
-        255u8,
-        255u8,
-        255u8,
-        255u8,
-        255u8,
-        255u8,
-        255u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8
+        255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8
     ];
     let dec_lx_neg: |clk|::TimespecDurationResult = |clk|::decode_clock_timespec_bytes(|clk|::CLOCK_NAMESPACE_LINUX, @neg_ts[..]);
     require_true(dec_lx_neg.status == |clk|::TIMESPEC_STATUS_LINUX_EINVAL && dec_lx_neg.linux_status_code == -22i64);
@@ -2760,19 +2715,19 @@ public machine test_windows_stdio_and_descriptor_io_admission()
 }
 
 machine fill_repeating_a_slash_loop(
-    buf: @mutable [u8],
-    pos: u64
+    buffer: @mutable [u8],
+    position: u64
 )
-    requires pos <= buf.length
-    terminates by buf.length - pos {
-    transition (pos >= buf.length) {
+    requires position <= buffer.length
+    terminates by buffer.length - position {
+    transition (position >= buffer.length) {
         true -> {},
         false -> {
-            buf[pos] = match pos % 2u64 == 0u64 {
+            buffer[position] = match position % 2u64 == 0u64 {
                 true -> 97u8,
                 false -> 47u8
             };
-            fill_repeating_a_slash_loop(buf, pos + 1u64)
+            fill_repeating_a_slash_loop(buffer, position + 1u64)
         }
     }
 }

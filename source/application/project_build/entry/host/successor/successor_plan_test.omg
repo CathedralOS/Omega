@@ -1467,10 +1467,10 @@ public machine test_child_provider_and_native_requests_require_returned_accounti
 machine capture_time_import(
     table: @mutable |ceilings|::Table
 ) -> bool8 {
-    let src: @[u8] = "use {system}/time/time_host.omg;";
+    let source: @[u8] = "use {system}/time/time_host.omg;";
     let members: [|ids|::Identifier; 2] = [name(13, 17), name(18, 27)];
-    let items: [|imports|::Row; 1] = [|imports|::declared(name(5, 11), 0, 2, 1, members[1], |rel|::SyntaxSourceSpan { source_id: 0, span: |rel|::SyntaxSpan { start: 0, end: src.length as u32 } })];
-    |services|::capture(src, @items[..], @members[..], table, 0)
+    let items: [|imports|::Row; 1] = [|imports|::declared(name(5, 11), 0, 2, 1, members[1], |rel|::SyntaxSourceSpan { source_id: 0, span: |rel|::SyntaxSpan { start: 0, end: source.length as u32 } })];
+    |services|::capture(source, @items[..], @members[..], table, 0)
 
     machine name(
         start: u64,

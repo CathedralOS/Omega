@@ -27,21 +27,21 @@ machine require_true(
 }
 
 machine slice_eq(
-    a: @[u8],
-    b: @[u8],
-    idx: u64
+    left_slice: @[u8],
+    bytes: @[u8],
+    index: u64
 ) -> bool8
-    requires idx <= a.length
-    terminates by a.length - idx {
-    transition a.length != b.length {
+    requires index <= left_slice.length
+    terminates by left_slice.length - index {
+    transition left_slice.length != bytes.length {
         true -> false,
         false -> {
-            transition idx < a.length {
+            transition index < left_slice.length {
                 false -> true,
                 true -> {
-                    transition a[idx] == b[idx] {
+                    transition left_slice[index] == bytes[index] {
                         false -> false,
-                        true -> slice_eq(a, b, idx + 1u64)
+                        true -> slice_eq(left_slice, bytes, index + 1u64)
                     }
                 }
             }
@@ -55,17 +55,7 @@ public machine test_roundtrip_empty_and_multi_args()
     let rsp: u64 = 140737488355328u64; // 0x8000_0000_0000 (16-byte aligned)
     // Pool: "omega" (0..5), "--flag" (5..11)
     let pool: [u8; 11] = [
-        111u8,
-        109u8,
-        101u8,
-        103u8,
-        97u8,
-        45u8,
-        45u8,
-        102u8,
-        108u8,
-        97u8,
-        103u8
+        111u8, 109u8, 101u8, 103u8, 97u8, 45u8, 45u8, 102u8, 108u8, 97u8, 103u8
     ];
     let spans: [|la|::ArgSpan; 3] = [
         |la|::ArgSpan { start: 0u64, len: 5u64 },
@@ -83,13 +73,13 @@ public machine test_roundtrip_empty_and_multi_args()
     let parsed: |la|::ParseStackResult = |la|::parse_initial_stack(rsp, @stack[0..54], @mutable parsed_ranges[..]);
     require_true(parsed.err == |la|::ELF_ARGS_OK && parsed.argc == 3u64);
 
-    let a0: |la|::ArgLookupResult = |la|::argument_span(parsed.argc, @parsed_ranges[..], 0u64);
-    let a1: |la|::ArgLookupResult = |la|::argument_span(parsed.argc, @parsed_ranges[..], 1u64);
+    let first_arg: |la|::ArgLookupResult = |la|::argument_span(parsed.argc, @parsed_ranges[..], 0u64);
+    let second_arg: |la|::ArgLookupResult = |la|::argument_span(parsed.argc, @parsed_ranges[..], 1u64);
     let a2: |la|::ArgLookupResult = |la|::argument_span(parsed.argc, @parsed_ranges[..], 2u64);
     let a3: |la|::ArgLookupResult = |la|::argument_span(parsed.argc, @parsed_ranges[..], 3u64);
-    require_true(a0.err == |la|::ELF_ARGS_OK && a0.span.start == 40u64 && a0.span.len == 5u64);
+    require_true(first_arg.err == |la|::ELF_ARGS_OK && first_arg.span.start == 40u64 && first_arg.span.len == 5u64);
     require_true(slice_eq(@stack[40..45], @pool[0..5], 0u64));
-    require_true(a1.err == |la|::ELF_ARGS_OK && a1.span.start == 46u64 && a1.span.len == 0u64);
+    require_true(second_arg.err == |la|::ELF_ARGS_OK && second_arg.span.start == 46u64 && second_arg.span.len == 0u64);
     require_true(a2.err == |la|::ELF_ARGS_OK && a2.span.start == 47u64 && a2.span.len == 6u64);
     require_true(slice_eq(@stack[47..53], @pool[5..11], 0u64));
     require_true(a3.err == |la|::ELF_ARGS_ERR_INDEX_OUT_OF_RANGE);

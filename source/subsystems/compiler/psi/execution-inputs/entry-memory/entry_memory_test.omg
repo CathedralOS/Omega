@@ -22,17 +22,17 @@ machine require_true(
 }
 
 machine fill_fingerprint(
-    buf: @mutable [u8],
+    buffer: @mutable [u8],
     seed: u8,
-    idx: u64
+    index: u64
 )
-    requires idx <= 32u64, buf.length >= 32u64, seed <= 200u8
+    requires index <= 32u64, buffer.length >= 32u64, seed <= 200u8
     reaches none
-    terminates by 32u64 - idx {
-    transition idx < 32u64 {
+    terminates by 32u64 - index {
+    transition index < 32u64 {
         true -> {
-            buf[idx] = seed + (idx as u8);
-            fill_fingerprint(buf, seed, idx + 1u64)
+            buffer[index] = seed + (index as u8);
+            fill_fingerprint(buffer, seed, index + 1u64)
         },
         _ -> {}
     }
@@ -49,35 +49,35 @@ machine make_test_fingerprint(
 }
 
 machine zero_bytes(
-    buf: @mutable [u8],
-    idx: u64
+    buffer: @mutable [u8],
+    index: u64
 )
-    requires idx <= buf.length
+    requires index <= buffer.length
     reaches none
-    terminates by buf.length - idx {
-    transition idx < buf.length {
+    terminates by buffer.length - index {
+    transition index < buffer.length {
         true -> {
-            buf[idx] = 0u8;
-            zero_bytes(buf, idx + 1u64)
+            buffer[index] = 0u8;
+            zero_bytes(buffer, index + 1u64)
         },
         _ -> {}
     }
 }
 
 machine copy_bytes(
-    src: @[u8],
-    dst: @mutable [u8],
+    source: @[u8],
+    destination: @mutable [u8],
     dst_offset: u64,
     count: u64,
-    idx: u64
+    index: u64
 )
-    requires idx <= count, count <= src.length, dst_offset <= dst.length, dst.length - dst_offset >= count
+    requires index <= count, count <= source.length, dst_offset <= destination.length, destination.length - dst_offset >= count
     reaches none
-    terminates by count - idx {
-    transition idx < count {
+    terminates by count - index {
+    transition index < count {
         true -> {
-            dst[dst_offset + idx] = src[idx];
-            copy_bytes(src, dst, dst_offset, count, idx + 1u64)
+            destination[dst_offset + index] = source[index];
+            copy_bytes(source, destination, dst_offset, count, index + 1u64)
         },
         _ -> {}
     }
@@ -150,15 +150,16 @@ machine default_custody(
 public machine test_identity_pair()
     satisfies PsiEntryMemoryTests::run
     crashes? Trap {
-    let p0: |em|::IdentityPairResult = |em|::private_entry_ram_identity_pair(0u64, 0u64);
-    let p1: |em|::IdentityPairResult = |em|::private_entry_ram_identity_pair(0u64, 1u64);
+    let first_param: |em|::IdentityPairResult = |em|::private_entry_ram_identity_pair(0u64, 0u64);
+    let second_param: |em|::IdentityPairResult = |em|::private_entry_ram_identity_pair(0u64, 1u64);
     let p2: |em|::IdentityPairResult = |em|::private_entry_ram_identity_pair(10u64, 2u64);
     let ov1: |em|::IdentityPairResult = |em|::private_entry_ram_identity_pair(|em|::U64_MAX, 0u64);
     let ov2: |em|::IdentityPairResult = |em|::private_entry_ram_identity_pair(|em|::U64_MAX - 1u64, 0u64);
     let ov3: |em|::IdentityPairResult = |em|::private_entry_ram_identity_pair(1u64, 9223372036854775808u64);
 
-    require_true(p0.valid && p0.pair.root_place_id == 2u64 && p0.pair.backing_place_id == 3u64 && p1.valid && p1.pair.root_place_id == 4u64 && p1.pair.backing_place_id == 5u64
-        && p2.valid && p2.pair.root_place_id == 15u64 && p2.pair.backing_place_id == 16u64 && !ov1.valid && !ov2.valid && !ov3.valid);
+    require_true(first_param.valid && first_param.pair.root_place_id == 2u64 && first_param.pair.backing_place_id == 3u64 && second_param.valid
+        && second_param.pair.root_place_id == 4u64 && second_param.pair.backing_place_id == 5u64 && p2.valid && p2.pair.root_place_id == 15u64
+        && p2.pair.backing_place_id == 16u64 && !ov1.valid && !ov2.valid && !ov3.valid);
 }
 
 public machine test_extent_and_slots()

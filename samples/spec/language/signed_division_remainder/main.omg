@@ -6,10 +6,10 @@ machine compute_root(
     divisor: i64
 ) -> u8
     requires dividend >= 0i64 && divisor == 4i64 {
-    let rem: i64 = dividend % divisor;
-    let idx: u64 = rem as u64;
-    let arr: [u8; 4] = [10, 20, 30, 40];
-    arr[idx]
+    let remaining: i64 = dividend % divisor;
+    let index: u64 = remaining as u64;
+    let array: [u8; 4] = [10, 20, 30, 40];
+    array[index]
 }
 
 machine probe(

@@ -159,10 +159,10 @@ public machine test_package_build_session_lifecycle_ceilings_and_dispose(
     assert_true(bufs.session.limits.work_ceiling == |ses|::PACKAGE_BUILD_WORK_CEILING);
     assert_true(bufs.session.limits.log_ceiling == |ses|::PACKAGE_BUILD_LOG_CEILING);
 
-    let r0: |ses|::ReserveOccurrenceResult = |ses|::session_reserve_occurrence(@mutable bufs.session, true);
-    assert_true(r0.status == |ses|::SESSION_OK && r0.occurrence_sequence == 0u64);
-    let r1: |ses|::ReserveOccurrenceResult = |ses|::session_reserve_occurrence(@mutable bufs.session, true);
-    assert_true(r1.status == |ses|::SESSION_OK && r1.occurrence_sequence == 1u64);
+    let first_value: |ses|::ReserveOccurrenceResult = |ses|::session_reserve_occurrence(@mutable bufs.session, true);
+    assert_true(first_value.status == |ses|::SESSION_OK && first_value.occurrence_sequence == 0u64);
+    let second_value: |ses|::ReserveOccurrenceResult = |ses|::session_reserve_occurrence(@mutable bufs.session, true);
+    assert_true(second_value.status == |ses|::SESSION_OK && second_value.occurrence_sequence == 1u64);
     assert_true(bufs.session.filesystem_attempts_used == 2u64);
 
     // Failed host directory creation aborts accounting commit without bumping attempts_used.
@@ -224,32 +224,32 @@ public machine test_wired_build_session_entrypoints(
 machine fill_unbounded_dag(
     nodes: @mutable [|ord|::PackageGraphNode],
     edges: @mutable [u64],
-    idx: u64
+    index: u64
 )
-    requires nodes.length == 80u64 && edges.length == 80u64 && idx >= 1u64 && idx <= 80u64
-    terminates by 80u64 - idx {
-    transition idx < 80u64 {
+    requires nodes.length == 80u64 && edges.length == 80u64 && index >= 1u64 && index <= 80u64
+    terminates by 80u64 - index {
+    transition index < 80u64 {
         true -> {
             // Node 1 (key 100) -> [3]; Node 2 (key 200) -> [3]; Nodes 3..78 -> [idx+1]; Node 79 (leaf, key 10) -> [].
-            match idx < 79u64 {
+            match index < 79u64 {
                 true -> {
-                    let target: u64 = match idx == 1u64 {
+                    let target: u64 = match index == 1u64 {
                         true -> 3u64,
-                        _ -> idx + 1u64
+                        _ -> index + 1u64
                     };
-                    let key: u64 = match idx {
+                    let key: u64 = match index {
                         1u64 -> 100u64,
                         2u64 -> 200u64,
-                        _ -> 1000u64 + idx
+                        _ -> 1000u64 + index
                     };
-                    nodes[idx] = |ord|::PackageGraphNode { package_key: key, edge_start: idx + 1u64, edge_count: 1u64 };
-                    edges[idx + 1u64] = target;
+                    nodes[index] = |ord|::PackageGraphNode { package_key: key, edge_start: index + 1u64, edge_count: 1u64 };
+                    edges[index + 1u64] = target;
                 },
                 _ -> {
-                    nodes[idx] = |ord|::PackageGraphNode { package_key: 10u64, edge_start: 80u64, edge_count: 0u64 };
+                    nodes[index] = |ord|::PackageGraphNode { package_key: 10u64, edge_start: 80u64, edge_count: 0u64 };
                 }
             };
-            fill_unbounded_dag(nodes, edges, idx + 1u64)
+            fill_unbounded_dag(nodes, edges, index + 1u64)
         },
         _ -> {}
     }

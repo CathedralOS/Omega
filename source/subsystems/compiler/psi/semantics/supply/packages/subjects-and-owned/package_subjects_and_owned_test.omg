@@ -347,24 +347,24 @@ public machine test_unbounded_ancestry_and_owned_origin_past_legacy_caps()
 
     machine fill_copy_chain(
         obs: @mutable [|pso|::Observation],
-        idx: u64,
+        index: u64,
         limit: u64
     )
-        requires limit <= obs.length && limit <= 1000u64 && idx >= 1u64 && idx <= limit
-        terminates by limit - idx {
-        transition idx < limit {
+        requires limit <= obs.length && limit <= 1000u64 && index >= 1u64 && index <= limit
+        terminates by limit - index {
+        transition index < limit {
             false -> {},
             true -> {
-                obs[idx] = |pso|::Observation {
+                obs[index] = |pso|::Observation {
                     valid: true,
-                    home_id: 100u64 + idx,
-                    at_site: 10u64 + idx,
+                    home_id: 100u64 + index,
+                    at_site: 10u64 + index,
                     home_kind: |pso|::PLACE_OTHER,
                     unchanged_to_mask: 0u64,
                     unchanged_from_origin: false,
-                    copied_from_idx: idx - 1u64
+                    copied_from_idx: index - 1u64
                 };
-                fill_copy_chain(obs, idx + 1u64, limit)
+                fill_copy_chain(obs, index + 1u64, limit)
             }
         }
     }

@@ -26,13 +26,13 @@ machine source_file(
     id: u64,
     origin: u8,
     start: u64,
-    len: u64
+    length: u64
 ) -> |custody|::SourceFile {
     |custody|::SourceFile {
         source_id: |source_text|::source_id_new(id),
         dependency_scope: |provenance|::DEP_SCOPE_BUILD,
         origin: origin,
-        path: |custody|::TextSpan { start: start, len: len },
+        path: |custody|::TextSpan { start: start, len: length },
         ..
     }
 }
@@ -174,22 +174,7 @@ public machine test_build_lists_refuse_overflow_after_filtering()
     satisfies CompilerDriverCompileBuildTests::run
     crashes? Trap {
     let ids: [u64; 16] = [
-        1u64,
-        2u64,
-        3u64,
-        4u64,
-        5u64,
-        6u64,
-        7u64,
-        8u64,
-        9u64,
-        10u64,
-        11u64,
-        12u64,
-        13u64,
-        14u64,
-        15u64,
-        16u64
+        1u64, 2u64, 3u64, 4u64, 5u64, 6u64, 7u64, 8u64, 9u64, 10u64, 11u64, 12u64, 13u64, 14u64, 15u64, 16u64
     ];
     mutable output_ids: [u64; 16];
     mutable output: |build_mod|::BuildIdCollectionOutcome;
@@ -542,61 +527,61 @@ public machine test_compile_build_with_wide_and_short_output_slices()
     require_true(roots_short.status == |build_mod|::BUILD_INVOCATION_CAPACITY && roots_short.count == 0u64);
 
     machine fill_build_files(
-        dst: @mutable [|custody|::SourceFile],
-        idx: u64
+        destination: @mutable [|custody|::SourceFile],
+        index: u64
     )
         reaches none
-        requires idx <= dst.length
-        requires dst.length <= 20u64
-        terminates by dst.length - idx {
-        match idx == dst.length {
+        requires index <= destination.length
+        requires destination.length <= 20u64
+        terminates by destination.length - index {
+        match index == destination.length {
             true -> {},
             false -> {
-                dst[idx] = match idx == 0u64 {
+                destination[index] = match index == 0u64 {
                     true -> source_file(0u64, |custody|::SOURCE_ORIGIN_USER, 0u64, 9u64),
-                    false -> source_file(idx, |custody|::SOURCE_ORIGIN_TOOLCHAIN, 9u64, 15u64)
+                    false -> source_file(index, |custody|::SOURCE_ORIGIN_TOOLCHAIN, 9u64, 15u64)
                 };
-                fill_build_files(dst, idx + 1u64)
+                fill_build_files(destination, index + 1u64)
             }
         }
     }
 
     machine fill_choices(
-        dst: @mutable [|build_mod|::BuildProviderChoice],
-        idx: u64,
+        destination: @mutable [|build_mod|::BuildProviderChoice],
+        index: u64,
         base_subject: u64,
         base_provider: u64
     )
         reaches none
-        requires idx <= dst.length
-        requires dst.length <= 16u64
+        requires index <= destination.length
+        requires destination.length <= 16u64
         requires base_subject <= 100u64 && base_provider <= 1000u64
-        terminates by dst.length - idx {
-        match idx == dst.length {
+        terminates by destination.length - index {
+        match index == destination.length {
             true -> {},
             false -> {
-                dst[idx] = |build_mod|::BuildProviderChoice {
-                    subject_id: base_subject + idx,
-                    provider_symbol_id: base_provider + idx
+                destination[index] = |build_mod|::BuildProviderChoice {
+                    subject_id: base_subject + index,
+                    provider_symbol_id: base_provider + index
                 };
-                fill_choices(dst, idx + 1u64, base_subject, base_provider)
+                fill_choices(destination, index + 1u64, base_subject, base_provider)
             }
         }
     }
 
     machine fill_unsorted_sources(
-        dst: @mutable [u64],
-        idx: u64
+        destination: @mutable [u64],
+        index: u64
     )
         reaches none
-        requires idx <= 20u64
-        requires dst.length == 24u64
-        terminates by 20u64 - idx {
-        match idx == 20u64 {
+        requires index <= 20u64
+        requires destination.length == 24u64
+        terminates by 20u64 - index {
+        match index == 20u64 {
             true -> {},
             false -> {
-                dst[idx] = 29u64 - idx;
-                fill_unsorted_sources(dst, idx + 1u64)
+                destination[index] = 29u64 - index;
+                fill_unsorted_sources(destination, index + 1u64)
             }
         }
     }

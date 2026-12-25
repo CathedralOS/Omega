@@ -198,22 +198,22 @@ public machine test_machine_values_slices_exceed_caps_prime_intern_and_cow(
     require_true(|lpe|::lp_mv_get_slices(@tiny_meta, @tiny_sections[..], @tiny_rows[..], tiny_mv, 1u64).row.origin_payload == 777u32);
 
     machine fill_dirty_u64(
-        buf: @mutable [u64],
-        idx: u64
+        buffer: @mutable [u64],
+        index: u64
     )
-        requires idx <= buf.length
-        terminates by buf.length - idx {
-        match idx < buf.length {
+        requires index <= buffer.length
+        terminates by buffer.length - index {
+        match index < buffer.length {
             false -> {},
             true -> {
-                buf[idx] = 555u64;
-                fill_dirty_u64(buf, idx + 1u64)
+                buffer[index] = 555u64;
+                fill_dirty_u64(buffer, index + 1u64)
             }
         }
     }
 
     machine push_produced_range(
-        m: @mutable |mv|::ValuePoolSliceMeta,
+        mask: @mutable |mv|::ValuePoolSliceMeta,
         secs: @mutable [|mv|::ValueSectionHeader],
         rws: @mutable [|mv|::ValueRow],
         target: @mutable |mv|::MachineValues,
@@ -226,19 +226,19 @@ public machine test_machine_values_slices_exceed_caps_prime_intern_and_cow(
         match step < limit {
             false -> {},
             true -> {
-                let r: |mv|::ValueRow = |mv|::ValueRow {
+                let row: |mv|::ValueRow = |mv|::ValueRow {
                     scalar_type_tag: 1u16,
                     origin_kind: |mv|::VALUE_ORIGIN_PARAM,
                     origin_payload: step as u32
                 };
-                require_true(|lpe|::lp_mv_push_slices(m, secs, rws, target, r) == step + 1u64);
-                push_produced_range(m, secs, rws, target, step + 1u64, limit)
+                require_true(|lpe|::lp_mv_push_slices(mask, secs, rws, target, row) == step + 1u64);
+                push_produced_range(mask, secs, rws, target, step + 1u64, limit)
             }
         }
     }
 
     machine push_tail_range(
-        m: @mutable |mv|::ValuePoolSliceMeta,
+        mask: @mutable |mv|::ValuePoolSliceMeta,
         secs: @mutable [|mv|::ValueSectionHeader],
         rws: @mutable [|mv|::ValueRow],
         target: @mutable |mv|::MachineValues,
@@ -251,19 +251,19 @@ public machine test_machine_values_slices_exceed_caps_prime_intern_and_cow(
         match step < limit {
             false -> {},
             true -> {
-                let r: |mv|::ValueRow = |mv|::ValueRow {
+                let row: |mv|::ValueRow = |mv|::ValueRow {
                     scalar_type_tag: 2u16,
                     origin_kind: |mv|::VALUE_ORIGIN_STORAGE_CONTENT,
                     origin_payload: step as u32
                 };
-                require_true(|lpe|::lp_mv_push_slices(m, secs, rws, target, r) > 0u64);
-                push_tail_range(m, secs, rws, target, step + 1u64, limit)
+                require_true(|lpe|::lp_mv_push_slices(mask, secs, rws, target, row) > 0u64);
+                push_tail_range(mask, secs, rws, target, step + 1u64, limit)
             }
         }
     }
 
     machine intern_distinct_sections(
-        m: @mutable |mv|::ValuePoolSliceMeta,
+        mask: @mutable |mv|::ValuePoolSliceMeta,
         secs: @mutable [|mv|::ValueSectionHeader],
         rws: @mutable [|mv|::ValueRow],
         islots: @mutable [u64],
@@ -276,15 +276,15 @@ public machine test_machine_values_slices_exceed_caps_prime_intern_and_cow(
         match step < limit {
             false -> {},
             true -> {
-                mutable cur: |mv|::MachineValues = |lpe|::lp_mv_default();
-                let r: |mv|::ValueRow = |mv|::ValueRow {
+                mutable current: |mv|::MachineValues = |lpe|::lp_mv_default();
+                let row: |mv|::ValueRow = |mv|::ValueRow {
                     scalar_type_tag: 5u16,
                     origin_kind: |mv|::VALUE_ORIGIN_PARAM,
                     origin_payload: (1000u64 + step) as u32
                 };
-                require_true(|lpe|::lp_mv_push_slices(m, secs, rws, @mutable cur, r) == 1u64);
-                |lpe|::lp_mv_share_slices(m, secs, @rws[..], islots, @mutable cur);
-                intern_distinct_sections(m, secs, rws, islots, step + 1u64, limit)
+                require_true(|lpe|::lp_mv_push_slices(mask, secs, rws, @mutable current, row) == 1u64);
+                |lpe|::lp_mv_share_slices(mask, secs, @rws[..], islots, @mutable current);
+                intern_distinct_sections(mask, secs, rws, islots, step + 1u64, limit)
             }
         }
     }

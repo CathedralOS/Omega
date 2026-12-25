@@ -133,47 +133,14 @@ public machine test_spill_boundary_demotion_and_fail_closed_interop(
 
     // Canonical words > 16 limbs spill cleanly; trailing zero limb rejected.
     let wide_words: [u64; 18] = [
-        7u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        9u64
+        7u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 9u64
     ];
     let from_words: |bn|::BigInt = |bs|::bi_spill_from_canonical_words(true, @wide_words[..], @mutable bufs.storage[..], @mutable pool);
     require_true(|bs|::bi_is_spilled(from_words) && |bs|::bi_spill_is_neg(from_words) && |bs|::bi_limb_count(from_words) == 18u64);
     require_true(|bs|::bi_get_limb(from_words, @bufs.storage[..], 0u64) == 7u64);
     require_true(|bs|::bi_get_limb(from_words, @bufs.storage[..], 17u64) == 9u64);
     let bad_words: [u64; 17] = [
-        1u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64
+        1u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64
     ];
     require_true(!|bs|::bi_is_valid(|bs|::bi_spill_from_canonical_words(false, @bad_words[..], @mutable bufs.storage[..], @mutable pool)));
 }
@@ -246,16 +213,16 @@ public machine test_spilled_pow10_and_decimal(
     require_true(|bs|::bi_is_spilled(parsed_big) && |bs|::bi_spill_eq(parsed_big, expected_big, @bufs.storage[..]));
 
     machine fill_zeros(
-        dst: @mutable [u8; 311],
-        idx: u64,
+        destination: @mutable [u8; 311],
+        index: u64,
         end_idx: u64
     )
-        requires idx <= end_idx && end_idx <= 311u64
-        terminates by end_idx - idx {
-        transition idx < end_idx {
+        requires index <= end_idx && end_idx <= 311u64
+        terminates by end_idx - index {
+        transition index < end_idx {
             true -> {
-                dst[idx] = 48u8;
-                fill_zeros(dst, idx + 1u64, end_idx)
+                destination[index] = 48u8;
+                fill_zeros(destination, index + 1u64, end_idx)
             },
             _ -> {}
         }
@@ -303,9 +270,9 @@ public machine test_spilled_rational_and_f64_subnormal_round_trip(
     // 1 / 2^1100 + 1 / 2^1108 == 257 / 2^1108 (both denominators > 1024 bits!).
     let p1100: |bn|::BigInt = |bs|::bi_spill_shl_bits(one, 1100u64, @mutable bufs.storage[..], @mutable pool);
     let p1108: |bn|::BigInt = |bs|::bi_spill_shl_bits(one, 1108u64, @mutable bufs.storage[..], @mutable pool);
-    let r1: |bn|::BigRational = |bs|::br_spill_new(one, p1100, @mutable bufs.storage[..], @mutable pool);
+    let second_value: |bn|::BigRational = |bs|::br_spill_new(one, p1100, @mutable bufs.storage[..], @mutable pool);
     let r2: |bn|::BigRational = |bs|::br_spill_new(one, p1108, @mutable bufs.storage[..], @mutable pool);
-    let r_sum: |bn|::BigRational = |bs|::br_spill_add(r1, r2, @mutable bufs.storage[..], @mutable pool);
+    let r_sum: |bn|::BigRational = |bs|::br_spill_add(second_value, r2, @mutable bufs.storage[..], @mutable pool);
     require_true(r_sum.valid != 0u8);
     require_true(|bs|::bi_is_inline(r_sum.num) && |bn|::bi_eq(r_sum.num, |bn|::bi_from_u64(257u64)));
     require_true(|bs|::bi_is_spilled(r_sum.den) && |bs|::bi_spill_eq(r_sum.den, p1108, @bufs.storage[..]));
@@ -399,15 +366,15 @@ machine verify_spill_div_identity(
     pool: @mutable |bs|::BigIntSpillPool
 )
     crashes? Trap {
-    let res: |bn|::BigDivRem = |bs|::bi_spill_div_rem(dividend, divisor, storage, pool);
-    require_true(res.ok && |bs|::bi_is_valid(res.q) && |bs|::bi_is_valid(res.r));
-    let prod: |bn|::BigInt = |bs|::bi_spill_mul(res.q, divisor, storage, pool);
-    let reconstructed: |bn|::BigInt = |bs|::bi_spill_add(prod, res.r, storage, pool);
+    let outcome: |bn|::BigDivRem = |bs|::bi_spill_div_rem(dividend, divisor, storage, pool);
+    require_true(outcome.ok && |bs|::bi_is_valid(outcome.q) && |bs|::bi_is_valid(outcome.r));
+    let prod: |bn|::BigInt = |bs|::bi_spill_mul(outcome.q, divisor, storage, pool);
+    let reconstructed: |bn|::BigInt = |bs|::bi_spill_add(prod, outcome.r, storage, pool);
     require_true(|bs|::bi_spill_eq(reconstructed, dividend, @storage[..]));
-    require_true(|bs|::bi_spill_cmp_mag(res.r, divisor, @storage[..]) == |bn|::CMP_LT);
-    match !|bs|::bi_spill_is_zero(res.r) {
+    require_true(|bs|::bi_spill_cmp_mag(outcome.r, divisor, @storage[..]) == |bn|::CMP_LT);
+    match !|bs|::bi_spill_is_zero(outcome.r) {
         true -> {
-            require_true(|bs|::bi_spill_is_neg(res.r) == |bs|::bi_spill_is_neg(dividend));
+            require_true(|bs|::bi_spill_is_neg(outcome.r) == |bs|::bi_spill_is_neg(dividend));
         },
         _ -> {}
     };
@@ -447,44 +414,10 @@ public machine test_spilled_knuth_division_add_back_pow2_and_shifted_gcd(
     //    v = 0x80000000 * 2^(34*32) + 0xffffffff, u = 0x7fffffff * 2^(35*32)
     //    -> q = 0xfffffffd (add-back decrements q_hat from 0xfffffffe).
     let ab_v_words: [u64; 18] = [
-        0x00000000ffffffffu64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0x0000000080000000u64
+        0x00000000ffffffffu64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0x0000000080000000u64
     ];
     let ab_u_words: [u64; 18] = [
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0x7fffffff00000000u64
+        0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0x7fffffff00000000u64
     ];
     let ab_v: |bn|::BigInt = |bs|::bi_spill_from_canonical_words(false, @ab_v_words[..], @mutable bufs.storage[..], @mutable pool);
     let ab_u: |bn|::BigInt = |bs|::bi_spill_from_canonical_words(false, @ab_u_words[..], @mutable bufs.storage[..], @mutable pool);
@@ -537,14 +470,8 @@ public machine test_spilled_symmetric_squaring_and_padded_decimal(
 
     // 1. Inline 8-limb square stays inline with ZERO spill pool usage.
     let w8: [u64; 8] = [
-        0xffffffffffffffffu64,
-        0x123456789abcdef0u64,
-        0x0000000000000000u64,
-        0x8000000000000001u64,
-        0xdeadbeefcafebabeu64,
-        0x7fffffffffffffffu64,
-        0xaaaaaaaaaaaaaaaau64,
-        0xffffffffffffffffu64
+        0xffffffffffffffffu64, 0x123456789abcdef0u64, 0x0000000000000000u64, 0x8000000000000001u64, 0xdeadbeefcafebabeu64, 0x7fffffffffffffffu64,
+        0xaaaaaaaaaaaaaaaau64, 0xffffffffffffffffu64
     ];
     let x8: |bn|::BigInt = |bn|::bi_from_canonical_words(true, @w8[..]);
     let sq8: |bn|::BigInt = |bs|::bi_spill_square(x8, @mutable bufs.storage[..], @mutable pool);
@@ -567,22 +494,9 @@ public machine test_spilled_symmetric_squaring_and_padded_decimal(
 
     // 3. 16-limb all-ones (2^1024 - 1) spills to 32 limbs and matches `bi_spill_mul` bit-for-bit.
     let w16_max: [u64; 16] = [
-        0xffffffffffffffffu64,
-        0xffffffffffffffffu64,
-        0xffffffffffffffffu64,
-        0xffffffffffffffffu64,
-        0xffffffffffffffffu64,
-        0xffffffffffffffffu64,
-        0xffffffffffffffffu64,
-        0xffffffffffffffffu64,
-        0xffffffffffffffffu64,
-        0xffffffffffffffffu64,
-        0xffffffffffffffffu64,
-        0xffffffffffffffffu64,
-        0xffffffffffffffffu64,
-        0xffffffffffffffffu64,
-        0xffffffffffffffffu64,
-        0xffffffffffffffffu64
+        0xffffffffffffffffu64, 0xffffffffffffffffu64, 0xffffffffffffffffu64, 0xffffffffffffffffu64, 0xffffffffffffffffu64, 0xffffffffffffffffu64,
+        0xffffffffffffffffu64, 0xffffffffffffffffu64, 0xffffffffffffffffu64, 0xffffffffffffffffu64, 0xffffffffffffffffu64, 0xffffffffffffffffu64,
+        0xffffffffffffffffu64, 0xffffffffffffffffu64, 0xffffffffffffffffu64, 0xffffffffffffffffu64
     ];
     let x16_max: |bn|::BigInt = |bn|::bi_from_canonical_words(true, @w16_max[..]);
     let sq16: |bn|::BigInt = |bs|::bi_spill_square(x16_max, @mutable bufs.storage[..], @mutable pool);
@@ -608,17 +522,17 @@ public machine test_spilled_symmetric_squaring_and_padded_decimal(
     require_true(!|bs|::bi_is_valid(ovf_sq) && |bs|::spill_pool_needs_grow(tiny_pool, 16u64));
 
     machine fill_ascii_zeros(
-        dst: @mutable [u8],
-        pos: u64,
+        destination: @mutable [u8],
+        position: u64,
         end_pos: u64
     )
-        requires pos <= end_pos && end_pos <= dst.length
-        terminates by end_pos - pos {
-        transition pos < end_pos {
+        requires position <= end_pos && end_pos <= destination.length
+        terminates by end_pos - position {
+        transition position < end_pos {
             false -> {},
             true -> {
-                dst[pos] = 48u8;
-                fill_ascii_zeros(dst, pos + 1u64, end_pos)
+                destination[position] = 48u8;
+                fill_ascii_zeros(destination, position + 1u64, end_pos)
             }
         }
     }
@@ -897,16 +811,16 @@ public machine test_spilled_storage_bounds_unnormalized_inline_and_rollback(
     require_true(retried_add.valid != 0u8 && |bs|::bi_spill_bit_length(retried_add.num, @bufs.storage[..]) == 1025u64);
 
     machine fill_zeros_340(
-        dst: @mutable [u8; 340],
-        idx: u64,
+        destination: @mutable [u8; 340],
+        index: u64,
         end_idx: u64
     )
-        requires idx <= end_idx && end_idx <= 340u64
-        terminates by end_idx - idx {
-        transition idx < end_idx {
+        requires index <= end_idx && end_idx <= 340u64
+        terminates by end_idx - index {
+        transition index < end_idx {
             true -> {
-                dst[idx] = 48u8;
-                fill_zeros_340(dst, idx + 1u64, end_idx)
+                destination[index] = 48u8;
+                fill_zeros_340(destination, index + 1u64, end_idx)
             },
             _ -> {}
         }

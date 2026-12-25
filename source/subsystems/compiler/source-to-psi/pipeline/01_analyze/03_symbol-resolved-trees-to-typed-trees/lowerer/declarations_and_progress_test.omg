@@ -64,8 +64,8 @@ public machine test_progress_normalization_and_premise_rebinding()
             premise_hash: 0u32
         }
     ];
-    let res: |pr|::ProgressApplyResult = |pr|::apply_sorted_machine_progress_updates(@updates[..], @mutable machines[..], 1u64);
-    require_true(res.updated_count == 1u64 && res.unchanged_skipped == 1u64);
+    let outcome: |pr|::ProgressApplyResult = |pr|::apply_sorted_machine_progress_updates(@updates[..], @mutable machines[..], 1u64);
+    require_true(outcome.updated_count == 1u64 && outcome.unchanged_skipped == 1u64);
     require_true(machines[0].term_kind == |pr|::TERM_NONE);
     require_true(machines[3].term_kind == |pr|::TERM_TERMINATES && machines[3].premise_hash == 700u32);
 
@@ -517,37 +517,37 @@ public machine test_wired_all_lowerer_entrypoints()
 
 machine init_const_symbols_4200(
     symbols: @mutable [u32],
-    idx: u64
+    index: u64
 )
-    requires symbols.length == 4200u64 && idx <= 4200u64
-    terminates by 4200u64 - idx {
-    transition idx < 4200u64 {
+    requires symbols.length == 4200u64 && index <= 4200u64
+    terminates by 4200u64 - index {
+    transition index < 4200u64 {
         false -> {},
         true -> {
-            symbols[idx] = (idx + 100u64) as u32;
-            init_const_symbols_4200(symbols, idx + 1u64)
+            symbols[index] = (index + 100u64) as u32;
+            init_const_symbols_4200(symbols, index + 1u64)
         }
     }
 }
 
 machine init_proof_calls_4200(
     rows: @mutable [|cdcl|::ProofOutputCallRow],
-    idx: u64
+    index: u64
 )
-    requires rows.length == 4200u64 && idx <= 4200u64
-    terminates by 4200u64 - idx {
-    transition idx < 4200u64 {
+    requires rows.length == 4200u64 && index <= 4200u64
+    terminates by 4200u64 - index {
+    transition index < 4200u64 {
         false -> {},
         true -> {
-            rows[idx] = |cdcl|::ProofOutputCallRow {
+            rows[index] = |cdcl|::ProofOutputCallRow {
                 machine_symbol: 7u32,
-                state_symbol: match (idx % 2u64) == 0u64 {
+                state_symbol: match (index % 2u64) == 0u64 {
                     true -> 3u32,
                     false -> 9u32
                 },
-                source_statement_index: idx / 2u64
+                source_statement_index: index / 2u64
             };
-            init_proof_calls_4200(rows, idx + 1u64)
+            init_proof_calls_4200(rows, index + 1u64)
         }
     }
 }

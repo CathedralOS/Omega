@@ -45,11 +45,11 @@ machine expect_refused(
 machine file(
     id: u64,
     start: u64,
-    len: u64
+    length: u64
 ) -> |custody|::SourceFile {
     |custody|::SourceFile {
         source_id: |source_text|::source_id_new(id),
-        source: |custody|::TextSpan { start: start, len: len },
+        source: |custody|::TextSpan { start: start, len: length },
         ..
     }
 }
@@ -553,10 +553,10 @@ public machine test_domain_declarations_keep_carriers_and_generic_scope()
     mutable workspace: |envelope|::Stage02Workspace;
     let source: @[u8] = "data A { x: u8; } data B { x: u8; } public domain A::Point; domain B::Point; domain<T> T::Selected; domain<P> u64::Indexed<P>; machine use_point(x: A in A::Point, y: B in Selected) -> bool8 { x in A::Point }";
     require_ok(|envelope|::parse_and_resolve_text(source, @mutable workspace) in |envelope|::ParseAndResolveResult::Complete);
-    let a: u64 = child(@workspace.resolved, |side|::ROOT_SYMBOL, "A::Point", |side|::KIND_DOMAIN) as u64;
-    let b: u64 = child(@workspace.resolved, |side|::ROOT_SYMBOL, "B::Point", |side|::KIND_DOMAIN) as u64;
-    require_ok(a != b && a > 0 && a <= |side|::MAX_SYMBOLS && workspace.resolved.symbol_is_public[a - 1]);
-    require_ok(b > 0 && b <= |side|::MAX_SYMBOLS && !workspace.resolved.symbol_is_public[b - 1]);
+    let left: u64 = child(@workspace.resolved, |side|::ROOT_SYMBOL, "A::Point", |side|::KIND_DOMAIN) as u64;
+    let right: u64 = child(@workspace.resolved, |side|::ROOT_SYMBOL, "B::Point", |side|::KIND_DOMAIN) as u64;
+    require_ok(left != right && left > 0 && left <= |side|::MAX_SYMBOLS && workspace.resolved.symbol_is_public[left - 1]);
+    require_ok(right > 0 && right <= |side|::MAX_SYMBOLS && !workspace.resolved.symbol_is_public[right - 1]);
     expect_refused("domain u64::Point; domain u64 :: Point;", |side|::REFUSAL_DUPLICATE_DECLARATION, @mutable workspace);
     expect_refused("domain<T> T::Selected; domain<U> U::Selected;", |side|::REFUSAL_DUPLICATE_DECLARATION, @mutable workspace);
     expect_refused("domain<P> u64::Indexed<Missing>;", |side|::REFUSAL_UNDECLARED_TYPE, @mutable workspace);

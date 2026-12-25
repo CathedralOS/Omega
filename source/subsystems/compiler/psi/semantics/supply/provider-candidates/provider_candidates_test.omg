@@ -83,7 +83,7 @@ public machine provider_candidate_selection_and_dedup_test()
     mutable out_pos: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
     mutable scratch: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
 
-    let r1: |pc|::SelectionOutcome = |pc|::select_candidate_positions_for_row(
+    let second_value: |pc|::SelectionOutcome = |pc|::select_candidate_positions_for_row(
         true,
         10u64,
         20u64,
@@ -93,7 +93,7 @@ public machine provider_candidate_selection_and_dedup_test()
         @mutable out_pos[..],
         @mutable scratch[..]
     );
-    assert_true(r1.status == |pc|::SELECT_OK && r1.matched_count == 2u64);
+    assert_true(second_value.status == |pc|::SELECT_OK && second_value.matched_count == 2u64);
     assert_true(out_pos[0u64] == 0u64 && out_pos[1u64] == 2u64);
 
     // Empty owner declaration is refused immediately.

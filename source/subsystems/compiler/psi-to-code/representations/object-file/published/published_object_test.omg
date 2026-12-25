@@ -64,8 +64,8 @@ public machine test_instruction_sequence_resolution()
         }
     ];
     let seq3: [u32; 3] = [0u32, 1u32, 2u32];
-    let r1: |fc|::SpanResult = |fc|::resolve_instruction_sequence(@spans1[..], @seq3[..]);
-    require_true(r1.ok && r1.section_offset == 32u64 && r1.byte_count == 10u64);
+    let second_value: |fc|::SpanResult = |fc|::resolve_instruction_sequence(@spans1[..], @seq3[..]);
+    require_true(second_value.ok && second_value.section_offset == 32u64 && second_value.byte_count == 10u64);
     require_true(|fc|::check_span_non_empty(@spans1[..], 0u32));
     require_true(!|fc|::check_span_non_empty(@spans1[..], 1u32));
     require_true(|fc|::check_span_before(@spans1[..], 0u32, 2u32));

@@ -19,10 +19,10 @@ machine require_true(
 }
 
 machine sym(
-    idx: u32,
+    index: u32,
     gen: u32
 ) -> |dord|::SymbolKey {
-    |dord|::SymbolKey { arena_index: idx, generation: gen }
+    |dord|::SymbolKey { arena_index: index, generation: gen }
 }
 
 // Reuse the graph storage across builds to catch stale schedule state.
@@ -107,12 +107,12 @@ machine cycle_count(
 machine settle_round_items(
     order: @mutable Graph,
     items: @[u32],
-    idx: u64,
-    len: u64
+    index: u64,
+    byte_length: u64
 ) -> bool8
-    requires idx <= len && len <= items.length
-    terminates by len - idx {
-    match idx == len {
+    requires index <= byte_length && byte_length <= items.length
+    terminates by byte_length - index {
+    match index == byte_length {
         true -> true,
         false ->
             match |dord|::demand_order_settle(
@@ -122,10 +122,10 @@ machine settle_round_items(
                     @mutable order.waiting[..],
                     @mutable order.settled[..],
                     @mutable order.ready[..],
-                    items[idx] as u64
+                    items[index] as u64
                 ) {
                 false -> false,
-                true -> settle_round_items(order, items, idx + 1u64, len)
+                true -> settle_round_items(order, items, index + 1u64, byte_length)
             }
     }
 }
@@ -161,13 +161,13 @@ public machine test_value_evaluated_after_every_value_it_reads()
 
     // The first two values remain ready after a short output refusal.
     require_true(next_round(@mutable order, @mutable items[..1]) in |dord|::Round::InsufficientStorage);
-    let r0: |dord|::Round = next_round(@mutable order, @mutable items[..]);
-    let r0_count: u64 = evaluation_count(r0);
+    let first_value: |dord|::Round = next_round(@mutable order, @mutable items[..]);
+    let r0_count: u64 = evaluation_count(first_value);
     require_true(r0_count == 2u64 && items[0u64] == 2u32 && items[1u64] == 3u32);
     require_true(settle_round_items(@mutable order, @items[..], 0u64, r0_count));
 
-    let r1: |dord|::Round = next_round(@mutable order, @mutable items[..]);
-    let r1_count: u64 = evaluation_count(r1);
+    let second_value: |dord|::Round = next_round(@mutable order, @mutable items[..]);
+    let r1_count: u64 = evaluation_count(second_value);
     require_true(r1_count == 1u64 && items[0u64] == 1u32);
     require_true(settle_round_items(@mutable order, @items[..], 0u64, r1_count));
 
@@ -238,12 +238,12 @@ public machine test_shared_holder_generation_and_every_value_once()
         |dord|::SliceSpan { start: 0u64, len: 0u64 }
     ];
     require_true(build_graph(@h2_spans[..], @h2_syms[..], @r2_spans[..], @r2_syms[..], @waits[..], @mutable order));
-    let p0: |dord|::Round = next_round(@mutable order, @mutable items[..]);
-    let p0_count: u64 = evaluation_count(p0);
+    let first_param: |dord|::Round = next_round(@mutable order, @mutable items[..]);
+    let p0_count: u64 = evaluation_count(first_param);
     require_true(p0_count == 1u64 && items[0u64] == 3u32);
     require_true(settle_round_items(@mutable order, @items[..], 0u64, p0_count));
-    let p1: |dord|::Round = next_round(@mutable order, @mutable items[..]);
-    let p1_count: u64 = evaluation_count(p1);
+    let second_param: |dord|::Round = next_round(@mutable order, @mutable items[..]);
+    let p1_count: u64 = evaluation_count(second_param);
     require_true(p1_count == 2u64 && items[0u64] == 0u32 && items[1u64] == 1u32);
     require_true(settle_round_items(@mutable order, @items[..], 0u64, p1_count));
     let p2: |dord|::Round = next_round(@mutable order, @mutable items[..]);
@@ -402,18 +402,7 @@ public machine test_circles_and_self_wait_flags()
         one_span
     ];
     let twelve_waits: [bool8; 12] = [
-        true,
-        true,
-        true,
-        true,
-        true,
-        true,
-        true,
-        true,
-        true,
-        true,
-        true,
-        true
+        true, true, true, true, true, true, true, true, true, true, true, true
     ];
     require_true(!build_graph(@twelve_h_spans[..], @shared_h_syms[..], @twelve_r_spans[..], @shared_h_syms[..], @twelve_waits[..], @mutable order));
 }
@@ -424,31 +413,31 @@ machine init_chain_48_loop(
     read_syms: @mutable [|dord|::SymbolKey],
     read_spans: @mutable [|dord|::SliceSpan],
     waits: @mutable [bool8],
-    idx: u64
+    index: u64
 )
-    requires idx <= 48u64
+    requires index <= 48u64
         && holder_syms.length == 48u64
         && holder_spans.length == 48u64
         && read_syms.length == 47u64
         && read_spans.length == 48u64
         && waits.length == 48u64
-    terminates by 48u64 - idx {
-    transition (idx >= 48u64) {
+    terminates by 48u64 - index {
+    transition (index >= 48u64) {
         true -> {},
         false -> {
-            holder_syms[idx] = sym((idx as u32) + 1u32, 1u32);
-            holder_spans[idx] = |dord|::SliceSpan { start: idx, len: 1u64 };
-            waits[idx] = true;
-            match idx < 47u64 {
+            holder_syms[index] = sym((index as u32) + 1u32, 1u32);
+            holder_spans[index] = |dord|::SliceSpan { start: index, len: 1u64 };
+            waits[index] = true;
+            match index < 47u64 {
                 true -> {
-                    read_syms[idx] = sym((idx as u32) + 2u32, 1u32);
-                    read_spans[idx] = |dord|::SliceSpan { start: idx, len: 1u64 };
+                    read_syms[index] = sym((index as u32) + 2u32, 1u32);
+                    read_spans[index] = |dord|::SliceSpan { start: index, len: 1u64 };
                 },
                 false -> {
-                    read_spans[idx] = |dord|::SliceSpan { start: 0u64, len: 0u64 };
+                    read_spans[index] = |dord|::SliceSpan { start: 0u64, len: 0u64 };
                 }
             };
-            init_chain_48_loop(holder_syms, holder_spans, read_syms, read_spans, waits, idx + 1u64)
+            init_chain_48_loop(holder_syms, holder_spans, read_syms, read_spans, waits, index + 1u64)
         }
     }
 }
@@ -476,8 +465,17 @@ machine drain_chain_48_loop(
         },
         false -> {
             let expected: u32 = (47u64 - round_idx) as u32;
-            let r: |dord|::Round = |dord|::demand_order_next_round(header, need_starts, needs, @settled[..], ready, step_scratch, walk_scratch, out_items);
-            match evaluation_count(r) == 1u64 && out_items[0u64] == expected {
+            let range_value: |dord|::Round = |dord|::demand_order_next_round(
+                header,
+                need_starts,
+                needs,
+                @settled[..],
+                ready,
+                step_scratch,
+                walk_scratch,
+                out_items
+            );
+            match evaluation_count(range_value) == 1u64 && out_items[0u64] == expected {
                 false -> false,
                 true ->
                     match |dord|::demand_order_settle(header, reader_starts, readers, waiting_for, settled, ready, expected as u64) {
@@ -509,29 +507,29 @@ machine init_cycle_40_loop(
     read_syms: @mutable [|dord|::SymbolKey],
     read_spans: @mutable [|dord|::SliceSpan],
     waits: @mutable [bool8],
-    idx: u64
+    index: u64
 )
-    requires idx <= 40u64
+    requires index <= 40u64
         && holder_syms.length == 40u64
         && holder_spans.length == 40u64
         && read_syms.length == 40u64
         && read_spans.length == 40u64
         && waits.length == 40u64
-    terminates by 40u64 - idx {
-    transition (idx >= 40u64) {
+    terminates by 40u64 - index {
+    transition (index >= 40u64) {
         true -> {},
         false -> {
-            holder_syms[idx] = sym((idx as u32) + 100u32, 1u32);
-            holder_spans[idx] = |dord|::SliceSpan { start: idx, len: 1u64 };
+            holder_syms[index] = sym((index as u32) + 100u32, 1u32);
+            holder_spans[index] = |dord|::SliceSpan { start: index, len: 1u64 };
             // Value 0..38 reads (idx+1), value 39 reads 0 -> 40-node cycle.
-            let next_id: u32 = match idx + 1u64 == 40u64 {
+            let next_id: u32 = match index + 1u64 == 40u64 {
                 true -> 100u32,
-                false -> ((idx + 1u64) as u32) + 100u32
+                false -> ((index + 1u64) as u32) + 100u32
             };
-            read_syms[idx] = sym(next_id, 1u32);
-            read_spans[idx] = |dord|::SliceSpan { start: idx, len: 1u64 };
-            waits[idx] = true;
-            init_cycle_40_loop(holder_syms, holder_spans, read_syms, read_spans, waits, idx + 1u64)
+            read_syms[index] = sym(next_id, 1u32);
+            read_spans[index] = |dord|::SliceSpan { start: index, len: 1u64 };
+            waits[index] = true;
+            init_cycle_40_loop(holder_syms, holder_spans, read_syms, read_spans, waits, index + 1u64)
         }
     }
 }
@@ -654,18 +652,7 @@ public machine test_demand_order_with_scratch_exceeds_32_values_and_128_edges()
         one_span
     ];
     let twelve_waits: [bool8; 12] = [
-        true,
-        true,
-        true,
-        true,
-        true,
-        true,
-        true,
-        true,
-        true,
-        true,
-        true,
-        true
+        true, true, true, true, true, true, true, true, true, true, true, true
     ];
     mutable needs160: [u32; 160];
     mutable readers160: [u32; 160];
@@ -756,40 +743,40 @@ public machine test_layered_graph_and_cycle_with_long_stem()
         reads: @mutable [|dord|::SliceSpan],
         symbols: @mutable [|dord|::SymbolKey],
         waits: @mutable [bool8],
-        idx: u64
+        index: u64
     )
-        requires holders.length == 100 && reads.length == 100 && symbols.length == 100 && waits.length == 100 && idx <= 100
-        terminates by 100u64 - idx {
-        transition idx < 100u64 {
+        requires holders.length == 100 && reads.length == 100 && symbols.length == 100 && waits.length == 100 && index <= 100
+        terminates by 100u64 - index {
+        transition index < 100u64 {
             false -> {},
             true -> {
-                symbols[idx] = sym((idx + 1u64) as u32, 1u32);
-                holders[idx] = |dord|::SliceSpan { start: idx, len: 1u64 };
-                waits[idx] = false;
-                reads[idx] = match idx < 10u64 {
+                symbols[index] = sym((index + 1u64) as u32, 1u32);
+                holders[index] = |dord|::SliceSpan { start: index, len: 1u64 };
+                waits[index] = false;
+                reads[index] = match index < 10u64 {
                     true -> |dord|::SliceSpan { start: 0u64, len: 0u64 },
-                    false -> |dord|::SliceSpan { start: idx - 10u64, len: 1u64 }
+                    false -> |dord|::SliceSpan { start: index - 10u64, len: 1u64 }
                 };
-                init_layers(holders, reads, symbols, waits, idx + 1u64)
+                init_layers(holders, reads, symbols, waits, index + 1u64)
             }
         }
     }
 
     machine init_stem(
         reads: @mutable [|dord|::SliceSpan],
-        idx: u64
+        index: u64
     )
-        requires reads.length == 80 && idx <= 80
-        terminates by 80u64 - idx {
-        transition idx < 80u64 {
+        requires reads.length == 80 && index <= 80
+        terminates by 80u64 - index {
+        transition index < 80u64 {
             false -> {},
             true -> {
-                let next: u64 = match idx == 79u64 {
+                let next: u64 = match index == 79u64 {
                     true -> 70u64,
-                    false -> idx + 1u64
+                    false -> index + 1u64
                 };
-                reads[idx] = |dord|::SliceSpan { start: next, len: 1u64 };
-                init_stem(reads, idx + 1u64)
+                reads[index] = |dord|::SliceSpan { start: next, len: 1u64 };
+                init_stem(reads, index + 1u64)
             }
         }
     }
@@ -797,16 +784,16 @@ public machine test_layered_graph_and_cycle_with_long_stem()
     machine check_positions(
         items: @[u32],
         start: u64,
-        idx: u64
+        index: u64
     )
-        requires items.length >= 10 && start <= 90 && idx <= 10
-        terminates by 10u64 - idx
+        requires items.length >= 10 && start <= 90 && index <= 10
+        terminates by 10u64 - index
         crashes? Trap {
-        transition idx < 10u64 {
+        transition index < 10u64 {
             false -> {},
             true -> {
-                require_true(items[idx] == (start + idx) as u32);
-                check_positions(items, start, idx + 1u64)
+                require_true(items[index] == (start + index) as u32);
+                check_positions(items, start, index + 1u64)
             }
         }
     }

@@ -282,17 +282,17 @@ public machine test_intrusive_spill_package_job_queue()
     mutable dependent_nodes: [|pjq|::DependentEdgeNode; 16];
     mutable wave: [u64; 130];
 
-    mutable q: |pjq|::IntrusiveSpillPackageJobQueue = |pjq|::intrusive_spill_queue_init(
+    mutable quotient: |pjq|::IntrusiveSpillPackageJobQueue = |pjq|::intrusive_spill_queue_init(
         130u64,
         @mutable dep_words[..],
         @mutable completed_words[..],
         @mutable remaining_indegree[..],
         @mutable dependent_head[..]
     );
-    require_true(q.package_count == 130u64 && q.words_per_pkg == 3u64 && q.node_count == 0u64);
+    require_true(quotient.package_count == 130u64 && quotient.words_per_pkg == 3u64 && quotient.node_count == 0u64);
 
     require_true(|pjq|::intrusive_spill_queue_add_dep(
-        @mutable q,
+        @mutable quotient,
         @mutable dep_words[..],
         @completed_words[..],
         @mutable remaining_indegree[..],
@@ -303,7 +303,7 @@ public machine test_intrusive_spill_package_job_queue()
     ));
     // Duplicate edge is idempotent: node_count stays 1, indegree stays 1.
     require_true(|pjq|::intrusive_spill_queue_add_dep(
-        @mutable q,
+        @mutable quotient,
         @mutable dep_words[..],
         @completed_words[..],
         @mutable remaining_indegree[..],
@@ -312,10 +312,10 @@ public machine test_intrusive_spill_package_job_queue()
         65u64,
         0u64
     ));
-    require_true(q.node_count == 1u64 && remaining_indegree[65u64] == 1u32);
+    require_true(quotient.node_count == 1u64 && remaining_indegree[65u64] == 1u32);
 
     require_true(|pjq|::intrusive_spill_queue_add_dep(
-        @mutable q,
+        @mutable quotient,
         @mutable dep_words[..],
         @completed_words[..],
         @mutable remaining_indegree[..],
@@ -325,7 +325,7 @@ public machine test_intrusive_spill_package_job_queue()
         65u64
     ));
     require_true(|pjq|::intrusive_spill_queue_add_dep(
-        @mutable q,
+        @mutable quotient,
         @mutable dep_words[..],
         @completed_words[..],
         @mutable remaining_indegree[..],
@@ -335,7 +335,7 @@ public machine test_intrusive_spill_package_job_queue()
         2u64
     ));
     require_true(|pjq|::intrusive_spill_queue_add_dep(
-        @mutable q,
+        @mutable quotient,
         @mutable dep_words[..],
         @completed_words[..],
         @mutable remaining_indegree[..],
@@ -345,7 +345,7 @@ public machine test_intrusive_spill_package_job_queue()
         128u64
     ));
     require_true(|pjq|::intrusive_spill_queue_add_dep(
-        @mutable q,
+        @mutable quotient,
         @mutable dep_words[..],
         @completed_words[..],
         @mutable remaining_indegree[..],
@@ -354,11 +354,11 @@ public machine test_intrusive_spill_package_job_queue()
         129u64,
         66u64
     ));
-    require_true(q.node_count == 5u64 && remaining_indegree[128u64] == 2u32 && remaining_indegree[129u64] == 2u32);
+    require_true(quotient.node_count == 5u64 && remaining_indegree[128u64] == 2u32 && remaining_indegree[129u64] == 2u32);
 
     // Self-dependency and OOB ids fail closed.
     require_true(!|pjq|::intrusive_spill_queue_add_dep(
-        @mutable q,
+        @mutable quotient,
         @mutable dep_words[..],
         @completed_words[..],
         @mutable remaining_indegree[..],
@@ -368,7 +368,7 @@ public machine test_intrusive_spill_package_job_queue()
         5u64
     ));
     require_true(!|pjq|::intrusive_spill_queue_add_dep(
-        @mutable q,
+        @mutable quotient,
         @mutable dep_words[..],
         @completed_words[..],
         @mutable remaining_indegree[..],
@@ -379,10 +379,10 @@ public machine test_intrusive_spill_package_job_queue()
     ));
 
     // Wave 0: 127 packages (0..64, 66..127).
-    let w0: |pjq|::WaveResult = |pjq|::intrusive_spill_queue_next_wave(@q, @completed_words[..], @remaining_indegree[..], @mutable wave[..]);
+    let w0: |pjq|::WaveResult = |pjq|::intrusive_spill_queue_next_wave(@quotient, @completed_words[..], @remaining_indegree[..], @mutable wave[..]);
     require_true(w0.status == |pjq|::WAVE_STATUS_OK && w0.count == 127u64 && wave[0u64] == 0u64 && wave[65u64] == 66u64 && wave[126u64] == 127u64);
     require_true(|pjq|::intrusive_spill_queue_complete_wave(
-        @mutable q,
+        @mutable quotient,
         @mutable completed_words[..],
         @mutable remaining_indegree[..],
         @dependent_head[..],
@@ -392,10 +392,10 @@ public machine test_intrusive_spill_package_job_queue()
     ));
 
     // Wave 1: [65]
-    let w1: |pjq|::WaveResult = |pjq|::intrusive_spill_queue_next_wave(@q, @completed_words[..], @remaining_indegree[..], @mutable wave[..]);
+    let w1: |pjq|::WaveResult = |pjq|::intrusive_spill_queue_next_wave(@quotient, @completed_words[..], @remaining_indegree[..], @mutable wave[..]);
     require_true(w1.status == |pjq|::WAVE_STATUS_OK && w1.count == 1u64 && wave[0u64] == 65u64);
     require_true(|pjq|::intrusive_spill_queue_complete_wave(
-        @mutable q,
+        @mutable quotient,
         @mutable completed_words[..],
         @mutable remaining_indegree[..],
         @dependent_head[..],
@@ -405,10 +405,10 @@ public machine test_intrusive_spill_package_job_queue()
     ));
 
     // Wave 2: [128]
-    let w2: |pjq|::WaveResult = |pjq|::intrusive_spill_queue_next_wave(@q, @completed_words[..], @remaining_indegree[..], @mutable wave[..]);
+    let w2: |pjq|::WaveResult = |pjq|::intrusive_spill_queue_next_wave(@quotient, @completed_words[..], @remaining_indegree[..], @mutable wave[..]);
     require_true(w2.status == |pjq|::WAVE_STATUS_OK && w2.count == 1u64 && wave[0u64] == 128u64);
     require_true(|pjq|::intrusive_spill_queue_complete_wave(
-        @mutable q,
+        @mutable quotient,
         @mutable completed_words[..],
         @mutable remaining_indegree[..],
         @dependent_head[..],
@@ -418,10 +418,10 @@ public machine test_intrusive_spill_package_job_queue()
     ));
 
     // Wave 3: [129]
-    let w3: |pjq|::WaveResult = |pjq|::intrusive_spill_queue_next_wave(@q, @completed_words[..], @remaining_indegree[..], @mutable wave[..]);
+    let w3: |pjq|::WaveResult = |pjq|::intrusive_spill_queue_next_wave(@quotient, @completed_words[..], @remaining_indegree[..], @mutable wave[..]);
     require_true(w3.status == |pjq|::WAVE_STATUS_OK && w3.count == 1u64 && wave[0u64] == 129u64);
     require_true(|pjq|::intrusive_spill_queue_complete_wave(
-        @mutable q,
+        @mutable quotient,
         @mutable completed_words[..],
         @mutable remaining_indegree[..],
         @dependent_head[..],
@@ -431,11 +431,11 @@ public machine test_intrusive_spill_package_job_queue()
     ));
 
     // Done.
-    let w4: |pjq|::WaveResult = |pjq|::intrusive_spill_queue_next_wave(@q, @completed_words[..], @remaining_indegree[..], @mutable wave[..]);
+    let w4: |pjq|::WaveResult = |pjq|::intrusive_spill_queue_next_wave(@quotient, @completed_words[..], @remaining_indegree[..], @mutable wave[..]);
     require_true(w4.status == |pjq|::WAVE_STATUS_DONE && w4.count == 0u64);
 
     // Negative twin 1: cross-word cycle (pkg 1 <-> pkg 128).
-    q = |pjq|::intrusive_spill_queue_init(
+    quotient = |pjq|::intrusive_spill_queue_init(
         130u64,
         @mutable dep_words[..],
         @mutable completed_words[..],
@@ -443,7 +443,7 @@ public machine test_intrusive_spill_package_job_queue()
         @mutable dependent_head[..]
     );
     require_true(|pjq|::intrusive_spill_queue_add_dep(
-        @mutable q,
+        @mutable quotient,
         @mutable dep_words[..],
         @completed_words[..],
         @mutable remaining_indegree[..],
@@ -453,7 +453,7 @@ public machine test_intrusive_spill_package_job_queue()
         128u64
     ));
     require_true(|pjq|::intrusive_spill_queue_add_dep(
-        @mutable q,
+        @mutable quotient,
         @mutable dep_words[..],
         @completed_words[..],
         @mutable remaining_indegree[..],
@@ -462,10 +462,10 @@ public machine test_intrusive_spill_package_job_queue()
         128u64,
         1u64
     ));
-    let c0: |pjq|::WaveResult = |pjq|::intrusive_spill_queue_next_wave(@q, @completed_words[..], @remaining_indegree[..], @mutable wave[..]);
+    let c0: |pjq|::WaveResult = |pjq|::intrusive_spill_queue_next_wave(@quotient, @completed_words[..], @remaining_indegree[..], @mutable wave[..]);
     require_true(c0.status == |pjq|::WAVE_STATUS_OK && c0.count == 128u64);
     require_true(|pjq|::intrusive_spill_queue_complete_wave(
-        @mutable q,
+        @mutable quotient,
         @mutable completed_words[..],
         @mutable remaining_indegree[..],
         @dependent_head[..],
@@ -473,12 +473,12 @@ public machine test_intrusive_spill_package_job_queue()
         @wave[..],
         128u64
     ));
-    let c1: |pjq|::WaveResult = |pjq|::intrusive_spill_queue_next_wave(@q, @completed_words[..], @remaining_indegree[..], @mutable wave[..]);
+    let c1: |pjq|::WaveResult = |pjq|::intrusive_spill_queue_next_wave(@quotient, @completed_words[..], @remaining_indegree[..], @mutable wave[..]);
     require_true(c1.status == |pjq|::WAVE_STATUS_CYCLE && c1.count == 0u64);
 
     // Negative twin 2: exhausted dependent_nodes arena fails closed without mutating state.
     require_true(!|pjq|::intrusive_spill_queue_add_dep(
-        @mutable q,
+        @mutable quotient,
         @mutable dep_words[..],
         @completed_words[..],
         @mutable remaining_indegree[..],
@@ -487,13 +487,13 @@ public machine test_intrusive_spill_package_job_queue()
         10u64,
         11u64
     ));
-    require_true(q.node_count == 2u64);
+    require_true(quotient.node_count == 2u64);
 
     // Negative twin 3: corrupted self-loop in dependent_nodes fails closed in complete_wave.
     dependent_nodes[0u64] = |pjq|::DependentEdgeNode { dependent_id: 1u32, next_node: 0u32 };
     wave[0u64] = 128u64;
     require_true(!|pjq|::intrusive_spill_queue_complete_wave(
-        @mutable q,
+        @mutable quotient,
         @mutable completed_words[..],
         @mutable remaining_indegree[..],
         @dependent_head[..],
@@ -509,9 +509,9 @@ public machine test_wired_planning_entrypoints()
     let exited: |obs|::ProcessExitObservation = |entrypoints|::exit_obs_exited(7i32);
     let exited_zero: |obs|::ProcessExitObservation = |entrypoints|::exit_obs_exited(0i32);
 
-    mutable q: |pjq|::InlinePackageJobQueue;
-    let init_ok: bool8 = |entrypoints|::inline_queue_init(@mutable q, 2u64);
-    let init_bad: bool8 = |entrypoints|::inline_queue_init(@mutable q, 1000u64);
+    mutable quotient: |pjq|::InlinePackageJobQueue;
+    let init_ok: bool8 = |entrypoints|::inline_queue_init(@mutable quotient, 2u64);
+    let init_bad: bool8 = |entrypoints|::inline_queue_init(@mutable quotient, 1000u64);
 
     let eq_diff: |rt|::ByteDiff = |entrypoints|::first_byte_difference("abc", "abc");
     let ne_diff: |rt|::ByteDiff = |entrypoints|::first_byte_difference("abc", "axc");
@@ -548,7 +548,7 @@ public machine test_intrusive_spill_migrate_has_dep_and_reset_130_packages()
     mutable dependent_nodes: [|pjq|::DependentEdgeNode; 16];
     mutable wave: [u64; 130];
 
-    mutable q: |pjq|::IntrusiveSpillPackageJobQueue = |pjq|::migrate_inline_to_intrusive_spill(
+    mutable quotient: |pjq|::IntrusiveSpillPackageJobQueue = |pjq|::migrate_inline_to_intrusive_spill(
         @inl,
         130u64,
         @mutable dep_words[..],
@@ -557,15 +557,15 @@ public machine test_intrusive_spill_migrate_has_dep_and_reset_130_packages()
         @mutable dependent_head[..],
         @mutable dependent_nodes[..]
     );
-    require_true(q.package_count == 130u64 && q.words_per_pkg == 3u64 && q.completed_count == 1u64 && q.node_count == 4u64);
+    require_true(quotient.package_count == 130u64 && quotient.words_per_pkg == 3u64 && quotient.completed_count == 1u64 && quotient.node_count == 4u64);
     require_true(remaining_indegree[1u64] == 0u32 && remaining_indegree[2u64] == 0u32 && remaining_indegree[3u64] == 2u32);
-    require_true(|pjq|::intrusive_spill_queue_has_dep(@q, @dep_words[..], 1u64, 0u64));
-    require_true(|pjq|::intrusive_spill_queue_has_dep(@q, @dep_words[..], 3u64, 2u64));
-    require_true(!|pjq|::intrusive_spill_queue_has_dep(@q, @dep_words[..], 0u64, 3u64));
+    require_true(|pjq|::intrusive_spill_queue_has_dep(@quotient, @dep_words[..], 1u64, 0u64));
+    require_true(|pjq|::intrusive_spill_queue_has_dep(@quotient, @dep_words[..], 3u64, 2u64));
+    require_true(!|pjq|::intrusive_spill_queue_has_dep(@quotient, @dep_words[..], 0u64, 3u64));
 
     // 3. Add cross-word dependencies: 65 -> 3, 129 -> 65, 129 -> 0 (already completed).
     require_true(|pjq|::intrusive_spill_queue_add_dep(
-        @mutable q,
+        @mutable quotient,
         @mutable dep_words[..],
         @completed_words[..],
         @mutable remaining_indegree[..],
@@ -575,7 +575,7 @@ public machine test_intrusive_spill_migrate_has_dep_and_reset_130_packages()
         3u64
     ));
     require_true(|pjq|::intrusive_spill_queue_add_dep(
-        @mutable q,
+        @mutable quotient,
         @mutable dep_words[..],
         @completed_words[..],
         @mutable remaining_indegree[..],
@@ -585,7 +585,7 @@ public machine test_intrusive_spill_migrate_has_dep_and_reset_130_packages()
         65u64
     ));
     require_true(|pjq|::intrusive_spill_queue_add_dep(
-        @mutable q,
+        @mutable quotient,
         @mutable dep_words[..],
         @completed_words[..],
         @mutable remaining_indegree[..],
@@ -594,17 +594,17 @@ public machine test_intrusive_spill_migrate_has_dep_and_reset_130_packages()
         129u64,
         0u64
     ));
-    require_true(|pjq|::intrusive_spill_queue_has_dep(@q, @dep_words[..], 65u64, 3u64));
-    require_true(|pjq|::intrusive_spill_queue_has_dep(@q, @dep_words[..], 129u64, 65u64));
-    require_true(|pjq|::intrusive_spill_queue_has_dep(@q, @dep_words[..], 129u64, 0u64));
+    require_true(|pjq|::intrusive_spill_queue_has_dep(@quotient, @dep_words[..], 65u64, 3u64));
+    require_true(|pjq|::intrusive_spill_queue_has_dep(@quotient, @dep_words[..], 129u64, 65u64));
+    require_true(|pjq|::intrusive_spill_queue_has_dep(@quotient, @dep_words[..], 129u64, 0u64));
     // Package 0 is already completed so 129 only awaits 65.
     require_true(remaining_indegree[129u64] == 1u32);
 
     // Wave 1: 126 ready packages (all 130 minus completed 0 and blocked {3, 65, 129}).
-    let w1: |pjq|::WaveResult = |pjq|::intrusive_spill_queue_next_wave(@q, @completed_words[..], @remaining_indegree[..], @mutable wave[..]);
+    let w1: |pjq|::WaveResult = |pjq|::intrusive_spill_queue_next_wave(@quotient, @completed_words[..], @remaining_indegree[..], @mutable wave[..]);
     require_true(w1.status == |pjq|::WAVE_STATUS_OK && w1.count == 126u64 && wave[0u64] == 1u64 && wave[1u64] == 2u64);
     require_true(|pjq|::intrusive_spill_queue_complete_wave(
-        @mutable q,
+        @mutable quotient,
         @mutable completed_words[..],
         @mutable remaining_indegree[..],
         @dependent_head[..],
@@ -614,10 +614,10 @@ public machine test_intrusive_spill_migrate_has_dep_and_reset_130_packages()
     ));
 
     // Wave 2: [3], Wave 3: [65], Wave 4: [129], Wave 5: DONE.
-    let w2: |pjq|::WaveResult = |pjq|::intrusive_spill_queue_next_wave(@q, @completed_words[..], @remaining_indegree[..], @mutable wave[..]);
+    let w2: |pjq|::WaveResult = |pjq|::intrusive_spill_queue_next_wave(@quotient, @completed_words[..], @remaining_indegree[..], @mutable wave[..]);
     require_true(w2.status == |pjq|::WAVE_STATUS_OK && w2.count == 1u64 && wave[0u64] == 3u64);
     require_true(|pjq|::intrusive_spill_queue_complete_wave(
-        @mutable q,
+        @mutable quotient,
         @mutable completed_words[..],
         @mutable remaining_indegree[..],
         @dependent_head[..],
@@ -625,10 +625,10 @@ public machine test_intrusive_spill_migrate_has_dep_and_reset_130_packages()
         @wave[..],
         1u64
     ));
-    let w3: |pjq|::WaveResult = |pjq|::intrusive_spill_queue_next_wave(@q, @completed_words[..], @remaining_indegree[..], @mutable wave[..]);
+    let w3: |pjq|::WaveResult = |pjq|::intrusive_spill_queue_next_wave(@quotient, @completed_words[..], @remaining_indegree[..], @mutable wave[..]);
     require_true(w3.status == |pjq|::WAVE_STATUS_OK && w3.count == 1u64 && wave[0u64] == 65u64);
     require_true(|pjq|::intrusive_spill_queue_complete_wave(
-        @mutable q,
+        @mutable quotient,
         @mutable completed_words[..],
         @mutable remaining_indegree[..],
         @dependent_head[..],
@@ -636,10 +636,10 @@ public machine test_intrusive_spill_migrate_has_dep_and_reset_130_packages()
         @wave[..],
         1u64
     ));
-    let w4: |pjq|::WaveResult = |pjq|::intrusive_spill_queue_next_wave(@q, @completed_words[..], @remaining_indegree[..], @mutable wave[..]);
+    let w4: |pjq|::WaveResult = |pjq|::intrusive_spill_queue_next_wave(@quotient, @completed_words[..], @remaining_indegree[..], @mutable wave[..]);
     require_true(w4.status == |pjq|::WAVE_STATUS_OK && w4.count == 1u64 && wave[0u64] == 129u64);
     require_true(|pjq|::intrusive_spill_queue_complete_wave(
-        @mutable q,
+        @mutable quotient,
         @mutable completed_words[..],
         @mutable remaining_indegree[..],
         @dependent_head[..],
@@ -647,15 +647,15 @@ public machine test_intrusive_spill_migrate_has_dep_and_reset_130_packages()
         @wave[..],
         1u64
     ));
-    let w5: |pjq|::WaveResult = |pjq|::intrusive_spill_queue_next_wave(@q, @completed_words[..], @remaining_indegree[..], @mutable wave[..]);
-    require_true(w5.status == |pjq|::WAVE_STATUS_DONE && q.completed_count == 130u64);
+    let w5: |pjq|::WaveResult = |pjq|::intrusive_spill_queue_next_wave(@quotient, @completed_words[..], @remaining_indegree[..], @mutable wave[..]);
+    require_true(w5.status == |pjq|::WAVE_STATUS_DONE && quotient.completed_count == 130u64);
 
     // 4. Reset progress in place and verify full indegrees are restored from flat dep_words.
-    require_true(|pjq|::intrusive_spill_queue_reset_progress(@mutable q, @dep_words[..], @mutable completed_words[..], @mutable remaining_indegree[..]));
-    require_true(q.completed_count == 0u64 && remaining_indegree[0u64] == 0u32 && remaining_indegree[1u64] == 1u32);
+    require_true(|pjq|::intrusive_spill_queue_reset_progress(@mutable quotient, @dep_words[..], @mutable completed_words[..], @mutable remaining_indegree[..]));
+    require_true(quotient.completed_count == 0u64 && remaining_indegree[0u64] == 0u32 && remaining_indegree[1u64] == 1u32);
     require_true(remaining_indegree[3u64] == 2u32 && remaining_indegree[65u64] == 1u32 && remaining_indegree[129u64] == 2u32);
-    let r0: |pjq|::WaveResult = |pjq|::intrusive_spill_queue_next_wave(@q, @completed_words[..], @remaining_indegree[..], @mutable wave[..]);
-    require_true(r0.status == |pjq|::WAVE_STATUS_OK && r0.count == 125u64 && wave[0u64] == 0u64);
+    let first_value: |pjq|::WaveResult = |pjq|::intrusive_spill_queue_next_wave(@quotient, @completed_words[..], @remaining_indegree[..], @mutable wave[..]);
+    require_true(first_value.status == |pjq|::WAVE_STATUS_OK && first_value.count == 125u64 && wave[0u64] == 0u64);
 
     // 5. Negative twins: shrinking migration, undersized nodes, out-of-range has_dep, undersized reset fail closed.
     let bad_shrink: |pjq|::IntrusiveSpillPackageJobQueue = |pjq|::migrate_inline_to_intrusive_spill(
@@ -679,6 +679,11 @@ public machine test_intrusive_spill_migrate_has_dep_and_reset_130_packages()
         @mutable dependent_nodes[0u64..2u64]
     );
     require_true(bad_nodes.package_count == 0u64);
-    require_true(!|pjq|::intrusive_spill_queue_has_dep(@q, @dep_words[..], 200u64, 0u64));
-    require_true(!|pjq|::intrusive_spill_queue_reset_progress(@mutable q, @dep_words[..], @mutable completed_words[0u64..1u64], @mutable remaining_indegree[..]));
+    require_true(!|pjq|::intrusive_spill_queue_has_dep(@quotient, @dep_words[..], 200u64, 0u64));
+    require_true(!|pjq|::intrusive_spill_queue_reset_progress(
+        @mutable quotient,
+        @dep_words[..],
+        @mutable completed_words[0u64..1u64],
+        @mutable remaining_indegree[..]
+    ));
 }

@@ -30,12 +30,12 @@ machine assert_true(
 }
 
 machine make_op(
-    op: u8,
+    op_entry: u8,
     fmt: u8
 ) -> |nim|::NumericRealization
     reaches none {
     |nim|::NumericRealization {
-        operation: op,
+        operation: op_entry,
         format: fmt,
         comparison: 0u8,
         int_carrier: 0u8,

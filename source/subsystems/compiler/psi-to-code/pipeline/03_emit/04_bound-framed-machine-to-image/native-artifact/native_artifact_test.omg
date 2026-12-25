@@ -57,20 +57,20 @@ machine require_ok(
 }
 
 machine put_u64_le(
-    buf: @mutable [u8],
-    off: u64,
-    val: u64
+    buffer: @mutable [u8],
+    offset: u64,
+    value: u64
 )
-    requires buf.length >= 8u64 && off <= buf.length - 8u64 {
-    let b: [u8; 8] = |cb|::u64_to_le_bytes(val);
-    buf[off] = b[0u64];
-    buf[off + 1u64] = b[1u64];
-    buf[off + 2u64] = b[2u64];
-    buf[off + 3u64] = b[3u64];
-    buf[off + 4u64] = b[4u64];
-    buf[off + 5u64] = b[5u64];
-    buf[off + 6u64] = b[6u64];
-    buf[off + 7u64] = b[7u64];
+    requires buffer.length >= 8u64 && offset <= buffer.length - 8u64 {
+    let bytes: [u8; 8] = |cb|::u64_to_le_bytes(value);
+    buffer[offset] = bytes[0u64];
+    buffer[offset + 1u64] = bytes[1u64];
+    buffer[offset + 2u64] = bytes[2u64];
+    buffer[offset + 3u64] = bytes[3u64];
+    buffer[offset + 4u64] = bytes[4u64];
+    buffer[offset + 5u64] = bytes[5u64];
+    buffer[offset + 6u64] = bytes[6u64];
+    buffer[offset + 7u64] = bytes[7u64];
 }
 
 public machine test_publication_digests_and_occurrence_identities(
@@ -225,14 +225,14 @@ public machine test_sealed_provider_classification(
     d3[0u64] = 33u8;
 
     // Duplicate req_hash 200: first-wins must keep d1, NOT d3.
-    let src: [|pi|::SealedProviderEntry; 3] = [
+    let source: [|pi|::SealedProviderEntry; 3] = [
         |pi|::SealedProviderEntry { req_hash: 200u64, plan_digest: d1 },
         |pi|::SealedProviderEntry { req_hash: 100u64, plan_digest: d2 },
         |pi|::SealedProviderEntry { req_hash: 200u64, plan_digest: d3 }
     ];
     mutable order_scratch: [u64; 3];
     let built: |pi|::SealedTableBuildResult = |pi|::build_sealed_provider_table_slice_with_scratch(
-        @src[..],
+        @source[..],
         @mutable bufs.seals[..],
         @mutable order_scratch[..]
     );
@@ -1436,41 +1436,41 @@ public machine test_derive_native_artifact_identity_v20(
 }
 
 machine pe_digest(
-    b: u8
+    byte: u8
 ) -> [u8; 32] {
     [
-        b,
-        b,
-        b,
-        b,
-        b,
-        b,
-        b,
-        b,
-        b,
-        b,
-        b,
-        b,
-        b,
-        b,
-        b,
-        b,
-        b,
-        b,
-        b,
-        b,
-        b,
-        b,
-        b,
-        b,
-        b,
-        b,
-        b,
-        b,
-        b,
-        b,
-        b,
-        b
+        byte,
+        byte,
+        byte,
+        byte,
+        byte,
+        byte,
+        byte,
+        byte,
+        byte,
+        byte,
+        byte,
+        byte,
+        byte,
+        byte,
+        byte,
+        byte,
+        byte,
+        byte,
+        byte,
+        byte,
+        byte,
+        byte,
+        byte,
+        byte,
+        byte,
+        byte,
+        byte,
+        byte,
+        byte,
+        byte,
+        byte,
+        byte
     ]
 }
 
@@ -2313,7 +2313,7 @@ public machine test_component_description_facts_derivation_and_dedup(
     mutable out_obs: [|cd|::InstallationObligationRow; 8];
     mutable out_assumps: [u64; 4];
 
-    let res: |cd|::ComponentDescriptionResult = |cd|::describe_component_facts(
+    let outcome: |cd|::ComponentDescriptionResult = |cd|::describe_component_facts(
         true,
         true,
         stack,
@@ -2346,16 +2346,16 @@ public machine test_component_description_facts_derivation_and_dedup(
     // - 4 obligations (1 stack + 1 import + 1 provider + 1 root custody)
     // - 2 deduped sorted assumptions ([25, 50])
     // - "stack-provision:7:4096:16:hosted-2" (34 bytes)
-    require_ok(res.status == |cd|::CD_OK);
-    require_ok(res.provider_count == 1u64 && res.retained_req_count == 2u64);
+    require_ok(outcome.status == |cd|::CD_OK);
+    require_ok(outcome.provider_count == 1u64 && outcome.retained_req_count == 2u64);
     require_ok(out_reqs[0u64] == 100u64 && out_reqs[1u64] == 300u64);
-    require_ok(res.import_count == 1u64 && out_imps[0u64].slot == 0u32 && out_imps[0u64].requirement_id == 200u64);
-    require_ok(res.outgoing_count == 6u64);
+    require_ok(outcome.import_count == 1u64 && out_imps[0u64].slot == 0u32 && out_imps[0u64].requirement_id == 200u64);
+    require_ok(outcome.outgoing_count == 6u64);
     require_ok(out_outgoing[0u64].class_kind == |cd|::OUTGOING_BOUNDARY_REQUIREMENT && out_outgoing[0u64].identity_id == 100u64 && out_outgoing[0u64].evidence_kind == |cd|::EVIDENCE_PROVIDER_SEALED);
     require_ok(out_outgoing[1u64].class_kind == |cd|::OUTGOING_BOUNDARY_REQUIREMENT && out_outgoing[1u64].identity_id == 200u64 && out_outgoing[1u64].evidence_kind == |cd|::EVIDENCE_MODULE_DERIVED);
-    require_ok(res.obligation_count == 4u64 && out_obs[0u64].kind == |cd|::OBLIGATION_STACK_PROVISION && out_obs[0u64].has_hosted_headroom);
-    require_ok(res.assumption_count == 2u64 && out_assumps[0u64] == 25u64 && out_assumps[1u64] == 50u64);
-    require_ok(res.stack_identity_len == 34u64 && res.has_realization_identity);
+    require_ok(outcome.obligation_count == 4u64 && out_obs[0u64].kind == |cd|::OBLIGATION_STACK_PROVISION && out_obs[0u64].has_hosted_headroom);
+    require_ok(outcome.assumption_count == 2u64 && out_assumps[0u64] == 25u64 && out_assumps[1u64] == 50u64);
+    require_ok(outcome.stack_identity_len == 34u64 && outcome.has_realization_identity);
 }
 
 public machine test_component_product_admission_and_publication_receipt(
@@ -3595,42 +3595,42 @@ public machine test_wired_all_native_artifact_direct_modules(
 }
 
 machine encode_unbounded_layout_regions(
-    buf: @mutable [u8],
-    i: u64
+    buffer: @mutable [u8],
+    index: u64
 )
-    requires buf.length == 408u64 && i <= 24u64
-    terminates by 24u64 - i {
-    transition i < 24u64 {
+    requires buffer.length == 408u64 && index <= 24u64
+    terminates by 24u64 - index {
+    transition index < 24u64 {
         true -> {
             // Non-overlapping 0x20-byte regions spaced by 0x40 starting at 0x10000.
-            let base: u64 = 65536u64 + i * 64u64;
-            let off: u64 = 24u64 + i * 16u64;
-            put_u64_le(buf, off, base);
-            put_u64_le(buf, off + 8u64, 32u64);
-            encode_unbounded_layout_regions(buf, i + 1u64)
+            let base: u64 = 65536u64 + index * 64u64;
+            let offset: u64 = 24u64 + index * 16u64;
+            put_u64_le(buffer, offset, base);
+            put_u64_le(buffer, offset + 8u64, 32u64);
+            encode_unbounded_layout_regions(buffer, index + 1u64)
         },
         _ -> {}
     }
 }
 
 machine fill_unbounded_seal_entries(
-    src: @mutable [|pi|::SealedProviderEntry],
-    i: u64
+    source: @mutable [|pi|::SealedProviderEntry],
+    index: u64
 )
-    requires src.length == 48u64 && i <= 48u64
-    terminates by 48u64 - i {
-    transition i < 48u64 {
+    requires source.length == 48u64 && index <= 48u64
+    terminates by 48u64 - index {
+    transition index < 48u64 {
         true -> {
             mutable dig: [u8; 32];
-            dig[0u64] = (i + 1u64) as u8;
+            dig[0u64] = (index + 1u64) as u8;
             // First 40 entries: reverse-sorted distinct hashes 4000, 3900, ..., 100.
             // Last 8 entries: duplicates of hashes 4000, 3900, ..., 3300 with higher dig[0] (must lose to first-wins!).
-            let req_hash: u64 = match i < 40u64 {
-                true -> (40u64 - i) * 100u64,
-                _ -> (40u64 - (i - 40u64)) * 100u64
+            let req_hash: u64 = match index < 40u64 {
+                true -> (40u64 - index) * 100u64,
+                _ -> (40u64 - (index - 40u64)) * 100u64
             };
-            src[i] = |pi|::SealedProviderEntry { req_hash: req_hash, plan_digest: dig };
-            fill_unbounded_seal_entries(src, i + 1u64)
+            source[index] = |pi|::SealedProviderEntry { req_hash: req_hash, plan_digest: dig };
+            fill_unbounded_seal_entries(source, index + 1u64)
         },
         _ -> {}
     }
@@ -3851,7 +3851,7 @@ public machine test_component_description_heapsort_large_tables(
     mutable out_obs: [|cd|::InstallationObligationRow; 128];
     mutable out_assumps: [u64; 48];
 
-    let res: |cd|::ComponentDescriptionResult = |cd|::describe_component_facts(
+    let outcome: |cd|::ComponentDescriptionResult = |cd|::describe_component_facts(
         true,
         true,
         stack,
@@ -3877,22 +3877,22 @@ public machine test_component_description_heapsort_large_tables(
         @mutable bufs.id_buf[..]
     );
 
-    require_ok(res.status == |cd|::CD_OK);
+    require_ok(outcome.status == |cd|::CD_OK);
     // 16 deduped sorted provider requirements [10, 20, ..., 160].
-    require_ok(res.provider_count == 1u64 && res.retained_req_count == 16u64);
+    require_ok(outcome.provider_count == 1u64 && outcome.retained_req_count == 16u64);
     require_ok(out_reqs[0u64] == 10u64 && out_reqs[15u64] == 160u64);
     // 32 sorted unsealed imports (slots 0..31).
-    require_ok(res.import_count == 32u64);
+    require_ok(outcome.import_count == 32u64);
     require_ok(out_imps[0u64].slot == 0u32 && out_imps[31u64].slot == 31u32);
     // 48 boundary requirements + 40 register accesses = 88 sorted outgoing authority rows.
-    require_ok(res.outgoing_count == 88u64);
+    require_ok(outcome.outgoing_count == 88u64);
     require_ok(out_outgoing[0u64].class_kind == |cd|::OUTGOING_BOUNDARY_REQUIREMENT && out_outgoing[0u64].identity_id == 10u64);
     require_ok(out_outgoing[47u64].class_kind == |cd|::OUTGOING_BOUNDARY_REQUIREMENT && out_outgoing[47u64].identity_id == 480u64);
     // 1 stack + 32 imports + 1 provider + 16 deduped custody roots = 50 sorted obligations.
-    require_ok(res.obligation_count == 50u64);
+    require_ok(outcome.obligation_count == 50u64);
     require_ok(out_obs[0u64].kind == |cd|::OBLIGATION_STACK_PROVISION);
     // 20 deduped sorted assumptions [5, 10, ..., 100].
-    require_ok(res.assumption_count == 20u64);
+    require_ok(outcome.assumption_count == 20u64);
     require_ok(out_assumps[0u64] == 5u64 && out_assumps[19u64] == 100u64);
 }
 
@@ -3901,7 +3901,7 @@ public machine test_sealed_provider_table_stable_heapsort_with_scratch(
 )
     satisfies NativeArtifactTests::run
     crashes? Trap {
-    let src: [|pi|::SealedProviderEntry; 6] = [
+    let source: [|pi|::SealedProviderEntry; 6] = [
         |pi|::SealedProviderEntry { req_hash: 300u64, plan_digest: pe_digest(0x31u8) },
         |pi|::SealedProviderEntry { req_hash: 100u64, plan_digest: pe_digest(0x11u8) },
         |pi|::SealedProviderEntry { req_hash: 300u64, plan_digest: pe_digest(0x32u8) },
@@ -3909,41 +3909,45 @@ public machine test_sealed_provider_table_stable_heapsort_with_scratch(
         |pi|::SealedProviderEntry { req_hash: 100u64, plan_digest: pe_digest(0x12u8) },
         |pi|::SealedProviderEntry { req_hash: 200u64, plan_digest: pe_digest(0x22u8) }
     ];
-    mutable dst: [|pi|::SealedProviderEntry; 6];
+    mutable destination: [|pi|::SealedProviderEntry; 6];
     mutable small_order: [u64; 3];
-    let bad: |pi|::SealedTableBuildResult = |pi|::build_sealed_provider_table_slice_with_scratch(@src[..], @mutable dst[..], @mutable small_order[..]);
+    let bad: |pi|::SealedTableBuildResult = |pi|::build_sealed_provider_table_slice_with_scratch(
+        @source[..],
+        @mutable destination[..],
+        @mutable small_order[..]
+    );
     require_ok(!bad.ok && bad.count == 0u64);
 
     mutable order: [u64; 6];
-    let ok_res: |pi|::SealedTableBuildResult = |pi|::build_sealed_provider_table_slice_with_scratch(@src[..], @mutable dst[..], @mutable order[..]);
+    let ok_res: |pi|::SealedTableBuildResult = |pi|::build_sealed_provider_table_slice_with_scratch(@source[..], @mutable destination[..], @mutable order[..]);
     require_ok(ok_res.ok && ok_res.count == 3u64);
     // First-wins stability: 100->0x11, 200->0x21, 300->0x31.
-    require_ok(dst[0u64].req_hash == 100u64 && dst[0u64].plan_digest[0u64] == 0x11u8);
-    require_ok(dst[1u64].req_hash == 200u64 && dst[1u64].plan_digest[0u64] == 0x21u8);
-    require_ok(dst[2u64].req_hash == 300u64 && dst[2u64].plan_digest[0u64] == 0x31u8);
+    require_ok(destination[0u64].req_hash == 100u64 && destination[0u64].plan_digest[0u64] == 0x11u8);
+    require_ok(destination[1u64].req_hash == 200u64 && destination[1u64].plan_digest[0u64] == 0x21u8);
+    require_ok(destination[2u64].req_hash == 300u64 && destination[2u64].plan_digest[0u64] == 0x31u8);
 }
 
 machine init_reversed_occurrences_loop(
     expected: @mutable [|ev|::PhysicalOccurrence],
     children: @mutable [|ev|::PhysicalChildCoord],
     seen: @mutable [u8],
-    idx: u64
+    index: u64
 )
-    requires expected.length == 150u64 && children.length == 150u64 && seen.length == 150u64 && idx <= 150u64
-    terminates by 150u64 - idx {
-    transition idx < 150u64 {
+    requires expected.length == 150u64 && children.length == 150u64 && seen.length == 150u64 && index <= 150u64
+    terminates by 150u64 - index {
+    transition index < 150u64 {
         false -> {},
         true -> {
-            let rev: u64 = 149u64 - idx;
+            let rev: u64 = 149u64 - index;
             let role: u8 = match (rev % 2u64) == 0u64 {
                 true -> |ev|::ROLE_OPERATOR,
                 false -> |ev|::ROLE_BOUNDARY
             };
             let occ: |ev|::PhysicalOccurrence = |ev|::PhysicalOccurrence { role_tag: role, identity: rev + 10u64 };
-            expected[idx] = occ;
+            expected[index] = occ;
             children[rev] = |ev|::PhysicalChildCoord { projection_id: 42u64, occurrence: occ, parent_role: role };
-            seen[idx] = 9u8;
-            init_reversed_occurrences_loop(expected, children, seen, idx + 1u64)
+            seen[index] = 9u8;
+            init_reversed_occurrences_loop(expected, children, seen, index + 1u64)
         }
     }
 }
@@ -3952,40 +3956,40 @@ machine init_sorted_4200_occurrences_loop(
     expected: @mutable [|ev|::PhysicalOccurrence],
     children: @mutable [|ev|::PhysicalChildCoord],
     seen: @mutable [u8],
-    idx: u64
+    index: u64
 )
-    requires expected.length == 4200u64 && children.length == 4200u64 && seen.length == 4200u64 && idx <= 4200u64
-    terminates by 4200u64 - idx {
-    transition idx < 4200u64 {
+    requires expected.length == 4200u64 && children.length == 4200u64 && seen.length == 4200u64 && index <= 4200u64
+    terminates by 4200u64 - index {
+    transition index < 4200u64 {
         false -> {},
         true -> {
-            let occ: |ev|::PhysicalOccurrence = |ev|::PhysicalOccurrence { role_tag: |ev|::ROLE_OPERATOR, identity: idx + 1u64 };
-            expected[idx] = occ;
-            children[4199u64 - idx] = |ev|::PhysicalChildCoord {
+            let occ: |ev|::PhysicalOccurrence = |ev|::PhysicalOccurrence { role_tag: |ev|::ROLE_OPERATOR, identity: index + 1u64 };
+            expected[index] = occ;
+            children[4199u64 - index] = |ev|::PhysicalChildCoord {
                 projection_id: 99u64,
                 occurrence: occ,
                 parent_role: |ev|::ROLE_OPERATOR
             };
-            seen[idx] = 7u8;
-            init_sorted_4200_occurrences_loop(expected, children, seen, idx + 1u64)
+            seen[index] = 7u8;
+            init_sorted_4200_occurrences_loop(expected, children, seen, index + 1u64)
         }
     }
 }
 
 machine init_200_plans_loop(
     plans: @mutable [|ev|::SelectedPlanRow],
-    idx: u64
+    index: u64
 )
-    requires plans.length == 200u64 && idx <= 200u64
-    terminates by 200u64 - idx {
-    transition idx < 200u64 {
+    requires plans.length == 200u64 && index <= 200u64
+    terminates by 200u64 - index {
+    transition index < 200u64 {
         false -> {},
         true -> {
-            plans[idx] = |ev|::SelectedPlanRow {
-                report_identity: (idx >> 1u64) + 10u64,
-                req_id: idx * 3u64 + 1u64
+            plans[index] = |ev|::SelectedPlanRow {
+                report_identity: (index >> 1u64) + 10u64,
+                req_id: index * 3u64 + 1u64
             };
-            init_200_plans_loop(plans, idx + 1u64)
+            init_200_plans_loop(plans, index + 1u64)
         }
     }
 }
@@ -3993,25 +3997,25 @@ machine init_200_plans_loop(
 machine init_100_reports_loop(
     reported: @mutable [|ev|::ProviderExecutionRow],
     required: @mutable [|ev|::ProviderExecutionRow],
-    idx: u64
+    index: u64
 )
-    requires reported.length == 100u64 && required.length == 100u64 && idx <= 100u64
-    terminates by 100u64 - idx {
-    transition idx < 100u64 {
+    requires reported.length == 100u64 && required.length == 100u64 && index <= 100u64
+    terminates by 100u64 - index {
+    transition index < 100u64 {
         false -> {},
         true -> {
-            let plan_idx: u64 = idx * 2u64 + 1u64;
+            let plan_idx: u64 = index * 2u64 + 1u64;
             let row: |ev|::ProviderExecutionRow = |ev|::ProviderExecutionRow {
                 req_id: plan_idx * 3u64 + 1u64,
                 plan_report_id: (plan_idx >> 1u64) + 10u64,
-                exec_report_id: idx + 1000u64,
-                exec_fingerprint: idx + 2000u64,
+                exec_report_id: index + 1000u64,
+                exec_fingerprint: index + 2000u64,
                 root_report_id: 777u64,
                 contract_fingerprint: 888u64
             };
-            reported[idx] = row;
-            required[idx] = row;
-            init_100_reports_loop(reported, required, idx + 1u64)
+            reported[index] = row;
+            required[index] = row;
+            init_100_reports_loop(reported, required, index + 1u64)
         }
     }
 }

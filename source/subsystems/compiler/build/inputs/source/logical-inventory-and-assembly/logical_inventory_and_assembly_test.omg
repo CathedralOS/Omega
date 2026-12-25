@@ -452,21 +452,21 @@ data PoolWrite [copy] {
 machine push_str(
     pool: @mutable [u8],
     offset: u64,
-    src: @[u8]
+    source: @[u8]
 ) -> PoolWrite
     requires offset <= pool.length
     ensures result.next_offset <= pool.length {
-    let n: u64 = src.length;
-    transition n <= pool.length - offset {
+    let count: u64 = source.length;
+    transition count <= pool.length - offset {
         false -> PoolWrite {
                 span: |inv|::TextSpan { offset: offset, len: 0u64 },
                 next_offset: offset
             },
         true -> {
-            copy(pool, offset, src, n, 0u64);
+            copy(pool, offset, source, count, 0u64);
             PoolWrite {
-                span: |inv|::TextSpan { offset: offset, len: n },
-                next_offset: offset + n
+                span: |inv|::TextSpan { offset: offset, len: count },
+                next_offset: offset + count
             }
         }
     }
@@ -474,20 +474,20 @@ machine push_str(
     machine copy(
         pool: @mutable [u8],
         offset: u64,
-        src: @[u8],
-        n: u64,
-        idx: u64
+        source: @[u8],
+        count: u64,
+        index: u64
     )
         requires offset <= pool.length
-        requires n <= src.length
-        requires n <= pool.length - offset
-        requires idx <= n
-        terminates by n - idx {
-        transition idx == n {
+        requires count <= source.length
+        requires count <= pool.length - offset
+        requires index <= count
+        terminates by count - index {
+        transition index == count {
             true -> {},
             _ -> {
-                pool[offset + idx] = src[idx];
-                copy(pool, offset, src, n, idx + 1u64)
+                pool[offset + index] = source[index];
+                copy(pool, offset, source, count, index + 1u64)
             }
         }
     }

@@ -1730,13 +1730,13 @@ public machine collect_rows(
         // Key format: `member\tfact`, value: bitmask over targets `0..5`.
         let pair_masks0: |dyn|::StringMap = new_string_map_checked();
         let member_len_map0: |dyn|::StringMap = new_string_map_checked();
-        let acc: AccumulateFactsOutcome = accumulate_target_facts(families, service, 0, move pair_masks0, move member_len_map0);
+        let accumulator: AccumulateFactsOutcome = accumulate_target_facts(families, service, 0, move pair_masks0, move member_len_map0);
         let AccumulateFactsOutcome {
             ok as acc_ok,
             error_message as acc_error,
             pair_masks as acc_masks,
             member_len_map as acc_lens
-        } = move acc;
+        } = move accumulator;
         match acc_ok {
             false -> {
                 |dyn|::string_map_release(move acc_masks);
@@ -2179,34 +2179,34 @@ public machine run_cli_from_list(
                                             ParseBaselineOutcome::Ok { baseline } -> {
                                                 let comparison: Comparison = compare_rows_with_baseline(@rows, @baseline);
                                                 let end_ticks: u64 = |clock_api|::TimeHost::monotonic_ticks();
-                                                        let rendered: |byte_helpers|::DynamicBytes = render_comparison(
-                                                            @comparison,
-                                                            rows.rendered_keys.count,
-                                                            @baseline,
-                                                            |facts_mod|::make_bytes("")
-                                                        );
-                                                        let ren_view: @[u8] = |pages|::as_slice::<u8>(@rendered.run);
-                                                        |stdout_api|::Console::write(@ren_view[0..|byte_helpers|::min_u64(rendered.length, ren_view.length)]);
-                                                        |byte_helpers|::buffer_release(move rendered);
-                                                        blocks? print_elapsed_seconds(start_ticks, end_ticks);
-                                                        let clean: bool8 = comparison_is_clean(@comparison);
-                                                        release_comparison(move comparison);
-                                                        release_baseline(move baseline);
-                                                        release_row_list(move rows);
-                                                        match clean {
-                                                            true -> 0,
-                                                            false ->
-                                                                match observe {
-                                                                    true -> {
-                                                                        |stdout_api|::Console::write_line("check-portable-services: observe mode; the rows above would block once this check enforces");
-                                                                        0
-                                                                    },
-                                                                    false -> 1
-                                                                }
+                                                let rendered: |byte_helpers|::DynamicBytes = render_comparison(
+                                                    @comparison,
+                                                    rows.rendered_keys.count,
+                                                    @baseline,
+                                                    |facts_mod|::make_bytes("")
+                                                );
+                                                let ren_view: @[u8] = |pages|::as_slice::<u8>(@rendered.run);
+                                                |stdout_api|::Console::write(@ren_view[0..|byte_helpers|::min_u64(rendered.length, ren_view.length)]);
+                                                |byte_helpers|::buffer_release(move rendered);
+                                                blocks? print_elapsed_seconds(start_ticks, end_ticks);
+                                                let clean: bool8 = comparison_is_clean(@comparison);
+                                                release_comparison(move comparison);
+                                                release_baseline(move baseline);
+                                                release_row_list(move rows);
+                                                match clean {
+                                                    true -> 0,
+                                                    false ->
+                                                        match observe {
+                                                            true -> {
+                                                                |stdout_api|::Console::write_line("check-portable-services: observe mode; the rows above would block once this check enforces");
+                                                                0
+                                                            },
+                                                            false -> 1
                                                         }
-                                                    }
                                                 }
                                             }
+                                        }
+                                    }
                                 }
                         }
                 }

@@ -266,17 +266,17 @@ public machine test_eighty_imports_reuse_selection_storage()
         rows: @mutable [|seb|::PlanRow; 80],
         demand: @mutable [u32; 80],
         text: @mutable [u8; 80],
-        i: u64
+        index: u64
     )
-        requires i <= 80
-        terminates by 80 - i {
-        transition i < 80 {
+        requires index <= 80
+        terminates by 80 - index {
+        transition index < 80 {
             true -> {
-                names[i + 1] = |seb|::Name { start: i, end: i + 1 };
-                text[i] = (i + 33) as u8;
-                rows[79 - i] = imported((i + 1) as u32, 64);
-                demand[i] = (i + 1) as u32;
-                fill(names, rows, demand, text, i + 1)
+                names[index + 1] = |seb|::Name { start: index, end: index + 1 };
+                text[index] = (index + 33) as u8;
+                rows[79 - index] = imported((index + 1) as u32, 64);
+                demand[index] = (index + 1) as u32;
+                fill(names, rows, demand, text, index + 1)
             },
             false -> {}
         }

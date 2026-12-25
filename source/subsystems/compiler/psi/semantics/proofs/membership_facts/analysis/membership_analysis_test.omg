@@ -280,17 +280,17 @@ public machine test_pending_position_queue_and_min_unsatisfied_call_site()
     let i4: |ma|::PendingSliceInsertResult = |ma|::pending_slice_insert(@mutable heap[..], i_dup.new_len, p_1_0);
     require_true(i4.ok && i4.inserted && i4.new_len == 4u64);
 
-    let r0: |ma|::PendingSlicePopResult = |ma|::pending_slice_pop_first(@mutable heap[..], i4.new_len);
-    require_true(r0.found && r0.position.block_id == 0u32 && r0.position.op_index == 1u32 && r0.new_len == 3u64);
+    let first_value: |ma|::PendingSlicePopResult = |ma|::pending_slice_pop_first(@mutable heap[..], i4.new_len);
+    require_true(first_value.found && first_value.position.block_id == 0u32 && first_value.position.op_index == 1u32 && first_value.new_len == 3u64);
     // Re-inserting a popped position succeeds.
-    let i_re: |ma|::PendingSliceInsertResult = |ma|::pending_slice_insert(@mutable heap[..], r0.new_len, p_0_1);
+    let i_re: |ma|::PendingSliceInsertResult = |ma|::pending_slice_insert(@mutable heap[..], first_value.new_len, p_0_1);
     require_true(i_re.ok && i_re.inserted && i_re.new_len == 4u64);
     let r0_again: |ma|::PendingSlicePopResult = |ma|::pending_slice_pop_first(@mutable heap[..], i_re.new_len);
     require_true(r0_again.found && r0_again.position.block_id == 0u32 && r0_again.position.op_index == 1u32 && r0_again.new_len == 3u64);
 
-    let r1: |ma|::PendingSlicePopResult = |ma|::pending_slice_pop_first(@mutable heap[..], r0_again.new_len);
-    require_true(r1.found && r1.position.block_id == 0u32 && r1.position.op_index == 3u32 && r1.new_len == 2u64);
-    let r2: |ma|::PendingSlicePopResult = |ma|::pending_slice_pop_first(@mutable heap[..], r1.new_len);
+    let second_value: |ma|::PendingSlicePopResult = |ma|::pending_slice_pop_first(@mutable heap[..], r0_again.new_len);
+    require_true(second_value.found && second_value.position.block_id == 0u32 && second_value.position.op_index == 3u32 && second_value.new_len == 2u64);
+    let r2: |ma|::PendingSlicePopResult = |ma|::pending_slice_pop_first(@mutable heap[..], second_value.new_len);
     require_true(r2.found && r2.position.block_id == 1u32 && r2.position.op_index == 0u32 && r2.new_len == 1u64);
     let r3: |ma|::PendingSlicePopResult = |ma|::pending_slice_pop_first(@mutable heap[..], r2.new_len);
     require_true(r3.found && r3.position.block_id == 2u32 && r3.position.op_index == 1u32 && r3.new_len == 0u64);
@@ -657,17 +657,17 @@ public machine test_membership_analysis_unbounded_slices()
     machine init_40_flow(
         nodes: @mutable [|ma|::FlowNode],
         edges: @mutable [|ma|::FlowEdge],
-        i: u64
+        index: u64
     )
-        requires nodes.length == 40u64 && edges.length == 40u64 && i <= 40u64
-        terminates by 40u64 - i {
-        transition i < 40u64 {
+        requires nodes.length == 40u64 && edges.length == 40u64 && index <= 40u64
+        terminates by 40u64 - index {
+        transition index < 40u64 {
             true -> {
-                match i < 24u64 {
+                match index < 24u64 {
                     true -> {
-                        edges[i] = |ma|::FlowEdge { target: i + 1u64, kill_mask: 0u64, gen_mask: 0u64 };
-                        nodes[i] = |ma|::FlowNode {
-                            is_block_entry: i == 0u64,
+                        edges[index] = |ma|::FlowEdge { target: index + 1u64, kill_mask: 0u64, gen_mask: 0u64 };
+                        nodes[index] = |ma|::FlowNode {
+                            is_block_entry: index == 0u64,
                             is_return: false,
                             required_mask: 0u64,
                             required_site: 0u64,
@@ -678,12 +678,12 @@ public machine test_membership_analysis_unbounded_slices()
                             transfer_dst_bit: 0u64,
                             has_transfer: false,
                             produced_mask: 0u64,
-                            succ_start: i,
+                            succ_start: index,
                             succ_len: 1u64
                         };
                     },
                     false ->
-                        match i == 24u64 {
+                        match index == 24u64 {
                             true -> {
                                 edges[24u64] = |ma|::FlowEdge { target: 25u64, kill_mask: 0u64, gen_mask: 2u64 };
                                 edges[25u64] = |ma|::FlowEdge { target: 26u64, kill_mask: 0u64, gen_mask: 0u64 };
@@ -704,11 +704,11 @@ public machine test_membership_analysis_unbounded_slices()
                                 };
                             },
                             false ->
-                                match i == 25u64 || i == 26u64 {
+                                match index == 25u64 || index == 26u64 {
                                     true -> {
-                                        let slot: u64 = i + 1u64;
+                                        let slot: u64 = index + 1u64;
                                         edges[slot] = |ma|::FlowEdge { target: 27u64, kill_mask: 0u64, gen_mask: 0u64 };
-                                        nodes[i] = |ma|::FlowNode {
+                                        nodes[index] = |ma|::FlowNode {
                                             is_block_entry: true,
                                             is_return: false,
                                             required_mask: 0u64,
@@ -725,12 +725,12 @@ public machine test_membership_analysis_unbounded_slices()
                                         };
                                     },
                                     false ->
-                                        match i < 39u64 {
+                                        match index < 39u64 {
                                             true -> {
-                                                let slot: u64 = i + 1u64;
-                                                edges[slot] = |ma|::FlowEdge { target: i + 1u64, kill_mask: 0u64, gen_mask: 0u64 };
-                                                nodes[i] = |ma|::FlowNode {
-                                                    is_block_entry: i == 27u64,
+                                                let slot: u64 = index + 1u64;
+                                                edges[slot] = |ma|::FlowEdge { target: index + 1u64, kill_mask: 0u64, gen_mask: 0u64 };
+                                                nodes[index] = |ma|::FlowNode {
+                                                    is_block_entry: index == 27u64,
                                                     is_return: false,
                                                     required_mask: 0u64,
                                                     required_site: 0u64,
@@ -766,7 +766,7 @@ public machine test_membership_analysis_unbounded_slices()
                                 }
                         }
                 };
-                init_40_flow(nodes, edges, i + 1u64)
+                init_40_flow(nodes, edges, index + 1u64)
             },
             _ -> {}
         }
@@ -774,38 +774,39 @@ public machine test_membership_analysis_unbounded_slices()
 
     machine push_64_desc(
         heap: @mutable [|ma|::PositionKey],
-        len: u64,
-        i: u64
+        byte_length: u64,
+        index: u64
     ) -> u64
-        requires heap.length == 64u64 && i <= 64u64 && len == i
-        terminates by 64u64 - i
+        requires heap.length == 64u64 && index <= 64u64 && byte_length == index
+        terminates by 64u64 - index
         crashes? Trap {
-        transition i < 64u64 {
-            false -> len,
+        transition index < 64u64 {
+            false -> byte_length,
             true -> {
-                let rev: u64 = 63u64 - i;
-                let pos: |ma|::PositionKey = |ma|::PositionKey { block_id: (rev / 8u64) as u32, op_index: (rev % 8u64) as u32 };
-                let ins: |ma|::PendingSliceInsertResult = |ma|::pending_slice_insert(heap, len, pos);
-                require_true(ins.ok && ins.inserted && ins.new_len == i + 1u64);
-                push_64_desc(heap, i + 1u64, i + 1u64)
+                let rev: u64 = 63u64 - index;
+                let position: |ma|::PositionKey = |ma|::PositionKey { block_id: (rev / 8u64) as u32, op_index: (rev % 8u64) as u32 };
+                let ins: |ma|::PendingSliceInsertResult = |ma|::pending_slice_insert(heap, byte_length, position);
+                require_true(ins.ok && ins.inserted && ins.new_len == index + 1u64);
+                push_64_desc(heap, index + 1u64, index + 1u64)
             }
         }
     }
 
     machine pop_64_asc(
         heap: @mutable [|ma|::PositionKey],
-        len: u64,
-        i: u64
+        byte_length: u64,
+        index: u64
     ) -> u64
-        requires heap.length == 64u64 && i <= 64u64 && len == 64u64 - i
-        terminates by 64u64 - i
+        requires heap.length == 64u64 && index <= 64u64 && byte_length == 64u64 - index
+        terminates by 64u64 - index
         crashes? Trap {
-        transition i < 64u64 {
-            false -> len,
+        transition index < 64u64 {
+            false -> byte_length,
             true -> {
-                let p: |ma|::PendingSlicePopResult = |ma|::pending_slice_pop_first(heap, len);
-                require_true(p.found && p.position.block_id == (i / 8u64) as u32 && p.position.op_index == (i % 8u64) as u32 && p.new_len == len - 1u64);
-                pop_64_asc(heap, len - 1u64, i + 1u64)
+                let pointer: |ma|::PendingSlicePopResult = |ma|::pending_slice_pop_first(heap, byte_length);
+                require_true(pointer.found && pointer.position.block_id == (index / 8u64) as u32 && pointer.position.op_index == (index % 8u64) as u32
+                    && pointer.new_len == byte_length - 1u64);
+                pop_64_asc(heap, byte_length - 1u64, index + 1u64)
             }
         }
     }
@@ -818,8 +819,8 @@ public machine test_filter_case_declared_roots_heapsort_48_reverse()
     mutable out: [|ma|::DeclaredFact; 48];
     fill_rev_facts(@mutable facts[..], 0u64);
 
-    let n: u64 = |ma|::filter_case_declared_roots(@facts[..], @mutable out[..]);
-    require_true(n == 48u64);
+    let count: u64 = |ma|::filter_case_declared_roots(@facts[..], @mutable out[..]);
+    require_true(count == 48u64);
     verify_asc_facts(@out[..], 0u64);
 
     // Re-running on already sorted input takes the O(N) fast path and preserves exact order.
@@ -829,37 +830,37 @@ public machine test_filter_case_declared_roots_heapsort_48_reverse()
     verify_asc_facts(@out2[..], 0u64);
 
     machine fill_rev_facts(
-        buf: @mutable [|ma|::DeclaredFact],
-        idx: u64
+        buffer: @mutable [|ma|::DeclaredFact],
+        index: u64
     )
-        requires buf.length >= 48u64 && idx <= 48u64
-        terminates by 48u64 - idx {
-        transition idx < 48u64 {
+        requires buffer.length >= 48u64 && index <= 48u64
+        terminates by 48u64 - index {
+        transition index < 48u64 {
             false -> {},
             true -> {
-                let rev: u64 = 47u64 - idx;
-                buf[idx] = |ma|::DeclaredFact {
+                let rev: u64 = 47u64 - index;
+                buffer[index] = |ma|::DeclaredFact {
                     root_place: rev / 2u64 + 1u64,
                     domain_id: rev % 2u64 + 10u64,
                     has_case_projection: true
                 };
-                fill_rev_facts(buf, idx + 1u64)
+                fill_rev_facts(buffer, index + 1u64)
             }
         }
     }
 
     machine verify_asc_facts(
-        buf: @[|ma|::DeclaredFact],
-        idx: u64
+        buffer: @[|ma|::DeclaredFact],
+        index: u64
     )
-        requires buf.length >= 48u64 && idx <= 48u64
-        terminates by 48u64 - idx
+        requires buffer.length >= 48u64 && index <= 48u64
+        terminates by 48u64 - index
         crashes? Trap {
-        transition idx < 48u64 {
+        transition index < 48u64 {
             false -> {},
             true -> {
-                require_true(buf[idx].root_place == idx / 2u64 + 1u64 && buf[idx].domain_id == idx % 2u64 + 10u64);
-                verify_asc_facts(buf, idx + 1u64)
+                require_true(buffer[index].root_place == index / 2u64 + 1u64 && buffer[index].domain_id == index % 2u64 + 10u64);
+                verify_asc_facts(buffer, index + 1u64)
             }
         }
     }

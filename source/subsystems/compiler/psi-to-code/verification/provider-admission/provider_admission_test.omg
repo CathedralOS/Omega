@@ -317,7 +317,7 @@ public machine test_assumed_installation_and_callback_placements(
 )
     satisfies ProviderAdmissionTests::run
     crashes? Trap {
-    let regs: [|tse|::RegSite; 2] = [
+    let registers: [|tse|::RegSite; 2] = [
         |tse|::RegSite { machine_id: 1u64, op_id: 1u64, installer_boundary: 10u64 },
         |tse|::RegSite { machine_id: 2u64, op_id: 1u64, installer_boundary: 20u64 }
     ];
@@ -327,7 +327,7 @@ public machine test_assumed_installation_and_callback_placements(
         |tse|::ClosureCall { machine_id: 3u64, op_id: 1u64, boundary: 10u64 },
         |tse|::ClosureCall { machine_id: 2u64, op_id: 1u64, boundary: 99u64 }
     ];
-    let ru: |tse|::AssumedSiteResult = |tse|::resolve_assumed_installation_site(@regs[..], @uniq_calls[..], 1u64);
+    let ru: |tse|::AssumedSiteResult = |tse|::resolve_assumed_installation_site(@registers[..], @uniq_calls[..], 1u64);
     require_ok(ru.status == |tse|::ASSUME_UNIQUE && ru.owner_machine == 1u64);
 
     // Ambiguous: machine 1, then machine 2, then machine 1 again must STAY ambiguous.
@@ -336,7 +336,7 @@ public machine test_assumed_installation_and_callback_placements(
         |tse|::ClosureCall { machine_id: 2u64, op_id: 1u64, boundary: 20u64 },
         |tse|::ClosureCall { machine_id: 1u64, op_id: 1u64, boundary: 10u64 }
     ];
-    let ra: |tse|::AssumedSiteResult = |tse|::resolve_assumed_installation_site(@regs[..], @ambig_calls[..], 1u64);
+    let ra: |tse|::AssumedSiteResult = |tse|::resolve_assumed_installation_site(@registers[..], @ambig_calls[..], 1u64);
     require_ok(ra.status == |tse|::ASSUME_AMBIGUOUS);
 
     // Duplicate (machine_id, op_id) registrations follow last-wins semantics (mirrors scopes.rs).
@@ -574,41 +574,41 @@ public machine test_static_interrupt_mechanisms_and_builtin_synchronization(
 }
 
 machine pa_fill32(
-    b: u8
+    byte: u8
 ) -> [u8; 32] {
     [
-        b,
-        b,
-        b,
-        b,
-        b,
-        b,
-        b,
-        b,
-        b,
-        b,
-        b,
-        b,
-        b,
-        b,
-        b,
-        b,
-        b,
-        b,
-        b,
-        b,
-        b,
-        b,
-        b,
-        b,
-        b,
-        b,
-        b,
-        b,
-        b,
-        b,
-        b,
-        b
+        byte,
+        byte,
+        byte,
+        byte,
+        byte,
+        byte,
+        byte,
+        byte,
+        byte,
+        byte,
+        byte,
+        byte,
+        byte,
+        byte,
+        byte,
+        byte,
+        byte,
+        byte,
+        byte,
+        byte,
+        byte,
+        byte,
+        byte,
+        byte,
+        byte,
+        byte,
+        byte,
+        byte,
+        byte,
+        byte,
+        byte,
+        byte
     ]
 }
 
@@ -977,30 +977,30 @@ machine init_1100_candidates_and_550_selected(
 machine init_80_frame_chain(
     frames: @mutable [|tse|::FrameSummary],
     targets: @mutable [u64],
-    idx: u64
+    index: u64
 )
-    requires frames.length == 80u64 && targets.length == 80u64 && idx <= 80u64
-    terminates by 80u64 - idx {
-    transition idx < 80u64 {
+    requires frames.length == 80u64 && targets.length == 80u64 && index <= 80u64
+    terminates by 80u64 - index {
+    transition index < 80u64 {
         false -> {},
         true -> {
-            let has_call: bool8 = idx + 1u64 < 80u64;
-            frames[idx] = |tse|::FrameSummary {
-                frame_id: idx + 1u64,
+            let has_call: bool8 = index + 1u64 < 80u64;
+            frames[index] = |tse|::FrameSummary {
+                frame_id: index + 1u64,
                 local_bytes: 16u64,
                 alignment: 16u64,
                 may_suspend: false,
-                call_start: idx,
+                call_start: index,
                 call_count: match has_call {
                     true -> 1u64,
                     false -> 0u64
                 }
             };
-            targets[idx] = match has_call {
-                true -> idx + 2u64,
+            targets[index] = match has_call {
+                true -> index + 2u64,
                 false -> 1u64
             };
-            init_80_frame_chain(frames, targets, idx + 1u64)
+            init_80_frame_chain(frames, targets, index + 1u64)
         }
     }
 }

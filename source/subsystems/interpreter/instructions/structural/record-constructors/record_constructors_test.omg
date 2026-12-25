@@ -27,11 +27,11 @@ machine assert_true(
 public machine test_owned_value_range_custody()
     satisfies RecordConstructorsTests::run
     crashes? Trap {
-    let r0: |ov|::OwnedFrontierRow = |ov|::OwnedFrontierRow { place_id: 2u64, path_tag: 1u64, overlaps_source: true };
-    let r1: |ov|::OwnedFrontierRow = |ov|::OwnedFrontierRow { place_id: 5u64, path_tag: 1u64, overlaps_source: false };
+    let first_value: |ov|::OwnedFrontierRow = |ov|::OwnedFrontierRow { place_id: 2u64, path_tag: 1u64, overlaps_source: true };
+    let second_value: |ov|::OwnedFrontierRow = |ov|::OwnedFrontierRow { place_id: 5u64, path_tag: 1u64, overlaps_source: false };
     let r2: |ov|::OwnedFrontierRow = |ov|::OwnedFrontierRow { place_id: 5u64, path_tag: 2u64, overlaps_source: true };
     let r3: |ov|::OwnedFrontierRow = |ov|::OwnedFrontierRow { place_id: 9u64, path_tag: 1u64, overlaps_source: true };
-    let frontier: [|ov|::OwnedFrontierRow; 4] = [r0, r1, r2, r3];
+    let frontier: [|ov|::OwnedFrontierRow; 4] = [first_value, second_value, r2, r3];
 
     // Live loan rejects move before scanning frontier.
     let loaned: |ov|::StageOwnedOutcome = |ov|::check_stage_owned_value_slice(|ov|::ACCESS_OWNED, true, |ov|::MULT_AFFINE, false, 5u64, @frontier[..], 4u64);
@@ -177,16 +177,16 @@ public machine test_unified_record_constructors_entrypoints()
     assert_true(loan_rej.status == |ov|::STAGE_LIVE_LOAN);
 
     // record_establish: empty vacant record succeeds; occupied destination fails closed.
-    let d: |rec|::RecordDeclField = |rec|::RecordDeclField { field_id: 1u64, is_erased: false, expected_type: 10u64 };
-    let i: |rec|::RecordInitField = |rec|::RecordInitField {
+    let declaration: |rec|::RecordDeclField = |rec|::RecordDeclField { field_id: 1u64, is_erased: false, expected_type: 10u64 };
+    let index: |rec|::RecordInitField = |rec|::RecordInitField {
         field_id: 1u64,
         kind: |rec|::INIT_SCALAR,
         actual_type: 10u64,
         is_owned: true,
         replaces_public_owner: false
     };
-    let decls: [|rec|::RecordDeclField; 1] = [d];
-    let inits: [|rec|::RecordInitField; 1] = [i];
+    let decls: [|rec|::RecordDeclField; 1] = [declaration];
+    let inits: [|rec|::RecordInitField; 1] = [index];
     assert_true(|entry|::validate_record_establishment_slices(false, @decls[..], 1u64, @inits[..], 1u64).status == |rec|::REC_OK);
     assert_true(|entry|::validate_record_establishment_slices(true, @decls[..], 1u64, @inits[..], 1u64).status == |rec|::REC_MALFORMED);
 

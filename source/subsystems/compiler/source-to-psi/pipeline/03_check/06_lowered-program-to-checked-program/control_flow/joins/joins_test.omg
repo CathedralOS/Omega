@@ -38,10 +38,10 @@ public machine test_arrival_and_predicate_row()
         arg1_start: 2u64,
         arg1_end: 5u64
     };
-    let a0: |sc|::ArrivalMatch = |sc|::arrival_for_edge(cond_term, 10u64);
-    assert_true(a0.found && a0.target == 2u64 && a0.arg_start == 0u64 && a0.arg_end == 2u64);
-    let a1: |sc|::ArrivalMatch = |sc|::arrival_for_edge(cond_term, 11u64);
-    assert_true(a1.found && a1.target == 3u64 && a1.arg_start == 2u64 && a1.arg_end == 5u64);
+    let first_arg: |sc|::ArrivalMatch = |sc|::arrival_for_edge(cond_term, 10u64);
+    assert_true(first_arg.found && first_arg.target == 2u64 && first_arg.arg_start == 0u64 && first_arg.arg_end == 2u64);
+    let second_arg: |sc|::ArrivalMatch = |sc|::arrival_for_edge(cond_term, 11u64);
+    assert_true(second_arg.found && second_arg.target == 3u64 && second_arg.arg_start == 2u64 && second_arg.arg_end == 5u64);
     let amiss: |sc|::ArrivalMatch = |sc|::arrival_for_edge(cond_term, 99u64);
     assert_true(!amiss.found);
 
@@ -699,18 +699,26 @@ public machine test_dominance_row_index_intrusive_csr_and_fail_closed()
         |inf|::BlockEntryRowNode { row_index: 0u32, next_node: |inf|::EMPTY_ENTRY_NODE_U32 },
         |inf|::BlockEntryRowNode { row_index: 0u32, next_node: |inf|::EMPTY_ENTRY_NODE_U32 }
     ];
-    let p0: |inf|::DominanceCollectResult = |inf|::push_block_entry_intrusive(3u64, 0u64, 1u32, @mutable head[..], @mutable tail[..], @mutable nodes[..], 0u64);
-    assert_true(p0.ok && p0.count == 1u64);
-    let p1: |inf|::DominanceCollectResult = |inf|::push_block_entry_intrusive(
+    let first_param: |inf|::DominanceCollectResult = |inf|::push_block_entry_intrusive(
+        3u64,
+        0u64,
+        1u32,
+        @mutable head[..],
+        @mutable tail[..],
+        @mutable nodes[..],
+        0u64
+    );
+    assert_true(first_param.ok && first_param.count == 1u64);
+    let second_param: |inf|::DominanceCollectResult = |inf|::push_block_entry_intrusive(
         3u64,
         2u64,
         20u32,
         @mutable head[..],
         @mutable tail[..],
         @mutable nodes[..],
-        p0.count
+        first_param.count
     );
-    assert_true(p1.ok && p1.count == 2u64);
+    assert_true(second_param.ok && second_param.count == 2u64);
     let p2: |inf|::DominanceCollectResult = |inf|::push_block_entry_intrusive(
         3u64,
         0u64,
@@ -718,7 +726,7 @@ public machine test_dominance_row_index_intrusive_csr_and_fail_closed()
         @mutable head[..],
         @mutable tail[..],
         @mutable nodes[..],
-        p1.count
+        second_param.count
     );
     assert_true(p2.ok && p2.count == 3u64);
     let p3: |inf|::DominanceCollectResult = |inf|::push_block_entry_intrusive(
@@ -751,7 +759,7 @@ public machine test_dominance_row_index_intrusive_csr_and_fail_closed()
     mutable out: [u32; 12] = [
         0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32
     ];
-    let res: |inf|::DominanceCollectResult = |ep|::joins_collect_dominating_rows_intrusive_csr(
+    let outcome: |inf|::DominanceCollectResult = |ep|::joins_collect_dominating_rows_intrusive_csr(
         2u32,
         2u32,
         3u64,
@@ -765,7 +773,7 @@ public machine test_dominance_row_index_intrusive_csr_and_fail_closed()
         @edge_entries[..],
         @mutable out[..]
     );
-    assert_true(res.ok && res.count == 8u64);
+    assert_true(outcome.ok && outcome.count == 8u64);
     assert_true(out[0u64] == 20u32 && out[1u64] == 40u32 && out[2u64] == 21u32 && out[3u64] == 15u32 && out[4u64] == 1u32 && out[5u64] == 30u32
         && out[6u64] == 2u32 && out[7u64] == 3u32);
 
@@ -1187,18 +1195,18 @@ public machine test_scope_into_beyond_64_conjuncts_and_fail_closed()
 machine fill_reverse_conjunct_leaves_step(
     nodes: @mutable [|sc|::PropNode],
     parts: @mutable [u64],
-    idx: u64
+    index: u64
 )
-    requires idx <= 48u64
+    requires index <= 48u64
     requires nodes.length == 48u64
     requires parts.length == 48u64
-    terminates by 48u64 - idx {
-    transition idx < 48u64 {
+    terminates by 48u64 - index {
+    transition index < 48u64 {
         false -> {},
         true -> {
-            nodes[idx] = |sc|::PropNode {
+            nodes[index] = |sc|::PropNode {
                 kind: |sc|::PROP_SCALAR_FACT,
-                tag: idx + 1u64,
+                tag: index + 1u64,
                 val0: 0u64,
                 val1: 0u64,
                 has_place: false,
@@ -1206,25 +1214,25 @@ machine fill_reverse_conjunct_leaves_step(
                 child_start: 0u64,
                 child_end: 0u64
             };
-            parts[idx] = 47u64 - idx;
-            fill_reverse_conjunct_leaves_step(nodes, parts, idx + 1u64)
+            parts[index] = 47u64 - index;
+            fill_reverse_conjunct_leaves_step(nodes, parts, index + 1u64)
         }
     }
 }
 
 machine verify_sorted_u64_48_step(
-    arr: @[u64],
-    idx: u64
+    array: @[u64],
+    index: u64
 ) -> bool8
-    requires idx <= 48u64
-    requires arr.length >= 48u64
-    terminates by 48u64 - idx {
-    transition idx < 48u64 {
+    requires index <= 48u64
+    requires array.length >= 48u64
+    terminates by 48u64 - index {
+    transition index < 48u64 {
         false -> true,
         true ->
-            match arr[idx] == idx {
+            match array[index] == index {
                 false -> false,
-                true -> verify_sorted_u64_48_step(arr, idx + 1u64)
+                true -> verify_sorted_u64_48_step(array, index + 1u64)
             }
     }
 }
@@ -1240,7 +1248,7 @@ public machine test_normalize_connective_reverse_leaves_heapsort()
     mutable stack: [u64; 64];
 
     // 48 reverse-ordered leaves -> heapsort produces 0..47 ascending.
-    let res: |sc|::ConnectiveResult = |ep|::joins_normalize_connective_into(
+    let outcome: |sc|::ConnectiveResult = |ep|::joins_normalize_connective_into(
         @nodes[..],
         @no_children[..],
         @parts[..],
@@ -1248,7 +1256,7 @@ public machine test_normalize_connective_reverse_leaves_heapsort()
         @mutable flat[..],
         @mutable stack[..]
     );
-    assert_true(res.kind == |sc|::PROP_CONJUNCTION && res.child_count == 48u64);
+    assert_true(outcome.kind == |sc|::PROP_CONJUNCTION && outcome.child_count == 48u64);
     assert_true(verify_sorted_u64_48_step(@flat[..], 0u64));
 
     // Re-running on already-sorted leaves takes the O(N) sorted fast path.
@@ -1354,16 +1362,16 @@ public machine test_lifted_4096_worklist_caps_forwarded_roots_and_monotone_bound
         roots: @mutable [|inf|::ViewRootState],
         bound_masks: @mutable [u8],
         in_worklist: @mutable [bool8],
-        idx: u64
+        index: u64
     )
         requires offsets.length == 4201u64 && targets.length == 4199u64 && exacts.length == 4199u64 && preserves.length == 4199u64
-        requires roots.length == 4200u64 && bound_masks.length == 4200u64 && in_worklist.length == 4200u64 && idx <= 4200u64
-        terminates by 4200u64 - idx {
-        transition idx < 4200u64 {
+        requires roots.length == 4200u64 && bound_masks.length == 4200u64 && in_worklist.length == 4200u64 && index <= 4200u64
+        terminates by 4200u64 - index {
+        transition index < 4200u64 {
             false -> {},
             true -> {
-                in_worklist[idx] = true;
-                roots[idx] = match idx == 0u64 {
+                in_worklist[index] = true;
+                roots[index] = match index == 0u64 {
                     true -> |inf|::ViewRootState {
                             kind: |inf|::VIEW_ROOT_FORMAL,
                             formal_place: 77u64,
@@ -1375,23 +1383,23 @@ public machine test_lifted_4096_worklist_caps_forwarded_roots_and_monotone_bound
                             exact: false
                         }
                 };
-                bound_masks[idx] = match idx == 0u64 {
+                bound_masks[index] = match index == 0u64 {
                     true -> 1u8,
                     false -> 3u8
                 };
-                offsets[idx] = match idx < 4199u64 {
-                    true -> idx as u32,
+                offsets[index] = match index < 4199u64 {
+                    true -> index as u32,
                     false -> 4199u32
                 };
-                match idx < 4199u64 {
+                match index < 4199u64 {
                     false -> {},
                     true -> {
-                        targets[idx] = (idx + 1u64) as u32;
-                        exacts[idx] = idx != 2100u64;
-                        preserves[idx] = 3u8;
+                        targets[index] = (index + 1u64) as u32;
+                        exacts[index] = index != 2100u64;
+                        preserves[index] = 3u8;
                     }
                 };
-                fill_4200_chain(offsets, targets, exacts, preserves, roots, bound_masks, in_worklist, idx + 1u64)
+                fill_4200_chain(offsets, targets, exacts, preserves, roots, bound_masks, in_worklist, index + 1u64)
             }
         }
     }

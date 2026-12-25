@@ -330,7 +330,7 @@ machine insert_generic_sub_reverse_step(
         true -> state,
         false -> {
             let param_index: u64 = remaining - 1u64;
-            let res: |domain_homes_and_static_namespaces|::GenericSubstitutionSliceInsertResult = |domain_homes_and_static_namespaces|::generic_substitution_insert_slices(
+            let outcome: |domain_homes_and_static_namespaces|::GenericSubstitutionSliceInsertResult = |domain_homes_and_static_namespaces|::generic_substitution_insert_slices(
                 rows,
                 state,
                 slots,
@@ -338,13 +338,13 @@ machine insert_generic_sub_reverse_step(
                 (param_index + 1u64) as u32
             );
             assert_equal_u32(
-                match res.ok {
+                match outcome.ok {
                     true -> 1u32,
                     false -> 0u32
                 },
                 1u32
             );
-            insert_generic_sub_reverse_step(rows, res.state, slots, param_index)
+            insert_generic_sub_reverse_step(rows, outcome.state, slots, param_index)
         }
     }
 }
@@ -447,14 +447,14 @@ public machine test_wired_all_declaration_targets_and_domains_entrypoints()
 
 machine dirty_sub_slots_loop(
     slots: @mutable [u64],
-    idx: u64
+    index: u64
 )
-    requires idx <= slots.length
-    terminates by slots.length - idx {
-    transition idx < slots.length {
+    requires index <= slots.length
+    terminates by slots.length - index {
+    transition index < slots.length {
         true -> {
-            slots[idx] = 8888u64 + ((idx % 17u64) * 13u64);
-            dirty_sub_slots_loop(slots, idx + 1u64)
+            slots[index] = 8888u64 + ((index % 17u64) * 13u64);
+            dirty_sub_slots_loop(slots, index + 1u64)
         },
         false -> {}
     }
@@ -473,7 +473,7 @@ machine insert_sub_slices_reverse(
         true -> state,
         false -> {
             let param_idx: u64 = remaining - 1u64;
-            let res: |domain_homes_and_static_namespaces|::GenericSubstitutionSliceInsertResult = |entry|::decl_targets_generic_substitution_insert_slices(
+            let outcome: |domain_homes_and_static_namespaces|::GenericSubstitutionSliceInsertResult = |entry|::decl_targets_generic_substitution_insert_slices(
                 rows,
                 state,
                 slots,
@@ -481,13 +481,13 @@ machine insert_sub_slices_reverse(
                 (param_idx + 100u64) as u32
             );
             assert_equal_u32(
-                match res.ok {
+                match outcome.ok {
                     true -> 1u32,
                     false -> 0u32
                 },
                 1u32
             );
-            insert_sub_slices_reverse(rows, res.state, slots, param_idx)
+            insert_sub_slices_reverse(rows, outcome.state, slots, param_idx)
         }
     }
 }
@@ -496,19 +496,19 @@ machine verify_sub_slices_loop(
     rows: @[|domain_homes_and_static_namespaces|::GenericSubstitutionRow],
     state: |domain_homes_and_static_namespaces|::GenericSubstitutionSliceState,
     slots: @[u64],
-    idx: u64,
+    index: u64,
     limit: u64
 )
-    requires limit <= 160u64 && idx <= limit
-    terminates by limit - idx
+    requires limit <= 160u64 && index <= limit
+    terminates by limit - index
     crashes? Trap {
-    transition idx == limit {
+    transition index == limit {
         true -> {},
         false -> {
-            let pid: u64 = idx * 3u64 + 7u64;
-            let expected: u32 = match idx == 120u64 {
+            let pid: u64 = index * 3u64 + 7u64;
+            let expected: u32 = match index == 120u64 {
                 true -> 7777u32,
-                false -> (idx + 100u64) as u32
+                false -> (index + 100u64) as u32
             };
             assert_equal_u32(|entry|::decl_targets_generic_substitution_get_slices(rows, state, slots, pid), expected);
             assert_equal_u32(
@@ -518,7 +518,7 @@ machine verify_sub_slices_loop(
                 },
                 0u32
             );
-            verify_sub_slices_loop(rows, state, slots, idx + 1u64, limit)
+            verify_sub_slices_loop(rows, state, slots, index + 1u64, limit)
         }
     }
 }

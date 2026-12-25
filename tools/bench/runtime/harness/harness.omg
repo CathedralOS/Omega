@@ -40,216 +40,216 @@ public data TextBuf
 }
 
 public machine buf_clear(
-    buf: @mutable TextBuf
+    buffer: @mutable TextBuf
 )
     terminates? {
-    buf.len = 0;
+    buffer.len = 0;
 }
 
 public machine buf_push(
-    buf: @mutable TextBuf,
-    b: u8
+    buffer: @mutable TextBuf,
+    byte: u8
 )
     terminates? {
-    let n: u64 = buf.len;
-    transition n < TEXT_CAP {
-        true -> put(buf, n, b),
+    let count: u64 = buffer.len;
+    transition count < TEXT_CAP {
+        true -> put(buffer, count, byte),
         false -> {}
     }
 
     machine put(
-        buf: @mutable TextBuf,
-        n: u64,
-        b: u8
+        buffer: @mutable TextBuf,
+        count: u64,
+        byte: u8
     )
-        requires n < TEXT_CAP
+        requires count < TEXT_CAP
         terminates? {
-        buf.bytes[n] = b;
-        buf.len = n + 1;
+        buffer.bytes[count] = byte;
+        buffer.len = count + 1;
     }
 }
 
 public machine buf_push_bytes(
-    buf: @mutable TextBuf,
-    src: @[u8]
+    buffer: @mutable TextBuf,
+    source: @[u8]
 )
     terminates? {
-    let start: u64 = buf.len;
+    let start: u64 = buffer.len;
     let avail: u64 = TEXT_CAP - start;
-    let count: u64 = match src.length < avail {
-        true -> src.length,
+    let count: u64 = match source.length < avail {
+        true -> source.length,
         false -> avail
     };
-    copy_loop(buf, src, start, 0, count);
-    buf.len = start + count;
+    copy_loop(buffer, source, start, 0, count);
+    buffer.len = start + count;
 
     machine copy_loop(
-        buf: @mutable TextBuf,
-        src: @[u8],
+        buffer: @mutable TextBuf,
+        source: @[u8],
         dst_base: u64,
-        i: u64,
+        index: u64,
         count: u64
     )
-        requires dst_base <= TEXT_CAP && count <= TEXT_CAP - dst_base && count <= src.length && i <= count
+        requires dst_base <= TEXT_CAP && count <= TEXT_CAP - dst_base && count <= source.length && index <= count
         terminates? {
-        transition i < count {
-            true -> step(buf, src, dst_base, i, count),
+        transition index < count {
+            true -> step(buffer, source, dst_base, index, count),
             false -> {}
         }
     }
 
     machine step(
-        buf: @mutable TextBuf,
-        src: @[u8],
+        buffer: @mutable TextBuf,
+        source: @[u8],
         dst_base: u64,
-        i: u64,
+        index: u64,
         count: u64
     )
-        requires dst_base <= TEXT_CAP && count <= TEXT_CAP - dst_base && count <= src.length && i < count
+        requires dst_base <= TEXT_CAP && count <= TEXT_CAP - dst_base && count <= source.length && index < count
         terminates? {
-        buf.bytes[dst_base + i] = src[i];
+        buffer.bytes[dst_base + index] = source[index];
         transition {
-            _ -> copy_loop(buf, src, dst_base, i + 1, count)
+            _ -> copy_loop(buffer, source, dst_base, index + 1, count)
         }
     }
 }
 
 public machine buf_push_u64(
-    buf: @mutable TextBuf,
+    buffer: @mutable TextBuf,
     value: u64
 )
     terminates? {
     mutable digits: [u8; 24];
     let count: u64 = format_digits(value, @mutable digits);
-    emit_rev(buf, @digits, count)
+    emit_rev(buffer, @digits, count)
 
     machine format_digits(
-        val: u64,
+        value: u64,
         digits: @mutable [u8; 24]
     ) -> u64
         ensures result >= 1 && result <= 24
         terminates? {
-        transition val == 0 {
+        transition value == 0 {
             true -> {
                 digits[0] = 48;
                 1
             },
-            false -> loop_d(val, digits, 0)
+            false -> loop_d(value, digits, 0)
         }
     }
 
     machine loop_d(
-        v: u64,
+        value: u64,
         digits: @mutable [u8; 24],
-        n: u64
+        count: u64
     ) -> u64
-        requires n <= 24 && (v > 0 || n >= 1)
+        requires count <= 24 && (value > 0 || count >= 1)
         ensures result >= 1 && result <= 24
         terminates? {
-        transition v > 0 && n < 24 {
-            true -> take_d(v, digits, n),
-            false -> finish_d(n)
+        transition value > 0 && count < 24 {
+            true -> take_d(value, digits, count),
+            false -> finish_d(count)
         }
     }
 
     machine take_d(
-        v: u64,
+        value: u64,
         digits: @mutable [u8; 24],
-        n: u64
+        count: u64
     ) -> u64
-        requires v > 0 && n < 24
+        requires value > 0 && count < 24
         ensures result >= 1 && result <= 24
         terminates? {
-        let d: u64 = v % 10;
-        digits[n] = (48 + d) as u8;
+        let depth: u64 = value % 10;
+        digits[count] = (48 + depth) as u8;
         transition {
-            _ -> loop_d(v / 10, digits, n + 1)
+            _ -> loop_d(value / 10, digits, count + 1)
         }
     }
 
     machine finish_d(
-        n: u64
+        count: u64
     ) -> u64
-        requires n >= 1 && n <= 24
+        requires count >= 1 && count <= 24
         ensures result >= 1 && result <= 24
         terminates? {
-        n
+        count
     }
 
     machine emit_rev(
-        buf: @mutable TextBuf,
+        buffer: @mutable TextBuf,
         digits: @[u8; 24],
-        rem: u64
+        remaining: u64
     )
-        requires rem <= 24
+        requires remaining <= 24
         terminates? {
-        transition rem > 0 {
-            true -> step_rev(buf, digits, rem),
+        transition remaining > 0 {
+            true -> step_rev(buffer, digits, remaining),
             false -> {}
         }
     }
 
     machine step_rev(
-        buf: @mutable TextBuf,
+        buffer: @mutable TextBuf,
         digits: @[u8; 24],
-        rem: u64
+        remaining: u64
     )
-        requires rem > 0 && rem <= 24
+        requires remaining > 0 && remaining <= 24
         terminates? {
-        buf_push(buf, digits[rem - 1]);
+        buf_push(buffer, digits[remaining - 1]);
         transition {
-            _ -> emit_rev(buf, digits, rem - 1)
+            _ -> emit_rev(buffer, digits, remaining - 1)
         }
     }
 }
 
 public machine parse_u64(
-    s: @[u8]
+    slice: @[u8]
 ) -> ParsedU64
     terminates? {
-    transition s.length == 0 || s.length > 20 {
+    transition slice.length == 0 || slice.length > 20 {
         true -> ParsedU64 { ok: false, value: 0 },
-        false -> walk(s, 0, 0)
+        false -> walk(slice, 0, 0)
     }
 
     machine walk(
-        s: @[u8],
-        i: u64,
-        acc: u64
+        slice: @[u8],
+        index: u64,
+        accumulator: u64
     ) -> ParsedU64
-        requires i <= s.length
+        requires index <= slice.length
         terminates? {
-        transition i < s.length {
-            true -> step(s, i, acc),
-            false -> ParsedU64 { ok: true, value: acc }
+        transition index < slice.length {
+            true -> step(slice, index, accumulator),
+            false -> ParsedU64 { ok: true, value: accumulator }
         }
     }
 
     machine step(
-        s: @[u8],
-        i: u64,
-        acc: u64
+        slice: @[u8],
+        index: u64,
+        accumulator: u64
     ) -> ParsedU64
-        requires i < s.length
+        requires index < slice.length
         terminates? {
-        let ch: u8 = s[i];
+        let ch: u8 = slice[index];
         transition ch >= 48 && ch <= 57 {
-            true -> mul_add(s, i, acc, (ch - 48) as u64),
+            true -> mul_add(slice, index, accumulator, (ch - 48) as u64),
             false -> ParsedU64 { ok: false, value: 0 }
         }
     }
 
     machine mul_add(
-        s: @[u8],
-        i: u64,
-        acc: u64,
-        d: u64
+        slice: @[u8],
+        index: u64,
+        accumulator: u64,
+        depth: u64
     ) -> ParsedU64
-        requires i < s.length && d < 10
+        requires index < slice.length && depth < 10
         terminates? {
         // Guard against u64 overflow: 1844674407370955161 * 10 + 5 == u64::MAX.
-        transition acc < 1844674407370955161 || (acc == 1844674407370955161 && d <= 5) {
-            true -> walk(s, i + 1, acc * 10 + d),
+        transition accumulator < 1844674407370955161 || (accumulator == 1844674407370955161 && depth <= 5) {
+            true -> walk(slice, index + 1, accumulator * 10 + depth),
             false -> ParsedU64 { ok: false, value: 0 }
         }
     }
@@ -266,198 +266,198 @@ public machine tokenize_cmdline(
 
     machine skip_ws(
         raw: @[u8],
-        pos: u64,
+        position: u64,
         out: @mutable ArgList
     )
-        requires pos <= raw.length
+        requires position <= raw.length
         terminates? {
-        transition pos < raw.length && out.count < MAX_ARGS {
-            true -> check_ws(raw, pos, out),
+        transition position < raw.length && out.count < MAX_ARGS {
+            true -> check_ws(raw, position, out),
             false -> {}
         }
     }
 
     machine check_ws(
         raw: @[u8],
-        pos: u64,
+        position: u64,
         out: @mutable ArgList
     )
-        requires pos < raw.length && out.count < MAX_ARGS
+        requires position < raw.length && out.count < MAX_ARGS
         terminates? {
-        let ch: u8 = raw[pos];
-        let idx: u64 = out.count;
+        let ch: u8 = raw[position];
+        let index: u64 = out.count;
         transition ch == 32 || ch == 9 || ch == 10 || ch == 13 {
-            true -> skip_ws(raw, pos + 1, out),
-            false -> start_tok(raw, pos, out, idx)
+            true -> skip_ws(raw, position + 1, out),
+            false -> start_tok(raw, position, out, index)
         }
     }
 
     machine start_tok(
         raw: @[u8],
-        pos: u64,
+        position: u64,
         out: @mutable ArgList,
-        idx: u64
+        index: u64
     )
-        requires pos < raw.length && idx < MAX_ARGS
+        requires position < raw.length && index < MAX_ARGS
         terminates? {
-        out.items[idx].len = 0;
-        let ch: u8 = raw[pos];
+        out.items[index].len = 0;
+        let ch: u8 = raw[position];
         transition ch == 34 {
-            true -> read_quoted(raw, pos + 1, out, idx),
-            false -> read_plain(raw, pos, out, idx)
+            true -> read_quoted(raw, position + 1, out, index),
+            false -> read_plain(raw, position, out, index)
         }
     }
 
     machine read_quoted(
         raw: @[u8],
-        pos: u64,
+        position: u64,
         out: @mutable ArgList,
-        idx: u64
+        index: u64
     )
-        requires pos <= raw.length && idx < MAX_ARGS
+        requires position <= raw.length && index < MAX_ARGS
         terminates? {
-        transition pos < raw.length {
-            true -> step_quoted(raw, pos, out, idx),
-            false -> finish_tok(raw, pos, out, idx)
+        transition position < raw.length {
+            true -> step_quoted(raw, position, out, index),
+            false -> finish_tok(raw, position, out, index)
         }
     }
 
     machine step_quoted(
         raw: @[u8],
-        pos: u64,
+        position: u64,
         out: @mutable ArgList,
-        idx: u64
+        index: u64
     )
-        requires pos < raw.length && idx < MAX_ARGS
+        requires position < raw.length && index < MAX_ARGS
         terminates? {
-        let ch: u8 = raw[pos];
+        let ch: u8 = raw[position];
         transition ch == 34 {
-            true -> finish_tok(raw, pos + 1, out, idx),
-            false -> adv_quoted(raw, pos, out, idx, ch)
+            true -> finish_tok(raw, position + 1, out, index),
+            false -> adv_quoted(raw, position, out, index, ch)
         }
     }
 
     machine adv_quoted(
         raw: @[u8],
-        pos: u64,
+        position: u64,
         out: @mutable ArgList,
-        idx: u64,
+        index: u64,
         ch: u8
     )
-        requires pos < raw.length && idx < MAX_ARGS
+        requires position < raw.length && index < MAX_ARGS
         terminates? {
-        push_byte(out, idx, ch);
+        push_byte(out, index, ch);
         transition {
-            _ -> read_quoted(raw, pos + 1, out, idx)
+            _ -> read_quoted(raw, position + 1, out, index)
         }
     }
 
     machine read_plain(
         raw: @[u8],
-        pos: u64,
+        position: u64,
         out: @mutable ArgList,
-        idx: u64
+        index: u64
     )
-        requires pos <= raw.length && idx < MAX_ARGS
+        requires position <= raw.length && index < MAX_ARGS
         terminates? {
-        transition pos < raw.length {
-            true -> step_plain(raw, pos, out, idx),
-            false -> finish_tok(raw, pos, out, idx)
+        transition position < raw.length {
+            true -> step_plain(raw, position, out, index),
+            false -> finish_tok(raw, position, out, index)
         }
     }
 
     machine step_plain(
         raw: @[u8],
-        pos: u64,
+        position: u64,
         out: @mutable ArgList,
-        idx: u64
+        index: u64
     )
-        requires pos < raw.length && idx < MAX_ARGS
+        requires position < raw.length && index < MAX_ARGS
         terminates? {
-        let ch: u8 = raw[pos];
+        let ch: u8 = raw[position];
         transition ch == 32 || ch == 9 || ch == 10 || ch == 13 {
-            true -> finish_tok(raw, pos, out, idx),
-            false -> adv_plain(raw, pos, out, idx, ch)
+            true -> finish_tok(raw, position, out, index),
+            false -> adv_plain(raw, position, out, index, ch)
         }
     }
 
     machine adv_plain(
         raw: @[u8],
-        pos: u64,
+        position: u64,
         out: @mutable ArgList,
-        idx: u64,
+        index: u64,
         ch: u8
     )
-        requires pos < raw.length && idx < MAX_ARGS
+        requires position < raw.length && index < MAX_ARGS
         terminates? {
-        push_byte(out, idx, ch);
+        push_byte(out, index, ch);
         transition {
-            _ -> read_plain(raw, pos + 1, out, idx)
+            _ -> read_plain(raw, position + 1, out, index)
         }
     }
 
     machine push_byte(
         out: @mutable ArgList,
-        idx: u64,
+        index: u64,
         ch: u8
     )
-        requires idx < MAX_ARGS
+        requires index < MAX_ARGS
         terminates? {
-        let n: u64 = out.items[idx].len;
-        transition n < ARG_CAP {
-            true -> put(out, idx, n, ch),
+        let count: u64 = out.items[index].len;
+        transition count < ARG_CAP {
+            true -> put(out, index, count, ch),
             false -> {}
         }
     }
 
     machine put(
         out: @mutable ArgList,
-        idx: u64,
-        n: u64,
+        index: u64,
+        count: u64,
         ch: u8
     )
-        requires idx < MAX_ARGS && n < ARG_CAP
+        requires index < MAX_ARGS && count < ARG_CAP
         terminates? {
-        out.items[idx].bytes[n] = ch;
-        out.items[idx].len = n + 1;
+        out.items[index].bytes[count] = ch;
+        out.items[index].len = count + 1;
     }
 
     machine finish_tok(
         raw: @[u8],
-        pos: u64,
+        position: u64,
         out: @mutable ArgList,
-        idx: u64
+        index: u64
     )
-        requires pos <= raw.length && idx < MAX_ARGS
+        requires position <= raw.length && index < MAX_ARGS
         terminates? {
-        out.count = idx + 1;
+        out.count = index + 1;
         transition {
-            _ -> skip_ws(raw, pos, out)
+            _ -> skip_ws(raw, position, out)
         }
     }
 }
 
 public machine parse_arg_u64(
     args: @ArgList,
-    idx: u64,
+    index: u64,
     default_val: u64
 ) -> ParsedU64
     terminates? {
-    transition idx < args.count && idx < MAX_ARGS {
-        true -> check_len(args, idx),
+    transition index < args.count && index < MAX_ARGS {
+        true -> check_len(args, index),
         false -> ParsedU64 { ok: true, value: default_val }
     }
 
     machine check_len(
         args: @ArgList,
-        idx: u64
+        index: u64
     ) -> ParsedU64
-        requires idx < MAX_ARGS
+        requires index < MAX_ARGS
         terminates? {
-        let tok: ArgToken = args.items[idx];
-        let n: u64 = tok.len;
-        transition n <= ARG_CAP {
-            true -> parse_u64(@tok.bytes[0..n]),
+        let tok: ArgToken = args.items[index];
+        let count: u64 = tok.len;
+        transition count <= ARG_CAP {
+            true -> parse_u64(@tok.bytes[0..count]),
             false -> ParsedU64 { ok: false, value: 0 }
         }
     }
@@ -475,7 +475,7 @@ public machine duration_to_ns(
 }
 
 public machine format_result_line(
-    buf: @mutable TextBuf,
+    buffer: @mutable TextBuf,
     kernel_name: @[u8],
     iters: u64,
     work_units: u64,
@@ -483,47 +483,47 @@ public machine format_result_line(
     checksum: u64
 )
     terminates? {
-    buf_clear(buf);
-    buf_push_bytes(buf, "RESULT kernel=");
-    buf_push_bytes(buf, kernel_name);
-    buf_push_bytes(buf, " iters=");
-    buf_push_u64(buf, iters);
-    buf_push_bytes(buf, " work_units=");
-    buf_push_u64(buf, work_units);
-    buf_push_bytes(buf, " work_kind=");
-    buf_push_bytes(buf, work_kind);
-    buf_push_bytes(buf, " checksum=");
-    buf_push_u64(buf, checksum);
-    buf_push(buf, 10);
+    buf_clear(buffer);
+    buf_push_bytes(buffer, "RESULT kernel=");
+    buf_push_bytes(buffer, kernel_name);
+    buf_push_bytes(buffer, " iters=");
+    buf_push_u64(buffer, iters);
+    buf_push_bytes(buffer, " work_units=");
+    buf_push_u64(buffer, work_units);
+    buf_push_bytes(buffer, " work_kind=");
+    buf_push_bytes(buffer, work_kind);
+    buf_push_bytes(buffer, " checksum=");
+    buf_push_u64(buffer, checksum);
+    buf_push(buffer, 10);
 }
 
 public machine format_lexer_result_line(
-    buf: @mutable TextBuf,
+    buffer: @mutable TextBuf,
     iters: u64,
     work_units: u64,
     tokens: u64,
     checksum: u64
 )
     terminates? {
-    buf_clear(buf);
-    buf_push_bytes(buf, "RESULT kernel=omega_lexer iters=");
-    buf_push_u64(buf, iters);
-    buf_push_bytes(buf, " work_units=");
-    buf_push_u64(buf, work_units);
-    buf_push_bytes(buf, " work_kind=bytes tokens=");
-    buf_push_u64(buf, tokens);
-    buf_push_bytes(buf, " checksum=");
-    buf_push_u64(buf, checksum);
-    buf_push(buf, 10);
+    buf_clear(buffer);
+    buf_push_bytes(buffer, "RESULT kernel=omega_lexer iters=");
+    buf_push_u64(buffer, iters);
+    buf_push_bytes(buffer, " work_units=");
+    buf_push_u64(buffer, work_units);
+    buf_push_bytes(buffer, " work_kind=bytes tokens=");
+    buf_push_u64(buffer, tokens);
+    buf_push_bytes(buffer, " checksum=");
+    buf_push_u64(buffer, checksum);
+    buf_push(buffer, 10);
 }
 
 public machine format_timing_line(
-    buf: @mutable TextBuf,
+    buffer: @mutable TextBuf,
     elapsed_ns: u64
 )
     terminates? {
-    buf_clear(buf);
-    buf_push_bytes(buf, "TIMING elapsed_ns=");
-    buf_push_u64(buf, elapsed_ns);
-    buf_push(buf, 10);
+    buf_clear(buffer);
+    buf_push_bytes(buffer, "TIMING elapsed_ns=");
+    buf_push_u64(buffer, elapsed_ns);
+    buf_push(buffer, 10);
 }

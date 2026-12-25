@@ -211,14 +211,14 @@ machine insert_prime_ambient_batch(
     ambient_entries: @mutable [|term_cache|::AmbientTermEntry],
     ambient_count: u64,
     ambient_buckets: @mutable [u32],
-    i: u64,
+    index: u64,
     count: u64
 ) -> |term_cache|::CacheRecordOutcome
-    requires i <= count && count <= 1000u64 && scoped_count <= scoped_entries.length && ambient_count <= ambient_entries.length
+    requires index <= count && count <= 1000u64 && scoped_count <= scoped_entries.length && ambient_count <= ambient_entries.length
     ensures result.scoped_entry_count <= scoped_entries.length && result.ambient_entry_count <= ambient_entries.length
     crashes? Trap
-    terminates by count - i {
-    transition i < count {
+    terminates by count - index {
+    transition index < count {
         false -> |term_cache|::CacheRecordOutcome {
                 recorded: true,
                 scoped_entry_count: scoped_count,
@@ -232,10 +232,10 @@ machine insert_prime_ambient_batch(
                 ambient_entries,
                 ambient_count,
                 ambient_buckets,
-                10u64 + (i % 3u64),
-                1000u64 + i,
-                (i % 4u64) as u32,
-                (500u64 + i) as u32,
+                10u64 + (index % 3u64),
+                1000u64 + index,
+                (index % 4u64) as u32,
+                (500u64 + index) as u32,
                 false
             );
             require_true(outcome.recorded);
@@ -246,7 +246,7 @@ machine insert_prime_ambient_batch(
                 ambient_entries,
                 outcome.ambient_entry_count,
                 ambient_buckets,
-                i + 1u64,
+                index + 1u64,
                 count
             )
         }
@@ -260,13 +260,13 @@ machine verify_prime_ambient_batch(
     ambient_entries: @[|term_cache|::AmbientTermEntry],
     ambient_count: u64,
     ambient_buckets: @[u32],
-    i: u64,
+    index: u64,
     count: u64
 )
-    requires i <= count && count <= 1000u64 && scoped_count <= scoped_entries.length && ambient_count <= ambient_entries.length
+    requires index <= count && count <= 1000u64 && scoped_count <= scoped_entries.length && ambient_count <= ambient_entries.length
     crashes? Trap
-    terminates by count - i {
-    transition i < count {
+    terminates by count - index {
+    transition index < count {
         false -> {},
         true -> {
             let exact: |term_cache|::CachedTermLookup = |term_cache|::elaboration_term_cache_lookup(
@@ -276,11 +276,11 @@ machine verify_prime_ambient_batch(
                 ambient_entries,
                 ambient_count,
                 ambient_buckets,
-                10u64 + (i % 3u64),
-                1000u64 + i,
-                (i % 4u64) as u32
+                10u64 + (index % 3u64),
+                1000u64 + index,
+                (index % 4u64) as u32
             );
-            require_true(exact.outcome == |term_cache|::CACHE_LOOKUP_EXACT && exact.term_handle == (500u64 + i) as u32);
+            require_true(exact.outcome == |term_cache|::CACHE_LOOKUP_EXACT && exact.term_handle == (500u64 + index) as u32);
             let shifted: |term_cache|::CachedTermLookup = |term_cache|::elaboration_term_cache_lookup(
                 scoped_entries,
                 scoped_count,
@@ -289,11 +289,11 @@ machine verify_prime_ambient_batch(
                 ambient_count,
                 ambient_buckets,
                 999u64,
-                1000u64 + i,
-                ((i % 4u64) + 2u64) as u32
+                1000u64 + index,
+                ((index % 4u64) + 2u64) as u32
             );
-            require_true(shifted.outcome == |term_cache|::CACHE_LOOKUP_AMBIENT_SHIFT && shifted.term_handle == (500u64 + i) as u32 && shifted.shift_amount == 2u32);
-            verify_prime_ambient_batch(scoped_entries, scoped_count, scoped_buckets, ambient_entries, ambient_count, ambient_buckets, i + 1u64, count)
+            require_true(shifted.outcome == |term_cache|::CACHE_LOOKUP_AMBIENT_SHIFT && shifted.term_handle == (500u64 + index) as u32 && shifted.shift_amount == 2u32);
+            verify_prime_ambient_batch(scoped_entries, scoped_count, scoped_buckets, ambient_entries, ambient_count, ambient_buckets, index + 1u64, count)
         }
     }
 }
@@ -309,7 +309,7 @@ public machine test_arbitrary_prime_bucket_capacities_wraparound_and_fail_closed
     mutable ambient_entries: [|term_cache|::AmbientTermEntry; 19];
     mutable ambient_buckets: [u32; 19];
     let s0: u64 = |term_cache|::elaboration_cache_clear_buckets(@mutable scoped_buckets[..]);
-    let a0: u64 = |term_cache|::elaboration_cache_clear_buckets(@mutable ambient_buckets[..]);
+    let first_arg: u64 = |term_cache|::elaboration_cache_clear_buckets(@mutable ambient_buckets[..]);
 
     // Fill all 19 ambient buckets (100% load factor on prime capacity 19, forcing collision wraparound).
     let filled: |term_cache|::CacheRecordOutcome = insert_prime_ambient_batch(
@@ -317,7 +317,7 @@ public machine test_arbitrary_prime_bucket_capacities_wraparound_and_fail_closed
         s0,
         @mutable scoped_buckets[..],
         @mutable ambient_entries[..],
-        a0,
+        first_arg,
         @mutable ambient_buckets[..],
         0u64,
         19u64

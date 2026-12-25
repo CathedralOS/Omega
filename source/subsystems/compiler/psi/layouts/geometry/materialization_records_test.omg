@@ -246,17 +246,17 @@ data MaterializationSliceTestBufs {
 
 machine fill_unbounded_supplied(
     supplied: @mutable [|materialization|::LayoutMemberSpec],
-    idx: u64
+    index: u64
 )
-    requires idx <= 44u64 && supplied.length >= 44u64
+    requires index <= 44u64 && supplied.length >= 44u64
     reaches none
-    terminates by 44u64 - idx {
-    match idx < 44u64 {
+    terminates by 44u64 - index {
+    match index < 44u64 {
         true -> {
             // Interleave positional (even idx) and numbered (odd idx) in reverse order.
-            let rev: u64 = 43u64 - idx;
-            let is_num: bool8 = (idx % 2u64) == 1u64;
-            supplied[idx] = |materialization|::LayoutMemberSpec {
+            let rev: u64 = 43u64 - index;
+            let is_num: bool8 = (index % 2u64) == 1u64;
+            supplied[index] = |materialization|::LayoutMemberSpec {
                 name_id: (100u64 + rev) as u32,
                 has_identity: is_num,
                 member_identity: match is_num {
@@ -264,7 +264,7 @@ machine fill_unbounded_supplied(
                     false -> 0u64
                 }
             };
-            fill_unbounded_supplied(supplied, idx + 1u64)
+            fill_unbounded_supplied(supplied, index + 1u64)
         },
         false -> {}
     }
@@ -272,15 +272,15 @@ machine fill_unbounded_supplied(
 
 machine dirty_covered(
     covered: @mutable [bool8],
-    idx: u64
+    index: u64
 )
-    requires idx <= covered.length
+    requires index <= covered.length
     reaches none
-    terminates by covered.length - idx {
-    match idx < covered.length {
+    terminates by covered.length - index {
+    match index < covered.length {
         true -> {
-            covered[idx] = true;
-            dirty_covered(covered, idx + 1u64)
+            covered[index] = true;
+            dirty_covered(covered, index + 1u64)
         },
         false -> {}
     }
@@ -289,15 +289,15 @@ machine dirty_covered(
 machine copy_layout_from_supplied(
     supplied: @[|materialization|::LayoutMemberSpec],
     layout: @mutable [|materialization|::LayoutMemberSpec],
-    idx: u64
+    index: u64
 )
-    requires idx <= 44u64 && supplied.length >= 44u64 && layout.length >= 52u64
+    requires index <= 44u64 && supplied.length >= 44u64 && layout.length >= 52u64
     reaches none
-    terminates by 44u64 - idx {
-    match idx < 44u64 {
+    terminates by 44u64 - index {
+    match index < 44u64 {
         true -> {
-            layout[idx] = supplied[idx];
-            copy_layout_from_supplied(supplied, layout, idx + 1u64)
+            layout[index] = supplied[index];
+            copy_layout_from_supplied(supplied, layout, index + 1u64)
         },
         false -> {}
     }
@@ -306,16 +306,16 @@ machine copy_layout_from_supplied(
 machine append_fragment_duplicates(
     supplied: @[|materialization|::LayoutMemberSpec],
     layout: @mutable [|materialization|::LayoutMemberSpec],
-    idx: u64
+    index: u64
 )
-    requires idx <= 8u64 && supplied.length >= 44u64 && layout.length >= 52u64
+    requires index <= 8u64 && supplied.length >= 44u64 && layout.length >= 52u64
     reaches none
-    terminates by 8u64 - idx {
-    match idx < 8u64 {
+    terminates by 8u64 - index {
+    match index < 8u64 {
         true -> {
             // Repeat the first 8 supplied entries as second fragments at indices 44..52.
-            layout[44u64 + idx] = supplied[idx];
-            append_fragment_duplicates(supplied, layout, idx + 1u64)
+            layout[44u64 + index] = supplied[index];
+            append_fragment_duplicates(supplied, layout, index + 1u64)
         },
         false -> {}
     }

@@ -22,74 +22,21 @@ public machine test_logical_path_validation_and_remapping()
     crashes? Trap {
     // "/tools/packer" (13)
     let p_packer: [u8; 13] = [
-        47u8,
-        116u8,
-        111u8,
-        111u8,
-        108u8,
-        115u8,
-        47u8,
-        112u8,
-        97u8,
-        99u8,
-        107u8,
-        101u8,
-        114u8
+        47u8, 116u8, 111u8, 111u8, 108u8, 115u8, 47u8, 112u8, 97u8, 99u8, 107u8, 101u8, 114u8
     ];
     // "/tools/special/tool" (19)
     let p_special: [u8; 19] = [
-        47u8,
-        116u8,
-        111u8,
-        111u8,
-        108u8,
-        115u8,
-        47u8,
-        115u8,
-        112u8,
-        101u8,
-        99u8,
-        105u8,
-        97u8,
-        108u8,
-        47u8,
-        116u8,
-        111u8,
-        111u8,
-        108u8
+        47u8, 116u8, 111u8, 111u8, 108u8, 115u8, 47u8, 115u8, 112u8, 101u8, 99u8, 105u8, 97u8, 108u8, 47u8, 116u8, 111u8, 111u8, 108u8
     ];
     // "/tools-other/p" (14)
     let p_other: [u8; 14] = [
-        47u8,
-        116u8,
-        111u8,
-        111u8,
-        108u8,
-        115u8,
-        45u8,
-        111u8,
-        116u8,
-        104u8,
-        101u8,
-        114u8,
-        47u8,
-        112u8
+        47u8, 116u8, 111u8, 111u8, 108u8, 115u8, 45u8, 111u8, 116u8, 104u8, 101u8, 114u8, 47u8, 112u8
     ];
     // "/" (1)
     let root_only: [u8; 1] = [47u8];
     // "/tools/../a" (11)
     let bad_dotdot: [u8; 11] = [
-        47u8,
-        116u8,
-        111u8,
-        111u8,
-        108u8,
-        115u8,
-        47u8,
-        46u8,
-        46u8,
-        47u8,
-        97u8
+        47u8, 116u8, 111u8, 111u8, 108u8, 115u8, 47u8, 46u8, 46u8, 47u8, 97u8
     ];
 
     assert_true(|pl|::validate_logical_program_path(@p_packer[..]));
@@ -99,34 +46,8 @@ public machine test_logical_path_validation_and_remapping()
 
     // Rule pool: "/tools" [0..6], "/sdk" [6..10], "/tools/special" [10..24], "/opt" [24..28]
     let rule_pool: [u8; 28] = [
-        47u8,
-        116u8,
-        111u8,
-        111u8,
-        108u8,
-        115u8,
-        47u8,
-        115u8,
-        100u8,
-        107u8,
-        47u8,
-        116u8,
-        111u8,
-        111u8,
-        108u8,
-        115u8,
-        47u8,
-        115u8,
-        112u8,
-        101u8,
-        99u8,
-        105u8,
-        97u8,
-        108u8,
-        47u8,
-        111u8,
-        112u8,
-        116u8
+        47u8, 116u8, 111u8, 111u8, 108u8, 115u8, 47u8, 115u8, 100u8, 107u8, 47u8, 116u8, 111u8, 111u8, 108u8, 115u8, 47u8, 115u8, 112u8, 101u8, 99u8, 105u8,
+        97u8, 108u8, 47u8, 111u8, 112u8, 116u8
     ];
     let rules: [|pl|::RemapRule; 2] = [
         |pl|::RemapRule {
@@ -145,8 +66,8 @@ public machine test_logical_path_validation_and_remapping()
 
     mutable out: [u8; 32];
     // "/tools/packer" -> "/sdk/packer" (11 bytes)
-    let r1: |pl|::RemapResult = |pl|::remap_logical_program_path(@p_packer[..], @rules[..], @rule_pool[..], @mutable out[..]);
-    assert_true(r1.ok && r1.out_len == 11u64 && out[1u64] == 115u8 && out[2u64] == 100u8);
+    let second_value: |pl|::RemapResult = |pl|::remap_logical_program_path(@p_packer[..], @rules[..], @rule_pool[..], @mutable out[..]);
+    assert_true(second_value.ok && second_value.out_len == 11u64 && out[1u64] == 115u8 && out[2u64] == 100u8);
 
     // Longest prefix wins: "/tools/special/tool" -> "/opt/tool" (9 bytes)
     let r2: |pl|::RemapResult = |pl|::remap_logical_program_path(@p_special[..], @rules[..], @rule_pool[..], @mutable out[..]);
@@ -225,7 +146,7 @@ public machine test_sorted_launch_grants_and_fixture_upsert()
     );
     assert_true(ldup_last.status == |pl|::LAUNCH_ERR_DUPLICATE && ldup_last.new_count == 4u64);
 
-    let r1: |pl|::TableMutation = |pl|::insert_launch_grant(
+    let second_value: |pl|::TableMutation = |pl|::insert_launch_grant(
         @mutable right_rows[..],
         right_count,
         @mutable right_pool[..],
@@ -234,8 +155,8 @@ public machine test_sorted_launch_grants_and_fixture_upsert()
         11u64,
         1000u64
     );
-    right_count = r1.new_count;
-    right_used = r1.new_pool_used;
+    right_count = second_value.new_count;
+    right_used = second_value.new_pool_used;
     let r2: |pl|::TableMutation = |pl|::insert_launch_grant(
         @mutable right_rows[..],
         right_count,

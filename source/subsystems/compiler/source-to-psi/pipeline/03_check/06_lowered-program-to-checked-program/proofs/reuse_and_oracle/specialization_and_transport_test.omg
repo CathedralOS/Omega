@@ -2287,15 +2287,15 @@ machine init_left_nested_scalar_chain_step(
     terms: @mutable [|model|::ScalarTermNode],
     u32_type: |model|::ScalarTypeDesc,
     depth: u64,
-    idx: u64
+    index: u64
 )
-    requires idx <= depth
+    requires index <= depth
     requires depth < terms.length
-    terminates by depth - idx {
-    match idx == depth {
+    terminates by depth - index {
+    match index == depth {
         true -> {},
         false -> {
-            let next_idx: u64 = idx + 1u64;
+            let next_idx: u64 = index + 1u64;
             terms[next_idx] = |model|::ScalarTermNode {
                 kind: |model|::SCALAR_TERM_EXACT_ADD,
                 value_id: 0u64,
@@ -2304,7 +2304,7 @@ machine init_left_nested_scalar_chain_step(
                 boolean_value: false,
                 float_format: |model|::FLOAT_FORMAT_BINARY32,
                 float_bits: 0u64,
-                left_term: idx,
+                left_term: index,
                 right_term: 0u64
             };
             init_left_nested_scalar_chain_step(terms, u32_type, depth, next_idx)
@@ -2316,21 +2316,21 @@ machine init_left_nested_math_chain_step(
     maths: @mutable [|model|::IntegerMathTermNode],
     u32_type: |model|::ScalarTypeDesc,
     depth: u64,
-    idx: u64
+    index: u64
 )
-    requires idx <= depth
+    requires index <= depth
     requires depth < maths.length
-    terminates by depth - idx {
-    match idx == depth {
+    terminates by depth - index {
+    match index == depth {
         true -> {},
         false -> {
-            let next_idx: u64 = idx + 1u64;
+            let next_idx: u64 = index + 1u64;
             maths[next_idx] = |model|::IntegerMathTermNode {
                 kind: |model|::MATH_TERM_ADD,
                 source_type: u32_type,
                 value_id: 0u64,
                 literal_value: |terms_and_equality|::integer_literal_unsigned(0u64),
-                left_term: idx,
+                left_term: index,
                 right_term: 0u64
             };
             init_left_nested_math_chain_step(maths, u32_type, depth, next_idx)
@@ -2341,16 +2341,16 @@ machine init_left_nested_math_chain_step(
 machine init_left_nested_imp_chain_step(
     props: @mutable [|model|::PropositionNode],
     depth: u64,
-    idx: u64
+    index: u64
 )
-    requires idx <= depth
+    requires index <= depth
     requires depth < props.length
-    terminates by depth - idx {
-    match idx == depth {
+    terminates by depth - index {
+    match index == depth {
         true -> {},
         false -> {
-            let next_idx: u64 = idx + 1u64;
-            props[next_idx] = make_scalar_rel_prop(|model|::PROP_IMPLICATION, idx, 0u64);
+            let next_idx: u64 = index + 1u64;
+            props[next_idx] = make_scalar_rel_prop(|model|::PROP_IMPLICATION, index, 0u64);
             init_left_nested_imp_chain_step(props, depth, next_idx)
         }
     }
@@ -2360,18 +2360,18 @@ machine init_wide_conjunction_leaves_step(
     props: @mutable [|model|::PropositionNode],
     children: @mutable [u64],
     count: u64,
-    idx: u64
+    index: u64
 )
-    requires idx <= count
+    requires index <= count
     requires count <= children.length
     requires count < props.length
-    terminates by count - idx {
-    match idx == count {
+    terminates by count - index {
+    match index == count {
         true -> {},
         false -> {
-            let prop_idx: u64 = idx + 1u64;
+            let prop_idx: u64 = index + 1u64;
             props[prop_idx] = make_scalar_rel_prop(|model|::PROP_EQUAL, 0u64, 1u64);
-            children[idx] = prop_idx;
+            children[index] = prop_idx;
             init_wide_conjunction_leaves_step(props, children, count, prop_idx)
         }
     }
@@ -2380,19 +2380,19 @@ machine init_wide_conjunction_leaves_step(
 machine init_deep_symmetry_proof_chain_step(
     proofs: @mutable [|model|::ProofNodeRecord],
     depth: u64,
-    idx: u64
+    index: u64
 )
-    requires idx <= depth
+    requires index <= depth
     requires depth < proofs.length
-    terminates by depth - idx {
-    match idx == depth {
+    terminates by depth - index {
+    match index == depth {
         true -> {},
         false -> {
-            let next_idx: u64 = idx + 1u64;
+            let next_idx: u64 = index + 1u64;
             mutable node: |model|::ProofNodeRecord;
             node.conclusion_prop_index = 0u64;
             node.rule_kind = |model|::PROOF_RULE_EQUALITY_SYMMETRY;
-            node.first_child_proof = idx;
+            node.first_child_proof = index;
             proofs[next_idx] = node;
             init_deep_symmetry_proof_chain_step(proofs, depth, next_idx)
         }
@@ -2833,16 +2833,16 @@ public machine test_unbounded_slice_term_proposition_and_proof_dag_transport()
 
 machine fill_bool_slice_step(
     flags: @mutable [bool8],
-    val: bool8,
-    idx: u64
+    value: bool8,
+    index: u64
 )
-    requires idx <= flags.length
-    terminates by flags.length - idx {
-    match idx == flags.length {
+    requires index <= flags.length
+    terminates by flags.length - index {
+    match index == flags.length {
         true -> {},
         false -> {
-            flags[idx] = val;
-            fill_bool_slice_step(flags, val, idx + 1u64)
+            flags[index] = value;
+            fill_bool_slice_step(flags, value, index + 1u64)
         }
     }
 }
@@ -2851,26 +2851,26 @@ machine init_ref_type_chain_step(
     rows: @mutable [|model|::StructuralTypeRow],
     u32_type: |model|::ScalarTypeDesc,
     depth: u64,
-    idx: u64
+    index: u64
 )
-    requires idx <= depth
+    requires index <= depth
     requires depth < rows.length
-    terminates by depth - idx {
-    match idx == depth {
+    terminates by depth - index {
+    match index == depth {
         true -> {
             mutable leaf: |model|::StructuralTypeRow;
-            leaf.type_id = idx;
+            leaf.type_id = index;
             leaf.shape_kind = |model|::STRUCT_SHAPE_PRIMITIVE_SCALAR;
             leaf.primitive_scalar = u32_type;
-            rows[idx] = leaf;
+            rows[index] = leaf;
         },
         false -> {
             mutable node: |model|::StructuralTypeRow;
-            node.type_id = idx;
+            node.type_id = index;
             node.shape_kind = |model|::STRUCT_SHAPE_REFERENCE;
-            node.referent_type_id = idx + 1u64;
-            rows[idx] = node;
-            init_ref_type_chain_step(rows, u32_type, depth, idx + 1u64)
+            node.referent_type_id = index + 1u64;
+            rows[index] = node;
+            init_ref_type_chain_step(rows, u32_type, depth, index + 1u64)
         }
     }
 }
@@ -2878,19 +2878,19 @@ machine init_ref_type_chain_step(
 machine init_spec_requires_40_step(
     spec_requires: @mutable [u64],
     count: u64,
-    idx: u64
+    index: u64
 )
-    requires idx <= count
+    requires index <= count
     requires count <= spec_requires.length
-    terminates by count - idx {
-    match idx == count {
+    terminates by count - index {
+    match index == count {
         true -> {},
         false -> {
-            spec_requires[idx] = match idx + 1u64 == count {
+            spec_requires[index] = match index + 1u64 == count {
                 true -> 1u64,
                 false -> 0u64
             };
-            init_spec_requires_40_step(spec_requires, count, idx + 1u64)
+            init_spec_requires_40_step(spec_requires, count, index + 1u64)
         }
     }
 }

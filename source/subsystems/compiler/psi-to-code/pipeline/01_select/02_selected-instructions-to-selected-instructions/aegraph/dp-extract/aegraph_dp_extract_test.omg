@@ -126,19 +126,19 @@ machine pack_test_plan_u32_loop(
     plan_choice: @[u64],
     out_u32: @mutable [u32],
     count: u64,
-    idx: u64
+    index: u64
 )
-    requires count <= plan_has.length && count <= plan_choice.length && count <= out_u32.length && idx <= count
-    terminates by count - idx {
-    transition idx < count {
+    requires count <= plan_has.length && count <= plan_choice.length && count <= out_u32.length && index <= count
+    terminates by count - index {
+    transition index < count {
         false -> {},
         true -> {
-            let ch: u64 = plan_choice[idx];
-            out_u32[idx] = match plan_has[idx] && ch < (|bo|::ORACLE_NO_CHOICE as u64) {
+            let ch: u64 = plan_choice[index];
+            out_u32[index] = match plan_has[index] && ch < (|bo|::ORACLE_NO_CHOICE as u64) {
                 true -> ch as u32,
                 false -> |bo|::ORACLE_NO_CHOICE
             };
-            pack_test_plan_u32_loop(plan_has, plan_choice, out_u32, count, idx + 1u64)
+            pack_test_plan_u32_loop(plan_has, plan_choice, out_u32, count, index + 1u64)
         }
     }
 }
@@ -3645,17 +3645,17 @@ public machine test_noltis_intrusive_u32_forty_eight_classes_and_fail_closed(
 }
 
 machine build_oracle_300_chain_loop(
-    idx: u64,
+    index: u64,
     classes: @mutable [|bo|::OracleClassSpan],
     choices: @mutable [|bo|::OracleChoice],
     child_edges: @mutable [u32]
 )
-    requires idx <= 297u64 && 300u64 <= classes.length && 302u64 <= choices.length && 301u64 <= child_edges.length
-    terminates by 297u64 - idx {
-    transition idx < 297u64 {
+    requires index <= 297u64 && 300u64 <= classes.length && 302u64 <= choices.length && 301u64 <= child_edges.length
+    terminates by 297u64 - index {
+    transition index < 297u64 {
         false -> {},
         true -> {
-            match idx == 0u64 {
+            match index == 0u64 {
                 true -> {
                     classes[0u64] = |bo|::OracleClassSpan { choices_start: 0u32, choices_len: 1u32 };
                     choices[0u64] = |bo|::OracleChoice {
@@ -3666,9 +3666,9 @@ machine build_oracle_300_chain_loop(
                     };
                 },
                 false -> {
-                    let edge_slot: u64 = idx - 1u64;
-                    classes[idx] = |bo|::OracleClassSpan { choices_start: idx as u32, choices_len: 1u32 };
-                    choices[idx] = |bo|::OracleChoice {
+                    let edge_slot: u64 = index - 1u64;
+                    classes[index] = |bo|::OracleClassSpan { choices_start: index as u32, choices_len: 1u32 };
+                    choices[index] = |bo|::OracleChoice {
                         has_bytes: true,
                         bytes: 1u32,
                         children_start: edge_slot as u32,
@@ -3677,7 +3677,7 @@ machine build_oracle_300_chain_loop(
                     child_edges[edge_slot] = edge_slot as u32;
                 }
             };
-            build_oracle_300_chain_loop(idx + 1u64, classes, choices, child_edges)
+            build_oracle_300_chain_loop(index + 1u64, classes, choices, child_edges)
         }
     }
 }
@@ -4004,9 +4004,9 @@ machine build_five_k23_k32_gadgets_loop(
             weight[vb + 8u64] = 4i64;
             weight[vb + 9u64] = 4i64;
 
-            let v0: u32 = vb as u32;
-            let v1: u32 = (vb + 1u64) as u32;
-            let v2: u32 = (vb + 2u64) as u32;
+            let first_value: u32 = vb as u32;
+            let second_value: u32 = (vb + 1u64) as u32;
+            let third_value: u32 = (vb + 2u64) as u32;
             let v3: u32 = (vb + 3u64) as u32;
             let v4: u32 = (vb + 4u64) as u32;
             let v5: u32 = (vb + 5u64) as u32;
@@ -4016,15 +4016,15 @@ machine build_five_k23_k32_gadgets_loop(
             let v9: u32 = (vb + 9u64) as u32;
 
             // Intentionally mix edge orientations so cover_orient_csr_u32 swaps them into canonical left->right form.
-            edges[eb + 0u64] = |nc|::CoverEdgeU32 { left: v5, right: v0 };
-            edges[eb + 1u64] = |nc|::CoverEdgeU32 { left: v0, right: v6 };
-            edges[eb + 2u64] = |nc|::CoverEdgeU32 { left: v7, right: v0 };
-            edges[eb + 3u64] = |nc|::CoverEdgeU32 { left: v0, right: v8 };
-            edges[eb + 4u64] = |nc|::CoverEdgeU32 { left: v1, right: v5 };
-            edges[eb + 5u64] = |nc|::CoverEdgeU32 { left: v6, right: v1 };
-            edges[eb + 6u64] = |nc|::CoverEdgeU32 { left: v1, right: v7 };
-            edges[eb + 7u64] = |nc|::CoverEdgeU32 { left: v8, right: v2 };
-            edges[eb + 8u64] = |nc|::CoverEdgeU32 { left: v2, right: v9 };
+            edges[eb + 0u64] = |nc|::CoverEdgeU32 { left: v5, right: first_value };
+            edges[eb + 1u64] = |nc|::CoverEdgeU32 { left: first_value, right: v6 };
+            edges[eb + 2u64] = |nc|::CoverEdgeU32 { left: v7, right: first_value };
+            edges[eb + 3u64] = |nc|::CoverEdgeU32 { left: first_value, right: v8 };
+            edges[eb + 4u64] = |nc|::CoverEdgeU32 { left: second_value, right: v5 };
+            edges[eb + 5u64] = |nc|::CoverEdgeU32 { left: v6, right: second_value };
+            edges[eb + 6u64] = |nc|::CoverEdgeU32 { left: second_value, right: v7 };
+            edges[eb + 7u64] = |nc|::CoverEdgeU32 { left: v8, right: third_value };
+            edges[eb + 8u64] = |nc|::CoverEdgeU32 { left: third_value, right: v9 };
             edges[eb + 9u64] = |nc|::CoverEdgeU32 { left: v3, right: v8 };
             edges[eb + 10u64] = |nc|::CoverEdgeU32 { left: v9, right: v3 };
             edges[eb + 11u64] = |nc|::CoverEdgeU32 { left: v4, right: v8 };
@@ -4972,50 +4972,50 @@ public machine test_width_elimination_certificate_and_fail_closed(
 }
 
 machine cv_make_copy(
-    src: u32,
-    dst: u32
+    source: u32,
+    destination: u32
 ) -> |cv|::CopyValidationRow {
     |cv|::CopyValidationRow {
         literal_value: 0u64,
         kind: |cv|::COPY_ROW_COPY_I64,
-        dst_reg: dst,
-        src_reg: src,
+        dst_reg: destination,
+        src_reg: source,
         valid_form: 1u32
     }
 }
 
 machine cv_make_lit(
     word: u64,
-    dst: u32
+    destination: u32
 ) -> |cv|::CopyValidationRow {
     |cv|::CopyValidationRow {
         literal_value: word,
         kind: |cv|::COPY_ROW_MATERIALIZE_I64,
-        dst_reg: dst,
+        dst_reg: destination,
         src_reg: 0u32,
         valid_form: 1u32
     }
 }
 
 machine cv_init_80_chain_step(
-    idx: u64,
+    index: u64,
     before: @mutable [|cv|::CopyValidationRow],
     census: @mutable [u32]
 )
-    requires 80u64 <= before.length && 82u64 <= census.length && idx <= 80u64
-    terminates by 80u64 - idx {
-    transition idx == 80u64 {
+    requires 80u64 <= before.length && 82u64 <= census.length && index <= 80u64
+    terminates by 80u64 - index {
+    transition index == 80u64 {
         true -> {},
         false -> {
             // Descending destination registers 81, 80, ..., 2 to exercise sort + binary search.
-            let dst_u: u64 = 81u64 - idx;
-            let src_u: u64 = match idx == 0u64 {
+            let dst_u: u64 = 81u64 - index;
+            let src_u: u64 = match index == 0u64 {
                 true -> 0u64,
                 false -> dst_u + 1u64
             };
-            before[idx] = cv_make_copy(src_u as u32, dst_u as u32);
+            before[index] = cv_make_copy(src_u as u32, dst_u as u32);
             census[dst_u] = 1u32;
-            cv_init_80_chain_step(idx + 1u64, before, census)
+            cv_init_80_chain_step(index + 1u64, before, census)
         }
     }
 }

@@ -1099,7 +1099,7 @@ public machine test_incoming_frame_and_byte_literal_address_rematerialization()
 public machine test_runtime_rematerialization_fail_closed_guards()
     satisfies Stage03RuntimeRematerializationTests::run
     crashes? Trap {
-    let reg: |adm|::VirtualRegInfo = |adm|::VirtualRegInfo {
+    let register: |adm|::VirtualRegInfo = |adm|::VirtualRegInfo {
         id: 0u64,
         origin_kind: |adm|::ORIGIN_INST_RESULT,
         def_inst: 0u64,
@@ -1149,7 +1149,7 @@ public machine test_runtime_rematerialization_fail_closed_guards()
         op_write_count: 0u64
     };
     let r_unindexed: |adm|::AdmissionResult = |adm|::admit_candidate(
-        reg,
+        register,
         @insts[..],
         @ops[..],
         @term_starts[..],
@@ -1176,7 +1176,7 @@ public machine test_runtime_rematerialization_fail_closed_guards()
         mk_plain_inst(1u64, 0u64, |adm|::CLASS_NONE, false, 0u64, 99u64, 1u64, 1u64)
     ];
     let r_inv_csr: |adm|::AdmissionResult = |adm|::admit_candidate(
-        reg,
+        register,
         @local_addr_insts[..],
         @ops[..],
         @term_starts[..],
@@ -1199,7 +1199,7 @@ public machine test_runtime_rematerialization_fail_closed_guards()
 
     // 3. Unknown architecture tag refuses with ERR_UNSUPPORTED_VALUE.
     let r_bad_arch: |adm|::AdmissionResult = |adm|::admit_candidate(
-        reg,
+        register,
         @insts[..],
         @ops[..],
         @term_starts[..],
@@ -1223,7 +1223,7 @@ public machine test_runtime_rematerialization_fail_closed_guards()
     // 4. Unknown successor binding kind refuses with ERR_UNSUPPORTED_USE.
     let bad_succs: [|adm|::SuccessorBindingInfo; 1] = [|adm|::SuccessorBindingInfo { block_index: 0u64, kind: 99u64, argument_vreg: 0u64, parameter_vreg: 1u64, semantic_value: 0u64, scalar_kind: 0u64 }];
     let r_bad_succ: |adm|::AdmissionResult = |adm|::admit_candidate(
-        reg,
+        register,
         @insts[..],
         @ops[..],
         @term_starts[..],
@@ -1250,7 +1250,7 @@ public machine test_runtime_rematerialization_fail_closed_guards()
         mk_plain_inst(1u64, 0u64, |adm|::CLASS_NONE, false, 0u64, 99u64, 1u64, 5u64)
     ];
     let r_oob_ops: |adm|::AdmissionResult = |adm|::admit_candidate(
-        reg,
+        register,
         @oob_insts[..],
         @ops[..],
         @term_starts[..],
@@ -1273,7 +1273,7 @@ public machine test_runtime_rematerialization_fail_closed_guards()
 
     // 6. Undersized out_use_blocks refuses instead of dropping dominance checks.
     let r_small_ub: |adm|::AdmissionResult = |adm|::admit_candidate(
-        reg,
+        register,
         @insts[..],
         @ops[..],
         @term_starts[..],
@@ -1381,7 +1381,7 @@ public machine test_runtime_rematerialization_fail_closed_guards()
     );
     assert_true(ov_writes_meta.op_write_count == |adm|::U64_MAX);
     let r_ov_writes: |adm|::AdmissionResult = |adm|::admit_candidate(
-        reg,
+        register,
         @insts[..],
         @ops[..],
         @term_starts[..],
@@ -1423,7 +1423,7 @@ public machine test_runtime_rematerialization_fail_closed_guards()
         mk_plain_inst(1u64, 0u64, |adm|::CLASS_NONE, false, 0u64, 99u64, 1u64, 1u64)
     ];
     let r_dup_def: |adm|::AdmissionResult = |adm|::admit_candidate(
-        reg,
+        register,
         @dup_def_insts[..],
         @ops[..],
         @term_starts[..],
@@ -1448,7 +1448,7 @@ public machine test_runtime_rematerialization_fail_closed_guards()
 public machine test_runtime_rematerialization_oob_block_and_batch_id_fail_closed()
     satisfies Stage03RuntimeRematerializationTests::run
     crashes? Trap {
-    let reg: |adm|::VirtualRegInfo = |adm|::VirtualRegInfo {
+    let register: |adm|::VirtualRegInfo = |adm|::VirtualRegInfo {
         id: 0u64,
         origin_kind: |adm|::ORIGIN_INST_RESULT,
         def_inst: 0u64,
@@ -1492,7 +1492,7 @@ public machine test_runtime_rematerialization_oob_block_and_batch_id_fail_closed
     // 1. Instruction with block_index >= block_count fails closed with ERR_SOURCE_MISMATCH
     // instead of letting an unaccounted def/use slip past scan_blocks_step.
     let r_oob_inst: |adm|::AdmissionResult = |adm|::admit_candidate(
-        reg,
+        register,
         @oob_block_insts[..],
         @ops3[..],
         @term_starts[..],
@@ -1515,7 +1515,7 @@ public machine test_runtime_rematerialization_oob_block_and_batch_id_fail_closed
 
     // 2. Successor binding with block_index >= block_count fails closed with ERR_SOURCE_MISMATCH.
     let r_oob_succ: |adm|::AdmissionResult = |adm|::admit_candidate(
-        reg,
+        register,
         @oob_block_insts[0u64..2u64],
         @ops3[0u64..2u64],
         @term_starts[..],
@@ -1728,7 +1728,7 @@ public machine test_runtime_rematerialization_oob_block_and_batch_id_fail_closed
 public machine test_borrowed_case_dispatch_pointer_refuses_rematerialization()
     satisfies Stage03RuntimeRematerializationTests::run
     crashes? Trap {
-    let reg: |adm|::VirtualRegInfo = |adm|::VirtualRegInfo {
+    let register: |adm|::VirtualRegInfo = |adm|::VirtualRegInfo {
         id: 0u64,
         origin_kind: |adm|::ORIGIN_INST_RESULT,
         def_inst: 0u64,
@@ -1769,7 +1769,7 @@ public machine test_borrowed_case_dispatch_pointer_refuses_rematerialization()
     // Positive twin: borrowed case dispatch pointer naming a DIFFERENT register (v9) admits cleanly.
     let succ_other: [|adm|::SuccessorBindingInfo; 1] = [|adm|::SuccessorBindingInfo { block_index: 0u64, kind: |adm|::SUCC_CASE_BORROWED_DISPATCH_POINTER, argument_vreg: 9u64, parameter_vreg: 0u64, semantic_value: 0u64, scalar_kind: 0u64 }];
     let r_pos: |adm|::AdmissionResult = |adm|::admit_candidate(
-        reg,
+        register,
         @insts[..],
         @ops[..],
         @term_starts[..],
@@ -1793,7 +1793,7 @@ public machine test_borrowed_case_dispatch_pointer_refuses_rematerialization()
     // Negative twin: borrowed case dispatch pointer naming the candidate register (v0) fails closed with ERR_UNSUPPORTED_USE.
     let succ_same: [|adm|::SuccessorBindingInfo; 1] = [|adm|::SuccessorBindingInfo { block_index: 0u64, kind: |adm|::SUCC_CASE_BORROWED_DISPATCH_POINTER, argument_vreg: 0u64, parameter_vreg: 0u64, semantic_value: 0u64, scalar_kind: 0u64 }];
     let r_neg: |adm|::AdmissionResult = |adm|::admit_candidate(
-        reg,
+        register,
         @insts[..],
         @ops[..],
         @term_starts[..],

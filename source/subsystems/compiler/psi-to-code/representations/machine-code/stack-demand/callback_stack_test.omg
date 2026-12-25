@@ -241,13 +241,13 @@ public machine test_cohort_redirects_only_root_and_retains_host_demand()
 machine fill_chain(
     bodies: @mutable [|cb|::Body],
     edges: @mutable [u64],
-    i: u64
+    index: u64
 )
-    requires bodies.length == 97 && edges.length == 96 && i <= 96
-    terminates by 96 - i {
+    requires bodies.length == 97 && edges.length == 96 && index <= 96
+    terminates by 96 - index {
     transition {
-        i == 96 -> {
-            bodies[i] = |cb|::Body {
+        index == 96 -> {
+            bodies[index] = |cb|::Body {
                 identity: 97,
                 primary: 1,
                 target: 2,
@@ -257,18 +257,18 @@ machine fill_chain(
             };
         },
         _ -> {
-            bodies[i] = |cb|::Body {
-                identity: i + 1,
+            bodies[index] = |cb|::Body {
+                identity: index + 1,
                 primary: 1,
                 target: 2,
                 entry_cost: 8,
                 functions: span(0, 1),
                 foreign_calls: span(0, 1),
-                callbacks: span(i, i + 1),
+                callbacks: span(index, index + 1),
                 ..
             };
-            edges[i] = i + 2;
-            fill_chain(bodies, edges, i + 1)
+            edges[index] = index + 2;
+            fill_chain(bodies, edges, index + 1)
         }
     }
 }
@@ -326,9 +326,9 @@ public machine test_chain_reuses_physical_scratch_for_sorted_and_indexed_bodies(
             _ -> false
         }
     );
-    let tmp: |cb|::Body = bodies[1];
+    let temporary: |cb|::Body = bodies[1];
     bodies[1] = bodies[96];
-    bodies[96] = tmp;
+    bodies[96] = temporary;
     check(
         match chain(@bodies[..], @edges[..], @mutable visits[..], @mutable index[..0]) {
             |cb|::Result::Capacity -> true,

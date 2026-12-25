@@ -65,7 +65,7 @@ public machine test_derive_block_order_fallthrough_and_jump_coalescing()
     mutable visited: [u8; 4];
     mutable out_order: [u64; 4];
 
-    let res: |lv|::OrderResult = |lv|::derive_block_order(
+    let outcome: |lv|::OrderResult = |lv|::derive_block_order(
         @nodes[..],
         10u64,
         |lv|::POLICY_MULTI_BLOCK_V1,
@@ -78,7 +78,7 @@ public machine test_derive_block_order_fallthrough_and_jump_coalescing()
         @mutable visited[..],
         @mutable out_order[..]
     );
-    assert_true(res.status == |lv|::STATUS_OK && res.count == 4u64);
+    assert_true(outcome.status == |lv|::STATUS_OK && outcome.count == 4u64);
     assert_true(out_order[0u64] == 10u64);
     assert_true(out_order[1u64] == 20u64);
     assert_true(out_order[2u64] == 40u64);

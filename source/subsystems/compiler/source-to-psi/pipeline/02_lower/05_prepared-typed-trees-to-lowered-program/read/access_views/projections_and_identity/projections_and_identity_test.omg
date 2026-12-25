@@ -155,6 +155,6 @@ public machine test_projections_and_identity_entrypoints_wiring()
     require_ok(peel.needs_intern && (peel.inner_len == 1u64));
 
     let binders: [u64; 1] = [|id|::BINDER_TYPE];
-    let r: |id|::WrappedIdentityResult = |entry|::resolve_wrapped_identity_arg(@binders[..], 0u64, 1u64, false, true);
-    require_ok((r.status == |pr|::STATUS_OK) && (r.arg_index == 0u64));
+    let range_value: |id|::WrappedIdentityResult = |entry|::resolve_wrapped_identity_arg(@binders[..], 0u64, 1u64, false, true);
+    require_ok((range_value.status == |pr|::STATUS_OK) && (range_value.arg_index == 0u64));
 }

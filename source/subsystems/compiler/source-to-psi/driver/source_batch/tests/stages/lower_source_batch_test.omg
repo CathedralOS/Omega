@@ -65,11 +65,11 @@ machine check(
 machine file(
     id: u64,
     start: u64,
-    len: u64
+    length: u64
 ) -> |custody|::SourceFile {
     |custody|::SourceFile {
         source_id: |source_text|::source_id_new(id),
-        source: |custody|::TextSpan { start: start, len: len },
+        source: |custody|::TextSpan { start: start, len: length },
         ..
     }
 }
@@ -1573,11 +1573,11 @@ public machine test_lower_calls_across_pages()
     check(program.machines[0].sym_id == pair.bindings[0].root_syms[1]);
     check(program.machines[1].sym_id == pair.bindings[1].root_syms[1]);
     check(program.machines[2].sym_id == pair.bindings[1].root_syms[2]);
-    let g: u32 = program.machines[1].spec_id;
-    let h: u32 = program.machines[2].spec_id;
-    check(g != 0 && h != 0 && g != h && program.inst_count >= 2);
-    check(program.insts[0].op == |ir|::OP_CALL && program.insts[0].arg_a == g);
-    check(program.insts[1].op == |ir|::OP_CALL && program.insts[1].arg_a == h);
+    let group: u32 = program.machines[1].spec_id;
+    let handle: u32 = program.machines[2].spec_id;
+    check(group != 0 && handle != 0 && group != handle && program.inst_count >= 2);
+    check(program.insts[0].op == |ir|::OP_CALL && program.insts[0].arg_a == group);
+    check(program.insts[1].op == |ir|::OP_CALL && program.insts[1].arg_a == handle);
     check(pair.symbols.expr_syms[0] == |side|::SYMBOL_NONE && pair.typed.expr_types[0] == |types|::TYPE_NONE && pair.prepared.expr_const[0].kind == |prep|::CONST_NONE);
 
     mutable checked: |verdict|::CheckedProgramVerdict;
@@ -2441,17 +2441,17 @@ public machine test_forwarded_call_uses_the_current_specialization()
     let unsigned: |ir|::LoweredMachine = work.lowered.machines[1];
     check(boolean.sym_id == unsigned.sym_id && boolean.spec_id != unsigned.spec_id);
     check(boolean.return_type == |types|::find_boolean(@work.typed.pool, 8) && unsigned.return_type == |types|::TYPE_U64);
-    let a: |ir|::LoweredMachine = work.lowered.machines[2];
-    let b: |ir|::LoweredMachine = work.lowered.machines[3];
-    check(a.sym_id == b.sym_id && a.sym_id != boolean.sym_id && a.spec_id != b.spec_id);
-    check(a.return_type == boolean.return_type && b.return_type == unsigned.return_type);
+    let left: |ir|::LoweredMachine = work.lowered.machines[2];
+    let right: |ir|::LoweredMachine = work.lowered.machines[3];
+    check(left.sym_id == right.sym_id && left.sym_id != boolean.sym_id && left.spec_id != right.spec_id);
+    check(left.return_type == boolean.return_type && right.return_type == unsigned.return_type);
     check(work.lowered.insts[6].op == |ir|::OP_CALL && work.lowered.insts[6].arg_a == boolean.spec_id && work.lowered.insts[6].type_id == |types|::find_boolean(
         @work.typed.pool,
         8
     ));
     check(work.lowered.insts[9].op == |ir|::OP_CALL && work.lowered.insts[9].arg_a == unsigned.spec_id && work.lowered.insts[9].type_id == |types|::TYPE_U64);
-    check(work.lowered.insts[11].op == |ir|::OP_CALL && work.lowered.insts[11].arg_a == a.spec_id);
-    check(work.lowered.insts[13].op == |ir|::OP_CALL && work.lowered.insts[13].arg_a == b.spec_id);
+    check(work.lowered.insts[11].op == |ir|::OP_CALL && work.lowered.insts[11].arg_a == left.spec_id);
+    check(work.lowered.insts[13].op == |ir|::OP_CALL && work.lowered.insts[13].arg_a == right.spec_id);
 }
 
 public machine test_direct_call_inference_reuses_the_explicit_specialization()
@@ -2844,11 +2844,11 @@ public machine test_named_scalar_aliases_establish_the_declared_zero()
 
     machine check_zero(
         program: @|ir|::LoweredProgram,
-        op: u8,
+        operation: u8,
         carrier: u32
     )
         crashes? Trap {
-        check(program.inst_count >= 2 && program.insts[0].op == op && program.insts[0].imm_u64 == 0 && program.insts[0].type_id == carrier);
+        check(program.inst_count >= 2 && program.insts[0].op == operation && program.insts[0].imm_u64 == 0 && program.insts[0].type_id == carrier);
         check(program.insts[1].op == |ir|::OP_STORE_LOCAL && program.insts[1].type_id == carrier && program.insts[1].arg_a == 1 && program.insts[1].arg_b == 1);
     }
 }

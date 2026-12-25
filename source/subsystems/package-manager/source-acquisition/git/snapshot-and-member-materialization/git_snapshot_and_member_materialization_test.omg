@@ -295,15 +295,15 @@ public machine test_zero_clone_cursor_shape_verification()
 }
 
 machine fill_normal_comps_24_loop(
-    buf: @mutable [u64],
-    idx: u64
+    buffer: @mutable [u64],
+    index: u64
 )
-    requires buf.length >= 24u64 && idx <= 24u64
-    terminates by 24u64 - idx {
-    transition (idx < 24u64) {
+    requires buffer.length >= 24u64 && index <= 24u64
+    terminates by 24u64 - index {
+    transition (index < 24u64) {
         true -> {
-            buf[idx] = |gsmm|::COMP_NORMAL;
-            fill_normal_comps_24_loop(buf, idx + 1u64)
+            buffer[index] = |gsmm|::COMP_NORMAL;
+            fill_normal_comps_24_loop(buffer, index + 1u64)
         },
         false -> {}
     }
@@ -311,14 +311,14 @@ machine fill_normal_comps_24_loop(
 
 machine init_dirs_32_loop(
     dirs: @mutable [u64],
-    idx: u64
+    index: u64
 )
-    requires dirs.length >= 32u64 && idx <= 32u64
-    terminates by 32u64 - idx {
-    transition (idx < 32u64) {
+    requires dirs.length >= 32u64 && index <= 32u64
+    terminates by 32u64 - index {
+    transition (index < 32u64) {
         true -> {
-            dirs[idx] = (idx + 1u64) * 10u64;
-            init_dirs_32_loop(dirs, idx + 1u64)
+            dirs[index] = (index + 1u64) * 10u64;
+            init_dirs_32_loop(dirs, index + 1u64)
         },
         false -> {}
     }
@@ -326,22 +326,22 @@ machine init_dirs_32_loop(
 
 machine init_leaves_64_loop(
     leaves: @mutable [|gsmm|::ExpectedLeaf],
-    idx: u64
+    index: u64
 )
-    requires leaves.length >= 64u64 && idx <= 64u64
-    terminates by 64u64 - idx {
-    transition (idx < 64u64) {
+    requires leaves.length >= 64u64 && index <= 64u64
+    terminates by 64u64 - index {
+    transition (index < 64u64) {
         true -> {
-            let is_sym: bool8 = (idx % 8u64) == 7u64;
-            leaves[idx] = |gsmm|::ExpectedLeaf {
-                path_id: 1000u64 + ((idx + 1u64) * 3u64),
+            let is_sym: bool8 = (index % 8u64) == 7u64;
+            leaves[index] = |gsmm|::ExpectedLeaf {
+                path_id: 1000u64 + ((index + 1u64) * 3u64),
                 kind: match is_sym {
                     true -> |gsmm|::KIND_SYMLINK,
                     false -> |gsmm|::KIND_FILE
                 },
-                executable: !is_sym && ((idx % 2u64) == 1u64)
+                executable: !is_sym && ((index % 2u64) == 1u64)
             };
-            init_leaves_64_loop(leaves, idx + 1u64)
+            init_leaves_64_loop(leaves, index + 1u64)
         },
         false -> {}
     }
@@ -350,49 +350,49 @@ machine init_leaves_64_loop(
 machine init_captured_96_sorted_loop(
     dirs: @[u64],
     leaves: @[|gsmm|::ExpectedLeaf],
-    cap: @mutable [|gsmm|::CapturedNode],
-    idx: u64
+    capacity: @mutable [|gsmm|::CapturedNode],
+    index: u64
 )
-    requires dirs.length >= 32u64 && leaves.length >= 64u64 && cap.length >= 96u64 && idx <= 96u64
-    terminates by 96u64 - idx {
-    transition (idx < 96u64) {
+    requires dirs.length >= 32u64 && leaves.length >= 64u64 && capacity.length >= 96u64 && index <= 96u64
+    terminates by 96u64 - index {
+    transition (index < 96u64) {
         false -> {},
         true -> {
-            match idx < 32u64 {
+            match index < 32u64 {
                 true -> {
-                    cap[idx] = |gsmm|::CapturedNode {
-                        path_id: dirs[idx],
+                    capacity[index] = |gsmm|::CapturedNode {
+                        path_id: dirs[index],
                         kind: |gsmm|::KIND_DIR,
                         executable: false
                     };
                 },
                 false -> {
-                    let li: u64 = idx - 32u64;
+                    let li: u64 = index - 32u64;
                     let leaf: |gsmm|::ExpectedLeaf = leaves[li];
-                    cap[idx] = |gsmm|::CapturedNode {
+                    capacity[index] = |gsmm|::CapturedNode {
                         path_id: leaf.path_id,
                         kind: leaf.kind,
                         executable: leaf.executable
                     };
                 }
             };
-            init_captured_96_sorted_loop(dirs, leaves, cap, idx + 1u64)
+            init_captured_96_sorted_loop(dirs, leaves, capacity, index + 1u64)
         }
     }
 }
 
 machine init_captured_96_reversed_loop(
-    src: @[|gsmm|::CapturedNode],
-    dst: @mutable [|gsmm|::CapturedNode],
-    idx: u64
+    source: @[|gsmm|::CapturedNode],
+    destination: @mutable [|gsmm|::CapturedNode],
+    index: u64
 )
-    requires src.length >= 96u64 && dst.length >= 96u64 && idx <= 96u64
-    terminates by 96u64 - idx {
-    transition (idx < 96u64) {
+    requires source.length >= 96u64 && destination.length >= 96u64 && index <= 96u64
+    terminates by 96u64 - index {
+    transition (index < 96u64) {
         false -> {},
         true -> {
-            dst[idx] = src[95u64 - idx];
-            init_captured_96_reversed_loop(src, dst, idx + 1u64)
+            destination[index] = source[95u64 - index];
+            init_captured_96_reversed_loop(source, destination, index + 1u64)
         }
     }
 }

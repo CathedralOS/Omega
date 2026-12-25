@@ -61,22 +61,22 @@ machine main(
         terminates?
         blocks?
         crashes? Trap {
-        let idx: i32 = main.i as - |numeric_policy|::Wrapping;
-        transition idx >= 0 && idx < 16 {
-            true -> blocks? read_byte_in_bounds(main, idx),
+        let index: i32 = main.i as - |numeric_policy|::Wrapping;
+        transition index >= 0 && index < 16 {
+            true -> blocks? read_byte_in_bounds(main, index),
             _ -> blocks? finish(main)
         }
     }
 
     machine read_byte_in_bounds(
         main: @mutable Main,
-        idx: i32
+        index: i32
     )
-        requires idx >= 0 && idx < 16
+        requires index >= 0 && index < 16
         terminates?
         blocks?
         crashes? Trap {
-        main.b = main.bytes[idx];
+        main.b = main.bytes[index];
         main.bw = |numeric_conversion|::widen_u8_to_u32(main.b) as u32 + |numeric_policy|::Wrapping;
         main.hi = main.bw / 16;
         main.lo = main.bw - (main.hi * 16);
@@ -211,21 +211,21 @@ machine main(
     )
         terminates?
         blocks? {
-        let idx: i32 = main.i as - |numeric_policy|::Wrapping;
-        transition idx >= 0 && idx < 16 {
-            true -> blocks? read_glyph_in_bounds(main, idx),
+        let index: i32 = main.i as - |numeric_policy|::Wrapping;
+        transition index >= 0 && index < 16 {
+            true -> blocks? read_glyph_in_bounds(main, index),
             _ -> blocks? finish(main)
         }
     }
 
     machine read_glyph_in_bounds(
         main: @mutable Main,
-        idx: i32
+        index: i32
     )
-        requires idx >= 0 && idx < 16
+        requires index >= 0 && index < 16
         terminates?
         blocks? {
-        main.b = main.bytes[idx];
+        main.b = main.bytes[index];
         main.bw = |numeric_conversion|::widen_u8_to_u32(main.b) as u32 + |numeric_policy|::Wrapping;
         transition (main.bw as - |numeric_policy|::Wrapping) >= 32 && (main.bw as - |numeric_policy|::Wrapping) < 127 {
             true -> blocks? keep_glyph(main),

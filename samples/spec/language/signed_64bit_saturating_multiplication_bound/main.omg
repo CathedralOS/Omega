@@ -17,9 +17,9 @@ machine compute_root(
     rhs: i64
 ) -> i64
     requires lhs >= 10 && lhs <= 20 && rhs >= 5 && rhs <= 10 {
-    let a: i64 in |numeric_policy|::Saturating = lhs as + |numeric_policy|::Saturating;
-    let b: i64 in |numeric_policy|::Saturating = rhs as + |numeric_policy|::Saturating;
-    let sat: i64 in |numeric_policy|::Saturating = a * b;
+    let left: i64 in |numeric_policy|::Saturating = lhs as + |numeric_policy|::Saturating;
+    let right: i64 in |numeric_policy|::Saturating = rhs as + |numeric_policy|::Saturating;
+    let sat: i64 in |numeric_policy|::Saturating = left * right;
     let prod: i64 = sat as - |numeric_policy|::Saturating;
     verify_prod(prod)
 }
@@ -31,8 +31,8 @@ machine evaluate(
 
 machine main()
     crashes? Trap {
-    let res: i64 = evaluate();
-    transition res == 150 {
+    let outcome: i64 = evaluate();
+    transition outcome == 150 {
         true -> done(),
         _ -> bad()
     }

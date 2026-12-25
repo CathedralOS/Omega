@@ -303,9 +303,9 @@ machine number(
     )
         terminates?
         requires value >= 0 && value < 1000000 && scale >= 1 && scale <= 1000000 {
-        let d: i64 = value / scale;
-        transition d >= 0 && d <= 9 {
-            true -> emit(main, value, scale, (d + 48) as i32),
+        let depth: i64 = value / scale;
+        transition depth >= 0 && depth <= 9 {
+            true -> emit(main, value, scale, (depth + 48) as i32),
             false -> bad(main)
         }
     }

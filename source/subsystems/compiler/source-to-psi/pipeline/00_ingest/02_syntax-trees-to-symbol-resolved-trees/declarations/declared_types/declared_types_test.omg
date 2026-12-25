@@ -449,22 +449,22 @@ public machine test_wired_all_declared_types_entrypoints()
 
 machine build_dense_cyclic_typeref_dag_128(
     nodes: @mutable [|declared_types|::TypeRefNode],
-    idx: u64
+    index: u64
 )
-    requires nodes.length == 128u64 && idx <= 128u64
-    terminates by 128u64 - idx {
-    transition idx < 128u64 {
+    requires nodes.length == 128u64 && index <= 128u64
+    terminates by 128u64 - index {
+    transition index < 128u64 {
         true -> {
             // 384 edges with dense diamonds and back-edges: (idx+1)%128, (idx+2)%128, alias (idx+7)%128.
-            nodes[idx] = |declared_types|::TypeRefNode {
+            nodes[index] = |declared_types|::TypeRefNode {
                 has_primary: true,
-                primary_child: (idx + 1u64) % 128u64,
+                primary_child: (index + 1u64) % 128u64,
                 has_secondary: true,
-                secondary_child: (idx + 2u64) % 128u64,
+                secondary_child: (index + 2u64) % 128u64,
                 has_alias_origin: true,
-                alias_origin: (idx + 7u64) % 128u64
+                alias_origin: (index + 7u64) % 128u64
             };
-            build_dense_cyclic_typeref_dag_128(nodes, idx + 1u64)
+            build_dense_cyclic_typeref_dag_128(nodes, index + 1u64)
         },
         false -> {}
     }
@@ -472,25 +472,25 @@ machine build_dense_cyclic_typeref_dag_128(
 
 machine build_half_component_dag_128(
     nodes: @mutable [|declared_types|::TypeRefNode],
-    idx: u64
+    index: u64
 )
-    requires nodes.length == 128u64 && idx <= 128u64
-    terminates by 128u64 - idx {
-    transition idx < 128u64 {
+    requires nodes.length == 128u64 && index <= 128u64
+    terminates by 128u64 - index {
+    transition index < 128u64 {
         true -> {
-            match idx < 64u64 {
+            match index < 64u64 {
                 true -> {
-                    nodes[idx] = |declared_types|::TypeRefNode {
+                    nodes[index] = |declared_types|::TypeRefNode {
                         has_primary: true,
-                        primary_child: (idx + 1u64) % 64u64,
+                        primary_child: (index + 1u64) % 64u64,
                         has_secondary: true,
-                        secondary_child: (idx + 3u64) % 64u64,
+                        secondary_child: (index + 3u64) % 64u64,
                         has_alias_origin: true,
-                        alias_origin: (idx + 5u64) % 64u64
+                        alias_origin: (index + 5u64) % 64u64
                     };
                 },
                 false -> {
-                    nodes[idx] = |declared_types|::TypeRefNode {
+                    nodes[index] = |declared_types|::TypeRefNode {
                         has_primary: false,
                         primary_child: 0u64,
                         has_secondary: false,
@@ -500,22 +500,22 @@ machine build_half_component_dag_128(
                     };
                 }
             };
-            build_half_component_dag_128(nodes, idx + 1u64)
+            build_half_component_dag_128(nodes, index + 1u64)
         },
         false -> {}
     }
 }
 
 machine dirty_bools_true_loop(
-    buf: @mutable [bool8],
-    idx: u64
+    buffer: @mutable [bool8],
+    index: u64
 )
-    requires idx <= buf.length
-    terminates by buf.length - idx {
-    transition idx < buf.length {
+    requires index <= buffer.length
+    terminates by buffer.length - index {
+    transition index < buffer.length {
         true -> {
-            buf[idx] = true;
-            dirty_bools_true_loop(buf, idx + 1u64)
+            buffer[index] = true;
+            dirty_bools_true_loop(buffer, index + 1u64)
         },
         false -> {}
     }
@@ -524,24 +524,24 @@ machine dirty_bools_true_loop(
 machine verify_sorted_0_to_n(
     seen: @[u64],
     marked: @[bool8],
-    idx: u64,
+    index: u64,
     reachable_limit: u64,
     total_limit: u64
 ) -> bool8
-    requires reachable_limit <= seen.length && total_limit <= marked.length && reachable_limit <= total_limit && idx <= total_limit
-    terminates by total_limit - idx {
-    transition idx < total_limit {
+    requires reachable_limit <= seen.length && total_limit <= marked.length && reachable_limit <= total_limit && index <= total_limit
+    terminates by total_limit - index {
+    transition index < total_limit {
         false -> true,
         true ->
-            match idx < reachable_limit {
+            match index < reachable_limit {
                 true ->
-                    match seen[idx] == idx && marked[idx] {
-                        true -> verify_sorted_0_to_n(seen, marked, idx + 1u64, reachable_limit, total_limit),
+                    match seen[index] == index && marked[index] {
+                        true -> verify_sorted_0_to_n(seen, marked, index + 1u64, reachable_limit, total_limit),
                         false -> false
                     },
                 false ->
-                    match !marked[idx] {
-                        true -> verify_sorted_0_to_n(seen, marked, idx + 1u64, reachable_limit, total_limit),
+                    match !marked[index] {
+                        true -> verify_sorted_0_to_n(seen, marked, index + 1u64, reachable_limit, total_limit),
                         false -> false
                     }
             }
@@ -620,64 +620,64 @@ public machine test_header_reference_marking_dense_dag_scaling_and_fail_closed()
 
 machine init_constraints_4200(
     rows: @mutable [|bound_names|::ConstraintArgRow],
-    idx: u64
+    index: u64
 )
-    requires rows.length == 4200u64 && idx <= 4200u64
-    terminates by 4200u64 - idx {
-    transition idx < 4200u64 {
+    requires rows.length == 4200u64 && index <= 4200u64
+    terminates by 4200u64 - index {
+    transition index < 4200u64 {
         false -> {},
         true -> {
-            rows[idx] = |bound_names|::ConstraintArgRow { is_domain: (idx % 2u64) == 0u64, arg_count: 0u32 };
-            init_constraints_4200(rows, idx + 1u64)
+            rows[index] = |bound_names|::ConstraintArgRow { is_domain: (index % 2u64) == 0u64, arg_count: 0u32 };
+            init_constraints_4200(rows, index + 1u64)
         }
     }
 }
 
 machine init_sorted_bounds_4200(
     bounds: @mutable [u32],
-    idx: u64
+    index: u64
 )
-    requires bounds.length == 4200u64 && idx <= 4200u64
-    terminates by 4200u64 - idx {
-    transition idx < 4200u64 {
+    requires bounds.length == 4200u64 && index <= 4200u64
+    terminates by 4200u64 - index {
+    transition index < 4200u64 {
         false -> {},
         true -> {
-            bounds[idx] = (idx * 2u64) as u32;
-            init_sorted_bounds_4200(bounds, idx + 1u64)
+            bounds[index] = (index * 2u64) as u32;
+            init_sorted_bounds_4200(bounds, index + 1u64)
         }
     }
 }
 
 machine init_trait_params_4200(
     params: @mutable [|bound_names|::TraitParamRewriteRow],
-    idx: u64
+    index: u64
 )
-    requires params.length == 4200u64 && idx <= 4200u64
-    terminates by 4200u64 - idx {
-    transition idx < 4200u64 {
+    requires params.length == 4200u64 && index <= 4200u64
+    terminates by 4200u64 - index {
+    transition index < 4200u64 {
         false -> {},
         true -> {
-            let bucket: u64 = idx % 4u64;
+            let bucket: u64 = index % 4u64;
             let row: |bound_names|::TraitParamRewriteRow = match bucket {
                 0u64 ->
                     |bound_names|::TraitParamRewriteRow {
                         param_kind: |bound_names|::PARAM_KIND_CONST,
                         type_node_kind: |bound_names|::TY_NODE_NAMED,
-                        head_name_id: (idx * 2u64) as u32,
+                        head_name_id: (index * 2u64) as u32,
                         target_is_trait: true
                     },
                 1u64 ->
                     |bound_names|::TraitParamRewriteRow {
                         param_kind: |bound_names|::PARAM_KIND_CONST,
                         type_node_kind: |bound_names|::TY_NODE_NAMED,
-                        head_name_id: (idx * 2u64 + 1u64) as u32,
+                        head_name_id: (index * 2u64 + 1u64) as u32,
                         target_is_trait: true
                     },
                 2u64 ->
                     |bound_names|::TraitParamRewriteRow {
                         param_kind: |bound_names|::PARAM_KIND_CONST,
                         type_node_kind: |bound_names|::TY_NODE_GENERIC,
-                        head_name_id: (idx * 2u64 + 1u64) as u32,
+                        head_name_id: (index * 2u64 + 1u64) as u32,
                         target_is_trait: true
                     },
                 _ ->
@@ -688,23 +688,23 @@ machine init_trait_params_4200(
                         target_is_trait: true
                     }
             };
-            params[idx] = row;
-            init_trait_params_4200(params, idx + 1u64)
+            params[index] = row;
+            init_trait_params_4200(params, index + 1u64)
         }
     }
 }
 
 machine init_descending_bounds_24(
     bounds: @mutable [u32],
-    idx: u64
+    index: u64
 )
-    requires bounds.length == 24u64 && idx <= 24u64
-    terminates by 24u64 - idx {
-    transition idx < 24u64 {
+    requires bounds.length == 24u64 && index <= 24u64
+    terminates by 24u64 - index {
+    transition index < 24u64 {
         false -> {},
         true -> {
-            bounds[idx] = (100u64 - idx) as u32;
-            init_descending_bounds_24(bounds, idx + 1u64)
+            bounds[index] = (100u64 - index) as u32;
+            init_descending_bounds_24(bounds, index + 1u64)
         }
     }
 }

@@ -54,7 +54,7 @@ public machine test_conservative_syscall_and_normalized_foreign()
     mutable calls: [|em|::FlatSyscallCallSite; 1] = [|em|::FlatSyscallCallSite { boundary: 10, scalar_arg_count: 1, structural_access_start: 0, structural_arg_count: 1 }];
     mutable types: [|em|::StructuralTypeDecl; 1] = [|em|::StructuralTypeDecl { id: 30, identity: 901 }];
 
-    let res: |em|::SyscallMechanismResult = |em|::conservative_syscall_terminal_mechanism_csr(
+    let outcome: |em|::SyscallMechanismResult = |em|::conservative_syscall_terminal_mechanism_csr(
         |em|::TARGET_LINUX_X64,
         1,
         42,
@@ -71,9 +71,9 @@ public machine test_conservative_syscall_and_normalized_foreign()
         @types[..],
         1
     );
-    require_true(res.status == |em|::EM_OK);
-    require_true(res.syscall_number == 1);
-    require_true(res.contract_commitment != 0);
+    require_true(outcome.status == |em|::EM_OK);
+    require_true(outcome.syscall_number == 1);
+    require_true(outcome.contract_commitment != 0);
 
     // Non-Linux target refused.
     let bad_target: |em|::SyscallMechanismResult = |em|::conservative_syscall_terminal_mechanism_csr(

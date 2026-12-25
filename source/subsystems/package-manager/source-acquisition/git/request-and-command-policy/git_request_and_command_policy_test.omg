@@ -101,20 +101,20 @@ public machine test_command_and_cache_reconciliation_precedence()
 }
 
 machine fill_long_revision_96_loop(
-    buf: @mutable [u8],
-    idx: u64
+    buffer: @mutable [u8],
+    index: u64
 )
-    requires buf.length == 96u64 && idx <= 96u64
-    terminates by 96u64 - idx {
-    transition (idx >= 96u64) {
+    requires buffer.length == 96u64 && index <= 96u64
+    terminates by 96u64 - index {
+    transition (index >= 96u64) {
         true -> {},
         false -> {
             // "aaaaaaa/aaaaaaa/.../aaaaaaa" (96 bytes, valid ref segments)
-            buf[idx] = match idx % 8u64 == 7u64 && idx < 95u64 {
+            buffer[index] = match index % 8u64 == 7u64 && index < 95u64 {
                 true -> 47u8,
                 false -> 97u8
             };
-            fill_long_revision_96_loop(buf, idx + 1u64)
+            fill_long_revision_96_loop(buffer, index + 1u64)
         }
     }
 }

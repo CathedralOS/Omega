@@ -65,16 +65,16 @@ public machine test_packed_selection_tree_mrv_degree_and_key_updates()
         |ptree|::PACKED_EMPTY
     ];
     |ptree|::tree_init(@keys[..], 4u64, @mutable tree[..]);
-    let p0: u64 = |ptree|::tree_pop_first(4u64, @mutable tree[..]);
+    let first_param: u64 = |ptree|::tree_pop_first(4u64, @mutable tree[..]);
     // Decrease domain 0's viable count to 1 => must jump ahead of domain 2 and domain 1!
     |ptree|::tree_set_key(4u64, @mutable tree[..], 0u64, |ptree|::pack_selection_key(1u8, 1u16, 10u32, 0u16));
-    let p1: u64 = |ptree|::tree_pop_first(4u64, @mutable tree[..]);
+    let second_param: u64 = |ptree|::tree_pop_first(4u64, @mutable tree[..]);
     // Increase domain 2's key (lower degree 4 -> 0) => domain 1 (deg=1) now beats domain 2 (deg=0)!
     |ptree|::tree_set_key_increased(4u64, @mutable tree[..], 2u64, |ptree|::pack_selection_key(2u8, 0u16, 20u32, 2u16));
     let p2: u64 = |ptree|::tree_pop_first(4u64, @mutable tree[..]);
     let p3: u64 = |ptree|::tree_pop_first(4u64, @mutable tree[..]);
     let p4: u64 = |ptree|::tree_pop_first(4u64, @mutable tree[..]);
-    require_ok(p0 == 3u64 && p1 == 0u64 && p2 == 1u64 && p3 == 2u64 && p4 == |ptree|::POP_NONE);
+    require_ok(first_param == 3u64 && second_param == 0u64 && p2 == 1u64 && p3 == 2u64 && p4 == |ptree|::POP_NONE);
 }
 
 public machine test_assign_homes_stranding_lookahead_avoids_spilling_neighbor()
@@ -262,7 +262,7 @@ public machine test_same_home_components_union_find_and_csr_buckets()
         |sh|::SameHomeRelation { left: 5u32, right: 5u32 },
         |sh|::SameHomeRelation { left: 9u32, right: 1u32 }
     ];
-    mutable regs: [u32; 8] = [0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32];
+    mutable registers: [u32; 8] = [0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32];
     mutable parents: [u32; 8] = [0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32];
     mutable root_by_id: [u32; 12] = [
         0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32
@@ -271,7 +271,7 @@ public machine test_same_home_components_union_find_and_csr_buckets()
     mutable targets: [u32; 8] = [0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32];
     let summary: |sh|::BuildSummary = |sh|::build_same_home_components(
         @rels[..],
-        @mutable regs[..],
+        @mutable registers[..],
         @mutable parents[..],
         @mutable root_by_id[..],
         @mutable offsets[..],
@@ -279,11 +279,11 @@ public machine test_same_home_components_union_find_and_csr_buckets()
     );
     let rc: u64 = summary.register_count;
     require_ok(rc == 6u64);
-    let l2: u32 = |sh|::same_home_leader(@regs[..], 6u64, @root_by_id[..], 2u32);
-    let l7: u32 = |sh|::same_home_leader(@regs[..], 6u64, @root_by_id[..], 7u32);
-    let l1: u32 = |sh|::same_home_leader(@regs[..], 6u64, @root_by_id[..], 1u32);
-    let l5: u32 = |sh|::same_home_leader(@regs[..], 6u64, @root_by_id[..], 5u32);
-    let l3: u32 = |sh|::same_home_leader(@regs[..], 6u64, @root_by_id[..], 3u32);
+    let l2: u32 = |sh|::same_home_leader(@registers[..], 6u64, @root_by_id[..], 2u32);
+    let l7: u32 = |sh|::same_home_leader(@registers[..], 6u64, @root_by_id[..], 7u32);
+    let l1: u32 = |sh|::same_home_leader(@registers[..], 6u64, @root_by_id[..], 1u32);
+    let l5: u32 = |sh|::same_home_leader(@registers[..], 6u64, @root_by_id[..], 5u32);
+    let l3: u32 = |sh|::same_home_leader(@registers[..], 6u64, @root_by_id[..], 3u32);
     let r2: |sh|::MemberRange = |sh|::same_home_member_range(6u64, @root_by_id[..], @offsets[..], 2u32);
     let r3: |sh|::MemberRange = |sh|::same_home_member_range(6u64, @root_by_id[..], @offsets[..], 3u32);
     require_ok(l2 == 4u32 && l7 == 4u32 && l1 == 9u32 && l5 == 5u32 && l3 == 3u32 && |sh|::same_home_has_multiple_members(
@@ -316,17 +316,26 @@ public machine test_prepared_affinities_csr_and_self_domain_dedup()
         |pa|::CopyAffinityDesc { source: 4u32, destination: 3u32, block_index: 99u32 }
     ];
     mutable offsets: [u32; 4] = [0u32, 0u32, 0u32, 0u32];
-    let z: |pa|::DomainAffinity = |pa|::empty_affinity();
-    mutable entries: [|pa|::DomainAffinity; 8] = [z, z, z, z, z, z, z, z];
+    let third_value: |pa|::DomainAffinity = |pa|::empty_affinity();
+    mutable entries: [|pa|::DomainAffinity; 8] = [
+        third_value,
+        third_value,
+        third_value,
+        third_value,
+        third_value,
+        third_value,
+        third_value,
+        third_value
+    ];
     let total: u64 = |pa|::build_prepared_affinities(3u64, @domain_of[..], @affinities[..], @mutable offsets[..], @mutable entries[..]);
-    let r0: |pa|::AffinityRange = |pa|::get_domain_affinity_range(@offsets[..], total, 0u64);
-    let r1: |pa|::AffinityRange = |pa|::get_domain_affinity_range(@offsets[..], total, 1u64);
+    let first_value: |pa|::AffinityRange = |pa|::get_domain_affinity_range(@offsets[..], total, 0u64);
+    let second_value: |pa|::AffinityRange = |pa|::get_domain_affinity_range(@offsets[..], total, 1u64);
     let r2: |pa|::AffinityRange = |pa|::get_domain_affinity_range(@offsets[..], total, 2u64);
-    require_ok(total == 5u64 && r0.start == 0u64 && r0.end == 2u64 && r1.start == 2u64 && r1.end == 4u64 && r2.start == 4u64 && r2.end == 5u64
-        && entries[0u64].partner == 1u32 && |pa|::affinity_has_partner_domain(entries[0u64]) && entries[0u64].partner_domain == 1u32 && entries[0u64].weight == 1u16
-        && entries[1u64].partner == 2u32 && |pa|::affinity_has_partner_domain(entries[1u64]) && entries[1u64].partner_domain == 0u32 && entries[1u64].weight == 1u16
-        && entries[2u64].partner == 0u32 && |pa|::affinity_has_partner_domain(entries[2u64]) && entries[2u64].partner_domain == 0u32 && entries[2u64].weight == 1u16
-        && entries[3u64].partner == 4u32 && !|pa|::affinity_has_partner_domain(entries[3u64]) && entries[3u64].partner_domain == |pa|::DOMAIN_NONE
+    require_ok(total == 5u64 && first_value.start == 0u64 && first_value.end == 2u64 && second_value.start == 2u64 && second_value.end == 4u64
+        && r2.start == 4u64 && r2.end == 5u64 && entries[0u64].partner == 1u32 && |pa|::affinity_has_partner_domain(entries[0u64]) && entries[0u64].partner_domain == 1u32
+        && entries[0u64].weight == 1u16 && entries[1u64].partner == 2u32 && |pa|::affinity_has_partner_domain(entries[1u64]) && entries[1u64].partner_domain == 0u32
+        && entries[1u64].weight == 1u16 && entries[2u64].partner == 0u32 && |pa|::affinity_has_partner_domain(entries[2u64]) && entries[2u64].partner_domain == 0u32
+        && entries[2u64].weight == 1u16 && entries[3u64].partner == 4u32 && !|pa|::affinity_has_partner_domain(entries[3u64]) && entries[3u64].partner_domain == |pa|::DOMAIN_NONE
         && entries[3u64].weight == 1u16 && entries[4u64].partner == 4u32 && !|pa|::affinity_has_partner_domain(entries[4u64]) && entries[4u64].partner_domain == |pa|::DOMAIN_NONE
         && entries[4u64].weight == 1u16);
 
@@ -439,7 +448,7 @@ public machine test_domain_construction_interference_and_edge_mapping()
     satisfies HomeAssignmentTests::run
     reaches |vm|::OsPageMemory
     crashes? Trap {
-    let regs: [|dm|::VirtualRegLegalityDesc; 3] = [
+    let registers: [|dm|::VirtualRegLegalityDesc; 3] = [
         |dm|::VirtualRegLegalityDesc {
             virtual_register: 0u32,
             class_id: 0u16,
@@ -475,8 +484,8 @@ public machine test_domain_construction_interference_and_edge_mapping()
     let good_ties: [|dm|::TiedPairDesc; 1] = [|dm|::TiedPairDesc { instruction: 10u32, class_id: 0u16, use_vreg: 0u32, def_vreg: 1u32 }];
     let bad_ties: [|dm|::TiedPairDesc; 1] = [|dm|::TiedPairDesc { instruction: 11u32, class_id: 0u16, use_vreg: 0u32, def_vreg: 2u32 }];
     let edges: [|dm|::EdgeTransferDesc; 1] = [|dm|::EdgeTransferDesc { psi_edge: 42u32, class_id: 0u16, argument: 0u32, parameter: 1u32 }];
-    require_ok(|dm|::validate_ties_and_edges(@regs[..], @good_ties[..], @edges[..]).error_code == |dm|::DOM_OK);
-    let bt: |dm|::DomainStatus = |dm|::validate_ties_and_edges(@regs[..], @bad_ties[..], @edges[..]);
+    require_ok(|dm|::validate_ties_and_edges(@registers[..], @good_ties[..], @edges[..]).error_code == |dm|::DOM_OK);
+    let bt: |dm|::DomainStatus = |dm|::validate_ties_and_edges(@registers[..], @bad_ties[..], @edges[..]);
     require_ok(bt.error_code == |dm|::ERR_UNSUPPORTED_TIE && bt.detail_a == 11u32);
 
     // 2. O(E) same-component interference pre-scan: {0, 1} share leader 0; 2 has leader 2.
@@ -492,23 +501,23 @@ public machine test_domain_construction_interference_and_edge_mapping()
     //    intersects v0={0,1,2} & {1,2,3} with v1={1,2,4} and early-clobber={0,2,4} => {2} (mask 4)!
     let span_masks: [u64; 5] = [7u64, 14u64, 22u64, 1u64, 2u64];
     let ec_masks: [u64; 1] = [21u64];
-    mutable members: [|dm|::VirtualRegLegalityDesc; 2] = [regs[1u64], regs[0u64]];
+    mutable members: [|dm|::VirtualRegLegalityDesc; 2] = [registers[1u64], registers[0u64]];
     let built: |dm|::BuiltDomain = |dm|::build_component_domain(@mutable members[..], @span_masks[..], @ec_masks[..], @edges[..]);
     require_ok(built.status.error_code == |dm|::DOM_OK && built.leader_vreg == 0u32 && built.member_count == 2u32 && built.first_point.block == 0u32
         && built.first_point.step == 9u32 && built.candidates_mask == 4u64 && members[0u64].virtual_register == 0u32 && members[1u64].virtual_register == 1u32);
 
     // 4. Single register with disjoint non-empty spans ({0} & {1}) reports ERR_NO_COMPATIBLE_HOME.
-    let cc_disjoint: |dm|::CommonCandidatesResult = |dm|::common_candidates_for_register(regs[2u64], @span_masks[..], @ec_masks[..]);
+    let cc_disjoint: |dm|::CommonCandidatesResult = |dm|::common_candidates_for_register(registers[2u64], @span_masks[..], @ec_masks[..]);
     require_ok(cc_disjoint.status.error_code == |dm|::ERR_NO_COMPATIBLE_HOME);
 
     // 5. Tied component with empty intersection + edge transfer member reports ERR_UNSUPPORTED_EDGE_TRANSFER(42).
     let ec_disjoint: [u64; 1] = [16u64];
-    mutable members2: [|dm|::VirtualRegLegalityDesc; 2] = [regs[1u64], regs[0u64]];
+    mutable members2: [|dm|::VirtualRegLegalityDesc; 2] = [registers[1u64], registers[0u64]];
     let failed: |dm|::BuiltDomain = |dm|::build_component_domain(@mutable members2[..], @span_masks[..], @ec_disjoint[..], @edges[..]);
     require_ok(failed.status.error_code == |dm|::ERR_UNSUPPORTED_EDGE_TRANSFER && failed.status.detail_a == 42u32);
 
     // 6. Malformed early-clobber range fails closed instead of dropping early-clobber constraints.
-    mutable bad_ec_reg: |dm|::VirtualRegLegalityDesc = regs[1u64];
+    mutable bad_ec_reg: |dm|::VirtualRegLegalityDesc = registers[1u64];
     bad_ec_reg.early_clobber_end = 9u64;
     let cc_oob_ec: |dm|::CommonCandidatesResult = |dm|::common_candidates_for_register(bad_ec_reg, @span_masks[..], @ec_masks[..]);
     require_ok(cc_oob_ec.status.error_code == |dm|::ERR_NO_LIVE_POINTS && cc_oob_ec.candidates_mask == 0u64);
@@ -518,10 +527,10 @@ public machine test_domain_construction_interference_and_edge_mapping()
     require_ok(cc_inv_ec.status.error_code == |dm|::ERR_NO_LIVE_POINTS && cc_inv_ec.candidates_mask == 0u64);
 
     // 7. Duplicate virtual_register in regs or component members fails closed.
-    let dup_regs: [|dm|::VirtualRegLegalityDesc; 3] = [regs[0u64], regs[1u64], regs[0u64]];
+    let dup_regs: [|dm|::VirtualRegLegalityDesc; 3] = [registers[0u64], registers[1u64], registers[0u64]];
     let dup_tie_status: |dm|::DomainStatus = |dm|::validate_ties_and_edges(@dup_regs[..], @good_ties[..], @edges[..]);
     require_ok(dup_tie_status.error_code == |dm|::ERR_UNSUPPORTED_TIE);
-    mutable dup_members: [|dm|::VirtualRegLegalityDesc; 2] = [regs[0u64], regs[0u64]];
+    mutable dup_members: [|dm|::VirtualRegLegalityDesc; 2] = [registers[0u64], registers[0u64]];
     let dup_built: |dm|::BuiltDomain = |dm|::build_component_domain(@mutable dup_members[..], @span_masks[..], @ec_masks[..], @edges[..]);
     require_ok(dup_built.status.error_code == |dm|::ERR_NO_LIVE_POINTS);
 }
@@ -1200,7 +1209,7 @@ public machine test_consecutive_tuples_csr_steering_and_unmapped_slots()
     require_ok(v3 == 3u16);
     homes[3u64] = v3;
 
-    let v0: u16 = |ct|::pick_best_consecutive_view_into(
+    let first_value: u16 = |ct|::pick_best_consecutive_view_into(
         sum.tuple_count,
         sum.domain_count,
         sum.entry_count,
@@ -1214,10 +1223,10 @@ public machine test_consecutive_tuples_csr_steering_and_unmapped_slots()
         @viable_masks[..],
         @homes[..]
     );
-    require_ok(v0 == 0u16);
-    homes[0u64] = v0;
+    require_ok(first_value == 0u16);
+    homes[0u64] = first_value;
 
-    let v1: u16 = |ct|::pick_best_consecutive_view_into(
+    let second_value: u16 = |ct|::pick_best_consecutive_view_into(
         sum.tuple_count,
         sum.domain_count,
         sum.entry_count,
@@ -1231,10 +1240,10 @@ public machine test_consecutive_tuples_csr_steering_and_unmapped_slots()
         @viable_masks[..],
         @homes[..]
     );
-    require_ok(v1 == 1u16);
-    homes[1u64] = v1;
+    require_ok(second_value == 1u16);
+    homes[1u64] = second_value;
 
-    let v2: u16 = |ct|::pick_best_consecutive_view_into(
+    let third_value: u16 = |ct|::pick_best_consecutive_view_into(
         sum.tuple_count,
         sum.domain_count,
         sum.entry_count,
@@ -1248,7 +1257,7 @@ public machine test_consecutive_tuples_csr_steering_and_unmapped_slots()
         @viable_masks[..],
         @homes[..]
     );
-    require_ok(v2 == 2u16);
+    require_ok(third_value == 2u16);
     let s2: |ct|::TupleScore = |ct|::score_view_consecutive_mask_into(
         sum.tuple_count,
         sum.domain_count,
@@ -1302,11 +1311,11 @@ machine map_after_hole_to_before_vertices_loop(
     transition pos_index < witness_len {
         false -> {},
         true -> {
-            let v: u32 = after_witness[pos_index];
+            let value: u32 = after_witness[pos_index];
             // Quotient vertices [0, 1, 2, 3] correspond to before-graph vertices [0, 2, 3, 4].
-            out_vertices[pos_index] = match v == 0u32 {
+            out_vertices[pos_index] = match value == 0u32 {
                 true -> 0u32,
-                false -> v +| 1u32
+                false -> value +| 1u32
             };
             map_after_hole_to_before_vertices_loop(after_witness, witness_len, pos_index + 1u64, out_vertices)
         }
@@ -2061,14 +2070,14 @@ public machine test_fanout_moves_blocker_to_third_view()
 machine fill_bulk_retire_domains(
     domains: @mutable [|rc|::RecolorDomain],
     homes: @mutable [u16],
-    idx: u64
+    index: u64
 )
-    requires idx <= domains.length && domains.length == homes.length && domains.length <= 128u64
-    terminates by domains.length - idx {
-    transition idx < domains.length {
+    requires index <= domains.length && domains.length == homes.length && domains.length <= 128u64
+    terminates by domains.length - index {
+    transition index < domains.length {
         true -> {
-            domains[idx] = |rc|::RecolorDomain {
-                leader_vreg: idx as u32,
+            domains[index] = |rc|::RecolorDomain {
+                leader_vreg: index as u32,
                 members_start: 0u32,
                 members_len: 0u32,
                 candidates_mask: 3u64,
@@ -2077,8 +2086,8 @@ machine fill_bulk_retire_domains(
                 affinities_start: 0u32,
                 affinities_len: 0u32
             };
-            homes[idx] = 1u16;
-            fill_bulk_retire_domains(domains, homes, idx + 1u64)
+            homes[index] = 1u16;
+            fill_bulk_retire_domains(domains, homes, index + 1u64)
         },
         false -> {}
     }
@@ -2412,16 +2421,16 @@ public machine test_same_home_and_consecutive_tuples_fail_closed()
     require_ok(sc_blocked.feasible == 0u64);
 
     machine fill_tuples_65(
-        buf: @mutable [|ct|::RawConsecutiveTuple],
-        i: u64
+        buffer: @mutable [|ct|::RawConsecutiveTuple],
+        index: u64
     )
-        requires buf.length == 65u64 && i <= 65u64
-        terminates by 65u64 - i {
-        transition i < 65u64 {
+        requires buffer.length == 65u64 && index <= 65u64
+        terminates by 65u64 - index {
+        transition index < 65u64 {
             false -> {},
             true -> {
-                buf[i] = |ct|::RawConsecutiveTuple { count: 4u8, regs: [0u32, 1u32, 2u32, 3u32] };
-                fill_tuples_65(buf, i + 1u64)
+                buffer[index] = |ct|::RawConsecutiveTuple { count: 4u8, regs: [0u32, 1u32, 2u32, 3u32] };
+                fill_tuples_65(buffer, index + 1u64)
             }
         }
     }
@@ -2642,7 +2651,7 @@ public machine test_wired_all_home_assignment_entrypoints()
     require_ok(rc_homes[0u64] == 7u16 && rc_homes[1u64] == 0u16 && rc_homes[2u64] == 7u16);
 
     // 12. same_home: root lookup resolves merged leader and reports multi-member component.
-    let regs: [u32; 2] = [5u32, 9u32];
+    let registers: [u32; 2] = [5u32, 9u32];
     let roots: [u32; 10] = [
         |sh|::ROOT_UNASSIGNED,
         |sh|::ROOT_UNASSIGNED,
@@ -2656,53 +2665,53 @@ public machine test_wired_all_home_assignment_entrypoints()
         0u32
     ];
     let offsets: [u32; 3] = [0u32, 2u32, 2u32];
-    require_ok(|hae|::ha_same_home_leader(@regs[..], 2u64, @roots[..], 9u32) == 5u32);
+    require_ok(|hae|::ha_same_home_leader(@registers[..], 2u64, @roots[..], 9u32) == 5u32);
     require_ok(|hae|::ha_same_home_has_multiple_members(2u64, @roots[..], @offsets[..], 9u32));
     require_ok(!|hae|::ha_same_home_has_multiple_members(2u64, @roots[..], @offsets[..], 1u32));
 }
 
 machine init_48_chain_prop_step(
-    idx: u64,
+    index: u64,
     domain_masks: @mutable [u64],
     interf_edges: @mutable [|es|::SolverEdge]
 )
-    requires 48u64 <= domain_masks.length && 47u64 <= interf_edges.length && idx <= 48u64
-    terminates by 48u64 - idx {
-    transition idx == 48u64 {
+    requires 48u64 <= domain_masks.length && 47u64 <= interf_edges.length && index <= 48u64
+    terminates by 48u64 - index {
+    transition index == 48u64 {
         true -> {},
         false -> {
             // Domain 0 is fixed to view 0 (bit 0); domains 1..47 allow views {0, 1} (mask 3).
-            domain_masks[idx] = match idx == 0u64 {
+            domain_masks[index] = match index == 0u64 {
                 true -> 1u64,
                 false -> 3u64
             };
-            match idx < 47u64 {
+            match index < 47u64 {
                 true -> {
-                    interf_edges[idx] = |es|::SolverEdge { left_domain: idx, right_domain: idx + 1u64 };
+                    interf_edges[index] = |es|::SolverEdge { left_domain: index, right_domain: index + 1u64 };
                 },
                 false -> {}
             };
-            init_48_chain_prop_step(idx + 1u64, domain_masks, interf_edges)
+            init_48_chain_prop_step(index + 1u64, domain_masks, interf_edges)
         }
     }
 }
 
 machine check_alternating_48_step(
-    idx: u64,
+    index: u64,
     domain_masks: @[u64]
 ) -> bool8
-    requires 48u64 <= domain_masks.length && idx <= 48u64
-    terminates by 48u64 - idx {
-    transition idx == 48u64 {
+    requires 48u64 <= domain_masks.length && index <= 48u64
+    terminates by 48u64 - index {
+    transition index == 48u64 {
         true -> true,
         false -> {
-            let expected: u64 = match (idx & 1u64) == 0u64 {
+            let expected: u64 = match (index & 1u64) == 0u64 {
                 true -> 1u64,
                 false -> 2u64
             };
-            match domain_masks[idx] == expected {
+            match domain_masks[index] == expected {
                 false -> false,
-                true -> check_alternating_48_step(idx + 1u64, domain_masks)
+                true -> check_alternating_48_step(index + 1u64, domain_masks)
             }
         }
     }
@@ -2827,31 +2836,31 @@ public machine test_certificate_propagation_csr_and_saved_bound_bipartite()
 machine fill_path_edges_loop(
     edges: @mutable [|cs|::GraphEdge],
     count: u64,
-    idx: u64
+    index: u64
 )
-    requires count <= edges.length && idx <= count && count <= 1000u64
-    terminates by count - idx {
-    transition idx < count {
+    requires count <= edges.length && index <= count && count <= 1000u64
+    terminates by count - index {
+    transition index < count {
         false -> {},
         true -> {
-            edges[idx] = |cs|::GraphEdge { left_vertex: idx, right_vertex: idx + 1u64 };
-            fill_path_edges_loop(edges, count, idx + 1u64)
+            edges[index] = |cs|::GraphEdge { left_vertex: index, right_vertex: index + 1u64 };
+            fill_path_edges_loop(edges, count, index + 1u64)
         }
     }
 }
 
 machine fill_identity_order_u32_loop(
-    buf: @mutable [u32],
+    buffer: @mutable [u32],
     count: u64,
-    idx: u64
+    index: u64
 )
-    requires count <= buf.length && idx <= count && count <= 1000u64
-    terminates by count - idx {
-    transition idx < count {
+    requires count <= buffer.length && index <= count && count <= 1000u64
+    terminates by count - index {
+    transition index < count {
         false -> {},
         true -> {
-            buf[idx] = idx as u32;
-            fill_identity_order_u32_loop(buf, count, idx + 1u64)
+            buffer[index] = index as u32;
+            fill_identity_order_u32_loop(buffer, count, index + 1u64)
         }
     }
 }
@@ -2861,18 +2870,18 @@ public machine test_chordal_bitset_graph_80_vertices_and_fail_closed_twins()
     reaches |vm|::OsPageMemory
     crashes? Trap {
     // 1. 80-vertex chordal path (crosses the 64-vertex word boundary with row_words == 2).
-    let n: u64 = 80u64;
-    let row_words: u64 = |cs|::bitset_row_words(n);
+    let count: u64 = 80u64;
+    let row_words: u64 = |cs|::bitset_row_words(count);
     require_ok(row_words == 2u64);
 
     mutable path_edges: [|cs|::GraphEdge; 79];
     fill_path_edges_loop(@mutable path_edges[..], 79u64, 0u64);
 
     mutable path_links: [u64; 160];
-    let built_path: |cs|::BitsetGraphBuildResult = |cs|::build_chordal_bitset_graph(n, row_words, @path_edges[..], @mutable path_links[..]);
+    let built_path: |cs|::BitsetGraphBuildResult = |cs|::build_chordal_bitset_graph(count, row_words, @path_edges[..], @mutable path_links[..]);
     require_ok(built_path.valid && built_path.edge_count == 79u64);
-    require_ok(|cs|::bitset_is_linked(n, row_words, @path_links[..], 63u64, 64u64));
-    require_ok(!|cs|::bitset_is_linked(n, row_words, @path_links[..], 60u64, 66u64));
+    require_ok(|cs|::bitset_is_linked(count, row_words, @path_links[..], 63u64, 64u64));
+    require_ok(!|cs|::bitset_is_linked(count, row_words, @path_links[..], 60u64, 66u64));
 
     mutable live_words: [u64; 2];
     mutable live_neighbors: [u64; 2];
@@ -2884,7 +2893,7 @@ public machine test_chordal_bitset_graph_80_vertices_and_fail_closed_twins()
     mutable rank_table: [u32; 80];
 
     let order_res: |cs|::BitsetClassifyResult = |cs|::classify_chordal_bitset_graph(
-        n,
+        count,
         row_words,
         @path_links[..],
         @mutable live_words[..],
@@ -2895,9 +2904,9 @@ public machine test_chordal_bitset_graph_80_vertices_and_fail_closed_twins()
         @mutable candidate_cycle[..],
         @mutable out_witness[..]
     );
-    require_ok(order_res.kind == |cs|::CERT_ORDER && order_res.witness_len == n);
+    require_ok(order_res.kind == |cs|::CERT_ORDER && order_res.witness_len == count);
     require_ok(|cs|::check_chordal_bitset_certificate(
-        n,
+        count,
         row_words,
         @path_links[..],
         order_res.kind,
@@ -2909,19 +2918,19 @@ public machine test_chordal_bitset_graph_80_vertices_and_fail_closed_twins()
     // Chordality-loss prediction across the 64-vertex word boundary.
     mutable seen_words: [u64; 2];
     mutable pred_queue: [u32; 80];
-    require_ok(|cs|::predict_loses_chordality_bitset(n, row_words, @path_links[..], 60u64, 66u64, @mutable seen_words[..], @mutable pred_queue[..]));
-    require_ok(!|cs|::predict_loses_chordality_bitset(n, row_words, @path_links[..], 62u64, 64u64, @mutable seen_words[..], @mutable pred_queue[..]));
+    require_ok(|cs|::predict_loses_chordality_bitset(count, row_words, @path_links[..], 60u64, 66u64, @mutable seen_words[..], @mutable pred_queue[..]));
+    require_ok(!|cs|::predict_loses_chordality_bitset(count, row_words, @path_links[..], 62u64, 64u64, @mutable seen_words[..], @mutable pred_queue[..]));
 
     // 2. Closing a chordless 5-cycle across the word boundary (62-63-64-65-66-62).
     mutable hole_edges: [|cs|::GraphEdge; 80];
     fill_path_edges_loop(@mutable hole_edges[..], 79u64, 0u64);
     hole_edges[79u64] = |cs|::GraphEdge { left_vertex: 62u64, right_vertex: 66u64 };
     mutable hole_links: [u64; 160];
-    let built_hole: |cs|::BitsetGraphBuildResult = |cs|::build_chordal_bitset_graph(n, row_words, @hole_edges[..], @mutable hole_links[..]);
+    let built_hole: |cs|::BitsetGraphBuildResult = |cs|::build_chordal_bitset_graph(count, row_words, @hole_edges[..], @mutable hole_links[..]);
     require_ok(built_hole.valid && built_hole.edge_count == 80u64);
 
     let hole_res: |cs|::BitsetClassifyResult = |cs|::classify_chordal_bitset_graph(
-        n,
+        count,
         row_words,
         @hole_links[..],
         @mutable live_words[..],
@@ -2934,7 +2943,7 @@ public machine test_chordal_bitset_graph_80_vertices_and_fail_closed_twins()
     );
     require_ok(hole_res.kind == |cs|::CERT_HOLE && hole_res.witness_len == 5u64);
     require_ok(|cs|::check_chordal_bitset_certificate(
-        n,
+        count,
         row_words,
         @hole_links[..],
         hole_res.kind,
@@ -2944,7 +2953,7 @@ public machine test_chordal_bitset_graph_80_vertices_and_fail_closed_twins()
     ));
     // Same hole witness must be rejected on the chordal path.
     require_ok(!|cs|::check_chordal_bitset_certificate(
-        n,
+        count,
         row_words,
         @path_links[..],
         hole_res.kind,
@@ -2955,18 +2964,18 @@ public machine test_chordal_bitset_graph_80_vertices_and_fail_closed_twins()
 
     // 3. Negative twins: forged elimination order on non-chordal graph, self-edge, and undersized buffer fail closed.
     mutable forged_order: [u32; 80];
-    fill_identity_order_u32_loop(@mutable forged_order[..], n, 0u64);
-    require_ok(!|cs|::check_chordal_bitset_certificate(n, row_words, @hole_links[..], |cs|::CERT_ORDER, @forged_order[..], n, @mutable rank_table[..]));
+    fill_identity_order_u32_loop(@mutable forged_order[..], count, 0u64);
+    require_ok(!|cs|::check_chordal_bitset_certificate(count, row_words, @hole_links[..], |cs|::CERT_ORDER, @forged_order[..], count, @mutable rank_table[..]));
 
     let self_edge: [|cs|::GraphEdge; 1] = [|cs|::GraphEdge { left_vertex: 10u64, right_vertex: 10u64 }];
-    let bad_self: |cs|::BitsetGraphBuildResult = |cs|::build_chordal_bitset_graph(n, row_words, @self_edge[..], @mutable hole_links[..]);
+    let bad_self: |cs|::BitsetGraphBuildResult = |cs|::build_chordal_bitset_graph(count, row_words, @self_edge[..], @mutable hole_links[..]);
     require_ok(!bad_self.valid);
 
     mutable tiny_links: [u64; 4];
-    let bad_cap: |cs|::BitsetGraphBuildResult = |cs|::build_chordal_bitset_graph(n, row_words, @path_edges[..], @mutable tiny_links[..]);
+    let bad_cap: |cs|::BitsetGraphBuildResult = |cs|::build_chordal_bitset_graph(count, row_words, @path_edges[..], @mutable tiny_links[..]);
     require_ok(!bad_cap.valid);
     let bad_cls: |cs|::BitsetClassifyResult = |cs|::classify_chordal_bitset_graph(
-        n,
+        count,
         row_words,
         @tiny_links[..],
         @mutable live_words[..],
@@ -2984,7 +2993,7 @@ public machine test_chordal_bitset_graph_80_vertices_and_fail_closed_twins()
     let quotient_hole_80: [u32; 4] = [62u32, 63u32, 64u32, 65u32];
     mutable lifted_80: [u32; 5];
     let lift_ok: |cs|::BitsetLiftResult = |cs|::lift_quotient_hole_bitset(
-        n,
+        count,
         row_words,
         @path_links[..],
         @quotient_hole_80[..],
@@ -2997,7 +3006,7 @@ public machine test_chordal_bitset_graph_80_vertices_and_fail_closed_twins()
         && lifted_80[4u64] == 66u32);
     // Negative twin: on hole_links (which has edge 62-66), [62, 63, 64, 65, 66] is not an induced path.
     let lift_bad: |cs|::BitsetLiftResult = |cs|::lift_quotient_hole_bitset(
-        n,
+        count,
         row_words,
         @hole_links[..],
         @quotient_hole_80[..],
@@ -3010,33 +3019,42 @@ public machine test_chordal_bitset_graph_80_vertices_and_fail_closed_twins()
 }
 
 machine build_64_2tree_edges_loop(
-    idx: u64,
+    index: u64,
     edges: @mutable [|es|::SolverEdgeU32]
 )
-    requires idx <= 62u64 && 126u64 <= edges.length
-    terminates by 62u64 - idx {
-    transition idx < 62u64 {
+    requires index <= 62u64 && 126u64 <= edges.length
+    terminates by 62u64 - index {
+    transition index < 62u64 {
         false -> {},
         true -> {
-            let pos: u64 = idx * 2u64;
-            edges[pos] = |es|::SolverEdgeU32 { left_domain: idx as u32, right_domain: (idx + 1u64) as u32 };
-            edges[pos + 1u64] = |es|::SolverEdgeU32 { left_domain: idx as u32, right_domain: (idx + 2u64) as u32 };
-            build_64_2tree_edges_loop(idx + 1u64, edges)
+            let position: u64 = index * 2u64;
+            edges[position] = |es|::SolverEdgeU32 {
+                left_domain: index as u32,
+                right_domain: (index + 1u64) as u32
+            };
+            edges[position + 1u64] = |es|::SolverEdgeU32 {
+                left_domain: index as u32,
+                right_domain: (index + 2u64) as u32
+            };
+            build_64_2tree_edges_loop(index + 1u64, edges)
         }
     }
 }
 
 machine build_64_cycle4_chain_edges_loop(
-    idx: u64,
+    index: u64,
     edges: @mutable [|es|::SolverEdgeU32]
 )
-    requires idx >= 3u64 && idx <= 63u64 && 66u64 <= edges.length
-    terminates by 63u64 - idx {
-    transition idx < 63u64 {
+    requires index >= 3u64 && index <= 63u64 && 66u64 <= edges.length
+    terminates by 63u64 - index {
+    transition index < 63u64 {
         false -> {},
         true -> {
-            edges[idx + 2u64] = |es|::SolverEdgeU32 { left_domain: idx as u32, right_domain: (idx + 1u64) as u32 };
-            build_64_cycle4_chain_edges_loop(idx + 1u64, edges)
+            edges[index + 2u64] = |es|::SolverEdgeU32 {
+                left_domain: index as u32,
+                right_domain: (index + 1u64) as u32
+            };
+            build_64_cycle4_chain_edges_loop(index + 1u64, edges)
         }
     }
 }
@@ -3133,39 +3151,39 @@ public machine test_mcs_width_csr_u32_64_domains_and_fail_closed()
 machine build_64_proj_legality_loop(
     legality: @mutable [|es|::ProjectVregLegality],
     homes: @mutable [|es|::ProjectHomeEntry],
-    idx: u64
+    index: u64
 )
-    requires idx <= 64u64 && legality.length == 64u64 && homes.length == 64u64
-    terminates by 64u64 - idx {
-    match idx >= 64u64 {
+    requires index <= 64u64 && legality.length == 64u64 && homes.length == 64u64
+    terminates by 64u64 - index {
+    match index >= 64u64 {
         true -> {},
         false -> {
-            let mask: u64 = match idx == 15u64 {
+            let mask: u64 = match index == 15u64 {
                 true -> 6u64,
                 false -> 15u64
             };
-            legality[idx] = |es|::ProjectVregLegality { candidate_mask: mask, vreg: idx as u32, has_spans: 1u32 };
-            homes[idx] = |es|::ProjectHomeEntry { vreg: idx as u32, view: (idx / 16u64) as u32 };
-            build_64_proj_legality_loop(legality, homes, idx + 1u64)
+            legality[index] = |es|::ProjectVregLegality { candidate_mask: mask, vreg: index as u32, has_spans: 1u32 };
+            homes[index] = |es|::ProjectHomeEntry { vreg: index as u32, view: (index / 16u64) as u32 };
+            build_64_proj_legality_loop(legality, homes, index + 1u64)
         }
     }
 }
 
 machine build_64_proj_links_loop(
     links: @mutable [|es|::SolverEdgeU32],
-    idx: u64
+    index: u64
 )
-    requires idx <= 60u64 && links.length == 60u64
-    terminates by 60u64 - idx {
-    match idx >= 60u64 {
+    requires index <= 60u64 && links.length == 60u64
+    terminates by 60u64 - index {
+    match index >= 60u64 {
         true -> {},
         false -> {
-            let comp: u64 = idx / 15u64;
-            let step: u64 = idx % 15u64;
+            let comp: u64 = index / 15u64;
+            let step: u64 = index % 15u64;
             let left: u64 = comp * 16u64 + step;
             let right: u64 = left + 1u64;
-            links[idx] = |es|::SolverEdgeU32 { left_domain: left as u32, right_domain: right as u32 };
-            build_64_proj_links_loop(links, idx + 1u64)
+            links[index] = |es|::SolverEdgeU32 { left_domain: left as u32, right_domain: right as u32 };
+            build_64_proj_links_loop(links, index + 1u64)
         }
     }
 }
@@ -3198,7 +3216,7 @@ public machine test_project_equality_components_csr_u32_64_vregs_and_fail_closed
     mutable copies_out: [|es|::SolverEdgeU32; 4];
     mutable domain_homes: [u32; 64];
 
-    let res: |es|::ProjectCsrResult = |hae|::ha_project_equality_components_csr_u32(
+    let outcome: |es|::ProjectCsrResult = |hae|::ha_project_equality_components_csr_u32(
         64u64,
         @legality[..],
         @links[..],
@@ -3219,7 +3237,7 @@ public machine test_project_equality_components_csr_u32_64_vregs_and_fail_closed
         @mutable copies_out[..],
         @mutable domain_homes[..]
     );
-    require_ok(res.valid == 1u64 && res.domain_count == 4u64);
+    require_ok(outcome.valid == 1u64 && outcome.domain_count == 4u64);
     require_ok(domain_cands[0u64] == 6u64 && domain_cands[1u64] == 15u64 && domain_cands[2u64] == 15u64 && domain_cands[3u64] == 15u64);
     require_ok(interf_out[0u64].left_domain == 0u32 && interf_out[0u64].right_domain == 2u32);
     require_ok(early_out[0u64].left_domain == 0u32 && early_out[0u64].right_domain == 3u32);
@@ -3349,22 +3367,22 @@ machine init_80_tuples_loop(
     raw_tuples: @mutable [|ct|::RawConsecutiveTuple],
     viable_masks: @mutable [u64],
     homes: @mutable [u16],
-    idx: u64
+    index: u64
 )
-    requires domain_of.length == 80u64 && raw_tuples.length == 80u64 && viable_masks.length == 80u64 && homes.length == 80u64 && idx <= 80u64
-    terminates by 80u64 - idx {
-    transition idx < 80u64 {
+    requires domain_of.length == 80u64 && raw_tuples.length == 80u64 && viable_masks.length == 80u64 && homes.length == 80u64 && index <= 80u64
+    terminates by 80u64 - index {
+    transition index < 80u64 {
         false -> {},
         true -> {
-            domain_of[idx] = idx as u32;
-            viable_masks[idx] = 63u64;
-            homes[idx] = |ct|::TUPLE_VIEW_NONE;
-            let r0: u32 = idx as u32;
-            let r1: u32 = ((idx + 1u64) % 80u64) as u32;
-            let r2: u32 = ((idx + 2u64) % 80u64) as u32;
-            let r3: u32 = ((idx + 3u64) % 80u64) as u32;
-            raw_tuples[idx] = |ct|::RawConsecutiveTuple { count: 4u8, regs: [r0, r1, r2, r3] };
-            init_80_tuples_loop(domain_of, raw_tuples, viable_masks, homes, idx + 1u64)
+            domain_of[index] = index as u32;
+            viable_masks[index] = 63u64;
+            homes[index] = |ct|::TUPLE_VIEW_NONE;
+            let first_value: u32 = index as u32;
+            let second_value: u32 = ((index + 1u64) % 80u64) as u32;
+            let r2: u32 = ((index + 2u64) % 80u64) as u32;
+            let r3: u32 = ((index + 3u64) % 80u64) as u32;
+            raw_tuples[index] = |ct|::RawConsecutiveTuple { count: 4u8, regs: [first_value, second_value, r2, r3] };
+            init_80_tuples_loop(domain_of, raw_tuples, viable_masks, homes, index + 1u64)
         }
     }
 }
@@ -3372,21 +3390,21 @@ machine init_80_tuples_loop(
 machine init_20_two_addr_hints_loop(
     entries: @mutable [|pt|::TwoAddressHint],
     homes: @mutable [u16],
-    idx: u64
+    index: u64
 )
-    requires entries.length == 20u64 && homes.length == 21u64 && idx <= 20u64
-    terminates by 20u64 - idx {
-    transition idx < 20u64 {
+    requires entries.length == 20u64 && homes.length == 21u64 && index <= 20u64
+    terminates by 20u64 - index {
+    transition index < 20u64 {
         false -> {
             homes[0u64] = |pt|::VIEW_NONE;
         },
         true -> {
-            let partner_reg: u32 = (idx + 1u64) as u32;
-            match idx < 16u64 {
+            let partner_reg: u32 = (index + 1u64) as u32;
+            match index < 16u64 {
                 true -> {
                     // Hints 0..15 prefer view 0 with weight +1 (total +16).
-                    homes[idx + 1u64] = 0u16;
-                    entries[idx] = |pt|::TwoAddressHint {
+                    homes[index + 1u64] = 0u16;
+                    entries[index] = |pt|::TwoAddressHint {
                         partner: partner_reg,
                         partner_domain: |pt|::DOMAIN_NONE,
                         weight: 1i16
@@ -3394,15 +3412,15 @@ machine init_20_two_addr_hints_loop(
                 },
                 false -> {
                     // Hints 16..19 prefer view 1 with weight +10 (total +40).
-                    homes[idx + 1u64] = 1u16;
-                    entries[idx] = |pt|::TwoAddressHint {
+                    homes[index + 1u64] = 1u16;
+                    entries[index] = |pt|::TwoAddressHint {
                         partner: partner_reg,
                         partner_domain: |pt|::DOMAIN_NONE,
                         weight: 10i16
                     };
                 }
             };
-            init_20_two_addr_hints_loop(entries, homes, idx + 1u64)
+            init_20_two_addr_hints_loop(entries, homes, index + 1u64)
         }
     }
 }
@@ -3527,35 +3545,35 @@ machine init_80_cliques_csr_loop(
     specs: @mutable [|pl|::DomainSpec],
     offsets: @mutable [u32],
     neighbors: @mutable [u32],
-    idx: u64
+    index: u64
 )
-    requires specs.length == 80u64 && offsets.length == 81u64 && neighbors.length == 240u64 && idx <= 80u64
-    terminates by 80u64 - idx {
-    transition idx < 80u64 {
+    requires specs.length == 80u64 && offsets.length == 81u64 && neighbors.length == 240u64 && index <= 80u64
+    terminates by 80u64 - index {
+    transition index < 80u64 {
         false -> {
             offsets[80u64] = 240u32;
         },
         true -> {
-            let clique_base: u64 = (idx / 4u64) * 4u64;
-            let member: u64 = idx % 4u64;
+            let clique_base: u64 = (index / 4u64) * 4u64;
+            let member: u64 = index % 4u64;
             let aff: u32 = match member == 0u64 && clique_base >= 4u64 {
                 true -> (clique_base - 4u64) as u32,
                 false -> |pref|::NO_PARTNER
             };
-            specs[idx] = |pl|::DomainSpec {
+            specs[index] = |pl|::DomainSpec {
                 viable_mask: 15u64,
-                first_point: idx as u32,
+                first_point: index as u32,
                 affinity_partner: aff
             };
-            let base_edge: u64 = idx * 3u64;
-            offsets[idx] = base_edge as u32;
+            let base_edge: u64 = index * 3u64;
+            offsets[index] = base_edge as u32;
             let n0: u64 = clique_base + ((member + 1u64) % 4u64);
             let n1: u64 = clique_base + ((member + 2u64) % 4u64);
             let n2: u64 = clique_base + ((member + 3u64) % 4u64);
             neighbors[base_edge] = n0 as u32;
             neighbors[base_edge + 1u64] = n1 as u32;
             neighbors[base_edge + 2u64] = n2 as u32;
-            init_80_cliques_csr_loop(specs, offsets, neighbors, idx + 1u64)
+            init_80_cliques_csr_loop(specs, offsets, neighbors, index + 1u64)
         }
     }
 }
@@ -3564,21 +3582,21 @@ machine verify_80_cliques_homes_loop(
     offsets: @[u32],
     neighbors: @[u32],
     homes: @[u16],
-    idx: u64
+    index: u64
 ) -> bool8
-    requires offsets.length == 81u64 && neighbors.length == 240u64 && homes.length == 80u64 && idx <= 80u64
-    terminates by 80u64 - idx {
-    transition idx < 80u64 {
+    requires offsets.length == 81u64 && neighbors.length == 240u64 && homes.length == 80u64 && index <= 80u64
+    terminates by 80u64 - index {
+    transition index < 80u64 {
         false -> true,
         true -> {
-            let h: u16 = homes[idx];
-            let base_edge: u64 = idx * 3u64;
+            let handle: u16 = homes[index];
+            let base_edge: u64 = index * 3u64;
             let n0: u64 = neighbors[base_edge] as u64;
             let n1: u64 = neighbors[base_edge + 1u64] as u64;
             let n2: u64 = neighbors[base_edge + 2u64] as u64;
-            match h < 4u16 && n0 < 80u64 && n1 < 80u64 && n2 < 80u64 && homes[n0] != h && homes[n1] != h && homes[n2] != h {
+            match handle < 4u16 && n0 < 80u64 && n1 < 80u64 && n2 < 80u64 && homes[n0] != handle && homes[n1] != handle && homes[n2] != handle {
                 false -> false,
-                true -> verify_80_cliques_homes_loop(offsets, neighbors, homes, idx + 1u64)
+                true -> verify_80_cliques_homes_loop(offsets, neighbors, homes, index + 1u64)
             }
         }
     }
@@ -3727,8 +3745,27 @@ public machine test_prepared_affinities_forward_entry_arg_propagation_and_joins(
     ];
     let block_depths: [u32; 2] = [0u32, 2u32];
     mutable aff_offsets: [u32; 10];
-    let z: |pa|::DomainAffinity = |pa|::empty_affinity();
-    mutable aff_entries: [|pa|::DomainAffinity; 18] = [z, z, z, z, z, z, z, z, z, z, z, z, z, z, z, z, z, z];
+    let third_value: |pa|::DomainAffinity = |pa|::empty_affinity();
+    mutable aff_entries: [|pa|::DomainAffinity; 18] = [
+        third_value,
+        third_value,
+        third_value,
+        third_value,
+        third_value,
+        third_value,
+        third_value,
+        third_value,
+        third_value,
+        third_value,
+        third_value,
+        third_value,
+        third_value,
+        third_value,
+        third_value,
+        third_value,
+        third_value,
+        third_value
+    ];
     let total: u64 = |hae|::ha_build_prepared_affinities_weighted(
         9u64,
         @domain_of[..],
@@ -3796,8 +3833,15 @@ public machine test_placement_entry_arg_hints_and_neighbor_stealing_avoidance()
     ];
     let block_depths: [u32; 1] = [0u32];
     mutable aff_offsets: [u32; 8];
-    let z: |pa|::DomainAffinity = |pa|::empty_affinity();
-    mutable aff_entries: [|pa|::DomainAffinity; 6] = [z, z, z, z, z, z];
+    let third_value: |pa|::DomainAffinity = |pa|::empty_affinity();
+    mutable aff_entries: [|pa|::DomainAffinity; 6] = [
+        third_value,
+        third_value,
+        third_value,
+        third_value,
+        third_value,
+        third_value
+    ];
     let total_aff: u64 = |hae|::ha_build_prepared_affinities_weighted(
         7u64,
         @domain_of[..],
@@ -4051,14 +4095,14 @@ public machine test_placement_entry_arg_hints_and_neighbor_stealing_avoidance()
 machine init_unbounded_recolor_domains_loop(
     domains: @mutable [|rc|::RecolorDomain],
     homes: @mutable [u16],
-    idx: u64,
+    index: u64,
     limit: u64
 )
-    requires limit <= domains.length && limit <= homes.length && limit <= 4294967295u64 && idx <= limit
-    terminates by limit - idx {
-    transition idx < limit {
+    requires limit <= domains.length && limit <= homes.length && limit <= 4294967295u64 && index <= limit
+    terminates by limit - index {
+    transition index < limit {
         true -> {
-            let is_bulk_preserved: bool8 = idx < 70u64;
+            let is_bulk_preserved: bool8 = index < 70u64;
             let mask: u64 = match is_bulk_preserved {
                 true -> 96u64,
                 false -> 1u64
@@ -4067,8 +4111,8 @@ machine init_unbounded_recolor_domains_loop(
                 true -> 5u16,
                 false -> 0u16
             };
-            domains[idx] = |rc|::RecolorDomain {
-                leader_vreg: idx as u32,
+            domains[index] = |rc|::RecolorDomain {
+                leader_vreg: index as u32,
                 members_start: 0u32,
                 members_len: 0u32,
                 candidates_mask: mask,
@@ -4077,8 +4121,8 @@ machine init_unbounded_recolor_domains_loop(
                 affinities_start: 0u32,
                 affinities_len: 0u32
             };
-            homes[idx] = home_v;
-            init_unbounded_recolor_domains_loop(domains, homes, idx + 1u64, limit)
+            homes[index] = home_v;
+            init_unbounded_recolor_domains_loop(domains, homes, index + 1u64, limit)
         },
         _ -> {}
     }
@@ -4086,17 +4130,17 @@ machine init_unbounded_recolor_domains_loop(
 
 machine all_range_eq_u16_loop(
     homes: @[u16],
-    idx: u64,
+    index: u64,
     limit: u64,
     expected: u16
 ) -> bool8
-    requires limit <= homes.length && idx <= limit
-    terminates by limit - idx {
-    transition idx < limit {
+    requires limit <= homes.length && index <= limit
+    terminates by limit - index {
+    transition index < limit {
         true ->
-            match homes[idx] == expected {
+            match homes[index] == expected {
                 false -> false,
-                true -> all_range_eq_u16_loop(homes, idx + 1u64, limit, expected)
+                true -> all_range_eq_u16_loop(homes, index + 1u64, limit, expected)
             },
         _ -> true
     }
@@ -4519,35 +4563,35 @@ public machine test_unbounded_400_domain_singleton_csr_propagation()
         neighbors: @mutable [u32],
         domain_masks: @mutable [u64],
         processed: @mutable [bool8],
-        idx: u64,
+        index: u64,
         seed_mask: u64,
         pair_mask: u64
     )
         requires offsets.length == 401u64 && row_ends.length == 400u64 && neighbors.length == 400u64
-        requires domain_masks.length == 400u64 && processed.length == 400u64 && idx <= 400u64
-        terminates by 400u64 - idx {
-        transition idx < 400u64 {
+        requires domain_masks.length == 400u64 && processed.length == 400u64 && index <= 400u64
+        terminates by 400u64 - index {
+        transition index < 400u64 {
             false -> {},
             true -> {
                 // Pre-dirty processed scratch to verify reset before seeding.
-                processed[idx] = true;
-                domain_masks[idx] = match idx == 0u64 {
+                processed[index] = true;
+                domain_masks[index] = match index == 0u64 {
                     true -> seed_mask,
                     false -> pair_mask
                 };
-                let is_last: bool8 = idx == 399u64;
-                offsets[idx] = idx as u32;
-                row_ends[idx] = match is_last {
-                    true -> idx as u32,
-                    false -> (idx + 1u64) as u32
+                let is_last: bool8 = index == 399u64;
+                offsets[index] = index as u32;
+                row_ends[index] = match is_last {
+                    true -> index as u32,
+                    false -> (index + 1u64) as u32
                 };
                 match is_last {
                     true -> {},
                     false -> {
-                        neighbors[idx] = |pc|::pack_neighbor((idx + 1u64) as u32, |pc|::domain_pair_from_mask(|pc|::MASK_INTERFERES));
+                        neighbors[index] = |pc|::pack_neighbor((index + 1u64) as u32, |pc|::domain_pair_from_mask(|pc|::MASK_INTERFERES));
                     }
                 };
-                fill_400_chain(offsets, row_ends, neighbors, domain_masks, processed, idx + 1u64, seed_mask, pair_mask)
+                fill_400_chain(offsets, row_ends, neighbors, domain_masks, processed, index + 1u64, seed_mask, pair_mask)
             }
         }
     }

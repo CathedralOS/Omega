@@ -19,26 +19,26 @@ machine assert_true(
 }
 
 machine path_from8(
-    a: u8,
-    b: u8,
-    c: u8,
-    d: u8,
-    e: u8,
-    f: u8,
-    g: u8,
-    h: u8,
-    len: u64
+    first_byte: u8,
+    byte: u8,
+    char_byte: u8,
+    depth: u8,
+    entry: u8,
+    field_value: u8,
+    group: u8,
+    handle: u8,
+    length: u64
 ) -> |loc|::Path64 {
     |loc|::Path64 {
         bytes: [
-            a,
-            b,
-            c,
-            d,
-            e,
-            f,
-            g,
-            h,
+            first_byte,
+            byte,
+            char_byte,
+            depth,
+            entry,
+            field_value,
+            group,
+            handle,
             0u8,
             0u8,
             0u8,
@@ -96,7 +96,7 @@ machine path_from8(
             0u8,
             0u8
         ],
-        len: len
+        len: length
     }
 }
 

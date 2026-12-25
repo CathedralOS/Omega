@@ -61,11 +61,11 @@ machine require_true(
 }
 
 machine bytes_eq_slice(
-    a: @[u8],
-    b: @[u8]
+    left_slice: @[u8],
+    bytes: @[u8]
 ) -> bool8 {
-    match a.length == b.length {
-        true -> scan(a, b, 0u64),
+    match left_slice.length == bytes.length {
+        true -> scan(left_slice, bytes, 0u64),
         _ -> false
     }
 
@@ -292,15 +292,15 @@ public machine test_machine_provenance_root_attribution_and_wire(
     require_true(orig1.found && orig1.name.len == 25u32);
 
     // Record-storage wire roundtrip.
-    let lim: |rlim|::RecordLimits = |rlim|::record_limits_default();
-    |rw|::rw_init(@mutable bufs.writer, lim);
+    let limit: |rlim|::RecordLimits = |rlim|::record_limits_default();
+    |rw|::rw_init(@mutable bufs.writer, limit);
     let wst: |rlim|::RecordStatus = |mp|::prov_write(@bufs.prov_b, @mutable bufs.writer, @mutable bufs.wire_a[..]);
     require_true(wst.code == |rlim|::REC_OK && bufs.writer.pos <= 16384u64);
     let wlen: u64 = match bufs.writer.pos <= 16384u64 {
         true -> bufs.writer.pos,
         _ -> 0u64
     };
-    let ist: |rlim|::RecordStatus = |rr|::rr_init(@mutable bufs.reader, wlen, lim);
+    let ist: |rlim|::RecordStatus = |rr|::rr_init(@mutable bufs.reader, wlen, limit);
     require_true(ist.code == |rlim|::REC_OK);
     let rst: |rlim|::RecordStatus = |mp|::prov_read(@mutable bufs.reader, @bufs.wire_a[0u64..wlen], @mutable bufs.prov_c);
     require_true(rst.code == |rlim|::REC_OK && |rr|::rr_finish(@bufs.reader, @bufs.wire_a[0u64..wlen]).code == |rlim|::REC_OK);
@@ -341,7 +341,7 @@ public machine test_published_entry_wire_and_validation(
 )
     satisfies PublicationTests::run
     crashes? Trap {
-    let lim: |rlim|::RecordLimits = |rlim|::record_limits_default();
+    let limit: |rlim|::RecordLimits = |rlim|::record_limits_default();
     |pe|::pub_init(@mutable bufs.pub_a, false);
 
     mutable entry_digest: [u8; 32] = |pe|::zero_digest();
@@ -350,14 +350,14 @@ public machine test_published_entry_wire_and_validation(
     require_true(|pe|::digest_is_nonzero(@entry_digest));
 
     // Empty metadata roundtrips cleanly without trailing extension tag.
-    |rw|::rw_init(@mutable bufs.writer, lim);
+    |rw|::rw_init(@mutable bufs.writer, limit);
     let wst0: |rlim|::RecordStatus = |pe|::pub_write(@bufs.pub_a, @mutable bufs.writer, @mutable bufs.wire_a[..]);
     require_true(wst0.code == |rlim|::REC_OK && bufs.writer.pos <= 4000u64);
     let empty_len: u64 = match bufs.writer.pos <= 4000u64 {
         true -> bufs.writer.pos,
         _ -> 0u64
     };
-    require_true(|rr|::rr_init(@mutable bufs.reader, empty_len, lim).code == |rlim|::REC_OK);
+    require_true(|rr|::rr_init(@mutable bufs.reader, empty_len, limit).code == |rlim|::REC_OK);
     let rst0: |rlim|::RecordStatus = |pe|::pub_read(@mutable bufs.reader, @bufs.wire_a[0u64..empty_len], @mutable bufs.pub_b);
     require_true(rst0.code == |rlim|::REC_OK && |rr|::rr_finish(@bufs.reader, @bufs.wire_a[0u64..empty_len]).code == |rlim|::REC_OK);
     require_true(bufs.pub_b.exported_data_count == 0u64);
@@ -365,13 +365,13 @@ public machine test_published_entry_wire_and_validation(
     // Non-canonical empty extension (tag 1 + sequence length 0) must be rejected.
     bufs.wire_a[empty_len] = |pe|::EXPORTED_DATA_EXTENSION_TAG;
     bufs.wire_a[empty_len + 1u64] = 0u8;
-    require_true(|rr|::rr_init(@mutable bufs.reader, empty_len + 2u64, lim).code == |rlim|::REC_OK);
+    require_true(|rr|::rr_init(@mutable bufs.reader, empty_len + 2u64, limit).code == |rlim|::REC_OK);
     let bad_ext: |rlim|::RecordStatus = |pe|::pub_read(@mutable bufs.reader, @bufs.wire_a[0u64..empty_len + 2u64], @mutable bufs.pub_b);
     require_true(bad_ext.code != |rlim|::REC_OK);
 
     // Unknown extension tag (tag 9) must be rejected.
     bufs.wire_a[empty_len] = 9u8;
-    require_true(|rr|::rr_init(@mutable bufs.reader, empty_len + 1u64, lim).code == |rlim|::REC_OK);
+    require_true(|rr|::rr_init(@mutable bufs.reader, empty_len + 1u64, limit).code == |rlim|::REC_OK);
     let bad_tag: |rlim|::RecordStatus = |pe|::pub_read(@mutable bufs.reader, @bufs.wire_a[0u64..empty_len + 1u64], @mutable bufs.pub_b);
     require_true(bad_tag.code == |rlim|::REC_ERR_INVALID_TAG);
 
@@ -398,7 +398,7 @@ public machine test_published_entry_wire_and_validation(
     ));
     |pe|::pub_canonicalize(@mutable bufs.pub_a);
 
-    |rw|::rw_init(@mutable bufs.writer, lim);
+    |rw|::rw_init(@mutable bufs.writer, limit);
     let wst1: |rlim|::RecordStatus = |pe|::pub_write(@bufs.pub_a, @mutable bufs.writer, @mutable bufs.wire_b[..]);
     require_true(wst1.code == |rlim|::REC_OK && bufs.writer.pos > empty_len && bufs.writer.pos <= 16384u64);
     let pop_len: u64 = match bufs.writer.pos <= 16384u64 {
@@ -408,7 +408,7 @@ public machine test_published_entry_wire_and_validation(
     require_true(bytes_eq_slice(@bufs.wire_b[0u64..empty_len], @bufs.wire_a[0u64..empty_len]));
     require_true(bufs.wire_b[empty_len] == |pe|::EXPORTED_DATA_EXTENSION_TAG);
 
-    require_true(|rr|::rr_init(@mutable bufs.reader, pop_len, lim).code == |rlim|::REC_OK);
+    require_true(|rr|::rr_init(@mutable bufs.reader, pop_len, limit).code == |rlim|::REC_OK);
     let rst1: |rlim|::RecordStatus = |pe|::pub_read(@mutable bufs.reader, @bufs.wire_b[0u64..pop_len], @mutable bufs.pub_b);
     require_true(rst1.code == |rlim|::REC_OK && |rr|::rr_finish(@bufs.reader, @bufs.wire_b[0u64..pop_len]).code == |rlim|::REC_OK);
     require_true(bufs.pub_b.exported_data_count == 1u64 && bufs.pub_b.reloc_count == 1u64 && bufs.pub_b.relocs[0].offset == 8u64);
@@ -516,15 +516,15 @@ public machine test_checked_program_entry_receipt_roundtrip(
     require_true(!|cpe|::receipt_new(sig, @mname[..], 42u32, fp, 0u64, @mutable bufs.receipt_a));
     require_true(|cpe|::receipt_new(sig, @mname[..], 42u32, fp, 7u64, @mutable bufs.receipt_a));
 
-    let lim: |rlim|::RecordLimits = |rlim|::record_limits_default();
-    |rw|::rw_init(@mutable bufs.writer, lim);
+    let limit: |rlim|::RecordLimits = |rlim|::record_limits_default();
+    |rw|::rw_init(@mutable bufs.writer, limit);
     let wst: |rlim|::RecordStatus = |cpe|::receipt_write(@bufs.receipt_a, @mutable bufs.writer, @mutable bufs.wire_a[..]);
     require_true(wst.code == |rlim|::REC_OK && bufs.writer.pos <= 16384u64);
     let wlen: u64 = match bufs.writer.pos <= 16384u64 {
         true -> bufs.writer.pos,
         _ -> 0u64
     };
-    require_true(|rr|::rr_init(@mutable bufs.reader, wlen, lim).code == |rlim|::REC_OK);
+    require_true(|rr|::rr_init(@mutable bufs.reader, wlen, limit).code == |rlim|::REC_OK);
     let rst: |rlim|::RecordStatus = |cpe|::receipt_read(@mutable bufs.reader, @bufs.wire_a[0u64..wlen], @mutable bufs.receipt_b);
     require_true(rst.code == |rlim|::REC_OK && |rr|::rr_finish(@bufs.reader, @bufs.wire_a[0u64..wlen]).code == |rlim|::REC_OK);
     require_true(bufs.receipt_b.declaration == 42u32 && bufs.receipt_b.terminal_entry == 7u64 && bufs.receipt_b.source_machine_name_len == 4u64);
@@ -812,8 +812,8 @@ public machine test_wired_all_publication_entrypoints(
 )
     satisfies PublicationTests::run
     crashes? Trap {
-    let z: [u8; 32] = |pe|::zero_digest();
-    require_true(|entry|::publication_receipt_new(z, "entry", 1u32, z, 7u64, @mutable bufs.receipt_a));
+    let third_value: [u8; 32] = |pe|::zero_digest();
+    require_true(|entry|::publication_receipt_new(third_value, "entry", 1u32, third_value, 7u64, @mutable bufs.receipt_a));
     require_true(bufs.receipt_a.terminal_entry == 7u64);
 
     let sp: |mp|::TextSpan = |entry|::publication_text_span_empty();
@@ -1019,12 +1019,12 @@ public machine test_pub_canonicalize_large_reverse_heapsorts(
             false -> {},
             true -> {
                 let sp: |mp|::TextSpan = metadata.exported_data[index].declaration_path;
-                let off: u64 = sp.start as u64;
+                let offset: u64 = sp.start as u64;
                 let expected_tens: u8 = (48u64 + (index / 10u64)) as u8;
                 let expected_ones: u8 = (48u64 + (index % 10u64)) as u8;
-                match sp.len == 6u32 && off + 6u64 <= |pe|::PUB_MAX_BYTES {
+                match sp.len == 6u32 && offset + 6u64 <= |pe|::PUB_MAX_BYTES {
                     true -> {
-                        require_true(metadata.pool[off + 4u64] == expected_tens && metadata.pool[off + 5u64] == expected_ones);
+                        require_true(metadata.pool[offset + 4u64] == expected_tens && metadata.pool[offset + 5u64] == expected_ones);
                     },
                     false -> {
                         crash Trap;

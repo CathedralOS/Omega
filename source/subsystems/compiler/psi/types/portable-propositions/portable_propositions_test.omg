@@ -612,14 +612,14 @@ public machine integer_contract_propositions()
     machine same(
         actual: @[u8],
         expected: @[u8],
-        i: u64
+        index: u64
     ) -> bool8
-        requires i <= actual.length
-        terminates by actual.length - i {
+        requires index <= actual.length
+        terminates by actual.length - index {
         transition {
-            i == actual.length -> i == expected.length,
-            i >= expected.length || actual[i] != expected[i] -> false,
-            _ -> same(actual, expected, i + 1)
+            index == actual.length -> index == expected.length,
+            index >= expected.length || actual[index] != expected[index] -> false,
+            _ -> same(actual, expected, index + 1)
         }
     }
 }
@@ -635,7 +635,7 @@ public machine test_wired_all_portable_propositions_entrypoints()
     let no_terms: [|pp|::PortableScalarTerm; 0] = [];
     mutable truth_prop: |pp|::PortableProposition;
     truth_prop.kind = |pp|::PROP_TRUTH;
-    let d: |pp|::DigestResult = |pp|::portable_proposition_digest(
+    let depth: |pp|::DigestResult = |pp|::portable_proposition_digest(
         @no_types[..],
         0u64,
         @no_fields[..],
@@ -649,7 +649,7 @@ public machine test_wired_all_portable_propositions_entrypoints()
         false,
         truth_prop
     );
-    expect(d.ok);
+    expect(depth.ok);
 
     let counts: [u64; 2] = [3u64, 4u64];
     expect(|q|::module_operation_count(@counts[..], 2u64) == 7u64);

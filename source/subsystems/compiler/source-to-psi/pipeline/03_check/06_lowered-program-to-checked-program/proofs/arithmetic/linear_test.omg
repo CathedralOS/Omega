@@ -1182,33 +1182,33 @@ public machine test_capacity_bounds_and_acyclic_value_equality_refusals()
 }
 
 machine fill_i64_dirty(
-    buf: @mutable [i64],
-    val: i64,
-    idx: u64
+    buffer: @mutable [i64],
+    value: i64,
+    index: u64
 )
-    requires idx <= buf.length
-    terminates by buf.length - idx {
-    match idx < buf.length {
+    requires index <= buffer.length
+    terminates by buffer.length - index {
+    match index < buffer.length {
         false -> {},
         true -> {
-            buf[idx] = val;
-            fill_i64_dirty(buf, val, idx + 1u64)
+            buffer[index] = value;
+            fill_i64_dirty(buffer, value, index + 1u64)
         }
     }
 }
 
 machine fill_u64_dirty(
-    buf: @mutable [u64],
-    val: u64,
-    idx: u64
+    buffer: @mutable [u64],
+    value: u64,
+    index: u64
 )
-    requires idx <= buf.length
-    terminates by buf.length - idx {
-    match idx < buf.length {
+    requires index <= buffer.length
+    terminates by buffer.length - index {
+    match index < buffer.length {
         false -> {},
         true -> {
-            buf[idx] = val;
-            fill_u64_dirty(buf, val, idx + 1u64)
+            buffer[index] = value;
+            fill_u64_dirty(buffer, value, index + 1u64)
         }
     }
 }
@@ -1217,22 +1217,22 @@ machine build_deep_add_chain(
     nodes: @mutable [|linear_prover|::LinearExprNode],
     one_index: u64,
     depth: u64,
-    idx: u64,
+    index: u64,
     is_scalar: bool8
 )
     requires depth <= nodes.length
     requires 2u64 <= depth
-    requires idx >= 2u64 && idx <= depth
-    terminates by depth - idx {
-    match idx < depth {
+    requires index >= 2u64 && index <= depth
+    terminates by depth - index {
+    match index < depth {
         false -> {},
         true -> {
             let carrier: u8 = match is_scalar {
                 true -> |linear_prover|::CARRIER_SIGNED_COMPUTATIONAL,
                 false -> |linear_prover|::CARRIER_MATHEMATICAL
             };
-            nodes[idx] = make_binary_node(|linear_prover|::LINEAR_EXPR_ADD, carrier, idx - 1u64, one_index, is_scalar);
-            build_deep_add_chain(nodes, one_index, depth, idx + 1u64, is_scalar)
+            nodes[index] = make_binary_node(|linear_prover|::LINEAR_EXPR_ADD, carrier, index - 1u64, one_index, is_scalar);
+            build_deep_add_chain(nodes, one_index, depth, index + 1u64, is_scalar)
         }
     }
 }
@@ -1240,25 +1240,25 @@ machine build_deep_add_chain(
 machine build_chain_equations(
     equations: @mutable [|linear_prover|::LinearForm],
     count: u64,
-    idx: u64
+    index: u64
 )
     requires count <= equations.length
     requires count >= 1u64
-    requires idx >= 1u64 && idx <= count
-    terminates by count - idx
+    requires index >= 1u64 && index <= count
+    terminates by count - index
     crashes? Trap {
-    match idx < count {
+    match index < count {
         false -> {},
         true -> {
-            let cur_atom: |linear_prover|::LinearForm = |linear_prover|::linear_form_atom(idx);
-            let prev_atom: |linear_prover|::LinearForm = |linear_prover|::linear_form_atom(idx - 1u64);
+            let cur_atom: |linear_prover|::LinearForm = |linear_prover|::linear_form_atom(index);
+            let prev_atom: |linear_prover|::LinearForm = |linear_prover|::linear_form_atom(index - 1u64);
             let diff: |linear_prover|::LinearFormResult = |linear_prover|::linear_form_subtract(@cur_atom, @prev_atom);
             assert_condition(diff.succeeded);
             let one_form: |linear_prover|::LinearForm = |linear_prover|::linear_form_constant(1i64);
             let eq_form: |linear_prover|::LinearFormResult = |linear_prover|::linear_form_subtract(@diff.form, @one_form);
             assert_condition(eq_form.succeeded);
-            equations[idx] = eq_form.form;
-            build_chain_equations(equations, count, idx + 1u64)
+            equations[index] = eq_form.form;
+            build_chain_equations(equations, count, index + 1u64)
         }
     }
 }
@@ -1266,24 +1266,24 @@ machine build_chain_equations(
 machine build_acyclic_chain_defs(
     defs: @mutable [|linear_prover|::ValueEqualityDef],
     chain_len: u64,
-    idx: u64
+    index: u64
 )
     requires chain_len <= defs.length
     requires chain_len <= 1000u64
-    requires idx <= chain_len
-    terminates by chain_len - idx {
-    match idx < chain_len {
+    requires index <= chain_len
+    terminates by chain_len - index {
+    match index < chain_len {
         false -> {},
         true -> {
-            defs[idx].fact_index = 100u64 + idx;
-            defs[idx].subject_id = idx;
-            defs[idx].is_value_subject = true;
-            defs[idx].is_integer_subject = true;
-            defs[idx].is_linear_rhs = true;
-            defs[idx].is_self_equal = false;
-            defs[idx].dep_count = 1u64;
-            defs[idx].deps[0u64] = idx + 1u64;
-            build_acyclic_chain_defs(defs, chain_len, idx + 1u64)
+            defs[index].fact_index = 100u64 + index;
+            defs[index].subject_id = index;
+            defs[index].is_value_subject = true;
+            defs[index].is_integer_subject = true;
+            defs[index].is_linear_rhs = true;
+            defs[index].is_self_equal = false;
+            defs[index].dep_count = 1u64;
+            defs[index].deps[0u64] = index + 1u64;
+            build_acyclic_chain_defs(defs, chain_len, index + 1u64)
         }
     }
 }

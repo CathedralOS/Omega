@@ -265,73 +265,73 @@ public machine test_canonical_unix_absolute_capture_root_scan()
 
 machine fill_mounts_32_loop(
     mounts: @mutable [|scfa|::MountedCapture],
-    idx: u64
+    index: u64
 )
-    requires mounts.length == 32u64 && idx <= 32u64
-    terminates by 32u64 - idx {
-    transition (idx >= 32u64) {
+    requires mounts.length == 32u64 && index <= 32u64
+    terminates by 32u64 - index {
+    transition (index >= 32u64) {
         true -> {},
         false -> {
-            mounts[idx] = |scfa|::MountedCapture {
-                root_id: (idx + 1u64) * 100u64,
+            mounts[index] = |scfa|::MountedCapture {
+                root_id: (index + 1u64) * 100u64,
                 root_depth: 10u64,
-                tree_hash: (idx + 1u64) * 1000u64,
+                tree_hash: (index + 1u64) * 1000u64,
                 is_prefix_of_target: false,
                 target_is_prefix_of_mount: false
             };
-            fill_mounts_32_loop(mounts, idx + 1u64)
+            fill_mounts_32_loop(mounts, index + 1u64)
         }
     }
 }
 
 machine fill_path_steps_48_loop(
     steps: @mutable [|scfa|::PathStep],
-    idx: u64
+    index: u64
 )
-    requires steps.length == 48u64 && idx <= 48u64
-    terminates by 48u64 - idx {
-    transition (idx >= 48u64) {
+    requires steps.length == 48u64 && index <= 48u64
+    terminates by 48u64 - index {
+    transition (index >= 48u64) {
         true -> {},
         false -> {
             // Step 9 hits mount root 3200 (index 31 in 32-mount table) at depth 10;
             // steps 10..47 descend 38 deeper levels -> final depth 48.
-            steps[idx] = match idx == 9u64 {
+            steps[index] = match index == 9u64 {
                 true -> |scfa|::PathStep { kind: |scfa|::COMP_NORMAL, node_id: 3200u64 },
                 false -> |scfa|::PathStep { kind: |scfa|::COMP_NORMAL, node_id: 9999u64 }
             };
-            fill_path_steps_48_loop(steps, idx + 1u64)
+            fill_path_steps_48_loop(steps, index + 1u64)
         }
     }
 }
 
 machine fill_existing_32_loop(
     existing: @mutable [|scfa|::SortedCaptureEntry],
-    idx: u64
+    index: u64
 )
-    requires existing.length == 32u64 && idx <= 32u64
-    terminates by 32u64 - idx {
-    transition (idx >= 32u64) {
+    requires existing.length == 32u64 && index <= 32u64
+    terminates by 32u64 - index {
+    transition (index >= 32u64) {
         true -> {},
         false -> {
-            let rid: u64 = (idx + 1u64) * 2u64; // 2, 4, ..., 64
-            existing[idx] = |scfa|::SortedCaptureEntry { root_id: rid, tree_hash: rid * 10u64 };
-            fill_existing_32_loop(existing, idx + 1u64)
+            let rid: u64 = (index + 1u64) * 2u64; // 2, 4, ..., 64
+            existing[index] = |scfa|::SortedCaptureEntry { root_id: rid, tree_hash: rid * 10u64 };
+            fill_existing_32_loop(existing, index + 1u64)
         }
     }
 }
 
 machine fill_supplied_32_loop(
     supplied: @mutable [|scfa|::SortedCaptureEntry],
-    idx: u64
+    index: u64
 )
-    requires supplied.length == 32u64 && idx <= 32u64
-    terminates by 32u64 - idx {
-    transition (idx >= 32u64) {
+    requires supplied.length == 32u64 && index <= 32u64
+    terminates by 32u64 - index {
+    transition (index >= 32u64) {
         true -> {},
         false -> {
-            let rid: u64 = (idx + 1u64) * 3u64; // 3, 6, ..., 96 (overlaps existing at multiples of 6 <= 64 -> 10 overlaps)
-            supplied[idx] = |scfa|::SortedCaptureEntry { root_id: rid, tree_hash: rid * 10u64 };
-            fill_supplied_32_loop(supplied, idx + 1u64)
+            let rid: u64 = (index + 1u64) * 3u64; // 3, 6, ..., 96 (overlaps existing at multiples of 6 <= 64 -> 10 overlaps)
+            supplied[index] = |scfa|::SortedCaptureEntry { root_id: rid, tree_hash: rid * 10u64 };
+            fill_supplied_32_loop(supplied, index + 1u64)
         }
     }
 }
@@ -425,7 +425,7 @@ public machine test_source_reads_observed_inventory_lookup_and_budgets()
     let m4: |scfa|::ObservedFileMetadata = make_obs_meta(104u64, 6u64, 50u32);
 
     // 1. Retain 5 files in unsorted order: compact `by_path` sorts without moving `files`.
-    let r0: |scfa|::ObservedRetainResult = |scfa|::source_reads_retain(
+    let first_value: |scfa|::ObservedRetainResult = |scfa|::source_reads_retain(
         @mutable inv,
         @mutable files[..],
         @mutable by_path[..],
@@ -436,7 +436,7 @@ public machine test_source_reads_observed_inventory_lookup_and_budgets()
         m0,
         "zeta!"
     );
-    let r1: |scfa|::ObservedRetainResult = |scfa|::source_reads_retain(
+    let second_value: |scfa|::ObservedRetainResult = |scfa|::source_reads_retain(
         @mutable inv,
         @mutable files[..],
         @mutable by_path[..],
@@ -481,8 +481,8 @@ public machine test_source_reads_observed_inventory_lookup_and_budgets()
         "beta!!"
     );
 
-    assert_true(r0.retained && r0.file_index == 0u64);
-    assert_true(r1.retained && r1.file_index == 1u64);
+    assert_true(first_value.retained && first_value.file_index == 0u64);
+    assert_true(second_value.retained && second_value.file_index == 1u64);
     assert_true(r2.retained && r2.file_index == 2u64);
     assert_true(r3.retained && r3.file_index == 3u64);
     assert_true(r4.retained && r4.file_index == 4u64);

@@ -44,26 +44,26 @@ machine assert_true(
 }
 
 machine copy_bytes(
-    src: @[u8],
-    dst: @mutable [u8],
+    source: @[u8],
+    destination: @mutable [u8],
     offset: u64
 ) -> |cu|::TextSpan
-    requires offset <= dst.length && src.length <= dst.length - offset {
-    loop (src, dst, offset, 0u64);
-    |cu|::TextSpan { start: offset, len: src.length }
+    requires offset <= destination.length && source.length <= destination.length - offset {
+    loop (source, destination, offset, 0u64);
+    |cu|::TextSpan { start: offset, len: source.length }
 
     machine loop(
-        src: @[u8],
-        dst: @mutable [u8],
+        source: @[u8],
+        destination: @mutable [u8],
         offset: u64,
-        idx: u64
+        index: u64
     )
-        requires offset <= dst.length && src.length <= dst.length - offset && idx <= src.length
-        terminates by src.length - idx {
-        transition idx < src.length {
+        requires offset <= destination.length && source.length <= destination.length - offset && index <= source.length
+        terminates by source.length - index {
+        transition index < source.length {
             true -> {
-                dst[offset + idx] = src[idx];
-                loop (src, dst, offset, idx + 1u64)
+                destination[offset + index] = source[index];
+                loop (source, destination, offset, index + 1u64)
             },
             _ -> {}
         }
@@ -76,7 +76,7 @@ machine make_decl(
     end: u64
 ) -> |cu|::RetainedDeclaration
     reaches none {
-    let src: |cu|::SourceFile = |cu|::SourceFile {
+    let source_value: |cu|::SourceFile = |cu|::SourceFile {
         source_id: |st|::source_id_new(0u64),
         path: |cu|::TextSpan { start: 0u64, len: 6u64 },
         package_root: |cu|::TextSpan { start: 0u64, len: 1u64 },
@@ -87,7 +87,11 @@ machine make_decl(
         resolution_stratum: |cu|::STRATUM_BASE,
         source: |cu|::TextSpan { start: 0u64, len: 64u64 }
     };
-    |cu|::RetainedDeclaration { source: src, span: |st|::span_new(start, end), kind: kind }
+    |cu|::RetainedDeclaration {
+        source: source_value,
+        span: |st|::span_new(start, end),
+        kind: kind
+    }
 }
 
 public trait RetainedProductSelectionsTests {

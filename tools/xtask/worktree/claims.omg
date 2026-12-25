@@ -435,15 +435,15 @@ public machine parse_expiry(
         year: u64,
         limit_month: u64,
         cur_month: u64,
-        acc: i64
+        accumulator: i64
     ) -> i64
-        requires cur_month >= 1u64 && cur_month <= limit_month && limit_month <= 12u64 && acc >= 0i64 && acc <= 400i64
+        requires cur_month >= 1u64 && cur_month <= limit_month && limit_month <= 12u64 && accumulator >= 0i64 && accumulator <= 400i64
         ensures result >= 0i64 && result <= 400i64
         reaches none
         terminates by limit_month - cur_month {
-        transition cur_month < limit_month && acc <= 369i64 {
-            false -> acc,
-            true -> sum_month_days(year, limit_month, cur_month + 1u64, acc + (days_in_month(year, cur_month) as i64))
+        transition cur_month < limit_month && accumulator <= 369i64 {
+            false -> accumulator,
+            true -> sum_month_days(year, limit_month, cur_month + 1u64, accumulator + (days_in_month(year, cur_month) as i64))
         }
     }
 }
@@ -588,10 +588,10 @@ public machine format_utc(
         )
             reaches none
             terminates by entry_index {
-            let pos: u64 = base +| entry_index;
-            match pos < out_storage.length {
+            let position: u64 = base +| entry_index;
+            match position < out_storage.length {
                 true -> {
-                    out_storage[pos] = ((field_value % 10u64) + 48u64) as u8;
+                    out_storage[position] = ((field_value % 10u64) + 48u64) as u8;
                 },
                 false -> {}
             };
@@ -909,10 +909,10 @@ machine generate_ticket_id(
             reaches none
             terminates by entry_index {
             let nib: u8 = (current & 15u64) as u8;
-            let pos: u64 = base +| entry_index;
-            match pos < out_storage.length {
+            let position: u64 = base +| entry_index;
+            match position < out_storage.length {
                 true -> {
-                    out_storage[pos] = |bytes|::lower_hex_digit(nib);
+                    out_storage[position] = |bytes|::lower_hex_digit(nib);
                 },
                 false -> {}
             };
@@ -1089,8 +1089,8 @@ machine snapshot_is_cached(
                 let slice_raw_bytes_3: @[u8] = |pages|::as_slice::<u8>(@ready_spec.run);
                 let slice_bytes_3: @[u8] = @slice_raw_bytes_3[0..|bytes|::min_u64(ready_spec.length, slice_raw_bytes_3.length)];
                 let args: [@[u8]; 3] = ["cat-file", "-e", slice_bytes_3];
-                let env: [@[u8]; 1] = ["GIT_NO_LAZY_FETCH=1"];
-                let outcome_value: |fs_helpers|::CanonicalPathOutcome = blocks? run_git_output(repository, @args[..], @env[..], move ob);
+                let environment: [@[u8]; 1] = ["GIT_NO_LAZY_FETCH=1"];
+                let outcome_value: |fs_helpers|::CanonicalPathOutcome = blocks? run_git_output(repository, @args[..], @environment[..], move ob);
                 |bytes|::buffer_release(move ready_spec);
                 match outcome_value {
                     |fs_helpers|::CanonicalPathOutcome::Ok { buffer as byte_buffer } -> {
@@ -3333,15 +3333,15 @@ machine run_cli_with_repo_mode(
                 has_prs: bool8,
                 prs_slice: @[u8],
                 paths: @|slist|::DynamicStringList,
-                acc: OverlapResultAcc
+                accumulator: OverlapResultAcc
             ) -> OverlapResultAcc
                 terminates?
                 crashes? Trap
                 crashes? Abort
                 reaches |virtual_memory|::OsPageMemory {
                 transition has_prs {
-                    false -> acc,
-                    true -> collect_pr_overlaps(prs_slice, |json|::json_array_first_element(prs_slice), paths, move acc)
+                    false -> accumulator,
+                    true -> collect_pr_overlaps(prs_slice, |json|::json_array_first_element(prs_slice), paths, move accumulator)
                 }
             }
         }
@@ -3351,14 +3351,14 @@ machine run_cli_with_repo_mode(
             elem: |json|::JsonArrayStep,
             now: TimestampNanos,
             target_paths: @|slist|::DynamicStringList,
-            acc: OverlapResultAcc
+            accumulator: OverlapResultAcc
         ) -> OverlapResultAcc
             terminates?
             crashes? Trap
             crashes? Abort
             reaches |virtual_memory|::OsPageMemory {
             transition elem.found && elem.item_end <= array_json.length && elem.item_start < elem.item_end {
-                false -> acc,
+                false -> accumulator,
                 true -> {
                     let obj: @[u8] = @array_json[elem.item_start..elem.item_end];
                     let t_span: |json|::JsonSpan = |json|::find_object_field_raw(obj, "ticket");
@@ -3368,8 +3368,8 @@ machine run_cli_with_repo_mode(
                     );
                     let next_e: |json|::JsonArrayStep = |json|::json_array_element_at(array_json, elem.next_position);
                     let next_acc: OverlapResultAcc = match !is_queue && is_claim_live(obj, now) {
-                        false -> acc,
-                        true -> process_claim_overlap(obj, target_paths, move acc)
+                        false -> accumulator,
+                        true -> process_claim_overlap(obj, target_paths, move accumulator)
                     };
                     collect_claim_overlaps(array_json, next_e, now, target_paths, move next_acc)
                 }
@@ -3378,7 +3378,7 @@ machine run_cli_with_repo_mode(
             machine process_claim_overlap(
                 obj: @[u8],
                 target_paths: @|slist|::DynamicStringList,
-                acc: OverlapResultAcc
+                accumulator: OverlapResultAcc
             ) -> OverlapResultAcc
                 terminates?
                 crashes? Trap
@@ -3386,12 +3386,12 @@ machine run_cli_with_repo_mode(
                 reaches |virtual_memory|::OsPageMemory {
                 let p_span: |json|::JsonSpan = |json|::find_object_field_raw(obj, "paths");
                 transition p_span.found && p_span.start <= p_span.end && p_span.end <= obj.length {
-                    false -> acc,
+                    false -> accumulator,
                     true -> {
                         let c_paths: @[u8] = @obj[p_span.start..p_span.end];
                         let init_hits: |slist|::DynamicStringList = match |slist|::list_allocate() {
                             |slist|::StringListCreateOutcome::Failed -> {
-                                release_acc_local(move acc);
+                                release_acc_local(move accumulator);
                                 crash Trap;
                             },
                             |slist|::StringListCreateOutcome::Ok { list as allocated_list } -> allocated_list
@@ -3405,7 +3405,7 @@ machine run_cli_with_repo_mode(
                         match hit_list.count > 0u64 {
                             false -> {
                                 |slist|::list_release(move hit_list);
-                                acc
+                                accumulator
                             },
                             true -> {
                                 let OverlapResultAcc {
@@ -3414,7 +3414,7 @@ machine run_cli_with_repo_mode(
                                     json_claims_buffer,
                                     json_prs_buffer,
                                     table_rows_buffer
-                                } = move acc;
+                                } = move accumulator;
                                 let filtered_paths_json: |bytes|::DynamicBytes = build_json_string_array(@hit_list);
                                 let slice_raw_bytes_46: @[u8] = |pages|::as_slice::<u8>(@filtered_paths_json.run);
                                 let slice_bytes_46: @[u8] = @slice_raw_bytes_46[0..|bytes|::min_u64(filtered_paths_json.length, slice_raw_bytes_46.length)];
@@ -3444,7 +3444,7 @@ machine run_cli_with_repo_mode(
             }
 
             machine release_acc_local(
-                acc: OverlapResultAcc
+                accumulator: OverlapResultAcc
             )
                 crashes? Trap
                 crashes? Abort
@@ -3455,7 +3455,7 @@ machine run_cli_with_repo_mode(
                     json_claims_buffer,
                     json_prs_buffer,
                     table_rows_buffer
-                } = move acc;
+                } = move accumulator;
                 |bytes|::buffer_release(move json_claims_buffer);
                 |bytes|::buffer_release(move json_prs_buffer);
                 |bytes|::buffer_release(move table_rows_buffer);
@@ -3649,18 +3649,18 @@ machine run_cli_with_repo_mode(
             prs_json: @[u8],
             elem: |json|::JsonArrayStep,
             target_paths: @|slist|::DynamicStringList,
-            acc: OverlapResultAcc
+            accumulator: OverlapResultAcc
         ) -> OverlapResultAcc
             terminates?
             crashes? Trap
             crashes? Abort
             reaches |virtual_memory|::OsPageMemory {
             transition elem.found && elem.item_end <= prs_json.length && elem.item_start < elem.item_end {
-                false -> acc,
+                false -> accumulator,
                 true -> {
                     let pr_obj: @[u8] = @prs_json[elem.item_start..elem.item_end];
                     let next_e: |json|::JsonArrayStep = |json|::json_array_element_at(prs_json, elem.next_position);
-                    let next_acc: OverlapResultAcc = process_pr_overlap(pr_obj, target_paths, move acc);
+                    let next_acc: OverlapResultAcc = process_pr_overlap(pr_obj, target_paths, move accumulator);
                     collect_pr_overlaps(prs_json, next_e, target_paths, move next_acc)
                 }
             }
@@ -3668,7 +3668,7 @@ machine run_cli_with_repo_mode(
             machine process_pr_overlap(
                 pr_obj: @[u8],
                 target_paths: @|slist|::DynamicStringList,
-                acc: OverlapResultAcc
+                accumulator: OverlapResultAcc
             ) -> OverlapResultAcc
                 terminates?
                 crashes? Trap
@@ -3676,12 +3676,12 @@ machine run_cli_with_repo_mode(
                 reaches |virtual_memory|::OsPageMemory {
                 let files_span: |json|::JsonSpan = |json|::find_object_field_raw(pr_obj, "files");
                 transition files_span.found && files_span.start <= files_span.end && files_span.end <= pr_obj.length {
-                    false -> acc,
+                    false -> accumulator,
                     true -> {
                         let files_array: @[u8] = @pr_obj[files_span.start..files_span.end];
                         let init_hits: |slist|::DynamicStringList = match |slist|::list_allocate() {
                             |slist|::StringListCreateOutcome::Failed -> {
-                                release_acc_pr(move acc);
+                                release_acc_pr(move accumulator);
                                 crash Trap;
                             },
                             |slist|::StringListCreateOutcome::Ok { list as allocated_list } -> allocated_list
@@ -3689,7 +3689,7 @@ machine run_cli_with_repo_mode(
                         let init_fjson: |bytes|::DynamicBytes = match |bytes|::buffer_allocate(256u64) {
                             |bytes|::BufferCreateOutcome::Failed -> {
                                 |slist|::list_release(move init_hits);
-                                release_acc_pr(move acc);
+                                release_acc_pr(move accumulator);
                                 crash Trap;
                             },
                             |bytes|::BufferCreateOutcome::Ok { buffer as byte_buffer } -> byte_buffer
@@ -3710,7 +3710,7 @@ machine run_cli_with_repo_mode(
                             false -> {
                                 |bytes|::buffer_release(move filtered_files_json);
                                 |slist|::list_release(move hit_files);
-                                acc
+                                accumulator
                             },
                             true -> {
                                 let OverlapResultAcc {
@@ -3719,7 +3719,7 @@ machine run_cli_with_repo_mode(
                                     json_claims_buffer,
                                     json_prs_buffer,
                                     table_rows_buffer
-                                } = move acc;
+                                } = move accumulator;
                                 let slice_raw_bytes_55: @[u8] = |pages|::as_slice::<u8>(@filtered_files_json.run);
                                 let slice_bytes_55: @[u8] = @slice_raw_bytes_55[0..|bytes|::min_u64(filtered_files_json.length, slice_raw_bytes_55.length)];
                                 let filtered_pr: |bytes|::DynamicBytes = replace_object_field_raw(pr_obj, "files", slice_bytes_55);
@@ -3748,7 +3748,7 @@ machine run_cli_with_repo_mode(
             }
 
             machine release_acc_pr(
-                acc: OverlapResultAcc
+                accumulator: OverlapResultAcc
             )
                 crashes? Trap
                 crashes? Abort
@@ -3759,7 +3759,7 @@ machine run_cli_with_repo_mode(
                     json_claims_buffer,
                     json_prs_buffer,
                     table_rows_buffer
-                } = move acc;
+                } = move accumulator;
                 |bytes|::buffer_release(move json_claims_buffer);
                 |bytes|::buffer_release(move json_prs_buffer);
                 |bytes|::buffer_release(move table_rows_buffer);
@@ -6855,7 +6855,7 @@ machine run_cli_with_repo_mode(
             now: TimestampNanos,
             index: u64,
             remaining: u64,
-            acc: RenewStepAcc
+            accumulator: RenewStepAcc
         ) -> RenewStepAcc
             requires remaining <= tickets.count && index == tickets.count - remaining
             terminates?
@@ -6863,7 +6863,7 @@ machine run_cli_with_repo_mode(
             crashes? Abort
             reaches |virtual_memory|::OsPageMemory {
             transition remaining > 0u64 {
-                false -> acc,
+                false -> accumulator,
                 true -> {
                     let list_raw_text_133: @[u8] = |pages|::as_slice::<u8>(@tickets.text.run);
                     let list_full_text_133: @[u8] = @list_raw_text_133[0..|bytes|::min_u64(tickets.text.length, list_raw_text_133.length)];
@@ -6877,7 +6877,7 @@ machine run_cli_with_repo_mode(
                         lapsed,
                         overlaps_buffer,
                         overlaps_count
-                    } = move acc;
+                    } = move accumulator;
                     let slice_raw_bytes_134: @[u8] = |pages|::as_slice::<u8>(@wc_in.run);
                     let slice_bytes_134: @[u8] = @slice_raw_bytes_134[0..|bytes|::min_u64(wc_in.length, slice_raw_bytes_134.length)];
                     let claims_snap: |bytes|::DynamicBytes = match |bytes|::buffer_append_bytes(alloc_zero_local(4096u64), slice_bytes_134) {
@@ -7024,7 +7024,7 @@ machine run_cli_with_repo_mode(
             ticket: @[u8],
             saved_claim: @[u8],
             now: TimestampNanos,
-            acc: ReviveOverlapAcc
+            accumulator: ReviveOverlapAcc
         ) -> ReviveOverlapAcc
             terminates?
             crashes? Trap
@@ -7035,7 +7035,7 @@ machine run_cli_with_repo_mode(
                 true -> @saved_claim[my_span.start..my_span.end],
                 false -> @saved_claim[0..0]
             };
-            step_claims(claims_array, |json|::json_array_first_element(claims_array), ticket, my_paths, now, move acc)
+            step_claims(claims_array, |json|::json_array_first_element(claims_array), ticket, my_paths, now, move accumulator)
 
             machine step_claims(
                 claims_array: @[u8],
@@ -7043,14 +7043,14 @@ machine run_cli_with_repo_mode(
                 ticket: @[u8],
                 my_paths: @[u8],
                 now: TimestampNanos,
-                acc: ReviveOverlapAcc
+                accumulator: ReviveOverlapAcc
             ) -> ReviveOverlapAcc
                 terminates?
                 crashes? Trap
                 crashes? Abort
                 reaches |virtual_memory|::OsPageMemory {
                 transition elem.found && elem.item_end <= claims_array.length && elem.item_start < elem.item_end {
-                    false -> acc,
+                    false -> accumulator,
                     true -> {
                         let obj: @[u8] = @claims_array[elem.item_start..elem.item_end];
                         let t_span: |json|::JsonSpan = |json|::find_object_field_raw(obj, "ticket");
@@ -7060,7 +7060,7 @@ machine run_cli_with_repo_mode(
                         );
                         let next_e: |json|::JsonArrayStep = |json|::json_array_element_at(claims_array, elem.next_position);
                         let next_acc: ReviveOverlapAcc = match !same_ticket && is_claim_live(obj, now) {
-                            false -> acc,
+                            false -> accumulator,
                             true -> {
                                 let their_span: |json|::JsonSpan = |json|::find_object_field_raw(obj, "paths");
                                 let their_paths: @[u8] = match their_span.found && their_span.start <= their_span.end && their_span.end <= obj.length {
@@ -7068,9 +7068,9 @@ machine run_cli_with_repo_mode(
                                     false -> @obj[0..0]
                                 };
                                 match any_pair_overlaps(my_paths, |json|::json_array_first_element(my_paths), their_paths) {
-                                    false -> acc,
+                                    false -> accumulator,
                                     true -> {
-                                        let ReviveOverlapAcc { work_buffer as ov0, count as ov_cnt } = move acc;
+                                        let ReviveOverlapAcc { work_buffer as ov0, count as ov_cnt } = move accumulator;
                                         let ov1: |bytes|::DynamicBytes = match ov_cnt > 0u64 {
                                             true -> append_raw_ov(move ov0, ","),
                                             false -> ov0
@@ -7252,14 +7252,14 @@ machine run_cli_with_repo_mode(
                 byte_array: @[u8],
                 elem: |json|::JsonArrayStep,
                 ticket: @[u8],
-                acc: ClaimsCopyAcc
+                accumulator: ClaimsCopyAcc
             ) -> ClaimsCopyAcc
                 terminates?
                 crashes? Trap
                 crashes? Abort
                 reaches |virtual_memory|::OsPageMemory {
                 transition elem.found && elem.item_end <= byte_array.length && elem.item_start < elem.item_end {
-                    false -> acc,
+                    false -> accumulator,
                     true -> {
                         let obj: @[u8] = @byte_array[elem.item_start..elem.item_end];
                         let t_span: |json|::JsonSpan = |json|::find_object_field_raw(obj, "ticket");
@@ -7268,9 +7268,9 @@ machine run_cli_with_repo_mode(
                             ticket
                         );
                         let next_acc: ClaimsCopyAcc = match is_match {
-                            true -> acc,
+                            true -> accumulator,
                             false -> {
-                                let ClaimsCopyAcc { work_buffer, has_any } = move acc;
+                                let ClaimsCopyAcc { work_buffer, has_any } = move accumulator;
                                 let buffer_step_1: |bytes|::DynamicBytes = match has_any {
                                     true -> append_raw_rv(move work_buffer, ","),
                                     false -> work_buffer

@@ -160,15 +160,15 @@ machine profile_fixture(
 
 machine linear(
     input: @mutable ProfileFixture,
-    i: u64
+    index: u64
 )
-    requires i <= 47
-    terminates by 47 - i {
-    input.offsets[i] = i;
-    transition i < 47 {
+    requires index <= 47
+    terminates by 47 - index {
+    input.offsets[index] = index;
+    transition index < 47 {
         true -> {
-            input.targets[i] = i + 1;
-            linear(input, i + 1)
+            input.targets[index] = index + 1;
+            linear(input, index + 1)
         },
         false -> {
             input.offsets[48] = 47;
@@ -231,26 +231,26 @@ machine check_profile(
 
 machine extend_chain(
     input: @mutable ProfileFixture,
-    i: u64
+    index: u64
 )
-    requires i >= 2 && i <= 20
-    terminates by 20 - i {
-    transition i < 20 {
+    requires index >= 2 && index <= 20
+    terminates by 20 - index {
+    transition index < 20 {
         true -> {
-            let slot: u64 = 2 * i;
+            let slot: u64 = 2 * index;
             input.operations[slot] = |al|::PayloadOperation {
                 machine_id: 3,
                 position: 6 + slot,
-                place_id: 200 + i,
+                place_id: 200 + index,
                 action: |al|::PayloadAction::Local
             };
             input.operations[slot + 1] = |al|::PayloadOperation {
                 machine_id: 3,
                 position: 7 + slot,
-                place_id: 200 + i,
-                action: store(199 + i, true)
+                place_id: 200 + index,
+                action: store(199 + index, true)
             };
-            extend_chain(input, i + 1)
+            extend_chain(input, index + 1)
         },
         false -> {}
     }
@@ -274,34 +274,34 @@ public machine test_storage_observation_positions_and_projections()
     satisfies AccessLifecyclesTests::run
     crashes? Trap
     reaches none {
-    mutable f: ProfileFixture = profile_fixture();
+    mutable field_value: ProfileFixture = profile_fixture();
     // The profile result is needed until the local store, the supplied
     // extent until the move. Writes to either source after use are harmless.
-    f.writes[0] = write(10, 200, 0, 0);
-    f.writes[1] = write(10, 100, 0, 0);
-    require_true(check_profile(@f) == |al|::STATUS_OK);
-    f.writes[0].index = 7;
-    require_true(check_profile(@f) == |al|::STATUS_ERR_STORAGE_CHANGED);
-    f.writes[0] = write(6, 100, 4, 1);
-    require_true(check_profile(@f) == |al|::STATUS_OK);
-    f.writes[0] = write(6, 100, 0, 1);
-    require_true(check_profile(@f) == |al|::STATUS_ERR_STORAGE_CHANGED);
-    f.writes[0] = write(10, 101, 4, 1);
-    require_true(check_profile(@f) == |al|::STATUS_OK);
-    f.writes[0] = write(10, 101, 3, 1);
-    require_true(check_profile(@f) == |al|::STATUS_ERR_STORAGE_CHANGED);
-    f.writes[0] = write(10, 101, 4, 1);
-    f.mask[0] = 255;
-    require_true(check_profile(@f) == |al|::STATUS_ERR_STORAGE_CHANGED);
+    field_value.writes[0] = write(10, 200, 0, 0);
+    field_value.writes[1] = write(10, 100, 0, 0);
+    require_true(check_profile(@field_value) == |al|::STATUS_OK);
+    field_value.writes[0].index = 7;
+    require_true(check_profile(@field_value) == |al|::STATUS_ERR_STORAGE_CHANGED);
+    field_value.writes[0] = write(6, 100, 4, 1);
+    require_true(check_profile(@field_value) == |al|::STATUS_OK);
+    field_value.writes[0] = write(6, 100, 0, 1);
+    require_true(check_profile(@field_value) == |al|::STATUS_ERR_STORAGE_CHANGED);
+    field_value.writes[0] = write(10, 101, 4, 1);
+    require_true(check_profile(@field_value) == |al|::STATUS_OK);
+    field_value.writes[0] = write(10, 101, 3, 1);
+    require_true(check_profile(@field_value) == |al|::STATUS_ERR_STORAGE_CHANGED);
+    field_value.writes[0] = write(10, 101, 4, 1);
+    field_value.mask[0] = 255;
+    require_true(check_profile(@field_value) == |al|::STATUS_ERR_STORAGE_CHANGED);
 
     // Ten segments cross one owned move without a fixed projection buffer.
-    f = profile_fixture();
-    f.installed_calls[0].supplied_storage_path_len = 10;
-    f.arguments[0].path_start = 1;
-    f.arguments[0].path_len = 9;
-    require_true(check_profile(@f) == |al|::STATUS_OK);
-    f.arguments[0].path_start = 2;
-    require_true(check_profile(@f) == |al|::STATUS_ERR_EXTENT_MISMATCH);
+    field_value = profile_fixture();
+    field_value.installed_calls[0].supplied_storage_path_len = 10;
+    field_value.arguments[0].path_start = 1;
+    field_value.arguments[0].path_len = 9;
+    require_true(check_profile(@field_value) == |al|::STATUS_OK);
+    field_value.arguments[0].path_start = 2;
+    require_true(check_profile(@field_value) == |al|::STATUS_ERR_EXTENT_MISMATCH);
 }
 
 public machine test_profile_binding_and_traces()
@@ -589,38 +589,38 @@ machine fill_view_rows(
     plans: @mutable [|al|::AccessLifecyclePlanRow],
     sites: @mutable [|al|::LifecycleCallSiteRow],
     fixture: @ProfileFixture,
-    i: u64
+    index: u64
 )
     requires types.length == 40 && fields.length == 40
-    requires plans.length == 44 && sites.length == 80 && i <= 40
-    terminates by 40 - i {
-    transition i < 40 {
+    requires plans.length == 44 && sites.length == 80 && index <= 40
+    terminates by 40 - index {
+    transition index < 40 {
         true -> {
-            let id: u32 = (1000u64 + i) as u32;
-            types[i].type_id = id;
-            types[i].shape = |vc|::VC_SHAPE_RECORD;
-            types[i].fields_start = i;
-            types[i].fields_len = 1;
-            match i == 0 {
+            let id: u32 = (1000u64 + index) as u32;
+            types[index].type_id = id;
+            types[index].shape = |vc|::VC_SHAPE_RECORD;
+            types[index].fields_start = index;
+            types[index].fields_len = 1;
+            match index == 0 {
                 true -> {
-                    fields[i].field_kind = |vc|::VC_FIELD_INT;
+                    fields[index].field_kind = |vc|::VC_FIELD_INT;
                 },
                 false -> {
-                    fields[i].field_kind = |vc|::VC_FIELD_STRUCTURAL;
-                    fields[i].nested_type = (999u64 + i) as u32;
+                    fields[index].field_kind = |vc|::VC_FIELD_STRUCTURAL;
+                    fields[index].nested_type = (999u64 + index) as u32;
                 }
             };
-            let rev: u64 = 39 - i;
+            let rev: u64 = 39 - index;
             plans[rev] = fixture.plan;
-            plans[rev].boundary_id = 100 + i;
+            plans[rev].boundary_id = 100 + index;
             plans[rev].schema_type_id = id;
             plans[rev].policy_allowed = true;
             plans[rev].catalog_present = true;
-            sites[i] = fixture.site;
-            sites[i].boundary_id = 100 + i;
-            sites[i + 40] = sites[i];
-            sites[i + 40].call_position_id = 13;
-            fill_view_rows(types, fields, plans, sites, fixture, i + 1)
+            sites[index] = fixture.site;
+            sites[index].boundary_id = 100 + index;
+            sites[index + 40] = sites[index];
+            sites[index + 40].call_position_id = 13;
+            fill_view_rows(types, fields, plans, sites, fixture, index + 1)
         },
         false -> {}
     }
@@ -727,14 +727,14 @@ public machine test_settlement_checks_schema_graph()
 machine fill_er_boundaries_48(
     boundaries: @mutable [|al|::EmptyReleaseBoundaryRow],
     reached_sorted: @mutable [u64],
-    i: u64
+    index: u64
 )
-    requires i <= 48u64 && boundaries.length >= 48u64 && reached_sorted.length >= 48u64
-    terminates by 48u64 - i {
-    transition i < 48u64 {
+    requires index <= 48u64 && boundaries.length >= 48u64 && reached_sorted.length >= 48u64
+    terminates by 48u64 - index {
+    transition index < 48u64 {
         true -> {
-            let bid: u64 = 200u64 + i;
-            let phase: u64 = i % 4u64;
+            let bid: u64 = 200u64 + index;
+            let phase: u64 = index % 4u64;
             let exec: u64 = match phase == 3u64 {
                 true -> |al|::CHECKED_EXECUTION_OTHER,
                 _ ->
@@ -747,7 +747,7 @@ machine fill_er_boundaries_48(
                             }
                     }
             };
-            boundaries[i] = |al|::EmptyReleaseBoundaryRow {
+            boundaries[index] = |al|::EmptyReleaseBoundaryRow {
                 boundary_id: bid,
                 declared: true,
                 execution_kind: exec,
@@ -755,24 +755,24 @@ machine fill_er_boundaries_48(
                 policy_allowed: true,
                 catalog_present: true
             };
-            reached_sorted[i] = bid;
-            fill_er_boundaries_48(boundaries, reached_sorted, i + 1u64)
+            reached_sorted[index] = bid;
+            fill_er_boundaries_48(boundaries, reached_sorted, index + 1u64)
         },
         _ -> {}
     }
 }
 
 machine fill_er_reached_96_perm(
-    dst: @mutable [u64],
-    i: u64
+    destination: @mutable [u64],
+    index: u64
 )
-    requires i <= 96u64 && dst.length >= 96u64
-    terminates by 96u64 - i {
-    transition i < 96u64 {
+    requires index <= 96u64 && destination.length >= 96u64
+    terminates by 96u64 - index {
+    transition index < 96u64 {
         true -> {
-            let rev: u64 = 47u64 - (i % 48u64);
-            dst[i] = 200u64 + rev;
-            fill_er_reached_96_perm(dst, i + 1u64)
+            let rev: u64 = 47u64 - (index % 48u64);
+            destination[index] = 200u64 + rev;
+            fill_er_reached_96_perm(destination, index + 1u64)
         },
         _ -> {}
     }
@@ -780,15 +780,15 @@ machine fill_er_reached_96_perm(
 
 machine fill_accessors_40(
     rows: @mutable [|al|::GeneratedAccessorRow],
-    i: u64
+    index: u64
 )
-    requires i <= 40u64 && rows.length >= 40u64
-    terminates by 40u64 - i {
-    transition i < 40u64 {
+    requires index <= 40u64 && rows.length >= 40u64
+    terminates by 40u64 - index {
+    transition index < 40u64 {
         true -> {
-            let rev: u64 = 39u64 - i;
+            let rev: u64 = 39u64 - index;
             let kind: u64 = (rev % 4u64) + 1u64;
-            rows[i] = |al|::GeneratedAccessorRow {
+            rows[index] = |al|::GeneratedAccessorRow {
                 boundary_id: 500u64 + rev,
                 demand_valid: true,
                 accessor_kind: kind,
@@ -798,39 +798,39 @@ machine fill_accessors_40(
                 policy_allowed: true,
                 catalog_present: true
             };
-            fill_accessors_40(rows, i + 1u64)
+            fill_accessors_40(rows, index + 1u64)
         },
         _ -> {}
     }
 }
 
 machine fill_already_settled_16(
-    dst: @mutable [u64],
-    i: u64
+    destination: @mutable [u64],
+    index: u64
 )
-    requires i <= 16u64 && dst.length >= 16u64
-    terminates by 16u64 - i {
-    transition i < 16u64 {
+    requires index <= 16u64 && destination.length >= 16u64
+    terminates by 16u64 - index {
+    transition index < 16u64 {
         true -> {
             // Unsorted already-settled boundaries 515..500 (leaves 516..539 = 24 unsettled).
-            dst[i] = 515u64 - i;
-            fill_already_settled_16(dst, i + 1u64)
+            destination[index] = 515u64 - index;
+            fill_already_settled_16(destination, index + 1u64)
         },
         _ -> {}
     }
 }
 
 machine fill_acc_reached_80(
-    dst: @mutable [u64],
-    i: u64
+    destination: @mutable [u64],
+    index: u64
 )
-    requires i <= 80u64 && dst.length >= 80u64
-    terminates by 80u64 - i {
-    transition i < 80u64 {
+    requires index <= 80u64 && destination.length >= 80u64
+    terminates by 80u64 - index {
+    transition index < 80u64 {
         true -> {
             // First 24 entries hit all 24 unsettled accessors 516..539 -> triggers early exit!
-            dst[i] = 516u64 + (i % 24u64);
-            fill_acc_reached_80(dst, i + 1u64)
+            destination[index] = 516u64 + (index % 24u64);
+            fill_acc_reached_80(destination, index + 1u64)
         },
         _ -> {}
     }

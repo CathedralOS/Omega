@@ -244,7 +244,7 @@ public machine test_aggregate_sum_layouts_and_unwind(
         |geom|::slice_range(0u64, 0u64),
         |geom|::slice_range(0u64, 0u64)
     ];
-    let r0: |agg|::ConventionalSumLayoutHeader = |agg|::evaluate_conventional_sum_layout(
+    let first_value: |agg|::ConventionalSumLayoutHeader = |agg|::evaluate_conventional_sum_layout(
         @no_common[..],
         @two_empty[..],
         @no_case_fields[..],
@@ -256,9 +256,9 @@ public machine test_aggregate_sum_layouts_and_unwind(
         @mutable bufs.out_common_fields[..],
         @mutable bufs.out_case_fields[..]
     );
-    assert_true(r0.error == |agg|::AGG_LAYOUT_OK);
-    assert_true(|voc|::shape_eq(r0.shape, |voc|::shape_integer(4u32, 4u16)));
-    assert_true(r0.tag_byte_offset == 0u32 && r0.payload_byte_offset == 4u32 && r0.case_count == 2u64);
+    assert_true(first_value.error == |agg|::AGG_LAYOUT_OK);
+    assert_true(|voc|::shape_eq(first_value.shape, |voc|::shape_integer(4u32, 4u16)));
+    assert_true(first_value.tag_byte_offset == 0u32 && first_value.payload_byte_offset == 4u32 && first_value.case_count == 2u64);
 
     // Mixed record-sum: common u8 at 4, payload base aligned to 8, total size 16, align 8.
     let common1: [|voc|::ValueShape; 1] = [|voc|::shape_integer(1u32, 1u16)];
@@ -270,7 +270,7 @@ public machine test_aggregate_sum_layouts_and_unwind(
         |geom|::slice_range(0u64, 1u64),
         |geom|::slice_range(1u64, 1u64)
     ];
-    let r1: |agg|::ConventionalSumLayoutHeader = |agg|::evaluate_conventional_sum_layout(
+    let second_value: |agg|::ConventionalSumLayoutHeader = |agg|::evaluate_conventional_sum_layout(
         @common1[..],
         @case_ranges[..],
         @case_shapes[..],
@@ -282,12 +282,12 @@ public machine test_aggregate_sum_layouts_and_unwind(
         @mutable bufs.out_common_fields[..],
         @mutable bufs.out_case_fields[..]
     );
-    assert_true(r1.error == |agg|::AGG_LAYOUT_OK);
+    assert_true(second_value.error == |agg|::AGG_LAYOUT_OK);
     assert_true(bufs.out_common_fields[0u64].byte_offset == 4u32);
-    assert_true(r1.payload_byte_offset == 8u32);
+    assert_true(second_value.payload_byte_offset == 8u32);
     assert_true(bufs.out_case_fields[0u64].byte_offset == 8u32);
     assert_true(bufs.out_case_fields[1u64].byte_offset == 8u32);
-    assert_true(|voc|::shape_eq(r1.shape, |voc|::shape_integer(16u32, 8u16)));
+    assert_true(|voc|::shape_eq(second_value.shape, |voc|::shape_integer(16u32, 8u16)));
 
     // Empty case set rejected.
     let zero_cases: [|geom|::U64SliceRange; 0] = [];
@@ -317,12 +317,12 @@ public machine test_aggregate_sum_layouts_and_unwind(
 
     // Frame unwind step tracking & frameless detection.
     mutable steps: [|fu|::FrameProtocolStep; 4];
-    let p0: |fu|::PushStepResult = |fu|::push_frame_protocol_step(@mutable steps[..], 0u64, 4u64, |fu|::effect_unchanged());
-    assert_true(p0.ok && p0.next_len == 1u64);
+    let first_param: |fu|::PushStepResult = |fu|::push_frame_protocol_step(@mutable steps[..], 0u64, 4u64, |fu|::effect_unchanged());
+    assert_true(first_param.ok && first_param.next_len == 1u64);
     assert_true(|fu|::unwind_is_frameless(@steps[0u64..1u64]));
     assert_true(|fu|::unwind_sequence_byte_count(@steps[0u64..1u64]) == 4u32);
-    let p1: |fu|::PushStepResult = |fu|::push_frame_protocol_step(@mutable steps[..], 1u64, 8u64, |fu|::effect_adjust_stack(32u32));
-    assert_true(p1.ok && p1.next_len == 2u64);
+    let second_param: |fu|::PushStepResult = |fu|::push_frame_protocol_step(@mutable steps[..], 1u64, 8u64, |fu|::effect_adjust_stack(32u32));
+    assert_true(second_param.ok && second_param.next_len == 2u64);
     assert_true(!|fu|::unwind_is_frameless(@steps[0u64..2u64]));
     assert_true(|fu|::unwind_sequence_byte_count(@steps[0u64..2u64]) == 8u32);
     let push_eff: |fu|::FrameProtocolEffect = |fu|::effect_push_pop_register(|na|::reg_x86_gpr(3u8));
@@ -1695,12 +1695,12 @@ public machine test_terminal_layout_and_borrowed_storage(
     satisfies CallingConventionsTests::run
     crashes? Trap {
     // 1. Align-up power-of-two fast path, non-power-of-two fallback, and overflow checks.
-    let a1: |voc|::OptU32 = |tl|::checked_align_up_u32(13u32, 8u32);
+    let second_arg: |voc|::OptU32 = |tl|::checked_align_up_u32(13u32, 8u32);
     let a2: |voc|::OptU32 = |tl|::checked_align_up_u32(16u32, 8u32);
     let a3: |voc|::OptU32 = |tl|::checked_align_up_u32(13u32, 6u32);
     let a4: |voc|::OptU32 = |tl|::checked_align_up_u32(4294967292u32, 8u32);
     let a5: |voc|::OptU32 = |tl|::checked_align_up_u32(5u32, 0u32);
-    assert_true(a1.some && a1.value == 16u32);
+    assert_true(second_arg.some && second_arg.value == 16u32);
     assert_true(a2.some && a2.value == 16u32);
     assert_true(a3.some && a3.value == 18u32);
     assert_true(!a4.some && !a5.some);
@@ -2029,11 +2029,11 @@ public machine test_boundary_application_telescopes_projection_and_callbacks(
     let op1: |voc|::OptU32 = |ba|::projection_operand_for_formal(@proj_rows[..], 1u32);
     assert_true(op1.some && op1.value == 2u32);
     assert_true(!|ba|::projection_operand_for_formal(@proj_rows[..], 3u32).some);
-    let p0: |tl|::OptU64Idx = |ba|::projection_parameter_ordinal(proj, 0u32);
-    let p1: |tl|::OptU64Idx = |ba|::projection_parameter_ordinal(proj, 1u32);
+    let first_param: |tl|::OptU64Idx = |ba|::projection_parameter_ordinal(proj, 0u32);
+    let second_param: |tl|::OptU64Idx = |ba|::projection_parameter_ordinal(proj, 1u32);
     let p2: |tl|::OptU64Idx = |ba|::projection_parameter_ordinal(proj, 2u32);
     let p3: |tl|::OptU64Idx = |ba|::projection_parameter_ordinal(proj, 3u32);
-    assert_true(p0.some && p0.value == 0u64 && p1.some && p1.value == 1u64 && !p2.some && p3.some && p3.value == 2u64);
+    assert_true(first_param.some && first_param.value == 0u64 && second_param.some && second_param.value == 1u64 && !p2.some && p3.some && p3.value == 2u64);
 
     assert_true(|ba|::validate_native_call_projection(@proj_rows[..], 3u64, true, 3u32, @mutable seen_s[..]).error == |ba|::BA_ERR_DISPATCH_OUT_OF_RANGE);
     assert_true(|ba|::validate_native_call_projection(@proj_rows[0u64..3u64], 3u64, true, 1u32, @mutable seen_s[..]).error == |ba|::BA_ERR_MISSING_SEMANTIC_FORMAL);
@@ -2658,12 +2658,12 @@ public machine test_wired_all_calling_conventions_entrypoints(
     let empty_regs: [|na|::MachineRegister; 0] = [];
     let mset: |voc|::MachineStateSet = |cc_ep|::cc_machine_state_for_registers(@empty_regs[..]);
     assert_true(mset.bits == 0u16);
-    let arr: |pe|::PhysicalArrival = |cc_ep|::cc_physical_arrival(1u8);
-    assert_true(arr.valid && arr.parameter_count == 2u8);
-    let r0: |na|::MachineRegister = |na|::MachineRegister { wire_class: |na|::REG_CLASS_X86_GPR, index: 0u8 };
-    let r1: |na|::MachineRegister = |na|::MachineRegister { wire_class: |na|::REG_CLASS_X86_GPR, index: 1u8 };
-    assert_true(|cc_ep|::cc_reg_eq(r0, r0));
-    assert_true(!|cc_ep|::cc_reg_eq(r0, r1));
+    let array: |pe|::PhysicalArrival = |cc_ep|::cc_physical_arrival(1u8);
+    assert_true(array.valid && array.parameter_count == 2u8);
+    let first_register: |na|::MachineRegister = |na|::MachineRegister { wire_class: |na|::REG_CLASS_X86_GPR, index: 0u8 };
+    let second_register: |na|::MachineRegister = |na|::MachineRegister { wire_class: |na|::REG_CLASS_X86_GPR, index: 1u8 };
+    assert_true(|cc_ep|::cc_reg_eq(first_register, first_register));
+    assert_true(!|cc_ep|::cc_reg_eq(first_register, second_register));
 }
 
 machine fill_nested_boundary_wrappers(
@@ -2742,39 +2742,39 @@ public machine test_boundary_values_unbounded_walk_scratch_exceeds_legacy_nestin
 
 machine init_68_mixed_sum_fields(
     fields: @mutable [|tl|::StructuralFieldDecl],
-    idx: u64
+    index: u64
 )
-    requires fields.length == 68u64 && idx <= 68u64
-    terminates by 68u64 - idx {
-    transition idx < 68u64 {
+    requires fields.length == 68u64 && index <= 68u64
+    terminates by 68u64 - index {
+    transition index < 68u64 {
         false -> {},
         true -> {
-            mutable f: |tl|::StructuralFieldDecl = |tl|::empty_field(1000u64 + idx, |tl|::FIELD_KIND_SCALAR);
-            f.scalar = match idx < 20u64 {
+            mutable field: |tl|::StructuralFieldDecl = |tl|::empty_field(1000u64 + index, |tl|::FIELD_KIND_SCALAR);
+            field.scalar = match index < 20u64 {
                 true -> |tl|::scalar_spec_int(64u16, false),
                 false -> |tl|::scalar_spec_int(32u16, false)
             };
-            fields[idx] = f;
-            init_68_mixed_sum_fields(fields, idx + 1u64)
+            fields[index] = field;
+            init_68_mixed_sum_fields(fields, index + 1u64)
         }
     }
 }
 
 machine init_24_mixed_sum_cases(
     cases: @mutable [|tl|::StructuralCaseDecl],
-    idx: u64
+    index: u64
 )
-    requires cases.length == 24u64 && idx <= 24u64
-    terminates by 24u64 - idx {
-    transition idx < 24u64 {
+    requires cases.length == 24u64 && index <= 24u64
+    terminates by 24u64 - index {
+    transition index < 24u64 {
         false -> {},
         true -> {
-            cases[idx] = |tl|::StructuralCaseDecl {
-                case_id: 200u64 + idx,
-                field_start: 20u64 + idx * 2u64,
+            cases[index] = |tl|::StructuralCaseDecl {
+                case_id: 200u64 + index,
+                field_start: 20u64 + index * 2u64,
                 field_len: 2u64
             };
-            init_24_mixed_sum_cases(cases, idx + 1u64)
+            init_24_mixed_sum_cases(cases, index + 1u64)
         }
     }
 }
@@ -2997,136 +2997,136 @@ public machine test_heapsort_canonicalization_and_large_telescopes(
     verify_closed48(@sem48[..], 0u64);
 
     machine fill_regs48(
-        dst: @mutable [|na|::MachineRegister],
-        idx: u64
+        destination: @mutable [|na|::MachineRegister],
+        index: u64
     )
-        requires dst.length == 48u64 && idx <= 48u64
-        terminates by 48u64 - idx {
-        match idx < 48u64 {
+        requires destination.length == 48u64 && index <= 48u64
+        terminates by 48u64 - index {
+        match index < 48u64 {
             true -> {
-                let reg_idx: u8 = match idx < 32u64 {
-                    true -> (31u64 - idx) as u8,
-                    _ -> (idx - 32u64) as u8
+                let reg_idx: u8 = match index < 32u64 {
+                    true -> (31u64 - index) as u8,
+                    _ -> (index - 32u64) as u8
                 };
-                dst[idx] = |na|::reg_alpha(reg_idx);
-                fill_regs48(dst, idx + 1u64)
+                destination[index] = |na|::reg_alpha(reg_idx);
+                fill_regs48(destination, index + 1u64)
             },
             _ -> {}
         }
     }
 
     machine verify_regs32(
-        src: @[|na|::MachineRegister],
-        idx: u64
+        source: @[|na|::MachineRegister],
+        index: u64
     )
-        requires src.length == 48u64 && idx <= 32u64
-        terminates by 32u64 - idx
+        requires source.length == 48u64 && index <= 32u64
+        terminates by 32u64 - index
         crashes? Trap {
-        match idx < 32u64 {
+        match index < 32u64 {
             true -> {
-                assert_true(|voc|::reg_eq(src[idx], |na|::reg_alpha(idx as u8)));
-                verify_regs32(src, idx + 1u64)
+                assert_true(|voc|::reg_eq(source[index], |na|::reg_alpha(index as u8)));
+                verify_regs32(source, index + 1u64)
             },
             _ -> {}
         }
     }
 
     machine fill_locs48(
-        dst: @mutable [|voc|::ValueLocation],
-        idx: u64
+        destination: @mutable [|voc|::ValueLocation],
+        index: u64
     )
-        requires dst.length == 48u64 && idx <= 48u64
-        terminates by 48u64 - idx {
-        match idx < 48u64 {
+        requires destination.length == 48u64 && index <= 48u64
+        terminates by 48u64 - index {
+        match index < 48u64 {
             true -> {
-                let off: u32 = ((47u64 - idx) * 8u64) as u32;
-                dst[idx] = |voc|::loc_stack(off, off, 8u32, 8u16);
-                fill_locs48(dst, idx + 1u64)
+                let offset: u32 = ((47u64 - index) * 8u64) as u32;
+                destination[index] = |voc|::loc_stack(offset, offset, 8u32, 8u16);
+                fill_locs48(destination, index + 1u64)
             },
             _ -> {}
         }
     }
 
     machine verify_locs48(
-        src: @[|voc|::ValueLocation],
-        idx: u64
+        source: @[|voc|::ValueLocation],
+        index: u64
     )
-        requires src.length == 48u64 && idx <= 48u64
-        terminates by 48u64 - idx
+        requires source.length == 48u64 && index <= 48u64
+        terminates by 48u64 - index
         crashes? Trap {
-        match idx < 48u64 {
+        match index < 48u64 {
             true -> {
-                assert_true(src[idx].value_byte_offset == ((idx * 8u64) as u32));
-                verify_locs48(src, idx + 1u64)
+                assert_true(source[index].value_byte_offset == ((index * 8u64) as u32));
+                verify_locs48(source, index + 1u64)
             },
             _ -> {}
         }
     }
 
     machine fill_cb_rows48(
-        dst: @mutable [|pi|::CallbackMatRef],
-        idx: u64
+        destination: @mutable [|pi|::CallbackMatRef],
+        index: u64
     )
-        requires dst.length == 48u64 && idx <= 48u64
-        terminates by 48u64 - idx {
-        match idx < 48u64 {
+        requires destination.length == 48u64 && index <= 48u64
+        terminates by 48u64 - index {
+        match index < 48u64 {
             true -> {
-                dst[idx] = |pi|::CallbackMatRef {
-                    binder: 47u64 - idx,
+                destination[index] = |pi|::CallbackMatRef {
+                    binder: 47u64 - index,
                     place_kind: |pi|::NATIVE_PLACE_PARAM,
                     parameter: 0u64,
                     layout: 0u64,
                     field_path: |pi|::SliceRange { start: 0u64, end: 0u64 }
                 };
-                fill_cb_rows48(dst, idx + 1u64)
+                fill_cb_rows48(destination, index + 1u64)
             },
             _ -> {}
         }
     }
 
     machine verify_cb_rows48(
-        src: @[|pi|::CallbackMatRef],
-        idx: u64
+        source: @[|pi|::CallbackMatRef],
+        index: u64
     )
-        requires src.length == 48u64 && idx <= 48u64
-        terminates by 48u64 - idx
+        requires source.length == 48u64 && index <= 48u64
+        terminates by 48u64 - index
         crashes? Trap {
-        match idx < 48u64 {
+        match index < 48u64 {
             true -> {
-                assert_true(src[idx].binder == idx);
-                verify_cb_rows48(src, idx + 1u64)
+                assert_true(source[index].binder == index);
+                verify_cb_rows48(source, index + 1u64)
             },
             _ -> {}
         }
     }
 
     machine fill_sem48(
-        dst: @mutable [|ba|::NativeParamGeometry],
-        idx: u64
+        destination: @mutable [|ba|::NativeParamGeometry],
+        index: u64
     )
-        requires dst.length == 48u64 && idx <= 48u64
-        terminates by 48u64 - idx {
-        match idx < 48u64 {
+        requires destination.length == 48u64 && index <= 48u64
+        terminates by 48u64 - index {
+        match index < 48u64 {
             true -> {
-                let ord: u32 = (47u64 - idx) as u32;
-                dst[idx] = |ba|::semantic_param(idx + 1u64, ord, ord, 0u16);
-                fill_sem48(dst, idx + 1u64)
+                let ord: u32 = (47u64 - index) as u32;
+                destination[index] = |ba|::semantic_param(index + 1u64, ord, ord, 0u16);
+                fill_sem48(destination, index + 1u64)
             },
             _ -> {}
         }
     }
 
     machine verify_closed48(
-        src: @[|ba|::NativeParamGeometry],
-        idx: u64
+        source: @[|ba|::NativeParamGeometry],
+        index: u64
     )
-        requires src.length == 48u64 && idx <= 48u64
-        terminates by 48u64 - idx
+        requires source.length == 48u64 && index <= 48u64
+        terminates by 48u64 - index
         crashes? Trap {
-        match idx < 48u64 {
+        match index < 48u64 {
             true -> {
-                assert_true((src[idx].native_ordinal as u64) == idx);
-                verify_closed48(src, idx + 1u64)
+                assert_true((source[index].native_ordinal as u64) == index);
+                verify_closed48(source, index + 1u64)
             },
             _ -> {}
         }

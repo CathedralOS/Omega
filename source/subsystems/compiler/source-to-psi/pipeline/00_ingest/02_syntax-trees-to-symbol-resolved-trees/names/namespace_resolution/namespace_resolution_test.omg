@@ -467,18 +467,18 @@ public machine test_single_pass_lexical_requirement_lookup()
 public machine test_in_place_scope_extension_and_realization_validation()
     satisfies Stage02NamespaceResolutionTests::run
     crashes? Trap {
-    mutable buf: [|brl|::ScopeBinderRow; 4];
-    buf[0u64] = |brl|::ScopeBinderRow { symbol: 1u32, name_hash: 100u64 };
+    mutable buffer: [|brl|::ScopeBinderRow; 4];
+    buffer[0u64] = |brl|::ScopeBinderRow { symbol: 1u32, name_hash: 100u64 };
     mutable inherited: [|brl|::ScopeBinderRow; 3];
     inherited[0u64] = |brl|::ScopeBinderRow { symbol: 2u32, name_hash: 100u64 }; // shadowed by initial prefix
     inherited[1u64] = |brl|::ScopeBinderRow { symbol: 3u32, name_hash: 200u64 };
     inherited[2u64] = |brl|::ScopeBinderRow { symbol: 4u32, name_hash: 300u64 };
 
-    let final_len: u64 = |brl|::extend_declaration_type_scope_in_place(@mutable buf[..], 1u64, @inherited[..]);
+    let final_len: u64 = |brl|::extend_declaration_type_scope_in_place(@mutable buffer[..], 1u64, @inherited[..]);
     assert_equal_u32(final_len as u32, 3u32);
-    assert_equal_u32(buf[0u64].symbol, 1u32);
-    assert_equal_u32(buf[1u64].symbol, 3u32);
-    assert_equal_u32(buf[2u64].symbol, 4u32);
+    assert_equal_u32(buffer[0u64].symbol, 1u32);
+    assert_equal_u32(buffer[1u64].symbol, 3u32);
+    assert_equal_u32(buffer[2u64].symbol, 4u32);
 
     // Realization validation: matching provisional & retained passes; mismatched refuses.
     let ok: |brl|::RealizationCheckResult = |brl|::validate_owned_conformance_realization(true, true, true, 50u32, 50u32, true);
@@ -586,16 +586,16 @@ public machine test_indexed_scope_merge_attached_targets_and_self_chain_scaling(
     assert_true(!|entry|::namespace_resolution_build_data_field_type_index(@fields[..], @mutable field_slots[0u64..60u64]));
 
     machine dirty_fill_u64(
-        buf: @mutable [u64],
-        idx: u64
+        buffer: @mutable [u64],
+        index: u64
     )
-        requires idx <= buf.length
-        terminates by buf.length - idx {
-        transition idx < buf.length {
+        requires index <= buffer.length
+        terminates by buffer.length - index {
+        transition index < buffer.length {
             false -> {},
             true -> {
-                buf[idx] = 55555u64;
-                dirty_fill_u64(buf, idx + 1u64)
+                buffer[index] = 55555u64;
+                dirty_fill_u64(buffer, index + 1u64)
             }
         }
     }
@@ -603,69 +603,69 @@ public machine test_indexed_scope_merge_attached_targets_and_self_chain_scaling(
     machine fill_scope_params(
         locs: @mutable [|declaration_and_trait_scopes|::ScopedTypeParameterRow],
         owns: @mutable [|declaration_and_trait_scopes|::ScopedTypeParameterRow],
-        idx: u64
+        index: u64
     )
-        requires locs.length == 61u64 && owns.length == 61u64 && idx <= 61u64
-        terminates by 61u64 - idx {
-        transition idx < 61u64 {
+        requires locs.length == 61u64 && owns.length == 61u64 && index <= 61u64
+        terminates by 61u64 - index {
+        transition index < 61u64 {
             false -> {},
             true -> {
-                let id_u32: u32 = idx as u32;
-                locs[idx] = |declaration_and_trait_scopes|::ScopedTypeParameterRow { symbol: 100u32 + id_u32, name_hash: 1000u64 + idx };
-                let owner_hash: u64 = match idx < 31u64 {
-                    true -> 1000u64 + idx * 2u64,
-                    false -> 2000u64 + idx
+                let id_u32: u32 = index as u32;
+                locs[index] = |declaration_and_trait_scopes|::ScopedTypeParameterRow { symbol: 100u32 + id_u32, name_hash: 1000u64 + index };
+                let owner_hash: u64 = match index < 31u64 {
+                    true -> 1000u64 + index * 2u64,
+                    false -> 2000u64 + index
                 };
-                owns [idx] = |declaration_and_trait_scopes|::ScopedTypeParameterRow { symbol: 500u32 + id_u32, name_hash: owner_hash };
-                fill_scope_params(locs, owns, idx + 1u64)
+                owns [index] = |declaration_and_trait_scopes|::ScopedTypeParameterRow { symbol: 500u32 + id_u32, name_hash: owner_hash };
+                fill_scope_params(locs, owns, index + 1u64)
             }
         }
     }
 
     machine verify_scope_parity(
-        a: @[|declaration_and_trait_scopes|::ScopedTypeParameterRow],
-        b: @[|declaration_and_trait_scopes|::ScopedTypeParameterRow],
-        idx: u64
+        left_slice: @[|declaration_and_trait_scopes|::ScopedTypeParameterRow],
+        bytes: @[|declaration_and_trait_scopes|::ScopedTypeParameterRow],
+        index: u64
     )
         crashes? Trap
-        requires a.length == 91u64 && b.length == 91u64 && idx <= 91u64
-        terminates by 91u64 - idx {
-        transition idx < 91u64 {
+        requires left_slice.length == 91u64 && bytes.length == 91u64 && index <= 91u64
+        terminates by 91u64 - index {
+        transition index < 91u64 {
             false -> {},
             true -> {
-                assert_equal_u32(a[idx].symbol, b[idx].symbol);
-                assert_true(a[idx].name_hash == b[idx].name_hash);
-                verify_scope_parity(a, b, idx + 1u64)
+                assert_equal_u32(left_slice[index].symbol, bytes[index].symbol);
+                assert_true(left_slice[index].name_hash == bytes[index].name_hash);
+                verify_scope_parity(left_slice, bytes, index + 1u64)
             }
         }
     }
 
     machine fill_attached_candidates(
         cands: @mutable [|declaration_and_trait_scopes|::AttachedMachineCandidate],
-        idx: u64
+        index: u64
     )
-        requires cands.length == 122u64 && idx <= 61u64
-        terminates by 61u64 - idx {
-        transition idx < 61u64 {
+        requires cands.length == 122u64 && index <= 61u64
+        terminates by 61u64 - index {
+        transition index < 61u64 {
             false -> {},
             true -> {
-                let id_u32: u32 = idx as u32;
+                let id_u32: u32 = index as u32;
                 let owner_sym: u32 = 10u32 + (id_u32 % 5u32);
-                let name_h: u64 = 7000u64 + idx;
+                let name_h: u64 = 7000u64 + index;
                 // Even indices put a hidden distractor first, odd indices put a duplicate visible second.
-                cands[idx] = |declaration_and_trait_scopes|::AttachedMachineCandidate {
+                cands[index] = |declaration_and_trait_scopes|::AttachedMachineCandidate {
                     owner_data_symbol: owner_sym,
                     entry_state_symbol: 3000u32 + id_u32,
                     entry_name_hash: name_h,
-                    is_visible_from_source: (idx % 2u64) == 1u64
+                    is_visible_from_source: (index % 2u64) == 1u64
                 };
-                cands[idx + 61u64] = |declaration_and_trait_scopes|::AttachedMachineCandidate {
+                cands[index + 61u64] = |declaration_and_trait_scopes|::AttachedMachineCandidate {
                     owner_data_symbol: owner_sym,
                     entry_state_symbol: 4000u32 + id_u32,
                     entry_name_hash: name_h,
                     is_visible_from_source: true
                 };
-                fill_attached_candidates(cands, idx + 1u64)
+                fill_attached_candidates(cands, index + 1u64)
             }
         }
     }
@@ -673,21 +673,21 @@ public machine test_indexed_scope_merge_attached_targets_and_self_chain_scaling(
     machine verify_attached_targets(
         cands: @[|declaration_and_trait_scopes|::AttachedMachineCandidate],
         slots: @[u64],
-        idx: u64
+        index: u64
     )
         crashes? Trap
-        requires idx <= 61u64
-        terminates by 61u64 - idx {
-        transition idx < 61u64 {
+        requires index <= 61u64
+        terminates by 61u64 - index {
+        transition index < 61u64 {
             false -> {},
             true -> {
-                let id_u32: u32 = idx as u32;
+                let id_u32: u32 = index as u32;
                 let owner_sym: u32 = 10u32 + (id_u32 % 5u32);
-                let name_h: u64 = 7000u64 + idx;
+                let name_h: u64 = 7000u64 + index;
                 let expected: u32 = |entry|::namespace_resolution_select_first_visible_attached_call_target(cands, owner_sym, name_h);
                 let actual: u32 = |entry|::namespace_resolution_select_first_visible_attached_call_target_with_index(cands, slots, owner_sym, name_h);
                 assert_equal_u32(actual, expected);
-                verify_attached_targets(cands, slots, idx + 1u64)
+                verify_attached_targets(cands, slots, index + 1u64)
             }
         }
     }
@@ -695,23 +695,23 @@ public machine test_indexed_scope_merge_attached_targets_and_self_chain_scaling(
     machine fill_chain(
         fields: @mutable [|declaration_and_trait_scopes|::DataFieldTypeRow],
         hops: @mutable [u64],
-        idx: u64
+        index: u64
     )
-        requires fields.length == 61u64 && hops.length == 61u64 && idx <= 61u64
-        terminates by 61u64 - idx {
-        transition idx < 61u64 {
+        requires fields.length == 61u64 && hops.length == 61u64 && index <= 61u64
+        terminates by 61u64 - index {
+        transition index < 61u64 {
             false -> {},
             true -> {
-                let id_u32: u32 = idx as u32;
-                let h: u64 = 8000u64 + idx * 13u64;
+                let id_u32: u32 = index as u32;
+                let handle: u64 = 8000u64 + index * 13u64;
                 // Store fields in reverse order to stress index lookup vs linear scan.
-                fields[60u64 - idx] = |declaration_and_trait_scopes|::DataFieldTypeRow {
+                fields[60u64 - index] = |declaration_and_trait_scopes|::DataFieldTypeRow {
                     owner_data_symbol: 100u32 + id_u32,
-                    field_name_hash: h,
+                    field_name_hash: handle,
                     plain_named_type_symbol: 101u32 + id_u32
                 };
-                hops[idx] = h;
-                fill_chain(fields, hops, idx + 1u64)
+                hops[index] = handle;
+                fill_chain(fields, hops, index + 1u64)
             }
         }
     }

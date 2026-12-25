@@ -453,13 +453,13 @@ machine make_empty_pa_inst(
 }
 
 machine make_empty_pa_block(
-    idx: u32,
+    index: u32,
     is_entry: bool8,
     inst_start: u64,
     inst_len: u64
 ) -> |paa|::PaBlock {
     |paa|::PaBlock {
-        block_index: idx,
+        block_index: index,
         is_entry_block: is_entry,
         inst_start: inst_start,
         inst_len: inst_len,
@@ -980,18 +980,18 @@ public machine test_heapsort_and_sole_store_bsearch_large_inputs()
 
 machine fill_large_scale_params(
     params: @mutable [|paa|::PaFuncParam],
-    idx: u64
+    index: u64
 )
-    requires params.length == 180u64 && idx <= params.length
-    terminates by params.length - idx {
-    transition idx < params.length {
+    requires params.length == 180u64 && index <= params.length
+    terminates by params.length - index {
+    transition index < params.length {
         false -> {},
         true -> {
             // 0..139: MutableBorrow (140 mutated & other_mutated > former 128 cap).
             // 140..179: SharedBorrow (40 pointer-backed sources for deferred locals).
-            let is_mut: bool8 = idx < 140u64;
-            params[idx] = |paa|::PaFuncParam {
-                place_id: (idx + 1u64) as u32,
+            let is_mut: bool8 = index < 140u64;
+            params[index] = |paa|::PaFuncParam {
+                place_id: (index + 1u64) as u32,
                 access: match is_mut {
                     true -> |paa|::PaAccess::MutableBorrow,
                     false -> |paa|::PaAccess::SharedBorrow
@@ -1001,7 +1001,7 @@ machine fill_large_scale_params(
                 byte_size: 16u32,
                 alignment: 8u16
             };
-            fill_large_scale_params(params, idx + 1u64)
+            fill_large_scale_params(params, index + 1u64)
         }
     }
 }
@@ -1035,12 +1035,12 @@ machine fill_large_scale_blocks_and_insts(
             let leaf_dest: u32 = 3000u32 + b32;
             let ret_dest: u32 = 4000u32 + b32;
 
-            mutable blk: |paa|::PaBlock = make_empty_pa_block(b32, block_idx == 0u64, base, 7u64);
-            blk.term_kind = |paa|::PaTermKind::Return;
-            blk.return_is_op_result = true;
-            blk.return_producer_op = 6000u32 + b32;
-            blk.return_place_id = ret_dest;
-            blocks[block_idx] = blk;
+            mutable block: |paa|::PaBlock = make_empty_pa_block(b32, block_idx == 0u64, base, 7u64);
+            block.term_kind = |paa|::PaTermKind::Return;
+            block.return_is_op_result = true;
+            block.return_producer_op = 6000u32 + b32;
+            block.return_place_id = ret_dest;
+            blocks[block_idx] = block;
 
             mutable i0: |paa|::PaInstruction = make_empty_pa_inst();
             i0.operation_id = 1000u32 + b32;
@@ -1382,81 +1382,81 @@ public machine test_lifted_256_block_caps_deferred_and_local_vector()
 
     machine fill_sl_blocks(
         blocks: @mutable [|pa|::StraightLineBlockSummary],
-        idx: u64
+        index: u64
     )
         requires
-        blocks.length == 400u64 && idx <= 400u64
-        terminates by 400u64 - idx {
-        transition idx < 400u64 {
+        blocks.length == 400u64 && index <= 400u64
+        terminates by 400u64 - index {
+        transition index < 400u64 {
             false -> {},
             true -> {
-                let is_last: bool8 = idx == 399u64;
+                let is_last: bool8 = index == 399u64;
                 let icount: u32 = match is_last {
                     true -> 1u32,
                     false -> 0u32
                 };
-                let preds: u32 = match idx == 0u64 {
+                let preds: u32 = match index == 0u64 {
                     true -> 0u32,
                     false -> 1u32
                 };
                 let target: u32 = match is_last {
                     true -> |pa|::NONE_BLOCK,
-                    false -> (idx + 1u64) as u32
+                    false -> (index + 1u64) as u32
                 };
-                blocks[idx] = |pa|::StraightLineBlockSummary {
+                blocks[index] = |pa|::StraightLineBlockSummary {
                     inst_start: 0u32,
                     inst_count: icount,
                     pred_count: preds,
-                    is_entry_block: idx == 0u64,
+                    is_entry_block: index == 0u64,
                     has_structural_params: false,
                     has_plain_jump: !is_last,
                     jump_target_block: target
                 };
-                fill_sl_blocks(blocks, idx + 1u64)
+                fill_sl_blocks(blocks, index + 1u64)
             }
         }
     }
 
     machine fill_lv_blocks(
         blocks: @mutable [|lvf|::LocalVectorBlock],
-        idx: u64
+        index: u64
     )
         requires
-        blocks.length == 401u64 && idx <= 401u64
-        terminates by 401u64 - idx {
-        transition idx < 401u64 {
+        blocks.length == 401u64 && index <= 401u64
+        terminates by 401u64 - index {
+        transition index < 401u64 {
             false -> {},
             true -> {
-                let is_outside: bool8 = idx == 400u64;
-                let is_tail: bool8 = idx == 399u64;
+                let is_outside: bool8 = index == 400u64;
+                let is_tail: bool8 = index == 399u64;
                 let istart: u32 = match is_tail {
                     true -> 1u32,
                     false -> 0u32
                 };
-                let icount: u32 = match idx == 0u64 || is_tail {
+                let icount: u32 = match index == 0u64 || is_tail {
                     true -> 1u32,
                     false -> 0u32
                 };
-                let preds: u32 = match idx == 0u64 || is_outside {
+                let preds: u32 = match index == 0u64 || is_outside {
                     true -> 0u32,
                     false -> 1u32
                 };
                 let target: u32 = match is_tail || is_outside {
                     true -> |pa|::NONE_BLOCK,
-                    false -> (idx + 1u64) as u32
+                    false -> (index + 1u64) as u32
                 };
-                blocks[idx] = |lvf|::LocalVectorBlock {
+                blocks[index] = |lvf|::LocalVectorBlock {
                     inst_start: istart,
                     inst_count: icount,
                     pred_count: preds,
-                    is_entry_block: idx == 0u64,
+                    is_entry_block: index == 0u64,
                     has_structural_params: false,
                     has_plain_jump: !is_tail && !is_outside,
                     jump_target_block: target,
                     terminator_mentions_place_id: 0u32,
                     terminator_mentions_any: false
                 };
-                fill_lv_blocks(blocks, idx + 1u64)
+                fill_lv_blocks(blocks, index + 1u64)
             }
         }
     }

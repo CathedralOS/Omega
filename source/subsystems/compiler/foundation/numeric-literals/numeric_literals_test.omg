@@ -45,25 +45,25 @@ machine require_true(
 }
 
 machine bytes_eq(
-    a: @[u8],
-    b: @[u8]
+    left_slice: @[u8],
+    bytes: @[u8]
 ) -> bool8 {
-    match a.length == b.length {
-        true -> loop_eq(a, b, 0u64),
+    match left_slice.length == bytes.length {
+        true -> loop_eq(left_slice, bytes, 0u64),
         _ -> false
     }
 
     machine loop_eq(
-        a: @[u8],
-        b: @[u8],
+        left_slice: @[u8],
+        bytes: @[u8],
         byte_index: u64
     ) -> bool8
-        requires byte_index <= a.length && a.length == b.length
-        terminates by a.length - byte_index {
-        transition byte_index < a.length {
+        requires byte_index <= left_slice.length && left_slice.length == bytes.length
+        terminates by left_slice.length - byte_index {
+        transition byte_index < left_slice.length {
             true ->
-                match a[byte_index] == b[byte_index] {
-                    true -> loop_eq(a, b, byte_index + 1u64),
+                match left_slice[byte_index] == bytes[byte_index] {
+                    true -> loop_eq(left_slice, bytes, byte_index + 1u64),
                     _ -> false
                 },
             _ -> true
@@ -118,10 +118,10 @@ public machine test_integer_literals_and_landed_types(
     // Spelling insensitivity within hex radix.
     let h1: [u8; 2] = "FF";
     let h2: [u8; 5] = "0_0fF";
-    let p1: |nl|::IntegerParseResult = |nl|::int_lit_from_parts(false, |nl|::RADIX_HEXADECIMAL, @h1[..], @mutable bufs.large_buf[..]);
+    let second_param: |nl|::IntegerParseResult = |nl|::int_lit_from_parts(false, |nl|::RADIX_HEXADECIMAL, @h1[..], @mutable bufs.large_buf[..]);
     let p2: |nl|::IntegerParseResult = |nl|::int_lit_from_parts(false, |nl|::RADIX_HEXADECIMAL, @h2[..], @mutable bufs.large_buf[..]);
-    require_true(p1.ok && p2.ok && |nl|::int_lit_small_eq(p1.literal, p2.literal));
-    let sp1: |cb|::WriteResult = |nl|::int_lit_canonical_spelling(p1.literal, @mutable bufs.spell_buf[..]);
+    require_true(second_param.ok && p2.ok && |nl|::int_lit_small_eq(second_param.literal, p2.literal));
+    let sp1: |cb|::WriteResult = |nl|::int_lit_canonical_spelling(second_param.literal, @mutable bufs.spell_buf[..]);
     let exp_hex: [u8; 4] = "0xff";
     require_true(sp1.ok && sp1.next_pos == 4u64 && bytes_eq(@bufs.spell_buf[..4u64], @exp_hex[..]));
 
@@ -194,9 +194,9 @@ public machine test_float_literals_and_evaluated_constants(
     crashes? Trap {
     // Float parsing with suffix & underscore stripping.
     let f1: [u8; 12] = "+1_2.5e-1f32";
-    let r1: |nl|::FloatParseResult = |nl|::float_lit_parse_normalize(@f1[..], @mutable bufs.float_buf[..]);
+    let second_value: |nl|::FloatParseResult = |nl|::float_lit_parse_normalize(@f1[..], @mutable bufs.float_buf[..]);
     let exp1: [u8; 8] = "+12.5e-1";
-    require_true(r1.ok && r1.landing == |nl|::FLOAT_FMT_F32 && r1.text_len == 8u64);
+    require_true(second_value.ok && second_value.landing == |nl|::FLOAT_FMT_F32 && second_value.text_len == 8u64);
     require_true(bytes_eq(@bufs.float_buf[..8u64], @exp1[..]));
 
     // Negation strips leading '+' and prepends '-'; double negation restores magnitude.

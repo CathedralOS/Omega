@@ -435,7 +435,7 @@ public machine test_fail_closed_duplicate_slots_unsorted_refs_and_atomic_remap()
         @mutable indices[..]
     );
     assert_true(ok_csr.ok && ok_csr.total_grouped == 2u64);
-    let pos: [u64; 2] = [10u64, 20u64];
-    assert_true(|fo|::remap_block_settlements(@offsets[..], @indices[..], 0u64, @pos[..], @mutable atomic_settlements[..]) == |fo|::ERR_SOURCE_MISMATCH);
+    let position: [u64; 2] = [10u64, 20u64];
+    assert_true(|fo|::remap_block_settlements(@offsets[..], @indices[..], 0u64, @position[..], @mutable atomic_settlements[..]) == |fo|::ERR_SOURCE_MISMATCH);
     assert_true(atomic_settlements[0u64].inst_index == 0u64 && atomic_settlements[1u64].inst_index == 9u64);
 }

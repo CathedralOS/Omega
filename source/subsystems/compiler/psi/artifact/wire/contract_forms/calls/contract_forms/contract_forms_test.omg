@@ -359,80 +359,80 @@ public machine test_clauses_and_routes_heapsorts_72()
     verify_bucket_preds_8(@r_guards[..], 33u64, 0u64);
 
     machine fill_clauses_72(
-        dst: @mutable [|cf|::ClauseSpec],
-        i: u64
+        destination: @mutable [|cf|::ClauseSpec],
+        index: u64
     )
-        requires dst.length == 72u64 && i <= 72u64
-        terminates by 72u64 - i {
-        transition i < 72u64 {
+        requires destination.length == 72u64 && index <= 72u64
+        terminates by 72u64 - index {
+        transition index < 72u64 {
             false -> {},
             true -> {
-                let k: u64 = match i < 48u64 {
-                    true -> (i * 29u64 + 7u64) % 48u64,
-                    false -> ((i - 48u64) * 19u64 + 3u64) % 48u64
+                let key: u64 = match index < 48u64 {
+                    true -> (index * 29u64 + 7u64) % 48u64,
+                    false -> ((index - 48u64) * 19u64 + 3u64) % 48u64
                 };
-                dst[i] = |cf|::ClauseSpec {
+                destination[index] = |cf|::ClauseSpec {
                     kind: |cf|::PROP_EQUAL,
-                    order_key: 100u64 + k * 10u64,
+                    order_key: 100u64 + key * 10u64,
                     sub_start: 0u64,
                     sub_len: 0u64
                 };
-                fill_clauses_72(dst, i + 1u64)
+                fill_clauses_72(destination, index + 1u64)
             }
         }
     }
 
     machine fill_unique_48(
-        dst: @mutable [|cf|::ClauseSpec],
-        i: u64
+        destination: @mutable [|cf|::ClauseSpec],
+        index: u64
     )
-        requires dst.length == 48u64 && i <= 48u64
-        terminates by 48u64 - i {
-        transition i < 48u64 {
+        requires destination.length == 48u64 && index <= 48u64
+        terminates by 48u64 - index {
+        transition index < 48u64 {
             false -> {},
             true -> {
-                dst[i] = |cf|::ClauseSpec {
+                destination[index] = |cf|::ClauseSpec {
                     kind: |cf|::PROP_EQUAL,
-                    order_key: 100u64 + i * 10u64,
+                    order_key: 100u64 + index * 10u64,
                     sub_start: 0u64,
                     sub_len: 0u64
                 };
-                fill_unique_48(dst, i + 1u64)
+                fill_unique_48(destination, index + 1u64)
             }
         }
     }
 
     machine verify_clauses_48(
-        arr: @[|cf|::ClauseSpec],
-        i: u64
+        array: @[|cf|::ClauseSpec],
+        index: u64
     )
-        requires arr.length >= 48u64 && i <= 48u64
+        requires array.length >= 48u64 && index <= 48u64
         crashes? Trap
-        terminates by 48u64 - i {
-        transition i < 48u64 {
+        terminates by 48u64 - index {
+        transition index < 48u64 {
             false -> {},
             true -> {
-                require_true(arr[i].order_key == 100u64 + i * 10u64);
-                verify_clauses_48(arr, i + 1u64)
+                require_true(array[index].order_key == 100u64 + index * 10u64);
+                verify_clauses_48(array, index + 1u64)
             }
         }
     }
 
     machine fill_alts_72(
-        dst: @mutable [|cf|::RouteAltSpec],
-        i: u64
+        destination: @mutable [|cf|::RouteAltSpec],
+        index: u64
     )
-        requires dst.length == 72u64 && i <= 72u64
-        terminates by 72u64 - i {
-        transition i < 72u64 {
+        requires destination.length == 72u64 && index <= 72u64
+        terminates by 72u64 - index {
+        transition index < 72u64 {
             false -> {},
             true -> {
-                let perm: u64 = (i * 29u64 + 11u64) % 72u64;
+                let perm: u64 = (index * 29u64 + 11u64) % 72u64;
                 let cause: u64 = (perm / 12u64) + 1u64;
                 let within: u64 = perm % 12u64;
                 match cause == 4u64 && within == 11u64 {
                     true -> {
-                        dst[i] = |cf|::RouteAltSpec {
+                        destination[index] = |cf|::RouteAltSpec {
                             cause_id: 4u32,
                             guard_kind: |cf|::GUARD_TRUTH,
                             pred_key: 0u64
@@ -440,14 +440,14 @@ public machine test_clauses_and_routes_heapsorts_72()
                     },
                     false -> {
                         let pk: u64 = (within % 8u64) * 10u64 + 10u64;
-                        dst[i] = |cf|::RouteAltSpec {
+                        destination[index] = |cf|::RouteAltSpec {
                             cause_id: cause as u32,
                             guard_kind: |cf|::GUARD_PREDICATE,
                             pred_key: pk
                         };
                     }
                 };
-                fill_alts_72(dst, i + 1u64)
+                fill_alts_72(destination, index + 1u64)
             }
         }
     }
@@ -455,17 +455,17 @@ public machine test_clauses_and_routes_heapsorts_72()
     machine verify_bucket_preds_8(
         guards: @[|cf|::RouteAltSpec],
         base: u64,
-        i: u64
+        index: u64
     )
-        requires base <= 64u64 && base + 8u64 <= guards.length && i <= 8u64
+        requires base <= 64u64 && base + 8u64 <= guards.length && index <= 8u64
         crashes? Trap
-        terminates by 8u64 - i {
-        transition i < 8u64 {
+        terminates by 8u64 - index {
+        transition index < 8u64 {
             false -> {},
             true -> {
-                let g: |cf|::RouteAltSpec = guards[base + i];
-                require_true(g.guard_kind == |cf|::GUARD_PREDICATE && g.pred_key == i * 10u64 + 10u64);
-                verify_bucket_preds_8(guards, base, i + 1u64)
+                let group: |cf|::RouteAltSpec = guards[base + index];
+                require_true(group.guard_kind == |cf|::GUARD_PREDICATE && group.pred_key == index * 10u64 + 10u64);
+                verify_bucket_preds_8(guards, base, index + 1u64)
             }
         }
     }

@@ -86,10 +86,10 @@ public machine test_source_diff_document_budgeting()
         // Patch error + fallback 120 would overflow 500 -> fallback omitted from document
         |trs|::SourceDiffPatchRow { patch_ok: false, patch_bytes: 0u64, fallback_bytes: 120u64 }
     ];
-    let res: |trs|::SourceDiffBudgetOutcome = |trs|::budget_source_diff_document_in_slice(100u64, @rows[..], 3u64, 500u64);
-    assert_eq_u64(res.document_bytes, 410u64);
-    assert_eq_u64(res.appended_patches, 1u64);
-    assert_eq_u64(res.fallback_count, 2u64);
+    let outcome: |trs|::SourceDiffBudgetOutcome = |trs|::budget_source_diff_document_in_slice(100u64, @rows[..], 3u64, 500u64);
+    assert_eq_u64(outcome.document_bytes, 410u64);
+    assert_eq_u64(outcome.appended_patches, 1u64);
+    assert_eq_u64(outcome.fallback_count, 2u64);
 }
 
 public machine test_old_source_recovery_routing()
@@ -309,9 +309,9 @@ machine bytes_eq_loop(
     transition byte_index < left.length {
         false -> true,
         true -> {
-            let l: u8 = left[byte_index];
-            let r: u8 = right[byte_index];
-            match l == r {
+            let left_bound: u8 = left[byte_index];
+            let range_value: u8 = right[byte_index];
+            match left_bound == range_value {
                 true -> bytes_eq_loop(left, right, byte_index + 1u64),
                 false -> false
             }
@@ -626,8 +626,8 @@ public machine test_unified_review_and_state_entrypoints()
 
     // publication_journal: fail-closed recovery on empty journal bytes.
     let empty_j: [u8; 0] = [];
-    let rec: |pjournal|::RecoveredJournalView = |entry|::recover_publication_journal(@empty_j[..], 4096u64, 4096u64);
-    assert_eq_bool(rec.status != |pjournal|::JOURNAL_OK, true);
+    let record: |pjournal|::RecoveredJournalView = |entry|::recover_publication_journal(@empty_j[..], 4096u64, 4096u64);
+    assert_eq_bool(record.status != |pjournal|::JOURNAL_OK, true);
 
     // source_review_render: empty review assembly succeeds vs tiny output buffer refused.
     let no_rows: [|srr|::SourceReviewPackageRow; 0] = [];
@@ -679,20 +679,20 @@ public machine test_unified_review_and_state_entrypoints()
 machine fill_review_rows_40_loop(
     rows: @mutable [|trs|::TargetReviewRow],
     count: u64,
-    idx: u64
+    index: u64
 )
-    requires count <= rows.length && idx <= count
-    terminates by count - idx {
-    transition (idx >= count) {
+    requires count <= rows.length && index <= count
+    terminates by count - index {
+    transition (index >= count) {
         true -> {},
         false -> {
-            rows[idx] = |trs|::TargetReviewRow {
+            rows[index] = |trs|::TargetReviewRow {
                 rendered_bytes: 100u64,
                 disk_present: true,
                 disk_bytes: 80u64,
                 recovery_outcome: |trs|::RECOVER_ALL_ACCEPTED
             };
-            fill_review_rows_40_loop(rows, count, idx + 1u64)
+            fill_review_rows_40_loop(rows, count, index + 1u64)
         }
     }
 }
@@ -700,15 +700,15 @@ machine fill_review_rows_40_loop(
 machine fill_diff_rows_40_loop(
     rows: @mutable [|trs|::SourceDiffPatchRow],
     count: u64,
-    idx: u64
+    index: u64
 )
-    requires count <= rows.length && idx <= count
-    terminates by count - idx {
-    transition (idx >= count) {
+    requires count <= rows.length && index <= count
+    terminates by count - index {
+    transition (index >= count) {
         true -> {},
         false -> {
-            rows[idx] = |trs|::SourceDiffPatchRow { patch_ok: true, patch_bytes: 200u64, fallback_bytes: 20u64 };
-            fill_diff_rows_40_loop(rows, count, idx + 1u64)
+            rows[index] = |trs|::SourceDiffPatchRow { patch_ok: true, patch_bytes: 200u64, fallback_bytes: 20u64 };
+            fill_diff_rows_40_loop(rows, count, index + 1u64)
         }
     }
 }

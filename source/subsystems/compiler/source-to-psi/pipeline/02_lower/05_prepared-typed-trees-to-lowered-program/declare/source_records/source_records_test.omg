@@ -431,7 +431,7 @@ public machine test_publish_opaque_carriers_demand_and_layout_rebase()
         }
     ];
 
-    let res: |op|::PublishOpaqueOutcome = |op|::publish_opaque_carriers(
+    let outcome: |op|::PublishOpaqueOutcome = |op|::publish_opaque_carriers(
         @carriers[..],
         @demand[..],
         @mutable types[..],
@@ -441,13 +441,13 @@ public machine test_publish_opaque_carriers_demand_and_layout_rebase()
         @mutable rebase[..],
         @mutable published[..]
     );
-    assert_eq_u64(res.status, |op|::OPAQUE_OK);
+    assert_eq_u64(outcome.status, |op|::OPAQUE_OK);
     // Only demanded 1 and 3 published; 5 skipped.
-    assert_eq_u64(res.published_count, 2u64);
-    assert_eq_u64(res.next_field_id, 104u64);
-    assert_eq_u64(res.next_case_id, 51u64);
+    assert_eq_u64(outcome.published_count, 2u64);
+    assert_eq_u64(outcome.next_field_id, 104u64);
+    assert_eq_u64(outcome.next_case_id, 51u64);
     // Only TargetLayout carrier 4 populated rebase pairs (2 fields: 20->103, 21->104).
-    assert_eq_u64(res.rebase_pair_count, 2u64);
+    assert_eq_u64(outcome.rebase_pair_count, 2u64);
     assert_eq_u64(rebase[0u64].old_field_id, 20u64);
     assert_eq_u64(rebase[0u64].new_field_id, 103u64);
     assert_eq_u64(rebase[1u64].old_field_id, 21u64);
@@ -478,7 +478,7 @@ public machine test_source_records_entrypoints_wiring()
     mutable ancestors: [|ar|::AncestorEntry; 2];
     mutable pending: [|ar|::PendingFrame; 2];
     mutable out_regions: [|ar|::RetainedRegionOut; 2];
-    let reg: |ar|::RetainedRegionsOutcome = |entry|::retained_regions(
+    let register: |ar|::RetainedRegionsOutcome = |entry|::retained_regions(
         @nodes[0u64..0u64],
         @lifetimes[0u64..0u64],
         @children[0u64..0u64],
@@ -488,7 +488,7 @@ public machine test_source_records_entrypoints_wiring()
         @mutable out_regions[..],
         8u64
     );
-    assert_eq_u64(reg.status, |ar|::REG_ERR_OUT_OF_RANGE);
+    assert_eq_u64(register.status, |ar|::REG_ERR_OUT_OF_RANGE);
 
     let sels: [|op|::OpaqueSelectionRow; 1] = [|op|::OpaqueSelectionRow { opaque_decl_symbol: 10u64, carrier_decl_symbol: 20u64, carrier_type_id: 2u64 }];
     let srcs: [|op|::RecordSourceRow; 2] = [
@@ -691,25 +691,25 @@ public machine test_opaque_sorted_bsearch_and_stable_heapsort()
 
     machine init_reverse_dup_carriers(
         out: @mutable [|op|::OpaqueCarrierEntry],
-        idx: u64
+        index: u64
     )
         requires out.length == 32u64
-        requires idx <= 32u64
-        terminates by 32u64 - idx {
-        match idx < 32u64 {
+        requires index <= 32u64
+        terminates by 32u64 - index {
+        match index < 32u64 {
             false -> {},
             true -> {
-                match idx < 24u64 {
+                match index < 24u64 {
                     true -> {
-                        let oid: u64 = 24u64 - idx;
-                        out[idx] = |op|::OpaqueCarrierEntry { opaque_type_id: oid, carrier_type_id: 1000u64 + oid };
+                        let oid: u64 = 24u64 - index;
+                        out[index] = |op|::OpaqueCarrierEntry { opaque_type_id: oid, carrier_type_id: 1000u64 + oid };
                     },
                     false -> {
-                        let dup_oid: u64 = (idx - 24u64) + 1u64;
-                        out[idx] = |op|::OpaqueCarrierEntry { opaque_type_id: dup_oid, carrier_type_id: 9999u64 };
+                        let dup_oid: u64 = (index - 24u64) + 1u64;
+                        out[index] = |op|::OpaqueCarrierEntry { opaque_type_id: dup_oid, carrier_type_id: 9999u64 };
                     }
                 };
-                init_reverse_dup_carriers(out, idx + 1u64)
+                init_reverse_dup_carriers(out, index + 1u64)
             }
         }
     }

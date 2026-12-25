@@ -709,23 +709,23 @@ public machine count_status_phrases(
     machine count_headings(
         text: @[u8],
         offset: u64,
-        acc: u64
+        accumulator: u64
     ) -> u64
         reaches none
         terminates? {
         transition offset < text.length {
-            false -> acc,
+            false -> accumulator,
             true -> {
                 let split: |dyn|::LineSplit = |dyn|::next_line_split(text, offset);
                 match split.has_line {
-                    false -> acc,
+                    false -> accumulator,
                     true -> {
                         let line: @[u8] = @text[split.line_start..split.line_end];
                         let inc: u64 = match is_status_heading(line) {
                             true -> 1,
                             false -> 0
                         };
-                        count_headings(text, split.next_offset, acc +| inc)
+                        count_headings(text, split.next_offset, accumulator +| inc)
                     }
                 }
             }
@@ -943,17 +943,17 @@ public machine count_status_phrases(
     machine scan_phrases(
         text: @[u8],
         scan_position: u64,
-        acc: u64
+        accumulator: u64
     ) -> u64
         reaches none
         terminates? {
         let word_one: WordSpan = next_ident_word(text, scan_position);
         transition word_one.valid {
-            false -> acc,
+            false -> accumulator,
             true -> {
                 let word_two: WordSpan = next_ident_word(text, word_one.end);
                 match word_two.valid {
-                    false -> acc,
+                    false -> accumulator,
                     true -> {
                         let w1_s: @[u8] = @text[word_one.start..word_one.end];
                         let w2_s: @[u8] = @text[word_two.start..word_two.end];
@@ -961,7 +961,7 @@ public machine count_status_phrases(
                         let is_re_verified: bool8 = slice_eq_ascii_lower(w1_s, "re") && slice_eq_ascii_lower(w2_s, "verified") && word_two.start == word_one.end +| 1
                             && word_one.end < text.length && text[word_one.end] == 45;
                         match is_re_verified {
-                            true -> scan_phrases(text, word_two.end, acc +| 1),
+                            true -> scan_phrases(text, word_two.end, accumulator +| 1),
                             false -> {
                                 let word_three: WordSpan = next_ident_word(text, word_two.end);
                                 let adv: u64 = match all_whitespace_between(text, word_one.end, word_two.start) {
@@ -969,9 +969,9 @@ public machine count_status_phrases(
                                     true -> match_two_or_three(text, w1_s, w2_s, word_two.end, word_three)
                                 };
                                 match adv {
-                                    3 -> scan_phrases(text, word_three.end, acc +| 1),
-                                    2 -> scan_phrases(text, word_two.end, acc +| 1),
-                                    _ -> scan_phrases(text, word_one.end, acc)
+                                    3 -> scan_phrases(text, word_three.end, accumulator +| 1),
+                                    2 -> scan_phrases(text, word_two.end, accumulator +| 1),
+                                    _ -> scan_phrases(text, word_one.end, accumulator)
                                 }
                             }
                         }
@@ -5927,13 +5927,13 @@ public machine ratchet_baseline_increase_violations(
     machine sum_values(
         map: @|dyn|::StringMap,
         scan_position: u64,
-        acc: u64
+        accumulator: u64
     ) -> u64
         reaches none
         terminates? {
         transition scan_position < map.count {
-            false -> acc,
-            true -> sum_values(map, scan_position + 1, acc +| |dyn|::string_map_value(map, scan_position))
+            false -> accumulator,
+            true -> sum_values(map, scan_position + 1, accumulator +| |dyn|::string_map_value(map, scan_position))
         }
     }
 

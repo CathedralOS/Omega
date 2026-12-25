@@ -39,11 +39,11 @@ machine check(
 machine file(
     id: u64,
     start: u64,
-    len: u64
+    length: u64
 ) -> |custody|::SourceFile {
     |custody|::SourceFile {
         source_id: |source_text|::source_id_new(id),
-        source: |custody|::TextSpan { start: start, len: len },
+        source: |custody|::TextSpan { start: start, len: length },
         ..
     }
 }
@@ -290,11 +290,11 @@ public machine test_prepare_calls_across_pages()
     ) in |prepare|::ModuleResult::Complete);
     check(facts[0].generation == 5 && facts[1].ranges[0].generation == 6 && facts[0].source_id == 0 && facts[1].ranges[0].source_id == 1);
     check(facts[0].expr_const[0].u64_val == 3 && facts[1].expr_const[0].u64_val == 7);
-    let g: u32 = |prep|::find_monomorphic_spec(@prepared.specs, bindings[1].root_syms[1]);
-    let h: u32 = |prep|::find_monomorphic_spec(@prepared.specs, bindings[1].root_syms[2]);
-    check(g != 0 && h != 0 && g != h);
-    check(calls(@facts[0], g, 0) && calls(@facts[1], h, 0));
-    check(!calls(@facts[0], h, 0) && !calls(@facts[1], g, 0));
+    let group: u32 = |prep|::find_monomorphic_spec(@prepared.specs, bindings[1].root_syms[1]);
+    let handle: u32 = |prep|::find_monomorphic_spec(@prepared.specs, bindings[1].root_syms[2]);
+    check(group != 0 && handle != 0 && group != handle);
+    check(calls(@facts[0], group, 0) && calls(@facts[1], handle, 0));
+    check(!calls(@facts[0], handle, 0) && !calls(@facts[1], group, 0));
     check(symbols.expr_syms[0] == |side|::SYMBOL_NONE && typed.expr_types[0] == |types|::TYPE_NONE);
     check(prepared.expr_const[0].kind == |prep|::CONST_NONE);
 
@@ -432,22 +432,22 @@ public machine test_requires_facts_bind_before_machine_locals()
     check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
     |resolve_batch|::resolve_parsed_file(source, @file.roots, @mutable symbols);
     check(|side|::is_ok(@symbols));
-    let x: u32 = |side|::lookup_name_id(@symbols.names, "x");
-    let a: u32 = |side|::lookup_lexical(
+    let first_value: u32 = |side|::lookup_name_id(@symbols.names, "x");
+    let left: u32 = |side|::lookup_lexical(
         @symbols,
         |side|::lookup_lexical(@symbols, |side|::ROOT_SYMBOL, |side|::lookup_name_id(@symbols.names, "f"), |side|::NS_VALUE),
-        x,
+        first_value,
         |side|::NS_VALUE
     );
-    let b: u32 = |side|::lookup_lexical(
+    let right: u32 = |side|::lookup_lexical(
         @symbols,
         |side|::lookup_lexical(@symbols, |side|::ROOT_SYMBOL, |side|::lookup_name_id(@symbols.names, "g"), |side|::NS_VALUE),
-        x,
+        first_value,
         |side|::NS_VALUE
     );
-    check(a != 0 && b != 0 && a != b);
-    check(symbols.expr_syms[0] == a && symbols.expr_syms[3] == a);
-    check(symbols.expr_syms[7] == b && symbols.expr_syms[10] == b);
+    check(left != 0 && right != 0 && left != right);
+    check(symbols.expr_syms[0] == left && symbols.expr_syms[3] == left);
+    check(symbols.expr_syms[7] == right && symbols.expr_syms[10] == right);
 
     mutable typed: |types|::TypedSyntaxSideTable;
     |type_batch|::type_resolved_file(source, @file.roots, @symbols, @mutable typed);
@@ -959,11 +959,11 @@ public machine test_forwarded_type_arguments_close_per_copy()
     let first: |prep|::ClosedCall = prepared.closed_calls[0];
     let second: |prep|::ClosedCall = prepared.closed_calls[1];
     check(first.site == app.site && second.site == app.site && first.caller_spec != second.caller_spec);
-    let a: u32 = selected(first.target);
-    let b: u32 = selected(second.target);
-    check(a != b && a > 0 && b > 0);
-    check(selected(|prep|::closed_call_target(@prepared, first.caller_spec, slot)) == a);
-    check(selected(|prep|::closed_call_target(@prepared, second.caller_spec, slot)) == b);
+    let left: u32 = selected(first.target);
+    let right: u32 = selected(second.target);
+    check(left != right && left > 0 && right > 0);
+    check(selected(|prep|::closed_call_target(@prepared, first.caller_spec, slot)) == left);
+    check(selected(|prep|::closed_call_target(@prepared, second.caller_spec, slot)) == right);
     check(|prep|::closed_call_target(@prepared, |prep|::SPEC_NONE, slot) in |prep|::CallTarget::Missing);
     check(prepared.specs.type_args[0] != prepared.specs.type_args[1]);
     check(prepared.specs.type_args[2] == prepared.specs.type_args[0] && prepared.specs.type_args[3] == prepared.specs.type_args[1]);

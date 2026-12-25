@@ -69,8 +69,8 @@ public machine test_proof_formals_binder_args_and_catalog_tags()
     let formals_wire: [u8; 22] = [
         2u8, 0u8, 0u8, 0u8, 1u8, 0u8, 0u8, 0u8, 0u8, 1u8, 0u8, 0u8, 0u8, 2u8, 0u8, 0u8, 0u8, 0u8, 1u8, 0u8, 0u8, 0u8
     ];
-    let z: |pdfc|::ErasedProofFormal = |pdfc|::ErasedProofFormal { source_kind: 0u8, position: 0u32, type_identity: 0u32 };
-    mutable out_formals: [|pdfc|::ErasedProofFormal; 4] = [z, z, z, z];
+    let third_value: |pdfc|::ErasedProofFormal = |pdfc|::ErasedProofFormal { source_kind: 0u8, position: 0u32, type_identity: 0u32 };
+    mutable out_formals: [|pdfc|::ErasedProofFormal; 4] = [third_value, third_value, third_value, third_value];
     let fr: |pdfc|::ProofFormalsDecodeResult = |pdfc|::decode_erased_proof_formals(@formals_wire[..], 0u64, @mutable out_formals[..]);
     require_true(fr.ok && fr.count == 2u64 && fr.next_offset == 22u64);
     require_true(out_formals[0u64].source_kind == 1u8 && out_formals[1u64].source_kind == 2u8);

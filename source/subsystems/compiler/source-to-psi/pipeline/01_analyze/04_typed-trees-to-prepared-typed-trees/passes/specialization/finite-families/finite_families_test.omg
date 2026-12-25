@@ -842,38 +842,8 @@ public machine test_identity_record_pool_wraps_and_preserves_the_completed_prefi
     // These distinct keys have the same full hash in Rust and Omega.
     // Both probes start at the final slot, so the second wraps to zero.
     let pool: [u8; 32] = [
-        107u8,
-        102u8,
-        97u8,
-        97u8,
-        105u8,
-        102u8,
-        97u8,
-        97u8,
-        102u8,
-        97u8,
-        97u8,
-        97u8,
-        97u8,
-        97u8,
-        97u8,
-        98u8,
-        97u8,
-        99u8,
-        97u8,
-        97u8,
-        97u8,
-        99u8,
-        97u8,
-        97u8,
-        99u8,
-        97u8,
-        97u8,
-        97u8,
-        97u8,
-        97u8,
-        97u8,
-        98u8
+        107u8, 102u8, 97u8, 97u8, 105u8, 102u8, 97u8, 97u8, 102u8, 97u8, 97u8, 97u8, 97u8, 97u8, 97u8, 98u8, 97u8, 99u8, 97u8, 97u8, 97u8, 99u8, 97u8, 97u8,
+        99u8, 97u8, 97u8, 97u8, 97u8, 97u8, 97u8, 98u8
     ];
     let first_hash: u64 = |ff|::identity_key_hash(@pool[..16]);
     assert_true(first_hash == 16502894973319248347u64 && first_hash == |ff|::identity_key_hash(@pool[16..]));
@@ -968,10 +938,10 @@ public machine test_identity_record_pool_accepts_many_repeated_contracts()
 public machine test_finite_families_entrypoints_wiring()
     satisfies Stage04FiniteFamiliesTests::run
     crashes? Trap {
-    let a: [u8; 3] = [1u8, 2u8, 3u8];
-    let b: [u8; 3] = [1u8, 2u8, 4u8];
-    assert_true(|ff|::identity_key_hash(@a[..]) == |ff|::identity_key_hash(@a[..]));
-    assert_true(|ff|::identity_key_hash(@a[..]) != |ff|::identity_key_hash(@b[..]));
+    let left_slice: [u8; 3] = [1u8, 2u8, 3u8];
+    let bytes: [u8; 3] = [1u8, 2u8, 4u8];
+    assert_true(|ff|::identity_key_hash(@left_slice[..]) == |ff|::identity_key_hash(@left_slice[..]));
+    assert_true(|ff|::identity_key_hash(@left_slice[..]) != |ff|::identity_key_hash(@bytes[..]));
 
     let plan_direct: |dl|::DispatchLifetimeMergePlan = |dl|::plan_dispatch_lifetime_merge(0u64, 3u64);
     assert_true(plan_direct.reuses_declared_directly && !plan_direct.needs_dedup_scan);

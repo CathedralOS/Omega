@@ -205,16 +205,16 @@ public machine test_edge_dispositions_and_invocation_rows(
     let block_dest: |ed|::Destination = |ed|::Destination { kind: |ed|::DEST_BLOCK, block_id: 2u64 };
     mutable normal_disps: [|ed|::Disposition; 16];
     mutable slots: [u64; 16];
-    let p1: |ed|::PushSliceOutcome = |ed|::edge_push_disposition_slice(
+    let second_param: |ed|::PushSliceOutcome = |ed|::edge_push_disposition_slice(
         @mutable normal_disps[..],
         0u64,
         10u64,
         |ed|::Fate { kind: |ed|::FATE_CONTINUES, home: 3u64 }
     );
-    require_true(p1.ok && p1.next_len == 1u64);
+    require_true(second_param.ok && second_param.next_len == 1u64);
     let p2: |ed|::PushSliceOutcome = |ed|::edge_push_disposition_slice(
         @mutable normal_disps[..],
-        p1.next_len,
+        second_param.next_len,
         11u64,
         |ed|::Fate { kind: |ed|::FATE_CLEANED_UP, home: 0u64 }
     );
@@ -265,25 +265,29 @@ public machine test_edge_dispositions_and_invocation_rows(
     // Invocation slices preserve argument and requirement ordering.
     mutable actuals: [|ed|::Actual; 16];
     mutable reqs: [u64; 16];
-    let a1: |ed|::PushSliceOutcome = |ed|::invocation_push_actual_slice(@mutable actuals[..], 0u64, |ed|::Actual { kind: |ed|::ACTUAL_VALUE, id: 1u64 });
-    let a2: |ed|::PushSliceOutcome = |ed|::invocation_push_actual_slice(@mutable actuals[..], a1.next_len, |ed|::Actual { kind: |ed|::ACTUAL_PLACE, id: 2u64 });
-    let r1: |ed|::PushSliceOutcome = |ed|::invocation_push_requirement_slice(@mutable reqs[..], 0u64, 100u64);
-    require_true(a1.ok && a2.ok && a2.next_len == 2u64);
-    require_true(r1.ok && r1.next_len == 1u64 && reqs[0u64] == 100u64);
+    let second_arg: |ed|::PushSliceOutcome = |ed|::invocation_push_actual_slice(@mutable actuals[..], 0u64, |ed|::Actual { kind: |ed|::ACTUAL_VALUE, id: 1u64 });
+    let a2: |ed|::PushSliceOutcome = |ed|::invocation_push_actual_slice(
+        @mutable actuals[..],
+        second_arg.next_len,
+        |ed|::Actual { kind: |ed|::ACTUAL_PLACE, id: 2u64 }
+    );
+    let second_value: |ed|::PushSliceOutcome = |ed|::invocation_push_requirement_slice(@mutable reqs[..], 0u64, 100u64);
+    require_true(second_arg.ok && a2.ok && a2.next_len == 2u64);
+    require_true(second_value.ok && second_value.next_len == 1u64 && reqs[0u64] == 100u64);
 }
 
 machine fill_u8_dirty(
-    buf: @mutable [u8],
-    val: u8,
-    idx: u64
+    buffer: @mutable [u8],
+    value: u8,
+    index: u64
 )
-    requires idx <= buf.length
-    terminates by buf.length - idx {
-    transition idx == buf.length {
+    requires index <= buffer.length
+    terminates by buffer.length - index {
+    transition index == buffer.length {
         true -> {},
         _ -> {
-            buf[idx] = val;
-            fill_u8_dirty(buf, val, idx + 1u64)
+            buffer[index] = value;
+            fill_u8_dirty(buffer, value, index + 1u64)
         }
     }
 }
@@ -295,23 +299,23 @@ machine intern_many_binary_props(
     input_values: @mutable [u64],
     parts: @mutable [u64],
     count: u64,
-    idx: u64
+    index: u64
 ) -> bool8
     requires count <= parts.length
     requires count <= 1000u64
-    requires idx <= count
-    terminates by count - idx {
-    transition idx == count {
+    requires index <= count
+    terminates by count - index {
+    transition index == count {
         true -> true,
         _ -> {
-            let left_val: u64 = 100u64 + idx;
-            let right_val: u64 = 200u64 + idx;
+            let left_val: u64 = 100u64 + index;
+            let right_val: u64 = 200u64 + index;
             let id: u64 = |lpe|::lp_mp_intern_binary_values_slice(header, nodes, inputs, input_values, |pr|::NODE_EQUAL, left_val, right_val);
             match id == |pr|::MP_INVALID_FACT {
                 true -> false,
                 _ -> {
-                    parts[idx] = id;
-                    intern_many_binary_props(header, nodes, inputs, input_values, parts, count, idx + 1u64)
+                    parts[index] = id;
+                    intern_many_binary_props(header, nodes, inputs, input_values, parts, count, index + 1u64)
                 }
             }
         }
@@ -575,22 +579,22 @@ public machine test_edge_and_invocation_slices_prime_indexed_and_fail_closed(
     require_true(!act_full.ok && act_full.next_len == 40u64 && !req_full.ok && req_full.next_len == 40u64);
 
     machine fill_dirty_u64(
-        buf: @mutable [u64],
-        idx: u64
+        buffer: @mutable [u64],
+        index: u64
     )
-        requires idx <= buf.length
-        terminates by buf.length - idx {
-        match idx < buf.length {
+        requires index <= buffer.length
+        terminates by buffer.length - index {
+        match index < buffer.length {
             false -> {},
             true -> {
-                buf[idx] = 888u64;
-                fill_dirty_u64(buf, idx + 1u64)
+                buffer[index] = 888u64;
+                fill_dirty_u64(buffer, index + 1u64)
             }
         }
     }
 
     machine push_dispositions(
-        buf: @mutable [|ed|::Disposition],
+        buffer: @mutable [|ed|::Disposition],
         cur_len: u64,
         step: u64,
         limit: u64
@@ -601,20 +605,20 @@ public machine test_edge_and_invocation_slices_prime_indexed_and_fail_closed(
         match step < limit {
             false -> cur_len,
             true -> {
-                let res: |ed|::PushSliceOutcome = |lpe|::lp_edge_push_disposition_slice(
-                    buf,
+                let outcome: |ed|::PushSliceOutcome = |lpe|::lp_edge_push_disposition_slice(
+                    buffer,
                     cur_len,
                     step * 7u64,
                     |ed|::Fate { kind: |ed|::FATE_CONTINUES, home: step }
                 );
-                require_true(res.ok);
-                push_dispositions(buf, res.next_len, step + 1u64, limit)
+                require_true(outcome.ok);
+                push_dispositions(buffer, outcome.next_len, step + 1u64, limit)
             }
         }
     }
 
     machine push_actuals(
-        buf: @mutable [|ed|::Actual],
+        buffer: @mutable [|ed|::Actual],
         cur_len: u64,
         step: u64,
         limit: u64
@@ -625,15 +629,19 @@ public machine test_edge_and_invocation_slices_prime_indexed_and_fail_closed(
         match step < limit {
             false -> cur_len,
             true -> {
-                let res: |ed|::PushSliceOutcome = |lpe|::lp_invocation_push_actual_slice(buf, cur_len, |ed|::Actual { kind: |ed|::ACTUAL_VALUE, id: step });
-                require_true(res.ok);
-                push_actuals(buf, res.next_len, step + 1u64, limit)
+                let outcome: |ed|::PushSliceOutcome = |lpe|::lp_invocation_push_actual_slice(
+                    buffer,
+                    cur_len,
+                    |ed|::Actual { kind: |ed|::ACTUAL_VALUE, id: step }
+                );
+                require_true(outcome.ok);
+                push_actuals(buffer, outcome.next_len, step + 1u64, limit)
             }
         }
     }
 
     machine push_reqs(
-        buf: @mutable [u64],
+        buffer: @mutable [u64],
         cur_len: u64,
         step: u64,
         limit: u64
@@ -644,9 +652,9 @@ public machine test_edge_and_invocation_slices_prime_indexed_and_fail_closed(
         match step < limit {
             false -> cur_len,
             true -> {
-                let res: |ed|::PushSliceOutcome = |lpe|::lp_invocation_push_requirement_slice(buf, cur_len, 100u64 + step);
-                require_true(res.ok);
-                push_reqs(buf, res.next_len, step + 1u64, limit)
+                let outcome: |ed|::PushSliceOutcome = |lpe|::lp_invocation_push_requirement_slice(buffer, cur_len, 100u64 + step);
+                require_true(outcome.ok);
+                push_reqs(buffer, outcome.next_len, step + 1u64, limit)
             }
         }
     }

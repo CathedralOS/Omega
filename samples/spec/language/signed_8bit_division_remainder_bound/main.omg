@@ -2,10 +2,10 @@
 // Place: root. Evaluates 8-bit signed division remainder across bounded i8 values.
 // Expected exit: 0
 machine verify_rem(
-    rem: i8
+    remaining: i8
 ) -> i32
-    requires rem >= 0 && rem <= 15 {
-    let headroom: i8 = 15 - rem;
+    requires remaining >= 0 && remaining <= 15 {
+    let headroom: i8 = 15 - remaining;
     (headroom - 4) as i32
 }
 
@@ -14,8 +14,8 @@ machine compute_rem(
     divisor: i8
 ) -> i32
     requires dividend >= 0 && dividend <= 100 && divisor >= 16 && divisor <= 16 {
-    let rem: i8 = dividend % divisor;
-    verify_rem(rem)
+    let remaining: i8 = dividend % divisor;
+    verify_rem(remaining)
 }
 
 machine evaluate(
@@ -25,8 +25,8 @@ machine evaluate(
 
 machine main()
     crashes? Trap {
-    let res: i32 = evaluate();
-    transition res == 0 {
+    let outcome: i32 = evaluate();
+    transition outcome == 0 {
         true -> done(),
         _ -> bad()
     }

@@ -2,12 +2,12 @@
 // a + b fit result <= 100; no Wrapping domain and no as.
 // Expected exit: 0
 machine add50(
-    a: u64,
-    b: u64
+    left: u64,
+    right: u64
 ) -> u64
-    requires a <= 50 && b <= 50
+    requires left <= 50 && right <= 50
     ensures result <= 100 {
-    a + b
+    left + right
 }
 
 data Pair

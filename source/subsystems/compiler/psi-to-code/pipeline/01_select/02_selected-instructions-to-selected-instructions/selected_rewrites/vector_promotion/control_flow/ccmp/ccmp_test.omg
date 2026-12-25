@@ -47,31 +47,31 @@ machine reset_bufs(
 }
 
 machine reset_bool_loop(
-    buf: @mutable [bool8],
+    buffer: @mutable [bool8],
     slot_index: u64
 ) -> u64
-    requires slot_index <= buf.length
-    terminates by buf.length - slot_index {
-    transition slot_index >= buf.length {
+    requires slot_index <= buffer.length
+    terminates by buffer.length - slot_index {
+    transition slot_index >= buffer.length {
         true -> 0u64,
         false -> {
-            buf[slot_index] = false;
-            reset_bool_loop(buf, slot_index + 1u64)
+            buffer[slot_index] = false;
+            reset_bool_loop(buffer, slot_index + 1u64)
         }
     }
 }
 
 machine reset_u64_loop(
-    buf: @mutable [u64],
+    buffer: @mutable [u64],
     slot_index: u64
 ) -> u64
-    requires slot_index <= buf.length
-    terminates by buf.length - slot_index {
-    transition slot_index >= buf.length {
+    requires slot_index <= buffer.length
+    terminates by buffer.length - slot_index {
+    transition slot_index >= buffer.length {
         true -> 0u64,
         false -> {
-            buf[slot_index] = 0u64;
-            reset_u64_loop(buf, slot_index + 1u64)
+            buffer[slot_index] = 0u64;
+            reset_u64_loop(buffer, slot_index + 1u64)
         }
     }
 }
@@ -132,7 +132,7 @@ machine make_cmp_pair(
 
 machine make_mat_bool(
     id: u64,
-    dst: u64,
+    destination: u64,
     cond: u8
 ) -> |cm|::InstRec {
     |cm|::InstRec {
@@ -142,7 +142,7 @@ machine make_mat_bool(
         nzcv: 0u8,
         imm_val: 0u64,
         op_count: 1u8,
-        op0: dst,
+        op0: destination,
         op0_access: |cm|::ACCESS_DEF,
         op1: 0u64,
         op1_access: |cm|::ACCESS_NONE,
@@ -159,17 +159,17 @@ machine make_mat_bool(
 
 machine make_mat_i64(
     id: u64,
-    dst: u64,
-    val: u64
+    destination: u64,
+    value: u64
 ) -> |cm|::InstRec {
     |cm|::InstRec {
         id: id,
         kind: |cm|::INST_MAT_I64,
         cond: |conditions|::NONE,
         nzcv: 0u8,
-        imm_val: val,
+        imm_val: value,
         op_count: 1u8,
-        op0: dst,
+        op0: destination,
         op0_access: |cm|::ACCESS_DEF,
         op1: 0u64,
         op1_access: |cm|::ACCESS_NONE,
@@ -186,9 +186,9 @@ machine make_mat_i64(
 
 machine make_select(
     id: u64,
-    t: u64,
-    f: u64,
-    dst: u64,
+    target: u64,
+    field_value: u64,
+    destination: u64,
     cond: u8
 ) -> |cm|::InstRec {
     |cm|::InstRec {
@@ -198,11 +198,11 @@ machine make_select(
         nzcv: 0u8,
         imm_val: 0u64,
         op_count: 3u8,
-        op0: t,
+        op0: target,
         op0_access: |cm|::ACCESS_USE,
-        op1: f,
+        op1: field_value,
         op1_access: |cm|::ACCESS_USE,
-        op2: dst,
+        op2: destination,
         op2_access: |cm|::ACCESS_DEF,
         reads_nzcv: true,
         writes_nzcv: false,
@@ -242,7 +242,7 @@ public machine test_ccmp_case_a_3step_chain_and_dce(
     bufs.use_counts[6u64] = 1u64;
     bufs.use_counts[7u64] = 1u64;
 
-    let res: |cf|::BlockFoldResult = |cf|::fold_block_ccmp_chains(
+    let outcome: |cf|::BlockFoldResult = |cf|::fold_block_ccmp_chains(
         @mutable bufs.insts[..],
         8u64,
         |cm|::BlockContext {
@@ -259,10 +259,10 @@ public machine test_ccmp_case_a_3step_chain_and_dce(
         @mutable bufs.metas[..],
         @mutable bufs.delete_flags[..]
     );
-    require_true(res.changed && res.fold_count == 2u64);
+    require_true(outcome.changed && outcome.fold_count == 2u64);
     require_true(bufs.insts[1].nzcv == 0 && bufs.insts[2].nzcv == 0);
     // Final 4 instructions: cmp v0,#0; ccmp v1,#5; ccmp v2,#7; cset v7, ILE (both mov #1/#0 and both inner cset removed!)
-    require_true(res.kept_len == 4u64);
+    require_true(outcome.kept_len == 4u64);
     require_true(bufs.insts[0u64].kind == |cm|::INST_CMP_IMM && bufs.insts[0u64].imm_val == 0u64);
     require_true(bufs.insts[1u64].kind == |cm|::INST_CCMP_IMM && bufs.insts[1u64].cond == |conditions|::NE && bufs.insts[1u64].imm_val == 5u64);
     require_true(bufs.insts[2u64].kind == |cm|::INST_CCMP_IMM && bufs.insts[2u64].cond == |conditions|::ULT && bufs.insts[2u64].imm_val == 7u64);
@@ -287,7 +287,7 @@ public machine test_ccmp_case_b_reorder_for_large_imm(
     bufs.use_counts[4u64] = 1u64;
     bufs.use_counts[5u64] = 1u64;
 
-    let res: |cf|::BlockFoldResult = |cf|::fold_block_ccmp_chains(
+    let outcome: |cf|::BlockFoldResult = |cf|::fold_block_ccmp_chains(
         @mutable bufs.insts[..],
         5u64,
         |cm|::BlockContext {
@@ -304,7 +304,7 @@ public machine test_ccmp_case_b_reorder_for_large_imm(
         @mutable bufs.metas[..],
         @mutable bufs.delete_flags[..]
     );
-    require_true(res.changed && res.fold_count == 1u64 && res.kept_len == 3u64);
+    require_true(outcome.changed && outcome.fold_count == 1u64 && outcome.kept_len == 3u64);
     require_true(bufs.insts[1].nzcv == 0);
     // Expected: cmp v1, #100; ccmp v0, #3, #nzcv_false(EQ)=0, UGE; cset v5, EQ
     require_true(bufs.insts[0u64].kind == |cm|::INST_CMP_IMM && bufs.insts[0u64].op0 == 1u64 && bufs.insts[0u64].imm_val == 100u64);
@@ -350,7 +350,7 @@ public machine test_ccmp_reg_operand_swap_and_live_nzcv_guard(
     require_true(!blocked.changed && blocked.kept_len == 5u64);
 
     // With dead terminator NZCV, folds with swapped operands (v2, v1) and cset ULT!
-    let res: |cf|::BlockFoldResult = |cf|::fold_block_ccmp_chains(
+    let outcome: |cf|::BlockFoldResult = |cf|::fold_block_ccmp_chains(
         @mutable bufs.insts[..],
         5u64,
         |cm|::BlockContext {
@@ -367,7 +367,7 @@ public machine test_ccmp_reg_operand_swap_and_live_nzcv_guard(
         @mutable bufs.metas[..],
         @mutable bufs.delete_flags[..]
     );
-    require_true(res.changed && res.kept_len == 3u64);
+    require_true(outcome.changed && outcome.kept_len == 3u64);
     require_true(bufs.insts[1u64].kind == |cm|::INST_CCMP_REG && bufs.insts[1u64].op0 == 2u64 && bufs.insts[1u64].op1 == 1u64);
     require_true(bufs.insts[2u64].kind == |cm|::INST_MAT_BOOL && bufs.insts[2u64].cond == |conditions|::ULT);
 }
@@ -549,7 +549,7 @@ public machine test_ccmp_settlement_guard(
     );
     require_true(!neg.changed && neg.kept_len == 5u64);
 
-    let pos: |cf|::BlockFoldResult = |cf|::fold_block_ccmp_chains(
+    let position: |cf|::BlockFoldResult = |cf|::fold_block_ccmp_chains(
         @mutable bufs.insts[..],
         5u64,
         |cm|::BlockContext {
@@ -566,7 +566,7 @@ public machine test_ccmp_settlement_guard(
         @mutable bufs.metas[..],
         @mutable bufs.delete_flags[..]
     );
-    require_true(pos.changed && pos.kept_len == 3u64);
+    require_true(position.changed && position.kept_len == 3u64);
 }
 
 // Mirrors Rust `#19027` (`ccmp.rs::count_vreg_uses_and_multi_def`):
@@ -806,7 +806,7 @@ public machine test_ccmp_condition_inverse_and_empty_block(
     require_true(|conditions|::valid(|conditions|::EQ));
     require_true(!|conditions|::valid(|conditions|::NONE));
 
-    let res: |cf|::BlockFoldResult = |cf|::fold_block_ccmp_chains(
+    let outcome: |cf|::BlockFoldResult = |cf|::fold_block_ccmp_chains(
         @mutable bufs.insts[..],
         0u64,
         |cm|::BlockContext {
@@ -823,5 +823,5 @@ public machine test_ccmp_condition_inverse_and_empty_block(
         @mutable bufs.metas[..],
         @mutable bufs.delete_flags[..]
     );
-    require_true(!res.changed && res.kept_len == 0u64);
+    require_true(!outcome.changed && outcome.kept_len == 0u64);
 }

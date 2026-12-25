@@ -91,17 +91,17 @@ public machine test_source_integer_positions_slice_unbounded()
     assert_true(!|st|::validate_source_integer_positions_slice(10u64, |st|::DECL_KIND_ORDINARY, 0u64, @empty[..]));
 
     machine fill_contiguous(
-        buf: @mutable [u64],
+        buffer: @mutable [u64],
         start: u64,
-        i: u64
+        index: u64
     )
-        requires buf.length == 32u64 && start <= 2000000000u64 && i <= 32u64
-        terminates by 32u64 - i {
-        transition i < 32u64 {
+        requires buffer.length == 32u64 && start <= 2000000000u64 && index <= 32u64
+        terminates by 32u64 - index {
+        transition index < 32u64 {
             false -> {},
             true -> {
-                buf[i] = start + i;
-                fill_contiguous(buf, start, i + 1u64)
+                buffer[index] = start + index;
+                fill_contiguous(buffer, start, index + 1u64)
             }
         }
     }

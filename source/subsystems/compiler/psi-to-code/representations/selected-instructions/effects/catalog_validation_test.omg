@@ -45,10 +45,10 @@ machine require_true(
 machine reset_cv_bufs(
     bufs: @mutable CatalogValidationTestBufs
 ) {
-    let c: |cv|::RegisterInstructionConstraint;
-    let d: |cv|::MachineEffectDeclaration;
-    bufs.constraint = c;
-    bufs.decl = d;
+    let count: |cv|::RegisterInstructionConstraint;
+    let declaration: |cv|::MachineEffectDeclaration;
+    bufs.constraint = count;
+    bufs.decl = declaration;
 }
 
 public machine test_catalog_validation_applicability_size_and_declarations(
@@ -421,15 +421,15 @@ public machine test_unbounded_catalog_validation_slices_above_caps(
 
     machine fill_operands(
         ops: @mutable [|cv|::RegisterOperandConstraint],
-        i: u64
+        index: u64
     )
-        requires i <= ops.length && ops.length <= 1024u64
-        terminates by ops.length - i {
-        transition i < ops.length {
+        requires index <= ops.length && ops.length <= 1024u64
+        terminates by ops.length - index {
+        transition index < ops.length {
             true -> {
-                ops[i] = |cv|::RegisterOperandConstraint {
-                    operand: i as u16,
-                    access: match i == 47u64 {
+                ops[index] = |cv|::RegisterOperandConstraint {
+                    operand: index as u16,
+                    access: match index == 47u64 {
                         true -> |cv|::ACCESS_DEF,
                         false -> |cv|::ACCESS_USE
                     },
@@ -440,23 +440,23 @@ public machine test_unbounded_catalog_validation_slices_above_caps(
                     tied_to: 0u16,
                     early_clobber: false
                 };
-                fill_operands(ops, i + 1u64)
+                fill_operands(ops, index + 1u64)
             },
             _ -> {}
         }
     }
 
     machine fill_u32_seq(
-        dst: @mutable [u32],
+        destination: @mutable [u32],
         base: u32,
-        i: u64
+        index: u64
     )
-        requires i <= dst.length && dst.length <= 1024u64 && base <= 100000u32
-        terminates by dst.length - i {
-        transition i < dst.length {
+        requires index <= destination.length && destination.length <= 1024u64 && base <= 100000u32
+        terminates by destination.length - index {
+        transition index < destination.length {
             true -> {
-                dst[i] = base + (i as u32);
-                fill_u32_seq(dst, base, i + 1u64)
+                destination[index] = base + (index as u32);
+                fill_u32_seq(destination, base, index + 1u64)
             },
             _ -> {}
         }

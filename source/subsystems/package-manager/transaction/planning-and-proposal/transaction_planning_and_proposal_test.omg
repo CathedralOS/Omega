@@ -339,9 +339,9 @@ machine bytes_eq_loop(
     transition byte_index < left.length {
         false -> true,
         true -> {
-            let l: u8 = left[byte_index];
-            let r: u8 = right[byte_index];
-            match l == r {
+            let left_bound: u8 = left[byte_index];
+            let range_value: u8 = right[byte_index];
+            match left_bound == range_value {
                 true -> bytes_eq_loop(left, right, byte_index + 1u64),
                 false -> false
             }
@@ -508,16 +508,16 @@ public machine test_wired_planning_and_proposal_entrypoints(
 
 machine fill_descending_even_targets(
     out: @mutable [u64],
-    idx: u64,
+    index: u64,
     count: u64
 )
-    requires count <= out.length && count <= 200u64 && idx <= count
-    terminates by count - idx {
-    transition idx < count {
+    requires count <= out.length && count <= 200u64 && index <= count
+    terminates by count - index {
+    transition index < count {
         true -> {
             // Descending: (count - 1 - idx) * 2 -> 94, 92, ..., 0
-            out[idx] = (count - 1u64 - idx) * 2u64;
-            fill_descending_even_targets(out, idx + 1u64, count)
+            out[index] = (count - 1u64 - index) * 2u64;
+            fill_descending_even_targets(out, index + 1u64, count)
         },
         false -> {}
     }
@@ -525,16 +525,16 @@ machine fill_descending_even_targets(
 
 machine fill_ascending_targets_step(
     out: @mutable [u64],
-    idx: u64,
+    index: u64,
     count: u64
 )
-    requires count <= out.length && count <= 200u64 && idx <= count
-    terminates by count - idx {
-    transition idx < count {
+    requires count <= out.length && count <= 200u64 && index <= count
+    terminates by count - index {
+    transition index < count {
         true -> {
             // Ascending 0, 1, 2, ..., 47 (overlaps with evens 0..46 = 24 duplicates).
-            out[idx] = idx;
-            fill_ascending_targets_step(out, idx + 1u64, count)
+            out[index] = index;
+            fill_ascending_targets_step(out, index + 1u64, count)
         },
         false -> {}
     }
@@ -548,15 +548,15 @@ public machine test_unbounded_command_targets_and_wired_entrypoints(
     // 48 requested (descending evens 94..0) union 48 accepted (ascending 0..47)
     // exceeds MAX_COMMAND_TARGETS = 32 -> 24 overlapping evens (0..46), 24 odds (1..47), 24 high evens (48..94) = 72 unique targets.
     mutable req: [u64; 48];
-    mutable acc: [u64; 48];
+    mutable accumulator: [u64; 48];
     fill_descending_even_targets(@mutable req[..], 0u64, 48u64);
-    fill_ascending_targets_step(@mutable acc[..], 0u64, 48u64);
+    fill_ascending_targets_step(@mutable accumulator[..], 0u64, 48u64);
 
     mutable scratch_req: [u64; 48];
     mutable merged_out: [u64; 80];
     let ok: |cl|::TargetResolveOutcome = |ep|::planning_and_proposal_resolve_command_targets_into(
         @req[..],
-        @acc[..],
+        @accumulator[..],
         true,
         999u64,
         @mutable scratch_req[..],
@@ -569,7 +569,7 @@ public machine test_unbounded_command_targets_and_wired_entrypoints(
     mutable short_scratch: [u64; 32];
     let err_scratch: |cl|::TargetResolveOutcome = |ep|::planning_and_proposal_resolve_command_targets_into(
         @req[..],
-        @acc[..],
+        @accumulator[..],
         true,
         999u64,
         @mutable short_scratch[..],
@@ -583,7 +583,7 @@ public machine test_unbounded_command_targets_and_wired_entrypoints(
     short_out[39u64] = 0xBEEFu64;
     let err_out: |cl|::TargetResolveOutcome = |ep|::planning_and_proposal_resolve_command_targets_into(
         @req[..],
-        @acc[..],
+        @accumulator[..],
         true,
         999u64,
         @mutable scratch_req[..],
@@ -596,7 +596,7 @@ public machine test_unbounded_command_targets_and_wired_entrypoints(
     req[10u64] = req[11u64];
     let err_dup: |cl|::TargetResolveOutcome = |ep|::planning_and_proposal_resolve_command_targets_into(
         @req[..],
-        @acc[..],
+        @accumulator[..],
         true,
         999u64,
         @mutable scratch_req[..],

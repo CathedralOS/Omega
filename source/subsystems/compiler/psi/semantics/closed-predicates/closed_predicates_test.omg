@@ -95,12 +95,12 @@ machine scalar_f64(
 }
 
 machine math_lit_u64(
-    v: u64
+    value: u64
 ) -> |bud|::MathNode {
     |bud|::MathNode {
         kind: |bud|::MATH_LITERAL,
         neg: false,
-        mag_lo: v,
+        mag_lo: value,
         mag_hi: 0u64,
         left: 0u32,
         right: 0u32
@@ -122,30 +122,30 @@ machine math_lit_neg_u64(
 
 machine math_bin(
     kind: u8,
-    l: u32,
-    r: u32
+    length: u32,
+    range_value: u32
 ) -> |bud|::MathNode {
     |bud|::MathNode {
         kind: kind,
         neg: false,
         mag_lo: 0u64,
         mag_hi: 0u64,
-        left: l,
-        right: r
+        left: length,
+        right: range_value
     }
 }
 
 machine prop_node(
     kind: u8,
-    l: u32,
-    r: u32
+    length: u32,
+    range_value: u32
 ) -> |bud|::PropNode {
     |bud|::PropNode {
         kind: kind,
         cmp_kind: 0u8,
         format: 0u8,
-        left: l,
-        right: r,
+        left: length,
+        right: range_value,
         extra_a: 0u32,
         extra_b: 0u32
     }
@@ -217,7 +217,7 @@ public machine test_wide_literals_and_kleene_guard(
     let no_fm: [|ieee|::FloatMeaningRow; 0] = [];
     mutable eval: |int_eval|::ClosedIntegerEvaluator = |int_eval|::evaluator_new();
 
-    let r0: |cp|::GuardResult = |cp|::closed_guard(
+    let first_value: |cp|::GuardResult = |cp|::closed_guard(
         @props[..],
         @prop_children[..],
         @scalars[..],
@@ -229,7 +229,7 @@ public machine test_wide_literals_and_kleene_guard(
         @mutable eval,
         0u32
     );
-    let r1: |cp|::GuardResult = |cp|::closed_guard(
+    let second_value: |cp|::GuardResult = |cp|::closed_guard(
         @props[..],
         @prop_children[..],
         @scalars[..],
@@ -314,8 +314,8 @@ public machine test_wide_literals_and_kleene_guard(
         7u32
     );
 
-    require_true(r0.status == |int_eval|::EVAL_OK && r0.truth == |ieee|::TRI_TRUE);
-    require_true(r1.status == |int_eval|::EVAL_OK && r1.truth == |ieee|::TRI_FALSE);
+    require_true(first_value.status == |int_eval|::EVAL_OK && first_value.truth == |ieee|::TRI_TRUE);
+    require_true(second_value.status == |int_eval|::EVAL_OK && second_value.truth == |ieee|::TRI_FALSE);
     require_true(r2.status == |int_eval|::EVAL_OK && r2.truth == |ieee|::TRI_TRUE);
     require_true(r3.status == |int_eval|::EVAL_OK && r3.truth == |ieee|::TRI_UNKNOWN);
     require_true(r4.status == |int_eval|::EVAL_OK && r4.truth == |ieee|::TRI_FALSE);
@@ -705,11 +705,11 @@ public machine test_closed_integer_evaluator(
         scalars: @[|bud|::ScalarNode],
         wide_pool: @[|bn|::BigInt],
         val_stack: @mutable [|bn|::BigInt],
-        l: u32,
-        r: u32
+        length: u32,
+        range_value: u32
     ) -> |int_eval|::EvalCompareResult {
         mutable ev: |int_eval|::ClosedIntegerEvaluator = |int_eval|::evaluator_new();
-        |int_eval|::evaluator_compare(@mutable ev, maths, scalars, wide_pool, val_stack, l, r)
+        |int_eval|::evaluator_compare(@mutable ev, maths, scalars, wide_pool, val_stack, length, range_value)
     }
 
     machine run_repeated(
@@ -724,8 +724,8 @@ public machine test_closed_integer_evaluator(
         terminates by 4096u64 - iteration_index {
         transition iteration_index < 4096u64 {
             true -> {
-                let r: |int_eval|::EvalCompareResult = |int_eval|::evaluator_compare(ev, maths, scalars, wide_pool, val_stack, 1u32, 1u32);
-                transition r.status == |int_eval|::EVAL_OK && r.ordering == |bn|::CMP_EQ {
+                let range_value: |int_eval|::EvalCompareResult = |int_eval|::evaluator_compare(ev, maths, scalars, wide_pool, val_stack, 1u32, 1u32);
+                transition range_value.status == |int_eval|::EVAL_OK && range_value.ordering == |bn|::CMP_EQ {
                     true -> run_repeated(ev, maths, scalars, wide_pool, val_stack, iteration_index + 1u64),
                     _ -> false
                 }
@@ -790,10 +790,10 @@ public machine test_depth_and_shared_node_budget(
     require_true(t_over.status == |int_eval|::EVAL_RESOURCE_LIMIT);
 
     machine build_chain(
-        arr: @mutable [|bud|::MathNode],
+        array: @mutable [|bud|::MathNode],
         node_index: u64
     )
-        requires arr.length == 130u64, node_index >= 2u64, node_index <= 130u64
+        requires array.length == 130u64, node_index >= 2u64, node_index <= 130u64
         terminates by 130u64 - node_index {
         transition node_index < 130u64 {
             true -> {
@@ -801,24 +801,24 @@ public machine test_depth_and_shared_node_budget(
                     true -> 0u32,
                     _ -> (node_index - 1u64) as u32
                 };
-                arr[node_index] = math_bin(|bud|::MATH_ADD, prev, 1u32);
-                build_chain(arr, node_index + 1u64)
+                array[node_index] = math_bin(|bud|::MATH_ADD, prev, 1u32);
+                build_chain(array, node_index + 1u64)
             },
             _ -> {}
         }
     }
 
     machine build_tree(
-        arr: @mutable [|bud|::MathNode],
+        array: @mutable [|bud|::MathNode],
         node_index: u64
     )
-        requires arr.length == 14u64, node_index >= 1u64, node_index <= 13u64
+        requires array.length == 14u64, node_index >= 1u64, node_index <= 13u64
         terminates by 13u64 - node_index {
         transition node_index <= 12u64 {
             true -> {
                 let prev: u32 = (node_index - 1u64) as u32;
-                arr[node_index] = math_bin(|bud|::MATH_ADD, prev, prev);
-                build_tree(arr, node_index + 1u64)
+                array[node_index] = math_bin(|bud|::MATH_ADD, prev, prev);
+                build_tree(array, node_index + 1u64)
             },
             _ -> {}
         }
@@ -833,8 +833,8 @@ public machine test_wired_closed_predicates_entrypoints(
     require_true(|cp|::closed_predicates_admits_literal_bits(64u64));
     require_true(!|cp|::closed_predicates_admits_literal_bits(1000000u64));
 
-    let g: |cp|::GuardResult = |cp|::closed_predicates_guard_ok(|cp|::closed_predicates_tri_from_bool(true));
-    require_true(g.status == |int_eval|::EVAL_OK && g.truth == |cp|::closed_predicates_tri_from_bool(true));
+    let group: |cp|::GuardResult = |cp|::closed_predicates_guard_ok(|cp|::closed_predicates_tri_from_bool(true));
+    require_true(group.status == |int_eval|::EVAL_OK && group.truth == |cp|::closed_predicates_tri_from_bool(true));
     require_true(|cp|::closed_predicates_tri_from_bool(true) != |cp|::closed_predicates_tri_from_bool(false));
 
     let eval: |int_eval|::ClosedIntegerEvaluator = |cp|::closed_predicates_evaluator_new();

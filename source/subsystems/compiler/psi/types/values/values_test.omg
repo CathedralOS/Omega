@@ -352,19 +352,19 @@ public machine test_wired_all_values_entrypoints()
 machine fill_opaque_fixture(
     types: @mutable [|opq|::StructuralTypeRow],
     ids: @mutable [u64],
-    idx: u64,
+    index: u64,
     count: u64
 )
-    requires idx <= count
+    requires index <= count
     requires count <= types.length
     requires count <= ids.length
-    terminates by count - idx {
-    transition idx == count {
+    terminates by count - index {
+    transition index == count {
         true -> {},
         false -> {
-            let is_even: bool8 = (idx % 2u64) == 0u64;
-            types[idx] = |opq|::StructuralTypeRow {
-                id: idx + 1u64,
+            let is_even: bool8 = (index % 2u64) == 0u64;
+            types[index] = |opq|::StructuralTypeRow {
+                id: index + 1u64,
                 shape_kind: match is_even {
                     true -> |opq|::SHAPE_RECORD,
                     false -> |opq|::SHAPE_SCALAR
@@ -377,43 +377,43 @@ machine fill_opaque_fixture(
                 requires_len: 0u64,
                 has_quotient_carrier: false
             };
-            ids[idx] = idx + 1u64;
-            fill_opaque_fixture(types, ids, idx + 1u64, count)
+            ids[index] = index + 1u64;
+            fill_opaque_fixture(types, ids, index + 1u64, count)
         }
     }
 }
 
 machine fill_bool_true(
-    buf: @mutable [bool8],
-    idx: u64,
+    buffer: @mutable [bool8],
+    index: u64,
     count: u64
 )
-    requires idx <= count
-    requires count <= buf.length
-    terminates by count - idx {
-    transition idx == count {
+    requires index <= count
+    requires count <= buffer.length
+    terminates by count - index {
+    transition index == count {
         true -> {},
         false -> {
-            buf[idx] = true;
-            fill_bool_true(buf, idx + 1u64, count)
+            buffer[index] = true;
+            fill_bool_true(buffer, index + 1u64, count)
         }
     }
 }
 
 machine all_types_opaque(
     types: @[|opq|::StructuralTypeRow],
-    idx: u64,
+    index: u64,
     count: u64
 ) -> bool8
-    requires idx <= count
+    requires index <= count
     requires count <= types.length
-    terminates by count - idx {
-    transition idx == count {
+    terminates by count - index {
+    transition index == count {
         true -> true,
         false -> {
-            transition types[idx].shape_kind == |opq|::SHAPE_OPAQUE && !types[idx].has_scalar_restriction {
+            transition types[index].shape_kind == |opq|::SHAPE_OPAQUE && !types[index].has_scalar_restriction {
                 false -> false,
-                true -> all_types_opaque(types, idx + 1u64, count)
+                true -> all_types_opaque(types, index + 1u64, count)
             }
         }
     }
@@ -421,16 +421,16 @@ machine all_types_opaque(
 
 machine all_types_restored(
     types: @[|opq|::StructuralTypeRow],
-    idx: u64,
+    index: u64,
     count: u64
 ) -> bool8
-    requires idx <= count
+    requires index <= count
     requires count <= types.length
-    terminates by count - idx {
-    transition idx == count {
+    terminates by count - index {
+    transition index == count {
         true -> true,
         false -> {
-            let is_even: bool8 = (idx % 2u64) == 0u64;
+            let is_even: bool8 = (index % 2u64) == 0u64;
             let expected_shape: u8 = match is_even {
                 true -> |opq|::SHAPE_RECORD,
                 false -> |opq|::SHAPE_SCALAR
@@ -439,9 +439,9 @@ machine all_types_restored(
                 true -> 5u32,
                 false -> 0u32
             };
-            transition types[idx].shape_kind == expected_shape && types[idx].has_scalar_restriction == is_even && types[idx].restriction_tag == expected_tag {
+            transition types[index].shape_kind == expected_shape && types[index].has_scalar_restriction == is_even && types[index].restriction_tag == expected_tag {
                 false -> false,
-                true -> all_types_restored(types, idx + 1u64, count)
+                true -> all_types_restored(types, index + 1u64, count)
             }
         }
     }

@@ -89,21 +89,21 @@ public machine test_call_argument_lanes_and_fast_paths()
         boundary_normal_return: true,
         observes_storage: false
     };
-    let s: |c|::CallLoweringSummary = |c|::lower_call(|c|::target_machine(), false, false, false, |c|::result_scalar(), 0u64, 0u64, sig, @args[..], 4u64);
-    assert_true(s.status == |c|::status_ok());
-    assert_true(s.op_kind == |c|::op_call_structural_scalar());
-    assert_true(!s.ended_path);
-    assert_true(s.actual_count == 3u64);
-    assert_true(s.scalar_count == 1u64);
-    assert_true(s.structural_count == 2u64);
-    assert_true(s.proof_count == 1u64);
-    assert_true(s.loan_count == 1u64);
-    assert_true(s.exclusive_loan_count == 1u64);
-    assert_true(s.home_retire_count == 2u64);
-    assert_true(s.call_storage_allocs == 0u64);
-    assert_true(s.loan_vec_allocs == 0u64);
-    assert_true(s.req_patch_ops == 0u64);
-    assert_true(s.extra_signature_clones == 0u64);
+    let slice: |c|::CallLoweringSummary = |c|::lower_call(|c|::target_machine(), false, false, false, |c|::result_scalar(), 0u64, 0u64, sig, @args[..], 4u64);
+    assert_true(slice.status == |c|::status_ok());
+    assert_true(slice.op_kind == |c|::op_call_structural_scalar());
+    assert_true(!slice.ended_path);
+    assert_true(slice.actual_count == 3u64);
+    assert_true(slice.scalar_count == 1u64);
+    assert_true(slice.structural_count == 2u64);
+    assert_true(slice.proof_count == 1u64);
+    assert_true(slice.loan_count == 1u64);
+    assert_true(slice.exclusive_loan_count == 1u64);
+    assert_true(slice.home_retire_count == 2u64);
+    assert_true(slice.call_storage_allocs == 0u64);
+    assert_true(slice.loan_vec_allocs == 0u64);
+    assert_true(slice.req_patch_ops == 0u64);
+    assert_true(slice.extra_signature_clones == 0u64);
 
     // Pure scalar call -> OperationKind::Call.
     let pure_s: |c|::CallLoweringSummary = |c|::lower_call(|c|::target_machine(), false, false, false, |c|::result_scalar(), 0u64, 0u64, sig, @args[..], 1u64);
@@ -617,8 +617,8 @@ public machine test_calls_and_places_entrypoints_wiring()
     satisfies Stage05LowerCallsAndPlacesTests::run
     crashes? Trap {
     mutable svcs: [u64; 3] = [30u64, 10u64, 30u64];
-    let n: u64 = |entry|::sort_and_dedup_service_tail(@mutable svcs[..], 0u64, 3u64);
-    assert_true((n == 2u64) && (svcs[0u64] == 10u64) && (svcs[1u64] == 30u64));
+    let count: u64 = |entry|::sort_and_dedup_service_tail(@mutable svcs[..], 0u64, 3u64);
+    assert_true((count == 2u64) && (svcs[0u64] == 10u64) && (svcs[1u64] == 30u64));
 
     let type_ids: [u64; 2] = [100u64, 200u64];
     let hit: |r|::FoundTypeIdx = |entry|::find_structural_type_idx(@type_ids[..], 200u64);

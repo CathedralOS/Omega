@@ -61,23 +61,23 @@ machine require_true(
 }
 
 machine fill32(
-    v: u8
+    value: u8
 ) -> [u8; 32] {
-    mutable d: [u8; 32];
-    go(@mutable d, v, 0u64);
-    d
+    mutable depth: [u8; 32];
+    go(@mutable depth, value, 0u64);
+    depth
 
     machine go(
-        d: @mutable [u8; 32],
-        v: u8,
-        i: u64
+        depth: @mutable [u8; 32],
+        value: u8,
+        index: u64
     )
-        requires i <= 32u64
-        terminates by 32u64 - i {
-        transition i < 32u64 {
+        requires index <= 32u64
+        terminates by 32u64 - index {
+        transition index < 32u64 {
             true -> {
-                d[i] = v;
-                go(d, v, i + 1u64)
+                depth[index] = value;
+                go(depth, value, index + 1u64)
             },
             _ -> {}
         }
@@ -1076,17 +1076,17 @@ public machine test_return_transport_save_position_private_transport_and_reloads
     bufs.block.instructions[5u64].id = 405u32;
     bufs.block.instructions[5u64].kind = |rt|::KIND_FOREIGN_CALL;
 
-    mutable rec: |rt|::SelectedNormalizedForeignCall;
-    rec.instruction = 405u32;
-    rec.invocation_site_kind = |rt|::INVOCATION_SITE_OPERATION;
-    rec.invocation_site_operation = 33u32;
+    mutable record: |rt|::SelectedNormalizedForeignCall;
+    record.instruction = 405u32;
+    record.invocation_site_kind = |rt|::INVOCATION_SITE_OPERATION;
+    record.invocation_site_operation = 33u32;
 
     let saved: |rt|::LookupU64 = |rt|::save_position_slice(
         @bufs.func.virtual_registers[0u64..5u64],
         @bufs.func.local_storage_slots[0u64..1u64],
         @bufs.func.memory_access_instructions[0u64..0u64],
         @bufs.block.instructions[0u64..6u64],
-        @rec,
+        @record,
         5u64,
         @rows
     );
@@ -1130,7 +1130,7 @@ public machine test_return_transport_save_position_private_transport_and_reloads
         @bufs.func.local_storage_slots[0u64..1u64],
         @bufs.func.memory_access_instructions[0u64..1u64],
         @bufs.block.instructions[0u64..6u64],
-        @rec,
+        @record,
         5u64,
         @rows
     ).found);
@@ -1176,7 +1176,7 @@ public machine test_wired_foreign_calls_entrypoints(
     require_true(|fcep|::fc_digest32_eq(@d1, @d2));
     require_true(!|fcep|::fc_digest32_eq(@d1, @d3));
 
-    let v: |rt|::VirtualRegisterOrigin = |rt|::VirtualRegisterOrigin {
+    let value: |rt|::VirtualRegisterOrigin = |rt|::VirtualRegisterOrigin {
         kind: |rt|::ORIGIN_ENTRY_PARAMETER,
         instruction: 0u32,
         source_value: 5u32,
@@ -1200,23 +1200,23 @@ public machine test_wired_foreign_calls_entrypoints(
         byte_offset: 0u32,
         operand: 0u32
     };
-    require_true(|fcep|::fc_restates_spill(v, r_ok));
-    require_true(!|fcep|::fc_restates_spill(v, r_bad));
+    require_true(|fcep|::fc_restates_spill(value, r_ok));
+    require_true(!|fcep|::fc_restates_spill(value, r_bad));
 }
 
 machine init_unbounded_filler_vregs(
     vregs: @mutable [|rt|::VirtualRegister],
-    i: u64
+    index: u64
 )
-    requires vregs.length == 44u64 && i <= 44u64
-    terminates by 44u64 - i {
-    transition i < 44u64 {
+    requires vregs.length == 44u64 && index <= 44u64
+    terminates by 44u64 - index {
+    transition index < 44u64 {
         true -> {
-            vregs[i].id = i as u32;
-            vregs[i].scalar_type = |rt|::SCALAR_TYPE_I64;
-            vregs[i].class = 1u8;
-            vregs[i].definition_site = 3u32;
-            init_unbounded_filler_vregs(vregs, i + 1u64)
+            vregs[index].id = index as u32;
+            vregs[index].scalar_type = |rt|::SCALAR_TYPE_I64;
+            vregs[index].class = 1u8;
+            vregs[index].definition_site = 3u32;
+            init_unbounded_filler_vregs(vregs, index + 1u64)
         },
         _ -> {}
     }
@@ -1224,20 +1224,20 @@ machine init_unbounded_filler_vregs(
 
 machine init_unbounded_filler_slots(
     slots: @mutable [|rt|::LocalStorageSlot],
-    i: u64
+    index: u64
 )
-    requires slots.length == 24u64 && i <= 22u64
-    terminates by 22u64 - i {
-    transition i < 22u64 {
+    requires slots.length == 24u64 && index <= 22u64
+    terminates by 22u64 - index {
+    transition index < 22u64 {
         true -> {
-            slots[i] = |rt|::LocalStorageSlot {
+            slots[index] = |rt|::LocalStorageSlot {
                 local_kind: |rt|::LOCAL_SLOT_BOUNDARY,
-                operation: (500u64 + i) as u32,
+                operation: (500u64 + index) as u32,
                 register: 0u32,
                 byte_size: 8u64,
                 alignment: 8u64
             };
-            init_unbounded_filler_slots(slots, i + 1u64)
+            init_unbounded_filler_slots(slots, index + 1u64)
         },
         _ -> {}
     }
@@ -1245,14 +1245,14 @@ machine init_unbounded_filler_slots(
 
 machine init_unbounded_filler_mem_ids(
     mem_ids: @mutable [u32],
-    i: u64
+    index: u64
 )
-    requires mem_ids.length == 20u64 && i <= 20u64
-    terminates by 20u64 - i {
-    transition i < 20u64 {
+    requires mem_ids.length == 20u64 && index <= 20u64
+    terminates by 20u64 - index {
+    transition index < 20u64 {
         true -> {
-            mem_ids[i] = (9000u64 + i) as u32;
-            init_unbounded_filler_mem_ids(mem_ids, i + 1u64)
+            mem_ids[index] = (9000u64 + index) as u32;
+            init_unbounded_filler_mem_ids(mem_ids, index + 1u64)
         },
         _ -> {}
     }
@@ -1260,15 +1260,15 @@ machine init_unbounded_filler_mem_ids(
 
 machine init_unbounded_filler_insts(
     insts: @mutable [|rt|::SelectedInstruction],
-    i: u64
+    index: u64
 )
-    requires insts.length == 48u64 && i <= 48u64
-    terminates by 48u64 - i {
-    transition i < 48u64 {
+    requires insts.length == 48u64 && index <= 48u64
+    terminates by 48u64 - index {
+    transition index < 48u64 {
         true -> {
-            insts[i].id = (1000u64 + i) as u32;
-            insts[i].kind = |rt|::KIND_OTHER;
-            init_unbounded_filler_insts(insts, i + 1u64)
+            insts[index].id = (1000u64 + index) as u32;
+            insts[index].kind = |rt|::KIND_OTHER;
+            init_unbounded_filler_insts(insts, index + 1u64)
         },
         _ -> {}
     }
@@ -1628,45 +1628,45 @@ public machine test_return_transport_unbounded_slices(
     insts[45u64].provenance.value_count = 1u64;
     insts[45u64].provenance.values[0u64] = 555u32;
 
-    mutable rec: |rt|::SelectedNormalizedForeignCall;
-    rec.instruction = 1041u32;
-    rec.invocation_site_kind = |rt|::INVOCATION_SITE_OPERATION;
-    rec.invocation_site_operation = 77u32;
-    rec.result_kind = |rt|::RESULT_KIND_SCALAR;
-    rec.scalar_source_value = 555u32;
-    rec.scalar_type = |rt|::SCALAR_TYPE_I64;
-    rec.scalar_byte_size = 8u64;
-    rec.scalar_alignment = 8u64;
-    rec.has_result_placement = true;
-    rec.result_placement.byte_size = 8u64;
-    rec.result_placement.alignment = 8u64;
-    rec.result_placement.is_complete_scalar_result = true;
-    rec.result_placement.location_count = 1u64;
-    rec.result_placement.locations[0u64] = |rt|::ValueLocation { kind: |rt|::LOCATION_INDIRECT, value_byte_offset: 0u32 };
-    rec.requires_floating_control_preservation = true;
+    mutable record: |rt|::SelectedNormalizedForeignCall;
+    record.instruction = 1041u32;
+    record.invocation_site_kind = |rt|::INVOCATION_SITE_OPERATION;
+    record.invocation_site_operation = 77u32;
+    record.result_kind = |rt|::RESULT_KIND_SCALAR;
+    record.scalar_source_value = 555u32;
+    record.scalar_type = |rt|::SCALAR_TYPE_I64;
+    record.scalar_byte_size = 8u64;
+    record.scalar_alignment = 8u64;
+    record.has_result_placement = true;
+    record.result_placement.byte_size = 8u64;
+    record.result_placement.alignment = 8u64;
+    record.result_placement.is_complete_scalar_result = true;
+    record.result_placement.location_count = 1u64;
+    record.result_placement.locations[0u64] = |rt|::ValueLocation { kind: |rt|::LOCATION_INDIRECT, value_byte_offset: 0u32 };
+    record.requires_floating_control_preservation = true;
 
     mutable term: |rt|::SelectedBlockTerminator;
 
     mutable out_regs: [u32; 4];
-    let res: |rt|::ReturnTransportHeader = |fcep|::fc_resolve_into_slice(
+    let outcome: |rt|::ReturnTransportHeader = |fcep|::fc_resolve_into_slice(
         @vregs[0u64..44u64],
         @slots[0u64..24u64],
         @insts[0u64..48u64],
         @term,
-        @rec,
-        @rec.result_placement.locations[0u64..1u64],
+        @record,
+        @record.result_placement.locations[0u64..1u64],
         @insts[41u64].operands[0u64..1u64],
         @mutable out_regs[..]
     );
-    require_true(|rt|::transport_header_is_valid(res) && res.call_position == 41u64 && |rt|::transport_header_has_restore(res) && res.restore_position == 42u64
-        && res.normalization_position == 46u64 && res.result_register_count == 1u64 && out_regs[0u64] == 42u32);
+    require_true(|rt|::transport_header_is_valid(outcome) && outcome.call_position == 41u64 && |rt|::transport_header_has_restore(outcome) && outcome.restore_position == 42u64
+        && outcome.normalization_position == 46u64 && outcome.result_register_count == 1u64 && out_regs[0u64] == 42u32);
 
     let saved: |rt|::LookupU64 = |fcep|::fc_save_position_slice(
         @vregs[0u64..44u64],
         @slots[0u64..24u64],
         @mem_ids[0u64..20u64],
         @insts[0u64..48u64],
-        @rec,
+        @record,
         41u64,
         @rows
     );
@@ -1689,8 +1689,8 @@ public machine test_return_transport_unbounded_slices(
         @slots[0u64..24u64],
         @insts[0u64..48u64],
         @term,
-        @rec,
-        @rec.result_placement.locations[0u64..1u64],
+        @record,
+        @record.result_placement.locations[0u64..1u64],
         @insts[41u64].operands[0u64..1u64],
         @mutable out_regs[..]
     )));
@@ -1703,8 +1703,8 @@ public machine test_return_transport_unbounded_slices(
         @slots[0u64..24u64],
         @insts[0u64..48u64],
         @term,
-        @rec,
-        @rec.result_placement.locations[0u64..1u64],
+        @record,
+        @record.result_placement.locations[0u64..1u64],
         @insts[41u64].operands[0u64..1u64],
         @mutable out_regs[..]
     )));
@@ -1722,7 +1722,7 @@ public machine test_return_transport_unbounded_slices(
         88u32,
         |rt|::SCALAR_TYPE_I64
     ));
-    require_true(!|fcep|::fc_save_position_slice(@vregs[0u64..44u64], @slots[0u64..24u64], @mem_ids[0u64..20u64], @insts[0u64..48u64], @rec, 41u64, @rows).found);
+    require_true(!|fcep|::fc_save_position_slice(@vregs[0u64..44u64], @slots[0u64..24u64], @mem_ids[0u64..20u64], @insts[0u64..48u64], @record, 41u64, @rows).found);
 }
 
 public machine test_return_transport_resolve_into_slice_beyond_caps(
@@ -1876,21 +1876,21 @@ public machine test_return_transport_resolve_into_slice_beyond_caps(
     insts[5u64].id = 2005u32;
     insts[5u64].kind = |rt|::KIND_OTHER;
 
-    mutable rec: |rt|::SelectedNormalizedForeignCall;
-    rec.instruction = 2001u32;
-    rec.invocation_site_kind = |rt|::INVOCATION_SITE_OPERATION;
-    rec.invocation_site_operation = 50u32;
-    rec.result_kind = |rt|::RESULT_KIND_STRUCTURAL;
-    rec.structural_place = 91u32;
-    rec.has_result_placement = true;
-    rec.requires_floating_control_preservation = true;
+    mutable record: |rt|::SelectedNormalizedForeignCall;
+    record.instruction = 2001u32;
+    record.invocation_site_kind = |rt|::INVOCATION_SITE_OPERATION;
+    record.invocation_site_operation = 50u32;
+    record.result_kind = |rt|::RESULT_KIND_STRUCTURAL;
+    record.structural_place = 91u32;
+    record.has_result_placement = true;
+    record.requires_floating_control_preservation = true;
 
     let hdr: |rt|::ReturnTransportHeader = |fcep|::fc_resolve_into_slice(
         @vregs[0u64..16u64],
         @slots[0u64..0u64],
         @insts[0u64..6u64],
         @term,
-        @rec,
+        @record,
         @locs[0u64..10u64],
         @call_ops[0u64..12u64],
         @mutable out_regs[0u64..12u64]
@@ -1905,7 +1905,7 @@ public machine test_return_transport_resolve_into_slice_beyond_caps(
         @slots[0u64..0u64],
         @mem_ids[0u64..0u64],
         @insts[0u64..6u64],
-        @rec,
+        @record,
         1u64,
         @rows
     );
@@ -1917,7 +1917,7 @@ public machine test_return_transport_resolve_into_slice_beyond_caps(
         @slots[0u64..0u64],
         @insts[0u64..6u64],
         @term,
-        @rec,
+        @record,
         @locs[0u64..10u64],
         @call_ops[0u64..12u64],
         @mutable out_regs[0u64..9u64]
@@ -1933,7 +1933,7 @@ public machine test_return_transport_resolve_into_slice_beyond_caps(
         @slots[0u64..0u64],
         @insts[0u64..6u64],
         @term,
-        @rec,
+        @record,
         @locs[0u64..10u64],
         @call_ops[0u64..12u64],
         @mutable out_regs[0u64..12u64]
@@ -1943,25 +1943,25 @@ public machine test_return_transport_resolve_into_slice_beyond_caps(
     // Negative twin 3: duplicate SaveFloatingControl after call_position fails save_position_slice closed.
     insts[5u64].kind = |rt|::KIND_SAVE_FLOATING_CONTROL;
     insts[5u64].slot = insts[0u64].slot;
-    require_true(!|fcep|::fc_save_position_slice(@vregs[0u64..16u64], @slots[0u64..0u64], @mem_ids[0u64..0u64], @insts[0u64..6u64], @rec, 1u64, @rows).found);
+    require_true(!|fcep|::fc_save_position_slice(@vregs[0u64..16u64], @slots[0u64..0u64], @mem_ids[0u64..0u64], @insts[0u64..6u64], @record, 1u64, @rows).found);
 
     machine init_ten_structural_outputs(
         vregs: @mutable [|rt|::VirtualRegister],
         locs: @mutable [|rt|::ValueLocation],
         call_ops: @mutable [|rt|::RegisterOperand],
-        idx: u64
+        index: u64
     )
         requires vregs.length >= 10u64
         requires locs.length >= 10u64
         requires call_ops.length >= 12u64
-        requires idx <= 10u64
-        terminates by 10u64 - idx {
-        match idx < 10u64 {
+        requires index <= 10u64
+        terminates by 10u64 - index {
+        match index < 10u64 {
             false -> {},
             true -> {
-                let offset: u32 = (idx * 8u64) as u32;
-                vregs[idx] = |rt|::VirtualRegister {
-                    id: idx as u32,
+                let offset: u32 = (index * 8u64) as u32;
+                vregs[index] = |rt|::VirtualRegister {
+                    id: index as u32,
                     scalar_type: |rt|::SCALAR_TYPE_I64,
                     class: 1u8,
                     definition_site: 5u32,
@@ -1975,17 +1975,17 @@ public machine test_return_transport_resolve_into_slice_beyond_caps(
                         operand: 0u32
                     }
                 };
-                locs[idx] = |rt|::ValueLocation { kind: |rt|::LOCATION_REGISTER, value_byte_offset: offset };
-                call_ops[2u64 + idx] = |rt|::RegisterOperand {
-                    operand: (2u64 + idx) as u32,
-                    virtual_register: idx as u32,
+                locs[index] = |rt|::ValueLocation { kind: |rt|::LOCATION_REGISTER, value_byte_offset: offset };
+                call_ops[2u64 + index] = |rt|::RegisterOperand {
+                    operand: (2u64 + index) as u32,
+                    virtual_register: index as u32,
                     access: |rt|::ACCESS_DEF,
                     class: 1u8,
                     has_fixed_view: false,
                     has_tied_to: false,
                     early_clobber: false
                 };
-                init_ten_structural_outputs(vregs, locs, call_ops, idx + 1u64)
+                init_ten_structural_outputs(vregs, locs, call_ops, index + 1u64)
             }
         }
     }
@@ -2128,39 +2128,39 @@ public machine test_admit_foreign_call_template_unbounded_slices(
         accesses: @mutable [u8],
         constraints: @mutable [|afc|::OperandConstraint],
         cbs: @mutable [|afc|::CallbackFixup],
-        i: u64
+        index: u64
     )
-        requires views.length == 24u64 && accesses.length == 24u64 && constraints.length == 24u64 && cbs.length == 24u64 && i <= 24u64
-        terminates by 24u64 - i {
-        transition i < 24u64 {
+        requires views.length == 24u64 && accesses.length == 24u64 && constraints.length == 24u64 && cbs.length == 24u64 && index <= 24u64
+        terminates by 24u64 - index {
+        transition index < 24u64 {
             false -> {},
             true -> {
-                let v: u32 = (100u64 + i) as u32;
-                let acc: u8 = (i % 3u64) as u8;
-                views[i] = v;
-                accesses[i] = acc;
-                constraints[i] = |afc|::OperandConstraint { has_fixed_view: true, fixed_view: v, access: acc };
-                cbs[i] = |afc|::CallbackFixup {
-                    application_index: i as u32,
-                    destination_tag: (i + 1u64) as u16,
-                    patch_byte_offset: ((i + 1u64) * 8u64) as u16
+                let value: u32 = (100u64 + index) as u32;
+                let accumulator: u8 = (index % 3u64) as u8;
+                views[index] = value;
+                accesses[index] = accumulator;
+                constraints[index] = |afc|::OperandConstraint { has_fixed_view: true, fixed_view: value, access: accumulator };
+                cbs[index] = |afc|::CallbackFixup {
+                    application_index: index as u32,
+                    destination_tag: (index + 1u64) as u16,
+                    patch_byte_offset: ((index + 1u64) * 8u64) as u16
                 };
-                fill_24_ops(views, accesses, constraints, cbs, i + 1u64)
+                fill_24_ops(views, accesses, constraints, cbs, index + 1u64)
             }
         }
     }
 
     machine fill_320_bytes(
-        buf: @mutable [u8],
-        i: u64
+        buffer: @mutable [u8],
+        index: u64
     )
-        requires buf.length == 320u64 && i <= 320u64
-        terminates by 320u64 - i {
-        transition i < 320u64 {
+        requires buffer.length == 320u64 && index <= 320u64
+        terminates by 320u64 - index {
+        transition index < 320u64 {
             false -> {},
             true -> {
-                buf[i] = (i % 256u64) as u8;
-                fill_320_bytes(buf, i + 1u64)
+                buffer[index] = (index % 256u64) as u8;
+                fill_320_bytes(buffer, index + 1u64)
             }
         }
     }

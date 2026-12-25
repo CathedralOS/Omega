@@ -65,8 +65,8 @@ X86ReadAsm satisfies SelectedReadAsm {
         crashes? Trap
         ensures result <= 97u64 {
         SelectedBodyCheck::require_tag(17u64);
-        let val: u32 = bounded_value();
-        val as u64
+        let value: u32 = bounded_value();
+        value as u64
     }
 }
 
@@ -84,8 +84,8 @@ ArmReadAsm satisfies SelectedReadAsm {
 
 machine main()
     crashes? Trap {
-    let val: u64 = SelectedReadAsm::read_asm();
-    let diff: u64 = 96u64 - val;
+    let value: u64 = SelectedReadAsm::read_asm();
+    let diff: u64 = 96u64 - value;
     transition diff == 0u64 {
         true -> done(),
         false -> bad()
@@ -117,5 +117,9 @@ asm machine bounded_value(
     ensures result <= 97 {
     mov eax, 97;
     jmp done;
-    asm machine done requires eax <= 97 { ret; }
+
+    asm machine done
+        requires eax <= 97 {
+        ret;
+    }
 }

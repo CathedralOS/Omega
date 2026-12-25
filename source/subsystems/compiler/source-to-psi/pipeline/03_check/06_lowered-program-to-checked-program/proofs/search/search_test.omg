@@ -34,12 +34,12 @@ machine mk_val_leaf(
 }
 
 machine mk_lit_leaf(
-    val: u64
+    value: u64
 ) -> |ft|::ScalarLeaf {
     |ft|::ScalarLeaf {
         kind: |ft|::LEAF_INT_LIT,
         is_integer: true,
-        payload: val,
+        payload: value,
         extra: 0u64
     }
 }
@@ -131,7 +131,7 @@ public machine test_implication_and_exact_fact_tables()
 public machine test_unanimous_disjunction_and_bound_merge()
     satisfies SearchTests::run
     crashes? Trap {
-    let z: |ft|::ScalarLeaf = mk_lit_leaf(0u64);
+    let third_value: |ft|::ScalarLeaf = mk_lit_leaf(0u64);
     // Arm 0 = Conjunction(v1 >= 0, v2 <= 5)  [v1 has lower, v2 has upper]
     // Arm 1 = Conjunction(v1 == 3, v2 >= 1)  [v1 has lower+upper, v2 has lower only]
     // Unanimous across both arms: v1 (both arms have lower!), NOT v2 (upper vs lower)!
@@ -142,16 +142,16 @@ public machine test_unanimous_disjunction_and_bound_merge()
         mk_cmp(|ft|::PROP_LESS_OR_EQUAL, mk_lit_leaf(1u64), mk_val_leaf(2u64)),
         |ft|::PropNode {
             kind: |ft|::PROP_CONJUNCTION,
-            left: z,
-            right: z,
+            left: third_value,
+            right: third_value,
             premise_or_start: 0u64,
             conclusion_or_len: 2u64,
             complete_visit: true
         },
         |ft|::PropNode {
             kind: |ft|::PROP_CONJUNCTION,
-            left: z,
-            right: z,
+            left: third_value,
+            right: third_value,
             premise_or_start: 2u64,
             conclusion_or_len: 2u64,
             complete_visit: true
@@ -167,7 +167,7 @@ public machine test_unanimous_disjunction_and_bound_merge()
     mutable arm_upper: [bool8; 8];
     mutable visited: [bool8; 8];
     mutable out: [u64; 8];
-    let n: u64 = |ft|::unanimous_disjunction_bound_values_with_scratch(
+    let count: u64 = |ft|::unanimous_disjunction_bound_values_with_scratch(
         @nodes[..],
         @children[..],
         4u64,
@@ -181,7 +181,7 @@ public machine test_unanimous_disjunction_and_bound_merge()
         @mutable visited[..],
         @mutable out[..]
     );
-    assert_true(n == 1u64);
+    assert_true(count == 1u64);
     assert_true(out[0u64] == 1u64);
 
     // BoundFacts ordinal merge: local for v1 = [1, 4, 7], fallback = [2, 4, 9] -> merged [1, 2, 4, 7, 9] (4 deduped!).
@@ -189,11 +189,11 @@ public machine test_unanimous_disjunction_and_bound_merge()
     let local_facts: [u64; 3] = [1u64, 4u64, 7u64];
     let fallback: [u64; 3] = [2u64, 4u64, 9u64];
     let c0: |ft|::BoundFactCursor = |ft|::BoundFactCursor { value_position: 0u64, fallback_position: 0u64 };
-    let r0: |ft|::NextBoundResult = |ft|::bound_facts_next(@offsets[..], @local_facts[..], @fallback[..], 3u64, 1u64, 2u64, c0);
-    assert_true(r0.present && r0.fact_index == 1u64);
-    let r1: |ft|::NextBoundResult = |ft|::bound_facts_next(@offsets[..], @local_facts[..], @fallback[..], 3u64, 1u64, 2u64, r0.cursor);
-    assert_true(r1.present && r1.fact_index == 2u64);
-    let r2: |ft|::NextBoundResult = |ft|::bound_facts_next(@offsets[..], @local_facts[..], @fallback[..], 3u64, 1u64, 2u64, r1.cursor);
+    let first_value: |ft|::NextBoundResult = |ft|::bound_facts_next(@offsets[..], @local_facts[..], @fallback[..], 3u64, 1u64, 2u64, c0);
+    assert_true(first_value.present && first_value.fact_index == 1u64);
+    let second_value: |ft|::NextBoundResult = |ft|::bound_facts_next(@offsets[..], @local_facts[..], @fallback[..], 3u64, 1u64, 2u64, first_value.cursor);
+    assert_true(second_value.present && second_value.fact_index == 2u64);
+    let r2: |ft|::NextBoundResult = |ft|::bound_facts_next(@offsets[..], @local_facts[..], @fallback[..], 3u64, 1u64, 2u64, second_value.cursor);
     assert_true(r2.present && r2.fact_index == 4u64);
     let r3: |ft|::NextBoundResult = |ft|::bound_facts_next(@offsets[..], @local_facts[..], @fallback[..], 3u64, 1u64, 2u64, r2.cursor);
     assert_true(r3.present && r3.fact_index == 7u64);
@@ -207,9 +207,9 @@ public machine test_unanimous_disjunction_and_bound_merge()
 public machine test_search_activity_budgets()
     satisfies SearchTests::run
     crashes? Trap {
-    let a0: |ft|::ProofSearchActivity = |ft|::activity_with_mode(|ft|::MODE_FULL);
-    assert_true(|ft|::activity_index_expansion_terms(a0) == |ft|::DEFAULT_PROOF_INDEX_EXPANSION_TERMS);
-    assert_true(|ft|::activity_has_constant_search_budget(a0));
+    let first_arg: |ft|::ProofSearchActivity = |ft|::activity_with_mode(|ft|::MODE_FULL);
+    assert_true(|ft|::activity_index_expansion_terms(first_arg) == |ft|::DEFAULT_PROOF_INDEX_EXPANSION_TERMS);
+    assert_true(|ft|::activity_has_constant_search_budget(first_arg));
 
     let partial: |ft|::ProofSearchActivity = |ft|::ProofSearchActivity {
         mode: |ft|::MODE_FULL,
@@ -587,11 +587,11 @@ public machine test_build_bound_facts_csr_and_merge()
     // Merge v1's CSR slice [1, 4, 7] with fallback [2, 4, 9] -> [1, 2, 4, 7, 9].
     let fallback: [u64; 3] = [2u64, 4u64, 9u64];
     let c0: |ft|::BoundFactCursor = |ft|::BoundFactCursor { value_position: 0u64, fallback_position: 0u64 };
-    let r0: |ft|::NextBoundResult = |ft|::bound_facts_next(@offsets[..], @facts[..], @fallback[..], 3u64, 1u64, 3u64, c0);
-    assert_true(r0.present && r0.fact_index == 1u64);
-    let r1: |ft|::NextBoundResult = |ft|::bound_facts_next(@offsets[..], @facts[..], @fallback[..], 3u64, 1u64, 3u64, r0.cursor);
-    assert_true(r1.present && r1.fact_index == 2u64);
-    let r2: |ft|::NextBoundResult = |ft|::bound_facts_next(@offsets[..], @facts[..], @fallback[..], 3u64, 1u64, 3u64, r1.cursor);
+    let first_value: |ft|::NextBoundResult = |ft|::bound_facts_next(@offsets[..], @facts[..], @fallback[..], 3u64, 1u64, 3u64, c0);
+    assert_true(first_value.present && first_value.fact_index == 1u64);
+    let second_value: |ft|::NextBoundResult = |ft|::bound_facts_next(@offsets[..], @facts[..], @fallback[..], 3u64, 1u64, 3u64, first_value.cursor);
+    assert_true(second_value.present && second_value.fact_index == 2u64);
+    let r2: |ft|::NextBoundResult = |ft|::bound_facts_next(@offsets[..], @facts[..], @fallback[..], 3u64, 1u64, 3u64, second_value.cursor);
     assert_true(r2.present && r2.fact_index == 4u64);
     let r3: |ft|::NextBoundResult = |ft|::bound_facts_next(@offsets[..], @facts[..], @fallback[..], 3u64, 1u64, 3u64, r2.cursor);
     assert_true(r3.present && r3.fact_index == 7u64);
@@ -936,24 +936,24 @@ public machine test_wired_search_entrypoints()
 machine fill_deep_conj_chain(
     nodes: @mutable [|ft|::PropNode],
     children: @mutable [u64],
-    i: u64
+    index: u64
 )
-    requires nodes.length == 140u64 && children.length == 140u64 && i <= 139u64
-    terminates by 139u64 - i {
-    match i == 139u64 {
+    requires nodes.length == 140u64 && children.length == 140u64 && index <= 139u64
+    terminates by 139u64 - index {
+    match index == 139u64 {
         true -> {},
         false -> {
-            let z: |ft|::ScalarLeaf = mk_lit_leaf(0u64);
-            children[i] = i + 1u64;
-            nodes[i] = |ft|::PropNode {
+            let third_value: |ft|::ScalarLeaf = mk_lit_leaf(0u64);
+            children[index] = index + 1u64;
+            nodes[index] = |ft|::PropNode {
                 kind: |ft|::PROP_CONJUNCTION,
-                left: z,
-                right: z,
-                premise_or_start: i,
+                left: third_value,
+                right: third_value,
+                premise_or_start: index,
                 conclusion_or_len: 1u64,
                 complete_visit: true
             };
-            fill_deep_conj_chain(nodes, children, i + 1u64)
+            fill_deep_conj_chain(nodes, children, index + 1u64)
         }
     }
 }
@@ -968,7 +968,7 @@ machine fill_70_arm_disjunction(
     match arm == 70u64 {
         true -> {},
         false -> {
-            let z: |ft|::ScalarLeaf = mk_lit_leaf(0u64);
+            let third_value: |ft|::ScalarLeaf = mk_lit_leaf(0u64);
             let conj_id: u64 = 2u64 + arm;
             let leaf_slot: u64 = 2u64 * arm;
             // Every arm asserts node 0 (v7 >= 0). Arm 69 drops node 1 (v8 <= 5) so only v7 is unanimous.
@@ -979,8 +979,8 @@ machine fill_70_arm_disjunction(
             };
             nodes[conj_id] = |ft|::PropNode {
                 kind: |ft|::PROP_CONJUNCTION,
-                left: z,
-                right: z,
+                left: third_value,
+                right: third_value,
                 premise_or_start: leaf_slot,
                 conclusion_or_len: 2u64,
                 complete_visit: true
@@ -993,14 +993,14 @@ machine fill_70_arm_disjunction(
 
 machine fill_140_exact_add_terms(
     terms: @mutable [|rch|::TermDef],
-    i: u64
+    index: u64
 )
-    requires terms.length == 140u64 && i <= 140u64
-    terminates by 140u64 - i {
-    match i == 140u64 {
+    requires terms.length == 140u64 && index <= 140u64
+    terminates by 140u64 - index {
+    match index == 140u64 {
         true -> {},
         false -> {
-            terms[i] = match i == 0u64 {
+            terms[index] = match index == 0u64 {
                 true ->
                     |rch|::TermDef {
                         op: |rch|::OP_VALUE,
@@ -1015,7 +1015,7 @@ machine fill_140_exact_add_terms(
                         rhs_upper_sign: |rch|::SIGN_UNKNOWN
                     },
                 false ->
-                    match i == 1u64 {
+                    match index == 1u64 {
                         true ->
                             |rch|::TermDef {
                                 op: |rch|::OP_LITERAL,
@@ -1034,7 +1034,7 @@ machine fill_140_exact_add_terms(
                                 op: |rch|::OP_EXACT_ADD,
                                 is_fixed_non_address: true,
                                 is_signed: false,
-                                lhs_term: i - 1u64,
+                                lhs_term: index - 1u64,
                                 rhs_term: 1u64,
                                 value_or_lit: 0u64,
                                 wrapping_within_carrier: false,
@@ -1044,7 +1044,7 @@ machine fill_140_exact_add_terms(
                             }
                     }
             };
-            fill_140_exact_add_terms(terms, i + 1u64)
+            fill_140_exact_add_terms(terms, index + 1u64)
         }
     }
 }
@@ -1256,17 +1256,17 @@ machine fill_sum_implications_loop(
 }
 
 machine fill_bool_slice_loop(
-    buf: @mutable [bool8],
-    idx: u64,
+    buffer: @mutable [bool8],
+    index: u64,
     fill_value: bool8
 )
-    requires idx <= buf.length
-    terminates by buf.length - idx {
-    match idx < buf.length {
+    requires index <= buffer.length
+    terminates by buffer.length - index {
+    match index < buffer.length {
         false -> {},
         true -> {
-            buf[idx] = fill_value;
-            fill_bool_slice_loop(buf, idx + 1u64, fill_value)
+            buffer[index] = fill_value;
+            fill_bool_slice_loop(buffer, index + 1u64, fill_value)
         }
     }
 }

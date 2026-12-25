@@ -68,9 +68,9 @@ public machine inline_storage_extent_dependencies_test()
     let roots: [u64; 2] = [1u64, 2u64];
     mutable links: [u64; 4];
     mutable apps: [u64; 8];
-    let res: |sd|::ExtentDepsResult = |sd|::inline_storage_extent_dependencies(@roots[..], @types[..], @fields[..], @mutable links[..], @mutable apps[..]);
+    let outcome: |sd|::ExtentDepsResult = |sd|::inline_storage_extent_dependencies(@roots[..], @types[..], @fields[..], @mutable links[..], @mutable apps[..]);
     // Sorted unique apps [20, 50]; erased field's app 99 excluded; cycle handled cleanly
-    expect(res.status == |sd|::EXTENT_OK && res.count == 2u64 && apps[0u64] == 20u64 && apps[1u64] == 50u64);
+    expect(outcome.status == |sd|::EXTENT_OK && outcome.count == 2u64 && apps[0u64] == 20u64 && apps[1u64] == 50u64);
 
     // Missing root declaration returns EXTENT_ERR_MISSING_DECL
     let bad_roots: [u64; 1] = [777u64];
@@ -332,8 +332,8 @@ public machine dense_and_ascending_extent_dependencies_test()
     let roots: [u64; 1] = [10u64];
     mutable links: [u64; 4];
     mutable apps: [u64; 8];
-    let res: |sd|::ExtentDepsResult = |sd|::inline_storage_extent_dependencies(@roots[..], @types[..], @fields[..], @mutable links[..], @mutable apps[..]);
-    expect(res.status == |sd|::EXTENT_OK && res.count == 3u64 && apps[0u64] == 5u64 && apps[1u64] == 10u64 && apps[2u64] == 25u64);
+    let outcome: |sd|::ExtentDepsResult = |sd|::inline_storage_extent_dependencies(@roots[..], @types[..], @fields[..], @mutable links[..], @mutable apps[..]);
+    expect(outcome.status == |sd|::EXTENT_OK && outcome.count == 3u64 && apps[0u64] == 5u64 && apps[1u64] == 10u64 && apps[2u64] == 25u64);
 }
 
 public machine last_field_after_repeated_edges_test()

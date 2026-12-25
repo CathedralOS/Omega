@@ -106,15 +106,22 @@ public machine test_stack_switch_sizing_and_transfer_decomposition()
         empty_transfer(),
         empty_transfer()
     ];
-    let res: |sw|::StackSwitchResult = |sw|::plan_stack_switch(|sw|::ARCH_X86_64, |sw|::ENTRY_CALL_RETURN, 16u64, 32u64, @locs[..], @mutable out_transfers[..]);
-    assert_true(res.status == |sw|::SWITCH_OK);
+    let outcome: |sw|::StackSwitchResult = |sw|::plan_stack_switch(
+        |sw|::ARCH_X86_64,
+        |sw|::ENTRY_CALL_RETURN,
+        16u64,
+        32u64,
+        @locs[..],
+        @mutable out_transfers[..]
+    );
+    assert_true(outcome.status == |sw|::SWITCH_OK);
     // Max argument_end = 48 + 8 = 56 -> rounded up to 16-byte alignment = 64.
-    assert_true(res.outgoing_frame_bytes == 64u64);
+    assert_true(outcome.outgoing_frame_bytes == 64u64);
     // Readable bytes from entry RSP = 56 + 8 = 64.
-    assert_true(res.incoming.readable_bytes_from_entry_rsp == 64u64);
-    assert_true(res.incoming.caller_alignment == 16u64);
-    assert_true(res.incoming.caller_rsp_bias == 8u64);
-    assert_true(res.transfer_count == 5u64);
+    assert_true(outcome.incoming.readable_bytes_from_entry_rsp == 64u64);
+    assert_true(outcome.incoming.caller_alignment == 16u64);
+    assert_true(outcome.incoming.caller_rsp_bias == 8u64);
+    assert_true(outcome.transfer_count == 5u64);
     // 15 bytes at offset 32 -> (32,8), (40,4), (44,2), (46,1) with source = dest + 8.
     assert_true(out_transfers[0u64].destination == 32u64 && out_transfers[0u64].source == 40u64 && out_transfers[0u64].width == 8u64);
     assert_true(out_transfers[1u64].destination == 40u64 && out_transfers[1u64].source == 48u64 && out_transfers[1u64].width == 4u64);

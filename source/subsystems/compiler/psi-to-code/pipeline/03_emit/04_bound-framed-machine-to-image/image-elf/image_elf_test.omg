@@ -281,8 +281,8 @@ public machine test_dynamic_hashes_and_table_encoding(
 
     // Dynamic table encoding: 1 DT_NEEDED + 18 rows (with verneed) = 19 * 16 = 304 bytes.
     let needed: [u32; 1] = [1u32];
-    let sz: |cb|::OptU64 = |dt|::dynamic_table_byte_size(1u64, true);
-    require_ok(sz.some && sz.value == 304u64);
+    let byte_size: |cb|::OptU64 = |dt|::dynamic_table_byte_size(1u64, true);
+    require_ok(byte_size.some && byte_size.value == 304u64);
     let addrs: |dt|::DynamicTableAddresses = |dt|::DynamicTableAddresses {
         got_plt: 4206592u64,
         sysv_hash: 4194816u64,
@@ -318,12 +318,12 @@ public machine test_dynamic_layout_envelopes_and_fragments(
     crashes? Trap {
     let _touch: u8 = bufs.table_buf[0u64];
     // AArch64 ADRP exact 4 KiB page boundaries: [-2^20, +2^20 - 1] pages.
-    let src: u64 = 10737418240u64; // 0x2_8000_0000
-    require_ok(|dt|::aarch64_page_delta_covers_extent(src, src + 4294963200u64, 4096u64));
-    require_ok(!|dt|::aarch64_page_delta_covers_extent(src, src + 4294967296u64, 4u64));
-    require_ok(|dt|::aarch64_page_delta_covers_extent(src, src - 4294967296u64, 4096u64));
-    require_ok(!|dt|::aarch64_page_delta_covers_extent(src, src - 4294971392u64, 4u64));
-    require_ok(!|dt|::aarch64_page_delta_covers_extent(src, src, 0u64));
+    let source: u64 = 10737418240u64; // 0x2_8000_0000
+    require_ok(|dt|::aarch64_page_delta_covers_extent(source, source + 4294963200u64, 4096u64));
+    require_ok(!|dt|::aarch64_page_delta_covers_extent(source, source + 4294967296u64, 4u64));
+    require_ok(|dt|::aarch64_page_delta_covers_extent(source, source - 4294967296u64, 4096u64));
+    require_ok(!|dt|::aarch64_page_delta_covers_extent(source, source - 4294971392u64, 4u64));
+    require_ok(!|dt|::aarch64_page_delta_covers_extent(source, source, 0u64));
 
     // Valid R, RX, RW PT_LOAD triple.
     let good_phdrs: [|dt|::PlannedProgramHeader; 3] = [
@@ -392,17 +392,17 @@ public machine test_dynamic_layout_envelopes_and_fragments(
 
 machine init_rev_frags_loop(
     out: @mutable [|dt|::FileFragment],
-    i: u64
+    index: u64
 )
-    requires out.length <= 1024u64 && i <= out.length
-    terminates by out.length - i {
-    match i < out.length {
+    requires out.length <= 1024u64 && index <= out.length
+    terminates by out.length - index {
+    match index < out.length {
         false -> {},
         true -> {
-            let rev: u64 = (out.length - 1u64) - i;
+            let rev: u64 = (out.length - 1u64) - index;
             let base: u64 = rev * 16u64;
-            out[i] = |dt|::FileFragment { start: base, end: base + 8u64 };
-            init_rev_frags_loop(out, i + 1u64)
+            out[index] = |dt|::FileFragment { start: base, end: base + 8u64 };
+            init_rev_frags_loop(out, index + 1u64)
         }
     }
 }
@@ -1256,21 +1256,21 @@ public machine test_unbounded_slice_dynamic_hashes(
     machine fill_names(
         pool: @mutable [u8],
         spans: @mutable [|dt|::NameSpan],
-        i: u64
+        index: u64
     )
-        requires pool.length == 384u64 && spans.length == 48u64 && i <= 48u64
-        terminates by 48u64 - i {
-        transition i < 48u64 {
+        requires pool.length == 384u64 && spans.length == 48u64 && index <= 48u64
+        terminates by 48u64 - index {
+        transition index < 48u64 {
             true -> {
-                let off: u64 = i * 8u64;
-                pool[off] = 115u8; // 's'
-                pool[off + 1u64] = 121u8; // 'y'
-                pool[off + 2u64] = 109u8; // 'm'
-                pool[off + 3u64] = 95u8; // '_'
-                pool[off + 4u64] = (48u64 + (i / 10u64)) as u8;
-                pool[off + 5u64] = (48u64 + (i % 10u64)) as u8;
-                spans[i] = |dt|::NameSpan { start: off, len: 6u64 };
-                fill_names(pool, spans, i + 1u64)
+                let offset: u64 = index * 8u64;
+                pool[offset] = 115u8; // 's'
+                pool[offset + 1u64] = 121u8; // 'y'
+                pool[offset + 2u64] = 109u8; // 'm'
+                pool[offset + 3u64] = 95u8; // '_'
+                pool[offset + 4u64] = (48u64 + (index / 10u64)) as u8;
+                pool[offset + 5u64] = (48u64 + (index % 10u64)) as u8;
+                spans[index] = |dt|::NameSpan { start: offset, len: 6u64 };
+                fill_names(pool, spans, index + 1u64)
             },
             _ -> {}
         }
@@ -1278,17 +1278,17 @@ public machine test_unbounded_slice_dynamic_hashes(
 
     machine walk_chain(
         chains: @[u32],
-        cur: u32,
+        current: u32,
         target: u32,
         steps: u64
     ) -> bool8
         requires chains.length == 49u64
         terminates by steps {
         transition {
-            cur == target -> true,
-            cur == 0u32 || steps == 0u64 -> false,
+            current == target -> true,
+            current == 0u32 || steps == 0u64 -> false,
             _ -> {
-                let cidx: u64 = cur as u64;
+                let cidx: u64 = current as u64;
                 match cidx < 49u64 {
                     true -> walk_chain(chains, chains[cidx], target, steps - 1u64),
                     _ -> false
@@ -1302,24 +1302,24 @@ public machine test_unbounded_slice_dynamic_hashes(
         spans: @[|dt|::NameSpan],
         buckets: @[u32],
         chains: @[u32],
-        i: u64
+        index: u64
     ) -> bool8
-        requires pool.length == 384u64 && spans.length == 48u64 && buckets.length == 48u64 && chains.length == 49u64 && i <= 48u64
-        terminates by 48u64 - i {
-        transition i < 48u64 {
+        requires pool.length == 384u64 && spans.length == 48u64 && buckets.length == 48u64 && chains.length == 49u64 && index <= 48u64
+        terminates by 48u64 - index {
+        transition index < 48u64 {
             false -> true,
             true -> {
-                let sp: |dt|::NameSpan = spans[i];
+                let sp: |dt|::NameSpan = spans[index];
                 let st: u64 = sp.start;
                 let ln: u64 = sp.len;
                 match st <= 384u64 && ln <= 384u64 - st {
                     false -> false,
                     true -> {
-                        let h: u32 = |dt|::elf_hash(@pool[st..st + ln]);
-                        let bidx: u64 = (h as u64) % 48u64;
-                        let target: u32 = (i + 1u64) as u32;
+                        let handle: u32 = |dt|::elf_hash(@pool[st..st + ln]);
+                        let bidx: u64 = (handle as u64) % 48u64;
+                        let target: u32 = (index + 1u64) as u32;
                         match walk_chain(chains, buckets[bidx], target, 49u64) {
-                            true -> verify_all_sysv(pool, spans, buckets, chains, i + 1u64),
+                            true -> verify_all_sysv(pool, spans, buckets, chains, index + 1u64),
                             _ -> false
                         }
                     }
@@ -2173,119 +2173,119 @@ public machine test_wired_all_image_elf_entrypoints(
 }
 
 machine fill_version_dynstr_objs(
-    buf: @mutable [u8],
-    o: u64
+    buffer: @mutable [u8],
+    offset: u64
 )
-    requires buf.length == 97u64 && o <= 4u64
-    terminates by 4u64 - o {
-    transition o == 4u64 {
+    requires buffer.length == 97u64 && offset <= 4u64
+    terminates by 4u64 - offset {
+    transition offset == 4u64 {
         true -> {},
         false -> {
-            let base: u64 = 1u64 + o * 8u64;
-            buf[base] = 108u8;
-            buf[base + 1u64] = 105u8;
-            buf[base + 2u64] = 98u8;
-            buf[base + 3u64] = (48u64 + o) as u8;
-            buf[base + 4u64] = 46u8;
-            buf[base + 5u64] = 115u8;
-            buf[base + 6u64] = 111u8;
-            buf[base + 7u64] = 0u8;
-            fill_version_dynstr_objs(buf, o + 1u64)
+            let base: u64 = 1u64 + offset * 8u64;
+            buffer[base] = 108u8;
+            buffer[base + 1u64] = 105u8;
+            buffer[base + 2u64] = 98u8;
+            buffer[base + 3u64] = (48u64 + offset) as u8;
+            buffer[base + 4u64] = 46u8;
+            buffer[base + 5u64] = 115u8;
+            buffer[base + 6u64] = 111u8;
+            buffer[base + 7u64] = 0u8;
+            fill_version_dynstr_objs(buffer, offset + 1u64)
         }
     }
 }
 
 machine fill_version_dynstr_vers(
-    buf: @mutable [u8],
-    v: u64
+    buffer: @mutable [u8],
+    value: u64
 )
-    requires buf.length == 97u64 && v <= 16u64
-    terminates by 16u64 - v {
-    transition v == 16u64 {
+    requires buffer.length == 97u64 && value <= 16u64
+    terminates by 16u64 - value {
+    transition value == 16u64 {
         true -> {},
         false -> {
-            let base: u64 = 33u64 + v * 4u64;
-            buf[base] = 86u8;
-            buf[base + 1u64] = (48u64 + (v / 10u64)) as u8;
-            buf[base + 2u64] = (48u64 + (v % 10u64)) as u8;
-            buf[base + 3u64] = 0u8;
-            fill_version_dynstr_vers(buf, v + 1u64)
+            let base: u64 = 33u64 + value * 4u64;
+            buffer[base] = 86u8;
+            buffer[base + 1u64] = (48u64 + (value / 10u64)) as u8;
+            buffer[base + 2u64] = (48u64 + (value % 10u64)) as u8;
+            buffer[base + 3u64] = 0u8;
+            fill_version_dynstr_vers(buffer, value + 1u64)
         }
     }
 }
 
 machine fill_rev128_version_requests(
     reqs: @mutable [|imp|::ElfImportRequest],
-    i: u64
+    index: u64
 )
-    requires reqs.length == 128u64 && i <= 128u64
-    terminates by 128u64 - i {
-    transition i == 128u64 {
+    requires reqs.length == 128u64 && index <= 128u64
+    terminates by 128u64 - index {
+    transition index == 128u64 {
         true -> {},
         false -> {
-            let k: u64 = 63u64 - (i % 64u64);
-            let o: u64 = k / 16u64;
-            let v: u64 = k % 16u64;
-            reqs[i] = |imp|::ElfImportRequest {
-                object: |dt|::NameSpan { start: 1u64 + o * 8u64, len: 7u64 },
-                version: |dt|::NameSpan { start: 33u64 + v * 4u64, len: 3u64 },
+            let key: u64 = 63u64 - (index % 64u64);
+            let offset: u64 = key / 16u64;
+            let value: u64 = key % 16u64;
+            reqs[index] = |imp|::ElfImportRequest {
+                object: |dt|::NameSpan { start: 1u64 + offset * 8u64, len: 7u64 },
+                version: |dt|::NameSpan { start: 33u64 + value * 4u64, len: 3u64 },
                 ..
             };
-            fill_rev128_version_requests(reqs, i + 1u64)
+            fill_rev128_version_requests(reqs, index + 1u64)
         }
     }
 }
 
 machine fill_asc64_version_requests(
     reqs: @mutable [|imp|::ElfImportRequest],
-    i: u64
+    index: u64
 )
-    requires reqs.length == 64u64 && i <= 64u64
-    terminates by 64u64 - i {
-    transition i == 64u64 {
+    requires reqs.length == 64u64 && index <= 64u64
+    terminates by 64u64 - index {
+    transition index == 64u64 {
         true -> {},
         false -> {
-            let o: u64 = i / 16u64;
-            let v: u64 = i % 16u64;
-            reqs[i] = |imp|::ElfImportRequest {
-                object: |dt|::NameSpan { start: 1u64 + o * 8u64, len: 7u64 },
-                version: |dt|::NameSpan { start: 33u64 + v * 4u64, len: 3u64 },
+            let offset: u64 = index / 16u64;
+            let value: u64 = index % 16u64;
+            reqs[index] = |imp|::ElfImportRequest {
+                object: |dt|::NameSpan { start: 1u64 + offset * 8u64, len: 7u64 },
+                version: |dt|::NameSpan { start: 33u64 + value * 4u64, len: 3u64 },
                 ..
             };
-            fill_asc64_version_requests(reqs, i + 1u64)
+            fill_asc64_version_requests(reqs, index + 1u64)
         }
     }
 }
 
 machine verify_rev128_versions(
     versions: @[u16],
-    i: u64
+    index: u64
 )
-    requires versions.length == 129u64 && i <= 128u64
-    terminates by 128u64 - i
+    requires versions.length == 129u64 && index <= 128u64
+    terminates by 128u64 - index
     crashes? Trap {
-    transition i == 128u64 {
+    transition index == 128u64 {
         true -> {},
         false -> {
-            let k: u64 = 63u64 - (i % 64u64);
-            require_ok(versions[i + 1u64] == (k + 2u64) as u16);
-            verify_rev128_versions(versions, i + 1u64)
+            let key: u64 = 63u64 - (index % 64u64);
+            require_ok(versions[index + 1u64] == (key + 2u64) as u16);
+            verify_rev128_versions(versions, index + 1u64)
         }
     }
 }
 
 machine verify_asc64_versions(
     versions: @[u16],
-    i: u64
+    index: u64
 )
-    requires versions.length == 65u64 && i <= 64u64
-    terminates by 64u64 - i
+    requires versions.length == 65u64 && index <= 64u64
+    terminates by 64u64 - index
     crashes? Trap {
-    transition i == 64u64 {
+    transition index == 64u64 {
         true -> {},
         false -> {
-            require_ok(versions[i + 1u64] == (i + 2u64) as u16);
-            verify_asc64_versions(versions, i + 1u64)
+            require_ok(versions[index + 1u64] == (index + 2u64) as u16);
+            verify_asc64_versions(versions, index + 1u64)
         }
     }
 }

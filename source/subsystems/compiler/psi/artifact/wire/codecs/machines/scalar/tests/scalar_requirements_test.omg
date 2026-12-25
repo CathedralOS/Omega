@@ -61,9 +61,9 @@ public machine test_closed_integer_terms_follow_the_declared_carrier()
     machine read(
         wire: @[u8]
     ) -> |conditions|::Comparison {
-        mutable pos: |cursor|::Cursor;
+        mutable cursor_position: |cursor|::Cursor;
         mutable locals: |homes|::Locals;
-        |conditions|::read(wire, @locals, 0, @mutable pos)
+        |conditions|::read(wire, @locals, 0, @mutable cursor_position)
     }
 }
 
@@ -306,7 +306,7 @@ public machine test_record_updates_check_the_linked_argument_interval()
         requirements: |inputs|::RequirementSpan { start: 0, end: bound.length },
         ..
     };
-    mutable op: |body|::ScalarOperation = |body|::ScalarOperation {
+    mutable operation: |body|::ScalarOperation = |body|::ScalarOperation {
         kind: |structural|::OP_ESTABLISH_RECORD,
         left: 1,
         argument_count: 1,
@@ -314,8 +314,8 @@ public machine test_record_updates_check_the_linked_argument_interval()
     };
     mutable table: |body|::ScalarBlocks;
     |body|::reset_blocks(@mutable table);
-    |fixtures|::require_true(|obligations|::retain(@locals, @mutable table.domains, @mutable op));
-    let op_domain: |obligations|::Obligation = |obligations|::get_domain(@table.domains, op.domain_slot);
+    |fixtures|::require_true(|obligations|::retain(@locals, @mutable table.domains, @mutable operation));
+    let op_domain: |obligations|::Obligation = |obligations|::get_domain(@table.domains, operation.domain_slot);
     |fixtures|::require_true(op_domain.count == 1 && op_domain.first == 3);
     let args: [u64; 1] = [7];
     mutable params: [|body|::ScalarValue; 1];
@@ -325,37 +325,37 @@ public machine test_record_updates_check_the_linked_argument_interval()
         result: |body|::ScalarValue { id: 7, scalar_type: word },
         ..
     };
-    |fixtures|::require_true(!|obligations|::proves(@bound[..], @caller, @table, @args[..], @params[..0], @prior[..], op));
+    |fixtures|::require_true(!|obligations|::proves(@bound[..], @caller, @table, @args[..], @params[..0], @prior[..], operation));
     table.intervals.rows[0] = |ranges|::full_range(word);
     table.intervals.rows[0].hi = 60;
-    |fixtures|::require_true(|obligations|::proves(@bound[..], @caller, @table, @args[..], @params[..0], @prior[..], op));
+    |fixtures|::require_true(|obligations|::proves(@bound[..], @caller, @table, @args[..], @params[..0], @prior[..], operation));
     table.intervals.rows[0].hi = 61;
-    |fixtures|::require_true(!|obligations|::proves(@bound[..], @caller, @table, @args[..], @params[..0], @prior[..], op));
+    |fixtures|::require_true(!|obligations|::proves(@bound[..], @caller, @table, @args[..], @params[..0], @prior[..], operation));
     table.intervals.rows[0].hi = 60;
     caller.layout.field_keys[3] = |homes|::direct_field(1);
-    |fixtures|::require_true(!|obligations|::proves(@bound[..], @caller, @table, @args[..], @params[..0], @prior[..], op));
+    |fixtures|::require_true(!|obligations|::proves(@bound[..], @caller, @table, @args[..], @params[..0], @prior[..], operation));
 
     // Field 2 stays bounded when its neighbor changes. The exact same
     // write to field 2 has to establish that bound from scratch.
     locals.slots[0].count = 2;
     caller.layout.fields[4] = word;
     caller.layout.field_keys[4] = |homes|::direct_field(2);
-    op = |body|::ScalarOperation {
+    operation = |body|::ScalarOperation {
         kind: |structural|::OP_STRUCTURAL_SCALAR_FIELD_STORE,
         left: 1,
         right: 7,
         constant: 0,
         ..
     };
-    |fixtures|::require_true(|obligations|::retain(@locals, @mutable table.domains, @mutable op));
+    |fixtures|::require_true(|obligations|::retain(@locals, @mutable table.domains, @mutable operation));
     table.intervals.rows[0].hi = 61;
-    |fixtures|::require_true(|obligations|::proves(@bound[..], @caller, @table, @args[..0], @params[..0], @prior[..], op));
-    op.constant = 1;
-    |fixtures|::require_true(!|obligations|::proves(@bound[..], @caller, @table, @args[..0], @params[..0], @prior[..], op));
+    |fixtures|::require_true(|obligations|::proves(@bound[..], @caller, @table, @args[..0], @params[..0], @prior[..], operation));
+    operation.constant = 1;
+    |fixtures|::require_true(!|obligations|::proves(@bound[..], @caller, @table, @args[..0], @params[..0], @prior[..], operation));
     table.intervals.rows[0].hi = 60;
-    |fixtures|::require_true(|obligations|::proves(@bound[..], @caller, @table, @args[..0], @params[..0], @prior[..], op));
-    op.constant = 2;
-    |fixtures|::require_true(!|obligations|::retain(@locals, @mutable table.domains, @mutable op));
+    |fixtures|::require_true(|obligations|::proves(@bound[..], @caller, @table, @args[..0], @params[..0], @prior[..], operation));
+    operation.constant = 2;
+    |fixtures|::require_true(!|obligations|::retain(@locals, @mutable table.domains, @mutable operation));
 }
 
 // Rust integer_multiple_remainder/parameter, semantic bytes 86323..86403.
@@ -430,8 +430,8 @@ public machine test_rust_remainder_requirement()
         bytes: @[u8],
         locals: @|homes|::Locals
     ) -> |conditions|::Comparison {
-        mutable pos: |cursor|::Cursor;
-        |conditions|::read(bytes, locals, 0, @mutable pos)
+        mutable cursor_position: |cursor|::Cursor;
+        |conditions|::read(bytes, locals, 0, @mutable cursor_position)
     }
 }
 
@@ -484,8 +484,8 @@ public machine test_boolean_contracts_keep_the_declared_carrier()
         bytes: @[u8],
         locals: @|homes|::Locals
     ) -> |conditions|::Comparison {
-        mutable pos: |cursor|::Cursor;
-        |conditions|::read(bytes, locals, 1, @mutable pos)
+        mutable cursor_position: |cursor|::Cursor;
+        |conditions|::read(bytes, locals, 1, @mutable cursor_position)
     }
 }
 
@@ -624,8 +624,8 @@ public machine test_mathematical_order_preserves_the_index_carrier()
         bytes: @[u8],
         locals: @|homes|::Locals
     ) -> |conditions|::Comparison {
-        mutable pos: |cursor|::Cursor;
-        |conditions|::read(bytes, locals, 1, @mutable pos)
+        mutable cursor_position: |cursor|::Cursor;
+        |conditions|::read(bytes, locals, 1, @mutable cursor_position)
     }
 }
 
@@ -743,8 +743,8 @@ public machine test_exact_additive_predicates_bind_both_formals_and_reject_overf
         bytes: @[u8]
     ) -> |conditions|::Comparison {
         mutable locals: |homes|::Locals;
-        mutable pos: |cursor|::Cursor;
-        |conditions|::read(bytes, @locals, 0, @mutable pos)
+        mutable cursor_position: |cursor|::Cursor;
+        |conditions|::read(bytes, @locals, 0, @mutable cursor_position)
     }
 }
 
@@ -768,22 +768,22 @@ public machine test_shared_field_sum_requires_the_declared_sources()
     locals.scalars[0] = |body|::scalar_type_to_wire(narrow);
     locals.scalars[1] = |body|::scalar_type_to_wire(narrow);
     locals.readable_parameters = |sets|::set(|sets|::single(1), 2, true);
-    mutable pos: |cursor|::Cursor;
-    let equation: |conditions|::Comparison = |conditions|::read(@data [..], @locals, 2, @mutable pos);
-    |fixtures|::require_true(pos.offset == data.length && equation.relation == 4 && |body|::same_type(equation.ty, wide));
+    mutable cursor_position: |cursor|::Cursor;
+    let equation: |conditions|::Comparison = |conditions|::read(@data [..], @locals, 2, @mutable cursor_position);
+    |fixtures|::require_true(cursor_position.offset == data.length && equation.relation == 4 && |body|::same_type(equation.ty, wide));
     let expected: |conditions|::Term = |conditions|::Term::Additive {
         left: |conditions|::Operand::Field { place: 1, slot: 0, width: 16 },
         right: |conditions|::Operand::Field { place: 2, slot: 0, width: 16 },
         subtract: false
     };
     |fixtures|::require_true(|conditions|::same(expected, equation.right));
-    pos.offset = 0;
+    cursor_position.offset = 0;
     locals.writable_parameters = |sets|::single(2);
-    |fixtures|::require_true(|conditions|::read(@data [..], @locals, 2, @mutable pos).relation == 0);
-    pos.offset = 0;
+    |fixtures|::require_true(|conditions|::read(@data [..], @locals, 2, @mutable cursor_position).relation == 0);
+    cursor_position.offset = 0;
     locals.writable_parameters = |sets|::PlaceSet { .. };
     locals.scalars[1] = |body|::scalar_type_to_wire(wide);
-    |fixtures|::require_true(|conditions|::read(@data [..], @locals, 2, @mutable pos).relation == 0);
+    |fixtures|::require_true(|conditions|::read(@data [..], @locals, 2, @mutable cursor_position).relation == 0);
 
     // With a u64 second field only the first load needs an extension.
     // Remove the second cast and adjust the row count and right handle.
@@ -793,8 +793,8 @@ public machine test_shared_field_sum_requires_the_declared_sources()
     mixed[22] = 4;
     mixed[85] = 64;
     mixed[95] = 2;
-    pos.offset = 0;
-    let sum: |conditions|::Comparison = |conditions|::read(@mixed[..], @locals, 2, @mutable pos);
+    cursor_position.offset = 0;
+    let sum: |conditions|::Comparison = |conditions|::read(@mixed[..], @locals, 2, @mutable cursor_position);
     |fixtures|::require_true(sum.relation == 4 && |conditions|::same(
         sum.right,
         |conditions|::Term::Additive {
@@ -890,26 +890,26 @@ public machine test_embedded_sum_requirement_decodes_scaled_sum_and_refuses_bad_
     wire[75] = 99u8; // IntegerLiteral(99)
 
     mutable locals: |homes|::Locals;
-    mutable pos: |cursor|::Cursor;
-    let ok: |conditions|::Comparison = |conditions|::read_entry(@wire[..], @mutable locals, 2u64, @mutable pos);
-    |fixtures|::require_true(pos.offset == wire.length && ok.relation == 6u8);
+    mutable cursor_position: |cursor|::Cursor;
+    let ok: |conditions|::Comparison = |conditions|::read_entry(@wire[..], @mutable locals, 2u64, @mutable cursor_position);
+    |fixtures|::require_true(cursor_position.offset == wire.length && ok.relation == 6u8);
     |fixtures|::require_true(|conditions|::same(ok.left, |conditions|::Term::ScaledSum { addend: 1u64, factor: 2u64, scale: 10u64, width: 64u16 }));
     |fixtures|::require_true(|conditions|::same(ok.right, |conditions|::Term::Constant { bits: 99u64 }));
 
     // Negative twin 1: zero scale fails closed.
     wire[35] = 0u8;
-    pos.offset = 0u64;
-    |fixtures|::require_true(|conditions|::read_entry(@wire[..], @mutable locals, 2u64, @mutable pos).relation == 0u8);
+    cursor_position.offset = 0u64;
+    |fixtures|::require_true(|conditions|::read_entry(@wire[..], @mutable locals, 2u64, @mutable cursor_position).relation == 0u8);
     wire[35] = 10u8;
 
     // Negative twin 2: identical addend and factor IDs fail closed.
     wire[25] = 1u8;
-    pos.offset = 0u64;
-    |fixtures|::require_true(|conditions|::read_entry(@wire[..], @mutable locals, 2u64, @mutable pos).relation == 0u8);
+    cursor_position.offset = 0u64;
+    |fixtures|::require_true(|conditions|::read_entry(@wire[..], @mutable locals, 2u64, @mutable cursor_position).relation == 0u8);
     wire[25] = 2u8;
 
     // Negative twin 3: wrong operator tag (4 = Subtract instead of 5 = Multiply) fails closed.
     wire[51] = 4u8;
-    pos.offset = 0u64;
-    |fixtures|::require_true(|conditions|::read_entry(@wire[..], @mutable locals, 2u64, @mutable pos).relation == 0u8);
+    cursor_position.offset = 0u64;
+    |fixtures|::require_true(|conditions|::read_entry(@wire[..], @mutable locals, 2u64, @mutable cursor_position).relation == 0u8);
 }

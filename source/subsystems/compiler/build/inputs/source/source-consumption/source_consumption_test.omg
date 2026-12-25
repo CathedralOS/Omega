@@ -29,25 +29,25 @@ machine require_true(
 }
 
 machine bytes_eq(
-    a: @[u8],
-    b: @[u8]
+    left_slice: @[u8],
+    bytes: @[u8]
 ) -> bool8 {
-    transition a.length != b.length {
+    transition left_slice.length != bytes.length {
         true -> false,
-        _ -> walk(a, b, 0u64)
+        _ -> walk(left_slice, bytes, 0u64)
     }
 
     machine walk(
-        x: @[u8],
-        y: @[u8],
-        idx: u64
+        first_value: @[u8],
+        second_value: @[u8],
+        index: u64
     ) -> bool8
-        requires x.length == y.length && idx <= x.length
-        terminates by x.length - idx {
-        transition idx < x.length {
+        requires first_value.length == second_value.length && index <= first_value.length
+        terminates by first_value.length - index {
+        transition index < first_value.length {
             true ->
-                match x[idx] == y[idx] {
-                    true -> walk(x, y, idx + 1u64),
+                match first_value[index] == second_value[index] {
+                    true -> walk(first_value, second_value, index + 1u64),
                     _ -> false
                 },
             _ -> true
@@ -65,9 +65,9 @@ public machine test_streaming_toolchain_identity_matches_materialized()
         |sp|::SegmentSpan { start: 5u64, len: 4u64 }, // "core"
         |sp|::SegmentSpan { start: 9u64, len: 8u64 } // "math.omg"
     ];
-    let src: @[u8] = "public machine id(x: u64) -> u64 { x }";
+    let source: @[u8] = "public machine id(x: u64) -> u64 { x }";
 
-    let streamed: |sp|::DigestResult = |sp|::toolchain_owned_identity_digest(@mutable enc, "omega", pool, @segs[..], src);
+    let streamed: |sp|::DigestResult = |sp|::toolchain_owned_identity_digest(@mutable enc, "omega", pool, @segs[..], source);
     require_true(streamed.ok);
 
     mutable unit: |sp|::ConsumedSourceUnitRow;
@@ -78,8 +78,8 @@ public machine test_streaming_toolchain_identity_matches_materialized()
     unit.ns_len = 5u64; // "omega"
     unit.seg_start = 0u64;
     unit.seg_len = 2u64;
-    unit.byte_count = src.length;
-    unit.content_digest = |sp|::source_content_digest(@mutable enc, src);
+    unit.byte_count = source.length;
+    unit.content_digest = |sp|::source_content_digest(@mutable enc, source);
 
     let len_res: |sp|::UnitLenResult = |sp|::canonical_consumed_unit_len(unit, pool, @segs[..]);
     require_true(len_res.ok);
@@ -97,7 +97,7 @@ public machine test_streaming_toolchain_identity_matches_materialized()
     };
 
     // Non-canonical namespace / path components are refused.
-    let bad_ns: |sp|::DigestResult = |sp|::toolchain_owned_identity_digest(@mutable enc, "..", pool, @segs[..], src);
+    let bad_ns: |sp|::DigestResult = |sp|::toolchain_owned_identity_digest(@mutable enc, "..", pool, @segs[..], source);
     require_true(!bad_ns.ok);
     require_true(!|sp|::is_canonical_component(""));
     require_true(!|sp|::is_canonical_component("."));
@@ -152,7 +152,7 @@ public machine test_source_consumption_commitment_and_conflicts()
     u_gen_build.content_digest = |sp|::source_content_digest(@mutable enc, "build");
 
     let ordered: [|sp|::ConsumedSourceUnitRow; 3] = [u_authored, u_gen_prod, u_gen_build];
-    let r1: |sc|::ConsumptionCommitmentResult = |sc|::derive_source_consumption_commitment(
+    let second_value: |sc|::ConsumptionCommitmentResult = |sc|::derive_source_consumption_commitment(
         @mutable enc,
         pkg_a,
         |sc|::CONSUMPTION_ROLE_PACKAGE,
@@ -174,8 +174,8 @@ public machine test_source_consumption_commitment_and_conflicts()
         pool,
         @segs[..]
     );
-    require_true(r1.status == |sc|::CONSUMPTION_OK && r2.status == |sc|::CONSUMPTION_OK);
-    require_true(bytes_eq(@r1.digest[..], @r2.digest[..]));
+    require_true(second_value.status == |sc|::CONSUMPTION_OK && r2.status == |sc|::CONSUMPTION_OK);
+    require_true(bytes_eq(@second_value.digest[..], @r2.digest[..]));
 
     // Changing root role changes commitment.
     let r_app: |sc|::ConsumptionCommitmentResult = |sc|::derive_source_consumption_commitment(
@@ -189,7 +189,7 @@ public machine test_source_consumption_commitment_and_conflicts()
         pool,
         @segs[..]
     );
-    require_true(r_app.status == |sc|::CONSUMPTION_OK && !bytes_eq(@r1.digest[..], @r_app.digest[..]));
+    require_true(r_app.status == |sc|::CONSUMPTION_OK && !bytes_eq(@second_value.digest[..], @r_app.digest[..]));
 
     // Unordered units fail closed.
     let unordered: [|sp|::ConsumedSourceUnitRow; 2] = [u_gen_build, u_gen_prod];
@@ -278,38 +278,8 @@ public machine test_package_entry_commitment_matches_v5()
     // BLAKE3. The consumed unit uses the source-content domain.
     let body: @[u8] = "machine build(builder: @mutable BuildPlan) { builder.product = BuildProduct::Package { name: \"arch\" }; }";
     let root: [u8; 32] = [
-        9u8,
-        9u8,
-        9u8,
-        9u8,
-        9u8,
-        9u8,
-        9u8,
-        9u8,
-        9u8,
-        9u8,
-        9u8,
-        9u8,
-        9u8,
-        9u8,
-        9u8,
-        9u8,
-        9u8,
-        9u8,
-        9u8,
-        9u8,
-        9u8,
-        9u8,
-        9u8,
-        9u8,
-        9u8,
-        9u8,
-        9u8,
-        9u8,
-        9u8,
-        9u8,
-        9u8,
-        9u8
+        9u8, 9u8, 9u8, 9u8, 9u8, 9u8, 9u8, 9u8, 9u8, 9u8, 9u8, 9u8, 9u8, 9u8, 9u8, 9u8, 9u8, 9u8, 9u8, 9u8, 9u8, 9u8, 9u8, 9u8, 9u8, 9u8, 9u8, 9u8, 9u8, 9u8,
+        9u8, 9u8
     ];
     let path: @[u8] = "build.omg";
     let segments: [|sp|::SegmentSpan; 1] = [|sp|::SegmentSpan { start: 0, len: 9 }];
@@ -344,38 +314,8 @@ public machine test_package_entry_commitment_matches_v5()
         @segments[..]
     );
     let expected_empty: [u8; 32] = [
-        242u8,
-        194u8,
-        134u8,
-        119u8,
-        196u8,
-        219u8,
-        163u8,
-        167u8,
-        49u8,
-        129u8,
-        245u8,
-        168u8,
-        215u8,
-        46u8,
-        70u8,
-        2u8,
-        208u8,
-        18u8,
-        163u8,
-        27u8,
-        220u8,
-        218u8,
-        131u8,
-        193u8,
-        187u8,
-        78u8,
-        67u8,
-        148u8,
-        72u8,
-        184u8,
-        47u8,
-        126u8
+        242u8, 194u8, 134u8, 119u8, 196u8, 219u8, 163u8, 167u8, 49u8, 129u8, 245u8, 168u8, 215u8, 46u8, 70u8, 2u8, 208u8, 18u8, 163u8, 27u8, 220u8, 218u8,
+        131u8, 193u8, 187u8, 78u8, 67u8, 148u8, 72u8, 184u8, 47u8, 126u8
     ];
     require_true(empty.status == |sc|::CONSUMPTION_OK && bytes_eq(@empty.digest[..], @expected_empty[..]));
     graph[0].build_entries.count = 1;
@@ -391,38 +331,8 @@ public machine test_package_entry_commitment_matches_v5()
         @segments[..]
     );
     let expected_selected: [u8; 32] = [
-        128u8,
-        184u8,
-        19u8,
-        235u8,
-        199u8,
-        174u8,
-        17u8,
-        127u8,
-        155u8,
-        196u8,
-        35u8,
-        169u8,
-        145u8,
-        176u8,
-        97u8,
-        81u8,
-        170u8,
-        12u8,
-        45u8,
-        43u8,
-        234u8,
-        209u8,
-        169u8,
-        248u8,
-        214u8,
-        4u8,
-        69u8,
-        226u8,
-        87u8,
-        135u8,
-        129u8,
-        54u8
+        128u8, 184u8, 19u8, 235u8, 199u8, 174u8, 17u8, 127u8, 155u8, 196u8, 35u8, 169u8, 145u8, 176u8, 97u8, 81u8, 170u8, 12u8, 45u8, 43u8, 234u8, 209u8, 169u8,
+        248u8, 214u8, 4u8, 69u8, 226u8, 87u8, 135u8, 129u8, 54u8
     ];
     require_true(selected.status == |sc|::CONSUMPTION_OK && bytes_eq(@selected.digest[..], @expected_selected[..]));
     roster[0].name_length = 10;

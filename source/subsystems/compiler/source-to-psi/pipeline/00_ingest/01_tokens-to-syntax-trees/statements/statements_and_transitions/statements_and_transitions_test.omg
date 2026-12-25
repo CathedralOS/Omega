@@ -288,7 +288,7 @@ machine header(
 
 machine expression_frame(
     step: |subjects|::SubjectStep,
-    pos: u64,
+    position: u64,
     end: u64,
     list: bool8
 ) -> |subjects|::SubjectFrame
@@ -296,7 +296,7 @@ machine expression_frame(
     match step {
         |subjects|::SubjectStep::Expression { frame, context } -> {
             assert_true(context == |context|::CTX_NO_STRUCT_LITERAL);
-            assert_true(frame.cursor.pos == pos && frame.cursor.end == end && frame.list == list);
+            assert_true(frame.cursor.pos == position && frame.cursor.end == end && frame.list == list);
             frame
         },
         _ -> {

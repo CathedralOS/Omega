@@ -254,7 +254,7 @@ machine slices_equal(
 public machine test_canonical_decisions_text_encode_recover_and_refusals()
     satisfies HistoricalDecisionsTests::run
     crashes? Trap {
-    let src: [u8; 32] = fill_digest(0x11u8);
+    let source: [u8; 32] = fill_digest(0x11u8);
     let other_src: [u8; 32] = fill_digest(0x12u8);
     let baseline: [u8; 32] = fill_digest(0x22u8);
     let comparison: [u8; 32] = fill_digest(0x33u8);
@@ -285,8 +285,8 @@ public machine test_canonical_decisions_text_encode_recover_and_refusals()
     // Positive 1: Golden canonical text with `baseline none` and 3 sorted decisions.
     mutable encoded: [u8; 1024] = zero_value::<[u8; 1024]>();
     let enc_none: |tc|::DecisionsEncodeResult = |tc|::encode_decisions_text(
-        @src,
-        @src,
+        @source,
+        @source,
         false,
         @zero_digest,
         @comparison,
@@ -303,7 +303,7 @@ public machine test_canonical_decisions_text_encode_recover_and_refusals()
     mutable recovered_rows: [|tc|::CanonicalDecisionRecord; 4] = zero_value::<[|tc|::CanonicalDecisionRecord; 4]>();
     let rec_none: |tc|::DecisionsTextRecoveryResult = |tc|::recover_decisions_text(
         @encoded[0u64..enc_none.written],
-        @src,
+        @source,
         limits,
         4096u64,
         @mutable recovered_rows[..]
@@ -320,8 +320,8 @@ public machine test_canonical_decisions_text_encode_recover_and_refusals()
 
     // Positive 2: Encode and recover with a present 32-byte baseline digest and 0 decisions.
     let enc_base: |tc|::DecisionsEncodeResult = |tc|::encode_decisions_text(
-        @src,
-        @src,
+        @source,
+        @source,
         true,
         @baseline,
         @comparison,
@@ -333,7 +333,7 @@ public machine test_canonical_decisions_text_encode_recover_and_refusals()
     assert_true(enc_base.status == |hd|::DEC_OK && enc_base.written == 263u64);
     let rec_base: |tc|::DecisionsTextRecoveryResult = |tc|::recover_decisions_text(
         @encoded[0u64..enc_base.written],
-        @src,
+        @source,
         limits,
         4096u64,
         @mutable recovered_rows[..]
@@ -343,10 +343,10 @@ public machine test_canonical_decisions_text_encode_recover_and_refusals()
 
     // Negative twins on encode:
     // 1. Source subject mismatch.
-    assert_true(|tc|::encode_decisions_text(@other_src, @src, false, @zero_digest, @comparison, @rows[..], 1u64, limits, @mutable encoded[..]).status == |hd|::ERR_SOURCE_SUBJECT_MISMATCH);
+    assert_true(|tc|::encode_decisions_text(@other_src, @source, false, @zero_digest, @comparison, @rows[..], 1u64, limits, @mutable encoded[..]).status == |hd|::ERR_SOURCE_SUBJECT_MISMATCH);
     // 2. Decision limit exceeded.
     let cap_one: |hd|::PolicyLimits = |hd|::PolicyLimits { maximum_bytes: 4096u64, maximum_decisions: 1u64 };
-    assert_true(|tc|::encode_decisions_text(@src, @src, false, @zero_digest, @comparison, @rows[..], 2u64, cap_one, @mutable encoded[..]).status == |hd|::ERR_DECISION_LIMIT_EXCEEDED);
+    assert_true(|tc|::encode_decisions_text(@source, @source, false, @zero_digest, @comparison, @rows[..], 2u64, cap_one, @mutable encoded[..]).status == |hd|::ERR_DECISION_LIMIT_EXCEEDED);
     // 3. Out-of-order and duplicate subjects fail closed with ERR_NON_CANONICAL_DECISIONS.
     mutable unsorted_rows: [|tc|::CanonicalDecisionRecord; 2] = zero_value::<[|tc|::CanonicalDecisionRecord; 2]>();
     unsorted_rows[0u64] = |tc|::CanonicalDecisionRecord {
@@ -359,7 +359,7 @@ public machine test_canonical_decisions_text_encode_recover_and_refusals()
         digest: row_digest_a,
         disposition: |hd|::DISP_ACCEPT
     };
-    assert_true(|tc|::encode_decisions_text(@src, @src, false, @zero_digest, @comparison, @unsorted_rows[..], 2u64, limits, @mutable encoded[..]).status == |hd|::ERR_NON_CANONICAL_DECISIONS);
+    assert_true(|tc|::encode_decisions_text(@source, @source, false, @zero_digest, @comparison, @unsorted_rows[..], 2u64, limits, @mutable encoded[..]).status == |hd|::ERR_NON_CANONICAL_DECISIONS);
     unsorted_rows[0u64] = |tc|::CanonicalDecisionRecord {
         subject_kind: |hd|::SUBJ_ROOT_ROLE,
         digest: zero_digest,
@@ -370,32 +370,32 @@ public machine test_canonical_decisions_text_encode_recover_and_refusals()
         digest: zero_digest,
         disposition: |hd|::DISP_REJECT
     };
-    assert_true(|tc|::encode_decisions_text(@src, @src, false, @zero_digest, @comparison, @unsorted_rows[..], 2u64, limits, @mutable encoded[..]).status == |hd|::ERR_NON_CANONICAL_DECISIONS);
+    assert_true(|tc|::encode_decisions_text(@source, @source, false, @zero_digest, @comparison, @unsorted_rows[..], 2u64, limits, @mutable encoded[..]).status == |hd|::ERR_NON_CANONICAL_DECISIONS);
     // 4. Output buffer too small.
     mutable tiny_buf: [u8; 64] = zero_value::<[u8; 64]>();
-    assert_true(|tc|::encode_decisions_text(@src, @src, false, @zero_digest, @comparison, @rows[..], 1u64, limits, @mutable tiny_buf[..]).status == |hd|::ERR_BYTE_LIMIT_EXCEEDED);
+    assert_true(|tc|::encode_decisions_text(@source, @source, false, @zero_digest, @comparison, @rows[..], 1u64, limits, @mutable tiny_buf[..]).status == |hd|::ERR_BYTE_LIMIT_EXCEEDED);
 
     // Negative twins on recover:
     // 1. Source subject mismatch.
     assert_true(|tc|::recover_decisions_text(expected_none, @other_src, limits, 4096u64, @mutable recovered_rows[..]).status == |hd|::ERR_SOURCE_SUBJECT_MISMATCH);
     // 2. Byte limit exceeded.
     let tiny_bytes: |hd|::PolicyLimits = |hd|::PolicyLimits { maximum_bytes: 100u64, maximum_decisions: 16u64 };
-    assert_true(|tc|::recover_decisions_text(expected_none, @src, tiny_bytes, 4096u64, @mutable recovered_rows[..]).status == |hd|::ERR_BYTE_LIMIT_EXCEEDED);
+    assert_true(|tc|::recover_decisions_text(expected_none, @source, tiny_bytes, 4096u64, @mutable recovered_rows[..]).status == |hd|::ERR_BYTE_LIMIT_EXCEEDED);
     // 3. Decision limit exceeded.
-    assert_true(|tc|::recover_decisions_text(expected_none, @src, cap_one, 4096u64, @mutable recovered_rows[..]).status == |hd|::ERR_DECISION_LIMIT_EXCEEDED);
+    assert_true(|tc|::recover_decisions_text(expected_none, @source, cap_one, 4096u64, @mutable recovered_rows[..]).status == |hd|::ERR_DECISION_LIMIT_EXCEEDED);
     // 4. Owned storage limit exceeded (3 * 40 = 120 > 80).
-    assert_true(|tc|::recover_decisions_text(expected_none, @src, limits, 80u64, @mutable recovered_rows[..]).status == |hd|::ERR_ALLOCATION_LIMIT_EXCEEDED);
+    assert_true(|tc|::recover_decisions_text(expected_none, @source, limits, 80u64, @mutable recovered_rows[..]).status == |hd|::ERR_ALLOCATION_LIMIT_EXCEEDED);
     // 5. Unsupported version.
-    assert_true(|tc|::recover_decisions_text("omega-policy-decisions 1\n", @src, limits, 4096u64, @mutable recovered_rows[..]).status == |hd|::ERR_UNSUPPORTED_VERSION);
+    assert_true(|tc|::recover_decisions_text("omega-policy-decisions 1\n", @source, limits, 4096u64, @mutable recovered_rows[..]).status == |hd|::ERR_UNSUPPORTED_VERSION);
     // 6. Invalid framing: leading zero count, uppercase hex, trailing bytes after end\n, extra space.
     let bad_leading_zero: @[u8] = "omega-policy-decisions 2\nsource 1111111111111111111111111111111111111111111111111111111111111111\nbaseline none\ncomparison 3333333333333333333333333333333333333333333333333333333333333333\ndecisions 01\ndecision root-role accept\nend\n";
-    assert_true(|tc|::recover_decisions_text(bad_leading_zero, @src, limits, 4096u64, @mutable recovered_rows[..]).status == |hd|::ERR_INVALID_FRAMING);
+    assert_true(|tc|::recover_decisions_text(bad_leading_zero, @source, limits, 4096u64, @mutable recovered_rows[..]).status == |hd|::ERR_INVALID_FRAMING);
     let bad_upper_hex: @[u8] = "omega-policy-decisions 2\nsource 1111111111111111111111111111111111111111111111111111111111111111\nbaseline none\ncomparison 3333333333333333333333333333333333333333333333333333333333333333\ndecisions 1\ndecision row AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA accept\nend\n";
-    assert_true(|tc|::recover_decisions_text(bad_upper_hex, @src, limits, 4096u64, @mutable recovered_rows[..]).status == |hd|::ERR_INVALID_FRAMING);
+    assert_true(|tc|::recover_decisions_text(bad_upper_hex, @source, limits, 4096u64, @mutable recovered_rows[..]).status == |hd|::ERR_INVALID_FRAMING);
     let bad_trailing: @[u8] = "omega-policy-decisions 2\nsource 1111111111111111111111111111111111111111111111111111111111111111\nbaseline none\ncomparison 3333333333333333333333333333333333333333333333333333333333333333\ndecisions 0\nend\nextra\n";
-    assert_true(|tc|::recover_decisions_text(bad_trailing, @src, limits, 4096u64, @mutable recovered_rows[..]).status == |hd|::ERR_INVALID_FRAMING);
+    assert_true(|tc|::recover_decisions_text(bad_trailing, @source, limits, 4096u64, @mutable recovered_rows[..]).status == |hd|::ERR_INVALID_FRAMING);
     let bad_order_text: @[u8] = "omega-policy-decisions 2\nsource 1111111111111111111111111111111111111111111111111111111111111111\nbaseline none\ncomparison 3333333333333333333333333333333333333333333333333333333333333333\ndecisions 2\ndecision row bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb accept\ndecision root-role accept\nend\n";
-    assert_true(|tc|::recover_decisions_text(bad_order_text, @src, limits, 4096u64, @mutable recovered_rows[..]).status == |hd|::ERR_NON_CANONICAL_DECISIONS);
+    assert_true(|tc|::recover_decisions_text(bad_order_text, @source, limits, 4096u64, @mutable recovered_rows[..]).status == |hd|::ERR_NON_CANONICAL_DECISIONS);
 
     // Error message parity check.
     assert_true(slices_equal(|tc|::error_message(|hd|::ERR_NON_CANONICAL_DECISIONS), "historical policy repeats or misorders decisions"));
@@ -414,14 +414,14 @@ public machine test_wired_decisions_entrypoints()
 machine fill_sorted_decisions_40_loop(
     decs: @mutable [|hd|::PolicyDecisionRow],
     count: u64,
-    idx: u64
+    index: u64
 )
-    requires count <= 100u64 && count <= decs.length && idx <= count
-    terminates by count - idx {
-    transition (idx >= count) {
+    requires count <= 100u64 && count <= decs.length && index <= count
+    terminates by count - index {
+    transition (index >= count) {
         true -> {},
         false -> {
-            transition (idx == 0u64) {
+            transition (index == 0u64) {
                 true -> {
                     decs[0u64] = |hd|::PolicyDecisionRow {
                         subject_kind: |hd|::SUBJ_ROOT_ROLE,
@@ -432,13 +432,13 @@ machine fill_sorted_decisions_40_loop(
                     fill_sorted_decisions_40_loop(decs, count, 1u64)
                 },
                 false -> {
-                    decs[idx] = |hd|::PolicyDecisionRow {
+                    decs[index] = |hd|::PolicyDecisionRow {
                         subject_kind: |hd|::SUBJ_ROW,
                         digest_hi: 1u64,
-                        digest_lo: idx,
+                        digest_lo: index,
                         disposition: |hd|::DISP_ACCEPT
                     };
-                    fill_sorted_decisions_40_loop(decs, count, idx + 1u64)
+                    fill_sorted_decisions_40_loop(decs, count, index + 1u64)
                 }
             }
         }
@@ -494,7 +494,7 @@ public machine test_historical_decisions_in_slice_40_rows_and_full_u64_decimal()
 public machine test_decisions_recovery_buffer_atomicity()
     satisfies HistoricalDecisionsTests::run
     crashes? Trap {
-    let src: [u8; 32] = fill_digest(0x11u8);
+    let source: [u8; 32] = fill_digest(0x11u8);
     let sentinel_digest: [u8; 32] = fill_digest(0xEEu8);
     let limits: |hd|::PolicyLimits = |hd|::PolicyLimits { maximum_bytes: 4096u64, maximum_decisions: 16u64 };
 
@@ -507,7 +507,7 @@ public machine test_decisions_recovery_buffer_atomicity()
 
     // Row 0 valid, row 1 out of order -> ERR_NON_CANONICAL_DECISIONS without mutating out[0].
     let bad_order: @[u8] = "omega-policy-decisions 2\nsource 1111111111111111111111111111111111111111111111111111111111111111\nbaseline none\ncomparison 3333333333333333333333333333333333333333333333333333333333333333\ndecisions 2\ndecision row bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb accept\ndecision root-role accept\nend\n";
-    let res_order: |tc|::DecisionsTextRecoveryResult = |tc|::recover_decisions_text(bad_order, @src, limits, 4096u64, @mutable out[..]);
+    let res_order: |tc|::DecisionsTextRecoveryResult = |tc|::recover_decisions_text(bad_order, @source, limits, 4096u64, @mutable out[..]);
     assert_true(res_order.status == |hd|::ERR_NON_CANONICAL_DECISIONS && res_order.decision_count == 0u64);
     assert_true(out[0u64].subject_kind == |hd|::SUBJ_ROW && out[0u64].disposition == |hd|::DISP_REJECT && |tc|::digests_equal(
         @out[0u64].digest,
@@ -516,7 +516,7 @@ public machine test_decisions_recovery_buffer_atomicity()
 
     // Row 0 valid, trailing bytes after end\n -> ERR_INVALID_FRAMING without mutating out[0].
     let bad_trailer: @[u8] = "omega-policy-decisions 2\nsource 1111111111111111111111111111111111111111111111111111111111111111\nbaseline none\ncomparison 3333333333333333333333333333333333333333333333333333333333333333\ndecisions 1\ndecision root-role accept\nend\nextra\n";
-    let res_trailer: |tc|::DecisionsTextRecoveryResult = |tc|::recover_decisions_text(bad_trailer, @src, limits, 4096u64, @mutable out[..]);
+    let res_trailer: |tc|::DecisionsTextRecoveryResult = |tc|::recover_decisions_text(bad_trailer, @source, limits, 4096u64, @mutable out[..]);
     assert_true(res_trailer.status == |hd|::ERR_INVALID_FRAMING && res_trailer.decision_count == 0u64);
     assert_true(out[0u64].subject_kind == |hd|::SUBJ_ROW && out[0u64].disposition == |hd|::DISP_REJECT && |tc|::digests_equal(
         @out[0u64].digest,

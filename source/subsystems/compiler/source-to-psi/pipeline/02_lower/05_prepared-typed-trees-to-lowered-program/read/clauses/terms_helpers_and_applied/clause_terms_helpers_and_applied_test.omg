@@ -37,8 +37,8 @@ public machine test_untyped_array_index_and_formation_retention()
         index_is_closed: true,
         index_value: 2u64
     };
-    let res: |hlp|::UntypedArrayIndexResult = |hlp|::unpack_untyped_array_index(@arr_in);
-    assert_true(res.status == |hlp|::hlp_ok() && res.selected_index == 2u64 && res.retained_siblings == 3u64);
+    let outcome: |hlp|::UntypedArrayIndexResult = |hlp|::unpack_untyped_array_index(@arr_in);
+    assert_true(outcome.status == |hlp|::hlp_ok() && outcome.selected_index == 2u64 && outcome.retained_siblings == 3u64);
 
     // Out-of-bounds index is refused.
     mutable oob_in: |hlp|::UntypedArrayIndexInput = arr_in;
@@ -240,20 +240,20 @@ public machine test_terms_helpers_and_applied_entrypoints_wiring()
 
     mutable cb: |ao|::CallbackRelationInput;
     cb.has_exclusive_borrow = true;
-    let res: |ao|::CallbackRelationResult = |entry|::plan_callback_result_relation(@cb);
-    assert_true(res.status != |ao|::ao_ok());
+    let outcome: |ao|::CallbackRelationResult = |entry|::plan_callback_result_relation(@cb);
+    assert_true(outcome.status != |ao|::ao_ok());
 }
 
 machine init_deep_formation_tree_step(
     nodes: @mutable [|hlp|::FormationNode],
     depth: u64,
-    idx: u64
+    index: u64
 )
     requires depth <= 20u64
     requires nodes.length >= 41u64
-    requires idx <= depth
-    terminates by depth - idx {
-    match idx == depth {
+    requires index <= depth
+    terminates by depth - index {
+    match index == depth {
         true -> {
             nodes[depth + depth] = |hlp|::FormationNode {
                 kind: |hlp|::term_scalar(),
@@ -263,23 +263,23 @@ machine init_deep_formation_tree_step(
             };
         },
         false -> {
-            let next_ctor: u64 = match idx + 1u64 == depth {
+            let next_ctor: u64 = match index + 1u64 == depth {
                 true -> depth + depth,
-                false -> idx + 1u64
+                false -> index + 1u64
             };
-            nodes[idx] = |hlp|::FormationNode {
+            nodes[index] = |hlp|::FormationNode {
                 kind: |hlp|::term_constructed(),
                 child_count: 2u64,
-                child0: depth + idx,
+                child0: depth + index,
                 child1: next_ctor
             };
-            nodes[depth + idx] = |hlp|::FormationNode {
+            nodes[depth + index] = |hlp|::FormationNode {
                 kind: |hlp|::term_scalar(),
                 child_count: 0u64,
                 child0: 0u64,
                 child1: 0u64
             };
-            init_deep_formation_tree_step(nodes, depth, idx + 1u64)
+            init_deep_formation_tree_step(nodes, depth, index + 1u64)
         }
     }
 }

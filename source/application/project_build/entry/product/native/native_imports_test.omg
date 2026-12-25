@@ -95,7 +95,7 @@ machine author(
 }
 
 machine install(
-    b: @mutable |fixtures|::Buffers,
+    buffer: @mutable |fixtures|::Buffers,
     selecting: |syntax|::SyntaxSourceSpan,
     call: |syntax|::SyntaxSourceSpan,
     written: |syntax|::SyntaxSourceSpan,
@@ -112,8 +112,8 @@ machine install(
         start: written.span.start as u64,
         end: written.span.end as u64
     };
-    operand.subject.name = |published|::intern_name(@mutable b.companion.native_names, path);
-    b.companion.calls[0].request = |source|::Request::PrepareNative {
+    operand.subject.name = |published|::intern_name(@mutable buffer.companion.native_names, path);
+    buffer.companion.calls[0].request = |source|::Request::PrepareNative {
         occurrence: 5,
         selecting_machine: |published|::Origin {
             source_id: selecting.source_id as u64,
@@ -124,20 +124,25 @@ machine install(
         },
         operand: operand
     };
-    b.companion.entry_id = 1;
-    let fingerprint: [u8; 32] = b.companion.fingerprint;
-    |pages|::check(|installed|::install(@b.companion, 1, @fingerprint, @mutable b.session, @mutable b.session_buffers));
+    buffer.companion.entry_id = 1;
+    let fingerprint: [u8; 32] = buffer.companion.fingerprint;
+    |pages|::check(|installed|::install(@buffer.companion, 1, @fingerprint, @mutable buffer.session, @mutable buffer.session_buffers));
     let owner: |tickets|::Owner = |tickets|::Owner {
-        invocation: b.session.last_activation,
+        invocation: buffer.session.last_activation,
         fingerprint: fingerprint
     };
-    |tickets|::begin(@mutable b.session.host.roots, @mutable b.session_buffers.activation, owner, |tickets|::Receiver { root: 2, record_type: 7 });
-    |pages|::check(|sites|::install(@mutable b.session.host.native_bindings, @mutable b.session.host.roots, @mutable b.session_buffers.activation, @b.companion));
-    |fields|::prepare(@mutable b.session.host.roots, @mutable b.session_buffers.activation);
+    |tickets|::begin(@mutable buffer.session.host.roots, @mutable buffer.session_buffers.activation, owner, |tickets|::Receiver { root: 2, record_type: 7 });
+    |pages|::check(|sites|::install(
+        @mutable buffer.session.host.native_bindings,
+        @mutable buffer.session.host.roots,
+        @mutable buffer.session_buffers.activation,
+        @buffer.companion
+    ));
+    |fields|::prepare(@mutable buffer.session.host.roots, @mutable buffer.session_buffers.activation);
 }
 
 machine selects(
-    b: @|fixtures|::Buffers,
+    buffer: @|fixtures|::Buffers,
     input: @Page,
     text: @[u8],
     index: u64,
@@ -151,8 +156,8 @@ machine selects(
     output.package_count = 1;
     output.used = 13;
     let result: |deferred|::Selection = |native|::select(
-        @b.session,
-        @b.session_buffers.activation,
+        @buffer.session,
+        @buffer.session_buffers.activation,
         index,
         @input.file,
         text,

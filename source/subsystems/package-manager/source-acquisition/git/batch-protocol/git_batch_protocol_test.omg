@@ -20,27 +20,27 @@ machine assert_true(
 machine fill_oid_loop(
     out: @mutable [u8; 64],
     fill_byte: u8,
-    pos: u64,
-    len: u64
+    position: u64,
+    length: u64
 )
-    requires pos <= len && len <= 64u64
-    terminates by len - pos {
-    transition (pos >= len) {
+    requires position <= length && length <= 64u64
+    terminates by length - position {
+    transition (position >= length) {
         true -> {},
         false -> {
-            out[pos] = fill_byte;
-            fill_oid_loop(out, fill_byte, pos + 1u64, len)
+            out[position] = fill_byte;
+            fill_oid_loop(out, fill_byte, position + 1u64, length)
         }
     }
 }
 
 machine make_oid(
     fill_byte: u8,
-    len: u64
+    length: u64
 ) -> [u8; 64]
-    requires len <= 64u64 {
+    requires length <= 64u64 {
     mutable out: [u8; 64] = |proto|::zero64();
-    fill_oid_loop(@mutable out, fill_byte, 0u64, len);
+    fill_oid_loop(@mutable out, fill_byte, 0u64, length);
     out
 }
 
@@ -57,22 +57,22 @@ machine empty_entry(
 }
 
 machine write_repeated_loop(
-    buf: @mutable [u8; 128],
+    buffer: @mutable [u8; 128],
     offset: u64,
     byte: u8,
-    pos: u64,
+    position: u64,
     count: u64
 )
-    requires pos <= count
-    terminates by count - pos {
-    transition (pos >= count || offset >= 128u64 || pos >= 128u64) {
+    requires position <= count
+    terminates by count - position {
+    transition (position >= count || offset >= 128u64 || position >= 128u64) {
         true -> {},
         false -> {
-            let idx: u64 = offset + pos;
-            transition (idx < 128u64) {
+            let index: u64 = offset + position;
+            transition (index < 128u64) {
                 true -> {
-                    buf[idx] = byte;
-                    write_repeated_loop(buf, offset, byte, pos + 1u64, count)
+                    buffer[index] = byte;
+                    write_repeated_loop(buffer, offset, byte, position + 1u64, count)
                 },
                 false -> {}
             }
@@ -320,18 +320,18 @@ public machine test_availability_protocol()
 }
 
 machine write_repeated_slice_loop(
-    buf: @mutable [u8],
+    buffer: @mutable [u8],
     offset: u64,
     byte: u8,
-    pos: u64,
+    position: u64,
     count: u64
 )
-    requires pos <= count && offset <= buf.length && count <= buf.length - offset
-    terminates by count - pos {
-    transition (pos < count) {
+    requires position <= count && offset <= buffer.length && count <= buffer.length - offset
+    terminates by count - position {
+    transition (position < count) {
         true -> {
-            buf[offset + pos] = byte;
-            write_repeated_slice_loop(buf, offset, byte, pos + 1u64, count)
+            buffer[offset + position] = byte;
+            write_repeated_slice_loop(buffer, offset, byte, position + 1u64, count)
         },
         false -> {}
     }
@@ -339,15 +339,15 @@ machine write_repeated_slice_loop(
 
 machine init_batch_12_loop(
     entries: @mutable [|proto|::BatchEntry],
-    idx: u64
+    index: u64
 )
-    requires entries.length >= 12u64 && idx <= 12u64
-    terminates by 12u64 - idx {
-    transition (idx < 12u64) {
+    requires entries.length >= 12u64 && index <= 12u64
+    terminates by 12u64 - index {
+    transition (index < 12u64) {
         true -> {
-            match idx == 0u64 || idx == 6u64 {
+            match index == 0u64 || index == 6u64 {
                 true -> {
-                    entries[idx] = |proto|::BatchEntry {
+                    entries[index] = |proto|::BatchEntry {
                         kind: |proto|::KIND_TREE,
                         oid: make_oid(97u8, 40u64),
                         oid_len: 40u64,
@@ -357,10 +357,10 @@ machine init_batch_12_loop(
                     };
                 },
                 false -> {
-                    let b: u8 = 97u8 + ((idx % 6u64) as u8);
-                    entries[idx] = |proto|::BatchEntry {
+                    let byte: u8 = 97u8 + ((index % 6u64) as u8);
+                    entries[index] = |proto|::BatchEntry {
                         kind: |proto|::KIND_FILE,
-                        oid: make_oid(b, 40u64),
+                        oid: make_oid(byte, 40u64),
                         oid_len: 40u64,
                         size: 4u64,
                         payload_start: 0u64,
@@ -368,7 +368,7 @@ machine init_batch_12_loop(
                     };
                 }
             };
-            init_batch_12_loop(entries, idx + 1u64)
+            init_batch_12_loop(entries, index + 1u64)
         },
         false -> {}
     }
@@ -377,38 +377,38 @@ machine init_batch_12_loop(
 // Each blob frame: <40*oid> + " blob 4\n" (8 bytes) + "wxyz\n" (5 bytes) = 53 bytes.
 machine build_batch_10_output_loop(
     entries: @[|proto|::BatchEntry],
-    buf: @mutable [u8],
-    idx: u64,
-    pos: u64
+    buffer: @mutable [u8],
+    index: u64,
+    position: u64
 ) -> u64
-    requires entries.length >= 12u64 && idx <= 12u64 && pos <= buf.length && buf.length >= 600u64
-    ensures result <= buf.length
-    terminates by 12u64 - idx {
-    transition (idx < 12u64) {
-        false -> pos,
+    requires entries.length >= 12u64 && index <= 12u64 && position <= buffer.length && buffer.length >= 600u64
+    ensures result <= buffer.length
+    terminates by 12u64 - index {
+    transition (index < 12u64) {
+        false -> position,
         true -> {
-            let e: |proto|::BatchEntry = entries[idx];
-            match |proto|::carries_blob(e.kind) {
-                false -> build_batch_10_output_loop(entries, buf, idx + 1u64, pos),
+            let entry: |proto|::BatchEntry = entries[index];
+            match |proto|::carries_blob(entry.kind) {
+                false -> build_batch_10_output_loop(entries, buffer, index + 1u64, position),
                 true -> {
-                    transition (pos <= buf.length - 53u64) {
-                        false -> pos,
+                    transition (position <= buffer.length - 53u64) {
+                        false -> position,
                         true -> {
-                            write_repeated_slice_loop(buf, pos, e.oid[0u64], 0u64, 40u64);
-                            buf[pos + 40u64] = 32u8;
-                            buf[pos + 41u64] = 98u8;
-                            buf[pos + 42u64] = 108u8;
-                            buf[pos + 43u64] = 111u8;
-                            buf[pos + 44u64] = 98u8;
-                            buf[pos + 45u64] = 32u8;
-                            buf[pos + 46u64] = 52u8;
-                            buf[pos + 47u64] = 10u8;
-                            buf[pos + 48u64] = 119u8;
-                            buf[pos + 49u64] = 120u8;
-                            buf[pos + 50u64] = 121u8;
-                            buf[pos + 51u64] = 122u8;
-                            buf[pos + 52u64] = 10u8;
-                            build_batch_10_output_loop(entries, buf, idx + 1u64, pos + 53u64)
+                            write_repeated_slice_loop(buffer, position, entry.oid[0u64], 0u64, 40u64);
+                            buffer[position + 40u64] = 32u8;
+                            buffer[position + 41u64] = 98u8;
+                            buffer[position + 42u64] = 108u8;
+                            buffer[position + 43u64] = 111u8;
+                            buffer[position + 44u64] = 98u8;
+                            buffer[position + 45u64] = 32u8;
+                            buffer[position + 46u64] = 52u8;
+                            buffer[position + 47u64] = 10u8;
+                            buffer[position + 48u64] = 119u8;
+                            buffer[position + 49u64] = 120u8;
+                            buffer[position + 50u64] = 121u8;
+                            buffer[position + 51u64] = 122u8;
+                            buffer[position + 52u64] = 10u8;
+                            build_batch_10_output_loop(entries, buffer, index + 1u64, position + 53u64)
                         }
                     }
                 }
@@ -419,23 +419,23 @@ machine build_batch_10_output_loop(
 
 machine verify_batch_10_assigned_loop(
     entries: @[|proto|::BatchEntry],
-    idx: u64,
+    index: u64,
     blob_num: u64
 )
-    requires entries.length >= 12u64 && idx <= 12u64 && blob_num <= idx
-    terminates by 12u64 - idx
+    requires entries.length >= 12u64 && index <= 12u64 && blob_num <= index
+    terminates by 12u64 - index
     crashes? Trap {
-    transition (idx < 12u64) {
+    transition (index < 12u64) {
         false -> {},
         true -> {
-            let e: |proto|::BatchEntry = entries[idx];
-            match |proto|::carries_blob(e.kind) {
-                false -> verify_batch_10_assigned_loop(entries, idx + 1u64, blob_num),
+            let entry: |proto|::BatchEntry = entries[index];
+            match |proto|::carries_blob(entry.kind) {
+                false -> verify_batch_10_assigned_loop(entries, index + 1u64, blob_num),
                 true -> {
                     let expected_start: u64 = (blob_num * 53u64) + 48u64;
-                    assert_true(e.payload_start == expected_start);
-                    assert_true(e.payload_end == expected_start + 4u64);
-                    verify_batch_10_assigned_loop(entries, idx + 1u64, blob_num + 1u64)
+                    assert_true(entry.payload_start == expected_start);
+                    assert_true(entry.payload_end == expected_start + 4u64);
+                    verify_batch_10_assigned_loop(entries, index + 1u64, blob_num + 1u64)
                 }
             }
         }
@@ -450,9 +450,9 @@ public machine test_unbounded_slice_batch_protocol_and_u64_max()
     init_batch_12_loop(@mutable entries[..], 0u64);
 
     // 10 blobs * 53 bytes = 530 bytes; payload = 40 bytes.
-    let lim: |proto|::BatchLimitResult = |proto|::git_batch_output_limit_in_slice(@entries[..], 12u64, 40u64);
-    assert_true(lim.err == |proto|::ERR_OK);
-    assert_true(lim.output_bytes == 530u64);
+    let limit: |proto|::BatchLimitResult = |proto|::git_batch_output_limit_in_slice(@entries[..], 12u64, 40u64);
+    assert_true(limit.err == |proto|::ERR_OK);
+    assert_true(limit.output_bytes == 530u64);
 
     let lim_over: |proto|::BatchLimitResult = |proto|::git_batch_output_limit_in_slice(@entries[..], 12u64, 39u64);
     assert_true(lim_over.err == |proto|::ERR_TOO_MANY_BYTES);

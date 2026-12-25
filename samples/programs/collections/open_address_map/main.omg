@@ -22,8 +22,8 @@ machine int_same(
 machine byte_hash(
     key: @[u8; 8]
 ) -> u64 {
-    let h: u64 = (key[0] as u64) + key[7] as u64;
-    h
+    let handle: u64 = (key[0] as u64) + key[7] as u64;
+    handle
 }
 
 machine byte_same(

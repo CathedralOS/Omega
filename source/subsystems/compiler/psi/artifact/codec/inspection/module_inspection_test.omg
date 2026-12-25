@@ -620,16 +620,16 @@ machine write_integer_seal(
             false -> |integer|::encode(@mutable payload, 1, ev.integer_op, ty, 1, ev.integer_rhs, lhs, rhs)
         }
     );
-    let n: u64 = payload.cursor.next_pos;
-    require_ok(n <= 928 && n <= payload.bytes.length);
+    let count: u64 = payload.cursor.next_pos;
+    require_ok(count <= 928 && count <= payload.bytes.length);
     require_ok(|bytes|::write_u64(@mutable bufs.evidence_buf[..], 48, ev.owner0).ok);
     require_ok(|bytes|::write_u64(@mutable bufs.evidence_buf[..], 56, ev.obligation0).ok);
-    require_ok(|bytes|::write_bytes(@mutable bufs.evidence_buf[..], 64, @payload.bytes[..n]).ok);
+    require_ok(|bytes|::write_bytes(@mutable bufs.evidence_buf[..], 64, @payload.bytes[..count]).ok);
     |de|::dde_init(@mutable bufs.enc, "psi-obligation-evidence-fingerprint\0");
-    |de|::dde_bytes(@mutable bufs.enc, @bufs.evidence_buf[48..64 + n]);
+    |de|::dde_bytes(@mutable bufs.enc, @bufs.evidence_buf[48..64 + count]);
     let digest: [u8; 32] = |de|::dde_finish(@bufs.enc);
-    require_ok(|bytes|::write_bytes(@mutable bufs.evidence_buf[..], 64 + n, @digest[..]).ok);
-    96 + n
+    require_ok(|bytes|::write_bytes(@mutable bufs.evidence_buf[..], 64 + count, @digest[..]).ok);
+    96 + count
 }
 
 machine build_evidence_section(
@@ -749,10 +749,10 @@ machine inspect_default(
 }
 
 machine is_record_refusal(
-    res: |mi|::ModuleInspection,
+    outcome: |mi|::ModuleInspection,
     expected: u8
 ) -> bool8 {
-    match res {
+    match outcome {
         |mi|::ModuleInspection::RecordRefusal { reason } ->
             match reason {
                 |records|::InspectionRecords::InvalidEnvelope { .. } -> (expected == REFUSAL_INVALID_ENVELOPE),
@@ -2102,16 +2102,16 @@ public machine test_descriptor_goals_bind_the_live_contract_and_selected_machine
     machine descending(
         writer: @mutable |wire|::WireWriter,
         bytes: @mutable [u8],
-        n: u64,
+        count: u64,
         stop: u64
     )
-        terminates by n
+        terminates by count
         crashes? Trap {
         transition {
-            n <= stop -> {},
+            count <= stop -> {},
             _ -> {
-                put_id(writer, bytes, n);
-                descending(writer, bytes, n - 1, stop)
+                put_id(writer, bytes, count);
+                descending(writer, bytes, count - 1, stop)
             }
         }
     }

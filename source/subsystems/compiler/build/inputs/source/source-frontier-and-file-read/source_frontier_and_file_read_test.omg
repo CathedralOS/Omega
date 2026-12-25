@@ -27,24 +27,24 @@ machine require_true(
 }
 
 machine digests_equal(
-    a: @[u8; 32],
-    b: @[u8; 32]
+    left_slice: @[u8; 32],
+    bytes: @[u8; 32]
 ) -> bool8 {
-    walk(a, b, 0u64)
+    walk(left_slice, bytes, 0u64)
 
     machine walk(
-        a: @[u8; 32],
-        b: @[u8; 32],
-        idx: u64
+        left_slice: @[u8; 32],
+        bytes: @[u8; 32],
+        index: u64
     ) -> bool8
-        requires idx <= 32u64
-        terminates by 32u64 - idx {
-        transition idx == 32u64 {
+        requires index <= 32u64
+        terminates by 32u64 - index {
+        transition index == 32u64 {
             true -> true,
             _ -> {
-                transition a[idx] != b[idx] {
+                transition left_slice[index] != bytes[index] {
                     true -> false,
-                    _ -> walk(a, b, idx + 1u64)
+                    _ -> walk(left_slice, bytes, index + 1u64)
                 }
             }
         }
@@ -173,10 +173,18 @@ public machine test_source_frontier_and_checkpoint_seeding()
 
     // checkpoint::insert_visited_operand sorted dedup (fast append + middle insert + duplicate reject).
     mutable visited: [|sf|::OperandVisitKey; 4];
-    let v1: |sf|::SortedInsertResult = |sf|::insert_visited_operand(@mutable visited[..], 0u64, |sf|::OperandVisitKey { source_id: 1u64, alias_id: 2u64 });
-    require_true(v1.status == |sf|::INSERT_OK_NEW && v1.new_len == 1u64);
-    let v2: |sf|::SortedInsertResult = |sf|::insert_visited_operand(@mutable visited[..], 1u64, |sf|::OperandVisitKey { source_id: 3u64, alias_id: 1u64 });
-    require_true(v2.status == |sf|::INSERT_OK_NEW && v2.new_len == 2u64);
+    let second_value: |sf|::SortedInsertResult = |sf|::insert_visited_operand(
+        @mutable visited[..],
+        0u64,
+        |sf|::OperandVisitKey { source_id: 1u64, alias_id: 2u64 }
+    );
+    require_true(second_value.status == |sf|::INSERT_OK_NEW && second_value.new_len == 1u64);
+    let third_value: |sf|::SortedInsertResult = |sf|::insert_visited_operand(
+        @mutable visited[..],
+        1u64,
+        |sf|::OperandVisitKey { source_id: 3u64, alias_id: 1u64 }
+    );
+    require_true(third_value.status == |sf|::INSERT_OK_NEW && third_value.new_len == 2u64);
     let v3: |sf|::SortedInsertResult = |sf|::insert_visited_operand(@mutable visited[..], 2u64, |sf|::OperandVisitKey { source_id: 2u64, alias_id: 5u64 });
     require_true(v3.status == |sf|::INSERT_OK_NEW && v3.new_len == 3u64);
     let v4: |sf|::SortedInsertResult = |sf|::insert_visited_operand(@mutable visited[..], 3u64, |sf|::OperandVisitKey { source_id: 2u64, alias_id: 5u64 });
@@ -394,20 +402,20 @@ public machine test_wired_source_frontier_and_file_read_entrypoints()
 }
 
 machine seed_ascending_u64_presorted(
-    buf: @mutable [u64],
+    buffer: @mutable [u64],
     count: u64,
-    idx: u64
+    index: u64
 ) -> u64
-    requires count <= buf.length
+    requires count <= buffer.length
     requires count <= 1000000u64
-    requires idx <= count
-    terminates by count - idx {
-    transition idx < count {
-        false -> idx,
+    requires index <= count
+    terminates by count - index {
+    transition index < count {
+        false -> index,
         true -> {
-            let res: |sf|::SortedInsertResult = |entrypoints|::insert_sorted_unique_u64_presorted(buf, idx, (idx + 1u64) * 10u64);
-            transition res.status == |sf|::INSERT_OK_NEW && res.new_len == idx + 1u64 {
-                true -> seed_ascending_u64_presorted(buf, count, idx + 1u64),
+            let outcome: |sf|::SortedInsertResult = |entrypoints|::insert_sorted_unique_u64_presorted(buffer, index, (index + 1u64) * 10u64);
+            transition outcome.status == |sf|::INSERT_OK_NEW && outcome.new_len == index + 1u64 {
+                true -> seed_ascending_u64_presorted(buffer, count, index + 1u64),
                 _ -> 0u64
             }
         }
@@ -415,21 +423,21 @@ machine seed_ascending_u64_presorted(
 }
 
 machine seed_ascending_operands_presorted(
-    buf: @mutable [|sf|::OperandVisitKey],
+    buffer: @mutable [|sf|::OperandVisitKey],
     count: u64,
-    idx: u64
+    index: u64
 ) -> u64
-    requires count <= buf.length
+    requires count <= buffer.length
     requires count <= 1000000u64
-    requires idx <= count
-    terminates by count - idx {
-    transition idx < count {
-        false -> idx,
+    requires index <= count
+    terminates by count - index {
+    transition index < count {
+        false -> index,
         true -> {
-            let key: |sf|::OperandVisitKey = |sf|::OperandVisitKey { source_id: idx + 1u64, alias_id: (idx + 1u64) * 3u64 };
-            let res: |sf|::SortedInsertResult = |entrypoints|::insert_visited_operand_presorted(buf, idx, key);
-            transition res.status == |sf|::INSERT_OK_NEW && res.new_len == idx + 1u64 {
-                true -> seed_ascending_operands_presorted(buf, count, idx + 1u64),
+            let key: |sf|::OperandVisitKey = |sf|::OperandVisitKey { source_id: index + 1u64, alias_id: (index + 1u64) * 3u64 };
+            let outcome: |sf|::SortedInsertResult = |entrypoints|::insert_visited_operand_presorted(buffer, index, key);
+            transition outcome.status == |sf|::INSERT_OK_NEW && outcome.new_len == index + 1u64 {
+                true -> seed_ascending_operands_presorted(buffer, count, index + 1u64),
                 _ -> 0u64
             }
         }

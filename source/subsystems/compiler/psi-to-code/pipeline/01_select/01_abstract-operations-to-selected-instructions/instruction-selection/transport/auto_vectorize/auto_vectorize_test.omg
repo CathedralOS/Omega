@@ -469,51 +469,51 @@ public machine test_wired_auto_vectorize_entrypoints()
 
 machine init_long_chain_cfg_loop(
     cfg: @mutable [|av|::CfgBlockSummary],
-    idx: u64
+    index: u64
 )
-    requires cfg.length == 17u64 && idx <= 14u64
-    terminates by 14u64 - idx {
-    transition idx < 14u64 {
+    requires cfg.length == 17u64 && index <= 14u64
+    terminates by 14u64 - index {
+    transition index < 14u64 {
         false -> {},
         true -> {
-            let block_id: u64 = 2u64 + idx;
-            let next_block: u64 = match idx == 13u64 {
+            let block_id: u64 = 2u64 + index;
+            let next_block: u64 = match index == 13u64 {
                 true -> 1u64,
                 false -> block_id + 1u64
             };
             cfg[block_id] = |av|::CfgBlockSummary { term_kind: |av|::TERM_JUMP, succ0: next_block, succ1: 0u64 };
-            init_long_chain_cfg_loop(cfg, idx + 1u64)
+            init_long_chain_cfg_loop(cfg, index + 1u64)
         }
     }
 }
 
 machine verify_long_chain_loop(
     chain: @[u64],
-    idx: u64
+    index: u64
 )
-    requires chain.length >= 14u64 && idx <= 14u64
+    requires chain.length >= 14u64 && index <= 14u64
     crashes? Trap
-    terminates by 14u64 - idx {
-    transition idx < 14u64 {
+    terminates by 14u64 - index {
+    transition index < 14u64 {
         false -> {},
         true -> {
-            require_true(chain[idx] == 2u64 + idx);
-            verify_long_chain_loop(chain, idx + 1u64)
+            require_true(chain[index] == 2u64 + index);
+            verify_long_chain_loop(chain, index + 1u64)
         }
     }
 }
 
 machine poison_u64_slice_loop(
     slots: @mutable [u64],
-    idx: u64
+    index: u64
 )
-    requires idx <= slots.length
-    terminates by slots.length - idx {
-    transition idx < slots.length {
+    requires index <= slots.length
+    terminates by slots.length - index {
+    transition index < slots.length {
         false -> {},
         true -> {
-            slots[idx] = 777777u64;
-            poison_u64_slice_loop(slots, idx + 1u64)
+            slots[index] = 777777u64;
+            poison_u64_slice_loop(slots, index + 1u64)
         }
     }
 }

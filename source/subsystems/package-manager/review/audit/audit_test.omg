@@ -516,16 +516,16 @@ public machine test_snapshot_merge_and_render_entry_text_binary_symlink(
     assert_true(st_bad.len == 0u64);
 
     machine copy_into(
-        dst: @mutable [u8],
-        src: @[u8],
-        i: u64
+        destination: @mutable [u8],
+        source: @[u8],
+        index: u64
     )
-        requires dst.length == src.length && i <= src.length
-        terminates by src.length - i {
-        transition i < src.length {
+        requires destination.length == source.length && index <= source.length
+        terminates by source.length - index {
+        transition index < source.length {
             true -> {
-                dst[i] = src[i];
-                copy_into(dst, src, i + 1u64)
+                destination[index] = source[index];
+                copy_into(destination, source, index + 1u64)
             },
             _ -> done()
         }
@@ -566,24 +566,24 @@ public machine test_wired_review_audit_entrypoints(
 }
 
 machine fill_48_lines(
-    buf: @mutable [u8],
-    idx: u64,
+    buffer: @mutable [u8],
+    index: u64,
     mutate_pair: bool8
 )
-    requires buf.length == 192u64 && idx <= 48u64
-    terminates by 48u64 - idx {
-    transition idx < 48u64 {
+    requires buffer.length == 192u64 && index <= 48u64
+    terminates by 48u64 - index {
+    transition index < 48u64 {
         true -> {
-            let off: u64 = idx * 4u64;
-            let lead: u8 = match mutate_pair && (idx == 5u64 || idx == 40u64) {
+            let offset: u64 = index * 4u64;
+            let lead: u8 = match mutate_pair && (index == 5u64 || index == 40u64) {
                 true -> 88u8,
                 false -> 76u8
             };
-            buf[off] = lead;
-            buf[off + 1u64] = (48u64 + (idx / 10u64)) as u8;
-            buf[off + 2u64] = (48u64 + (idx % 10u64)) as u8;
-            buf[off + 3u64] = 10u8;
-            fill_48_lines(buf, idx + 1u64, mutate_pair)
+            buffer[offset] = lead;
+            buffer[offset + 1u64] = (48u64 + (index / 10u64)) as u8;
+            buffer[offset + 2u64] = (48u64 + (index % 10u64)) as u8;
+            buffer[offset + 3u64] = 10u8;
+            fill_48_lines(buffer, index + 1u64, mutate_pair)
         },
         _ -> {}
     }
@@ -593,20 +593,20 @@ machine count_edit_kind(
     edits: @[|au|::Edit],
     count: u64,
     kind: u8,
-    idx: u64,
-    acc: u64
+    index: u64,
+    accumulator: u64
 ) -> u64
-    requires count <= edits.length && idx <= count && acc <= idx
-    terminates by count - idx {
-    transition idx < count {
+    requires count <= edits.length && index <= count && accumulator <= index
+    terminates by count - index {
+    transition index < count {
         true -> {
-            let next_acc: u64 = match edits[idx].kind == kind {
-                true -> acc + 1u64,
-                false -> acc
+            let next_acc: u64 = match edits[index].kind == kind {
+                true -> accumulator + 1u64,
+                false -> accumulator
             };
-            count_edit_kind(edits, count, kind, idx + 1u64, next_acc)
+            count_edit_kind(edits, count, kind, index + 1u64, next_acc)
         },
-        _ -> acc
+        _ -> accumulator
     }
 }
 
@@ -885,70 +885,70 @@ public machine test_snapshot_merge_and_render_entry_unbounded_slices(
         bents: @mutable [|sn|::SnapshotEntry],
         cpool: @mutable [u8],
         cents: @mutable [|sn|::SnapshotEntry],
-        i: u64
+        index: u64
     )
-        requires bpool.length == 320u64 && cpool.length == 320u64 && bents.length == 80u64 && cents.length == 80u64 && i <= 80u64
-        terminates by 80u64 - i {
-        transition i < 80u64 {
+        requires bpool.length == 320u64 && cpool.length == 320u64 && bents.length == 80u64 && cents.length == 80u64 && index <= 80u64
+        terminates by 80u64 - index {
+        transition index < 80u64 {
             true -> {
-                let off: u64 = i * 4u64;
-                let tens: u8 = (48u64 + (i / 10u64)) as u8;
-                let ones: u8 = (48u64 + (i % 10u64)) as u8;
+                let offset: u64 = index * 4u64;
+                let tens: u8 = (48u64 + (index / 10u64)) as u8;
+                let ones: u8 = (48u64 + (index % 10u64)) as u8;
                 // Base entry i: path "pDD" (3 bytes), 1-byte payload 'a'.
-                bpool[off] = 112u8;
-                bpool[off + 1u64] = tens;
-                bpool[off + 2u64] = ones;
-                bpool[off + 3u64] = 97u8;
-                bents[i] = |sn|::SnapshotEntry {
-                    path_start: off,
+                bpool[offset] = 112u8;
+                bpool[offset + 1u64] = tens;
+                bpool[offset + 2u64] = ones;
+                bpool[offset + 3u64] = 97u8;
+                bents[index] = |sn|::SnapshotEntry {
+                    path_start: offset,
                     path_len: 3u64,
                     kind: |sn|::ENTRY_FILE,
                     executable: false,
-                    payload_start: off + 3u64,
+                    payload_start: offset + 3u64,
                     payload_len: 1u64
                 };
                 // Candidate entries stay strictly sorted:
                 // indices 0..59 are the 60 kept/modified "p.." entries (skipping i % 4 == 3),
                 // indices 60..79 are the 20 newly added "q.." entries ("q03","q07",...,"q79").
-                transition i < 60u64 {
+                transition index < 60u64 {
                     true -> {
-                        let orig: u64 = (i / 3u64) * 4u64 + (i % 3u64);
+                        let orig: u64 = (index / 3u64) * 4u64 + (index % 3u64);
                         let otens: u8 = (48u64 + (orig / 10u64)) as u8;
                         let oones: u8 = (48u64 + (orig % 10u64)) as u8;
-                        cpool[off] = 112u8;
-                        cpool[off + 1u64] = otens;
-                        cpool[off + 2u64] = oones;
-                        cpool[off + 3u64] = match (orig % 4u64) == 1u64 {
+                        cpool[offset] = 112u8;
+                        cpool[offset + 1u64] = otens;
+                        cpool[offset + 2u64] = oones;
+                        cpool[offset + 3u64] = match (orig % 4u64) == 1u64 {
                             true -> 98u8,
                             _ -> 97u8
                         };
-                        cents[i] = |sn|::SnapshotEntry {
-                            path_start: off,
+                        cents[index] = |sn|::SnapshotEntry {
+                            path_start: offset,
                             path_len: 3u64,
                             kind: |sn|::ENTRY_FILE,
                             executable: false,
-                            payload_start: off + 3u64,
+                            payload_start: offset + 3u64,
                             payload_len: 1u64
                         };
-                        fill_80_snapshots(bpool, bents, cpool, cents, i + 1u64)
+                        fill_80_snapshots(bpool, bents, cpool, cents, index + 1u64)
                     },
                     _ -> {
-                        let qorig: u64 = (i - 60u64) * 4u64 + 3u64;
+                        let qorig: u64 = (index - 60u64) * 4u64 + 3u64;
                         let qtens: u8 = (48u64 + (qorig / 10u64)) as u8;
                         let qones: u8 = (48u64 + (qorig % 10u64)) as u8;
-                        cpool[off] = 113u8;
-                        cpool[off + 1u64] = qtens;
-                        cpool[off + 2u64] = qones;
-                        cpool[off + 3u64] = 99u8;
-                        cents[i] = |sn|::SnapshotEntry {
-                            path_start: off,
+                        cpool[offset] = 113u8;
+                        cpool[offset + 1u64] = qtens;
+                        cpool[offset + 2u64] = qones;
+                        cpool[offset + 3u64] = 99u8;
+                        cents[index] = |sn|::SnapshotEntry {
+                            path_start: offset,
                             path_len: 3u64,
                             kind: |sn|::ENTRY_FILE,
                             executable: false,
-                            payload_start: off + 3u64,
+                            payload_start: offset + 3u64,
                             payload_len: 1u64
                         };
-                        fill_80_snapshots(bpool, bents, cpool, cents, i + 1u64)
+                        fill_80_snapshots(bpool, bents, cpool, cents, index + 1u64)
                     }
                 }
             },
@@ -958,32 +958,32 @@ public machine test_snapshot_merge_and_render_entry_unbounded_slices(
 }
 
 machine fill_audit_sentinel(
-    buf: @mutable [u8],
+    buffer: @mutable [u8],
     fill: u8,
-    idx: u64
+    index: u64
 )
-    requires idx <= buf.length
-    terminates by buf.length - idx {
-    transition idx < buf.length {
+    requires index <= buffer.length
+    terminates by buffer.length - index {
+    transition index < buffer.length {
         true -> {
-            buf[idx] = fill;
-            fill_audit_sentinel(buf, fill, idx + 1u64)
+            buffer[index] = fill;
+            fill_audit_sentinel(buffer, fill, index + 1u64)
         },
         _ -> {}
     }
 }
 
 machine all_audit_bytes_eq(
-    buf: @[u8],
+    buffer: @[u8],
     expected: u8,
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx <= buf.length
-    terminates by buf.length - idx {
-    transition idx < buf.length {
+    requires index <= buffer.length
+    terminates by buffer.length - index {
+    transition index < buffer.length {
         true ->
-            match buf[idx] == expected {
-                true -> all_audit_bytes_eq(buf, expected, idx + 1u64),
+            match buffer[index] == expected {
+                true -> all_audit_bytes_eq(buffer, expected, index + 1u64),
                 _ -> false
             },
         _ -> true

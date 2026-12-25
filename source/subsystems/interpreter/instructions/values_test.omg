@@ -105,9 +105,9 @@ machine verify_128bit_ctz_clz_loop(
                 true -> 1u64 << (bit - 64u64),
                 false -> 0u64
             };
-            let v: |vals|::ScalarVal = |vals|::normalize_int(unsigned, 128u16, lo, hi);
-            let r_ctz: |vals|::ArithResult = |vals|::int_bit_op(0u8, v, res_ty);
-            let r_clz: |vals|::ArithResult = |vals|::int_bit_op(1u8, v, res_ty);
+            let value: |vals|::ScalarVal = |vals|::normalize_int(unsigned, 128u16, lo, hi);
+            let r_ctz: |vals|::ArithResult = |vals|::int_bit_op(0u8, value, res_ty);
+            let r_clz: |vals|::ArithResult = |vals|::int_bit_op(1u8, value, res_ty);
             require_ok(r_ctz.status == |vals|::ARITH_OK && r_ctz.val.lo == bit);
             require_ok(r_clz.status == |vals|::ARITH_OK && r_clz.val.lo == 127u64 - bit);
             verify_128bit_ctz_clz_loop(bit + 1u64)

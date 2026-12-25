@@ -3,27 +3,27 @@
 // Expected exit: 0
 
 machine shift_left(
-    val: i64
+    value: i64
 ) -> i64
-    requires val >= 25i64 && val <= 25i64
+    requires value >= 25i64 && value <= 25i64
     ensures result >= 100i64 && result <= 100i64 {
-    val << 2
+    value << 2
 }
 
 machine main()
     crashes? Trap {
-    let val: i64 = 25i64;
-    transition val >= 25i64 && val <= 25i64 {
-        true -> shift_step(val),
+    let value: i64 = 25i64;
+    transition value >= 25i64 && value <= 25i64 {
+        true -> shift_step(value),
         _ -> bad()
     }
 
     machine shift_step(
-        v: i64
+        value: i64
     )
-        requires v >= 25i64 && v <= 25i64
+        requires value >= 25i64 && value <= 25i64
         crashes? Trap {
-        let loc: i64 = v;
+        let loc: i64 = value;
         let shifted: i64 = shift_left(loc);
         transition shifted >= 100i64 && shifted <= 100i64 {
             true -> done(shifted),
@@ -32,10 +32,10 @@ machine main()
     }
 
     machine done(
-        s: i64
+        slice: i64
     )
-        requires s >= 100i64 && s <= 100i64 {
-        let diff: i64 = s - 100i64;
+        requires slice >= 100i64 && slice <= 100i64 {
+        let diff: i64 = slice - 100i64;
     }
 
     machine bad()

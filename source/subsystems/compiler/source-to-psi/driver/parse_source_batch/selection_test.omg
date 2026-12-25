@@ -24,15 +24,15 @@ machine file(
     offset: u64,
     package_id: u8
 ) -> |custody|::SourceFile {
-    mutable f: |custody|::SourceFile = zero_value::<|custody|::SourceFile>();
-    f.source_id.index = id;
-    f.path = |custody|::TextSpan { start: offset, len: 7 };
-    f.package_root = |custody|::TextSpan { start: offset, len: 1 };
-    f.source = |custody|::TextSpan { start: 0, len: 4 };
-    f.origin = |custody|::SOURCE_ORIGIN_USER;
-    f.has_package_identity = package_id != 0;
-    f.package_identity.digest[31] = package_id;
-    f
+    mutable field_value: |custody|::SourceFile = zero_value::<|custody|::SourceFile>();
+    field_value.source_id.index = id;
+    field_value.path = |custody|::TextSpan { start: offset, len: 7 };
+    field_value.package_root = |custody|::TextSpan { start: offset, len: 1 };
+    field_value.source = |custody|::TextSpan { start: 0, len: 4 };
+    field_value.origin = |custody|::SOURCE_ORIGIN_USER;
+    field_value.has_package_identity = package_id != 0;
+    field_value.package_identity.digest[31] = package_id;
+    field_value
 }
 
 machine unit(
@@ -184,15 +184,15 @@ public machine test_unsorted_ids_cross_word_boundaries_and_ties_keep_capture_ord
     machine fill(
         files: @mutable [|custody|::SourceFile],
         units: @mutable [|loaded|::LoadedSourceRecord],
-        i: u64
+        index: u64
     )
-        requires i <= 67, files.length == 67, units.length == 67
-        terminates by 67 - i {
-        transition i < 67 {
+        requires index <= 67, files.length == 67, units.length == 67
+        terminates by 67 - index {
+        transition index < 67 {
             true -> {
-                files[i] = file(i, 4, 1);
-                units[i] = unit(i as u32, 0);
-                fill(files, units, i + 1)
+                files[index] = file(index, 4, 1);
+                units[index] = unit(index as u32, 0);
+                fill(files, units, index + 1)
             },
             false -> {}
         }
@@ -200,15 +200,15 @@ public machine test_unsorted_ids_cross_word_boundaries_and_ties_keep_capture_ord
 
     machine check_order(
         order: @[u64],
-        i: u64
+        index: u64
     )
         crashes? Trap
-        requires i <= order.length
-        terminates by order.length - i {
-        transition i < order.length {
+        requires index <= order.length
+        terminates by order.length - index {
+        transition index < order.length {
             true -> {
-                check(order[i] == i);
-                check_order(order, i + 1)
+                check(order[index] == index);
+                check_order(order, index + 1)
             },
             false -> {}
         }
@@ -218,17 +218,17 @@ public machine test_unsorted_ids_cross_word_boundaries_and_ties_keep_capture_ord
 public machine test_stage_roots_and_primary_share_the_file_selection()
     satisfies ParsedSourceSelectionTests::run
     crashes? Trap {
-    let a: u64 = 0;
-    let b: u64 = 1;
-    let c: u64 = 2;
-    let roots: [u64; 2] = [a, c];
+    let left: u64 = 0;
+    let right: u64 = 1;
+    let count: u64 = 2;
+    let roots: [u64; 2] = [left, count];
     let flags: [bool8; 3] = [true, true, false];
-    check(|batch|::validate_stage_roots(@roots[..0], a, 3, true, @flags[..0]) in |batch|::StageRoots::Missing);
-    check(|batch|::validate_stage_roots(@roots[..1], b, 3, false, @flags[..]) in |batch|::StageRoots::Selected);
-    check(|batch|::validate_stage_roots(@roots[..1], c, 3, false, @flags[..]) in |batch|::StageRoots::OutsideSelection);
-    check(|batch|::validate_stage_roots(@roots[..], b, 3, false, @flags[..]) in |batch|::StageRoots::OutsideSelection);
-    check(|batch|::validate_stage_roots(@roots[..1], b, 3, false, @flags[..2]) in |batch|::StageRoots::OutsideSelection);
-    check(|batch|::validate_stage_roots(@roots[..], b, 3, true, @flags[..0]) in |batch|::StageRoots::Selected);
-    check(|batch|::validate_stage_roots(@roots[..], b, 2, true, @flags[..0]) in |batch|::StageRoots::OutsideSelection);
-    check(|batch|::validate_stage_roots(@roots[..1], c, 2, true, @flags[..0]) in |batch|::StageRoots::OutsideSelection);
+    check(|batch|::validate_stage_roots(@roots[..0], left, 3, true, @flags[..0]) in |batch|::StageRoots::Missing);
+    check(|batch|::validate_stage_roots(@roots[..1], right, 3, false, @flags[..]) in |batch|::StageRoots::Selected);
+    check(|batch|::validate_stage_roots(@roots[..1], count, 3, false, @flags[..]) in |batch|::StageRoots::OutsideSelection);
+    check(|batch|::validate_stage_roots(@roots[..], right, 3, false, @flags[..]) in |batch|::StageRoots::OutsideSelection);
+    check(|batch|::validate_stage_roots(@roots[..1], right, 3, false, @flags[..2]) in |batch|::StageRoots::OutsideSelection);
+    check(|batch|::validate_stage_roots(@roots[..], right, 3, true, @flags[..0]) in |batch|::StageRoots::Selected);
+    check(|batch|::validate_stage_roots(@roots[..], right, 2, true, @flags[..0]) in |batch|::StageRoots::OutsideSelection);
+    check(|batch|::validate_stage_roots(@roots[..1], count, 2, true, @flags[..0]) in |batch|::StageRoots::OutsideSelection);
 }

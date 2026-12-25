@@ -53,47 +53,47 @@ machine assert_ok(
 }
 
 machine validate_fixture(
-    m: @mutable TargetLayoutsFixture
+    mask: @mutable TargetLayoutsFixture
 ) -> u8
     reaches none {
-    transition m.identities_len > 8u64 || m.types_len > 8u64 || m.fields_len > 8u64 || m.cases_len > 8u64 || m.apps_len > 4u64 || m.target_inputs_len > 8u64
-            || m.realizations_len > 8u64 || m.schema_fields_len > 8u64 || m.retired_len > 8u64 || m.stored_fields_len > 8u64 || m.tagged_cases_len > 8u64
-            || m.overlay_fields_len > 8u64 {
+    transition mask.identities_len > 8u64 || mask.types_len > 8u64 || mask.fields_len > 8u64 || mask.cases_len > 8u64 || mask.apps_len > 4u64
+            || mask.target_inputs_len > 8u64 || mask.realizations_len > 8u64 || mask.schema_fields_len > 8u64 || mask.retired_len > 8u64 || mask.stored_fields_len > 8u64
+            || mask.tagged_cases_len > 8u64 || mask.overlay_fields_len > 8u64 {
         true -> |tl|::TL_ERR_SPAN,
         _ ->
             |tl|::tl_validate_module_slice(
-                @m.identities_valid[..m.identities_len],
-                @m.types[..m.types_len],
-                @m.fields[..m.fields_len],
-                @m.cases[..m.cases_len],
-                @m.apps[..m.apps_len],
-                @m.target_inputs[..m.target_inputs_len],
-                @m.realizations[..m.realizations_len],
-                @m.schema_fields[..m.schema_fields_len],
-                @m.retired[..m.retired_len],
-                @m.stored_fields[..m.stored_fields_len],
-                @m.tagged_cases[..m.tagged_cases_len],
-                @m.overlay_fields[..m.overlay_fields_len],
-                @mutable m.records[..],
-                @mutable m.keys[..],
-                @mutable m.live_rep[..],
-                @mutable m.live_sem[..],
-                @mutable m.captured[..]
+                @mask.identities_valid[..mask.identities_len],
+                @mask.types[..mask.types_len],
+                @mask.fields[..mask.fields_len],
+                @mask.cases[..mask.cases_len],
+                @mask.apps[..mask.apps_len],
+                @mask.target_inputs[..mask.target_inputs_len],
+                @mask.realizations[..mask.realizations_len],
+                @mask.schema_fields[..mask.schema_fields_len],
+                @mask.retired[..mask.retired_len],
+                @mask.stored_fields[..mask.stored_fields_len],
+                @mask.tagged_cases[..mask.tagged_cases_len],
+                @mask.overlay_fields[..mask.overlay_fields_len],
+                @mutable mask.records[..],
+                @mutable mask.keys[..],
+                @mutable mask.live_rep[..],
+                @mutable mask.live_sem[..],
+                @mutable mask.captured[..]
             )
     }
 }
 
 machine setup_valid_record_and_overlay(
-    m: @mutable TargetLayoutsFixture
+    mask: @mutable TargetLayoutsFixture
 )
     reaches none {
-    m.identities_valid[0] = true;
-    m.identities_valid[1] = true;
-    m.identities_len = 2u64;
+    mask.identities_valid[0] = true;
+    mask.identities_valid[1] = true;
+    mask.identities_len = 2u64;
 
     // Represented fields [0..3]: field 10 (live), field 11 (erased), field 12 (live).
     // Schema fields [3..6]: field 20 (live), field 21 (erased), field 22 (live).
-    m.fields[0] = |tl|::TlFieldDecl {
+    mask.fields[0] = |tl|::TlFieldDecl {
         field_id: 10u32,
         declaration_identity: 1u32,
         erased: false,
@@ -104,7 +104,7 @@ machine setup_valid_record_and_overlay(
         expected_kind: 1u8,
         expected_layout_source: 2u8
     };
-    m.fields[1] = |tl|::TlFieldDecl {
+    mask.fields[1] = |tl|::TlFieldDecl {
         field_id: 11u32,
         declaration_identity: 2u32,
         erased: true,
@@ -115,7 +115,7 @@ machine setup_valid_record_and_overlay(
         expected_kind: 0u8,
         expected_layout_source: 0u8
     };
-    m.fields[2] = |tl|::TlFieldDecl {
+    mask.fields[2] = |tl|::TlFieldDecl {
         field_id: 12u32,
         declaration_identity: 3u32,
         erased: false,
@@ -126,7 +126,7 @@ machine setup_valid_record_and_overlay(
         expected_kind: 1u8,
         expected_layout_source: 2u8
     };
-    m.fields[3] = |tl|::TlFieldDecl {
+    mask.fields[3] = |tl|::TlFieldDecl {
         field_id: 20u32,
         declaration_identity: 1u32,
         erased: false,
@@ -137,7 +137,7 @@ machine setup_valid_record_and_overlay(
         expected_kind: 1u8,
         expected_layout_source: 2u8
     };
-    m.fields[4] = |tl|::TlFieldDecl {
+    mask.fields[4] = |tl|::TlFieldDecl {
         field_id: 21u32,
         declaration_identity: 2u32,
         erased: true,
@@ -148,7 +148,7 @@ machine setup_valid_record_and_overlay(
         expected_kind: 0u8,
         expected_layout_source: 0u8
     };
-    m.fields[5] = |tl|::TlFieldDecl {
+    mask.fields[5] = |tl|::TlFieldDecl {
         field_id: 22u32,
         declaration_identity: 3u32,
         erased: false,
@@ -159,9 +159,9 @@ machine setup_valid_record_and_overlay(
         expected_kind: 1u8,
         expected_layout_source: 2u8
     };
-    m.fields_len = 6u64;
+    mask.fields_len = 6u64;
 
-    m.types[0] = |tl|::TlTypeDecl {
+    mask.types[0] = |tl|::TlTypeDecl {
         type_id: 1u32,
         shape_kind: |tl|::TL_SHAPE_TARGET_RECORD,
         target_app_id: 1u32,
@@ -172,7 +172,7 @@ machine setup_valid_record_and_overlay(
         cases_start: 0u32,
         cases_len: 0u32
     };
-    m.types[1] = |tl|::TlTypeDecl {
+    mask.types[1] = |tl|::TlTypeDecl {
         type_id: 2u32,
         shape_kind: |tl|::TL_SHAPE_RECORD,
         target_app_id: 0u32,
@@ -183,10 +183,10 @@ machine setup_valid_record_and_overlay(
         cases_start: 0u32,
         cases_len: 0u32
     };
-    m.types_len = 2u64;
-    m.cases_len = 0u64;
+    mask.types_len = 2u64;
+    mask.cases_len = 0u64;
 
-    m.target_inputs[0] = |tl|::TlTargetInput {
+    mask.target_inputs[0] = |tl|::TlTargetInput {
         target_id: 1u32,
         pointer_size: 8u64,
         pointer_alignment: 8u64,
@@ -194,10 +194,10 @@ machine setup_valid_record_and_overlay(
         case_tag_alignment: 4u64,
         little_endian: true
     };
-    m.target_inputs_len = 1u64;
+    mask.target_inputs_len = 1u64;
 
     // Numbered fields in canonical ascending identity order [10, 20], retired [30].
-    m.schema_fields[0] = |tl|::TlSchemaFieldInput {
+    mask.schema_fields[0] = |tl|::TlSchemaFieldInput {
         record_field: 10u32,
         schema_field: 20u32,
         key: 500u64,
@@ -208,7 +208,7 @@ machine setup_valid_record_and_overlay(
         kind: 1u8,
         layout_source: 2u8
     };
-    m.schema_fields[1] = |tl|::TlSchemaFieldInput {
+    mask.schema_fields[1] = |tl|::TlSchemaFieldInput {
         record_field: 12u32,
         schema_field: 22u32,
         key: 501u64,
@@ -219,21 +219,21 @@ machine setup_valid_record_and_overlay(
         kind: 1u8,
         layout_source: 2u8
     };
-    m.schema_fields_len = 2u64;
+    mask.schema_fields_len = 2u64;
 
-    m.retired[0] = 30u64;
-    m.retired_len = 1u64;
+    mask.retired[0] = 30u64;
+    mask.retired_len = 1u64;
 
-    m.stored_fields[0] = 10u32;
-    m.stored_fields[1] = 12u32;
-    m.stored_fields_len = 2u64;
+    mask.stored_fields[0] = 10u32;
+    mask.stored_fields[1] = 12u32;
+    mask.stored_fields_len = 2u64;
 
-    m.overlay_fields[0] = 10u32;
-    m.overlay_fields[1] = 12u32;
-    m.overlay_fields_len = 2u64;
-    m.tagged_cases_len = 0u64;
+    mask.overlay_fields[0] = 10u32;
+    mask.overlay_fields[1] = 12u32;
+    mask.overlay_fields_len = 2u64;
+    mask.tagged_cases_len = 0u64;
 
-    m.realizations[0] = |tl|::TlRealizationSpec {
+    mask.realizations[0] = |tl|::TlRealizationSpec {
         target_id: 1u32,
         pointer_size: 8u64,
         pointer_alignment: 8u64,
@@ -253,9 +253,9 @@ machine setup_valid_record_and_overlay(
         overlay_start: 0u32,
         overlay_len: 0u32
     };
-    m.realizations_len = 1u64;
+    mask.realizations_len = 1u64;
 
-    m.apps[0] = |tl|::TlApplicationSpec {
+    mask.apps[0] = |tl|::TlApplicationSpec {
         app_id: 1u32,
         policy_identity: 1u32,
         plan_identity: 2u32,
@@ -266,7 +266,7 @@ machine setup_valid_record_and_overlay(
         realizations_start: 0u32,
         realizations_len: 1u32
     };
-    m.apps_len = 1u64;
+    mask.apps_len = 1u64;
 }
 
 public machine test_target_layouts_record_and_overlay_contracts()
@@ -578,16 +578,16 @@ public machine test_target_layouts_unbounded_slices()
     ) == |tl|::TL_ERR_FIELD_CORRESPONDENCE);
 
     machine fill_bool_true(
-        arr: @mutable [bool8],
-        idx: u64
+        array: @mutable [bool8],
+        index: u64
     )
-        requires idx <= arr.length
-        terminates by arr.length - idx {
-        match idx >= arr.length {
+        requires index <= array.length
+        terminates by array.length - index {
+        match index >= array.length {
             true -> {},
             false -> {
-                arr[idx] = true;
-                fill_bool_true(arr, idx + 1u64)
+                array[index] = true;
+                fill_bool_true(array, index + 1u64)
             }
         }
     }
@@ -597,51 +597,51 @@ public machine test_target_layouts_unbounded_slices()
         schema_fields: @mutable [|tl|::TlSchemaFieldInput],
         stored_fields: @mutable [u32],
         overlay_fields: @mutable [u32],
-        idx: u64
+        index: u64
     )
-        requires idx <= 40u64 && fields.length == 80u64 && schema_fields.length == 40u64 && stored_fields.length == 40u64 && overlay_fields.length == 40u64
-        terminates by 40u64 - idx {
-        match idx >= 40u64 {
+        requires index <= 40u64 && fields.length == 80u64 && schema_fields.length == 40u64 && stored_fields.length == 40u64 && overlay_fields.length == 40u64
+        terminates by 40u64 - index {
+        match index >= 40u64 {
             true -> {},
             false -> {
-                let rf_id: u32 = (100u64 + idx) as u32;
-                let sf_id: u32 = (200u64 + idx) as u32;
-                fields[idx] = |tl|::TlFieldDecl {
+                let rf_id: u32 = (100u64 + index) as u32;
+                let sf_id: u32 = (200u64 + index) as u32;
+                fields[index] = |tl|::TlFieldDecl {
                     field_id: rf_id,
-                    declaration_identity: (idx + 1u64) as u32,
+                    declaration_identity: (index + 1u64) as u32,
                     erased: false,
-                    field_type_sig: 1000u64 + idx,
+                    field_type_sig: 1000u64 + index,
                     inline_carrier: 1u32,
                     expected_byte_size: 8u64,
                     expected_byte_align: 8u64,
                     expected_kind: 1u8,
                     expected_layout_source: 2u8
                 };
-                fields[40u64 + idx] = |tl|::TlFieldDecl {
+                fields[40u64 + index] = |tl|::TlFieldDecl {
                     field_id: sf_id,
-                    declaration_identity: (idx + 1u64) as u32,
+                    declaration_identity: (index + 1u64) as u32,
                     erased: false,
-                    field_type_sig: 1000u64 + idx,
+                    field_type_sig: 1000u64 + index,
                     inline_carrier: 1u32,
                     expected_byte_size: 8u64,
                     expected_byte_align: 8u64,
                     expected_kind: 1u8,
                     expected_layout_source: 2u8
                 };
-                schema_fields[idx] = |tl|::TlSchemaFieldInput {
+                schema_fields[index] = |tl|::TlSchemaFieldInput {
                     record_field: rf_id,
                     schema_field: sf_id,
-                    key: 9000u64 - idx,
+                    key: 9000u64 - index,
                     has_identity: true,
-                    identity: 10u64 + idx,
+                    identity: 10u64 + index,
                     byte_size: 8u64,
                     byte_alignment: 8u64,
                     kind: 1u8,
                     layout_source: 2u8
                 };
-                stored_fields[idx] = rf_id;
-                overlay_fields[idx] = rf_id;
-                init_40_fields(fields, schema_fields, stored_fields, overlay_fields, idx + 1u64)
+                stored_fields[index] = rf_id;
+                overlay_fields[index] = rf_id;
+                init_40_fields(fields, schema_fields, stored_fields, overlay_fields, index + 1u64)
             }
         }
     }
@@ -652,24 +652,24 @@ public machine test_target_layouts_unbounded_slices()
         apps: @mutable [|tl|::TlApplicationSpec],
         target_inputs: @mutable [|tl|::TlTargetInput],
         realizations: @mutable [|tl|::TlRealizationSpec],
-        idx: u64
+        index: u64
     )
-        requires idx <= 40u64
+        requires index <= 40u64
             && identities.length == 40u64
             && types.length == 80u64
             && apps.length == 40u64
             && target_inputs.length == 40u64
             && realizations.length == 40u64
-        terminates by 40u64 - idx {
-        match idx >= 40u64 {
+        terminates by 40u64 - index {
+        match index >= 40u64 {
             true -> {},
             false -> {
-                let is_a0: bool8 = idx == 0u64;
-                let app_id: u32 = (idx + 1u64) as u32;
-                let rec_id: u32 = (1000u64 - idx) as u32;
-                let sem_id: u32 = (2000u64 + idx) as u32;
-                identities[idx] = true;
-                types[idx] = |tl|::TlTypeDecl {
+                let is_a0: bool8 = index == 0u64;
+                let app_id: u32 = (index + 1u64) as u32;
+                let rec_id: u32 = (1000u64 - index) as u32;
+                let sem_id: u32 = (2000u64 + index) as u32;
+                identities[index] = true;
+                types[index] = |tl|::TlTypeDecl {
                     type_id: rec_id,
                     shape_kind: |tl|::TL_SHAPE_TARGET_RECORD,
                     target_app_id: app_id,
@@ -683,7 +683,7 @@ public machine test_target_layouts_unbounded_slices()
                     cases_start: 0u32,
                     cases_len: 0u32
                 };
-                types[40u64 + idx] = |tl|::TlTypeDecl {
+                types[40u64 + index] = |tl|::TlTypeDecl {
                     type_id: sem_id,
                     shape_kind: |tl|::TL_SHAPE_RECORD,
                     target_app_id: 0u32,
@@ -700,7 +700,7 @@ public machine test_target_layouts_unbounded_slices()
                     cases_start: 0u32,
                     cases_len: 0u32
                 };
-                target_inputs[idx] = |tl|::TlTargetInput {
+                target_inputs[index] = |tl|::TlTargetInput {
                     target_id: app_id,
                     pointer_size: 8u64,
                     pointer_alignment: 8u64,
@@ -708,7 +708,7 @@ public machine test_target_layouts_unbounded_slices()
                     case_tag_alignment: 4u64,
                     little_endian: true
                 };
-                realizations[idx] = |tl|::TlRealizationSpec {
+                realizations[index] = |tl|::TlRealizationSpec {
                     target_id: app_id,
                     pointer_size: 8u64,
                     pointer_alignment: 8u64,
@@ -740,18 +740,18 @@ public machine test_target_layouts_unbounded_slices()
                         false -> 0u32
                     }
                 };
-                apps[idx] = |tl|::TlApplicationSpec {
+                apps[index] = |tl|::TlApplicationSpec {
                     app_id: app_id,
                     policy_identity: app_id,
                     plan_identity: app_id,
                     record_id: rec_id,
                     schema_id: sem_id,
-                    inputs_start: idx as u32,
+                    inputs_start: index as u32,
                     inputs_len: 1u32,
-                    realizations_start: idx as u32,
+                    realizations_start: index as u32,
                     realizations_len: 1u32
                 };
-                init_40_apps(identities, types, apps, target_inputs, realizations, idx + 1u64)
+                init_40_apps(identities, types, apps, target_inputs, realizations, index + 1u64)
             }
         }
     }

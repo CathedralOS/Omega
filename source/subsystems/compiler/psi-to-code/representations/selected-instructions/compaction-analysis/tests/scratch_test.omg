@@ -82,7 +82,7 @@ public machine test_stamp_set_map_and_sorted_scratch(
 
     // StampMap (SoA): dense + overflow + contains_key + get_or_insert + remove + wraparound
     mutable map_state: |sc|::StampSetState = |sc|::stamp_set_state_init(@mutable bufs.overflow[..]);
-    let r1: |sc|::ScratchOptionalU64 = |sc|::stamp_map_insert_into(
+    let second_value: |sc|::ScratchOptionalU64 = |sc|::stamp_map_insert_into(
         @mutable map_state,
         @mutable bufs.stamps[..],
         @mutable bufs.values[..],
@@ -91,7 +91,7 @@ public machine test_stamp_set_map_and_sorted_scratch(
         3u32,
         10u64
     );
-    require_true(!r1.present);
+    require_true(!second_value.present);
     let g1: |sc|::ScratchOptionalU64 = |sc|::stamp_map_get_from(
         @map_state,
         @bufs.stamps[..],
@@ -301,18 +301,18 @@ machine insert_dense_set_batch(
     state: @mutable |sc|::StampSetState,
     stamps: @mutable [u32],
     overflow_keys: @mutable [u32],
-    idx: u64,
+    index: u64,
     limit: u64
 )
-    requires state.dense_len <= stamps.length && state.overflow_occupied <= overflow_keys.length && idx <= limit && limit <= 512u64
+    requires state.dense_len <= stamps.length && state.overflow_occupied <= overflow_keys.length && index <= limit && limit <= 512u64
     ensures state.dense_len <= stamps.length && state.overflow_occupied <= overflow_keys.length
-    terminates by limit - idx
+    terminates by limit - index
     crashes? Trap {
-    transition idx < limit {
+    transition index < limit {
         false -> {},
         true -> {
-            require_true(|sc|::stamp_set_insert_into(state, stamps, overflow_keys, idx as u32));
-            insert_dense_set_batch(state, stamps, overflow_keys, idx + 1u64, limit)
+            require_true(|sc|::stamp_set_insert_into(state, stamps, overflow_keys, index as u32));
+            insert_dense_set_batch(state, stamps, overflow_keys, index + 1u64, limit)
         }
     }
 }
@@ -323,25 +323,25 @@ machine insert_overflow_map_slice_batch(
     values: @mutable [u64],
     overflow_keys: @mutable [u32],
     overflow_vals: @mutable [u64],
-    idx: u64,
+    index: u64,
     limit: u64
 )
     requires stamps.length == values.length
         && overflow_keys.length == overflow_vals.length
         && state.dense_len <= stamps.length
         && state.overflow_occupied <= overflow_keys.length
-        && idx <= limit
+        && index <= limit
         && limit <= 200u64
     ensures state.dense_len <= stamps.length && state.overflow_occupied <= overflow_keys.length
-    terminates by limit - idx
+    terminates by limit - index
     crashes? Trap {
-    transition idx < limit {
+    transition index < limit {
         false -> {},
         true -> {
-            let key: u32 = (20000u64 + idx * 11u64) as u32;
-            let prev: |sc|::ScratchOptionalU64 = |sc|::stamp_map_insert_into(state, stamps, values, overflow_keys, overflow_vals, key, idx * 5u64);
+            let key: u32 = (20000u64 + index * 11u64) as u32;
+            let prev: |sc|::ScratchOptionalU64 = |sc|::stamp_map_insert_into(state, stamps, values, overflow_keys, overflow_vals, key, index * 5u64);
             require_true(!prev.present);
-            insert_overflow_map_slice_batch(state, stamps, values, overflow_keys, overflow_vals, idx + 1u64, limit)
+            insert_overflow_map_slice_batch(state, stamps, values, overflow_keys, overflow_vals, index + 1u64, limit)
         }
     }
 }
@@ -352,30 +352,30 @@ machine remove_even_overflow_slice_batch(
     values: @[u64],
     overflow_keys: @mutable [u32],
     overflow_vals: @mutable [u64],
-    idx: u64,
+    index: u64,
     limit: u64
 ) -> bool8
     requires stamps.length == values.length
         && overflow_keys.length == overflow_vals.length
         && state.dense_len <= stamps.length
         && state.overflow_occupied <= overflow_keys.length
-        && idx <= limit
+        && index <= limit
         && limit <= 200u64
     ensures state.dense_len <= stamps.length && state.overflow_occupied <= overflow_keys.length
-    terminates by limit - idx {
-    transition idx < limit {
+    terminates by limit - index {
+    transition index < limit {
         false -> true,
         true -> {
-            let key: u32 = (20000u64 + idx * 11u64) as u32;
-            match (idx & 1u64) == 0u64 {
+            let key: u32 = (20000u64 + index * 11u64) as u32;
+            match (index & 1u64) == 0u64 {
                 true -> {
                     let removed: |sc|::ScratchOptionalU64 = |sc|::stamp_map_remove_into(state, stamps, values, overflow_keys, overflow_vals, key);
-                    match removed.present && removed.value == idx * 5u64 {
-                        true -> remove_even_overflow_slice_batch(state, stamps, values, overflow_keys, overflow_vals, idx + 1u64, limit),
+                    match removed.present && removed.value == index * 5u64 {
+                        true -> remove_even_overflow_slice_batch(state, stamps, values, overflow_keys, overflow_vals, index + 1u64, limit),
                         _ -> false
                     }
                 },
-                _ -> remove_even_overflow_slice_batch(state, stamps, values, overflow_keys, overflow_vals, idx + 1u64, limit)
+                _ -> remove_even_overflow_slice_batch(state, stamps, values, overflow_keys, overflow_vals, index + 1u64, limit)
             }
         }
     }
@@ -387,26 +387,26 @@ machine verify_overflow_slice_after_remove(
     values: @[u64],
     overflow_keys: @[u32],
     overflow_vals: @[u64],
-    idx: u64,
+    index: u64,
     limit: u64
 ) -> bool8
     requires stamps.length == values.length
         && overflow_keys.length == overflow_vals.length
         && state.dense_len <= stamps.length
-        && idx <= limit
+        && index <= limit
         && limit <= 200u64
-    terminates by limit - idx {
-    transition idx < limit {
+    terminates by limit - index {
+    transition index < limit {
         false -> true,
         true -> {
-            let key: u32 = (20000u64 + idx * 11u64) as u32;
+            let key: u32 = (20000u64 + index * 11u64) as u32;
             let got: |sc|::ScratchOptionalU64 = |sc|::stamp_map_get_from(state, stamps, values, overflow_keys, overflow_vals, key);
-            let ok: bool8 = match (idx & 1u64) == 0u64 {
+            let ok: bool8 = match (index & 1u64) == 0u64 {
                 true -> !got.present && !|sc|::stamp_map_contains_key_from(state, stamps, overflow_keys, key),
-                _ -> got.present && got.value == idx * 5u64 && |sc|::stamp_map_contains_key_from(state, stamps, overflow_keys, key)
+                _ -> got.present && got.value == index * 5u64 && |sc|::stamp_map_contains_key_from(state, stamps, overflow_keys, key)
             };
             match ok {
-                true -> verify_overflow_slice_after_remove(state, stamps, values, overflow_keys, overflow_vals, idx + 1u64, limit),
+                true -> verify_overflow_slice_after_remove(state, stamps, values, overflow_keys, overflow_vals, index + 1u64, limit),
                 _ -> false
             }
         }
@@ -416,34 +416,34 @@ machine verify_overflow_slice_after_remove(
 machine push_rev_sorted_slice(
     items: @mutable [u64],
     cursor: @mutable |sc|::SortedScratchCursor,
-    rem: u64
+    remaining: u64
 )
     requires cursor.len <= items.length
     ensures cursor.len <= items.length
-    terminates by rem
+    terminates by remaining
     crashes? Trap {
-    transition rem > 0u64 {
+    transition remaining > 0u64 {
         false -> {},
         true -> {
-            require_true(|sc|::sorted_scratch_push_raw_into(items, cursor, rem - 1u64));
-            push_rev_sorted_slice(items, cursor, rem - 1u64)
+            require_true(|sc|::sorted_scratch_push_raw_into(items, cursor, remaining - 1u64));
+            push_rev_sorted_slice(items, cursor, remaining - 1u64)
         }
     }
 }
 
 machine check_sorted_slice_range(
     items: @[u64],
-    len: u64,
-    idx: u64,
+    byte_length: u64,
+    index: u64,
     limit: u64
 ) -> bool8
-    requires len <= items.length && idx <= limit
-    terminates by limit - idx {
-    transition idx < limit {
+    requires byte_length <= items.length && index <= limit
+    terminates by limit - index {
+    transition index < limit {
         false -> true,
         true ->
-            match |sc|::sorted_scratch_contains_from(items, len, idx) {
-                true -> check_sorted_slice_range(items, len, idx + 1u64, limit),
+            match |sc|::sorted_scratch_contains_from(items, byte_length, index) {
+                true -> check_sorted_slice_range(items, byte_length, index + 1u64, limit),
                 _ -> false
             }
     }

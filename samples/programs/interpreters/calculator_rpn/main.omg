@@ -46,20 +46,20 @@ machine push(
     value: i32 in |numeric_policy|::Saturating
 )
     terminates? {
-    let s: i32 in |numeric_policy|::Saturating = main.stack.sp;
-    main.stack.sp = s + 1;
-    write_slot(main, s, value);
+    let slice: i32 in |numeric_policy|::Saturating = main.stack.sp;
+    main.stack.sp = slice + 1;
+    write_slot(main, slice, value);
 }
 
 machine write_slot(
     main: @mutable Main,
-    idx: i32 in |numeric_policy|::Saturating,
+    index: i32 in |numeric_policy|::Saturating,
     value: i32 in |numeric_policy|::Saturating
 )
     terminates? {
-    transition idx == 0 {
+    transition index == 0 {
         true -> w0(main, value),
-        _ -> try_w1(main, idx, value)
+        _ -> try_w1(main, index, value)
     }
 
     machine w0(
@@ -72,13 +72,13 @@ machine write_slot(
 
     machine try_w1(
         main: @mutable Main,
-        idx: i32 in |numeric_policy|::Saturating,
+        index: i32 in |numeric_policy|::Saturating,
         value: i32 in |numeric_policy|::Saturating
     )
         terminates? {
-        transition idx == 1 {
+        transition index == 1 {
             true -> w1(main, value),
-            _ -> try_w2(main, idx, value)
+            _ -> try_w2(main, index, value)
         }
     }
 
@@ -92,11 +92,11 @@ machine write_slot(
 
     machine try_w2(
         main: @mutable Main,
-        idx: i32 in |numeric_policy|::Saturating,
+        index: i32 in |numeric_policy|::Saturating,
         value: i32 in |numeric_policy|::Saturating
     )
         terminates? {
-        transition idx == 2 {
+        transition index == 2 {
             true -> w2(main, value),
             _ -> w3(main, value)
         }
@@ -152,10 +152,10 @@ machine add(
         main: @mutable Main
     )
         terminates? {
-        let a: i32 in |numeric_policy|::Saturating = main.stack.slots[0];
-        let b: i32 in |numeric_policy|::Saturating = main.stack.slots[1];
+        let left: i32 in |numeric_policy|::Saturating = main.stack.slots[0];
+        let right: i32 in |numeric_policy|::Saturating = main.stack.slots[1];
         main.stack.sp = 1i32 as + |numeric_policy|::Saturating;
-        main.stack.slots[0] = a + b;
+        main.stack.slots[0] = left + right;
     }
 
     machine done(
@@ -181,10 +181,10 @@ machine sub(
         main: @mutable Main
     )
         terminates? {
-        let a: i32 in |numeric_policy|::Saturating = main.stack.slots[0];
-        let b: i32 in |numeric_policy|::Saturating = main.stack.slots[1];
+        let left: i32 in |numeric_policy|::Saturating = main.stack.slots[0];
+        let right: i32 in |numeric_policy|::Saturating = main.stack.slots[1];
         main.stack.sp = 1i32 as + |numeric_policy|::Saturating;
-        main.stack.slots[0] = a - b;
+        main.stack.slots[0] = left - right;
     }
 
     machine done(
@@ -210,10 +210,10 @@ machine mul(
         main: @mutable Main
     )
         terminates? {
-        let a: i32 in |numeric_policy|::Saturating = main.stack.slots[0];
-        let b: i32 in |numeric_policy|::Saturating = main.stack.slots[1];
+        let left: i32 in |numeric_policy|::Saturating = main.stack.slots[0];
+        let right: i32 in |numeric_policy|::Saturating = main.stack.slots[1];
         main.stack.sp = 1i32 as + |numeric_policy|::Saturating;
-        main.stack.slots[0] = a * b;
+        main.stack.slots[0] = left * right;
     }
 
     machine done(

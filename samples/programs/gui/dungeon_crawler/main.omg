@@ -155,85 +155,85 @@ machine remove_direction(
     main: @mutable Main,
     dir: i32
 ) {
-    let a: i32 = main.order[0];
-    let b: i32 = main.order[1];
-    let c: i32 = main.order[2];
-    let d: i32 = main.order[3];
-    transition a == dir {
-        true -> drop0(main, b, c, d),
-        _ -> check1(main, dir, a, b, c, d)
+    let left: i32 = main.order[0];
+    let right: i32 = main.order[1];
+    let count: i32 = main.order[2];
+    let depth: i32 = main.order[3];
+    transition left == dir {
+        true -> drop0(main, right, count, depth),
+        _ -> check1(main, dir, left, right, count, depth)
     }
 
     machine drop0(
         main: @mutable Main,
-        b: i32,
-        c: i32,
-        d: i32
+        right: i32,
+        count: i32,
+        depth: i32
     ) {
-        main.order[0] = b;
-        main.order[1] = c;
-        main.order[2] = d;
+        main.order[0] = right;
+        main.order[1] = count;
+        main.order[2] = depth;
         main.order[3] = -1;
     }
 
     machine check1(
         main: @mutable Main,
         dir: i32,
-        a: i32,
-        b: i32,
-        c: i32,
-        d: i32
+        left: i32,
+        right: i32,
+        count: i32,
+        depth: i32
     ) {
-        transition b == dir {
-            true -> drop1(main, a, c, d),
-            _ -> check2(main, dir, a, b, c, d)
+        transition right == dir {
+            true -> drop1(main, left, count, depth),
+            _ -> check2(main, dir, left, right, count, depth)
         }
     }
 
     machine drop1(
         main: @mutable Main,
-        a: i32,
-        c: i32,
-        d: i32
+        left: i32,
+        count: i32,
+        depth: i32
     ) {
-        main.order[0] = a;
-        main.order[1] = c;
-        main.order[2] = d;
+        main.order[0] = left;
+        main.order[1] = count;
+        main.order[2] = depth;
         main.order[3] = -1;
     }
 
     machine check2(
         main: @mutable Main,
         dir: i32,
-        a: i32,
-        b: i32,
-        c: i32,
-        d: i32
+        left: i32,
+        right: i32,
+        count: i32,
+        depth: i32
     ) {
-        transition c == dir {
-            true -> drop2(main, a, b, d),
-            _ -> check3(main, dir, d)
+        transition count == dir {
+            true -> drop2(main, left, right, depth),
+            _ -> check3(main, dir, depth)
         }
     }
 
     machine drop2(
         main: @mutable Main,
-        a: i32,
-        b: i32,
-        d: i32
+        left: i32,
+        right: i32,
+        depth: i32
     ) {
-        main.order[0] = a;
-        main.order[1] = b;
-        main.order[2] = d;
+        main.order[0] = left;
+        main.order[1] = right;
+        main.order[2] = depth;
         main.order[3] = -1;
     }
 
     machine check3(
         main: @mutable Main,
         dir: i32,
-        d: i32
+        depth: i32
     ) {
-        transition d == dir {
+        transition depth == dir {
             true -> drop3(main),
             _ -> done()
         }
@@ -254,13 +254,13 @@ machine push_direction(
     dir: i32
 ) {
     remove_direction(main, dir);
-    let a: i32 = main.order[0];
-    let b: i32 = main.order[1];
-    let c: i32 = main.order[2];
+    let left: i32 = main.order[0];
+    let right: i32 = main.order[1];
+    let count: i32 = main.order[2];
     main.order[0] = dir;
-    main.order[1] = a;
-    main.order[2] = b;
-    main.order[3] = c;
+    main.order[1] = left;
+    main.order[2] = right;
+    main.order[3] = count;
 }
 
 machine sync_direction(
@@ -402,51 +402,55 @@ public machine render_frame(
 
     machine row_loop(
         main: @mutable Main,
-        y: i32
+        second_value: i32
     )
-        requires y >= 0 && y <= |render|::RENDER_HEIGHT
+        requires second_value >= 0 && second_value <= |render|::RENDER_HEIGHT
         terminates? {
-        transition y < |render|::RENDER_HEIGHT {
-            true -> col_loop(main, y, 0),
+        transition second_value < |render|::RENDER_HEIGHT {
+            true -> col_loop(main, second_value, 0),
             _ -> done()
         }
     }
 
     machine col_loop(
         main: @mutable Main,
-        y: i32,
-        x: i32
+        second_value: i32,
+        first_value: i32
     )
-        requires y >= 0 && y < |render|::RENDER_HEIGHT && x >= 0 && x <= |configuration|::ROOM_WIDTH
+        requires second_value >= 0 && second_value < |render|::RENDER_HEIGHT && first_value >= 0 && first_value <= |configuration|::ROOM_WIDTH
         terminates? {
-        transition x < |configuration|::ROOM_WIDTH && main.cursor < |configuration|::FRAME_PIXELS {
-            true -> draw_pixel(main, y, x),
-            _ -> next_row(main, y)
+        transition first_value < |configuration|::ROOM_WIDTH && main.cursor < |configuration|::FRAME_PIXELS {
+            true -> draw_pixel(main, second_value, first_value),
+            _ -> next_row(main, second_value)
         }
     }
 
     machine draw_pixel(
         main: @mutable Main,
-        y: i32,
-        x: i32
+        second_value: i32,
+        first_value: i32
     )
-        requires main.cursor < |configuration|::FRAME_PIXELS && x >= 0 && x < |configuration|::ROOM_WIDTH && y >= 0 && y < |render|::RENDER_HEIGHT
+        requires main.cursor < |configuration|::FRAME_PIXELS
+            && first_value >= 0
+            && first_value < |configuration|::ROOM_WIDTH
+            && second_value >= 0
+            && second_value < |render|::RENDER_HEIGHT
         terminates? {
-        main.pixels[main.cursor] = |render|::pixel(@main.frame, x, y);
+        main.pixels[main.cursor] = |render|::pixel(@main.frame, first_value, second_value);
         main.cursor = main.cursor + 1;
         transition {
-            _ -> col_loop(main, y, x + 1)
+            _ -> col_loop(main, second_value, first_value + 1)
         }
     }
 
     machine next_row(
         main: @mutable Main,
-        y: i32
+        second_value: i32
     )
-        requires y >= 0 && y < |render|::RENDER_HEIGHT
+        requires second_value >= 0 && second_value < |render|::RENDER_HEIGHT
         terminates? {
         transition {
-            _ -> row_loop(main, y + 1)
+            _ -> row_loop(main, second_value + 1)
         }
     }
 

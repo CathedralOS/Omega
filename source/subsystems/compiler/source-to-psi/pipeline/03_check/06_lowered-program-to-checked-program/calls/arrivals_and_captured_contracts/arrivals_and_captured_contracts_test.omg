@@ -132,8 +132,8 @@ public machine test_callable_arrival_witnesses_and_unavailable_priority()
     w0.machine_count = 2u64;
 
     // Requirement machines are skipped; non-requirement unproved obligations accumulate.
-    let r0: |carr|::WitnessCheckOutcome = |carr|::check_witness(@w0);
-    assert_true((r0.status == 0u64) && (r0.unproved_total == 2u64));
+    let first_value: |carr|::WitnessCheckOutcome = |carr|::check_witness(@w0);
+    assert_true((first_value.status == 0u64) && (first_value.unproved_total == 2u64));
 
     // Nominal mismatch -> ForeignNominalMismatch (2).
     mutable w_bad_nom: |carr|::ArrivalWitnessSpec = w0;
@@ -316,15 +316,15 @@ public machine test_oversized_counts_and_large_unproved_totals_fail_closed()
     assert_true(|arr|::admit_invariant(@inv).status == 1u64);
 
     // Callable arrival witness oversized counts fail closed and large unproved sums never drop to 0.
-    mutable w: |carr|::ArrivalWitnessSpec = |carr|::empty_witness();
-    w.nominal_count = 5u64;
-    assert_true(|carr|::check_witness(@w).status == 2u64);
-    w.nominal_count = 0u64;
-    w.machine_count = 5u64;
-    assert_true(|carr|::check_witness(@w).status == 4u64);
+    mutable width: |carr|::ArrivalWitnessSpec = |carr|::empty_witness();
+    width.nominal_count = 5u64;
+    assert_true(|carr|::check_witness(@width).status == 2u64);
+    width.nominal_count = 0u64;
+    width.machine_count = 5u64;
+    assert_true(|carr|::check_witness(@width).status == 4u64);
 
-    w.machine_count = 1u64;
-    w.machines[0u64] = |carr|::DischargedMachineRow {
+    width.machine_count = 1u64;
+    width.machines[0u64] = |carr|::DischargedMachineRow {
         is_requirement: false,
         unproved_count: 1500u64,
         has_other_verdict_err: false,
@@ -332,7 +332,7 @@ public machine test_oversized_counts_and_large_unproved_totals_fail_closed()
         has_window_err: false,
         conflict_count: 0u64
     };
-    let w_list: [|carr|::ArrivalWitnessSpec; 4] = [w, w, w, w];
+    let w_list: [|carr|::ArrivalWitnessSpec; 4] = [width, width, width, width];
     assert_true(|carr|::check_all_witnesses(@w_list[..], 5u64).status == 1u64);
     let r_big: |carr|::WitnessCheckOutcome = |carr|::check_all_witnesses(@w_list[..], 2u64);
     assert_true((r_big.status == 0u64) && (r_big.unproved_total == 3000u64));
@@ -354,23 +354,23 @@ public machine test_wired_all_arrivals_and_captured_contracts_entrypoints()
 
 machine fill_8_reverse_arrivals_step(
     inv: @mutable |arr|::InvariantSpec,
-    idx: u64
+    index: u64
 )
-    requires idx <= 8u64
-    terminates by 8u64 - idx {
-    transition idx < 8u64 {
+    requires index <= 8u64
+    terminates by 8u64 - index {
+    transition index < 8u64 {
         false -> {},
         true -> {
-            let asc: u64 = (idx + 1u64) * 10u64;
-            let rev: u64 = (8u64 - idx) * 10u64;
-            inv.incoming_edges[idx] = asc;
-            inv.arrivals[idx] = |arr|::ArrivalRow {
+            let asc: u64 = (index + 1u64) * 10u64;
+            let rev: u64 = (8u64 - index) * 10u64;
+            inv.incoming_edges[index] = asc;
+            inv.arrivals[index] = |arr|::ArrivalRow {
                 edge_id: rev,
                 obligation_edge_id: rev,
                 obligation_is_arrival: true,
                 edge_dest_block: 2u64
             };
-            fill_8_reverse_arrivals_step(inv, idx + 1u64)
+            fill_8_reverse_arrivals_step(inv, index + 1u64)
         }
     }
 }

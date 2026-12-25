@@ -97,8 +97,8 @@ public machine test_mathematical_carrier_publish_merge_and_conflict()
         |am|::MathCarrierRow { type_identity: 20u64, carrier_key: 200u64 },
         |am|::MathCarrierRow { type_identity: 30u64, carrier_key: 300u64 }
     ];
-    let res: |am|::MathPublishResult = |am|::publish_mathematical_carriers(@judged[..], @mutable table[..], 1u64);
-    assert_true(res.status == |am|::MATH_OK && res.total_len == 3u64);
+    let outcome: |am|::MathPublishResult = |am|::publish_mathematical_carriers(@judged[..], @mutable table[..], 1u64);
+    assert_true(outcome.status == |am|::MATH_OK && outcome.total_len == 3u64);
     assert_true(table[0u64].type_identity == 10u64 && table[1u64].type_identity == 20u64 && table[2u64].type_identity == 30u64);
 
     // Conflicting carrier key for existing type_identity 20 fails with MATH_CONFLICT.
@@ -507,99 +507,76 @@ public machine test_reported_diagnostics_open_dedup_and_sccp_reader_bitset()
         zero_entry,
         zero_entry
     ];
-    let e: u64 = |vp|::REPORTED_DIAG_EMPTY_SLOT;
+    let entry: u64 = |vp|::REPORTED_DIAG_EMPTY_SLOT;
     mutable slots: [u64; 64] = [
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e
+        entry,
+        entry,
+        entry,
+        entry,
+        entry,
+        entry,
+        entry,
+        entry,
+        entry,
+        entry,
+        entry,
+        entry,
+        entry,
+        entry,
+        entry,
+        entry,
+        entry,
+        entry,
+        entry,
+        entry,
+        entry,
+        entry,
+        entry,
+        entry,
+        entry,
+        entry,
+        entry,
+        entry,
+        entry,
+        entry,
+        entry,
+        entry,
+        entry,
+        entry,
+        entry,
+        entry,
+        entry,
+        entry,
+        entry,
+        entry,
+        entry,
+        entry,
+        entry,
+        entry,
+        entry,
+        entry,
+        entry,
+        entry,
+        entry,
+        entry,
+        entry,
+        entry,
+        entry,
+        entry,
+        entry,
+        entry,
+        entry,
+        entry,
+        entry,
+        entry,
+        entry,
+        entry,
+        entry,
+        entry
     ];
     mutable keep_flags: [bool8; 25] = [
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false
+        false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false,
+        false, false, false, false
     ];
     mutable state: |vp|::ReportedDiagnosticsState = |vp|::new_reported_diagnostics_state();
     let kept: u64 = |vp|::deduplicate_reported_diagnostics_open(
@@ -776,33 +753,33 @@ public machine test_lifted_4096_worklist_caps_dead_scalars_and_loop_params()
         is_eliminable: @mutable [bool8],
         use_counts: @mutable [u32],
         eliminated: @mutable [bool8],
-        idx: u64,
+        index: u64,
         tail_eliminable: bool8
     )
         requires has_op_a.length == 4200u64 && op_a.length == 4200u64 && has_op_b.length == 4200u64
-        requires is_eliminable.length == 4200u64 && use_counts.length == 4200u64 && eliminated.length == 4200u64 && idx <= 4200u64
-        terminates by 4200u64 - idx {
-        transition idx < 4200u64 {
+        requires is_eliminable.length == 4200u64 && use_counts.length == 4200u64 && eliminated.length == 4200u64 && index <= 4200u64
+        terminates by 4200u64 - index {
+        transition index < 4200u64 {
             false -> {},
             true -> {
-                let is_root: bool8 = idx == 0u64;
-                let is_tail: bool8 = idx == 4199u64;
-                has_op_a[idx] = !is_root;
-                op_a[idx] = match is_root {
+                let is_root: bool8 = index == 0u64;
+                let is_tail: bool8 = index == 4199u64;
+                has_op_a[index] = !is_root;
+                op_a[index] = match is_root {
                     true -> 0u32,
-                    false -> (idx - 1u64) as u32
+                    false -> (index - 1u64) as u32
                 };
-                has_op_b[idx] = false;
-                is_eliminable[idx] = match is_tail {
+                has_op_b[index] = false;
+                is_eliminable[index] = match is_tail {
                     true -> tail_eliminable,
                     false -> true
                 };
-                use_counts[idx] = match is_tail {
+                use_counts[index] = match is_tail {
                     true -> 0u32,
                     false -> 1u32
                 };
-                eliminated[idx] = false;
-                fill_dead_chain(has_op_a, op_a, has_op_b, is_eliminable, use_counts, eliminated, idx + 1u64, tail_eliminable)
+                eliminated[index] = false;
+                fill_dead_chain(has_op_a, op_a, has_op_b, is_eliminable, use_counts, eliminated, index + 1u64, tail_eliminable)
             }
         }
     }
@@ -812,30 +789,30 @@ public machine test_lifted_4096_worklist_caps_dead_scalars_and_loop_params()
         dep_targets: @mutable [u32],
         param_slots: @mutable [|vp|::UniformArgSlot],
         in_worklist: @mutable [bool8],
-        idx: u64
+        index: u64
     )
         requires dep_offsets.length == 4201u64 && dep_targets.length == 4199u64
-        requires param_slots.length == 4200u64 && in_worklist.length == 4200u64 && idx <= 4200u64
-        terminates by 4200u64 - idx {
-        transition idx < 4200u64 {
+        requires param_slots.length == 4200u64 && in_worklist.length == 4200u64 && index <= 4200u64
+        terminates by 4200u64 - index {
+        transition index < 4200u64 {
             false -> {},
             true -> {
-                in_worklist[idx] = true;
-                param_slots[idx] = match idx == 0u64 {
+                in_worklist[index] = true;
+                param_slots[index] = match index == 0u64 {
                     true -> |vp|::UniformArgSlot { state: |vp|::UNIFORM_ARG_SINGLE, value_id: 99u64 },
                     false -> |vp|::UniformArgSlot { state: |vp|::UNIFORM_ARG_UNSEEN, value_id: 0u64 }
                 };
-                dep_offsets[idx] = match idx < 4199u64 {
-                    true -> idx as u32,
+                dep_offsets[index] = match index < 4199u64 {
+                    true -> index as u32,
                     false -> 4199u32
                 };
-                match idx < 4199u64 {
+                match index < 4199u64 {
                     false -> {},
                     true -> {
-                        dep_targets[idx] = (idx + 1u64) as u32;
+                        dep_targets[index] = (index + 1u64) as u32;
                     }
                 };
-                fill_param_chain(dep_offsets, dep_targets, param_slots, in_worklist, idx + 1u64)
+                fill_param_chain(dep_offsets, dep_targets, param_slots, in_worklist, index + 1u64)
             }
         }
     }

@@ -331,15 +331,15 @@ public machine test_empty_cohort_has_no_answers()
 machine fill_reversed_48_scopes(
     psi: [u8; 32],
     scopes: @mutable [|co|::AdmittedInstalledInterruptScopeView],
-    i: u64
+    index: u64
 )
-    requires i <= 48u64 && scopes.length >= 48u64
-    terminates by 48u64 - i {
-    transition i < 48u64 {
+    requires index <= 48u64 && scopes.length >= 48u64
+    terminates by 48u64 - index {
+    transition index < 48u64 {
         true -> {
-            let v: u64 = 48u64 - i;
-            scopes[i] = sample_scope(psi, v, v * 10u64, v as u32);
-            fill_reversed_48_scopes(psi, scopes, i + 1u64)
+            let value: u64 = 48u64 - index;
+            scopes[index] = sample_scope(psi, value, value * 10u64, value as u32);
+            fill_reversed_48_scopes(psi, scopes, index + 1u64)
         },
         _ -> {}
     }
@@ -348,15 +348,15 @@ machine fill_reversed_48_scopes(
 machine fill_reversed_48_entries(
     psi: [u8; 32],
     entries: @mutable [|co|::AdmittedInstalledInterruptEntryView],
-    i: u64
+    index: u64
 )
-    requires i <= 48u64 && entries.length >= 48u64
-    terminates by 48u64 - i {
-    transition i < 48u64 {
+    requires index <= 48u64 && entries.length >= 48u64
+    terminates by 48u64 - index {
+    transition index < 48u64 {
         true -> {
-            let v: u64 = 48u64 - i;
-            entries[i] = sample_entry(psi, v, v * 10u64, v, v as u32);
-            fill_reversed_48_entries(psi, entries, i + 1u64)
+            let value: u64 = 48u64 - index;
+            entries[index] = sample_entry(psi, value, value * 10u64, value, value as u32);
+            fill_reversed_48_entries(psi, entries, index + 1u64)
         },
         _ -> {}
     }
@@ -364,22 +364,22 @@ machine fill_reversed_48_entries(
 
 machine fill_48_site_helpers(
     helpers: @mutable [|co|::AdmittedInstalledInterruptHelper],
-    i: u64
+    index: u64
 )
-    requires i <= 48u64 && helpers.length >= 48u64
-    terminates by 48u64 - i {
-    transition i < 48u64 {
+    requires index <= 48u64 && helpers.length >= 48u64
+    terminates by 48u64 - index {
+    transition index < 48u64 {
         true -> {
-            let v: u64 = 48u64 - i;
-            helpers[i] = |co|::AdmittedInstalledInterruptHelper {
-                installation_machine: v,
-                installation_operation: v * 10u64,
+            let value: u64 = 48u64 - index;
+            helpers[index] = |co|::AdmittedInstalledInterruptHelper {
+                installation_machine: value,
+                installation_operation: value * 10u64,
                 machine_id: 100u64,
-                callback_application: v as u32,
-                operation_id: v,
+                callback_application: value as u32,
+                operation_id: value,
                 kind: |arch|::STATIC_INT_CONTEXT
             };
-            fill_48_site_helpers(helpers, i + 1u64)
+            fill_48_site_helpers(helpers, index + 1u64)
         },
         _ -> {}
     }
@@ -388,25 +388,25 @@ machine fill_48_site_helpers(
 machine fill_48_single_site_helpers(
     helpers: @mutable [|co|::AdmittedInstalledInterruptHelper],
     reversed: bool8,
-    i: u64
+    index: u64
 )
-    requires i <= 48u64 && helpers.length >= 48u64
-    terminates by 48u64 - i {
-    transition i < 48u64 {
+    requires index <= 48u64 && helpers.length >= 48u64
+    terminates by 48u64 - index {
+    transition index < 48u64 {
         true -> {
-            let v: u64 = match reversed {
-                true -> 48u64 - i,
-                _ -> i + 1u64
+            let value: u64 = match reversed {
+                true -> 48u64 - index,
+                _ -> index + 1u64
             };
-            helpers[i] = |co|::AdmittedInstalledInterruptHelper {
-                installation_machine: v,
-                installation_operation: v * 10u64,
+            helpers[index] = |co|::AdmittedInstalledInterruptHelper {
+                installation_machine: value,
+                installation_operation: value * 10u64,
                 machine_id: 500u64,
-                callback_application: v as u32,
+                callback_application: value as u32,
                 operation_id: 1u64,
                 kind: |arch|::STATIC_INT_CONTEXT
             };
-            fill_48_single_site_helpers(helpers, reversed, i + 1u64)
+            fill_48_single_site_helpers(helpers, reversed, index + 1u64)
         },
         _ -> {}
     }
@@ -414,15 +414,15 @@ machine fill_48_single_site_helpers(
 
 machine check_48_answers_ok(
     answers: @[|hl|::HelperAnswer],
-    i: u64
+    index: u64
 ) -> bool8
-    requires i <= 48u64 && answers.length >= 48u64
-    terminates by 48u64 - i {
-    transition i < 48u64 {
+    requires index <= 48u64 && answers.length >= 48u64
+    terminates by 48u64 - index {
+    transition index < 48u64 {
         true -> {
-            let expected_op: u64 = i + 1u64;
-            match answers[i].site.machine_id == 100u64 && answers[i].site.operation_id == expected_op && answers[i].status == |hl|::HELPER_OK {
-                true -> check_48_answers_ok(answers, i + 1u64),
+            let expected_op: u64 = index + 1u64;
+            match answers[index].site.machine_id == 100u64 && answers[index].site.operation_id == expected_op && answers[index].status == |hl|::HELPER_OK {
+                true -> check_48_answers_ok(answers, index + 1u64),
                 _ -> false
             }
         },

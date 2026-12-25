@@ -355,40 +355,10 @@ public machine test_sum_init_symbolic_and_geometry()
     mutable node_size: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
     mutable node_align: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
     mutable stack_node: [u64; 16] = [
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64
+        0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64
     ];
     mutable stack_cursor: [u64; 16] = [
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64
+        0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64
     ];
 
     require_true(!|rsg|::layout_is_symbolic(@nodes[..], @edges[..], 3u64, @mutable state [..], @mutable stack_node[..], @mutable stack_cursor[..]));
@@ -424,17 +394,17 @@ machine fill_rev_spans_loop(
     out: @mutable [|rsg|::ByteSpanRow],
     base: u64,
     count: u64,
-    idx: u64
+    index: u64
 )
-    requires idx <= count && count <= out.length && base <= 10000u64 && count <= 1000u64
-    terminates by count - idx {
-    match idx < count {
+    requires index <= count && count <= out.length && base <= 10000u64 && count <= 1000u64
+    terminates by count - index {
+    match index < count {
         false -> {},
         true -> {
-            let rev: u64 = count - 1u64 - idx;
+            let rev: u64 = count - 1u64 - index;
             let start: u64 = base + rev * 2u64;
-            out[idx] = |rsg|::ByteSpanRow { start: start, end: start + 2u64 };
-            fill_rev_spans_loop(out, base, count, idx + 1u64)
+            out[index] = |rsg|::ByteSpanRow { start: start, end: start + 2u64 };
+            fill_rev_spans_loop(out, base, count, index + 1u64)
         }
     }
 }

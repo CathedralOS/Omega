@@ -722,21 +722,21 @@ machine fill_72_block_cfg(
     succ_pool: @mutable [u32],
     pred_spans: @mutable [|sp|::CfgEdgeSpan],
     pred_pool: @mutable [u32],
-    i: u64
+    index: u64
 )
     requires succ_spans.length == 72u64 && pred_spans.length == 72u64
     requires succ_pool.length == 72u64 && pred_pool.length == 72u64
-    requires i <= 65u64
-    terminates by 65u64 - i {
-    transition i < 65u64 {
+    requires index <= 65u64
+    terminates by 65u64 - index {
+    transition index < 65u64 {
         false -> {},
         true -> {
-            let next: u32 = (i + 1u64) as u32;
-            succ_spans[i] = |sp|::CfgEdgeSpan { start_index: i as u32, edge_count: 1u32 };
-            succ_pool[i] = next;
-            pred_spans[i + 1u64] = |sp|::CfgEdgeSpan { start_index: i as u32, edge_count: 1u32 };
-            pred_pool[i] = i as u32;
-            fill_72_block_cfg(succ_spans, succ_pool, pred_spans, pred_pool, i + 1u64)
+            let next: u32 = (index + 1u64) as u32;
+            succ_spans[index] = |sp|::CfgEdgeSpan { start_index: index as u32, edge_count: 1u32 };
+            succ_pool[index] = next;
+            pred_spans[index + 1u64] = |sp|::CfgEdgeSpan { start_index: index as u32, edge_count: 1u32 };
+            pred_pool[index] = index as u32;
+            fill_72_block_cfg(succ_spans, succ_pool, pred_spans, pred_pool, index + 1u64)
         }
     }
 }
@@ -907,16 +907,16 @@ public machine test_unbounded_chk_euler_dominators()
 machine fill_72_slots_and_roots(
     slots: @mutable [|dss|::SlotLayoutInfo],
     roots: @mutable [|sp|::RootLatticeValue],
-    i: u64
+    index: u64
 )
-    requires slots.length == 72u64 && roots.length == 72u64 && i <= 72u64
-    terminates by 72u64 - i {
-    transition i < 72u64 {
+    requires slots.length == 72u64 && roots.length == 72u64 && index <= 72u64
+    terminates by 72u64 - index {
+    transition index < 72u64 {
         false -> {},
         true -> {
-            slots[i] = |dss|::SlotLayoutInfo {
-                slot_id: (1000u64 + i) as u32,
-                block_index: i as u32,
+            slots[index] = |dss|::SlotLayoutInfo {
+                slot_id: (1000u64 + index) as u32,
+                block_index: index as u32,
                 byte_size: 16u32,
                 alignment: 8u16,
                 structural_type_id: 7u32,
@@ -924,8 +924,8 @@ machine fill_72_slots_and_roots(
                 kind_discriminant: |dss|::SLOT_KIND_WHOLE_VALUE,
                 address_promotable: false
             };
-            roots[i] = |sp|::RootLatticeValue { tag: |sp|::LATTICE_BOTTOM, root_id: 0u32 };
-            match i == 0u64 {
+            roots[index] = |sp|::RootLatticeValue { tag: |sp|::LATTICE_BOTTOM, root_id: 0u32 };
+            match index == 0u64 {
                 true -> {
                     slots[0u64] = |dss|::SlotLayoutInfo {
                         slot_id: 1000u32,
@@ -940,33 +940,33 @@ machine fill_72_slots_and_roots(
                     roots[0u64] = |sp|::RootLatticeValue { tag: |sp|::LATTICE_INVARIANT, root_id: 99u32 };
                 },
                 false ->
-                    match i >= 1u64 && i <= 35u64 {
+                    match index >= 1u64 && index <= 35u64 {
                         true -> {
-                            roots[i] = |sp|::RootLatticeValue { tag: |sp|::LATTICE_INVARIANT, root_id: 42u32 };
+                            roots[index] = |sp|::RootLatticeValue { tag: |sp|::LATTICE_INVARIANT, root_id: 42u32 };
                         },
                         false -> {}
                     }
             };
-            fill_72_slots_and_roots(slots, roots, i + 1u64)
+            fill_72_slots_and_roots(slots, roots, index + 1u64)
         }
     }
 }
 
 machine fill_80_copy_insts(
     insts: @mutable [|dss|::CopyInstRow],
-    i: u64
+    index: u64
 )
-    requires insts.length == 80u64 && i <= 80u64
-    terminates by 80u64 - i {
-    transition i < 80u64 {
+    requires insts.length == 80u64 && index <= 80u64
+    terminates by 80u64 - index {
+    transition index < 80u64 {
         false -> {},
         true -> {
-            insts[i] = |dss|::CopyInstRow {
-                instruction_id: (100u64 + i) as u32,
+            insts[index] = |dss|::CopyInstRow {
+                instruction_id: (100u64 + index) as u32,
                 opcode_class: |dss|::COPY_INST_LOAD_OR_STORE_OR_OFFSET,
                 ..
             };
-            fill_80_copy_insts(insts, i + 1u64)
+            fill_80_copy_insts(insts, index + 1u64)
         }
     }
 }
@@ -1416,16 +1416,16 @@ public machine test_two_tier_roots_worklist_1100_slots_above_1024()
     machine init_1100_root_chains(
         slots_out: @mutable [|sp|::SlotDescriptor],
         edges_out: @mutable [|sp|::SlotEdge],
-        idx: u64
+        index: u64
     )
         requires slots_out.length == 1100u64
         requires edges_out.length == 1101u64
-        requires idx <= 1099u64
-        terminates by 1099u64 - idx {
-        transition idx == 1099u64 {
+        requires index <= 1099u64
+        terminates by 1099u64 - index {
+        transition index == 1099u64 {
             true -> {},
             false -> {
-                match idx == 0u64 {
+                match index == 0u64 {
                     true -> {
                         slots_out[0u64] = |sp|::SlotDescriptor {
                             unwritten: true,
@@ -1437,7 +1437,7 @@ public machine test_two_tier_roots_worklist_1100_slots_above_1024()
                         edges_out[0u64] = |sp|::SlotEdge { kind: |sp|::EDGE_INVARIANT, target_id: 77u32 };
                     },
                     false ->
-                        match idx == 550u64 {
+                        match index == 550u64 {
                             true -> {
                                 slots_out[550u64] = |sp|::SlotDescriptor {
                                     unwritten: true,
@@ -1449,18 +1449,21 @@ public machine test_two_tier_roots_worklist_1100_slots_above_1024()
                                 edges_out[550u64] = |sp|::SlotEdge { kind: |sp|::EDGE_OPAQUE, target_id: 0u32 };
                             },
                             false -> {
-                                slots_out[idx] = |sp|::SlotDescriptor {
+                                slots_out[index] = |sp|::SlotDescriptor {
                                     unwritten: true,
                                     has_case_dispatch: false,
                                     has_opaque_edge: false,
-                                    edge_start: idx as u32,
+                                    edge_start: index as u32,
                                     edge_count: 1u32
                                 };
-                                edges_out[idx] = |sp|::SlotEdge { kind: |sp|::EDGE_BLOCK_SLOT, target_id: (idx - 1u64) as u32 };
+                                edges_out[index] = |sp|::SlotEdge {
+                                    kind: |sp|::EDGE_BLOCK_SLOT,
+                                    target_id: (index - 1u64) as u32
+                                };
                             }
                         }
                 };
-                init_1100_root_chains(slots_out, edges_out, idx + 1u64)
+                init_1100_root_chains(slots_out, edges_out, index + 1u64)
             }
         }
     }

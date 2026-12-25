@@ -54,9 +54,9 @@ public machine test_call_closure_traversal_and_fail_closed()
         |ccp|::CallEdge { caller: 2u64, callee: 4u64, kind: |ccp|::EDGE_SELECTED }
     ];
     mutable visited: [bool8; 5] = [false, false, false, false, false];
-    let res: |ccp|::ClosureResult = |ccp|::compute_call_closure(clean, @roots[..], @edges[..], @mutable visited[..]);
-    require_true(res.status == |ccp|::CLOSURE_COMPLETE);
-    require_true(res.reached_count == 3u64);
+    let outcome: |ccp|::ClosureResult = |ccp|::compute_call_closure(clean, @roots[..], @edges[..], @mutable visited[..]);
+    require_true(outcome.status == |ccp|::CLOSURE_COMPLETE);
+    require_true(outcome.reached_count == 3u64);
     require_true(visited[0u64] && visited[1u64] && !visited[2u64] && visited[3u64] && !visited[4u64]);
 
     // Module with callback applications fails closed.

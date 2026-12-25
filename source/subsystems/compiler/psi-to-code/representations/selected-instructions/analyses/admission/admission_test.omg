@@ -411,7 +411,7 @@ public machine test_allocation_legality_spans_reuse_and_counts(
     bufs.unit_frags[0u64] = |leg|::UnitFragment { block: 0u32, start: 2u32, end: 4u32 };
     bufs.vfrags[0u64] = |leg|::VirtualFragment { block: 0u32, start: 0u32, end: 6u32 };
 
-    let res: |leg|::SpanComputeResult = |leg|::compute_live_point_spans(
+    let outcome: |leg|::SpanComputeResult = |leg|::compute_live_point_spans(
         0u16,
         cls,
         @bufs.class_view_ids[..],
@@ -442,8 +442,8 @@ public machine test_allocation_legality_spans_reuse_and_counts(
         @mutable bufs.cand_pool[..]
     );
     // Expect 3 merged spans: [0,2)->[0,1], [2,4)->[1], [4,6)->[0,1]
-    require_true(res.status == |leg|::LEGAL_OK);
-    require_true(res.span_count == 3u64);
+    require_true(outcome.status == |leg|::LEGAL_OK);
+    require_true(outcome.span_count == 3u64);
     require_true(bufs.spans[0u64].start == 0u32);
     require_true(bufs.spans[0u64].end == 2u32);
     require_true(bufs.spans[0u64].cands_len == 2u64);
@@ -533,7 +533,7 @@ public machine test_allocation_legality_spans_reuse_and_counts(
     bufs.prev_domains[0u64] = |leg|::BlockDomain { block: 0u32, start: 0u32, end: 10u32 };
     bufs.curr_domains[0u64] = |leg|::BlockDomain { block: 0u32, start: 0u32, end: 10u32 };
     bufs.unit_frags_curr[0u64] = |leg|::UnitFragment { block: 0u32, start: 2u32, end: 5u32 };
-    let lim: u32 = |leg|::unchanged_point_limit(
+    let limit: u32 = |leg|::unchanged_point_limit(
         @bufs.prev_domains[..],
         1u64,
         @bufs.curr_domains[..],
@@ -547,7 +547,7 @@ public machine test_allocation_legality_spans_reuse_and_counts(
         @bufs.unit_frags_curr[..],
         @bufs.unit_actions[..]
     );
-    require_true(lim == 4u32);
+    require_true(limit == 4u32);
 
     // Negative: OOB fragment slice or OOB unit length fails closed (returns 0 to force full recompute).
     mutable bad_arch: [|leg|::ArchUnitRow; 1] = [|leg|::ArchUnitRow { unit: 0u16, frags_start: 99u64, frags_len: 1u64, actions_start: 0u64, actions_len: 0u64 }];

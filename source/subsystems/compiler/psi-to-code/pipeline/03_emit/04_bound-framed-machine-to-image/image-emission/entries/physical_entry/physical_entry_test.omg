@@ -42,18 +42,18 @@ public machine test_partitions_and_rel32_fixups()
         stack_alignment: 16u64,
         minimum_stack_bytes: 1024u64
     };
-    let res: |pe|::PartitionsResult = |pe|::compute_physical_entry_partitions(5u64, input);
-    assert_true(res.status == |pe|::STATUS_OK);
-    assert_true(res.partitions.retained_start_offset == 5u64);
-    assert_true(res.partitions.saved_state_offset == 16u64);
-    assert_true(res.partitions.stack_offset == 48u64);
-    assert_true(res.partitions.stack_byte_count == 1024u64);
-    assert_true(res.partitions.end_offset == 1072u64);
+    let outcome: |pe|::PartitionsResult = |pe|::compute_physical_entry_partitions(5u64, input);
+    assert_true(outcome.status == |pe|::STATUS_OK);
+    assert_true(outcome.partitions.retained_start_offset == 5u64);
+    assert_true(outcome.partitions.saved_state_offset == 16u64);
+    assert_true(outcome.partitions.stack_offset == 48u64);
+    assert_true(outcome.partitions.stack_byte_count == 1024u64);
+    assert_true(outcome.partitions.end_offset == 1072u64);
 
     // Alignment check against mapped BSS base 0x40000 (16-byte aligned).
-    assert_true(|pe|::validate_bss_alignment(0x40000u64, 16u64, res.partitions, 1072u64));
-    assert_true(!|pe|::validate_bss_alignment(0x40008u64, 16u64, res.partitions, 1072u64));
-    assert_true(!|pe|::validate_bss_alignment(0x40000u64, 16u64, res.partitions, 1088u64));
+    assert_true(|pe|::validate_bss_alignment(0x40000u64, 16u64, outcome.partitions, 1072u64));
+    assert_true(!|pe|::validate_bss_alignment(0x40008u64, 16u64, outcome.partitions, 1072u64));
+    assert_true(!|pe|::validate_bss_alignment(0x40000u64, 16u64, outcome.partitions, 1088u64));
 
     // Non-power-of-two alignment rejects even when offsets are multiples of alignment.
     let non_pow2_parts: |pe|::PhysicalEntryPartitions = |pe|::PhysicalEntryPartitions {
@@ -82,15 +82,15 @@ public machine test_partitions_and_rel32_fixups()
     // Forward fixup to SavedAccumulator: dest = 0x40000 + 16 + 8 = 0x40018.
     // origin = text_address (0x10000) + shim_offset (0x100) + field (3) + 4 = 0x10107.
     // delta = 0x40018 - 0x10107 = 0x2ff11.
-    let r_acc: |pe|::Rel32Result = |pe|::resolve_fixup_rel32(|pe|::DEST_SAVED_ACCUMULATOR, 0x40000u64, 0x10000u64, 0x40u64, 0x100u64, 3u64, res.partitions);
+    let r_acc: |pe|::Rel32Result = |pe|::resolve_fixup_rel32(|pe|::DEST_SAVED_ACCUMULATOR, 0x40000u64, 0x10000u64, 0x40u64, 0x100u64, 3u64, outcome.partitions);
     assert_true(r_acc.status == |pe|::STATUS_OK && r_acc.rel32_bits == 0x2ff11u32);
 
     // Backward fixup to Body: dest = 0x10040, origin = 0x10114 -> delta = -0xd4 = 0xffffff2c.
-    let r_body: |pe|::Rel32Result = |pe|::resolve_fixup_rel32(|pe|::DEST_BODY, 0x40000u64, 0x10000u64, 0x40u64, 0x100u64, 16u64, res.partitions);
+    let r_body: |pe|::Rel32Result = |pe|::resolve_fixup_rel32(|pe|::DEST_BODY, 0x40000u64, 0x10000u64, 0x40u64, 0x100u64, 16u64, outcome.partitions);
     assert_true(r_body.status == |pe|::STATUS_OK && r_body.rel32_bits == 0xffffff2cu32);
 
     // Out of rel32 range (> 2 GiB) rejects.
-    let r_far: |pe|::Rel32Result = |pe|::resolve_fixup_rel32(|pe|::DEST_STACK_TOP, 0x200000000u64, 0x10000u64, 0x40u64, 0x100u64, 3u64, res.partitions);
+    let r_far: |pe|::Rel32Result = |pe|::resolve_fixup_rel32(|pe|::DEST_STACK_TOP, 0x200000000u64, 0x10000u64, 0x40u64, 0x100u64, 3u64, outcome.partitions);
     assert_true(r_far.status == |pe|::ERR_OUT_OF_REL32_RANGE);
 }
 

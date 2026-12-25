@@ -60,7 +60,7 @@ public machine test_owed_premises_dedup_and_ranking()
     mutable next_id: u64 = 100u64;
 
     // Goal 10 is held; goal 20 is added once and reused on second occurrence; all 3 emit proofs when retained.
-    let res: |e|::PremiseCheckResult = |e|::evaluate_owed_premises(
+    let outcome: |e|::PremiseCheckResult = |e|::evaluate_owed_premises(
         false,
         @goals[..],
         3u64,
@@ -74,7 +74,7 @@ public machine test_owed_premises_dedup_and_ranking()
         @mutable law_count,
         @mutable next_id
     );
-    match (res.status == |e|::sig_ok()) && (res.reused_held_count == 1u64) && (res.new_obligation_count == 1u64) && (res.proof_witness_count == 3u64)
+    match (outcome.status == |e|::sig_ok()) && (outcome.reused_held_count == 1u64) && (outcome.new_obligation_count == 1u64) && (outcome.proof_witness_count == 3u64)
             && (law_count == 1u64) && laws[0].is_internal_helper {
         true -> {},
         false -> {

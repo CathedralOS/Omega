@@ -36,8 +36,8 @@ public machine clauses_and_fixed_read_test()
     ];
     let zseg: |clauses|::FixedSeg = |clauses|::FixedSeg { kind: 0u8, payload: 0u64 };
     mutable out: [|clauses|::FixedSeg; 4] = [zseg, zseg, zseg, zseg];
-    let res: |clauses|::FixedReadResult = |clauses|::bind_fixed_read_path(@steps[..], @mutable out[..]);
-    assert_true(res.ok && res.len == 3u64);
+    let outcome: |clauses|::FixedReadResult = |clauses|::bind_fixed_read_path(@steps[..], @mutable out[..]);
+    assert_true(outcome.ok && outcome.len == 3u64);
     assert_true(out[0u64].kind == |clauses|::SEG_REFERENT);
     assert_true(out[1u64].kind == |clauses|::SEG_STATIC && out[1u64].payload == 7u64);
     assert_true(out[2u64].kind == |clauses|::SEG_FIXED_INDEX && out[2u64].payload == 3u64);
@@ -111,8 +111,8 @@ public machine sufficient_goal_alternatives_test()
         |sgoal|::AltValueRow { value_id: 7u64, type_ok: true },
         |sgoal|::AltValueRow { value_id: 7u64, type_ok: true }
     ];
-    let r1: |sgoal|::SelectAltResult = |sgoal|::select_goal_alternative(false, 0u64, 1u64, @single_dup[..], 0u64);
-    assert_true(r1.status == |sgoal|::SEL_OK_FIXED && r1.chosen_value == 7u64);
+    let second_value: |sgoal|::SelectAltResult = |sgoal|::select_goal_alternative(false, 0u64, 1u64, @single_dup[..], 0u64);
+    assert_true(second_value.status == |sgoal|::SEL_OK_FIXED && second_value.chosen_value == 7u64);
 
     let two_alts: [|sgoal|::AltValueRow; 2] = [
         |sgoal|::AltValueRow { value_id: 7u64, type_ok: true },

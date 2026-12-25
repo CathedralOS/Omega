@@ -2,9 +2,9 @@
 // Expected exit: 0
 
 machine exercise(
-    val: u64
+    value: u64
 ) -> u64 {
-    let masked: u64 = val & 256u64;
+    let masked: u64 = value & 256u64;
     let diff: u64 = 255u64 - masked;
     diff
 }

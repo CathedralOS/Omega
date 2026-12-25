@@ -352,7 +352,7 @@ public machine test_installed_interrupts_publication()
     mutable out_regs: [|intr|::InterruptRegistrationRow; 4];
     mutable out_reg_cbs: [|intr|::CallbackApplicationRow; 8];
 
-    let res: |intr|::PublishInterruptsResult = |intr|::publish_installed_interrupts(
+    let outcome: |intr|::PublishInterruptsResult = |intr|::publish_installed_interrupts(
         @calls[..],
         @boundaries[..],
         @native_cbs[..],
@@ -368,15 +368,15 @@ public machine test_installed_interrupts_publication()
         @mutable out_reg_cbs[..],
         0u64
     );
-    require_true(res.status == |intr|::PUB_OK && !res.skipped_fast_path);
+    require_true(outcome.status == |intr|::PUB_OK && !outcome.skipped_fast_path);
     // 1 existing + 1 native callback (idx 5) + 1 helper callback (idx 6) = 3 callbacks.
-    require_true(res.callback_count == 3u64);
+    require_true(outcome.callback_count == 3u64);
     require_true(out_cbs[1u64].application_index == 5u32 && out_cbs[1u64].entry_admitted && out_cbs[1u64].has_boundary);
     require_true(out_cbs[2u64].application_index == 6u32 && !out_cbs[2u64].entry_admitted && out_cbs[2u64].static_machine_ordinal == 1u32);
     // 1 registration with 1 hardware-arrival callback (idx 7).
-    require_true(res.registration_count == 1u64 && res.reg_callback_count == 1u64);
+    require_true(outcome.registration_count == 1u64 && outcome.reg_callback_count == 1u64);
     require_true(out_reg_cbs[0u64].application_index == 7u32 && out_reg_cbs[0u64].entry_admitted);
-    require_true(res.next_application_index == 8u32);
+    require_true(outcome.next_application_index == 8u32);
 
     // Missing service ceiling rejects with PUB_ERR_MISSING_SERVICE.
     boundaries[2u64] = |intr|::BoundaryDeclSpec {
@@ -603,72 +603,72 @@ public machine test_template_commitments_inline_and_open_spill()
         empty_entry,
         empty_entry
     ];
-    let e: u64 = |spec|::TEMPLATE_COMMITMENT_EMPTY_SLOT;
+    let entry: u64 = |spec|::TEMPLATE_COMMITMENT_EMPTY_SLOT;
     mutable slots: [u64; 64] = [
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e
+        entry,
+        entry,
+        entry,
+        entry,
+        entry,
+        entry,
+        entry,
+        entry,
+        entry,
+        entry,
+        entry,
+        entry,
+        entry,
+        entry,
+        entry,
+        entry,
+        entry,
+        entry,
+        entry,
+        entry,
+        entry,
+        entry,
+        entry,
+        entry,
+        entry,
+        entry,
+        entry,
+        entry,
+        entry,
+        entry,
+        entry,
+        entry,
+        entry,
+        entry,
+        entry,
+        entry,
+        entry,
+        entry,
+        entry,
+        entry,
+        entry,
+        entry,
+        entry,
+        entry,
+        entry,
+        entry,
+        entry,
+        entry,
+        entry,
+        entry,
+        entry,
+        entry,
+        entry,
+        entry,
+        entry,
+        entry,
+        entry,
+        entry,
+        entry,
+        entry,
+        entry,
+        entry,
+        entry,
+        entry
     ];
     mutable table: |spec|::TemplateCommitmentTable = |spec|::new_template_commitment_table();
 
@@ -965,19 +965,19 @@ public machine test_targets_referenced_outside_into_unbounded()
 
     machine fill_targets_80(
         out: @mutable [|dref|::SymbolHandleSpec],
-        idx: u64
+        index: u64
     )
-        requires out.length == 80u64 && idx <= 80u64
-        terminates by 80u64 - idx {
-        transition idx < 80u64 {
+        requires out.length == 80u64 && index <= 80u64
+        terminates by 80u64 - index {
+        transition index < 80u64 {
             false -> {},
             true -> {
-                out[idx] = |dref|::SymbolHandleSpec {
+                out[index] = |dref|::SymbolHandleSpec {
                     valid: true,
-                    arena_index: (100u64 + idx) as u32,
+                    arena_index: (100u64 + index) as u32,
                     generation: 1u32
                 };
-                fill_targets_80(out, idx + 1u64)
+                fill_targets_80(out, index + 1u64)
             }
         }
     }
@@ -1098,40 +1098,40 @@ public machine test_specializations_300_owners_and_commitment_fail_closed()
         rev_off_out: @mutable [u32],
         rev_cal_out: @mutable [u32],
         rows_out: @mutable [|spec|::StagedDependencyRow],
-        idx: u64
+        index: u64
     )
         requires specs_out.length == 300u64
         requires fwd_out.length == 299u64
         requires rev_off_out.length == 301u64
         requires rev_cal_out.length == 299u64
         requires rows_out.length == 300u64
-        requires idx <= 300u64
-        terminates by 300u64 - idx {
-        transition idx == 300u64 {
+        requires index <= 300u64
+        terminates by 300u64 - index {
+        transition index == 300u64 {
             true -> {},
             false -> {
-                rows_out[idx] = |spec|::StagedDependencyRow { .. };
-                match idx == 0u64 {
+                rows_out[index] = |spec|::StagedDependencyRow { .. };
+                match index == 0u64 {
                     true -> {
                         rev_off_out[0u64] = 0u32;
                     },
                     false -> {
-                        rev_off_out[idx] = (idx - 1u64) as u32;
-                        rev_cal_out[idx - 1u64] = (idx - 1u64) as u32;
+                        rev_off_out[index] = (index - 1u64) as u32;
+                        rev_cal_out[index - 1u64] = (index - 1u64) as u32;
                     }
                 };
-                match idx < 299u64 {
+                match index < 299u64 {
                     true -> {
-                        specs_out[idx] = |spec|::StagedOwnerSpec {
+                        specs_out[index] = |spec|::StagedOwnerSpec {
                             authored_terminates: true,
-                            forwarded_start: idx as u32,
-                            forwarded_end: (idx + 1u64) as u32,
+                            forwarded_start: index as u32,
+                            forwarded_end: (index + 1u64) as u32,
                             ..
                         };
-                        fwd_out[idx] = |spec|::ForwardedCallSpec { callee_index: (idx + 1u64) as u32, .. };
+                        fwd_out[index] = |spec|::ForwardedCallSpec { callee_index: (index + 1u64) as u32, .. };
                     },
                     false -> {
-                        specs_out[idx] = |spec|::StagedOwnerSpec {
+                        specs_out[index] = |spec|::StagedOwnerSpec {
                             authored_terminates: true,
                             fixed_reach_mask: 5u64,
                             fixed_ops_mask: 3u8,
@@ -1141,7 +1141,7 @@ public machine test_specializations_300_owners_and_commitment_fail_closed()
                         };
                     }
                 };
-                init_300_chain(specs_out, fwd_out, rev_off_out, rev_cal_out, rows_out, idx + 1u64)
+                init_300_chain(specs_out, fwd_out, rev_off_out, rev_cal_out, rows_out, index + 1u64)
             }
         }
     }
@@ -1150,22 +1150,22 @@ public machine test_specializations_300_owners_and_commitment_fail_closed()
         tbl: @mutable |spec|::TemplateCommitmentTable,
         ents: @mutable [|spec|::TemplateCommitmentEntry],
         sl: @mutable [u64],
-        idx: u64
+        index: u64
     )
         requires sl.length > 0u64
-        requires idx <= 16u64
+        requires index <= 16u64
         crashes? Trap
-        terminates by 16u64 - idx {
-        transition idx == 16u64 {
+        terminates by 16u64 - index {
+        transition index == 16u64 {
             true -> {},
             false -> {
                 let entry: |spec|::TemplateCommitmentEntry = |spec|::TemplateCommitmentEntry {
-                    template_key: |spec|::TemplateCommitmentKey { arena_index: idx as u32, generation: 1u32 },
+                    template_key: |spec|::TemplateCommitmentKey { arena_index: index as u32, generation: 1u32 },
                     status: |spec|::TEMPLATE_COMMITMENT_STATUS_DIGEST,
-                    digest_tag: 1000u64 + idx
+                    digest_tag: 1000u64 + index
                 };
                 require_true(|decl_ep|::declare_template_commitment_insert(tbl, ents, sl, entry));
-                insert_inline_16(tbl, ents, sl, idx + 1u64)
+                insert_inline_16(tbl, ents, sl, index + 1u64)
             }
         }
     }

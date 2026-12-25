@@ -208,13 +208,13 @@ public machine test_unsafe_service_identities_with_scratch_and_checked_origins()
     );
     assert_true(!fail_copy.ok && fail_copy.count == 0u64);
 
-    let res: |accepted|::CanonicalizeUnsafeIdentitiesResult = |accepted|::canonicalize_unsafe_service_identities_with_scratch(
+    let outcome: |accepted|::CanonicalizeUnsafeIdentitiesResult = |accepted|::canonicalize_unsafe_service_identities_with_scratch(
         @mutable identities[..],
         8u64,
         @mutable order_scratch[..],
         @mutable copy_scratch[..]
     );
-    assert_true(res.ok && res.count == 4u64);
+    assert_true(outcome.ok && outcome.count == 4u64);
     assert_true(identities[0u64].identity_digest == 100u64 && identities[0u64].atom_kind == 6u64);
     assert_true(identities[1u64].identity_digest == 200u64 && identities[1u64].atom_kind == 7u64);
     assert_true(identities[2u64].identity_digest == 400u64 && identities[2u64].atom_kind == 8u64);
@@ -223,7 +223,7 @@ public machine test_unsafe_service_identities_with_scratch_and_checked_origins()
     // Already-sorted fast-path still runs last-wins dedup cleanly.
     let res_sorted: |accepted|::CanonicalizeUnsafeIdentitiesResult = |accepted|::canonicalize_unsafe_service_identities_with_scratch(
         @mutable identities[..],
-        res.count,
+        outcome.count,
         @mutable order_scratch[..],
         @mutable copy_scratch[..]
     );

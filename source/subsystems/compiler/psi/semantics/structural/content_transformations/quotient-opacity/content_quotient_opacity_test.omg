@@ -300,16 +300,16 @@ public machine test_unbounded_4200_nodes_quotient_storage_and_view_checks()
     machine fill_4200_chain(
         nodes: @mutable [|cqo|::QuotientTypeNode],
         edges: @mutable [u64],
-        idx: u64
+        index: u64
     )
-        requires nodes.length == 4200u64 && edges.length == 4200u64 && idx <= 4200u64
-        terminates by 4200u64 - idx {
-        transition idx < 4200u64 {
+        requires nodes.length == 4200u64 && edges.length == 4200u64 && index <= 4200u64
+        terminates by 4200u64 - index {
+        transition index < 4200u64 {
             false -> {},
             true -> {
-                match idx == 4199u64 {
+                match index == 4199u64 {
                     true -> {
-                        nodes[idx] = |cqo|::QuotientTypeNode {
+                        nodes[index] = |cqo|::QuotientTypeNode {
                             present: true,
                             is_opaque_quotient: false,
                             shape_kind: |cqo|::SHAPE_LEAF,
@@ -318,17 +318,17 @@ public machine test_unbounded_4200_nodes_quotient_storage_and_view_checks()
                         };
                     },
                     false -> {
-                        edges[idx] = idx + 1u64;
-                        nodes[idx] = |cqo|::QuotientTypeNode {
+                        edges[index] = index + 1u64;
+                        nodes[index] = |cqo|::QuotientTypeNode {
                             present: true,
                             is_opaque_quotient: false,
                             shape_kind: |cqo|::SHAPE_AGGREGATE,
-                            child_start: idx,
-                            child_end: idx + 1u64
+                            child_start: index,
+                            child_end: index + 1u64
                         };
                     }
                 };
-                fill_4200_chain(nodes, edges, idx + 1u64)
+                fill_4200_chain(nodes, edges, index + 1u64)
             }
         }
     }

@@ -67,60 +67,60 @@ public machine test_normalize_member_path_sibling_and_escape_rules()
 public machine test_require_current_acceptance_aligned_fast_path_and_staleness()
     satisfies WorkspacePathAndAcceptanceTests::run
     crashes? Trap {
-    mutable cur: [|wpa|::PackageEntry; 2] = [empty_pkg(), empty_pkg()];
-    mutable acc: [|wpa|::PackageEntry; 2] = [empty_pkg(), empty_pkg()];
+    mutable current: [|wpa|::PackageEntry; 2] = [empty_pkg(), empty_pkg()];
+    mutable accumulator: [|wpa|::PackageEntry; 2] = [empty_pkg(), empty_pkg()];
 
-    cur[0u64] = |wpa|::PackageEntry {
+    current[0u64] = |wpa|::PackageEntry {
         key: 10u64,
         resolution: 100u64,
         dep_projection: 1u64,
         navigation: 2u64,
         compiler_id: 777u64
     };
-    cur[1u64] = |wpa|::PackageEntry {
+    current[1u64] = |wpa|::PackageEntry {
         key: 20u64,
         resolution: 200u64,
         dep_projection: 3u64,
         navigation: 4u64,
         compiler_id: 777u64
     };
-    acc[0u64] = cur[0u64];
-    acc[1u64] = cur[1u64];
+    accumulator[0u64] = current[0u64];
+    accumulator[1u64] = current[1u64];
 
     // Canonical aligned match: 2 O(1) hits, 0 linear fallbacks
-    let ok: |wpa|::AcceptanceResult = |wpa|::require_current_acceptance_in_slice(true, true, true, @cur[..], 2u64, @acc[..], 2u64, 777u64);
+    let ok: |wpa|::AcceptanceResult = |wpa|::require_current_acceptance_in_slice(true, true, true, @current[..], 2u64, @accumulator[..], 2u64, 777u64);
     assert_true(ok.err == |wpa|::ACCEPT_OK);
     assert_true(ok.aligned_hits == 2u64);
     assert_true(ok.linear_fallbacks == 0u64);
 
     // Swapped order still succeeds via linear fallback
-    acc[0u64] = cur[1u64];
-    acc[1u64] = cur[0u64];
-    let swap_ok: |wpa|::AcceptanceResult = |wpa|::require_current_acceptance_in_slice(true, true, true, @cur[..], 2u64, @acc[..], 2u64, 777u64);
+    accumulator[0u64] = current[1u64];
+    accumulator[1u64] = current[0u64];
+    let swap_ok: |wpa|::AcceptanceResult = |wpa|::require_current_acceptance_in_slice(true, true, true, @current[..], 2u64, @accumulator[..], 2u64, 777u64);
     assert_true(swap_ok.err == |wpa|::ACCEPT_OK);
     assert_true(swap_ok.linear_fallbacks == 2u64);
 
     // Compiler mismatch rejected
-    let bad_cc: |wpa|::AcceptanceResult = |wpa|::require_current_acceptance_in_slice(true, true, true, @cur[..], 2u64, @acc[..], 2u64, 888u64);
+    let bad_cc: |wpa|::AcceptanceResult = |wpa|::require_current_acceptance_in_slice(true, true, true, @current[..], 2u64, @accumulator[..], 2u64, 888u64);
     assert_true(bad_cc.err == |wpa|::ACCEPT_COMPILER_CHANGED);
 
     // Resolution drift rejected
-    acc[1u64] = |wpa|::PackageEntry {
+    accumulator[1u64] = |wpa|::PackageEntry {
         key: 10u64,
         resolution: 999u64,
         dep_projection: 1u64,
         navigation: 2u64,
         compiler_id: 777u64
     };
-    let bad_src: |wpa|::AcceptanceResult = |wpa|::require_current_acceptance_in_slice(true, true, true, @cur[..], 2u64, @acc[..], 2u64, 777u64);
+    let bad_src: |wpa|::AcceptanceResult = |wpa|::require_current_acceptance_in_slice(true, true, true, @current[..], 2u64, @accumulator[..], 2u64, 777u64);
     assert_true(bad_src.err == |wpa|::ACCEPT_SOURCE_CHANGED);
 
     // Duplicate package keys ([10, 10]) in current or accepted fail closed instead of matching [10, 20].
-    acc[0u64] = cur[0u64];
-    acc[1u64] = cur[1u64];
-    let dup_cur: [|wpa|::PackageEntry; 2] = [cur[0u64], cur[0u64]];
-    assert_true(|wpa|::require_current_acceptance_in_slice(true, true, true, @dup_cur[..], 2u64, @acc[..], 2u64, 777u64).err == |wpa|::ACCEPT_DEPS_CHANGED);
-    assert_true(|wpa|::require_current_acceptance_in_slice(true, true, true, @cur[..], 2u64, @dup_cur[..], 2u64, 777u64).err == |wpa|::ACCEPT_DEPS_CHANGED);
+    accumulator[0u64] = current[0u64];
+    accumulator[1u64] = current[1u64];
+    let dup_cur: [|wpa|::PackageEntry; 2] = [current[0u64], current[0u64]];
+    assert_true(|wpa|::require_current_acceptance_in_slice(true, true, true, @dup_cur[..], 2u64, @accumulator[..], 2u64, 777u64).err == |wpa|::ACCEPT_DEPS_CHANGED);
+    assert_true(|wpa|::require_current_acceptance_in_slice(true, true, true, @current[..], 2u64, @dup_cur[..], 2u64, 777u64).err == |wpa|::ACCEPT_DEPS_CHANGED);
 }
 
 public machine test_case_insensitive_blake3_pin_decode_zero_alloc()
@@ -142,28 +142,28 @@ public machine test_case_insensitive_blake3_pin_decode_zero_alloc()
 }
 
 machine fill_deep_requester_loop(
-    buf: @mutable [u8],
+    buffer: @mutable [u8],
     seg_idx: u64,
     seg_count: u64
 )
-    requires seg_count <= 12u64 && seg_idx <= seg_count && buf.length >= 84u64
+    requires seg_count <= 12u64 && seg_idx <= seg_count && buffer.length >= 84u64
     terminates by seg_count - seg_idx {
     transition (seg_idx >= seg_count) {
         true -> {},
         false -> {
             let base: u64 = seg_idx * 7u64;
-            buf[base] = 115u8; // 's'
-            buf[base + 1u64] = 101u8; // 'e'
-            buf[base + 2u64] = 103u8; // 'g'
-            buf[base + 3u64] = 95u8; // '_'
-            buf[base + 4u64] = 97u8; // 'a'
-            buf[base + 5u64] = 98u8; // 'b'
+            buffer[base] = 115u8; // 's'
+            buffer[base + 1u64] = 101u8; // 'e'
+            buffer[base + 2u64] = 103u8; // 'g'
+            buffer[base + 3u64] = 95u8; // '_'
+            buffer[base + 4u64] = 97u8; // 'a'
+            buffer[base + 5u64] = 98u8; // 'b'
             transition (seg_idx + 1u64 < seg_count) {
                 true -> {
-                    buf[base + 6u64] = 47u8; // '/'
-                    fill_deep_requester_loop(buf, seg_idx + 1u64, seg_count)
+                    buffer[base + 6u64] = 47u8; // '/'
+                    fill_deep_requester_loop(buffer, seg_idx + 1u64, seg_count)
                 },
-                false -> fill_deep_requester_loop(buf, seg_idx + 1u64, seg_count)
+                false -> fill_deep_requester_loop(buffer, seg_idx + 1u64, seg_count)
             }
         }
     }
@@ -206,131 +206,149 @@ public machine test_normalize_member_path_into_beyond_8_segments_and_64_bytes()
 machine fill_sorted_packages_loop(
     pkgs: @mutable [|wpa|::PackageEntry],
     count: u64,
-    idx: u64
+    index: u64
 )
-    requires count <= 1000u64 && count <= pkgs.length && idx <= count
-    terminates by count - idx {
-    transition (idx >= count) {
+    requires count <= 1000u64 && count <= pkgs.length && index <= count
+    terminates by count - index {
+    transition (index >= count) {
         true -> {},
         false -> {
-            let key: u64 = (idx + 1u64) * 10u64;
-            pkgs[idx] = |wpa|::PackageEntry {
+            let key: u64 = (index + 1u64) * 10u64;
+            pkgs[index] = |wpa|::PackageEntry {
                 key: key,
                 resolution: key + 1000u64,
-                dep_projection: idx + 1u64,
-                navigation: idx + 2u64,
+                dep_projection: index + 1u64,
+                navigation: index + 2u64,
                 compiler_id: 777u64
             };
-            fill_sorted_packages_loop(pkgs, count, idx + 1u64)
+            fill_sorted_packages_loop(pkgs, count, index + 1u64)
         }
     }
 }
 
 machine copy_reversed_packages_loop(
-    src: @[|wpa|::PackageEntry],
-    dst: @mutable [|wpa|::PackageEntry],
+    source: @[|wpa|::PackageEntry],
+    destination: @mutable [|wpa|::PackageEntry],
     count: u64,
-    idx: u64
+    index: u64
 )
-    requires count <= src.length && count <= dst.length && idx <= count
-    terminates by count - idx {
-    transition (idx >= count) {
+    requires count <= source.length && count <= destination.length && index <= count
+    terminates by count - index {
+    transition (index >= count) {
         true -> {},
         false -> {
-            let src_idx: u64 = (count - 1u64) - idx;
-            dst[idx] = src[src_idx];
-            copy_reversed_packages_loop(src, dst, count, idx + 1u64)
+            let src_idx: u64 = (count - 1u64) - index;
+            destination[index] = source[src_idx];
+            copy_reversed_packages_loop(source, destination, count, index + 1u64)
         }
     }
 }
 
 machine zero_pkg_40(
 ) -> [|wpa|::PackageEntry; 40] {
-    let p0: |wpa|::PackageEntry = empty_pkg();
+    let first_param: |wpa|::PackageEntry = empty_pkg();
     [
-        p0,
-        p0,
-        p0,
-        p0,
-        p0,
-        p0,
-        p0,
-        p0,
-        p0,
-        p0,
-        p0,
-        p0,
-        p0,
-        p0,
-        p0,
-        p0,
-        p0,
-        p0,
-        p0,
-        p0,
-        p0,
-        p0,
-        p0,
-        p0,
-        p0,
-        p0,
-        p0,
-        p0,
-        p0,
-        p0,
-        p0,
-        p0,
-        p0,
-        p0,
-        p0,
-        p0,
-        p0,
-        p0,
-        p0,
-        p0
+        first_param,
+        first_param,
+        first_param,
+        first_param,
+        first_param,
+        first_param,
+        first_param,
+        first_param,
+        first_param,
+        first_param,
+        first_param,
+        first_param,
+        first_param,
+        first_param,
+        first_param,
+        first_param,
+        first_param,
+        first_param,
+        first_param,
+        first_param,
+        first_param,
+        first_param,
+        first_param,
+        first_param,
+        first_param,
+        first_param,
+        first_param,
+        first_param,
+        first_param,
+        first_param,
+        first_param,
+        first_param,
+        first_param,
+        first_param,
+        first_param,
+        first_param,
+        first_param,
+        first_param,
+        first_param,
+        first_param
     ]
 }
 
 public machine test_require_current_acceptance_in_slice_40_packages()
     satisfies WorkspacePathAndAcceptanceTests::run
     crashes? Trap {
-    mutable cur: [|wpa|::PackageEntry; 40] = zero_pkg_40();
-    mutable acc: [|wpa|::PackageEntry; 40] = zero_pkg_40();
-    fill_sorted_packages_loop(@mutable cur[..], 40u64, 0u64);
-    fill_sorted_packages_loop(@mutable acc[..], 40u64, 0u64);
+    mutable current: [|wpa|::PackageEntry; 40] = zero_pkg_40();
+    mutable accumulator: [|wpa|::PackageEntry; 40] = zero_pkg_40();
+    fill_sorted_packages_loop(@mutable current[..], 40u64, 0u64);
+    fill_sorted_packages_loop(@mutable accumulator[..], 40u64, 0u64);
 
     // 40 sorted aligned packages: O(N) strictly-ascending dup check + 40 O(1) aligned hits
-    let aligned_ok: |wpa|::AcceptanceResult = |wpa|::require_current_acceptance_in_slice(true, true, true, @cur[..], 40u64, @acc[..], 40u64, 777u64);
+    let aligned_ok: |wpa|::AcceptanceResult = |wpa|::require_current_acceptance_in_slice(true, true, true, @current[..], 40u64, @accumulator[..], 40u64, 777u64);
     assert_true(aligned_ok.err == |wpa|::ACCEPT_OK);
     assert_true(aligned_ok.aligned_hits == 40u64);
     assert_true(aligned_ok.linear_fallbacks == 0u64);
 
     // Reversed current against sorted accepted: exercises O(log N) binary search fallback
     mutable rev_cur: [|wpa|::PackageEntry; 40] = zero_pkg_40();
-    copy_reversed_packages_loop(@cur[..], @mutable rev_cur[..], 40u64, 0u64);
-    let bsearch_ok: |wpa|::AcceptanceResult = |wpa|::require_current_acceptance_in_slice(true, true, true, @rev_cur[..], 40u64, @acc[..], 40u64, 777u64);
+    copy_reversed_packages_loop(@current[..], @mutable rev_cur[..], 40u64, 0u64);
+    let bsearch_ok: |wpa|::AcceptanceResult = |wpa|::require_current_acceptance_in_slice(true, true, true, @rev_cur[..], 40u64, @accumulator[..], 40u64, 777u64);
     assert_true(bsearch_ok.err == |wpa|::ACCEPT_OK);
     assert_true(bsearch_ok.aligned_hits == 0u64);
     assert_true(bsearch_ok.linear_fallbacks == 40u64);
 
     // Unsorted accepted (swap index 0 and 39): exercises linear fallback cleanly
-    let tmp0: |wpa|::PackageEntry = acc[0u64];
-    acc[0u64] = acc[39u64];
-    acc[39u64] = tmp0;
-    let unsorted_ok: |wpa|::AcceptanceResult = |wpa|::require_current_acceptance_in_slice(true, true, true, @cur[..], 40u64, @acc[..], 40u64, 777u64);
+    let tmp0: |wpa|::PackageEntry = accumulator[0u64];
+    accumulator[0u64] = accumulator[39u64];
+    accumulator[39u64] = tmp0;
+    let unsorted_ok: |wpa|::AcceptanceResult = |wpa|::require_current_acceptance_in_slice(
+        true,
+        true,
+        true,
+        @current[..],
+        40u64,
+        @accumulator[..],
+        40u64,
+        777u64
+    );
     assert_true(unsorted_ok.err == |wpa|::ACCEPT_OK);
     assert_true(unsorted_ok.aligned_hits == 38u64);
     assert_true(unsorted_ok.linear_fallbacks == 2u64);
 
     // Restore sorted accepted and verify missing key and duplicate key fail closed
-    acc[39u64] = acc[0u64];
-    acc[0u64] = tmp0;
-    cur[25u64].key = 999999u64;
-    let missing_res: |wpa|::AcceptanceResult = |wpa|::require_current_acceptance_in_slice(true, true, true, @cur[..], 40u64, @acc[..], 40u64, 777u64);
+    accumulator[39u64] = accumulator[0u64];
+    accumulator[0u64] = tmp0;
+    current[25u64].key = 999999u64;
+    let missing_res: |wpa|::AcceptanceResult = |wpa|::require_current_acceptance_in_slice(
+        true,
+        true,
+        true,
+        @current[..],
+        40u64,
+        @accumulator[..],
+        40u64,
+        777u64
+    );
     assert_true(missing_res.err == |wpa|::ACCEPT_MISSING_PACKAGE);
 
-    cur[25u64].key = cur[10u64].key;
-    let dup_res: |wpa|::AcceptanceResult = |wpa|::require_current_acceptance_in_slice(true, true, true, @cur[..], 40u64, @acc[..], 40u64, 777u64);
+    current[25u64].key = current[10u64].key;
+    let dup_res: |wpa|::AcceptanceResult = |wpa|::require_current_acceptance_in_slice(true, true, true, @current[..], 40u64, @accumulator[..], 40u64, 777u64);
     assert_true(dup_res.err == |wpa|::ACCEPT_DEPS_CHANGED);
 }
 

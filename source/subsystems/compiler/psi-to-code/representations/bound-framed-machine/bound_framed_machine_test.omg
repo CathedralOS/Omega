@@ -130,7 +130,7 @@ public machine test_bound_entries()
         stack_alignment: 16,
         ..
     };
-    let ctx: |pr_be|::CallableContext = |pr_be|::CallableContext {
+    let check_context: |pr_be|::CallableContext = |pr_be|::CallableContext {
         internal: plan,
         inbound: plan,
         error: |pr_be|::ENTRY_REQ_OK,
@@ -146,7 +146,7 @@ public machine test_bound_entries()
         inbound_ceiling: ceiling,
         origin_valid: true
     };
-    let callable: |ent|::BoundCallableEntry = |ent|::bound_callable_entry_from_binding(issuer, ctx, true, bridge);
+    let callable: |ent|::BoundCallableEntry = |ent|::bound_callable_entry_from_binding(issuer, check_context, true, bridge);
     let fn_id: |fi|::MachineFunctionIdentity = |fi|::MachineFunctionIdentity {
         caller: |fi|::TerminalPsiIdentity {
             vocabulary_marker: |fi|::VOCABULARY_MARKER_CURRENT,

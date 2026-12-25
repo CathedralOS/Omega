@@ -177,8 +177,8 @@ public machine test_import_bindings_and_pending_resolution()
     // PendingPackageImport::resolve_with_prepared_build: dedup identical handoff, refuse conflict, Build unbound.
     let same_handoffs: [u64; 2] = [10u64, 10u64];
     let diff_handoffs: [u64; 2] = [10u64, 11u64];
-    let p1: |ib|::PendingResolveResult = |ib|::resolve_pending_package_import(|fi|::SCOPE_PRODUCT, true, 10u64, false, 0u64, @same_handoffs[..]);
-    require_true(p1.status == |ib|::RESOLVE_OK_SINGLE && p1.selected_file_id == 10u64);
+    let second_param: |ib|::PendingResolveResult = |ib|::resolve_pending_package_import(|fi|::SCOPE_PRODUCT, true, 10u64, false, 0u64, @same_handoffs[..]);
+    require_true(second_param.status == |ib|::RESOLVE_OK_SINGLE && second_param.selected_file_id == 10u64);
     let p2: |ib|::PendingResolveResult = |ib|::resolve_pending_package_import(|fi|::SCOPE_PRODUCT, true, 10u64, false, 0u64, @diff_handoffs[..]);
     require_true(p2.status == |ib|::RESOLVE_ERR_AMBIGUOUS);
     let p3: |ib|::PendingResolveResult = |ib|::resolve_pending_package_import(|fi|::SCOPE_BUILD, false, 0u64, false, 0u64, @same_handoffs[0..0]);
@@ -270,8 +270,8 @@ public machine test_import_bindings_and_pending_resolution()
         }
     ];
     mutable out_b: [|ib|::RetainedImportBinding; 4];
-    let r1: |ib|::RetainBindingsResult = |ib|::retain_import_bindings(@sources_ok[..], @dup_imports[..], @mutable out_b[..]);
-    require_true(r1.status == |ib|::RETAIN_OK && r1.count == 1u64);
+    let second_value: |ib|::RetainBindingsResult = |ib|::retain_import_bindings(@sources_ok[..], @dup_imports[..], @mutable out_b[..]);
+    require_true(second_value.status == |ib|::RETAIN_OK && second_value.count == 1u64);
     require_true(out_b[0u64].importer_source_id == 10u64 && out_b[0u64].declaration_source_id == 20u64 && !out_b[0u64].has_dependency_custody);
 
     // 2. a_build_file_alias_selects_separate_build_and_product_dependencies (scope filtering + custody).

@@ -57,7 +57,7 @@ public machine test_checked_schema_record_and_inactive_tails()
     mutable out_top_case_ret: [u64; 32];
     out_top_case_ret[0u64] = 88u64;
 
-    let res: |s|::CheckedSchemaSummary = |s|::build_checked_schema(
+    let outcome: |s|::CheckedSchemaSummary = |s|::build_checked_schema(
         @fields_in[..],
         @cases_in[..],
         @case_pf_in[..],
@@ -70,11 +70,11 @@ public machine test_checked_schema_record_and_inactive_tails()
         @mutable out_case_ret[..],
         @mutable out_top_case_ret[..]
     );
-    require_true(res.status == |s|::SCHEMA_OK);
-    require_true(res.field_count == 2u64);
-    require_true(res.retired_field_identity_count == 2u64);
-    require_true(res.case_count == 0u64);
-    require_true(res.retired_case_identity_count == 0u64);
+    require_true(outcome.status == |s|::SCHEMA_OK);
+    require_true(outcome.field_count == 2u64);
+    require_true(outcome.retired_field_identity_count == 2u64);
+    require_true(outcome.case_count == 0u64);
+    require_true(outcome.retired_case_identity_count == 0u64);
 
     // Active field 0: u64::MAX identity preserves full 64-bit has_identity/identity.
     require_true(out_fields[0u64].key == 11u64);
@@ -439,28 +439,28 @@ public machine test_rejects_invalid_tags_wrapping_spans_and_unknown_type_ref_kin
 machine fill_wide_recast_graph(
     nodes: @mutable [|s|::TypeRefNode],
     members: @mutable [|s|::DataMemberRef],
-    idx: u64
+    index: u64
 )
-    requires nodes.length == 162u64 && members.length == 160u64 && idx <= 160u64
-    terminates by 160u64 - idx {
-    transition idx < 160u64 {
+    requires nodes.length == 162u64 && members.length == 160u64 && index <= 160u64
+    terminates by 160u64 - index {
+    transition index < 160u64 {
         false -> {},
         true -> {
-            let node_idx: u64 = idx + 1u64;
-            members[idx] = |s|::DataMemberRef { is_erased: false, type_ref: node_idx };
+            let node_idx: u64 = index + 1u64;
+            members[index] = |s|::DataMemberRef { is_erased: false, type_ref: node_idx };
             nodes[node_idx] = |s|::TypeRefNode {
                 canonical_id: node_idx,
                 arena_index: node_idx as u32,
                 generation: 1u32,
                 kind: |s|::TYPE_REF_LAYOUT_STORAGE,
                 can_plan_storage: true,
-                storage_id: 1000u64 + idx,
+                storage_id: 1000u64 + index,
                 semantic_or_elem_ref: 161u64,
                 has_closed_data: false,
                 members_start: 0u64,
                 members_len: 0u64
             };
-            fill_wide_recast_graph(nodes, members, idx + 1u64)
+            fill_wide_recast_graph(nodes, members, index + 1u64)
         }
     }
 }

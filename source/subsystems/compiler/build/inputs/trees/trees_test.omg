@@ -33,22 +33,22 @@ machine require_true(
 }
 
 machine digests_equal(
-    a: @[u8; 32],
-    b: @[u8; 32]
+    left_slice: @[u8; 32],
+    bytes: @[u8; 32]
 ) -> bool8 {
-    scan(a, b, 0)
+    scan(left_slice, bytes, 0)
 
     machine scan(
-        x: @[u8; 32],
-        y: @[u8; 32],
+        first_value: @[u8; 32],
+        second_value: @[u8; 32],
         byte_index: u64
     ) -> bool8
         requires byte_index <= 32
         terminates by 32u64 - byte_index {
         transition byte_index < 32 {
             true ->
-                match x[byte_index] == y[byte_index] {
-                    true -> scan(x, y, byte_index + 1),
+                match first_value[byte_index] == second_value[byte_index] {
+                    true -> scan(first_value, second_value, byte_index + 1),
                     _ -> false
                 },
             _ -> true
@@ -195,12 +195,18 @@ public machine test_tree_commitment_and_lookup()
         }
     ];
 
-    let res: |sot|::CommitmentResult = |sot|::checked_retained_commitment(@entries[..], @paths[..], @payloads[..], @mutable s_digests[..], @mutable s_lens[..]);
-    require_true(res.ok);
-    require_true(res.commitment.entry_count == 5);
+    let outcome: |sot|::CommitmentResult = |sot|::checked_retained_commitment(
+        @entries[..],
+        @paths[..],
+        @payloads[..],
+        @mutable s_digests[..],
+        @mutable s_lens[..]
+    );
+    require_true(outcome.ok);
+    require_true(outcome.commitment.entry_count == 5);
     // "data" (4) + "ordinary" (8) = 12 (duplicate "data" counted once)
-    require_true(res.commitment.file_bytes == 12);
-    require_true(!digests_equal(@res.commitment.digest, @empty_res.commitment.digest));
+    require_true(outcome.commitment.file_bytes == 12);
+    require_true(!digests_equal(@outcome.commitment.digest, @empty_res.commitment.digest));
 
     // Lookup checks: head, interior, tail, below-head, interior-gap, and above-tail.
     let q_head: [u8; 9] = "generated";
@@ -541,11 +547,29 @@ public machine test_flat_source_snapshot_rows()
 
     // 1. Already-sorted flat capture takes O(N) fast path without sorting.
     mutable sorted_rows: [|ssr|::SnapshotMetadataRow; 5] = [r_root, r_root, r_root, r_root, r_root];
-    let a0: |ssr|::AppendRowResult = |ssr|::append_capture_row(@mutable sorted_rows[..], 0u64, 5u64, 0u64, 64u64, 0u64, 100u64, r_root);
-    require_true(a0.status == |ssr|::CANON_OK && a0.new_len == 1u64);
-    let a1: |ssr|::AppendRowResult = |ssr|::append_capture_row(@mutable sorted_rows[..], 1u64, 5u64, a0.path_bytes, 64u64, a0.content_bytes, 100u64, r_a);
-    require_true(a1.status == |ssr|::CANON_OK && a1.new_len == 2u64 && a1.path_bytes == 5u64 && a1.content_bytes == 10u64);
-    let a2: |ssr|::AppendRowResult = |ssr|::append_capture_row(@mutable sorted_rows[..], 2u64, 5u64, a1.path_bytes, 64u64, a1.content_bytes, 100u64, r_dir);
+    let first_arg: |ssr|::AppendRowResult = |ssr|::append_capture_row(@mutable sorted_rows[..], 0u64, 5u64, 0u64, 64u64, 0u64, 100u64, r_root);
+    require_true(first_arg.status == |ssr|::CANON_OK && first_arg.new_len == 1u64);
+    let second_arg: |ssr|::AppendRowResult = |ssr|::append_capture_row(
+        @mutable sorted_rows[..],
+        1u64,
+        5u64,
+        first_arg.path_bytes,
+        64u64,
+        first_arg.content_bytes,
+        100u64,
+        r_a
+    );
+    require_true(second_arg.status == |ssr|::CANON_OK && second_arg.new_len == 2u64 && second_arg.path_bytes == 5u64 && second_arg.content_bytes == 10u64);
+    let a2: |ssr|::AppendRowResult = |ssr|::append_capture_row(
+        @mutable sorted_rows[..],
+        2u64,
+        5u64,
+        second_arg.path_bytes,
+        64u64,
+        second_arg.content_bytes,
+        100u64,
+        r_dir
+    );
     require_true(a2.status == |ssr|::CANON_OK && a2.new_len == 3u64 && a2.path_bytes == 8u64 && a2.content_bytes == 10u64);
     let a3: |ssr|::AppendRowResult = |ssr|::append_capture_row(@mutable sorted_rows[..], 3u64, 5u64, a2.path_bytes, 64u64, a2.content_bytes, 100u64, r_b);
     require_true(a3.status == |ssr|::CANON_OK && a3.new_len == 4u64 && a3.path_bytes == 17u64 && a3.content_bytes == 35u64);
@@ -723,38 +747,7 @@ public machine test_toolchain_tree_identity()
     };
     mutable entries: [|sot|::TreeEntryRef; 3] = [directory, binary, catalog];
     let expected: [u8; 32] = [
-        173,
-        153,
-        210,
-        190,
-        132,
-        218,
-        39,
-        174,
-        44,
-        215,
-        86,
-        184,
-        165,
-        88,
-        213,
-        226,
-        196,
-        65,
-        26,
-        53,
-        101,
-        143,
-        83,
-        238,
-        235,
-        62,
-        59,
-        99,
-        70,
-        33,
-        51,
-        79
+        173, 153, 210, 190, 132, 218, 39, 174, 44, 215, 86, 184, 165, 88, 213, 226, 196, 65, 26, 53, 101, 143, 83, 238, 235, 62, 59, 99, 70, 33, 51, 79
     ];
     let original: |cs|::ToolchainTreeIdentity = |cs|::toolchain_tree_identity(@entries[..], @paths[..], @payloads[..]);
     require_true(original.ok && digests_equal(@original.digest, @expected));
@@ -797,8 +790,8 @@ public machine test_wired_all_trees_entrypoints()
     let pool: [u8; 3] = "src";
     let span: |nmt|::PathSpan = |nmt|::PathSpan { start: 0u64, len: 3u64 };
     mutable rows: [|nmt|::NamespaceEntry; 2];
-    let r1: |nmt|::NamespaceInsertResult = |tep|::trees_admit_namespace_entry(@pool[..], @mutable rows[..], 0u64, span, |nmt|::NS_KIND_DIR);
-    require_true(r1.status == |nmt|::NS_OK && r1.new_len == 1u64);
+    let second_value: |nmt|::NamespaceInsertResult = |tep|::trees_admit_namespace_entry(@pool[..], @mutable rows[..], 0u64, span, |nmt|::NS_KIND_DIR);
+    require_true(second_value.status == |nmt|::NS_OK && second_value.new_len == 1u64);
     let r2: |nmt|::NamespaceInsertResult = |tep|::trees_admit_namespace_entry(@pool[..], @mutable rows[..], 1u64, span, |nmt|::NS_KIND_DIR);
     require_true(r2.status == |nmt|::NS_ERR_DUPLICATE);
 
@@ -825,15 +818,15 @@ public machine test_wired_all_trees_entrypoints()
 
 machine poison_slot_scratch(
     slots: @mutable [u64],
-    idx: u64
+    index: u64
 )
-    requires idx <= slots.length
-    terminates by slots.length - idx {
-    transition idx < slots.length {
+    requires index <= slots.length
+    terminates by slots.length - index {
+    transition index < slots.length {
         false -> {},
         true -> {
-            slots[idx] = 999999u64;
-            poison_slot_scratch(slots, idx + 1u64)
+            slots[index] = 999999u64;
+            poison_slot_scratch(slots, index + 1u64)
         }
     }
 }

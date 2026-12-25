@@ -557,65 +557,66 @@ data Outcome [copy] {
 machine fixture(
     count: u64
 ) -> Fixture {
-    mutable f: Fixture;
-    f.target = |opt|::ARCH_X86_64;
-    f.instruction_count = count;
-    f.block_count = 1;
-    f.effect_function_count = 1;
-    f.blocks[0].inst_count = count;
-    f.effect_blocks[0].inst_count = count;
-    f.forms = [
+    mutable field_value: Fixture;
+    field_value.target = |opt|::ARCH_X86_64;
+    field_value.instruction_count = count;
+    field_value.block_count = 1;
+    field_value.effect_function_count = 1;
+    field_value.blocks[0].inst_count = count;
+    field_value.effect_blocks[0].inst_count = count;
+    field_value.forms = [
         make_opt_baseline_form(),
         make_opt_xor_zero_form(1),
         make_opt_xor_zero_form(1)
     ];
-    f.rule = |opt|::OPT_X86_SELECT_XOR_ZERO_I64_MATERIALIZATION;
-    f.rule_count = 1;
-    f.budget = make_generous_budget();
-    f.action_capacity = 5;
-    fill(@mutable f, 0);
-    f.effects[0].immediate_value = 0;
-    f.effects[0].kind_tag = |opt|::KIND_MATERIALIZE_I64_SIGNED;
-    f
+    field_value.rule = |opt|::OPT_X86_SELECT_XOR_ZERO_I64_MATERIALIZATION;
+    field_value.rule_count = 1;
+    field_value.budget = make_generous_budget();
+    field_value.action_capacity = 5;
+    fill(@mutable field_value, 0);
+    field_value.effects[0].immediate_value = 0;
+    field_value.effects[0].kind_tag = |opt|::KIND_MATERIALIZE_I64_SIGNED;
+    field_value
 
     machine fill(
-        f: @mutable Fixture,
-        i: u64
+        field_value: @mutable Fixture,
+        index: u64
     )
-        requires i <= 5u64
-        terminates by 5u64 - i {
-        transition i < 5u64 {
+        requires index <= 5u64
+        terminates by 5u64 - index {
+        transition index < 5u64 {
             false -> {},
             true -> {
-                let id: u32 = (i + 1u64) as u32;
-                f.instructions[i] = make_opt_instruction(id, 0, 0, 0, |opt|::FAMILY_MATERIALIZE_I64, 0);
-                f.effects[i] = |opt|::InstructionEffectsRow {
+                let id: u32 = (index + 1u64) as u32;
+                field_value.instructions[index] = make_opt_instruction(id, 0, 0, 0, |opt|::FAMILY_MATERIALIZE_I64, 0);
+                field_value.effects[index] = |opt|::InstructionEffectsRow {
                     instruction_id: id,
                     kind_tag: |opt|::KIND_MATERIALIZE_I64_UNSIGNED,
                     immediate_value: 7,
                     alt_count: 2,
                     ..
                 };
-                fill(f, i + 1u64)
+                fill(field_value, index + 1u64)
             }
         }
     }
 }
 
 machine execute_fixture(
-    f: Fixture
+    field_value: Fixture
 ) -> Outcome
     crashes? Trap {
-    transition f.instruction_count <= 5u64 && f.block_count <= 3u64 && f.effect_function_count <= 2u64 && f.action_capacity <= 5u64 && f.rule_count <= 1u64 {
+    transition field_value.instruction_count <= 5u64 && field_value.block_count <= 3u64 && field_value.effect_function_count <= 2u64 && field_value.action_capacity <= 5u64
+            && field_value.rule_count <= 1u64 {
         false -> {
             crash Trap;
         },
         true -> {
-            let functions: [|opt|::PostAllocationFunction; 1] = [|opt|::PostAllocationFunction { machine_id: 1, block_count: f.block_count,.. }];
+            let functions: [|opt|::PostAllocationFunction; 1] = [|opt|::PostAllocationFunction { machine_id: 1, block_count: field_value.block_count,.. }];
             mutable effect_functions: [|opt|::FunctionEffectsRow; 2];
-            effect_functions[0] = |opt|::FunctionEffectsRow { machine_id: 1, block_count: f.block_count, .. };
-            let rules: [u16; 1] = [f.rule];
-            mutable instructions: [|opt|::PostAllocationInstruction; 5] = f.instructions;
+            effect_functions[0] = |opt|::FunctionEffectsRow { machine_id: 1, block_count: field_value.block_count, .. };
+            let rules: [u16; 1] = [field_value.rule];
+            mutable instructions: [|opt|::PostAllocationInstruction; 5] = field_value.instructions;
             mutable working: [|opt|::PostAllocationInstruction; 5];
             mutable descs: [|ul|::InstUnitDesc; 5];
             mutable starts: [u32; 4];
@@ -631,17 +632,17 @@ machine execute_fixture(
             mutable executions: [|opt|::RuleExecution; 1];
             mutable actions: [|opt|::PostAllocationAction; 5];
             let run: |opt|::OptimizationRun = |opt|::execute(
-                f.target,
+                field_value.target,
                 @functions[..],
-                @f.blocks[0u64..f.block_count],
-                @mutable instructions[0u64..f.instruction_count],
-                @f.successors[..],
-                @effect_functions[0u64..f.effect_function_count],
-                @f.effect_blocks[0u64..f.block_count],
-                @f.effects[0u64..f.instruction_count],
-                @f.forms[..],
-                @rules[0u64..f.rule_count],
-                f.budget,
+                @field_value.blocks[0u64..field_value.block_count],
+                @mutable instructions[0u64..field_value.instruction_count],
+                @field_value.successors[..],
+                @effect_functions[0u64..field_value.effect_function_count],
+                @field_value.effect_blocks[0u64..field_value.block_count],
+                @field_value.effects[0u64..field_value.instruction_count],
+                @field_value.forms[..],
+                @rules[0u64..field_value.rule_count],
+                field_value.budget,
                 @mutable working[..],
                 @mutable descs[..],
                 @mutable starts[..],
@@ -655,7 +656,7 @@ machine execute_fixture(
                 @mutable preds[..],
                 @mutable queue[..],
                 @mutable executions[..],
-                @mutable actions[0u64..f.action_capacity]
+                @mutable actions[0u64..field_value.action_capacity]
             );
             Outcome {
                 run: run,
@@ -670,14 +671,14 @@ machine execute_fixture(
 public machine test_opt_zero_materialization_dead_flags_and_later_reader()
     satisfies PostAllocationOptTests::run
     crashes? Trap {
-    mutable f: Fixture = fixture(2);
-    let dead: Outcome = execute_fixture(f);
+    mutable field_value: Fixture = fixture(2);
+    let dead: Outcome = execute_fixture(field_value);
     require_ok(dead.run.status == |opt|::OPT_STATUS_OK && dead.run.execution_count == 1 && dead.execution.candidates == 1 && dead.execution.action_count == 1);
     require_ok(dead.actions[0].instruction_id == 1 && dead.actions[0].selected_variant == 1 && dead.instructions[0].alternative_variant == 1 && dead.instructions[0].unit_clobbers_mask == 1
         && dead.instructions[1].alternative_variant == 0);
     require_ok(dead.run.usage.candidates == 1 && dead.run.usage.commits == 1 && dead.run.usage.validation_steps == 1);
-    f.instructions[1].unit_uses_mask = 1;
-    let live: Outcome = execute_fixture(f);
+    field_value.instructions[1].unit_uses_mask = 1;
+    let live: Outcome = execute_fixture(field_value);
     require_ok(live.run.status == |opt|::OPT_STATUS_OK && live.execution.candidates == 1 && live.execution.action_count == 0 && live.instructions[0].alternative_variant == 0);
     require_ok(live.run.usage.commits == 0 && live.run.usage.validation_steps == 1);
 }
@@ -685,137 +686,137 @@ public machine test_opt_zero_materialization_dead_flags_and_later_reader()
 public machine test_opt_flag_kill_frame_address_and_loop_back_edge()
     satisfies PostAllocationOptTests::run
     crashes? Trap {
-    mutable f: Fixture = fixture(3);
-    f.instructions[1] = make_opt_instruction(2, 0, 0, 1, |opt|::FAMILY_FRAME_ADDRESS, 0);
-    f.instructions[2].unit_uses_mask = 1;
-    expect_actions(f, 0);
-    f.instructions[1].alternative_family = |opt|::FAMILY_OTHER;
-    expect_actions(f, 1);
-    f.instructions[1] = make_opt_instruction(2, 0, 1, 0, |opt|::FAMILY_OTHER, 0);
-    expect_actions(f, 1);
+    mutable field_value: Fixture = fixture(3);
+    field_value.instructions[1] = make_opt_instruction(2, 0, 0, 1, |opt|::FAMILY_FRAME_ADDRESS, 0);
+    field_value.instructions[2].unit_uses_mask = 1;
+    expect_actions(field_value, 0);
+    field_value.instructions[1].alternative_family = |opt|::FAMILY_OTHER;
+    expect_actions(field_value, 1);
+    field_value.instructions[1] = make_opt_instruction(2, 0, 1, 0, |opt|::FAMILY_OTHER, 0);
+    expect_actions(field_value, 1);
 
-    f = fixture(5);
-    f.block_count = 3;
-    f.blocks[0] = |opt|::PostAllocationBlock { inst_count: 2, succ_count: 1, .. };
-    f.blocks[1] = |opt|::PostAllocationBlock {
+    field_value = fixture(5);
+    field_value.block_count = 3;
+    field_value.blocks[0] = |opt|::PostAllocationBlock { inst_count: 2, succ_count: 1, .. };
+    field_value.blocks[1] = |opt|::PostAllocationBlock {
         inst_start: 2,
         inst_count: 2,
         block_id: 1,
         succ_start: 1,
         succ_count: 2
     };
-    f.blocks[2] = |opt|::PostAllocationBlock { inst_start: 4, inst_count: 1, block_id: 2, .. };
-    f.effect_blocks[0].inst_count = 2;
-    f.effect_blocks[1] = |opt|::BlockEffectsRow { inst_start: 2, inst_count: 2, block_id: 1 };
-    f.effect_blocks[2] = |opt|::BlockEffectsRow { inst_start: 4, inst_count: 1, block_id: 2 };
-    f.successors = [1, 0, 2];
-    f.instructions[2].unit_defs_mask = 1;
-    f.instructions[3].unit_uses_mask = 1;
-    expect_actions(f, 1);
-    f.instructions[2].unit_defs_mask = 0;
-    expect_actions(f, 0);
-    f.successors[1] = 3;
-    let bad_edge: Outcome = execute_fixture(f);
+    field_value.blocks[2] = |opt|::PostAllocationBlock { inst_start: 4, inst_count: 1, block_id: 2, .. };
+    field_value.effect_blocks[0].inst_count = 2;
+    field_value.effect_blocks[1] = |opt|::BlockEffectsRow { inst_start: 2, inst_count: 2, block_id: 1 };
+    field_value.effect_blocks[2] = |opt|::BlockEffectsRow { inst_start: 4, inst_count: 1, block_id: 2 };
+    field_value.successors = [1, 0, 2];
+    field_value.instructions[2].unit_defs_mask = 1;
+    field_value.instructions[3].unit_uses_mask = 1;
+    expect_actions(field_value, 1);
+    field_value.instructions[2].unit_defs_mask = 0;
+    expect_actions(field_value, 0);
+    field_value.successors[1] = 3;
+    let bad_edge: Outcome = execute_fixture(field_value);
     require_ok(bad_edge.run.status == |opt|::OPT_ERR_ROSTER_MISMATCH && bad_edge.run.error_block_index == 1 && bad_edge.instructions[0].alternative_variant == 0);
-    f.successors[1] = 0;
-    f.blocks[2].inst_count = 2;
-    f.effect_blocks[2].inst_count = 2;
-    let invalid: Outcome = execute_fixture(f);
+    field_value.successors[1] = 0;
+    field_value.blocks[2].inst_count = 2;
+    field_value.effect_blocks[2].inst_count = 2;
+    let invalid: Outcome = execute_fixture(field_value);
     require_ok(invalid.run.status == |opt|::OPT_ERR_ROSTER_MISMATCH && invalid.run.error_block_index == 2 && invalid.instructions[0].alternative_variant == 0);
 }
 
 machine expect_actions(
-    f: Fixture,
+    field_value: Fixture,
     count: u64
 )
     crashes? Trap {
-    let result: Outcome = execute_fixture(f);
+    let result: Outcome = execute_fixture(field_value);
     require_ok(result.run.status == |opt|::OPT_STATUS_OK && result.execution.action_count == count && result.instructions[0].alternative_variant as u64 == count);
 }
 
 public machine test_store64_frame_preserves_live_condition_flags()
     satisfies PostAllocationOptTests::run
     crashes? Trap {
-    mutable f: Fixture = fixture(3);
-    f.instructions[1] = make_opt_instruction(2, 0, 0, 1, |opt|::FAMILY_STORE64, 0);
-    f.instructions[2] = make_opt_instruction(3, 1, 0, 0, |opt|::FAMILY_OTHER, 0);
+    mutable field_value: Fixture = fixture(3);
+    field_value.instructions[1] = make_opt_instruction(2, 0, 0, 1, |opt|::FAMILY_STORE64, 0);
+    field_value.instructions[2] = make_opt_instruction(3, 1, 0, 0, |opt|::FAMILY_OTHER, 0);
     require_ok(|opt|::may_preserve_clobbers_family(|opt|::FAMILY_STORE64));
-    expect_actions(f, 0);
-    f.instructions[1].alternative_family = |opt|::FAMILY_OTHER;
-    expect_actions(f, 1);
+    expect_actions(field_value, 0);
+    field_value.instructions[1].alternative_family = |opt|::FAMILY_OTHER;
+    expect_actions(field_value, 1);
 }
 
 public machine test_opt_empty_extra_preserves_table_and_error_guards()
     satisfies PostAllocationOptTests::run
     crashes? Trap {
-    mutable f: Fixture = fixture(4);
-    f.instructions[1].unit_defs_mask = 1;
-    f.effects[1].immediate_value = 0;
-    f.effects[2].immediate_value = 0;
-    f.instructions[3].unit_uses_mask = 1;
-    let first: Outcome = execute_fixture(f);
+    mutable field_value: Fixture = fixture(4);
+    field_value.instructions[1].unit_defs_mask = 1;
+    field_value.effects[1].immediate_value = 0;
+    field_value.effects[2].immediate_value = 0;
+    field_value.instructions[3].unit_uses_mask = 1;
+    let first: Outcome = execute_fixture(field_value);
     require_ok(first.run.status == |opt|::OPT_STATUS_OK && first.execution.candidates == 3 && first.execution.action_count == 2 && first.run.liveness_table_builds == 1);
     require_ok(first.actions[0].instruction_id == 1 && first.actions[1].instruction_id == 2 && first.instructions[2].alternative_variant == 0);
-    f.instructions = first.instructions;
-    let again: Outcome = execute_fixture(f);
+    field_value.instructions = first.instructions;
+    let again: Outcome = execute_fixture(field_value);
     require_ok(again.run.status == |opt|::OPT_STATUS_OK && again.execution.candidates == 3 && again.execution.action_count == 0 && again.run.usage.commits == 0);
 
     // Switching the first form into a family that can preserve clobbers invalidates the table.
-    f = fixture(2);
-    f.effects[0].alt_start = 1;
-    f.effects[0].alt_count = 1;
-    f.forms[1].family = |opt|::FAMILY_FRAME_ADDRESS;
-    f.forms[2].family = |opt|::FAMILY_MATERIALIZE_I64;
-    f.effects[1].alt_start = 2;
-    f.effects[1].alt_count = 1;
-    f.effects[1].immediate_value = 0;
-    let changed: Outcome = execute_fixture(f);
+    field_value = fixture(2);
+    field_value.effects[0].alt_start = 1;
+    field_value.effects[0].alt_count = 1;
+    field_value.forms[1].family = |opt|::FAMILY_FRAME_ADDRESS;
+    field_value.forms[2].family = |opt|::FAMILY_MATERIALIZE_I64;
+    field_value.effects[1].alt_start = 2;
+    field_value.effects[1].alt_count = 1;
+    field_value.effects[1].immediate_value = 0;
+    let changed: Outcome = execute_fixture(field_value);
     require_ok(changed.run.status == |opt|::OPT_STATUS_OK && changed.execution.action_count == 2 && changed.run.liveness_table_builds == 2);
 }
 
 public machine test_rejected_rules_rosters_and_output_capacity_roll_back()
     satisfies PostAllocationOptTests::run
     crashes? Trap {
-    mutable f: Fixture = fixture(2);
-    f.effects[1].immediate_value = 0;
-    f.action_capacity = 1;
-    let exhausted: Outcome = execute_fixture(f);
+    mutable field_value: Fixture = fixture(2);
+    field_value.effects[1].immediate_value = 0;
+    field_value.action_capacity = 1;
+    let exhausted: Outcome = execute_fixture(field_value);
     require_ok(exhausted.run.status == |opt|::OPT_ERR_CAPACITY_EXCEEDED && exhausted.run.error_instruction_id == 2 && exhausted.instructions[0].alternative_variant == 0
         && exhausted.instructions[1].alternative_variant == 0);
-    f.action_capacity = 2;
-    f.effects[1].alt_count = 4;
-    reject(f, |opt|::OPT_ERR_CAPACITY_EXCEEDED);
-    f.effects[1].alt_count = 1;
-    let missing: Outcome = execute_fixture(f);
-    require_ok(missing.run.status == |opt|::OPT_ERR_MISSING_DECLARED_FORM && missing.run.error_optimization == f.rule && missing.run.error_function_index == 0
+    field_value.action_capacity = 2;
+    field_value.effects[1].alt_count = 4;
+    reject(field_value, |opt|::OPT_ERR_CAPACITY_EXCEEDED);
+    field_value.effects[1].alt_count = 1;
+    let missing: Outcome = execute_fixture(field_value);
+    require_ok(missing.run.status == |opt|::OPT_ERR_MISSING_DECLARED_FORM && missing.run.error_optimization == field_value.rule && missing.run.error_function_index == 0
         && missing.run.error_instruction_id == 2 && missing.instructions[0].alternative_variant == 0);
-    f.effects[1].alt_count = 2;
-    f.budget.max_rule_evaluations = 0;
-    reject(f, |opt|::OPT_ERR_BUDGET_EXHAUSTED);
-    f.budget = make_generous_budget();
-    f.effect_function_count = 2;
-    reject(f, |opt|::OPT_ERR_ROSTER_MISMATCH);
-    f.effect_function_count = 1;
-    f.effects[1].instruction_id = 99;
-    reject(f, |opt|::OPT_ERR_ROSTER_MISMATCH);
+    field_value.effects[1].alt_count = 2;
+    field_value.budget.max_rule_evaluations = 0;
+    reject(field_value, |opt|::OPT_ERR_BUDGET_EXHAUSTED);
+    field_value.budget = make_generous_budget();
+    field_value.effect_function_count = 2;
+    reject(field_value, |opt|::OPT_ERR_ROSTER_MISMATCH);
+    field_value.effect_function_count = 1;
+    field_value.effects[1].instruction_id = 99;
+    reject(field_value, |opt|::OPT_ERR_ROSTER_MISMATCH);
 
-    f = fixture(1);
-    f.rule = |opt|::OPT_COPY_PROPAGATION;
-    reject(f, |opt|::OPT_ERR_NO_EXECUTOR);
-    f.rule = |opt|::OPT_X86_SELECT_XOR_ZERO_I64_MATERIALIZATION;
-    f.target = |opt|::ARCH_AARCH64;
-    let arch: Outcome = execute_fixture(f);
-    require_ok(arch.run.status == |opt|::OPT_ERR_TARGET_MISMATCH && arch.run.error_required_architecture == |opt|::ARCH_X86_64 && arch.run.error_actual_architecture == f.target);
-    f.rule_count = 0;
-    let empty: Outcome = execute_fixture(f);
+    field_value = fixture(1);
+    field_value.rule = |opt|::OPT_COPY_PROPAGATION;
+    reject(field_value, |opt|::OPT_ERR_NO_EXECUTOR);
+    field_value.rule = |opt|::OPT_X86_SELECT_XOR_ZERO_I64_MATERIALIZATION;
+    field_value.target = |opt|::ARCH_AARCH64;
+    let arch: Outcome = execute_fixture(field_value);
+    require_ok(arch.run.status == |opt|::OPT_ERR_TARGET_MISMATCH && arch.run.error_required_architecture == |opt|::ARCH_X86_64 && arch.run.error_actual_architecture == field_value.target);
+    field_value.rule_count = 0;
+    let empty: Outcome = execute_fixture(field_value);
     require_ok(empty.run.status == |opt|::OPT_STATUS_OK && empty.run.usage.iterations == 1 && empty.run.usage.rule_evaluations == 0);
 
     machine reject(
-        f: Fixture,
+        field_value: Fixture,
         status: u8
     )
         crashes? Trap {
-        let result: Outcome = execute_fixture(f);
+        let result: Outcome = execute_fixture(field_value);
         require_ok(result.run.status == status && result.instructions[0].alternative_variant == 0);
     }
 }
@@ -945,18 +946,18 @@ public machine test_find_declared_form_wide_slice_and_single_rule_slice()
 
 machine verify_live_range_loop(
     live_in: @[bool8],
-    idx: u64,
+    index: u64,
     end: u64,
     expected: bool8
 ) -> bool8
-    requires idx <= end && end <= live_in.length
-    terminates by end - idx {
-    transition idx < end {
+    requires index <= end && end <= live_in.length
+    terminates by end - index {
+    transition index < end {
         false -> true,
         true ->
-            match live_in[idx] == expected {
+            match live_in[index] == expected {
                 false -> false,
-                true -> verify_live_range_loop(live_in, idx + 1u64, end, expected)
+                true -> verify_live_range_loop(live_in, index + 1u64, end, expected)
             }
     }
 }
@@ -988,27 +989,7 @@ public machine test_unbounded_csr_unit_liveness_and_fail_closed()
         may_preserve_clobbers: false
     };
     let block_inst_offsets: [u32; 21] = [
-        0u32,
-        1u32,
-        2u32,
-        3u32,
-        4u32,
-        5u32,
-        6u32,
-        7u32,
-        8u32,
-        9u32,
-        10u32,
-        11u32,
-        12u32,
-        13u32,
-        14u32,
-        15u32,
-        16u32,
-        17u32,
-        18u32,
-        19u32,
-        21u32
+        0u32, 1u32, 2u32, 3u32, 4u32, 5u32, 6u32, 7u32, 8u32, 9u32, 10u32, 11u32, 12u32, 13u32, 14u32, 15u32, 16u32, 17u32, 18u32, 19u32, 21u32
     ];
     let insts: [|ul|::InstUnitDesc; 21] = [
         nop_desc,
@@ -1034,49 +1015,10 @@ public machine test_unbounded_csr_unit_liveness_and_fail_closed()
         kill_desc
     ];
     mutable block_effects: [u8; 20] = [
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8
+        0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8
     ];
     mutable suffix_effects: [u8; 21] = [
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8
+        0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8
     ];
     require_ok(|ul|::compute_function_suffix_effects_csr(
         @block_inst_offsets[..],
@@ -1091,158 +1033,25 @@ public machine test_unbounded_csr_unit_liveness_and_fail_closed()
     require_ok(suffix_effects[19u64] == |ul|::EFFECT_KILLS && suffix_effects[20u64] == |ul|::EFFECT_TRANSPARENT);
 
     let succ_offsets: [u32; 21] = [
-        0u32,
-        1u32,
-        2u32,
-        3u32,
-        4u32,
-        5u32,
-        6u32,
-        7u32,
-        8u32,
-        9u32,
-        10u32,
-        11u32,
-        12u32,
-        13u32,
-        14u32,
-        15u32,
-        16u32,
-        17u32,
-        18u32,
-        18u32,
-        19u32
+        0u32, 1u32, 2u32, 3u32, 4u32, 5u32, 6u32, 7u32, 8u32, 9u32, 10u32, 11u32, 12u32, 13u32, 14u32, 15u32, 16u32, 17u32, 18u32, 18u32, 19u32
     ];
     let succ_targets: [u32; 19] = [
-        1u32,
-        2u32,
-        3u32,
-        4u32,
-        5u32,
-        6u32,
-        7u32,
-        8u32,
-        9u32,
-        10u32,
-        11u32,
-        12u32,
-        13u32,
-        14u32,
-        15u32,
-        16u32,
-        17u32,
-        18u32,
-        18u32
+        1u32, 2u32, 3u32, 4u32, 5u32, 6u32, 7u32, 8u32, 9u32, 10u32, 11u32, 12u32, 13u32, 14u32, 15u32, 16u32, 17u32, 18u32, 18u32
     ];
     mutable live_in: [bool8; 20] = [
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false
+        false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false
     ];
     mutable pred_offsets: [u32; 21] = [
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32
+        0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32
     ];
     mutable pred_counts: [u32; 20] = [
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32
+        0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32
     ];
     mutable pred_blocks: [u32; 19] = [
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32
+        0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32
     ];
     mutable worklist: [u32; 20] = [
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32
+        0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32
     ];
     require_ok(|ul|::compute_unit_liveness_csr(
         @block_effects[..],
@@ -1561,13 +1370,13 @@ public machine test_multiple_functions_rules_and_atomic_commit()
 
     machine init_alternatives(
         alts: @mutable [|opt|::AlternativeFormDesc],
-        i: u64
+        index: u64
     )
-        requires alts.length == 6u64 && i <= 6u64
-        terminates by 6u64 - i {
-        transition i < 6u64 {
+        requires alts.length == 6u64 && index <= 6u64
+        terminates by 6u64 - index {
+        transition index < 6u64 {
             true -> {
-                alts[i] = match i == 5u64 {
+                alts[index] = match index == 5u64 {
                     true ->
                         |opt|::AlternativeFormDesc {
                             family: |opt|::FAMILY_MATERIALIZE_I64,
@@ -1581,7 +1390,7 @@ public machine test_multiple_functions_rules_and_atomic_commit()
                     false ->
                         |opt|::AlternativeFormDesc {
                             family: |opt|::FAMILY_MATERIALIZE_I64,
-                            variant: i as u32,
+                            variant: index as u32,
                             applicability: |opt|::APPL_ALWAYS,
                             optimization: 0u16,
                             implicit_unit_uses_mask: 0u64,
@@ -1589,7 +1398,7 @@ public machine test_multiple_functions_rules_and_atomic_commit()
                             implicit_unit_clobbers_mask: 0u64
                         }
                 };
-                init_alternatives(alts, i + 1u64)
+                init_alternatives(alts, index + 1u64)
             },
             _ -> {}
         }
@@ -1598,24 +1407,24 @@ public machine test_multiple_functions_rules_and_atomic_commit()
     machine init_functions(
         fns: @mutable [|opt|::PostAllocationFunction],
         efns: @mutable [|opt|::FunctionEffectsRow],
-        i: u64
+        index: u64
     )
-        requires fns.length == 6u64 && efns.length == 6u64 && i <= 6u64
-        terminates by 6u64 - i {
-        transition i < 6u64 {
+        requires fns.length == 6u64 && efns.length == 6u64 && index <= 6u64
+        terminates by 6u64 - index {
+        transition index < 6u64 {
             true -> {
-                let b_start: u64 = match i == 0u64 {
+                let b_start: u64 = match index == 0u64 {
                     true -> 0u64,
-                    false -> 9u64 + i
+                    false -> 9u64 + index
                 };
-                let b_cnt: u64 = match i == 0u64 {
+                let b_cnt: u64 = match index == 0u64 {
                     true -> 10u64,
                     false -> 1u64
                 };
-                let mid: u32 = 10u32 + (i as u32);
-                fns[i] = |opt|::PostAllocationFunction { block_start: b_start, block_count: b_cnt, machine_id: mid };
-                efns[i] = |opt|::FunctionEffectsRow { block_start: b_start, block_count: b_cnt, machine_id: mid };
-                init_functions(fns, efns, i + 1u64)
+                let mid: u32 = 10u32 + (index as u32);
+                fns[index] = |opt|::PostAllocationFunction { block_start: b_start, block_count: b_cnt, machine_id: mid };
+                efns[index] = |opt|::FunctionEffectsRow { block_start: b_start, block_count: b_cnt, machine_id: mid };
+                init_functions(fns, efns, index + 1u64)
             },
             _ -> {}
         }
@@ -1624,38 +1433,38 @@ public machine test_multiple_functions_rules_and_atomic_commit()
     machine init_fn0_blocks(
         blks: @mutable [|opt|::PostAllocationBlock],
         eblks: @mutable [|opt|::BlockEffectsRow],
-        i: u64
+        index: u64
     )
-        requires blks.length == 15u64 && eblks.length == 15u64 && i <= 10u64
-        terminates by 10u64 - i {
-        transition i < 10u64 {
+        requires blks.length == 15u64 && eblks.length == 15u64 && index <= 10u64
+        terminates by 10u64 - index {
+        transition index < 10u64 {
             true -> {
-                let i_start: u64 = match i == 0u64 {
+                let i_start: u64 = match index == 0u64 {
                     true -> 0u64,
-                    false -> 8u64 + i * 2u64
+                    false -> 8u64 + index * 2u64
                 };
-                let i_cnt: u64 = match i == 0u64 {
+                let i_cnt: u64 = match index == 0u64 {
                     true -> 10u64,
                     false -> 2u64
                 };
-                let s_start: u64 = match i < 9u64 {
-                    true -> i * 2u64,
+                let s_start: u64 = match index < 9u64 {
+                    true -> index * 2u64,
                     false -> 18u64
                 };
-                let s_cnt: u64 = match i < 9u64 {
+                let s_cnt: u64 = match index < 9u64 {
                     true -> 2u64,
                     false -> 0u64
                 };
-                let bid: u32 = i as u32;
-                blks[i] = |opt|::PostAllocationBlock {
+                let bid: u32 = index as u32;
+                blks[index] = |opt|::PostAllocationBlock {
                     inst_start: i_start,
                     inst_count: i_cnt,
                     succ_start: s_start,
                     succ_count: s_cnt,
                     block_id: bid
                 };
-                eblks[i] = |opt|::BlockEffectsRow { inst_start: i_start, inst_count: i_cnt, block_id: bid };
-                init_fn0_blocks(blks, eblks, i + 1u64)
+                eblks[index] = |opt|::BlockEffectsRow { inst_start: i_start, inst_count: i_cnt, block_id: bid };
+                init_fn0_blocks(blks, eblks, index + 1u64)
             },
             _ -> {}
         }
@@ -1664,14 +1473,14 @@ public machine test_multiple_functions_rules_and_atomic_commit()
     machine init_other_fn_blocks(
         blks: @mutable [|opt|::PostAllocationBlock],
         eblks: @mutable [|opt|::BlockEffectsRow],
-        i: u64
+        index: u64
     )
-        requires blks.length == 15u64 && eblks.length == 15u64 && i <= 5u64
-        terminates by 5u64 - i {
-        transition i < 5u64 {
+        requires blks.length == 15u64 && eblks.length == 15u64 && index <= 5u64
+        terminates by 5u64 - index {
+        transition index < 5u64 {
             true -> {
-                let b_idx: u64 = 10u64 + i;
-                let i_start: u64 = 28u64 + i * 2u64;
+                let b_idx: u64 = 10u64 + index;
+                let i_start: u64 = 28u64 + index * 2u64;
                 blks[b_idx] = |opt|::PostAllocationBlock {
                     inst_start: i_start,
                     inst_count: 2u64,
@@ -1680,7 +1489,7 @@ public machine test_multiple_functions_rules_and_atomic_commit()
                     block_id: 0u32
                 };
                 eblks[b_idx] = |opt|::BlockEffectsRow { inst_start: i_start, inst_count: 2u64, block_id: 0u32 };
-                init_other_fn_blocks(blks, eblks, i + 1u64)
+                init_other_fn_blocks(blks, eblks, index + 1u64)
             },
             _ -> {}
         }
@@ -1715,24 +1524,24 @@ public machine test_multiple_functions_rules_and_atomic_commit()
     machine init_instructions(
         insts: @mutable [|opt|::PostAllocationInstruction],
         einsts: @mutable [|opt|::InstructionEffectsRow],
-        i: u64
+        index: u64
     )
-        requires insts.length == 38u64 && einsts.length == 38u64 && i <= 38u64
-        terminates by 38u64 - i {
-        transition i < 38u64 {
+        requires insts.length == 38u64 && einsts.length == 38u64 && index <= 38u64
+        terminates by 38u64 - index {
+        transition index < 38u64 {
             true -> {
-                let iid: u32 = 100u32 + (i as u32);
+                let iid: u32 = 100u32 + (index as u32);
                 // Candidates:
                 // - insts 0..9 (fn 0 blk 0)
                 // - even insts 10,12,14,16,18,20,22,24 (fn 0 blks 1..8)
                 // - insts 28..37 (fns 1..5)
-                let is_cand: bool8 = i < 10u64 || (i < 26u64 && (i % 2u64) == 0u64) || i >= 28u64;
+                let is_cand: bool8 = index < 10u64 || (index < 26u64 && (index % 2u64) == 0u64) || index >= 28u64;
                 // Inst 17 (fn 0 blk 4 inst 1) kills FLAGS; inst 26 (fn 0 blk 9 inst 0) reads FLAGS.
-                let uses_mask: u64 = match i == 26u64 {
+                let uses_mask: u64 = match index == 26u64 {
                     true -> 1u64,
                     false -> 0u64
                 };
-                let defs_mask: u64 = match i == 17u64 {
+                let defs_mask: u64 = match index == 17u64 {
                     true -> 1u64,
                     false -> 0u64
                 };
@@ -1744,7 +1553,7 @@ public machine test_multiple_functions_rules_and_atomic_commit()
                     true -> |opt|::KIND_MATERIALIZE_I64_SIGNED,
                     false -> |opt|::KIND_OTHER
                 };
-                insts[i] = |opt|::PostAllocationInstruction {
+                insts[index] = |opt|::PostAllocationInstruction {
                     instruction_id: iid,
                     alternative_family: fam,
                     alternative_variant: 0u32,
@@ -1755,14 +1564,14 @@ public machine test_multiple_functions_rules_and_atomic_commit()
                     unit_defs_mask: defs_mask,
                     unit_clobbers_mask: 0u64
                 };
-                einsts[i] = |opt|::InstructionEffectsRow {
+                einsts[index] = |opt|::InstructionEffectsRow {
                     immediate_value: 0u64,
                     alt_start: 0u64,
                     alt_count: 6u64,
                     instruction_id: iid,
                     kind_tag: ktag
                 };
-                init_instructions(insts, einsts, i + 1u64)
+                init_instructions(insts, einsts, index + 1u64)
             },
             _ -> {}
         }

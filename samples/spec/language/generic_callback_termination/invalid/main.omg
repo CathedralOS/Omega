@@ -22,8 +22,8 @@ machine loop_step(
 
 machine main()
     crashes? Trap {
-    let v: u32 = apply::<loop_step>(41);
-    transition v == 42 {
+    let value: u32 = apply::<loop_step>(41);
+    transition value == 42 {
         true -> done(),
         false -> bad()
     }

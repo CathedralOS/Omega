@@ -111,7 +111,7 @@ public machine test_spill_choice_farthest_end_then_highest_vreg(
     bufs.pairs[1u64] = |sc|::InterferencePair { lower: 1u32, higher: 3u32 };
     bufs.pairs[2u64] = |sc|::InterferencePair { lower: 2u32, higher: 3u32 };
 
-    let res: |sc|::SpillChoiceResult = |sc|::compute_function_spill_choice(
+    let outcome: |sc|::SpillChoiceResult = |sc|::compute_function_spill_choice(
         false,
         @bufs.intervals[..],
         3u64,
@@ -122,11 +122,11 @@ public machine test_spill_choice_farthest_end_then_highest_vreg(
         @mutable bufs.active[..],
         @mutable bufs.contenders[..]
     );
-    require_true(res.status == |sc|::SPILL_OK_CHOICE);
-    require_true(res.incoming == 3u32);
-    require_true(res.selected_victim == 2u32);
-    require_true(res.active_count == 2u64);
-    require_true(res.contender_count == 3u64);
+    require_true(outcome.status == |sc|::SPILL_OK_CHOICE);
+    require_true(outcome.incoming == 3u32);
+    require_true(outcome.selected_victim == 2u32);
+    require_true(outcome.active_count == 2u64);
+    require_true(outcome.contender_count == 3u64);
 
     // Non-overlapping vreg 3 starts at 20 -> no pressure
     bufs.intervals[2u64] = |sc|::VregInterval {
@@ -289,12 +289,12 @@ public machine test_recovery_classification_and_rewriting_primitives(
     require_true(role.reclaimed_view == 1u16);
 
     // PreAllocationPolicy bitmask operations
-    let p1: |rw|::PreAllocationPolicy = |rw|::PreAllocationPolicy { enabled: |rw|::POLICY_SAME_BLOCK_COPY_I64 };
+    let second_param: |rw|::PreAllocationPolicy = |rw|::PreAllocationPolicy { enabled: |rw|::POLICY_SAME_BLOCK_COPY_I64 };
     let p2: |rw|::PreAllocationPolicy = |rw|::PreAllocationPolicy { enabled: |rw|::POLICY_ADDRESS_FOLD };
-    let merged: |rw|::PreAllocationPolicy = |rw|::policy_union(p1, p2);
-    require_true(|rw|::policy_contains(merged, p1));
+    let merged: |rw|::PreAllocationPolicy = |rw|::policy_union(second_param, p2);
+    require_true(|rw|::policy_contains(merged, second_param));
     require_true(|rw|::policy_contains(merged, p2));
-    require_true(!|rw|::policy_contains(p1, p2));
+    require_true(!|rw|::policy_contains(second_param, p2));
 
     // Operand probes: last_definition_before and register_occurs_once
     bufs.operands[0u64] = |rw|::OperandEntry {

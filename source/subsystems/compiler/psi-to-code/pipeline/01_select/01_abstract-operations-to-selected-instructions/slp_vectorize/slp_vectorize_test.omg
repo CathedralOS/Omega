@@ -97,20 +97,20 @@ machine store(
 
 machine prepare_facts(
     facts: @mutable [|slp|::NodeFacts],
-    i: u64
+    index: u64
 )
-    requires i <= facts.length
-    terminates by facts.length - i {
-    transition i < facts.length {
+    requires index <= facts.length
+    terminates by facts.length - index {
+    transition index < facts.length {
         true -> {
-            facts[i] = |slp|::NodeFacts {
+            facts[index] = |slp|::NodeFacts {
                 occurrences: 2u64,
                 effects_preserved: true,
                 memory_contract: true,
                 disjoint_place: false,
                 stable_base: true
             };
-            prepare_facts(facts, i + 1u64)
+            prepare_facts(facts, index + 1u64)
         },
         _ -> {}
     }
@@ -129,12 +129,12 @@ machine require_cond(
 }
 
 machine binary_node(
-    op: u8,
+    operation: u8,
     left: u64,
     right: u64
 ) -> |slp|::TreeNode {
     |slp|::TreeNode {
-        op: op,
+        op: operation,
         left: left,
         right: right,
         base: 0u64,
@@ -287,11 +287,11 @@ public machine slp_fail_closed_guards()
 }
 
 machine bridge_node(
-    op: u8,
+    operation: u8,
     input: u64
 ) -> |slp|::TreeNode {
     |slp|::TreeNode {
-        op: op,
+        op: operation,
         left: input,
         right: 0u64,
         base: 0u64,
@@ -322,7 +322,7 @@ machine store_width(
 machine fill_byte_lanes(
     nodes: @mutable [|slp|::TreeNode],
     stores: @mutable [|slp|::Store],
-    op: u8,
+    operation: u8,
     with_bridge: bool8,
     swap_odd: bool8,
     lane: u64
@@ -336,9 +336,9 @@ machine fill_byte_lanes(
                 _ -> 3u64
             };
             let base_idx: u64 = lane * stride;
-            let off: u32 = lane as u32;
-            nodes[base_idx] = load(off);
-            nodes[base_idx + 1u64] = load(16u32 + off);
+            let offset: u32 = lane as u32;
+            nodes[base_idx] = load(offset);
+            nodes[base_idx + 1u64] = load(16u32 + offset);
             let odd: bool8 = (lane % 2u64) == 1u64;
             let lhs: u64 = match swap_odd && odd {
                 true -> base_idx + 1u64,
@@ -348,7 +348,7 @@ machine fill_byte_lanes(
                 true -> base_idx,
                 _ -> base_idx + 1u64
             };
-            nodes[base_idx + 2u64] = binary_node(op, lhs, rhs);
+            nodes[base_idx + 2u64] = binary_node(operation, lhs, rhs);
             let root: u64 = match with_bridge {
                 true -> {
                     nodes[base_idx + 3u64] = bridge_node(|slp|::BYTE_EXTEND_BRIDGE, base_idx + 2u64);
@@ -356,8 +356,8 @@ machine fill_byte_lanes(
                 },
                 _ -> base_idx + 2u64
             };
-            stores[lane] = store_width(root, 32u32 + off, 1u32);
-            fill_byte_lanes(nodes, stores, op, with_bridge, swap_odd, lane + 1u64)
+            stores[lane] = store_width(root, 32u32 + offset, 1u32);
+            fill_byte_lanes(nodes, stores, operation, with_bridge, swap_odd, lane + 1u64)
         },
         _ -> {}
     }
@@ -373,14 +373,14 @@ machine fill_deep_byte_chain(
     transition lane < 16u64 {
         true -> {
             let base_idx: u64 = lane * 9u64;
-            let off: u32 = lane as u32;
+            let offset: u32 = lane as u32;
             // 9 nodes per lane * 16 lanes = 144 nodes (exceeds legacy 128-node cap):
             // ((load(off) & load(16+off)) | (load(48+off) ^ load(64+off))) + byte_extend
-            nodes[base_idx] = load(off);
-            nodes[base_idx + 1u64] = load(16u32 + off);
+            nodes[base_idx] = load(offset);
+            nodes[base_idx + 1u64] = load(16u32 + offset);
             nodes[base_idx + 2u64] = binary_node(|slp|::AND, base_idx, base_idx + 1u64);
-            nodes[base_idx + 3u64] = load(48u32 + off);
-            nodes[base_idx + 4u64] = load(64u32 + off);
+            nodes[base_idx + 3u64] = load(48u32 + offset);
+            nodes[base_idx + 4u64] = load(64u32 + offset);
             nodes[base_idx + 5u64] = binary_node(|slp|::XOR, base_idx + 3u64, base_idx + 4u64);
             let odd: bool8 = (lane % 2u64) == 1u64;
             let lhs: u64 = match odd {
@@ -394,7 +394,7 @@ machine fill_deep_byte_chain(
             nodes[base_idx + 6u64] = binary_node(|slp|::OR, lhs, rhs);
             nodes[base_idx + 7u64] = bridge_node(|slp|::BYTE_EXTEND_BRIDGE, base_idx + 6u64);
             nodes[base_idx + 8u64] = bridge_node(|slp|::BYTE_EXTEND_BRIDGE, base_idx + 7u64);
-            stores[lane] = store_width(base_idx + 8u64, 32u32 + off, 1u32);
+            stores[lane] = store_width(base_idx + 8u64, 32u32 + offset, 1u32);
             fill_deep_byte_chain(nodes, stores, lane + 1u64)
         },
         _ -> {}
@@ -553,12 +553,12 @@ machine fill_half_bridge_lanes(
     transition lane < 8u64 {
         true -> {
             let base_idx: u64 = lane * 4u64;
-            let off: u32 = (lane as u32) * 2u32;
-            nodes[base_idx] = load(off);
-            nodes[base_idx + 1u64] = load(16u32 + off);
+            let offset: u32 = (lane as u32) * 2u32;
+            nodes[base_idx] = load(offset);
+            nodes[base_idx + 1u64] = load(16u32 + offset);
             nodes[base_idx + 2u64] = binary_node(|slp|::ADD, base_idx, base_idx + 1u64);
             nodes[base_idx + 3u64] = bridge_node(|slp|::HALF_EXTEND_BRIDGE, base_idx + 2u64);
-            stores[lane] = store_width(base_idx + 3u64, 32u32 + off, 2u32);
+            stores[lane] = store_width(base_idx + 3u64, 32u32 + offset, 2u32);
             fill_half_bridge_lanes(nodes, stores, lane + 1u64)
         },
         _ -> {}

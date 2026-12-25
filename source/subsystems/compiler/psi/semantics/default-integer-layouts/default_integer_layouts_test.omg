@@ -33,10 +33,10 @@ machine check_case(
     field_align: u64
 )
     crashes? Trap {
-    let s: |dil|::OptionalGeometry = |dil|::standalone_integer_geometry(bits);
-    require_true(s.present && s.geometry.byte_size == size && s.geometry.byte_alignment == standalone_align);
-    let f: |dil|::OptionalGeometry = |dil|::field_integer_geometry(bits);
-    require_true(f.present && f.geometry.byte_size == size && f.geometry.byte_alignment == field_align);
+    let slice: |dil|::OptionalGeometry = |dil|::standalone_integer_geometry(bits);
+    require_true(slice.present && slice.geometry.byte_size == size && slice.geometry.byte_alignment == standalone_align);
+    let field_value: |dil|::OptionalGeometry = |dil|::field_integer_geometry(bits);
+    require_true(field_value.present && field_value.geometry.byte_size == size && field_value.geometry.byte_alignment == field_align);
 }
 
 public machine test_only_closed_host_widths_have_default_storage()

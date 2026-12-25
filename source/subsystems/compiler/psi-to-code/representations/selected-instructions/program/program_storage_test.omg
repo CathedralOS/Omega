@@ -249,26 +249,26 @@ public machine test_selected_functions_dense_ids_and_paged_sharing(
 machine push_payload_bindings(
     edge: @mutable |sc|::SelectedStructuralCaseEdgeHeader,
     payloads: @mutable [|sc|::SelectedCasePayloadBinding],
-    i: u64,
+    index: u64,
     count: u64
 )
-    requires i <= count && count <= payloads.length && count <= 1000u64
+    requires index <= count && count <= payloads.length && count <= 1000u64
     crashes? Trap
-    terminates by count - i {
-    transition i < count {
+    terminates by count - index {
+    transition index < count {
         true -> {
             let binding: |sc|::SelectedCasePayloadBinding = |sc|::SelectedCasePayloadBinding {
-                field_id: i,
-                byte_offset: (i * 8u64) as u32,
+                field_id: index,
+                byte_offset: (index * 8u64) as u32,
                 byte_size: 8u32,
                 transport: |sc|::SelectedCasePayloadTransport {
                     kind: |sc|::TRANSPORT_REGISTERS,
-                    argument_vreg: i as u32,
-                    parameter_vreg: (i + 100u64) as u32
+                    argument_vreg: index as u32,
+                    parameter_vreg: (index + 100u64) as u32
                 }
             };
             require_true(|sc|::case_edge_push_payload_slice(edge, payloads, binding));
-            push_payload_bindings(edge, payloads, i + 1u64, count)
+            push_payload_bindings(edge, payloads, index + 1u64, count)
         },
         _ -> {}
     }
@@ -276,15 +276,15 @@ machine push_payload_bindings(
 
 machine fill_dense_blocks(
     block_ids: @mutable [u32],
-    i: u64,
+    index: u64,
     count: u64
 )
-    requires i <= count && count <= block_ids.length && count <= 1000u64
-    terminates by count - i {
-    transition i < count {
+    requires index <= count && count <= block_ids.length && count <= 1000u64
+    terminates by count - index {
+    transition index < count {
         true -> {
-            block_ids[i] = i as u32;
-            fill_dense_blocks(block_ids, i + 1u64, count)
+            block_ids[index] = index as u32;
+            fill_dense_blocks(block_ids, index + 1u64, count)
         },
         _ -> {}
     }
@@ -292,23 +292,23 @@ machine fill_dense_blocks(
 
 machine fill_dense_vregs(
     vregs: @mutable [|sf|::VRegDescriptor],
-    i: u64,
+    index: u64,
     count: u64
 )
-    requires i <= count && count <= vregs.length && count <= 1000u64
-    terminates by count - i {
-    transition i < count {
+    requires index <= count && count <= vregs.length && count <= 1000u64
+    terminates by count - index {
+    transition index < count {
         true -> {
-            vregs[i] = |sf|::VRegDescriptor {
-                id: i as u32,
+            vregs[index] = |sf|::VRegDescriptor {
+                id: index as u32,
                 origin_kind: |sf|::VREG_ORIGIN_INSTRUCTION,
-                inst_id: i as u32,
+                inst_id: index as u32,
                 place_id: 0u64,
                 byte_offset: 0u32,
                 has_entry_fixed_view: false,
                 has_definition_site: true
             };
-            fill_dense_vregs(vregs, i + 1u64, count)
+            fill_dense_vregs(vregs, index + 1u64, count)
         },
         _ -> {}
     }
@@ -316,15 +316,15 @@ machine fill_dense_vregs(
 
 machine fill_sorted_param_blocks(
     param_blocks: @mutable [|sf|::StructuralBlockParamEntry],
-    i: u64,
+    index: u64,
     count: u64
 )
-    requires i <= count && count <= param_blocks.length && count <= 1000u64
-    terminates by count - i {
-    transition i < count {
+    requires index <= count && count <= param_blocks.length && count <= 1000u64
+    terminates by count - index {
+    transition index < count {
         true -> {
-            param_blocks[i] = |sf|::StructuralBlockParamEntry { block_id: i * 2u64 + 1u64, row_count: i + 1u64 };
-            fill_sorted_param_blocks(param_blocks, i + 1u64, count)
+            param_blocks[index] = |sf|::StructuralBlockParamEntry { block_id: index * 2u64 + 1u64, row_count: index + 1u64 };
+            fill_sorted_param_blocks(param_blocks, index + 1u64, count)
         },
         _ -> {}
     }
@@ -334,50 +334,56 @@ machine push_many_functions(
     tbl: @mutable |sf|::SelectedFunctionsHeader,
     page_metas: @mutable [|sf|::FunctionPageMeta],
     entries: @mutable [|sf|::FunctionSlotRef],
-    i: u64,
+    index: u64,
     count: u64
 )
-    requires i <= count && count <= 1000u64
+    requires index <= count && count <= 1000u64
     crashes? Trap
-    terminates by count - i {
-    transition i < count {
+    terminates by count - index {
+    transition index < count {
         true -> {
-            require_true(|sf|::functions_table_push_slice(tbl, page_metas, entries, 1000u64 + i));
-            push_many_functions(tbl, page_metas, entries, i + 1u64, count)
+            require_true(|sf|::functions_table_push_slice(tbl, page_metas, entries, 1000u64 + index));
+            push_many_functions(tbl, page_metas, entries, index + 1u64, count)
         },
         _ -> {}
     }
 }
 
 machine copy_page_metas(
-    dst: @mutable [|sf|::FunctionPageMeta],
-    src: @[|sf|::FunctionPageMeta],
-    i: u64,
+    destination: @mutable [|sf|::FunctionPageMeta],
+    source: @[|sf|::FunctionPageMeta],
+    index: u64,
     count: u64
 )
-    requires i <= count && count <= dst.length && count <= src.length
-    terminates by count - i {
-    transition i < count {
+    requires index <= count && count <= destination.length && count <= source.length
+    terminates by count - index {
+    transition index < count {
         true -> {
-            dst[i] = |sf|::FunctionPageMeta { page_storage_id: src[i].page_storage_id, len: src[i].len };
-            copy_page_metas(dst, src, i + 1u64, count)
+            destination[index] = |sf|::FunctionPageMeta {
+                page_storage_id: source[index].page_storage_id,
+                len: source[index].len
+            };
+            copy_page_metas(destination, source, index + 1u64, count)
         },
         _ -> {}
     }
 }
 
 machine copy_entries(
-    dst: @mutable [|sf|::FunctionSlotRef],
-    src: @[|sf|::FunctionSlotRef],
-    i: u64,
+    destination: @mutable [|sf|::FunctionSlotRef],
+    source: @[|sf|::FunctionSlotRef],
+    index: u64,
     count: u64
 )
-    requires i <= count && count <= dst.length && count <= src.length
-    terminates by count - i {
-    transition i < count {
+    requires index <= count && count <= destination.length && count <= source.length
+    terminates by count - index {
+    transition index < count {
         true -> {
-            dst[i] = |sf|::FunctionSlotRef { machine_id: src[i].machine_id, storage_id: src[i].storage_id };
-            copy_entries(dst, src, i + 1u64, count)
+            destination[index] = |sf|::FunctionSlotRef {
+                machine_id: source[index].machine_id,
+                storage_id: source[index].storage_id
+            };
+            copy_entries(destination, source, index + 1u64, count)
         },
         _ -> {}
     }

@@ -308,23 +308,23 @@ public machine test_bounds_stable_mergesort_72_and_disjointness_heapsort_48()
     require_true(|cc|::validate_body_decl_contract_disjointness(@body48[..], @sel48[..], @decl24[..], @mutable scratch48[..]) == |cc|::ERR_BODY_CONTRACT_ALIAS);
 
     machine fill_bounds_72(
-        dst: @mutable [|cc|::BoundaryDeclSpec],
-        i: u64
+        destination: @mutable [|cc|::BoundaryDeclSpec],
+        index: u64
     )
-        requires dst.length == 72u64 && i <= 72u64
-        terminates by 72u64 - i {
-        transition i < 72u64 {
+        requires destination.length == 72u64 && index <= 72u64
+        terminates by 72u64 - index {
+        transition index < 72u64 {
             false -> {},
             true -> {
-                let wave: u64 = i / 24u64;
-                let within: u64 = i % 24u64;
+                let wave: u64 = index / 24u64;
+                let within: u64 = index % 24u64;
                 let perm: u64 = (within * 17u64 + wave * 7u64 + 3u64) % 24u64;
                 let id: u64 = perm + 1u64;
                 let hash_val: u64 = match wave == 2u64 {
                     true -> 1000u64 + id,
                     false -> 111u64 + wave
                 };
-                dst[i] = |cc|::BoundaryDeclSpec {
+                destination[index] = |cc|::BoundaryDeclSpec {
                     id: id,
                     has_declaration: true,
                     published_service_ceiling_hash: hash_val,
@@ -334,29 +334,29 @@ public machine test_bounds_stable_mergesort_72_and_disjointness_heapsort_48()
                     published_may_block: false,
                     unconditional_termination: true
                 };
-                fill_bounds_72(dst, i + 1u64)
+                fill_bounds_72(destination, index + 1u64)
             }
         }
     }
 
     machine fill_bounds_36(
-        dst: @mutable [|cc|::BoundaryDeclSpec],
-        i: u64
+        destination: @mutable [|cc|::BoundaryDeclSpec],
+        index: u64
     )
-        requires dst.length == 36u64 && i <= 36u64
-        terminates by 36u64 - i {
-        transition i < 36u64 {
+        requires destination.length == 36u64 && index <= 36u64
+        terminates by 36u64 - index {
+        transition index < 36u64 {
             false -> {},
             true -> {
-                let wave: u64 = i / 12u64;
-                let within: u64 = i % 12u64;
+                let wave: u64 = index / 12u64;
+                let within: u64 = index % 12u64;
                 let perm: u64 = (within * 7u64 + wave * 5u64 + 1u64) % 12u64;
                 let id: u64 = perm + 1u64;
                 let hash_val: u64 = match wave == 2u64 {
                     true -> 1000u64 + id,
                     false -> 222u64 + wave
                 };
-                dst[i] = |cc|::BoundaryDeclSpec {
+                destination[index] = |cc|::BoundaryDeclSpec {
                     id: id,
                     has_declaration: true,
                     published_service_ceiling_hash: hash_val,
@@ -366,23 +366,23 @@ public machine test_bounds_stable_mergesort_72_and_disjointness_heapsort_48()
                     published_may_block: false,
                     unconditional_termination: true
                 };
-                fill_bounds_36(dst, i + 1u64)
+                fill_bounds_36(destination, index + 1u64)
             }
         }
     }
 
     machine fill_b_envs(
-        dst: @mutable [|cc|::BoundaryEnvelopeSpec],
+        destination: @mutable [|cc|::BoundaryEnvelopeSpec],
         count: u64,
-        i: u64
+        index: u64
     )
-        requires count <= dst.length && i <= count && count <= 24u64
-        terminates by count - i {
-        transition i < count {
+        requires count <= destination.length && index <= count && count <= 24u64
+        terminates by count - index {
+        transition index < count {
             false -> {},
             true -> {
-                let id: u64 = i + 1u64;
-                dst[i] = |cc|::BoundaryEnvelopeSpec {
+                let id: u64 = index + 1u64;
+                destination[index] = |cc|::BoundaryEnvelopeSpec {
                     present: true,
                     boundary_id: id,
                     service_reach_hash: 1000u64 + id,
@@ -392,7 +392,7 @@ public machine test_bounds_stable_mergesort_72_and_disjointness_heapsort_48()
                     blocks: false,
                     unconditional_termination: true
                 };
-                fill_b_envs(dst, count, i + 1u64)
+                fill_b_envs(destination, count, index + 1u64)
             }
         }
     }
@@ -401,23 +401,23 @@ public machine test_bounds_stable_mergesort_72_and_disjointness_heapsort_48()
         body: @mutable [u64],
         sel: @mutable [bool8],
         decl: @mutable [u64],
-        i: u64
+        index: u64
     )
-        requires body.length == 48u64 && sel.length == 48u64 && decl.length == 24u64 && i <= 48u64
-        terminates by 48u64 - i {
-        transition i < 48u64 {
+        requires body.length == 48u64 && sel.length == 48u64 && decl.length == 24u64 && index <= 48u64
+        terminates by 48u64 - index {
+        transition index < 48u64 {
             false -> {},
             true -> {
-                let perm: u64 = (i * 29u64 + 11u64) % 48u64;
-                body[i] = 100u64 + perm * 2u64;
-                sel[i] = false;
-                match i < 24u64 {
+                let perm: u64 = (index * 29u64 + 11u64) % 48u64;
+                body[index] = 100u64 + perm * 2u64;
+                sel[index] = false;
+                match index < 24u64 {
                     true -> {
-                        decl[i] = 101u64 + i * 2u64;
+                        decl[index] = 101u64 + index * 2u64;
                     },
                     false -> {}
                 };
-                fill_disjoint_48(body, sel, decl, i + 1u64)
+                fill_disjoint_48(body, sel, decl, index + 1u64)
             }
         }
     }

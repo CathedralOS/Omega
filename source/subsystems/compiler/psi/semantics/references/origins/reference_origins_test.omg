@@ -101,8 +101,8 @@ public machine test_origin_type_split_and_transfers()
         |ro|::ProjStep { kind: |ro|::PROJ_ELEMENT, id: 0u64 }
     ];
 
-    let r1: |ro|::LookupU64 = |ro|::reference_origin_type(@types[..], @fields[..], 4u64, @steps[..], 0u64, 3u64);
-    require_true(r1.found && r1.value == 1u64);
+    let second_value: |ro|::LookupU64 = |ro|::reference_origin_type(@types[..], @fields[..], 4u64, @steps[..], 0u64, 3u64);
+    require_true(second_value.found && second_value.value == 1u64);
 
     // RuntimeIndex rejected by reference_origin_type, accepted by captured_reference_origin_type
     let r2_strict: |ro|::LookupU64 = |ro|::reference_origin_type(@types[..], @fields[..], 4u64, @steps[..], 3u64, 2u64);

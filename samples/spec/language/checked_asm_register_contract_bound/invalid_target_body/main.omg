@@ -63,8 +63,8 @@ X86Exercise satisfies SelectedExercise {
         invokes SelectedBodyCheck
         crashes? Trap {
         SelectedBodyCheck::require_tag(17u64);
-        let val: u32 = bounded_value();
-        96u64 - (val as u64)
+        let value: u32 = bounded_value();
+        96u64 - (value as u64)
     }
 }
 
@@ -113,5 +113,9 @@ asm machine bounded_value(
     ensures result <= 97 {
     mov eax, 97;
     jmp done;
-    asm machine done requires eax <= 97 { ret; }
+
+    asm machine done
+        requires eax <= 97 {
+        ret;
+    }
 }

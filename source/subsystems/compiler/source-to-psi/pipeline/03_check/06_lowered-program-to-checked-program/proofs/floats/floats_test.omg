@@ -103,22 +103,7 @@ public machine test_ieee_order_chain_and_literal_bridges()
     let zb: |io|::BfsNode = zero_bfs();
     mutable edges: [|io|::OrderEdge; 16] = [ze, ze, ze, ze, ze, ze, ze, ze, ze, ze, ze, ze, ze, ze, ze, ze];
     mutable seen: [bool8; 16] = [
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false
+        false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false
     ];
     mutable reached: [|io|::BfsNode; 16] = [zb, zb, zb, zb, zb, zb, zb, zb, zb, zb, zb, zb, zb, zb, zb, zb];
 
@@ -238,22 +223,7 @@ public machine test_ieee_equality_chain_and_refutations()
         ze
     ];
     mutable seen: [bool8; 16] = [
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false
+        false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false
     ];
     mutable reached: [|io|::BfsNode; 16] = [zb, zb, zb, zb, zb, zb, zb, zb, zb, zb, zb, zb, zb, zb, zb, zb];
 
@@ -392,7 +362,7 @@ public machine test_float_meaning_connected_component_bfs()
     mutable queue: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
     mutable out_eqs: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
 
-    let n: u64 = |fm|::collect_connected_meaning_equations(
+    let count: u64 = |fm|::collect_connected_meaning_equations(
         5u64,
         4u64,
         2u64,
@@ -407,7 +377,7 @@ public machine test_float_meaning_connected_component_bfs()
         @mutable queue[..],
         @mutable out_eqs[..]
     );
-    expect(n == 3u64);
+    expect(count == 3u64);
     expect(out_eqs[0u64] == 1u64 && out_eqs[1u64] == 2u64 && out_eqs[2u64] == 3u64);
 }
 
@@ -455,7 +425,7 @@ public machine test_build_meaning_csr_from_incidence_and_bfs()
     mutable queue: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
     mutable out_eqs: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
 
-    let n: u64 = |entrypoints|::collect_connected_meaning_equations(
+    let count: u64 = |entrypoints|::collect_connected_meaning_equations(
         5u64,
         4u64,
         2u64,
@@ -470,7 +440,7 @@ public machine test_build_meaning_csr_from_incidence_and_bfs()
         @mutable queue[..],
         @mutable out_eqs[..]
     );
-    expect(n == 3u64);
+    expect(count == 3u64);
     expect(out_eqs[0u64] == 1u64 && out_eqs[1u64] == 2u64 && out_eqs[2u64] == 3u64);
 
     let d_roots: [u64; 1] = [3u64];
@@ -544,22 +514,7 @@ public machine test_ieee_order_csr_build_and_bfs()
     mutable edge_offsets: [u64; 6] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
     mutable write_cursors: [u64; 5] = [0u64, 0u64, 0u64, 0u64, 0u64];
     mutable seen: [bool8; 16] = [
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false
+        false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false
     ];
     mutable reached: [|io|::BfsNode; 16] = [zb, zb, zb, zb, zb, zb, zb, zb, zb, zb, zb, zb, zb, zb, zb, zb];
 

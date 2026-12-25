@@ -302,8 +302,8 @@ public machine test_domain_projections_unbounded_200_stable_mergesort(
 
     // Domain 0 appears at [0..2) with first publication (1000) before second (2000).
     let d0: |dp|::SymKey = |dp|::SymKey { arena_index: 0u32, generation: 1u32 };
-    let r0: |dp|::DomainRange = |ne|::names_dp_range_for_domain_slice(@edges[..], 200u64, d0);
-    require_true(r0.start == 0u64 && r0.end == 2u64);
+    let first_value: |dp|::DomainRange = |ne|::names_dp_range_for_domain_slice(@edges[..], 200u64, d0);
+    require_true(first_value.start == 0u64 && first_value.end == 2u64);
     require_true(edges[0u64].projection.arena_index == 1000u32 && edges[1u64].projection.arena_index == 2000u32);
 
     // Domain 99 appears at [198..200) with exact stability preserved.
@@ -326,22 +326,22 @@ public machine test_domain_projections_unbounded_200_stable_mergesort(
 
 machine fill_ts_name_pool_200(
     pool: @mutable [u8],
-    idx: u64
+    index: u64
 )
-    requires pool.length == 1000u64 && idx <= 200u64
-    terminates by 200u64 - idx {
-    transition idx < 200u64 {
+    requires pool.length == 1000u64 && index <= 200u64
+    terminates by 200u64 - index {
+    transition index < 200u64 {
         true -> {
-            let base: u64 = idx * 5u64;
-            let hundreds: u8 = (idx / 100u64) as u8;
-            let tens: u8 = ((idx / 10u64) % 10u64) as u8;
-            let ones: u8 = (idx % 10u64) as u8;
+            let base: u64 = index * 5u64;
+            let hundreds: u8 = (index / 100u64) as u8;
+            let tens: u8 = ((index / 10u64) % 10u64) as u8;
+            let ones: u8 = (index % 10u64) as u8;
             pool[base] = 116u8;
             pool[base + 1u64] = 48u8;
             pool[base + 2u64] = 48u8 + hundreds;
             pool[base + 3u64] = 48u8 + tens;
             pool[base + 4u64] = 48u8 + ones;
-            fill_ts_name_pool_200(pool, idx + 1u64)
+            fill_ts_name_pool_200(pool, index + 1u64)
         },
         false -> {}
     }
@@ -349,16 +349,16 @@ machine fill_ts_name_pool_200(
 
 machine fill_ts_batch_240(
     rows: @mutable [|ts|::TemplateSubjectRow],
-    idx: u64
+    index: u64
 )
-    requires rows.length == 240u64 && idx <= 240u64
-    terminates by 240u64 - idx {
-    transition idx < 240u64 {
+    requires rows.length == 240u64 && index <= 240u64
+    terminates by 240u64 - index {
+    transition index < 240u64 {
         true -> {
-            match idx < 200u64 {
+            match index < 200u64 {
                 true -> {
-                    let name_idx: u64 = 199u64 - idx;
-                    rows[idx] = |ts|::TemplateSubjectRow {
+                    let name_idx: u64 = 199u64 - index;
+                    rows[index] = |ts|::TemplateSubjectRow {
                         name_start: (name_idx * 5u64) as u32,
                         name_len: 5u32,
                         subject: |dp|::SymKey { arena_index: (1000u64 + name_idx) as u32, generation: 1u32 }
@@ -366,19 +366,19 @@ machine fill_ts_batch_240(
                 },
                 false -> {
                     // 40 trailing overwrites: name 0 -> invalid symbol, names 1..39 -> generation 2.
-                    let dup_idx: u64 = idx - 200u64;
+                    let dup_idx: u64 = index - 200u64;
                     let subj: |dp|::SymKey = match dup_idx == 0u64 {
                         true -> |dp|::sym_key_invalid(),
                         false -> |dp|::SymKey { arena_index: (2000u64 + dup_idx) as u32, generation: 2u32 }
                     };
-                    rows[idx] = |ts|::TemplateSubjectRow {
+                    rows[index] = |ts|::TemplateSubjectRow {
                         name_start: (dup_idx * 5u64) as u32,
                         name_len: 5u32,
                         subject: subj
                     };
                 }
             };
-            fill_ts_batch_240(rows, idx + 1u64)
+            fill_ts_batch_240(rows, index + 1u64)
         },
         false -> {}
     }
@@ -386,27 +386,27 @@ machine fill_ts_batch_240(
 
 machine verify_ts_200_lookups(
     rows: @[|ts|::TemplateSubjectRow],
-    len: u64,
+    byte_length: u64,
     pool: @[u8],
-    idx: u64
+    index: u64
 ) -> bool8
-    requires len <= rows.length && pool.length == 1000u64 && idx <= 200u64
-    terminates by 200u64 - idx {
-    transition idx < 200u64 {
+    requires byte_length <= rows.length && pool.length == 1000u64 && index <= 200u64
+    terminates by 200u64 - index {
+    transition index < 200u64 {
         false -> true,
         true -> {
-            let base: u64 = idx * 5u64;
-            let got: |ts|::TemplateSubjectLookup = |ne|::names_ts_get_slice(rows, len, pool, @pool[base..base + 5u64]);
-            let ok_row: bool8 = match idx == 0u64 {
+            let base: u64 = index * 5u64;
+            let got: |ts|::TemplateSubjectLookup = |ne|::names_ts_get_slice(rows, byte_length, pool, @pool[base..base + 5u64]);
+            let ok_row: bool8 = match index == 0u64 {
                 true -> got.found && !|dp|::sym_key_is_valid(got.subject),
                 false ->
-                    match idx < 40u64 {
-                        true -> got.found && got.subject.arena_index == (2000u64 + idx) as u32 && got.subject.generation == 2u32,
-                        false -> got.found && got.subject.arena_index == (1000u64 + idx) as u32 && got.subject.generation == 1u32
+                    match index < 40u64 {
+                        true -> got.found && got.subject.arena_index == (2000u64 + index) as u32 && got.subject.generation == 2u32,
+                        false -> got.found && got.subject.arena_index == (1000u64 + index) as u32 && got.subject.generation == 1u32
                     }
             };
             match ok_row {
-                true -> verify_ts_200_lookups(rows, len, pool, idx + 1u64),
+                true -> verify_ts_200_lookups(rows, byte_length, pool, index + 1u64),
                 false -> false
             }
         }
@@ -415,28 +415,28 @@ machine verify_ts_200_lookups(
 
 machine insert_ts_140_reverse(
     rows: @mutable [|ts|::TemplateSubjectRow],
-    len: u64,
+    byte_length: u64,
     pool: @[u8],
     remaining: u64
 ) -> u64
-    requires len <= rows.length && remaining <= 140u64
+    requires byte_length <= rows.length && remaining <= 140u64
     ensures result <= rows.length
     terminates by remaining
     crashes? Trap {
     transition remaining == 0u64 {
-        true -> len,
+        true -> byte_length,
         false -> {
             let name_idx: u64 = remaining - 1u64;
-            let res: |ts|::TemplateSubjectInsertResult = |ne|::names_ts_insert_slice(
+            let outcome: |ts|::TemplateSubjectInsertResult = |ne|::names_ts_insert_slice(
                 rows,
-                len,
+                byte_length,
                 pool,
                 (name_idx * 5u64) as u32,
                 5u32,
                 |dp|::SymKey { arena_index: (3000u64 + name_idx) as u32, generation: 1u32 }
             );
-            require_true(res.ok);
-            insert_ts_140_reverse(rows, res.new_len, pool, name_idx)
+            require_true(outcome.ok);
+            insert_ts_140_reverse(rows, outcome.new_len, pool, name_idx)
         }
     }
 }

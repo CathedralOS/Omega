@@ -112,9 +112,9 @@ machine prepare(
     output.file.has_package_identity = true;
     output.file.package_identity.digest[0] = 1;
     let start: u64 = output.file.source.start;
-    let len: u64 = output.file.source.len;
-    check(start <= pool.length && len <= pool.length - start);
-    let entry: @[u8] = @pool[start..start + len];
+    let byte_length: u64 = output.file.source.len;
+    check(start <= pool.length && byte_length <= pool.length - start);
+    let entry: @[u8] = @pool[start..start + byte_length];
     check(|syntax|::parse_text(entry, @mutable output.workspace.parsed) in |syntax|::ParseResult::Complete);
     match build {
         true -> {
@@ -299,12 +299,12 @@ machine prepare_selected(
     let bindings: [|resolution|::ResolvedPage; 0] = [];
     mutable facts: [|preparation|::PreparedPage; 1];
     let start: u64 = file.source.start;
-    let len: u64 = file.source.len;
+    let byte_length: u64 = file.source.len;
     transition {
-        start > pool.length || len > pool.length - start || pages.length != 1 || binding.source_id != file.source_id.index -> false,
+        start > pool.length || byte_length > pool.length - start || pages.length != 1 || binding.source_id != file.source_id.index -> false,
         !(|preparation|::prepare_with_adapters(@workspace.parsed.roots, binding, @additional[..], @bindings[..], pages, @mutable workspace.resolved, @mutable workspace.typed, @mutable workspace.prepared, @mutable facts[..], requests) in |preparation|::ModuleResult::Complete) ->
             false,
-        !(|lowering|::lower_with_entry(@pool[start..start + len], @workspace.parsed, binding, pool, @additional[..], @bindings[..], pages, @facts[..], @mutable workspace.resolved, @mutable workspace.typed, @mutable workspace.prepared, @mutable workspace.lowered) in |lowering|::ModuleResult::Complete) ->
+        !(|lowering|::lower_with_entry(@pool[start..start + byte_length], @workspace.parsed, binding, pool, @additional[..], @bindings[..], pages, @facts[..], @mutable workspace.resolved, @mutable workspace.typed, @mutable workspace.prepared, @mutable workspace.lowered) in |lowering|::ModuleResult::Complete) ->
             false,
         !|frontend|::load_application_entry(binding, @pages[0], @facts[0], workspace) -> false,
         _ -> |frontend|::check_workspace_lowered(workspace) == true
@@ -335,13 +335,13 @@ machine publish(
     mutable rows: [|policy|::AdmittedTestGroupRow; 2];
     let admitted: |policy|::DeclarationAdmission = run(session, pool, build, product, @mutable rows[..]);
     let start: u64 = product.file.source.start;
-    let len: u64 = product.file.source.len;
+    let byte_length: u64 = product.file.source.len;
     transition {
         admitted.status != |policy|::DECL_OK || group >= admitted.count || group >= rows.length -> |frontend|::ApplicationPublication { .. },
-        rows[group].requirement_symbol_id > 4294967295 || start > pool.length || len > pool.length - start -> |frontend|::ApplicationPublication { .. },
+        rows[group].requirement_symbol_id > 4294967295 || start > pool.length || byte_length > pool.length - start -> |frontend|::ApplicationPublication { .. },
         _ ->
             |frontend|::publish_checked_test(
-                @pool[start..start + len],
+                @pool[start..start + byte_length],
                 @product.binding,
                 rows[group].requirement_symbol_id as u32,
                 symbol,

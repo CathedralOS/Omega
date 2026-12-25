@@ -448,17 +448,17 @@ public machine test_lifecycle_ordering_and_incomplete_result_contracts()
 machine fill_diamond_dag_80(
     types: @mutable [|access_lifecycles|::ViewContentTypeRow],
     fields: @mutable [|access_lifecycles|::ViewContentFieldRow],
-    idx: u64
+    index: u64
 )
-    requires types.length == 80u64 && fields.length == 160u64 && idx <= 80u64
-    terminates by 80u64 - idx {
-    transition idx < 80u64 {
+    requires types.length == 80u64 && fields.length == 160u64 && index <= 80u64
+    terminates by 80u64 - index {
+    transition index < 80u64 {
         false -> {},
         true -> {
-            let tid: u32 = (idx + 1u64) as u32;
-            match idx == 79u64 {
+            let tid: u32 = (index + 1u64) as u32;
+            match index == 79u64 {
                 true -> {
-                    types[idx] = |access_lifecycles|::ViewContentTypeRow {
+                    types[index] = |access_lifecycles|::ViewContentTypeRow {
                         type_id: tid,
                         shape: |access_lifecycles|::VC_SHAPE_PRIMITIVE_INT,
                         is_linear: false,
@@ -471,11 +471,11 @@ machine fill_diamond_dag_80(
                     };
                 },
                 false -> {
-                    let next_tid: u32 = (idx + 2u64) as u32;
-                    let f_off: u64 = idx * 2u64;
+                    let next_tid: u32 = (index + 2u64) as u32;
+                    let f_off: u64 = index * 2u64;
                     // Build a 30-level diamond DAG at indices 49..78 (2^30 paths without memoization!)
                     // and a 49-deep linear chain at indices 0..48 (total depth 80 > 16 and > 64!).
-                    match idx >= 49u64 {
+                    match index >= 49u64 {
                         true -> {
                             fields[f_off] = |access_lifecycles|::ViewContentFieldRow {
                                 is_erased: false,
@@ -487,7 +487,7 @@ machine fill_diamond_dag_80(
                                 field_kind: |access_lifecycles|::VC_FIELD_STRUCTURAL,
                                 nested_type: next_tid
                             };
-                            types[idx] = |access_lifecycles|::ViewContentTypeRow {
+                            types[index] = |access_lifecycles|::ViewContentTypeRow {
                                 type_id: tid,
                                 shape: |access_lifecycles|::VC_SHAPE_RECORD,
                                 is_linear: false,
@@ -500,7 +500,7 @@ machine fill_diamond_dag_80(
                             };
                         },
                         false -> {
-                            types[idx] = |access_lifecycles|::ViewContentTypeRow {
+                            types[index] = |access_lifecycles|::ViewContentTypeRow {
                                 type_id: tid,
                                 shape: |access_lifecycles|::VC_SHAPE_FIXED_ARRAY,
                                 is_linear: false,
@@ -515,7 +515,7 @@ machine fill_diamond_dag_80(
                     };
                 }
             };
-            fill_diamond_dag_80(types, fields, idx + 1u64)
+            fill_diamond_dag_80(types, fields, index + 1u64)
         }
     }
 }

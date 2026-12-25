@@ -337,7 +337,7 @@ public machine test_topological_block_order_with_cycle_fallback(
     let edge_count: [u64; 4] = [1u64, 1u64, 2u64, 0u64];
     let edge_targets: [u64; 4] = [1u64, 2u64, 1u64, 3u64];
     let fallback: [u64; 4] = [0u64, 1u64, 2u64, 3u64];
-    let res: |bosp|::BlockOrderResult = |bosp|::derive_block_order(
+    let outcome: |bosp|::BlockOrderResult = |bosp|::derive_block_order(
         4u64,
         0u64,
         @edge_start[..],
@@ -349,8 +349,8 @@ public machine test_topological_block_order_with_cycle_fallback(
         @mutable bufs.ready[..],
         @mutable bufs.out_order[..]
     );
-    require_ok(res.ok);
-    require_ok(res.count == 4u64);
+    require_ok(outcome.ok);
+    require_ok(outcome.count == 4u64);
     require_ok(bufs.out_order[0u64] == 0u64);
     require_ok(bufs.out_order[1u64] == 1u64);
     require_ok(bufs.out_order[2u64] == 2u64);
@@ -733,29 +733,29 @@ machine fill_reverse_chain_graph(
     edge_count: @mutable [u64],
     edge_targets: @mutable [u64],
     fallback: @mutable [u64],
-    i: u64
+    index: u64
 )
     requires edge_start.length == 72u64 && edge_count.length == 72u64
     requires edge_targets.length == 71u64 && fallback.length == 72u64
-    requires i <= 72u64
-    terminates by 72u64 - i {
-    transition i < 72u64 {
+    requires index <= 72u64
+    terminates by 72u64 - index {
+    transition index < 72u64 {
         false -> {},
         true -> {
-            fallback[i] = 71u64 - i;
-            match i == 0u64 {
+            fallback[index] = 71u64 - index;
+            match index == 0u64 {
                 true -> {
                     edge_start[0u64] = 0u64;
                     edge_count[0u64] = 0u64;
                 },
                 false -> {
-                    let prev: u64 = i - 1u64;
-                    edge_start[i] = prev;
-                    edge_count[i] = 1u64;
+                    let prev: u64 = index - 1u64;
+                    edge_start[index] = prev;
+                    edge_count[index] = 1u64;
                     edge_targets[prev] = prev;
                 }
             };
-            fill_reverse_chain_graph(edge_start, edge_count, edge_targets, fallback, i + 1u64)
+            fill_reverse_chain_graph(edge_start, edge_count, edge_targets, fallback, index + 1u64)
         }
     }
 }
@@ -766,29 +766,29 @@ machine fill_slot_chain(
     edge_kind: @mutable [u8],
     edge_val: @mutable [u64],
     is_anchor: @mutable [bool8],
-    i: u64
+    index: u64
 )
     requires edge_start.length == 72u64 && edge_count.length == 72u64
     requires edge_kind.length == 72u64 && edge_val.length == 72u64 && is_anchor.length == 72u64
-    requires i <= 72u64
-    terminates by 72u64 - i {
-    transition i < 72u64 {
+    requires index <= 72u64
+    terminates by 72u64 - index {
+    transition index < 72u64 {
         false -> {},
         true -> {
-            edge_start[i] = i;
-            edge_count[i] = 1u64;
-            is_anchor[i] = false;
-            match i == 0u64 {
+            edge_start[index] = index;
+            edge_count[index] = 1u64;
+            is_anchor[index] = false;
+            match index == 0u64 {
                 true -> {
                     edge_kind[0u64] = |bosp|::EDGE_INVARIANT;
                     edge_val[0u64] = 777u64;
                 },
                 false -> {
-                    edge_kind[i] = |bosp|::EDGE_BLOCK_SLOT;
-                    edge_val[i] = i - 1u64;
+                    edge_kind[index] = |bosp|::EDGE_BLOCK_SLOT;
+                    edge_val[index] = index - 1u64;
                 }
             };
-            fill_slot_chain(edge_start, edge_count, edge_kind, edge_val, is_anchor, i + 1u64)
+            fill_slot_chain(edge_start, edge_count, edge_kind, edge_val, is_anchor, index + 1u64)
         }
     }
 }

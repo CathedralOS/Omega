@@ -135,9 +135,9 @@ public machine test_registered_build_files_sorted_unique_set()
     let empty: |iq|::PathSlice = |iq|::PathSlice { start: 0u64, len: 0u64 };
 
     mutable files: [|iq|::PathSlice; 4] = [empty, empty, empty, empty];
-    let r1: |iq|::InsertPathResult = |iq|::insert_sorted_build_file(@pool[..], @mutable files[..], 0u64, pz);
-    require_true(r1.inserted && r1.new_len == 1u64);
-    let r2: |iq|::InsertPathResult = |iq|::insert_sorted_build_file(@pool[..], @mutable files[..], r1.new_len, pa);
+    let second_value: |iq|::InsertPathResult = |iq|::insert_sorted_build_file(@pool[..], @mutable files[..], 0u64, pz);
+    require_true(second_value.inserted && second_value.new_len == 1u64);
+    let r2: |iq|::InsertPathResult = |iq|::insert_sorted_build_file(@pool[..], @mutable files[..], second_value.new_len, pa);
     require_true(r2.inserted && r2.new_len == 2u64);
     let r3: |iq|::InsertPathResult = |iq|::insert_sorted_build_file(@pool[..], @mutable files[..], r2.new_len, pm);
     require_true(r3.inserted && r3.new_len == 3u64);
@@ -160,7 +160,7 @@ public machine test_provider_source_queue_and_root_exclusion_cache()
     // Pool: "p2.omg"(0..6) + "p1.omg"(6..12) + "/pkg/b"(12..18) + "/pkg/a"(18..24) + "/pkg/c"(24..30) + "/pkg/m"(30..36)
     let pool: [u8; 36] = "p2.omgp1.omg/pkg/b/pkg/a/pkg/c/pkg/m";
     let p2: |iq|::PathSlice = |iq|::PathSlice { start: 0u64, len: 6u64 };
-    let p1: |iq|::PathSlice = |iq|::PathSlice { start: 6u64, len: 6u64 };
+    let second_param: |iq|::PathSlice = |iq|::PathSlice { start: 6u64, len: 6u64 };
     let root_b: |iq|::PathSlice = |iq|::PathSlice { start: 12u64, len: 6u64 };
     let root_a: |iq|::PathSlice = |iq|::PathSlice { start: 18u64, len: 6u64 };
     let root_c: |iq|::PathSlice = |iq|::PathSlice { start: 24u64, len: 6u64 };
@@ -170,7 +170,7 @@ public machine test_provider_source_queue_and_root_exclusion_cache()
     let empty_state: |iq|::ImportStateEntry = |iq|::ImportStateEntry { key: empty_key, state: 0u8 };
 
     // Provider batch deduplicates duplicate paths across passes and seeds each unique path once in SCOPE_BUILD.
-    let batch1: [|iq|::PathSlice; 3] = [p2, p1, p2];
+    let batch1: [|iq|::PathSlice; 3] = [p2, second_param, p2];
     mutable queued: [|iq|::PathSlice; 4] = [empty_path, empty_path, empty_path, empty_path];
     mutable states: [|iq|::ImportStateEntry; 4] = [empty_state, empty_state, empty_state, empty_state];
     mutable pending: [|iq|::ScopedPathKey; 4] = [empty_key, empty_key, empty_key, empty_key];

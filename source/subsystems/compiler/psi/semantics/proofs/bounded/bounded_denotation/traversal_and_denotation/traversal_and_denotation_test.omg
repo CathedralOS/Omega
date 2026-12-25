@@ -237,14 +237,14 @@ public machine test_lifted_256_cap_proof_dag_4200_nodes()
 
     machine fill_dag(
         nodes: @mutable [|dst|::ProofDagNode],
-        idx: u64
+        index: u64
     )
-        requires nodes.length == 4200u64 && idx <= 4200u64
-        terminates by 4200u64 - idx {
-        transition idx < 4200u64 {
+        requires nodes.length == 4200u64 && index <= 4200u64
+        terminates by 4200u64 - index {
+        transition index < 4200u64 {
             false -> {},
             true -> {
-                match idx == 0u64 {
+                match index == 0u64 {
                     true -> {
                         nodes[0u64] = |dst|::ProofDagNode {
                             rule: |dst|::ProofRuleKind::LeafPrimitive,
@@ -254,7 +254,7 @@ public machine test_lifted_256_cap_proof_dag_4200_nodes()
                         };
                     },
                     false -> {
-                        match idx == 1u64 {
+                        match index == 1u64 {
                             true -> {
                                 nodes[1u64] = |dst|::ProofDagNode {
                                     rule: |dst|::ProofRuleKind::Unary,
@@ -264,17 +264,17 @@ public machine test_lifted_256_cap_proof_dag_4200_nodes()
                                 };
                             },
                             false -> {
-                                nodes[idx] = |dst|::ProofDagNode {
+                                nodes[index] = |dst|::ProofDagNode {
                                     rule: |dst|::ProofRuleKind::Binary,
                                     assumption_index: 0u64,
-                                    child_a: idx - 1u64,
+                                    child_a: index - 1u64,
                                     child_b: 0u64
                                 };
                             }
                         }
                     }
                 };
-                fill_dag(nodes, idx + 1u64)
+                fill_dag(nodes, index + 1u64)
             }
         }
     }
@@ -282,16 +282,16 @@ public machine test_lifted_256_cap_proof_dag_4200_nodes()
     machine clear_visited(
         flags: @mutable [bool8],
         scopes: @mutable [u64],
-        idx: u64
+        index: u64
     )
-        requires flags.length == scopes.length && idx <= flags.length
-        terminates by flags.length - idx {
-        transition idx < flags.length {
+        requires flags.length == scopes.length && index <= flags.length
+        terminates by flags.length - index {
+        transition index < flags.length {
             false -> {},
             true -> {
-                flags[idx] = false;
-                scopes[idx] = 0u64;
-                clear_visited(flags, scopes, idx + 1u64)
+                flags[index] = false;
+                scopes[index] = 0u64;
+                clear_visited(flags, scopes, index + 1u64)
             }
         }
     }

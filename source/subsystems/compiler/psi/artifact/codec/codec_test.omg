@@ -102,25 +102,25 @@ machine sample_psi_id(
 }
 
 machine slices_eq(
-    a: @[u8],
-    b: @[u8]
+    left_slice: @[u8],
+    right_slice: @[u8]
 ) -> bool8 {
-    match a.length == b.length {
-        true -> cmp(a, b, 0u64),
+    match left_slice.length == right_slice.length {
+        true -> cmp(left_slice, right_slice, 0u64),
         _ -> false
     }
 
     machine cmp(
-        a: @[u8],
-        b: @[u8],
-        i: u64
+        left_slice: @[u8],
+        right_slice: @[u8],
+        index: u64
     ) -> bool8
-        requires a.length == b.length && i <= a.length
-        terminates by a.length - i {
-        transition i < a.length {
+        requires left_slice.length == right_slice.length && index <= left_slice.length
+        terminates by left_slice.length - index {
+        transition index < left_slice.length {
             true ->
-                match a[i] == b[i] {
-                    true -> cmp(a, b, i + 1u64),
+                match left_slice[index] == right_slice[index] {
+                    true -> cmp(left_slice, right_slice, index + 1u64),
                     _ -> false
                 },
             _ -> true
@@ -859,13 +859,13 @@ public machine test_inspection_reads_independent_records(
         @mutable bufs.buf_a[..]
     );
     require_ok(artifact.status == |env|::ENV_OK && artifact.written <= 512);
-    let n: u64 = artifact.written;
-    let shape: |env|::EnvelopeDecodeResult = |env|::envelope_decode_within(@bufs.buf_a[0..n], |cm|::default_load_limits());
+    let count: u64 = artifact.written;
+    let shape: |env|::EnvelopeDecodeResult = |env|::envelope_decode_within(@bufs.buf_a[0..count], |cm|::default_load_limits());
     let evidence_at: u64 = shape.slices.pub_evidence_start;
     require_ok(shape.status == |env|::ENV_OK);
     mutable slots: [|prefix|::IdentitySlot; 2];
     require_ok(
-        match |records|::read(@bufs.buf_a[0..n], |cm|::default_load_limits(), @mutable slots[..], @mutable bufs.buf_b[..]) {
+        match |records|::read(@bufs.buf_a[0..count], |cm|::default_load_limits(), @mutable slots[..], @mutable bufs.buf_b[..]) {
             |records|::InspectionRecords::PendingModuleValidation { layout } -> (layout.next_semantic_table == 21 && layout.seal_count == 0),
             _ -> false
         }
@@ -875,7 +875,7 @@ public machine test_inspection_reads_independent_records(
             // A seal count of one has no room even for its two IDs and fingerprint.
             bufs.buf_a[evidence_at + 44] = 1;
             require_ok(
-                match |records|::read(@bufs.buf_a[0..n], |cm|::default_load_limits(), @mutable slots[..], @mutable bufs.buf_b[..]) {
+                match |records|::read(@bufs.buf_a[0..count], |cm|::default_load_limits(), @mutable slots[..], @mutable bufs.buf_b[..]) {
                     |records|::InspectionRecords::InvalidEvidence -> true,
                     _ -> false
                 }
@@ -883,7 +883,7 @@ public machine test_inspection_reads_independent_records(
             bufs.buf_a[evidence_at + 44] = 0;
             bufs.buf_a[evidence_at + 12] = bufs.buf_a[evidence_at + 12] ^ 1u8;
             require_ok(
-                match |records|::read(@bufs.buf_a[0..n], |cm|::default_load_limits(), @mutable slots[..], @mutable bufs.buf_b[..]) {
+                match |records|::read(@bufs.buf_a[0..count], |cm|::default_load_limits(), @mutable slots[..], @mutable bufs.buf_b[..]) {
                     |records|::InspectionRecords::InvalidEvidence -> true,
                     _ -> false
                 }
@@ -1110,12 +1110,16 @@ public machine test_publish_selected_record(
     require_ok(result.ok && result.written > 0 && result.written <= bufs.artifact.length);
     let envelope: |env|::EnvelopeDecodeResult = |env|::envelope_decode_within(@bufs.artifact[..result.written], |cm|::default_load_limits());
     let start: u64 = envelope.slices.semantic_start;
-    let len: u64 = envelope.slices.semantic_len;
-    require_ok(envelope.status == |env|::ENV_OK && start <= bufs.artifact.length && len <= bufs.artifact.length - start);
+    let byte_length: u64 = envelope.slices.semantic_len;
+    require_ok(envelope.status == |env|::ENV_OK && start <= bufs.artifact.length && byte_length <= bufs.artifact.length - start);
     mutable ids: [|prefix|::IdentitySlot; 8192];
     mutable tables: |catalog|::ModuleCatalogTables;
-    let module: |catalog|::SemanticModuleResult = |catalog|::decode_semantic_module(@bufs.artifact[start..start + len], @mutable ids[..], @mutable tables);
-    require_ok(module.status == 0 && module.next == len && module.counts.structural_type_count == 2);
+    let module: |catalog|::SemanticModuleResult = |catalog|::decode_semantic_module(
+        @bufs.artifact[start..start + byte_length],
+        @mutable ids[..],
+        @mutable tables
+    );
+    require_ok(module.status == 0 && module.next == byte_length && module.counts.structural_type_count == 2);
     require_ok(module.counts.native_layout_record_count == 1 && tables.native_layouts[0].record_id == 7);
     require_ok(module.counts.target_layout_application_count == 1 && tables.structural_types[1].header.shape.shape_tag == |stype|::TAG_RECORD_TARGET_LAYOUT);
     require_ok(tables.structural_types[1].header.shape.declares_requires && tables.structural_types[1].clause_count == 1);
@@ -2348,10 +2352,10 @@ public machine test_unit_call_sites(
     )
         crashes? Trap {
         let published: |canon|::CanonicalPublishResult = |canon|::publish_canonical_psiart_v4(@bufs.input, @mutable bufs.scratch, @mutable bufs.artifact[..]);
-        let n: u64 = published.written;
-        require_ok(published.ok && n > 35 && n <= bufs.artifact.length);
+        let total_count: u64 = published.written;
+        require_ok(published.ok && total_count > 35 && total_count <= bufs.artifact.length);
         let inspected: |si|::Inspection = |si|::read_with_arguments(
-            @bufs.artifact[0..n],
+            @bufs.artifact[0..total_count],
             |cm|::default_load_limits(),
             @mutable bufs.parameters[..],
             @mutable bufs.operations[..],
@@ -5266,21 +5270,21 @@ machine contains_slice(
     machine scan(
         haystack: @[u8],
         needle: @[u8],
-        pos: u64,
+        position: u64,
         limit: u64
     ) -> bool8
-        requires pos <= limit, limit <= haystack.length, needle.length <= haystack.length - limit
-        terminates by limit - pos {
-        transition pos <= haystack.length && needle.length <= haystack.length - pos {
+        requires position <= limit, limit <= haystack.length, needle.length <= haystack.length - limit
+        terminates by limit - position {
+        transition position <= haystack.length && needle.length <= haystack.length - position {
             false -> false,
             _ -> {
-                let end: u64 = pos + needle.length;
-                transition slices_eq(@haystack[pos..end], needle) {
+                let end: u64 = position + needle.length;
+                transition slices_eq(@haystack[position..end], needle) {
                     true -> true,
                     _ ->
-                        match pos == limit {
+                        match position == limit {
                             true -> false,
-                            _ -> scan(haystack, needle, pos + 1u64, limit)
+                            _ -> scan(haystack, needle, position + 1u64, limit)
                         }
                 }
             }
@@ -6065,22 +6069,22 @@ public machine test_structural_declaration_limits(
     machine fill(
         input: @mutable |canon|::CanonicalPublishInput,
         names: u64,
-        i: u64
+        index: u64
     )
-        requires i <= 768
-        terminates by 768 - i {
-        transition i < 768 && names < |canon|::CANONICAL_MAX_NAMES {
+        requires index <= 768
+        terminates by 768 - index {
+        transition index < 768 && names < |canon|::CANONICAL_MAX_NAMES {
             false -> {},
             true -> {
                 let name: [u8; 4] = [
                     84u8,
-                    (48 + i / 100) as u8,
-                    (48 + (i / 10) % 10) as u8,
-                    (48 + i % 10) as u8
+                    (48 + index / 100) as u8,
+                    (48 + (index / 10) % 10) as u8,
+                    (48 + index % 10) as u8
                 ];
                 let start: u64 = |canon|::push_name_bytes(input, @name[..]);
                 let wire: |places|::ScalarTypeWire = |places|::ScalarTypeWire { tag: |places|::SCALAR_INTEGER, sub_tag: 2, width_bits: 32, .. };
-                let first: u64 = i * 4;
+                let first: u64 = index * 4;
                 input.structural_fields[first] = |canon|::PublishedStructuralField {
                     id: 1,
                     name_start: names + 2,
@@ -6099,31 +6103,31 @@ public machine test_structural_declaration_limits(
                 };
                 input.structural_fields[first + 2] = input.structural_fields[first];
                 input.structural_fields[first + 3] = input.structural_fields[first + 1];
-                input.structural_cases[i * 2] = |canon|::PublishedStructuralCase {
+                input.structural_cases[index * 2] = |canon|::PublishedStructuralCase {
                     id: 1,
                     name_start: names,
                     name_len: 1,
                     first_field: first,
                     field_count: 2
                 };
-                input.structural_cases[i * 2 + 1] = |canon|::PublishedStructuralCase {
+                input.structural_cases[index * 2 + 1] = |canon|::PublishedStructuralCase {
                     id: 2,
                     name_start: names + 1,
                     name_len: 1,
                     first_field: first + 2,
                     field_count: 2
                 };
-                input.structural_types[i] = |canon|::PublishedStructuralTypeSpec {
-                    id: i + 1,
+                input.structural_types[index] = |canon|::PublishedStructuralTypeSpec {
+                    id: index + 1,
                     name_start: start,
                     name_len: name.length,
                     multiplicity: 1,
                     shape_tag: |stype|::TAG_SUM,
-                    first_case: i * 2,
+                    first_case: index * 2,
                     case_count: 2,
                     ..
                 };
-                fill(input, names, i + 1)
+                fill(input, names, index + 1)
             }
         }
     }
@@ -6198,29 +6202,29 @@ public machine test_constructor_publishes_a_span_at_the_end_of_the_initializer_t
         input: @mutable |canon|::CanonicalPublishInput,
         names: u64,
         first: u64,
-        i: u64
+        index: u64
     )
-        requires i <= 17
-        terminates by 17 - i {
-        let at: u64 = first +| i;
-        transition i < 17 && i < input.structural_fields.length && at < input.record_field_inits.length {
+        requires index <= 17
+        terminates by 17 - index {
+        let at: u64 = first +| index;
+        transition index < 17 && index < input.structural_fields.length && at < input.record_field_inits.length {
             false -> {},
             true -> {
-                input.structural_fields[i] = |canon|::PublishedStructuralField {
-                    id: i + 1,
-                    name_start: names +| i,
+                input.structural_fields[index] = |canon|::PublishedStructuralField {
+                    id: index + 1,
+                    name_start: names +| index,
                     name_len: 1,
                     relevance: |sfield|::TAG_RELEVANCE_RELEVANT,
                     field_type: |canon|::field_type_scalar(|canon|::PublishedScalarSpec { kind: |canon|::SCALAR_KIND_UNSIGNED, width: 64 }),
                     ..
                 };
                 input.record_field_inits[at] = |canon|::PublishedRecordFieldInit {
-                    field_id: i + 1,
+                    field_id: index + 1,
                     value_tag: |sop_enc|::RECORD_FIELD_SCALAR,
                     scalar_value: 1,
                     ..
                 };
-                fill(input, names, first, i + 1)
+                fill(input, names, first, index + 1)
             }
         }
     }
@@ -6402,19 +6406,19 @@ public machine test_canonical_publish_floor_structural_capacity(
         f1: u64,
         f2: u64,
         wire_u32: |places|::ScalarTypeWire,
-        idx: u64,
+        index: u64,
         total: u64
     ) -> bool8
-        requires idx <= total, total <= 48u64
-        terminates by total - idx {
-        transition idx == total {
+        requires index <= total, total <= 48u64
+        terminates by total - index {
+        transition index == total {
             true -> true,
             _ -> {
-                let tens: u8 = (48u64 + (idx / 10u64)) as u8;
-                let ones: u8 = (48u64 + (idx % 10u64)) as u8;
+                let tens: u8 = (48u64 + (index / 10u64)) as u8;
+                let ones: u8 = (48u64 + (index % 10u64)) as u8;
                 let name_bytes: [u8; 8] = [112u8, 107u8, 103u8, 58u8, 58u8, 84u8, tens, ones];
                 let ns: u64 = |canon|::push_name_bytes(input, @name_bytes[..]);
-                let ff: u64 = idx * 3u64;
+                let ff: u64 = index * 3u64;
                 transition ns < |canon|::CANONICAL_MAX_NAMES && ff + 2u64 < |canon|::CANONICAL_MAX_STRUCTURAL_FIELDS {
                     true -> {
                         input.structural_fields[ff] = |canon|::PublishedStructuralField {
@@ -6441,8 +6445,8 @@ public machine test_canonical_publish_floor_structural_capacity(
                             relevance: |sfield|::TAG_RELEVANCE_RELEVANT,
                             field_type: |sfield|::FieldType::Scalar { value: wire_u32 }
                         };
-                        input.structural_types[idx] = |canon|::PublishedStructuralTypeSpec {
-                            id: idx + 1u64,
+                        input.structural_types[index] = |canon|::PublishedStructuralTypeSpec {
+                            id: index + 1u64,
                             name_start: ns,
                             name_len: 8u64,
                             has_type_coordinate: false,
@@ -6462,7 +6466,7 @@ public machine test_canonical_publish_floor_structural_capacity(
                             array_length: 0u64,
                             primitive_scalar: wire_u32
                         };
-                        seed_floor_types(input, f0, f1, f2, wire_u32, idx + 1u64, total)
+                        seed_floor_types(input, f0, f1, f2, wire_u32, index + 1u64, total)
                     },
                     _ -> false
                 }
@@ -6949,17 +6953,17 @@ public machine test_canonical_publish_machine_effects_and_reaches(
     }
 
     machine copy_digest_32(
-        dst: @mutable [u8; 32],
-        src: @[u8],
+        destination: @mutable [u8; 32],
+        source: @[u8],
         start: u64,
-        idx: u64
+        index: u64
     )
-        requires start <= 16317u64, 16349u64 <= src.length, idx <= 32u64
-        terminates by 32u64 - idx {
-        transition idx < 32u64 {
+        requires start <= 16317u64, 16349u64 <= source.length, index <= 32u64
+        terminates by 32u64 - index {
+        transition index < 32u64 {
             true -> {
-                dst[idx] = src[start + idx];
-                copy_digest_32(dst, src, start, idx + 1u64)
+                destination[index] = source[start + index];
+                copy_digest_32(destination, source, start, index + 1u64)
             },
             _ -> {}
         }
@@ -6967,16 +6971,16 @@ public machine test_canonical_publish_machine_effects_and_reaches(
 
     machine digest_eq_32(
         expected: @[u8; 32],
-        src: @[u8],
+        source: @[u8],
         start: u64,
-        idx: u64
+        index: u64
     ) -> bool8
-        requires start <= 16317u64, 16349u64 <= src.length, idx <= 32u64
-        terminates by 32u64 - idx {
+        requires start <= 16317u64, 16349u64 <= source.length, index <= 32u64
+        terminates by 32u64 - index {
         transition {
-            idx == 32u64 -> true,
-            expected[idx] != src[start + idx] -> false,
-            _ -> digest_eq_32(expected, src, start, idx + 1u64)
+            index == 32u64 -> true,
+            expected[index] != source[start + index] -> false,
+            _ -> digest_eq_32(expected, source, start, index + 1u64)
         }
     }
 }
@@ -8718,9 +8722,9 @@ public machine test_checked_interval_arithmetic_evidence(
 )
     satisfies CanonicalPublishSealTests::run
     crashes? Trap {
-    mutable w: |evidence|::Payload;
-    let u: |scalar|::ScalarType = |scalar|::unsigned_type(8);
-    let s: |scalar|::ScalarType = |scalar|::signed_type(8);
+    mutable width: |evidence|::Payload;
+    let unit_value: |scalar|::ScalarType = |scalar|::unsigned_type(8);
+    let slice: |scalar|::ScalarType = |scalar|::signed_type(8);
     let small: |evidence|::OperandFact = |evidence|::OperandFact { has_bounds: true, lo_mag: 1, hi_mag: 4, .. };
     let large: |evidence|::OperandFact = |evidence|::OperandFact { has_bounds: true, lo_mag: 5, hi_mag: 60, .. };
     let signed: |evidence|::OperandFact = |evidence|::OperandFact { has_bounds: true, lo_neg: 1, lo_mag: 32, hi_mag: 31, .. };
@@ -8732,25 +8736,25 @@ public machine test_checked_interval_arithmetic_evidence(
         hi_mag: 2,
         ..
     };
-    check(@mutable w, |sop_enc|::OP_EXACT_INTEGER_ADD, u, small, large);
-    check(@mutable w, |sop_enc|::OP_EXACT_INTEGER_SUBTRACT, u, large, small);
-    check(@mutable w, |sop_enc|::OP_EXACT_INTEGER_MULTIPLY, u, small, large);
-    check(@mutable w, |sop_enc|::OP_EXACT_INTEGER_ADD, s, signed, small);
-    check(@mutable w, |sop_enc|::OP_EXACT_INTEGER_SUBTRACT, s, signed, negative);
-    check(@mutable w, |sop_enc|::OP_EXACT_INTEGER_MULTIPLY, s, signed, small);
+    check(@mutable width, |sop_enc|::OP_EXACT_INTEGER_ADD, unit_value, small, large);
+    check(@mutable width, |sop_enc|::OP_EXACT_INTEGER_SUBTRACT, unit_value, large, small);
+    check(@mutable width, |sop_enc|::OP_EXACT_INTEGER_MULTIPLY, unit_value, small, large);
+    check(@mutable width, |sop_enc|::OP_EXACT_INTEGER_ADD, slice, signed, small);
+    check(@mutable width, |sop_enc|::OP_EXACT_INTEGER_SUBTRACT, slice, signed, negative);
+    check(@mutable width, |sop_enc|::OP_EXACT_INTEGER_MULTIPLY, slice, signed, small);
     // The intervals overlap. Only a comparison with this minuend proves the difference.
     mutable guarded: |evidence|::OperandFact = small;
     guarded.at_most_value = 1;
-    check(@mutable w, |sop_enc|::OP_EXACT_INTEGER_SUBTRACT, u, small, guarded);
-    require_ok(!|evidence|::encode(@mutable w, 1, |sop_enc|::OP_EXACT_INTEGER_SUBTRACT, u, 3, 2, small, guarded));
-    require_ok(!|evidence|::encode(@mutable w, 1, |sop_enc|::OP_EXACT_INTEGER_SUBTRACT, u, 1, 2, guarded, small));
+    check(@mutable width, |sop_enc|::OP_EXACT_INTEGER_SUBTRACT, unit_value, small, guarded);
+    require_ok(!|evidence|::encode(@mutable width, 1, |sop_enc|::OP_EXACT_INTEGER_SUBTRACT, unit_value, 3, 2, small, guarded));
+    require_ok(!|evidence|::encode(@mutable width, 1, |sop_enc|::OP_EXACT_INTEGER_SUBTRACT, unit_value, 1, 2, guarded, small));
     mutable impossible: |evidence|::OperandFact = large;
     impossible.at_most_value = 1;
-    require_ok(!|evidence|::encode(@mutable w, 1, |sop_enc|::OP_EXACT_INTEGER_SUBTRACT, u, 1, 2, small, impossible));
+    require_ok(!|evidence|::encode(@mutable width, 1, |sop_enc|::OP_EXACT_INTEGER_SUBTRACT, unit_value, 1, 2, small, impossible));
     // The minimum times the negative minimum is +128. Other corners fit.
-    require_ok(!|evidence|::encode(@mutable w, 1, |sop_enc|::OP_EXACT_INTEGER_MULTIPLY, s, 1, 2, signed, negative));
-    require_ok(!|evidence|::encode(@mutable w, 1, |sop_enc|::OP_EXACT_INTEGER_SUBTRACT, u, 1, 2, small, large));
-    require_ok(!|evidence|::encode(@mutable w, 1, |sop_enc|::OP_EXACT_INTEGER_ADD, u, 1, 1, small, large));
+    require_ok(!|evidence|::encode(@mutable width, 1, |sop_enc|::OP_EXACT_INTEGER_MULTIPLY, slice, 1, 2, signed, negative));
+    require_ok(!|evidence|::encode(@mutable width, 1, |sop_enc|::OP_EXACT_INTEGER_SUBTRACT, unit_value, 1, 2, small, large));
+    require_ok(!|evidence|::encode(@mutable width, 1, |sop_enc|::OP_EXACT_INTEGER_ADD, unit_value, 1, 1, small, large));
 
     machine check(
         out: @mutable |evidence|::Payload,
@@ -8776,39 +8780,105 @@ public machine test_arithmetic_evidence_matches_rust(
 )
     satisfies CanonicalPublishSealTests::run
     crashes? Trap {
-    let u: |scalar|::ScalarType = |scalar|::unsigned_type(64);
-    let i: |scalar|::ScalarType = |scalar|::signed_type(64);
-    let a: |evidence|::OperandFact = |evidence|::OperandFact { is_const: true, lo_mag: 23, .. };
+    let unit_value: |scalar|::ScalarType = |scalar|::unsigned_type(64);
+    let index: |scalar|::ScalarType = |scalar|::signed_type(64);
+    let first: |evidence|::OperandFact = |evidence|::OperandFact { is_const: true, lo_mag: 23, .. };
     let seven: |evidence|::OperandFact = |evidence|::OperandFact { is_const: true, lo_mag: 7, .. };
     let negative: |evidence|::OperandFact = |evidence|::OperandFact { is_const: true, lo_neg: 1, lo_mag: 7, .. };
     let max: |evidence|::OperandFact = |evidence|::OperandFact { is_const: true, lo_mag: 18446744073709551615u64, .. };
     let min: |evidence|::OperandFact = |evidence|::OperandFact { is_const: true, lo_neg: 1, lo_mag: 9223372036854775808u64, .. };
     |canon|::reset_publish_input(@mutable bufs.input);
-    check(@mutable bufs.input, 1, |sop_enc|::OP_EXACT_INTEGER_ADD, u, 1, a, seven, 451, 9223276448136823146u64);
-    check(@mutable bufs.input, 2, |sop_enc|::OP_EXACT_INTEGER_SUBTRACT, u, 1, a, seven, 451, 12524901959296900990u64);
-    check(@mutable bufs.input, 3, |sop_enc|::OP_EXACT_INTEGER_MULTIPLY, u, 1, a, seven, 451, 2583538498360938426u64);
-    check(@mutable bufs.input, 4, |sop_enc|::OP_EXACT_INTEGER_SUBTRACT, u, 2, a, a, 34, 15047535961475917236u64);
-    check(@mutable bufs.input, 5, |sop_enc|::OP_EXACT_INTEGER_ADD, u, 2, a, a, 344, 11553421212183148423u64);
+    check(@mutable bufs.input, 1, |sop_enc|::OP_EXACT_INTEGER_ADD, unit_value, 1, first, seven, 451, 9223276448136823146u64);
+    check(@mutable bufs.input, 2, |sop_enc|::OP_EXACT_INTEGER_SUBTRACT, unit_value, 1, first, seven, 451, 12524901959296900990u64);
+    check(@mutable bufs.input, 3, |sop_enc|::OP_EXACT_INTEGER_MULTIPLY, unit_value, 1, first, seven, 451, 2583538498360938426u64);
+    check(@mutable bufs.input, 4, |sop_enc|::OP_EXACT_INTEGER_SUBTRACT, unit_value, 2, first, first, 34, 15047535961475917236u64);
+    check(@mutable bufs.input, 5, |sop_enc|::OP_EXACT_INTEGER_ADD, unit_value, 2, first, first, 344, 11553421212183148423u64);
     |canon|::reset_publish_input(@mutable bufs.input);
-    check(@mutable bufs.input, 1, |sop_enc|::OP_EXACT_INTEGER_ADD, i, 1, a, negative, 945, 9762898700873984586u64);
-    check(@mutable bufs.input, 2, |sop_enc|::OP_EXACT_INTEGER_SUBTRACT, i, 1, a, negative, 945, 6147383507487784349u64);
-    check(@mutable bufs.input, 3, |sop_enc|::OP_EXACT_INTEGER_MULTIPLY, i, 1, a, negative, 945, 9155546062212073440u64);
-    check(@mutable bufs.input, 4, |sop_enc|::OP_EXACT_INTEGER_SUBTRACT, i, 2, a, a, 34, 15047535961475917236u64);
-    check(@mutable bufs.input, 5, |sop_enc|::OP_EXACT_INTEGER_ADD, i, 2, a, a, 778, 11203397153196544913u64);
+    check(@mutable bufs.input, 1, |sop_enc|::OP_EXACT_INTEGER_ADD, index, 1, first, negative, 945, 9762898700873984586u64);
+    check(@mutable bufs.input, 2, |sop_enc|::OP_EXACT_INTEGER_SUBTRACT, index, 1, first, negative, 945, 6147383507487784349u64);
+    check(@mutable bufs.input, 3, |sop_enc|::OP_EXACT_INTEGER_MULTIPLY, index, 1, first, negative, 945, 9155546062212073440u64);
+    check(@mutable bufs.input, 4, |sop_enc|::OP_EXACT_INTEGER_SUBTRACT, index, 2, first, first, 34, 15047535961475917236u64);
+    check(@mutable bufs.input, 5, |sop_enc|::OP_EXACT_INTEGER_ADD, index, 2, first, first, 778, 11203397153196544913u64);
     |canon|::reset_publish_input(@mutable bufs.input);
 
-    require_ok(!|canon|::canonical_push_safety_int_seal_with_facts(@mutable bufs.input, 1, 1, |sop_enc|::OP_EXACT_INTEGER_ADD, 2, 1, u, u, max, seven));
-    require_ok(!|canon|::canonical_push_safety_int_seal_with_facts(@mutable bufs.input, 1, 1, |sop_enc|::OP_EXACT_INTEGER_SUBTRACT, 2, 1, u, u, seven, a));
-    require_ok(!|canon|::canonical_push_safety_int_seal_with_facts(@mutable bufs.input, 1, 1, |sop_enc|::OP_EXACT_INTEGER_MULTIPLY, 2, 1, u, u, max, max));
-    require_ok(!|canon|::canonical_push_safety_int_seal_with_facts(@mutable bufs.input, 1, 1, |sop_enc|::OP_EXACT_INTEGER_ADD, 2, 1, i, i, min, negative));
-    require_ok(!|canon|::canonical_push_safety_int_seal_with_facts(@mutable bufs.input, 1, 1, |sop_enc|::OP_EXACT_INTEGER_ADD, 2, 2, u, u, seven, a));
-    require_ok(!|canon|::canonical_push_safety_int_seal_with_facts(@mutable bufs.input, 1, 1, |sop_enc|::OP_EXACT_INTEGER_ADD, 2, 1, i, u, seven, a));
+    require_ok(!|canon|::canonical_push_safety_int_seal_with_facts(
+        @mutable bufs.input,
+        1,
+        1,
+        |sop_enc|::OP_EXACT_INTEGER_ADD,
+        2,
+        1,
+        unit_value,
+        unit_value,
+        max,
+        seven
+    ));
+    require_ok(!|canon|::canonical_push_safety_int_seal_with_facts(
+        @mutable bufs.input,
+        1,
+        1,
+        |sop_enc|::OP_EXACT_INTEGER_SUBTRACT,
+        2,
+        1,
+        unit_value,
+        unit_value,
+        seven,
+        first
+    ));
+    require_ok(!|canon|::canonical_push_safety_int_seal_with_facts(
+        @mutable bufs.input,
+        1,
+        1,
+        |sop_enc|::OP_EXACT_INTEGER_MULTIPLY,
+        2,
+        1,
+        unit_value,
+        unit_value,
+        max,
+        max
+    ));
+    require_ok(!|canon|::canonical_push_safety_int_seal_with_facts(
+        @mutable bufs.input,
+        1,
+        1,
+        |sop_enc|::OP_EXACT_INTEGER_ADD,
+        2,
+        1,
+        index,
+        index,
+        min,
+        negative
+    ));
+    require_ok(!|canon|::canonical_push_safety_int_seal_with_facts(
+        @mutable bufs.input,
+        1,
+        1,
+        |sop_enc|::OP_EXACT_INTEGER_ADD,
+        2,
+        2,
+        unit_value,
+        unit_value,
+        seven,
+        first
+    ));
+    require_ok(!|canon|::canonical_push_safety_int_seal_with_facts(
+        @mutable bufs.input,
+        1,
+        1,
+        |sop_enc|::OP_EXACT_INTEGER_ADD,
+        2,
+        1,
+        index,
+        unit_value,
+        seven,
+        first
+    ));
     require_ok(bufs.input.evidence_seal_count == 0 && bufs.input.evidence_payload_len == 0);
 
     machine check(
         input: @mutable |canon|::CanonicalPublishInput,
         obligation: u64,
-        op: u8,
+        op_entry: u8,
         ty: |scalar|::ScalarType,
         rhs: u64,
         left: |evidence|::OperandFact,
@@ -8818,7 +8888,7 @@ public machine test_arithmetic_evidence_matches_rust(
     )
         crashes? Trap {
         let start: u64 = input.evidence_payload_len;
-        require_ok(|canon|::canonical_push_safety_int_seal_with_facts(input, 1, obligation, op, 2, rhs, ty, ty, left, right));
+        require_ok(|canon|::canonical_push_safety_int_seal_with_facts(input, 1, obligation, op_entry, 2, rhs, ty, ty, left, right));
         let end: u64 = input.evidence_payload_len;
         transition {
             start > end || end > input.evidence_payload_bytes.length -> {
@@ -8853,40 +8923,40 @@ public machine test_shift_and_index_goals(
 )
     satisfies CanonicalPublishSealTests::run
     crashes? Trap {
-    let u: |scalar|::ScalarType = |scalar|::unsigned_type(64);
-    let i: |scalar|::ScalarType = |scalar|::signed_type(32);
+    let unit_value: |scalar|::ScalarType = |scalar|::unsigned_type(64);
+    let index: |scalar|::ScalarType = |scalar|::signed_type(32);
     let small: |scalar|::ScalarType = |scalar|::signed_type(8);
-    let a: |evidence|::OperandFact = |evidence|::OperandFact { is_const: true, lo_mag: 23, .. };
-    let b: |evidence|::OperandFact = |evidence|::OperandFact { is_const: true, lo_mag: 7, .. };
-    let x: |evidence|::OperandFact = |evidence|::OperandFact { is_const: true, lo_neg: 1, lo_mag: 13, .. };
-    let y: |evidence|::OperandFact = |evidence|::OperandFact { is_const: true, lo_mag: 4, .. };
+    let first: |evidence|::OperandFact = |evidence|::OperandFact { is_const: true, lo_mag: 23, .. };
+    let second: |evidence|::OperandFact = |evidence|::OperandFact { is_const: true, lo_mag: 7, .. };
+    let first_value: |evidence|::OperandFact = |evidence|::OperandFact { is_const: true, lo_neg: 1, lo_mag: 13, .. };
+    let second_value: |evidence|::OperandFact = |evidence|::OperandFact { is_const: true, lo_mag: 4, .. };
     let unknown: |evidence|::OperandFact = |evidence|::OperandFact { .. };
     let left: u8 = |sop_enc|::OP_EXACT_INTEGER_SHIFT_LEFT;
     let right: u8 = |sop_enc|::OP_EXACT_INTEGER_SHIFT_RIGHT;
     |canon|::reset_publish_input(@mutable bufs.input);
-    check(@mutable bufs.input, 1, right, u, u, a, b, 47, 1593204714321976636u64);
-    check(@mutable bufs.input, 2, left, u, u, a, b, 120, 5972924572643455117u64);
-    check(@mutable bufs.input, 3, right, i, small, x, y, 103, 4396062970710941263u64);
-    check(@mutable bufs.input, 4, left, i, small, x, y, 231, 5104888061487276681u64);
+    check(@mutable bufs.input, 1, right, unit_value, unit_value, first, second, 47, 1593204714321976636u64);
+    check(@mutable bufs.input, 2, left, unit_value, unit_value, first, second, 120, 5972924572643455117u64);
+    check(@mutable bufs.input, 3, right, index, small, first_value, second_value, 103, 4396062970710941263u64);
+    check(@mutable bufs.input, 4, left, index, small, first_value, second_value, 231, 5104888061487276681u64);
     |canon|::reset_publish_input(@mutable bufs.input);
-    require_ok(!|canon|::canonical_push_safety_int_seal_with_facts(@mutable bufs.input, 1, 1, right, 2, 1, i, small, x, x));
-    require_ok(!|canon|::canonical_push_safety_int_seal_with_facts(@mutable bufs.input, 1, 1, left, 2, 1, small, small, a, y));
-    require_ok(!|canon|::canonical_push_safety_int_seal_with_facts(@mutable bufs.input, 1, 1, left, 2, 1, u, u, unknown, b));
-    require_ok(!|canon|::canonical_push_safety_int_seal_with_facts(@mutable bufs.input, 1, 1, right, 2, 1, small, small, a, a));
-    require_ok(!|canon|::canonical_push_runtime_index_seal_with_facts(@mutable bufs.input, 1, 1, 1, u, 7, b));
-    require_ok(!|canon|::canonical_push_runtime_index_seal_with_facts(@mutable bufs.input, 1, 1, 1, small, 128, x));
+    require_ok(!|canon|::canonical_push_safety_int_seal_with_facts(@mutable bufs.input, 1, 1, right, 2, 1, index, small, first_value, first_value));
+    require_ok(!|canon|::canonical_push_safety_int_seal_with_facts(@mutable bufs.input, 1, 1, left, 2, 1, small, small, first, second_value));
+    require_ok(!|canon|::canonical_push_safety_int_seal_with_facts(@mutable bufs.input, 1, 1, left, 2, 1, unit_value, unit_value, unknown, second));
+    require_ok(!|canon|::canonical_push_safety_int_seal_with_facts(@mutable bufs.input, 1, 1, right, 2, 1, small, small, first, first));
+    require_ok(!|canon|::canonical_push_runtime_index_seal_with_facts(@mutable bufs.input, 1, 1, 1, unit_value, 7, second));
+    require_ok(!|canon|::canonical_push_runtime_index_seal_with_facts(@mutable bufs.input, 1, 1, 1, small, 128, first_value));
     require_ok(bufs.input.evidence_seal_count == 0 && bufs.input.evidence_payload_len == 0);
     // A u6 count fits u64. Every u8 index fits extent 256.
-    require_ok(|canon|::canonical_push_safety_int_seal(@mutable bufs.input, 1, 1, right, 2, 1, u, |scalar|::unsigned_type(6)));
+    require_ok(|canon|::canonical_push_safety_int_seal(@mutable bufs.input, 1, 1, right, 2, 1, unit_value, |scalar|::unsigned_type(6)));
     require_ok(|canon|::canonical_push_runtime_index_seal(@mutable bufs.input, 1, 2, 1, |scalar|::unsigned_type(8), 256));
-    require_ok(|canon|::canonical_push_runtime_index_seal_with_facts(@mutable bufs.input, 1, 3, 1, small, 5, y));
+    require_ok(|canon|::canonical_push_runtime_index_seal_with_facts(@mutable bufs.input, 1, 3, 1, small, 5, second_value));
 
     // Rust choose(index, a: [u8; 7]) requires index < 7, with
     // 0 <= index for the signed carrier. The same goal applies to a
     // checked interval and an index supplied by a literal definition.
     let range: |evidence|::OperandFact = |evidence|::OperandFact { has_bounds: true, hi_mag: 6, .. };
-    check_index(@mutable bufs.input, 4, u, range, 47, 4456360001075896785u64);
-    check_index(@mutable bufs.input, 5, small, y, 103, 8331884759260043382u64);
+    check_index(@mutable bufs.input, 4, unit_value, range, 47, 4456360001075896785u64);
+    check_index(@mutable bufs.input, 5, small, second_value, 103, 8331884759260043382u64);
 
     machine check_index(
         input: @mutable |canon|::CanonicalPublishInput,
@@ -8905,17 +8975,17 @@ public machine test_shift_and_index_goals(
     machine check(
         input: @mutable |canon|::CanonicalPublishInput,
         id: u64,
-        op: u8,
+        op_entry: u8,
         ty: |scalar|::ScalarType,
         ct: |scalar|::ScalarType,
-        x: |evidence|::OperandFact,
-        y: |evidence|::OperandFact,
+        first_value: |evidence|::OperandFact,
+        second_value: |evidence|::OperandFact,
         size: u64,
         expected: u64
     )
         crashes? Trap {
         let start: u64 = input.evidence_payload_len;
-        require_ok(|canon|::canonical_push_safety_int_seal_with_facts(input, 1, id, op, 2, 1, ty, ct, x, y));
+        require_ok(|canon|::canonical_push_safety_int_seal_with_facts(input, 1, id, op_entry, 2, 1, ty, ct, first_value, second_value));
         check_goal(input, start, size, expected);
     }
 
@@ -8946,8 +9016,8 @@ public machine test_division_goal_matches_rust_and_requires_a_witness(
 )
     satisfies CanonicalPublishSealTests::run
     crashes? Trap {
-    let u: |scalar|::ScalarType = |scalar|::unsigned_type(64);
-    let i: |scalar|::ScalarType = |scalar|::signed_type(64);
+    let unit_value: |scalar|::ScalarType = |scalar|::unsigned_type(64);
+    let entry_index: |scalar|::ScalarType = |scalar|::signed_type(64);
     let unknown: |evidence|::OperandFact = |canon|::operand_fact_unknown();
     let seven: |evidence|::OperandFact = |evidence|::OperandFact { is_const: true, lo_mag: 7, .. };
     let negative: |evidence|::OperandFact = |evidence|::OperandFact { is_const: true, lo_neg: 1, lo_mag: 7, .. };
@@ -8955,14 +9025,36 @@ public machine test_division_goal_matches_rust_and_requires_a_witness(
     let minus_one: |evidence|::OperandFact = |evidence|::OperandFact { is_const: true, lo_neg: 1, lo_mag: 1, .. };
     let minimum: |evidence|::OperandFact = |evidence|::OperandFact { is_const: true, lo_neg: 1, lo_mag: 9223372036854775808u64, .. };
     |canon|::reset_publish_input(@mutable bufs.input);
-    require_ok(|canon|::canonical_push_safety_int_seal_with_facts(@mutable bufs.input, 2, 1, |sop_enc|::OP_EXACT_INTEGER_DIVIDE, 1, 3, u, u, unknown, seven));
+    require_ok(|canon|::canonical_push_safety_int_seal_with_facts(
+        @mutable bufs.input,
+        2,
+        1,
+        |sop_enc|::OP_EXACT_INTEGER_DIVIDE,
+        1,
+        3,
+        unit_value,
+        unit_value,
+        unknown,
+        seven
+    ));
     expect_goal(
         @bufs.input.evidence_payload_bytes[..],
         "\x01\x00\x00\x00\x06\x01\x00\x00\x00\x03\x02\x40\x00\x02\x01\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x01\x00\x00\x00\x01\x03\x00\x00\x00\x00\x00\x00\x00\x02\x02\x40\x00",
         0
     );
     |canon|::reset_publish_input(@mutable bufs.input);
-    require_ok(|canon|::canonical_push_safety_int_seal_with_facts(@mutable bufs.input, 2, 1, |sop_enc|::OP_EXACT_INTEGER_DIVIDE, 1, 3, i, i, unknown, negative));
+    require_ok(|canon|::canonical_push_safety_int_seal_with_facts(
+        @mutable bufs.input,
+        2,
+        1,
+        |sop_enc|::OP_EXACT_INTEGER_DIVIDE,
+        1,
+        3,
+        entry_index,
+        entry_index,
+        unknown,
+        negative
+    ));
     expect_goal(
         @bufs.input.evidence_payload_bytes[..],
         "\x06\x00\x00\x00\x06\x01\x00\x00\x00\x01\x03\x00\x00\x00\x00\x00\x00\x00\x02\x01\x40\x00\x01\x00\x00\x00\x03\x01\x40\x00\x01\xfe\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\x06\x01\x00\x00\x00\x03\x01\x40\x00\x01\x01\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x01\x00\x00\x00\x01\x03\x00\x00\x00\x00\x00\x00\x00\x02\x01\x40\x00\x06\x01\x00\x00\x00\x01\x03\x00\x00\x00\x00\x00\x00\x00\x02\x01\x40\x00\x01\x00\x00\x00\x03\x01\x40\x00\x01\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\x06\x01\x00\x00\x00\x03\x01\x40\x00\x01\x01\x00\x00\x00\x00\x00\x00\x80\xff\xff\xff\xff\xff\xff\xff\xff\x01\x00\x00\x00\x01\x01\x00\x00\x00\x00\x00\x00\x00\x02\x01\x40\x00\x07\x02\x00\x00\x00\x02\x00\x00\x00\x03\x00\x00\x00\x0a\x03\x00\x00\x00\x00\x00\x00\x00\x01\x00\x00\x00\x04\x00\x00\x00",
@@ -8977,8 +9069,8 @@ public machine test_division_goal_matches_rust_and_requires_a_witness(
         |sop_enc|::OP_EXACT_INTEGER_DIVIDE,
         1,
         3,
-        i,
-        i,
+        entry_index,
+        entry_index,
         unknown,
         minus_one
     ));
@@ -8989,16 +9081,49 @@ public machine test_division_goal_matches_rust_and_requires_a_witness(
         |sop_enc|::OP_EXACT_INTEGER_REMAINDER,
         1,
         3,
-        i,
-        i,
+        entry_index,
+        entry_index,
         minimum,
         minus_one
     ));
-    require_ok(!|canon|::canonical_push_safety_int_seal_with_facts(@mutable bufs.input, 2, 1, |sop_enc|::OP_WRAPPING_INTEGER_DIVIDE, 1, 3, i, i, seven, zero));
-    require_ok(!|canon|::canonical_push_safety_int_seal_with_facts(@mutable bufs.input, 2, 1, |sop_enc|::OP_EXACT_INTEGER_DIVIDE, 1, 3, i, u, seven, seven));
-    require_ok(!|canon|::canonical_push_safety_int_seal_with_facts(@mutable bufs.input, 2, 1, 255, 1, 3, i, i, seven, seven));
+    require_ok(!|canon|::canonical_push_safety_int_seal_with_facts(
+        @mutable bufs.input,
+        2,
+        1,
+        |sop_enc|::OP_WRAPPING_INTEGER_DIVIDE,
+        1,
+        3,
+        entry_index,
+        entry_index,
+        seven,
+        zero
+    ));
+    require_ok(!|canon|::canonical_push_safety_int_seal_with_facts(
+        @mutable bufs.input,
+        2,
+        1,
+        |sop_enc|::OP_EXACT_INTEGER_DIVIDE,
+        1,
+        3,
+        entry_index,
+        unit_value,
+        seven,
+        seven
+    ));
+    require_ok(!|canon|::canonical_push_safety_int_seal_with_facts(@mutable bufs.input, 2, 1, 255, 1, 3, entry_index, entry_index, seven, seven));
     require_ok(bufs.input.evidence_seal_count == 0 && bufs.input.evidence_payload_len == 0);
-    require_ok(|canon|::canonical_push_safety_int_seal_with_facts(@mutable bufs.input, 2, 1, |sop_enc|::OP_EXACT_INTEGER_REMAINDER, 1, 3, i, i, zero, minus_one));
+    require_ok(|canon|::canonical_push_safety_int_seal_with_facts(
+        @mutable bufs.input,
+        2,
+        1,
+        |sop_enc|::OP_EXACT_INTEGER_REMAINDER,
+        1,
+        3,
+        entry_index,
+        entry_index,
+        zero,
+        minus_one
+    ));
     require_ok(|canon|::canonical_push_safety_int_seal_with_facts(
         @mutable bufs.input,
         2,
@@ -9006,8 +9131,8 @@ public machine test_division_goal_matches_rust_and_requires_a_witness(
         |sop_enc|::OP_WRAPPING_INTEGER_DIVIDE,
         1,
         3,
-        i,
-        i,
+        entry_index,
+        entry_index,
         minimum,
         minus_one
     ));
@@ -9418,25 +9543,25 @@ public machine test_exact_cast_evidence(
 )
     satisfies CanonicalPublishSealTests::run
     crashes? Trap {
-    let i: |scalar|::ScalarType = |scalar|::signed_type(32);
-    let u: |scalar|::ScalarType = |scalar|::unsigned_type(64);
+    let index: |scalar|::ScalarType = |scalar|::signed_type(32);
+    let unit_value: |scalar|::ScalarType = |scalar|::unsigned_type(64);
     let small: |scalar|::ScalarType = |scalar|::signed_type(8);
     let positive: |evidence|::OperandFact = |evidence|::OperandFact { has_bounds: true, hi_mag: 16, .. };
     let mixed: |evidence|::OperandFact = |evidence|::OperandFact { has_bounds: true, lo_neg: 1, lo_mag: 128, hi_mag: 127, .. };
     let literal: |evidence|::OperandFact = |evidence|::OperandFact { is_const: true, lo_neg: 1, lo_mag: 128, .. };
-    check(i, u, positive, 43, 17050572665521069093u64);
-    check(u, small, positive, 43, 408003705415206363u64);
-    check(i, small, mixed, 95, 4850746770337512u64);
-    check(i, small, literal, 95, 4850746770337512u64);
+    check(index, unit_value, positive, 43, 17050572665521069093u64);
+    check(unit_value, small, positive, 43, 408003705415206363u64);
+    check(index, small, mixed, 95, 4850746770337512u64);
+    check(index, small, literal, 95, 4850746770337512u64);
     let high: |evidence|::OperandFact = |evidence|::OperandFact { is_const: true, lo_mag: 255, .. };
     check(|scalar|::unsigned_type(16), |scalar|::unsigned_type(8), high, 43, 2547639941968045707u64);
-    mutable w: |evidence|::Payload;
-    require_ok(!|evidence|::encode_cast(@mutable w, 1, i, u, 7, mixed));
-    require_ok(!|evidence|::encode_cast(@mutable w, 1, i, small, 7, |evidence|::OperandFact { has_bounds: true, hi_mag: 128,.. }));
-    require_ok(!|evidence|::encode_cast(@mutable w, 1, u, small, 7, literal));
-    require_ok(!|evidence|::encode_cast(@mutable w, 1, i, small, 7, |evidence|::OperandFact { .. }));
-    require_ok(!|evidence|::encode_cast(@mutable w, 1, small, i, 7, positive));
-    require_ok(!w.cursor.ok && w.cursor.next_pos == 0);
+    mutable width: |evidence|::Payload;
+    require_ok(!|evidence|::encode_cast(@mutable width, 1, index, unit_value, 7, mixed));
+    require_ok(!|evidence|::encode_cast(@mutable width, 1, index, small, 7, |evidence|::OperandFact { has_bounds: true, hi_mag: 128,.. }));
+    require_ok(!|evidence|::encode_cast(@mutable width, 1, unit_value, small, 7, literal));
+    require_ok(!|evidence|::encode_cast(@mutable width, 1, index, small, 7, |evidence|::OperandFact { .. }));
+    require_ok(!|evidence|::encode_cast(@mutable width, 1, small, index, 7, positive));
+    require_ok(!width.cursor.ok && width.cursor.next_pos == 0);
 
     machine check(
         source: |scalar|::ScalarType,
@@ -9446,12 +9571,12 @@ public machine test_exact_cast_evidence(
         expected: u64
     )
         crashes? Trap {
-        mutable w: |evidence|::Payload;
-        require_ok(|evidence|::encode_cast(@mutable w, 1, source, target, 1, fact));
-        let end: u64 = w.cursor.next_pos;
-        require_ok(size <= end && end <= w.bytes.length);
-        require_ok(fingerprint(@w.bytes[..size], 0, 14695981039346656037u64) == expected);
-        require_ok(|oevd|::check_publication_payload(@w.bytes[..end]));
+        mutable width: |evidence|::Payload;
+        require_ok(|evidence|::encode_cast(@mutable width, 1, source, target, 1, fact));
+        let end: u64 = width.cursor.next_pos;
+        require_ok(size <= end && end <= width.bytes.length);
+        require_ok(fingerprint(@width.bytes[..size], 0, 14695981039346656037u64) == expected);
+        require_ok(|oevd|::check_publication_payload(@width.bytes[..end]));
     }
 }
 
@@ -11126,14 +11251,14 @@ public machine test_calling_policy_requests_unbounded_slices(
         pool: @[u8],
         operands: @[|abi_identity|::CallingStaticOperandView],
         req_span: |ssw|::ByteSpan,
-        idx: u64
+        index: u64
     )
-        requires out_abis.length == 8u64 && pool.length == 44u64 && idx <= 8u64
-        terminates by 8u64 - idx {
-        transition idx < 8u64 {
+        requires out_abis.length == 8u64 && pool.length == 44u64 && index <= 8u64
+        terminates by 8u64 - index {
+        transition index < 8u64 {
             false -> {},
             true -> {
-                let app_start: u64 = 12u64 + idx * 4u64;
+                let app_start: u64 = 12u64 + index * 4u64;
                 let app_span: |ssw|::ByteSpan = |ssw|::ByteSpan { start: app_start, len: 4u64 };
                 let sig: u64 = |abi_identity|::calling_signature_id_for_application(@pool[0u64..11u64], @pool[app_start..app_start + 4u64], operands, pool);
                 let row: |policies|::Abi = |policies|::Abi {
@@ -11143,32 +11268,32 @@ public machine test_calling_policy_requests_unbounded_slices(
                     operands: |policies|::Range { first: 0u64, count: 1u64 },
                     ..
                 };
-                insert_abi_sorted(out_abis, idx, row);
-                fill_sorted_abis(out_abis, pool, operands, req_span, idx + 1u64)
+                insert_abi_sorted(out_abis, index, row);
+                fill_sorted_abis(out_abis, pool, operands, req_span, index + 1u64)
             }
         }
     }
 
     machine insert_abi_sorted(
         out_abis: @mutable [|policies|::Abi],
-        pos: u64,
+        position: u64,
         row: |policies|::Abi
     )
-        requires out_abis.length == 8u64 && pos < 8u64
-        terminates by pos {
-        transition pos == 0u64 {
+        requires out_abis.length == 8u64 && position < 8u64
+        terminates by position {
+        transition position == 0u64 {
             true -> {
                 out_abis[0u64] = row;
             },
             false -> {
-                let prev: |policies|::Abi = out_abis[pos - 1u64];
+                let prev: |policies|::Abi = out_abis[position - 1u64];
                 match prev.id > row.id {
                     true -> {
-                        out_abis[pos] = prev;
-                        insert_abi_sorted(out_abis, pos - 1u64, row)
+                        out_abis[position] = prev;
+                        insert_abi_sorted(out_abis, position - 1u64, row)
                     },
                     false -> {
-                        out_abis[pos] = row;
+                        out_abis[position] = row;
                     }
                 }
             }
@@ -11179,21 +11304,21 @@ public machine test_calling_policy_requests_unbounded_slices(
         out_reqs: @mutable [|policies|::Request],
         out_keys: @mutable [u32],
         req_span: |ssw|::ByteSpan,
-        idx: u64
+        index: u64
     )
-        requires out_reqs.length == 140u64 && out_keys.length == 140u64 && idx <= 140u64
-        terminates by 140u64 - idx {
-        transition idx < 140u64 {
+        requires out_reqs.length == 140u64 && out_keys.length == 140u64 && index <= 140u64
+        terminates by 140u64 - index {
+        transition index < 140u64 {
             false -> {},
             true -> {
-                out_reqs[idx] = |policies|::Request {
+                out_reqs[index] = |policies|::Request {
                     declaration: req_span,
                     display_name: req_span,
-                    instances: |policies|::Range { first: idx * 4u64, count: 4u64 },
+                    instances: |policies|::Range { first: index * 4u64, count: 4u64 },
                     ..
                 };
-                out_keys[idx] = (idx + 1u64) as u32;
-                fill_requests(out_reqs, out_keys, req_span, idx + 1u64)
+                out_keys[index] = (index + 1u64) as u32;
+                fill_requests(out_reqs, out_keys, req_span, index + 1u64)
             }
         }
     }
@@ -11202,22 +11327,22 @@ public machine test_calling_policy_requests_unbounded_slices(
         out_insts: @mutable [|policies|::Instance],
         out_keys: @mutable [u32],
         app_span: |ssw|::ByteSpan,
-        idx: u64
+        index: u64
     )
-        requires out_insts.length == 560u64 && out_keys.length == 560u64 && idx <= 560u64
-        terminates by 560u64 - idx {
-        transition idx < 560u64 {
+        requires out_insts.length == 560u64 && out_keys.length == 560u64 && index <= 560u64
+        terminates by 560u64 - index {
+        transition index < 560u64 {
             false -> {},
             true -> {
-                out_insts[idx] = |policies|::Instance {
+                out_insts[index] = |policies|::Instance {
                     application: app_span,
                     declaration: 1u32,
                     machine_id: 1u64,
-                    signatures: |policies|::Range { first: idx * 2u64, count: 2u64 },
+                    signatures: |policies|::Range { first: index * 2u64, count: 2u64 },
                     ..
                 };
-                out_keys[idx] = (idx + 1u64) as u32;
-                fill_instances(out_insts, out_keys, app_span, idx + 1u64)
+                out_keys[index] = (index + 1u64) as u32;
+                fill_instances(out_insts, out_keys, app_span, index + 1u64)
             }
         }
     }
@@ -11225,15 +11350,15 @@ public machine test_calling_policy_requests_unbounded_slices(
     machine fill_signatures(
         out_sigs: @mutable [u64],
         abis: @[|policies|::Abi],
-        idx: u64
+        index: u64
     )
-        requires out_sigs.length == 1120u64 && abis.length == 8u64 && idx <= 1120u64
-        terminates by 1120u64 - idx {
-        transition idx < 1120u64 {
+        requires out_sigs.length == 1120u64 && abis.length == 8u64 && index <= 1120u64
+        terminates by 1120u64 - index {
+        transition index < 1120u64 {
             false -> {},
             true -> {
-                out_sigs[idx] = abis[idx % 8u64].id;
-                fill_signatures(out_sigs, abis, idx + 1u64)
+                out_sigs[index] = abis[index % 8u64].id;
+                fill_signatures(out_sigs, abis, index + 1u64)
             }
         }
     }
@@ -11375,36 +11500,36 @@ public machine test_program_interfaces_unbounded_slices(
     require_ok(!bad_out.ok && bad_out.next_pos == 0u64);
 
     machine copy_prefix(
-        dst: @mutable [u8],
-        src: @[u8],
+        destination: @mutable [u8],
+        source: @[u8],
         base: u64,
-        idx: u64
+        index: u64
     )
-        requires base <= dst.length && src.length <= dst.length - base && idx <= src.length
-        terminates by src.length - idx {
-        transition idx < src.length {
+        requires base <= destination.length && source.length <= destination.length - base && index <= source.length
+        terminates by source.length - index {
+        transition index < source.length {
             false -> {},
             true -> {
-                dst[base + idx] = src[idx];
-                copy_prefix(dst, src, base, idx + 1u64)
+                destination[base + index] = source[index];
+                copy_prefix(destination, source, base, index + 1u64)
             }
         }
     }
 
     machine fill_target_names(
-        dst: @mutable [u8],
-        idx: u64
+        destination: @mutable [u8],
+        index: u64
     )
-        requires dst.length == 318u64 && idx <= 80u64
-        terminates by 80u64 - idx {
-        transition idx < 80u64 {
+        requires destination.length == 318u64 && index <= 80u64
+        terminates by 80u64 - index {
+        transition index < 80u64 {
             false -> {},
             true -> {
-                let off: u64 = 78u64 + idx * 3u64;
-                dst[off] = 116u8; // 't'
-                dst[off + 1u64] = (48u64 + idx / 10u64) as u8;
-                dst[off + 2u64] = (48u64 + idx % 10u64) as u8;
-                fill_target_names(dst, idx + 1u64)
+                let offset: u64 = 78u64 + index * 3u64;
+                destination[offset] = 116u8; // 't'
+                destination[offset + 1u64] = (48u64 + index / 10u64) as u8;
+                destination[offset + 2u64] = (48u64 + index % 10u64) as u8;
+                fill_target_names(destination, index + 1u64)
             }
         }
     }
@@ -11419,17 +11544,17 @@ public machine test_program_interfaces_unbounded_slices(
         pcal_span: |ssw|::ByteSpan,
         pmach_span: |ssw|::ByteSpan,
         custody: |publication|::DeclarationCustody,
-        idx: u64
+        index: u64
     )
-        requires out_schemas.length == 140u64 && out_keys.length == 140u64 && idx <= 140u64
-        terminates by 140u64 - idx
+        requires out_schemas.length == 140u64 && out_keys.length == 140u64 && index <= 140u64
+        terminates by 140u64 - index
         crashes? Trap {
-        transition idx < 140u64 {
+        transition index < 140u64 {
             false -> {},
             true -> {
-                let sig_a: u64 = idx * 2u64 + 100u64;
+                let sig_a: u64 = index * 2u64 + 100u64;
                 let sig_b: u64 = sig_a + 1u64;
-                out_schemas[idx] = |interfaces|::ServiceSchema {
+                out_schemas[index] = |interfaces|::ServiceSchema {
                     entry_signatures: |entry_signatures|::Pair {
                         first: |entry_signatures|::Signature { id: sig_a, .. },
                         second: |entry_signatures|::Signature { id: sig_b, .. }
@@ -11445,13 +11570,13 @@ public machine test_program_interfaces_unbounded_slices(
                 };
                 require_ok(|codec_ep|::insert_schema_key_slice(
                     out_keys,
-                    idx,
+                    index,
                     |interfaces|::SchemaKey {
-                        declaration: (idx + 1u64) as u32,
-                        application: (idx + 1u64) as u32
+                        declaration: (index + 1u64) as u32,
+                        application: (index + 1u64) as u32
                     }
                 ));
-                fill_140_schemas(out_schemas, out_keys, surface_span, app_span, decl_span, pdecl_span, pcal_span, pmach_span, custody, idx + 1u64)
+                fill_140_schemas(out_schemas, out_keys, surface_span, app_span, decl_span, pdecl_span, pcal_span, pmach_span, custody, index + 1u64)
             }
         }
     }
@@ -11460,26 +11585,26 @@ public machine test_program_interfaces_unbounded_slices(
         out_entries: @mutable [|interfaces|::EntryContract],
         out_sigs: @mutable [u64],
         src_digest: [u8; 32],
-        idx: u64
+        index: u64
     )
-        requires out_entries.length == 80u64 && out_sigs.length == 160u64 && idx <= 80u64
-        terminates by 80u64 - idx {
-        transition idx < 80u64 {
+        requires out_entries.length == 80u64 && out_sigs.length == 160u64 && index <= 80u64
+        terminates by 80u64 - index {
+        transition index < 80u64 {
             false -> {},
             true -> {
-                let s_idx: u64 = 60u64 + idx;
-                let base_id: u64 = 100u64 + idx * 3u64;
-                out_entries[idx] = |interfaces|::EntryContract {
-                    target: |ssw|::ByteSpan { start: 78u64 + idx * 3u64, len: 3u64 },
-                    machine_id: idx + 1u64,
+                let s_idx: u64 = 60u64 + index;
+                let base_id: u64 = 100u64 + index * 3u64;
+                out_entries[index] = |interfaces|::EntryContract {
+                    target: |ssw|::ByteSpan { start: 78u64 + index * 3u64, len: 3u64 },
+                    machine_id: index + 1u64,
                     schema_index: s_idx,
                     policy: |interfaces|::PolicyProgram { base: base_id, selected: base_id + 1u64, end: base_id + 2u64 },
                     physical_source_digest: src_digest
                 };
                 let sig_a: u64 = s_idx * 2u64 + 100u64;
-                out_sigs[idx * 2u64] = sig_a;
-                out_sigs[idx * 2u64 + 1u64] = sig_a + 1u64;
-                fill_80_entries(out_entries, out_sigs, src_digest, idx + 1u64)
+                out_sigs[index * 2u64] = sig_a;
+                out_sigs[index * 2u64 + 1u64] = sig_a + 1u64;
+                fill_80_entries(out_entries, out_sigs, src_digest, index + 1u64)
             }
         }
     }

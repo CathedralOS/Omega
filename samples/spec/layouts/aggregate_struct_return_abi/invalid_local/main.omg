@@ -17,8 +17,8 @@ machine make_quartet(
 
 machine probe(
 ) -> u64 {
-    let q: Quartet = make_quartet();
-    let local_q: Quartet = q;
+    let quotient: Quartet = make_quartet();
+    let local_q: Quartet = quotient;
     let total: u64 = local_q.first + local_q.second + local_q.third + local_q.fourth;
     total - 100
 }

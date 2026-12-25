@@ -44,15 +44,15 @@ machine require_true(
 }
 
 machine zero_nodes(
-    buf: @mutable [|lv|::LevelNode],
+    buffer: @mutable [|lv|::LevelNode],
     slot_index: u64
 )
-    requires slot_index <= buf.length
-    terminates by buf.length - slot_index {
-    transition slot_index < buf.length {
+    requires slot_index <= buffer.length
+    terminates by buffer.length - slot_index {
+    transition slot_index < buffer.length {
         true -> {
-            buf[slot_index] = |lv|::level_node_empty();
-            zero_nodes(buf, slot_index + 1u64)
+            buffer[slot_index] = |lv|::level_node_empty();
+            zero_nodes(buffer, slot_index + 1u64)
         },
         _ -> {}
     }
@@ -65,85 +65,125 @@ public machine test_level_folding_arity_and_instantiation()
     mutable normal_params: [|lv|::NormalParameter; 128];
     mutable arena: [|lv|::LevelNode; 64];
     zero_nodes(@mutable arena[..], 0u64);
-    mutable len: u32 = 0u32;
+    mutable byte_length: u32 = 0u32;
 
-    let c2: |lv|::LevelAllocResult = |lv|::level_constant(@mutable arena[..], len, 2u32);
+    let c2: |lv|::LevelAllocResult = |lv|::level_constant(@mutable arena[..], byte_length, 2u32);
     require_true(c2.status == |lv|::LEVEL_OK);
-    len = c2.next_len;
+    byte_length = c2.next_len;
 
-    let c5: |lv|::LevelAllocResult = |lv|::level_constant(@mutable arena[..], len, 5u32);
+    let c5: |lv|::LevelAllocResult = |lv|::level_constant(@mutable arena[..], byte_length, 5u32);
     require_true(c5.status == |lv|::LEVEL_OK);
-    len = c5.next_len;
+    byte_length = c5.next_len;
 
     // Inference can reuse literals even in a full arena. Explicit
     // argument lists must still append identical entries consecutively.
-    let reused: |lv|::LevelAllocResult = |lv|::intern_constant(@mutable arena[..2], len, 5);
-    require_true(reused.status == |lv|::LEVEL_OK && reused.handle == c5.handle && reused.next_len == len);
-    let absent: |lv|::LevelAllocResult = |lv|::intern_constant(@mutable arena[..2], len, 9);
+    let reused: |lv|::LevelAllocResult = |lv|::intern_constant(@mutable arena[..2], byte_length, 5);
+    require_true(reused.status == |lv|::LEVEL_OK && reused.handle == c5.handle && reused.next_len == byte_length);
+    let absent: |lv|::LevelAllocResult = |lv|::intern_constant(@mutable arena[..2], byte_length, 9);
     require_true(absent.status == |lv|::LEVEL_ERR_ARENA_FULL);
-    let again: |lv|::LevelAllocResult = |lv|::level_constant(@mutable arena[..], len, 5);
-    require_true(again.status == |lv|::LEVEL_OK && again.handle == len);
-    len = again.next_len;
+    let again: |lv|::LevelAllocResult = |lv|::level_constant(@mutable arena[..], byte_length, 5);
+    require_true(again.status == |lv|::LEVEL_OK && again.handle == byte_length);
+    byte_length = again.next_len;
 
-    let c_max: |lv|::LevelAllocResult = |lv|::level_constant(@mutable arena[..], len, |lv|::U32_MAX);
+    let c_max: |lv|::LevelAllocResult = |lv|::level_constant(@mutable arena[..], byte_length, |lv|::U32_MAX);
     require_true(c_max.status == |lv|::LEVEL_OK);
-    len = c_max.next_len;
+    byte_length = c_max.next_len;
 
     // Constant successor folds and refuses u32::MAX overflow.
-    let c3: |lv|::LevelAllocResult = |lv|::level_successor(@mutable arena[..], len, c2.handle);
+    let c3: |lv|::LevelAllocResult = |lv|::level_successor(@mutable arena[..], byte_length, c2.handle);
     require_true(c3.status == |lv|::LEVEL_OK);
-    len = c3.next_len;
-    require_true(|lv|::level_successor(@mutable arena[..], len, c_max.handle).status == |lv|::LEVEL_ERR_OVERFLOW);
+    byte_length = c3.next_len;
+    require_true(|lv|::level_successor(@mutable arena[..], byte_length, c_max.handle).status == |lv|::LEVEL_ERR_OVERFLOW);
 
     // Constant maximum folds without reserving another row.
     require_true(|lv|::level_maximum(@mutable arena[..2], 2, c2.handle, c5.handle).handle == c5.handle);
     require_true(|lv|::level_maximum(@mutable arena[..2], 3, c2.handle, c5.handle).status == |lv|::LEVEL_ERR_INVALID_HANDLE);
-    let m25: |lv|::LevelAllocResult = |lv|::level_maximum(@mutable arena[..], len, c3.handle, c5.handle);
+    let m25: |lv|::LevelAllocResult = |lv|::level_maximum(@mutable arena[..], byte_length, c3.handle, c5.handle);
     require_true(m25.status == |lv|::LEVEL_OK);
-    len = m25.next_len;
-    require_true(|lv|::compare_levels(@arena[..], len, m25.handle, c5.handle, |lv|::Relation::Equal, @mutable level_visits[..], @mutable normal_params[..]).holds);
+    byte_length = m25.next_len;
+    require_true(|lv|::compare_levels(
+        @arena[..],
+        byte_length,
+        m25.handle,
+        c5.handle,
+        |lv|::Relation::Equal,
+        @mutable level_visits[..],
+        @mutable normal_params[..]
+    ).holds);
 
     // Parameter arity & instantiation: max(succ(u0), u2) with [c2, c3, c5] -> max(3, 5) == 5.
-    let p0: |lv|::LevelAllocResult = |lv|::level_parameter(@mutable arena[..], len, 0u32);
-    require_true(p0.status == |lv|::LEVEL_OK);
-    len = p0.next_len;
-    let p2: |lv|::LevelAllocResult = |lv|::level_parameter(@mutable arena[..], len, 2u32);
+    let first_param: |lv|::LevelAllocResult = |lv|::level_parameter(@mutable arena[..], byte_length, 0u32);
+    require_true(first_param.status == |lv|::LEVEL_OK);
+    byte_length = first_param.next_len;
+    let p2: |lv|::LevelAllocResult = |lv|::level_parameter(@mutable arena[..], byte_length, 2u32);
     require_true(p2.status == |lv|::LEVEL_OK);
-    len = p2.next_len;
-    let sp0: |lv|::LevelAllocResult = |lv|::level_successor(@mutable arena[..], len, p0.handle);
+    byte_length = p2.next_len;
+    let sp0: |lv|::LevelAllocResult = |lv|::level_successor(@mutable arena[..], byte_length, first_param.handle);
     require_true(sp0.status == |lv|::LEVEL_OK);
-    len = sp0.next_len;
-    let expr: |lv|::LevelAllocResult = |lv|::level_maximum(@mutable arena[..], len, sp0.handle, p2.handle);
+    byte_length = sp0.next_len;
+    let expr: |lv|::LevelAllocResult = |lv|::level_maximum(@mutable arena[..], byte_length, sp0.handle, p2.handle);
     require_true(expr.status == |lv|::LEVEL_OK);
-    len = expr.next_len;
+    byte_length = expr.next_len;
 
-    let arity: |lv|::LevelGraph = |lv|::index_level(@arena[..], len, expr.handle, @mutable level_visits[..]);
+    let arity: |lv|::LevelGraph = |lv|::index_level(@arena[..], byte_length, expr.handle, @mutable level_visits[..]);
     require_true(arity.status == |lv|::LEVEL_OK && arity.arity == 3);
 
     // The input contains consecutive constant levels 2, 3 and 5.
-    let start: u32 = len;
-    let a0: |lv|::LevelAllocResult = |lv|::level_constant(@mutable arena[..], len, 2);
-    let a1: |lv|::LevelAllocResult = |lv|::level_constant(@mutable arena[..], a0.next_len, 3);
-    let a2: |lv|::LevelAllocResult = |lv|::level_constant(@mutable arena[..], a1.next_len, 5);
-    require_true(a0.status == |lv|::LEVEL_OK && a1.status == |lv|::LEVEL_OK && a2.status == |lv|::LEVEL_OK);
-    len = a2.next_len;
+    let start: u32 = byte_length;
+    let first_arg: |lv|::LevelAllocResult = |lv|::level_constant(@mutable arena[..], byte_length, 2);
+    let second_arg: |lv|::LevelAllocResult = |lv|::level_constant(@mutable arena[..], first_arg.next_len, 3);
+    let a2: |lv|::LevelAllocResult = |lv|::level_constant(@mutable arena[..], second_arg.next_len, 5);
+    require_true(first_arg.status == |lv|::LEVEL_OK && second_arg.status == |lv|::LEVEL_OK && a2.status == |lv|::LEVEL_OK);
+    byte_length = a2.next_len;
     let args: |lv|::Arguments = |lv|::Arguments { first: start, count: 3 };
-    let invalid_args: |lv|::Arguments = |lv|::Arguments { first: a1.handle, count: 3 };
+    let invalid_args: |lv|::Arguments = |lv|::Arguments { first: second_arg.handle, count: 3 };
     // Instantiation cannot extend the argument range beyond the input.
-    let invalid: |lv|::LevelAllocResult = |lv|::level_instantiate(@mutable arena[..], len, len, expr.handle, invalid_args, @mutable level_visits[..], 16);
+    let invalid: |lv|::LevelAllocResult = |lv|::level_instantiate(
+        @mutable arena[..],
+        byte_length,
+        byte_length,
+        expr.handle,
+        invalid_args,
+        @mutable level_visits[..],
+        16
+    );
     require_true(invalid.status == |lv|::LEVEL_ERR_INVALID_HANDLE);
-    let leaf: |lv|::LevelAllocResult = |lv|::level_instantiate(@mutable arena[..], len, len, p0.handle, args, @mutable level_visits[..0], 1);
-    require_true(leaf.status == |lv|::LEVEL_OK && leaf.handle == start && leaf.next_len == len);
-    let exhausted: |lv|::LevelAllocResult = |lv|::level_instantiate(@mutable arena[..], len, len, expr.handle, args, @mutable level_visits[..], 1);
+    let leaf: |lv|::LevelAllocResult = |lv|::level_instantiate(
+        @mutable arena[..],
+        byte_length,
+        byte_length,
+        first_param.handle,
+        args,
+        @mutable level_visits[..0],
+        1
+    );
+    require_true(leaf.status == |lv|::LEVEL_OK && leaf.handle == start && leaf.next_len == byte_length);
+    let exhausted: |lv|::LevelAllocResult = |lv|::level_instantiate(
+        @mutable arena[..],
+        byte_length,
+        byte_length,
+        expr.handle,
+        args,
+        @mutable level_visits[..],
+        1
+    );
     require_true(exhausted.status == |lv|::LEVEL_ERR_STACK_OVERFLOW);
-    let inst: |lv|::LevelAllocResult = |lv|::level_instantiate(@mutable arena[..], len, len, expr.handle, args, @mutable level_visits[..], 16);
+    let inst: |lv|::LevelAllocResult = |lv|::level_instantiate(@mutable arena[..], byte_length, byte_length, expr.handle, args, @mutable level_visits[..], 16);
     require_true(inst.status == |lv|::LEVEL_OK);
-    len = inst.next_len;
-    require_true(|lv|::compare_levels(@arena[..], len, inst.handle, c5.handle, |lv|::Relation::Equal, @mutable level_visits[..], @mutable normal_params[..]).holds);
+    byte_length = inst.next_len;
+    require_true(|lv|::compare_levels(
+        @arena[..],
+        byte_length,
+        inst.handle,
+        c5.handle,
+        |lv|::Relation::Equal,
+        @mutable level_visits[..],
+        @mutable normal_params[..]
+    ).holds);
 
     // Folding the two constant images reuses the existing universe.
     // With a parameter image both arms must share one rebuilt successor.
-    let shared: |lv|::LevelAllocResult = |lv|::level_maximum(@mutable arena[..], len, sp0.handle, sp0.handle);
+    let shared: |lv|::LevelAllocResult = |lv|::level_maximum(@mutable arena[..], byte_length, sp0.handle, sp0.handle);
     require_true(shared.status == |lv|::LEVEL_OK);
     let once: |lv|::LevelAllocResult = |lv|::level_instantiate(
         @mutable arena[..],
@@ -166,14 +206,22 @@ public machine test_level_folding_arity_and_instantiation()
         16
     );
     require_true(rebuilt.status == |lv|::LEVEL_OK && (rebuilt.next_len as u64) == (shared.next_len as u64) + 2);
-    len = rebuilt.next_len;
+    byte_length = rebuilt.next_len;
     // Missing parameter 2 fails closed with unbound_param == 2.
     let short_args: |lv|::Arguments = |lv|::Arguments { first: start, count: 2 };
-    let bad: |lv|::LevelAllocResult = |lv|::level_instantiate(@mutable arena[..], len, len, expr.handle, short_args, @mutable level_visits[..], 16);
+    let bad: |lv|::LevelAllocResult = |lv|::level_instantiate(
+        @mutable arena[..],
+        byte_length,
+        byte_length,
+        expr.handle,
+        short_args,
+        @mutable level_visits[..],
+        16
+    );
     require_true(bad.status == |lv|::LEVEL_ERR_UNBOUND_PARAMETER && bad.unbound_param == 2u32);
 
     // Out-of-bounds level handle fails closed with saturating U32_MAX arity.
-    require_true(|lv|::index_level(@arena[..], len, 63u32, @mutable level_visits[..]).status == |lv|::LEVEL_ERR_INVALID_HANDLE);
+    require_true(|lv|::index_level(@arena[..], byte_length, 63u32, @mutable level_visits[..]).status == |lv|::LEVEL_ERR_INVALID_HANDLE);
 
     let root: u64 = rebuilt.handle as u64;
     transition root < arena.length {
@@ -194,31 +242,39 @@ public machine test_normal_form_equality_inequality_and_sorts()
     mutable normal_params: [|lv|::NormalParameter; 128];
     mutable arena: [|lv|::LevelNode; 64];
     zero_nodes(@mutable arena[..], 0u64);
-    mutable len: u32 = 0u32;
+    mutable length: u32 = 0u32;
 
-    let c0: |lv|::LevelAllocResult = |lv|::level_constant(@mutable arena[..], len, 0u32);
-    len = c0.next_len;
-    let c1: |lv|::LevelAllocResult = |lv|::level_constant(@mutable arena[..], len, 1u32);
-    len = c1.next_len;
-    let u0: |lv|::LevelAllocResult = |lv|::level_parameter(@mutable arena[..], len, 0u32);
-    len = u0.next_len;
-    let u1: |lv|::LevelAllocResult = |lv|::level_parameter(@mutable arena[..], len, 1u32);
-    len = u1.next_len;
-    let su0: |lv|::LevelAllocResult = |lv|::level_successor(@mutable arena[..], len, u0.handle);
-    len = su0.next_len;
-    let su1: |lv|::LevelAllocResult = |lv|::level_successor(@mutable arena[..], len, u1.handle);
-    len = su1.next_len;
+    let c0: |lv|::LevelAllocResult = |lv|::level_constant(@mutable arena[..], length, 0u32);
+    length = c0.next_len;
+    let c1: |lv|::LevelAllocResult = |lv|::level_constant(@mutable arena[..], length, 1u32);
+    length = c1.next_len;
+    let u0: |lv|::LevelAllocResult = |lv|::level_parameter(@mutable arena[..], length, 0u32);
+    length = u0.next_len;
+    let u1: |lv|::LevelAllocResult = |lv|::level_parameter(@mutable arena[..], length, 1u32);
+    length = u1.next_len;
+    let su0: |lv|::LevelAllocResult = |lv|::level_successor(@mutable arena[..], length, u0.handle);
+    length = su0.next_len;
+    let su1: |lv|::LevelAllocResult = |lv|::level_successor(@mutable arena[..], length, u1.handle);
+    length = su1.next_len;
 
     // max(u0, 0) == u0 and max(u0, succ(u0)) == succ(u0).
-    let m_u0_0: |lv|::LevelAllocResult = |lv|::level_maximum(@mutable arena[..], len, u0.handle, c0.handle);
-    len = m_u0_0.next_len;
-    require_true(|lv|::compare_levels(@arena[..], len, m_u0_0.handle, u0.handle, |lv|::Relation::Equal, @mutable level_visits[..], @mutable normal_params[..]).holds);
-
-    let m_u0_su0: |lv|::LevelAllocResult = |lv|::level_maximum(@mutable arena[..], len, u0.handle, su0.handle);
-    len = m_u0_su0.next_len;
+    let m_u0_0: |lv|::LevelAllocResult = |lv|::level_maximum(@mutable arena[..], length, u0.handle, c0.handle);
+    length = m_u0_0.next_len;
     require_true(|lv|::compare_levels(
         @arena[..],
-        len,
+        length,
+        m_u0_0.handle,
+        u0.handle,
+        |lv|::Relation::Equal,
+        @mutable level_visits[..],
+        @mutable normal_params[..]
+    ).holds);
+
+    let m_u0_su0: |lv|::LevelAllocResult = |lv|::level_maximum(@mutable arena[..], length, u0.handle, su0.handle);
+    length = m_u0_su0.next_len;
+    require_true(|lv|::compare_levels(
+        @arena[..],
+        length,
         m_u0_su0.handle,
         su0.handle,
         |lv|::Relation::Equal,
@@ -227,15 +283,15 @@ public machine test_normal_form_equality_inequality_and_sorts()
     ).holds);
 
     // succ(max(u0, u1)) == max(succ(u1), succ(u0)).
-    let m_01: |lv|::LevelAllocResult = |lv|::level_maximum(@mutable arena[..], len, u0.handle, u1.handle);
-    len = m_01.next_len;
-    let s_m01: |lv|::LevelAllocResult = |lv|::level_successor(@mutable arena[..], len, m_01.handle);
-    len = s_m01.next_len;
-    let m_s1_s0: |lv|::LevelAllocResult = |lv|::level_maximum(@mutable arena[..], len, su1.handle, su0.handle);
-    len = m_s1_s0.next_len;
+    let m_01: |lv|::LevelAllocResult = |lv|::level_maximum(@mutable arena[..], length, u0.handle, u1.handle);
+    length = m_01.next_len;
+    let s_m01: |lv|::LevelAllocResult = |lv|::level_successor(@mutable arena[..], length, m_01.handle);
+    length = s_m01.next_len;
+    let m_s1_s0: |lv|::LevelAllocResult = |lv|::level_maximum(@mutable arena[..], length, su1.handle, su0.handle);
+    length = m_s1_s0.next_len;
     require_true(|lv|::compare_levels(
         @arena[..],
-        len,
+        length,
         s_m01.handle,
         m_s1_s0.handle,
         |lv|::Relation::Equal,
@@ -244,15 +300,15 @@ public machine test_normal_form_equality_inequality_and_sorts()
     ).holds);
 
     // Inequality checks: 0 <= u0, u0 <= succ(u0), !(succ(u0) <= u0), !(u0 <= u1), max(u0, 1) <= succ(max(u0, u1)).
-    require_true(|lv|::compare_levels(@arena[..], len, c0.handle, u0.handle, |lv|::Relation::AtMost, @mutable level_visits[..], @mutable normal_params[..]).holds);
-    require_true(|lv|::compare_levels(@arena[..], len, u0.handle, su0.handle, |lv|::Relation::AtMost, @mutable level_visits[..], @mutable normal_params[..]).holds);
-    require_true(!|lv|::compare_levels(@arena[..], len, su0.handle, u0.handle, |lv|::Relation::AtMost, @mutable level_visits[..], @mutable normal_params[..]).holds);
-    require_true(!|lv|::compare_levels(@arena[..], len, u0.handle, u1.handle, |lv|::Relation::AtMost, @mutable level_visits[..], @mutable normal_params[..]).holds);
-    let m_u0_1: |lv|::LevelAllocResult = |lv|::level_maximum(@mutable arena[..], len, u0.handle, c1.handle);
-    len = m_u0_1.next_len;
+    require_true(|lv|::compare_levels(@arena[..], length, c0.handle, u0.handle, |lv|::Relation::AtMost, @mutable level_visits[..], @mutable normal_params[..]).holds);
+    require_true(|lv|::compare_levels(@arena[..], length, u0.handle, su0.handle, |lv|::Relation::AtMost, @mutable level_visits[..], @mutable normal_params[..]).holds);
+    require_true(!|lv|::compare_levels(@arena[..], length, su0.handle, u0.handle, |lv|::Relation::AtMost, @mutable level_visits[..], @mutable normal_params[..]).holds);
+    require_true(!|lv|::compare_levels(@arena[..], length, u0.handle, u1.handle, |lv|::Relation::AtMost, @mutable level_visits[..], @mutable normal_params[..]).holds);
+    let m_u0_1: |lv|::LevelAllocResult = |lv|::level_maximum(@mutable arena[..], length, u0.handle, c1.handle);
+    length = m_u0_1.next_len;
     require_true(|lv|::compare_levels(
         @arena[..],
-        len,
+        length,
         m_u0_1.handle,
         s_m01.handle,
         |lv|::Relation::AtMost,
@@ -261,7 +317,7 @@ public machine test_normal_form_equality_inequality_and_sorts()
     ).holds);
     require_true(!|lv|::compare_levels(
         @arena[..],
-        len,
+        length,
         s_m01.handle,
         m_u0_1.handle,
         |lv|::Relation::AtMost,
@@ -273,20 +329,20 @@ public machine test_normal_form_equality_inequality_and_sorts()
     let t_a: |lv|::Sort = |lv|::Sort { kind: |lv|::SORT_TYPE, level: s_m01.handle };
     let t_b: |lv|::Sort = |lv|::Sort { kind: |lv|::SORT_TYPE, level: m_s1_s0.handle };
     let s_b: |lv|::Sort = |lv|::Sort { kind: |lv|::SORT_STRICT, level: m_s1_s0.handle };
-    require_true(|lv|::compare_sorts(@arena[..], len, t_a, t_b, @mutable level_visits[..], @mutable normal_params[..]).holds);
-    require_true(!|lv|::compare_sorts(@arena[..], len, t_a, s_b, @mutable level_visits[..], @mutable normal_params[..]).holds);
+    require_true(|lv|::compare_sorts(@arena[..], length, t_a, t_b, @mutable level_visits[..], @mutable normal_params[..]).holds);
+    require_true(!|lv|::compare_sorts(@arena[..], length, t_a, s_b, @mutable level_visits[..], @mutable normal_params[..]).holds);
 }
 
 machine zero_terms(
-    buf: @mutable [|tw|::TermNode],
+    buffer: @mutable [|tw|::TermNode],
     slot_index: u64
 )
-    requires slot_index <= buf.length
-    terminates by buf.length - slot_index {
-    transition slot_index < buf.length {
+    requires slot_index <= buffer.length
+    terminates by buffer.length - slot_index {
+    transition slot_index < buffer.length {
         true -> {
-            buf[slot_index] = |tw|::term_node_dummy();
-            zero_terms(buf, slot_index + 1u64)
+            buffer[slot_index] = |tw|::term_node_dummy();
+            zero_terms(buffer, slot_index + 1u64)
         },
         _ -> {}
     }
@@ -304,11 +360,11 @@ public machine test_term_substitution_and_whnf_reductions()
 
     mutable arena: [|tw|::TermNode; 64];
     zero_terms(@mutable arena[..], 0u64);
-    mutable len: u32 = 0u32;
+    mutable length: u32 = 0u32;
 
     let two: |tw|::TermOpResult = |tw|::term_push(
         @mutable arena[..],
-        len,
+        length,
         |tw|::TermNode {
             tag: |tw|::TERM_TWO,
             payload: 0u32,
@@ -318,10 +374,10 @@ public machine test_term_substitution_and_whnf_reductions()
             c3: 0u32
         }
     );
-    len = two.next_len;
-    let z: |tw|::TermOpResult = |tw|::term_push(
+    length = two.next_len;
+    let third_value: |tw|::TermOpResult = |tw|::term_push(
         @mutable arena[..],
-        len,
+        length,
         |tw|::TermNode {
             tag: |tw|::TERM_TWO_ZERO,
             payload: 0u32,
@@ -331,10 +387,10 @@ public machine test_term_substitution_and_whnf_reductions()
             c3: 0u32
         }
     );
-    len = z.next_len;
-    let o: |tw|::TermOpResult = |tw|::term_push(
+    length = third_value.next_len;
+    let offset: |tw|::TermOpResult = |tw|::term_push(
         @mutable arena[..],
-        len,
+        length,
         |tw|::TermNode {
             tag: |tw|::TERM_TWO_ONE,
             payload: 0u32,
@@ -344,10 +400,10 @@ public machine test_term_substitution_and_whnf_reductions()
             c3: 0u32
         }
     );
-    len = o.next_len;
-    let v0: |tw|::TermOpResult = |tw|::term_push(
+    length = offset.next_len;
+    let first_value: |tw|::TermOpResult = |tw|::term_push(
         @mutable arena[..],
-        len,
+        length,
         |tw|::TermNode {
             tag: |tw|::TERM_VARIABLE,
             payload: 0u32,
@@ -357,53 +413,53 @@ public machine test_term_substitution_and_whnf_reductions()
             c3: 0u32
         }
     );
-    len = v0.next_len;
+    length = first_value.next_len;
 
     // id_fn = \x:Two. x; app = id_fn(TwoOne) -> whnf == TwoOne
     let id_fn: |tw|::TermOpResult = |tw|::term_push(
         @mutable arena[..],
-        len,
+        length,
         |tw|::TermNode {
             tag: |tw|::TERM_LAMBDA,
             payload: 0u32,
             c0: two.handle,
-            c1: v0.handle,
+            c1: first_value.handle,
             c2: 0u32,
             c3: 0u32
         }
     );
-    len = id_fn.next_len;
+    length = id_fn.next_len;
     let app: |tw|::TermOpResult = |tw|::term_push(
         @mutable arena[..],
-        len,
+        length,
         |tw|::TermNode {
             tag: |tw|::TERM_APPLY,
             payload: 0u32,
             c0: id_fn.handle,
-            c1: o.handle,
+            c1: offset.handle,
             c2: 0u32,
             c3: 0u32
         }
     );
-    len = app.next_len;
+    length = app.next_len;
 
     // pair = (TwoZero, app); snd(pair) -> app -> TwoOne (2 steps)
     let pair: |tw|::TermOpResult = |tw|::term_push(
         @mutable arena[..],
-        len,
+        length,
         |tw|::TermNode {
             tag: |tw|::TERM_PAIR,
             payload: 0u32,
-            c0: z.handle,
+            c0: third_value.handle,
             c1: app.handle,
             c2: 0u32,
             c3: 0u32
         }
     );
-    len = pair.next_len;
+    length = pair.next_len;
     let snd_p: |tw|::TermOpResult = |tw|::term_push(
         @mutable arena[..],
-        len,
+        length,
         |tw|::TermNode {
             tag: |tw|::TERM_SND,
             payload: 0u32,
@@ -413,22 +469,22 @@ public machine test_term_substitution_and_whnf_reductions()
             c3: 0u32
         }
     );
-    len = snd_p.next_len;
+    length = snd_p.next_len;
 
     // case_two(Two, TwoZero, TwoOne, snd(pair)) -> TwoOne (3 steps)
     let case_t: |tw|::TermOpResult = |tw|::term_push(
         @mutable arena[..],
-        len,
+        length,
         |tw|::TermNode {
             tag: |tw|::TERM_CASE_TWO,
             payload: 0u32,
             c0: two.handle,
-            c1: z.handle,
-            c2: o.handle,
+            c1: third_value.handle,
+            c2: offset.handle,
             c3: snd_p.handle
         }
     );
-    len = case_t.next_len;
+    length = case_t.next_len;
 
     mutable whnf_levels: [|lv|::LevelNode; 0];
     mutable whnf_visits: [|lv|::LevelVisit; 0];
@@ -439,7 +495,7 @@ public machine test_term_substitution_and_whnf_reductions()
         @mutable intern_slots[..],
         @mutable intern_count,
         @mutable arena[..],
-        len,
+        length,
         @mutable whnf_levels[..],
         @mutable whnf_len,
         @mutable whnf_visits[..],
@@ -451,8 +507,8 @@ public machine test_term_substitution_and_whnf_reductions()
         @mutable reduction_args[..],
         65536
     );
-    require_true(whnf.status == |tw|::KERNEL_OK && whnf.handle == o.handle && whnf.budget.remaining_steps == 7u32);
-    len = whnf.next_len;
+    require_true(whnf.status == |tw|::KERNEL_OK && whnf.handle == offset.handle && whnf.budget.remaining_steps == 7u32);
+    length = whnf.next_len;
 
     // Budget ceiling of 2 steps refuses the 3-step reduction.
     let exhausted: |tw|::TermOpResult = |tw|::weak_head_normalize(
@@ -460,7 +516,7 @@ public machine test_term_substitution_and_whnf_reductions()
         @mutable intern_slots[..],
         @mutable intern_count,
         @mutable arena[..],
-        len,
+        length,
         @mutable whnf_levels[..],
         @mutable whnf_len,
         @mutable whnf_visits[..],
@@ -492,11 +548,11 @@ public machine test_assumption_closure_and_binding_position()
     mutable remap_work: [|tw|::RemapFrame; 16];
     mutable arena: [|tw|::TermNode; 64];
     zero_terms(@mutable arena[..], 0u64);
-    mutable len: u32 = 0u32;
+    mutable length: u32 = 0u32;
 
     let two: |tw|::TermOpResult = |tw|::term_push(
         @mutable arena[..],
-        len,
+        length,
         |tw|::TermNode {
             tag: |tw|::TERM_TWO,
             payload: 0u32,
@@ -506,10 +562,10 @@ public machine test_assumption_closure_and_binding_position()
             c3: 0u32
         }
     );
-    len = two.next_len;
+    length = two.next_len;
     let c0: |tw|::TermOpResult = |tw|::term_push(
         @mutable arena[..],
-        len,
+        length,
         |tw|::TermNode {
             tag: |tw|::TERM_CONSTANT,
             payload: 0u32,
@@ -519,10 +575,10 @@ public machine test_assumption_closure_and_binding_position()
             c3: 0u32
         }
     );
-    len = c0.next_len;
+    length = c0.next_len;
     let c1: |tw|::TermOpResult = |tw|::term_push(
         @mutable arena[..],
-        len,
+        length,
         |tw|::TermNode {
             tag: |tw|::TERM_CONSTANT,
             payload: 1u32,
@@ -532,10 +588,10 @@ public machine test_assumption_closure_and_binding_position()
             c3: 0u32
         }
     );
-    len = c1.next_len;
+    length = c1.next_len;
     let c2: |tw|::TermOpResult = |tw|::term_push(
         @mutable arena[..],
-        len,
+        length,
         |tw|::TermNode {
             tag: |tw|::TERM_CONSTANT,
             payload: 2u32,
@@ -545,10 +601,10 @@ public machine test_assumption_closure_and_binding_position()
             c3: 0u32
         }
     );
-    len = c2.next_len;
+    length = c2.next_len;
     let pair_01: |tw|::TermOpResult = |tw|::term_push(
         @mutable arena[..],
-        len,
+        length,
         |tw|::TermNode {
             tag: |tw|::TERM_PAIR,
             payload: 0u32,
@@ -558,7 +614,7 @@ public machine test_assumption_closure_and_binding_position()
             c3: 0u32
         }
     );
-    len = pair_01.next_len;
+    length = pair_01.next_len;
 
     // decl 0: assumption (Two)
     // decl 1: definition (Two := c0)
@@ -601,7 +657,7 @@ public machine test_assumption_closure_and_binding_position()
         @mutable intern_slots[..],
         @mutable intern_count,
         @mutable arena[..],
-        len,
+        length,
         @mutable whnf_levels[..],
         @mutable whnf_len,
         @mutable whnf_visits[..],
@@ -619,7 +675,7 @@ public machine test_assumption_closure_and_binding_position()
     let roots_a: [|assumptions|::Root; 1] = [|assumptions|::Root::Term { handle: pair_01.handle }];
     let first_closure: |assumptions|::Result = |assumptions|::count(
         @arena[..],
-        len,
+        length,
         @decls[..],
         |assumptions|::Prefix { .. },
         @roots_a[..],
@@ -637,7 +693,7 @@ public machine test_assumption_closure_and_binding_position()
     ];
     let both_closures: |assumptions|::Result = |assumptions|::count(
         @arena[..],
-        len,
+        length,
         @decls[..],
         |assumptions|::Prefix { .. },
         @roots_b[..],
@@ -652,7 +708,7 @@ public machine test_assumption_closure_and_binding_position()
     let reloc: |tw|::TermOpResult = |tw|::relocate(
         @|tw|::NO_SUMMARIES[..],
         @mutable arena[..],
-        len,
+        length,
         c0.handle,
         5u32,
         @mutable memo_slots[..],
@@ -661,7 +717,7 @@ public machine test_assumption_closure_and_binding_position()
     );
     let rh: u64 = reloc.handle as u64;
     require_true(reloc.status == |tw|::KERNEL_OK && rh < 64u64);
-    len = reloc.next_len;
+    length = reloc.next_len;
     require_true(arena[rh].tag == |tw|::TERM_CONSTANT && arena[rh].payload == 5u32);
 
     // Binding position matches Rust `typing.rs::binding_position`.
@@ -680,12 +736,12 @@ public machine test_inductive_head_and_index_positivity()
 
     mutable arena: [|tw|::TermNode; 64];
     zero_terms(@mutable arena[..], 0u64);
-    mutable len: u32 = 0u32;
+    mutable length: u32 = 0u32;
 
     // Inductive block at base=10: I_0 = List (decl 10), C_0 = nil (decl 11), C_1 = cons (decl 12), rec (decl 13).
     let list_ty: |tw|::TermOpResult = |tw|::term_push(
         @mutable arena[..],
-        len,
+        length,
         |tw|::TermNode {
             tag: |tw|::TERM_CONSTANT,
             payload: 10u32,
@@ -695,10 +751,10 @@ public machine test_inductive_head_and_index_positivity()
             c3: 0u32
         }
     );
-    len = list_ty.next_len;
-    let v2: |tw|::TermOpResult = |tw|::term_push(
+    length = list_ty.next_len;
+    let third_value: |tw|::TermOpResult = |tw|::term_push(
         @mutable arena[..],
-        len,
+        length,
         |tw|::TermNode {
             tag: |tw|::TERM_VARIABLE,
             payload: 2u32,
@@ -708,22 +764,22 @@ public machine test_inductive_head_and_index_positivity()
             c3: 0u32
         }
     );
-    len = v2.next_len;
+    length = third_value.next_len;
 
     // Inductive head: List v2 (1 param at depth_after=2, 0 indices) -> valid!
     let list_v2: |tw|::TermOpResult = |tw|::term_push(
         @mutable arena[..],
-        len,
+        length,
         |tw|::TermNode {
             tag: |tw|::TERM_APPLY,
             payload: 0u32,
             c0: list_ty.handle,
-            c1: v2.handle,
+            c1: third_value.handle,
             c2: 0u32,
             c3: 0u32
         }
     );
-    len = list_v2.next_len;
+    length = list_v2.next_len;
     let idx_counts_0: [|rules|::Member; 1] = [|rules|::Member { indices: |rules|::Span { start: 0, end: 0 },.. }];
     mutable out_idx: [u32; 4] = [0u32, 0u32, 0u32, 0u32];
     mutable head_args: [u32; 2];
@@ -741,7 +797,7 @@ public machine test_inductive_head_and_index_positivity()
         @|tw|::NO_SUMMARIES[..],
         @mutable intern_slots[..],
         @mutable arena[..],
-        @mutable len,
+        @mutable length,
         @mutable head_levels[..],
         @mutable head_level_len,
         @sig_head_decls[..],
@@ -772,7 +828,7 @@ public machine test_inductive_head_and_index_positivity()
     // Non-strictly-positive index (List v2 (List v2)) is refused when index_counts = [1].
     let bad_indexed: |tw|::TermOpResult = |tw|::term_push(
         @mutable arena[..],
-        len,
+        length,
         |tw|::TermNode {
             tag: |tw|::TERM_APPLY,
             payload: 0u32,
@@ -782,13 +838,13 @@ public machine test_inductive_head_and_index_positivity()
             c3: 0u32
         }
     );
-    len = bad_indexed.next_len;
+    length = bad_indexed.next_len;
     let idx_counts_1: [|rules|::Member; 1] = [|rules|::Member { indices: |rules|::Span { start: 0, end: 1 },.. }];
     let bad_head: |ind|::HeadCheckResult = |ind|::check_inductive_head(
         @|tw|::NO_SUMMARIES[..],
         @mutable intern_slots[..],
         @mutable arena[..],
-        @mutable len,
+        @mutable length,
         @mutable head_levels[..],
         @mutable head_level_len,
         @sig_head_decls[..],
@@ -815,7 +871,7 @@ public machine test_inductive_head_and_index_positivity()
         256
     );
     require_true(bad_head.status == |ind|::IND_ERR_NON_STRICTLY_POSITIVE);
-    require_true(|ind|::contains_any_inductive_into(@arena[..], len, 63u32, 10u32, 1u32, @mutable visited[..], @mutable pending[..]));
+    require_true(|ind|::contains_any_inductive_into(@arena[..], length, 63u32, 10u32, 1u32, @mutable visited[..], @mutable pending[..]));
 }
 
 public machine test_strict_proof_evidence_lift()
@@ -824,11 +880,11 @@ public machine test_strict_proof_evidence_lift()
     mutable strict_visits: [|sc|::ContextVisit; 64];
     mutable arena: [|tw|::TermNode; 64];
     zero_terms(@mutable arena[..], 0u64);
-    mutable len: u32 = 0u32;
+    mutable length: u32 = 0u32;
 
     let two: |tw|::TermOpResult = |tw|::term_push(
         @mutable arena[..],
-        len,
+        length,
         |tw|::TermNode {
             tag: |tw|::TERM_TWO,
             payload: 0u32,
@@ -838,10 +894,10 @@ public machine test_strict_proof_evidence_lift()
             c3: 0u32
         }
     );
-    len = two.next_len;
-    let z: |tw|::TermOpResult = |tw|::term_push(
+    length = two.next_len;
+    let third_value: |tw|::TermOpResult = |tw|::term_push(
         @mutable arena[..],
-        len,
+        length,
         |tw|::TermNode {
             tag: |tw|::TERM_TWO_ZERO,
             payload: 0u32,
@@ -851,10 +907,10 @@ public machine test_strict_proof_evidence_lift()
             c3: 0u32
         }
     );
-    len = z.next_len;
-    let o: |tw|::TermOpResult = |tw|::term_push(
+    length = third_value.next_len;
+    let offset: |tw|::TermOpResult = |tw|::term_push(
         @mutable arena[..],
-        len,
+        length,
         |tw|::TermNode {
             tag: |tw|::TERM_TWO_ONE,
             payload: 0u32,
@@ -864,10 +920,10 @@ public machine test_strict_proof_evidence_lift()
             c3: 0u32
         }
     );
-    len = o.next_len;
-    let v0: |tw|::TermOpResult = |tw|::term_push(
+    length = offset.next_len;
+    let first_value: |tw|::TermOpResult = |tw|::term_push(
         @mutable arena[..],
-        len,
+        length,
         |tw|::TermNode {
             tag: |tw|::TERM_VARIABLE,
             payload: 0u32,
@@ -877,25 +933,37 @@ public machine test_strict_proof_evidence_lift()
             c3: 0u32
         }
     );
-    len = v0.next_len;
+    length = first_value.next_len;
     let pi_closed: |tw|::TermOpResult = |tw|::term_push(
         @mutable arena[..],
-        len,
+        length,
         |tw|::TermNode {
             tag: |tw|::TERM_PI,
             payload: 0u32,
             c0: two.handle,
-            c1: v0.handle,
+            c1: first_value.handle,
             c2: 0u32,
             c3: 0u32
         }
     );
-    len = pi_closed.next_len;
+    length = pi_closed.next_len;
 
     // Closed term `Pi(_: Two). v0` is context-independent, while bare `v0` is dependent.
-    let ci_closed: |sc|::ContextIndepResult = |sc|::context_independent(@arena[..], len, pi_closed.handle, |tw|::budget_default(), @mutable strict_visits[..]);
+    let ci_closed: |sc|::ContextIndepResult = |sc|::context_independent(
+        @arena[..],
+        length,
+        pi_closed.handle,
+        |tw|::budget_default(),
+        @mutable strict_visits[..]
+    );
     require_true(ci_closed.status == |sc|::STRICT_OK && ci_closed.independent);
-    let ci_open: |sc|::ContextIndepResult = |sc|::context_independent(@arena[..], len, v0.handle, |tw|::budget_default(), @mutable strict_visits[..]);
+    let ci_open: |sc|::ContextIndepResult = |sc|::context_independent(
+        @arena[..],
+        length,
+        first_value.handle,
+        |tw|::budget_default(),
+        @mutable strict_visits[..]
+    );
     require_true(ci_open.status == |sc|::STRICT_OK && !ci_open.independent);
 
     // Lifting a proof evidence record with 2 closed premises wraps expected in Squash,
@@ -905,16 +973,16 @@ public machine test_strict_proof_evidence_lift()
     mutable out_ctx: [u32; 2] = [0u32, 0u32];
     let lift_ok: |sc|::StrictLiftResult = |sc|::strict_proof_evidence_lift(
         @mutable arena[..],
-        len,
+        length,
         @ctx_closed[..],
-        z.handle,
+        third_value.handle,
         two.handle,
         @mutable out_ctx[..],
         |tw|::budget_default(),
         @mutable strict_visits[..]
     );
     require_true(lift_ok.status == |sc|::STRICT_OK);
-    len = lift_ok.next_len;
+    length = lift_ok.next_len;
     let exp_h: u64 = lift_ok.expected as u64;
     let term_h: u64 = lift_ok.term as u64;
     require_true(exp_h < 64u64 && arena[exp_h].tag == |tw|::TERM_SQUASH && arena[exp_h].c0 == two.handle);
@@ -927,12 +995,12 @@ public machine test_strict_proof_evidence_lift()
     require_true(oc1 < 64u64 && arena[oc1].tag == |tw|::TERM_SQUASH && arena[oc1].c0 == pi_closed.handle);
 
     // Dependent premise is refused with `failed_premise == 1`.
-    let ctx_dep: [u32; 2] = [two.handle, v0.handle];
+    let ctx_dep: [u32; 2] = [two.handle, first_value.handle];
     let lift_dep: |sc|::StrictLiftResult = |sc|::strict_proof_evidence_lift(
         @mutable arena[..],
-        len,
+        length,
         @ctx_dep[..],
-        z.handle,
+        third_value.handle,
         two.handle,
         @mutable out_ctx[..],
         |tw|::budget_default(),
@@ -943,10 +1011,10 @@ public machine test_strict_proof_evidence_lift()
     // Dependent conclusion is refused.
     let lift_dep_c: |sc|::StrictLiftResult = |sc|::strict_proof_evidence_lift(
         @mutable arena[..],
-        len,
+        length,
         @ctx_closed[..],
-        z.handle,
-        v0.handle,
+        third_value.handle,
+        first_value.handle,
         @mutable out_ctx[..],
         |tw|::budget_default(),
         @mutable strict_visits[..]
@@ -960,11 +1028,11 @@ public machine test_batch_sharing_import_and_abstraction()
     // 1. Structural sharing in-place deduplicates identical children and rejects cycles.
     mutable arena: [|tw|::TermNode; 64];
     zero_terms(@mutable arena[..], 0u64);
-    mutable len: u32 = 0u32;
+    mutable length: u32 = 0u32;
 
     let z0: |tw|::TermOpResult = |tw|::term_push(
         @mutable arena[..],
-        len,
+        length,
         |tw|::TermNode {
             tag: |tw|::TERM_TWO_ZERO,
             payload: 0u32,
@@ -974,10 +1042,10 @@ public machine test_batch_sharing_import_and_abstraction()
             c3: 0u32
         }
     );
-    len = z0.next_len;
+    length = z0.next_len;
     let z1: |tw|::TermOpResult = |tw|::term_push(
         @mutable arena[..],
-        len,
+        length,
         |tw|::TermNode {
             tag: |tw|::TERM_TWO_ZERO,
             payload: 0u32,
@@ -987,10 +1055,10 @@ public machine test_batch_sharing_import_and_abstraction()
             c3: 0u32
         }
     );
-    len = z1.next_len;
+    length = z1.next_len;
     let pair_dup: |tw|::TermOpResult = |tw|::term_push(
         @mutable arena[..],
-        len,
+        length,
         |tw|::TermNode {
             tag: |tw|::TERM_PAIR,
             payload: 0u32,
@@ -1000,7 +1068,7 @@ public machine test_batch_sharing_import_and_abstraction()
             c3: 0u32
         }
     );
-    len = pair_dup.next_len;
+    length = pair_dup.next_len;
 
     mutable dependencies: [bool8; 64];
     mutable mapping: [u32; 64];
@@ -1010,7 +1078,7 @@ public machine test_batch_sharing_import_and_abstraction()
     mutable syntax_index: [|syntax|::Slot; 64];
     let shared: |batch|::Result = |batch|::share_term_in_place(
         @mutable arena[..],
-        len,
+        length,
         pair_dup.handle,
         @mutable mapping[..],
         @mutable marks[..],
@@ -1021,15 +1089,15 @@ public machine test_batch_sharing_import_and_abstraction()
     );
     require_true(shared.status == |tw|::KERNEL_OK);
     require_true(shared.reused_nodes == 1u32);
-    len = shared.next_len;
+    length = shared.next_len;
     let sh: u64 = shared.handle as u64;
     require_true(sh < 64u64 && arena[sh].tag == |tw|::TERM_PAIR && arena[sh].c0 == arena[sh].c1);
 
     // Cycle check: create self-referential Fst node.
-    let cyc_idx: u32 = len;
+    let cyc_idx: u32 = length;
     let cyc: |tw|::TermOpResult = |tw|::term_push(
         @mutable arena[..],
-        len,
+        length,
         |tw|::TermNode {
             tag: |tw|::TERM_FST,
             payload: 0u32,
@@ -1039,10 +1107,10 @@ public machine test_batch_sharing_import_and_abstraction()
             c3: 0u32
         }
     );
-    len = cyc.next_len;
+    length = cyc.next_len;
     let cyc_res: |batch|::Result = |batch|::share_term_in_place(
         @mutable arena[..],
-        len,
+        length,
         cyc.handle,
         @mutable mapping[..],
         @mutable marks[..],
@@ -1054,13 +1122,13 @@ public machine test_batch_sharing_import_and_abstraction()
     require_true(cyc_res.status == |tw|::KERNEL_ERR_INVALID_HANDLE);
 
     // 2. Cross-arena term import interns structurally across repeated imports.
-    mutable dst: [|tw|::TermNode; 64];
-    zero_terms(@mutable dst[..], 0u64);
+    mutable destination: [|tw|::TermNode; 64];
+    zero_terms(@mutable destination[..], 0u64);
     let imp1: |batch|::Result = |batch|::import_term(
         @arena[..],
-        len,
+        length,
         shared.handle,
-        @mutable dst[..],
+        @mutable destination[..],
         0u32,
         @mutable mapping[..],
         @mutable marks[..],
@@ -1073,9 +1141,9 @@ public machine test_batch_sharing_import_and_abstraction()
     require_true(imp1.next_len == 2u32);
     let imp2: |batch|::Result = |batch|::import_term(
         @arena[..],
-        len,
+        length,
         pair_dup.handle,
-        @mutable dst[..],
+        @mutable destination[..],
         imp1.next_len,
         @mutable mapping[..],
         @mutable marks[..],
@@ -3352,11 +3420,11 @@ public machine test_remap_strict_inductive_and_closure_fail_closed()
     mutable remap_work: [|tw|::RemapFrame; 16];
     mutable arena: [|tw|::TermNode; 32];
     zero_terms(@mutable arena[..], 0u64);
-    mutable len: u32 = 0u32;
+    mutable length: u32 = 0u32;
 
     let r_two: |tw|::TermOpResult = |tw|::term_push(
         @mutable arena[..],
-        len,
+        length,
         |tw|::TermNode {
             tag: |tw|::TERM_TWO,
             payload: 0u32,
@@ -3366,12 +3434,12 @@ public machine test_remap_strict_inductive_and_closure_fail_closed()
             c3: 0u32
         }
     );
-    len = r_two.next_len;
-    let r_dummy: |tw|::TermOpResult = |tw|::term_push(@mutable arena[..], len, |tw|::term_node_dummy());
-    len = r_dummy.next_len;
+    length = r_two.next_len;
+    let r_dummy: |tw|::TermOpResult = |tw|::term_push(@mutable arena[..], length, |tw|::term_node_dummy());
+    length = r_dummy.next_len;
     let r_bad_tag: |tw|::TermOpResult = |tw|::term_push(
         @mutable arena[..],
-        len,
+        length,
         |tw|::TermNode {
             tag: |tw|::TERM_CONSTANT + 1u8,
             payload: 0u32,
@@ -3381,10 +3449,10 @@ public machine test_remap_strict_inductive_and_closure_fail_closed()
             c3: 0u32
         }
     );
-    len = r_bad_tag.next_len;
+    length = r_bad_tag.next_len;
     let r_c0_lv: |tw|::TermOpResult = |tw|::term_push(
         @mutable arena[..],
-        len,
+        length,
         |tw|::TermNode {
             tag: |tw|::TERM_CONSTANT,
             payload: 0u32,
@@ -3394,10 +3462,10 @@ public machine test_remap_strict_inductive_and_closure_fail_closed()
             c3: 0u32
         }
     );
-    len = r_c0_lv.next_len;
+    length = r_c0_lv.next_len;
     let r_c_oob: |tw|::TermOpResult = |tw|::term_push(
         @mutable arena[..],
-        len,
+        length,
         |tw|::TermNode {
             tag: |tw|::TERM_CONSTANT,
             payload: 99u32,
@@ -3407,13 +3475,13 @@ public machine test_remap_strict_inductive_and_closure_fail_closed()
             c3: 0u32
         }
     );
-    len = r_c_oob.next_len;
+    length = r_c_oob.next_len;
 
     // 1. Zero shifts and zero-offset relocation reject OOB roots.
     let sh0_oob: |tw|::TermOpResult = |tw|::shift(
         @|tw|::NO_SUMMARIES[..],
         @mutable arena[..],
-        len,
+        length,
         29u32,
         0u32,
         0u32,
@@ -3425,7 +3493,7 @@ public machine test_remap_strict_inductive_and_closure_fail_closed()
     let rel0_oob: |tw|::TermOpResult = |tw|::relocate(
         @|tw|::NO_SUMMARIES[..],
         @mutable arena[..],
-        len,
+        length,
         29u32,
         0u32,
         @mutable memo_slots[..],
@@ -3438,7 +3506,7 @@ public machine test_remap_strict_inductive_and_closure_fail_closed()
     let rel_lv: |tw|::TermOpResult = |tw|::relocate(
         @|tw|::NO_SUMMARIES[..],
         @mutable arena[..],
-        len,
+        length,
         r_c0_lv.handle,
         3u32,
         @mutable memo_slots[..],
@@ -3446,7 +3514,7 @@ public machine test_remap_strict_inductive_and_closure_fail_closed()
         4096
     );
     require_true(rel_lv.status == |tw|::KERNEL_OK);
-    len = rel_lv.next_len;
+    length = rel_lv.next_len;
     let rel_idx: u64 = rel_lv.handle as u64;
     require_true(rel_idx < 32u64 && arena[rel_idx].tag == |tw|::TERM_CONSTANT && arena[rel_idx].payload == 3u32 && arena[rel_idx].c0 == 7u32 && arena[rel_idx].c1 == 11u32);
 
@@ -3458,7 +3526,7 @@ public machine test_remap_strict_inductive_and_closure_fail_closed()
     let root_bad_decl: [|assumptions|::Root; 1] = [|assumptions|::Root::Term { handle: r_c_oob.handle }];
     require_true(|assumptions|::count(
         @arena[..],
-        len,
+        length,
         @decls[..],
         |assumptions|::Prefix { .. },
         @root_oob[..],
@@ -3469,7 +3537,7 @@ public machine test_remap_strict_inductive_and_closure_fail_closed()
     ).status == |tw|::KERNEL_ERR_INVALID_HANDLE);
     require_true(|assumptions|::count(
         @arena[..],
-        len,
+        length,
         @decls[..],
         |assumptions|::Prefix { .. },
         @root_dummy[..],
@@ -3480,7 +3548,7 @@ public machine test_remap_strict_inductive_and_closure_fail_closed()
     ).status == |tw|::KERNEL_ERR_INVALID_HANDLE);
     require_true(|assumptions|::count(
         @arena[..],
-        len,
+        length,
         @decls[..],
         |assumptions|::Prefix { .. },
         @root_bad_tag[..],
@@ -3491,7 +3559,7 @@ public machine test_remap_strict_inductive_and_closure_fail_closed()
     ).status == |tw|::KERNEL_ERR_INVALID_HANDLE);
     require_true(|assumptions|::count(
         @arena[..],
-        len,
+        length,
         @decls[..],
         |assumptions|::Prefix { .. },
         @root_bad_decl[..],
@@ -3508,7 +3576,7 @@ public machine test_remap_strict_inductive_and_closure_fail_closed()
     mutable rw_vals: [u32; 8];
     let rw_ok: |abstraction|::RewriteResult = |abstraction|::rewrite_abstracted_term(
         @mutable arena[..],
-        len,
+        length,
         @global_bind[..],
         r_c0_lv.handle,
         sc0,
@@ -3517,13 +3585,13 @@ public machine test_remap_strict_inductive_and_closure_fail_closed()
         @mutable rw_vals[..]
     );
     require_true(rw_ok.status == |abstraction|::ABS_OK);
-    len = rw_ok.next_len;
+    length = rw_ok.next_len;
     let rw_idx: u64 = rw_ok.handle as u64;
     require_true(rw_idx < 32u64 && arena[rw_idx].tag == |tw|::TERM_CONSTANT && arena[rw_idx].payload == 5u32 && arena[rw_idx].c0 == 7u32 && arena[rw_idx].c1 == 11u32);
 
     let rw_bad_tag: |abstraction|::RewriteResult = |abstraction|::rewrite_abstracted_term(
         @mutable arena[..],
-        len,
+        length,
         @global_bind[..],
         r_bad_tag.handle,
         sc0,
@@ -3535,7 +3603,7 @@ public machine test_remap_strict_inductive_and_closure_fail_closed()
     let bad_bind: [|abstraction|::AbsBinding; 1] = [|abstraction|::AbsBinding { kind: 99u8, value: 0u32, level_arity: 0u32 }];
     let rw_bad_kind: |abstraction|::RewriteResult = |abstraction|::rewrite_abstracted_term(
         @mutable arena[..],
-        len,
+        length,
         @bad_bind[..],
         r_c0_lv.handle,
         sc0,
@@ -3546,7 +3614,7 @@ public machine test_remap_strict_inductive_and_closure_fail_closed()
     require_true(rw_bad_kind.status == |abstraction|::ABS_ERR_DUMMY_TERM);
     let short_rewrite: |abstraction|::RewriteResult = |abstraction|::rewrite_abstracted_term(
         @mutable arena[..],
-        len,
+        length,
         @global_bind[..],
         r_c0_lv.handle,
         sc0,
@@ -3557,18 +3625,24 @@ public machine test_remap_strict_inductive_and_closure_fail_closed()
     require_true(short_rewrite.status == |abstraction|::ABS_ERR_STACK_OVERFLOW);
 
     // 5. `context_independent` rejects dummy and unknown tags.
-    let ci_dummy: |sc|::ContextIndepResult = |sc|::context_independent(@arena[..], len, r_dummy.handle, |tw|::budget_default(), @mutable strict_visits[..]);
+    let ci_dummy: |sc|::ContextIndepResult = |sc|::context_independent(@arena[..], length, r_dummy.handle, |tw|::budget_default(), @mutable strict_visits[..]);
     require_true(ci_dummy.status == |sc|::STRICT_ERR_INVALID_HANDLE && !ci_dummy.independent);
-    let ci_bad_tag: |sc|::ContextIndepResult = |sc|::context_independent(@arena[..], len, r_bad_tag.handle, |tw|::budget_default(), @mutable strict_visits[..]);
+    let ci_bad_tag: |sc|::ContextIndepResult = |sc|::context_independent(
+        @arena[..],
+        length,
+        r_bad_tag.handle,
+        |tw|::budget_default(),
+        @mutable strict_visits[..]
+    );
     require_true(ci_bad_tag.status == |sc|::STRICT_ERR_INVALID_HANDLE && !ci_bad_tag.independent);
     // 6. Reject dummy and unknown tags in occurrences and application spines.
     mutable visited: [bool8; 32];
     mutable pending: [u32; 32];
-    require_true(|ind|::contains_any_inductive_into(@arena[..], len, r_dummy.handle, 10u32, 1u32, @mutable visited[..], @mutable pending[..]));
-    require_true(|ind|::contains_any_inductive_into(@arena[..], len, r_bad_tag.handle, 10u32, 1u32, @mutable visited[..], @mutable pending[..]));
+    require_true(|ind|::contains_any_inductive_into(@arena[..], length, r_dummy.handle, 10u32, 1u32, @mutable visited[..], @mutable pending[..]));
+    require_true(|ind|::contains_any_inductive_into(@arena[..], length, r_bad_tag.handle, 10u32, 1u32, @mutable visited[..], @mutable pending[..]));
     mutable unw_args: [u32; 4] = [0u32, 0u32, 0u32, 0u32];
-    require_true(!|ind|::unwind_app(@arena[..], len, r_dummy.handle, @mutable unw_args[..]).ok);
-    require_true(!|ind|::unwind_app(@arena[..], len, r_bad_tag.handle, @mutable unw_args[..]).ok);
+    require_true(!|ind|::unwind_app(@arena[..], length, r_dummy.handle, @mutable unw_args[..]).ok);
+    require_true(!|ind|::unwind_app(@arena[..], length, r_bad_tag.handle, @mutable unw_args[..]).ok);
 }
 
 public machine test_arithmetic_and_term_operations()
@@ -3684,15 +3758,15 @@ public machine test_arithmetic_and_term_operations()
 }
 
 machine zero_term_nodes_local(
-    buf: @mutable [|tw|::TermNode],
+    buffer: @mutable [|tw|::TermNode],
     slot_index: u64
 )
-    requires slot_index <= buf.length
-    terminates by buf.length - slot_index {
-    transition slot_index < buf.length {
+    requires slot_index <= buffer.length
+    terminates by buffer.length - slot_index {
+    transition slot_index < buffer.length {
         true -> {
-            buf[slot_index] = |tw|::term_node_dummy();
-            zero_term_nodes_local(buf, slot_index + 1u64)
+            buffer[slot_index] = |tw|::term_node_dummy();
+            zero_term_nodes_local(buffer, slot_index + 1u64)
         },
         _ -> {}
     }
@@ -3703,9 +3777,9 @@ machine node_at_local(
     handle: u32
 ) -> |tw|::TermNode
     crashes? Trap {
-    let idx: u64 = handle as u64;
-    match idx < arena.length {
-        true -> arena[idx],
+    let index: u64 = handle as u64;
+    match index < arena.length {
+        true -> arena[index],
         _ -> {
             crash Trap;
         }
@@ -3720,12 +3794,12 @@ public machine test_plain_data_mutual_generic_and_term_builders()
 
     mutable arena: [|tw|::TermNode; 128];
     zero_term_nodes_local(@mutable arena[..], 0u64);
-    mutable len: u32 = 0u32;
+    mutable length: u32 = 0u32;
 
     // Seed payload type `Two` at handle 0 and motive `Var 0` at handle 1.
     let r_two: |tw|::TermOpResult = |tw|::term_push(
         @mutable arena[..],
-        len,
+        length,
         |tw|::TermNode {
             tag: |tw|::TERM_TWO,
             payload: 0u32,
@@ -3736,11 +3810,11 @@ public machine test_plain_data_mutual_generic_and_term_builders()
         }
     );
     require_true(r_two.status == |tw|::KERNEL_OK);
-    len = r_two.next_len;
+    length = r_two.next_len;
 
     let r_motive: |tw|::TermOpResult = |tw|::term_push(
         @mutable arena[..],
-        len,
+        length,
         |tw|::TermNode {
             tag: |tw|::TERM_VARIABLE,
             payload: 0u32,
@@ -3751,7 +3825,7 @@ public machine test_plain_data_mutual_generic_and_term_builders()
         }
     );
     require_true(r_motive.status == |tw|::KERNEL_OK);
-    len = r_motive.next_len;
+    length = r_motive.next_len;
 
     // Mutual 2-member block:
     // Member 0 (Even/Tree): Case 0 = [] (0 fields), Case 1 = [Payload(Two), Member(1), Function(Two -> Member 0)]
@@ -3793,10 +3867,10 @@ public machine test_plain_data_mutual_generic_and_term_builders()
         |plain_idx|::PlainMemberSpan { case_start: 2u32, case_count: 1u32 }
     ];
 
-    let val: |plain_idx|::PlainBlockValidation = |plain_idx|::validate_plain_data_block(@members[..], @cases[..], @fields[..]);
-    require_true(val.status == |plain_idx|::PLAIN_DATA_OK);
-    require_true(val.member_count == 2u32 && val.total_constructors == 3u32);
-    require_true(val.has_payload && val.is_mutual);
+    let value: |plain_idx|::PlainBlockValidation = |plain_idx|::validate_plain_data_block(@members[..], @cases[..], @fields[..]);
+    require_true(value.status == |plain_idx|::PLAIN_DATA_OK);
+    require_true(value.member_count == 2u32 && value.total_constructors == 3u32);
+    require_true(value.has_payload && value.is_mutual);
 
     // Reject self-Member reference (must use Recursive) and out-of-range member.
     let bad_fields: [|plain_idx|::PlainFieldSpec; 1] = [|plain_idx|::PlainFieldSpec { kind: |plain_idx|::PLAIN_FIELD_MEMBER, member_or_param: 0u32, type_handle: 0u32 }];
@@ -3832,9 +3906,9 @@ public machine test_plain_data_mutual_generic_and_term_builders()
     require_true(h1.ok && h1.index == 1u32 && h2.ok && h2.index == 0u32);
 
     // Build constructor type for m0.c1: Π(Two). Π(C_101). Π(Two -> C_100). C_100
-    let cty: |tw|::TermOpResult = |plain_idx|::build_plain_constructor_type(@mutable arena[..], len, 100u32, 0u32, @fields[..], cases[1]);
+    let cty: |tw|::TermOpResult = |plain_idx|::build_plain_constructor_type(@mutable arena[..], length, 100u32, 0u32, @fields[..], cases[1]);
     require_true(cty.status == |tw|::KERNEL_OK);
-    len = cty.next_len;
+    length = cty.next_len;
     let pi0: |tw|::TermNode = node_at_local(@arena[..], cty.handle);
     require_true(pi0.tag == |tw|::TERM_PI && pi0.c0 == r_two.handle);
     let pi1: |tw|::TermNode = node_at_local(@arena[..], pi0.c1);
@@ -3850,7 +3924,7 @@ public machine test_plain_data_mutual_generic_and_term_builders()
     // Here arity=3, hypothesis_idx=1 -> depth=4, shift=5, field_idx=2 -> fn_var = Var 2.
     let ho_hyp: |tw|::TermOpResult = |plain_idx|::build_plain_case_hypothesis_binder(
         @mutable arena[..],
-        len,
+        length,
         r_motive.handle,
         fields[2],
         3u32,
@@ -3861,7 +3935,7 @@ public machine test_plain_data_mutual_generic_and_term_builders()
         65536
     );
     require_true(ho_hyp.status == |tw|::KERNEL_OK);
-    len = ho_hyp.next_len;
+    length = ho_hyp.next_len;
     let ho_pi: |tw|::TermNode = node_at_local(@arena[..], ho_hyp.handle);
     require_true(ho_pi.tag == |tw|::TERM_PI && ho_pi.c0 == r_two.handle);
     let ho_app_m: |tw|::TermNode = node_at_local(@arena[..], ho_pi.c1);
@@ -3873,16 +3947,16 @@ public machine test_plain_data_mutual_generic_and_term_builders()
     require_true(ho_child.tag == |tw|::TERM_APPLY && ho_c0.payload == 2u32 && ho_c1.payload == 0u32);
 
     // Case value & analysis motive builders.
-    let cval: |tw|::TermOpResult = |plain_idx|::build_plain_case_value(@mutable arena[..], len, 103u32, 3u32, 2u32, 0u32);
+    let cval: |tw|::TermOpResult = |plain_idx|::build_plain_case_value(@mutable arena[..], length, 103u32, 3u32, 2u32, 0u32);
     require_true(cval.status == |tw|::KERNEL_OK);
-    len = cval.next_len;
+    length = cval.next_len;
     let cval_node: |tw|::TermNode = node_at_local(@arena[..], cval.handle);
     let cval_arg: |tw|::TermNode = node_at_local(@arena[..], cval_node.c1);
     require_true(cval_node.tag == |tw|::TERM_APPLY && cval_arg.payload == 2u32);
 
-    let am_other: |tw|::TermOpResult = |plain_idx|::build_plain_analysis_motive(@mutable arena[..], len, 100u32, 0u32, 1u32, r_motive.handle);
+    let am_other: |tw|::TermOpResult = |plain_idx|::build_plain_analysis_motive(@mutable arena[..], length, 100u32, 0u32, 1u32, r_motive.handle);
     require_true(am_other.status == |tw|::KERNEL_OK);
-    len = am_other.next_len;
+    length = am_other.next_len;
     let am_node: |tw|::TermNode = node_at_local(@arena[..], am_other.handle);
     let am_body: |tw|::TermNode = node_at_local(@arena[..], am_node.c1);
     require_true(am_node.tag == |tw|::TERM_LAMBDA && am_body.tag == |tw|::TERM_TWO);
@@ -3919,12 +3993,12 @@ public machine test_indexed_data_layout_sigma_and_builders()
 
     mutable arena: [|tw|::TermNode; 128];
     zero_term_nodes_local(@mutable arena[..], 0u64);
-    mutable len: u32 = 0u32;
+    mutable length: u32 = 0u32;
 
     // Seed handles: 0=Two, 1=TwoZero, 2=TwoOne, 3=Const(50) (invariant)
     let t0: |tw|::TermOpResult = |tw|::term_push(
         @mutable arena[..],
-        len,
+        length,
         |tw|::TermNode {
             tag: |tw|::TERM_TWO,
             payload: 0u32,
@@ -3934,10 +4008,10 @@ public machine test_indexed_data_layout_sigma_and_builders()
             c3: 0u32
         }
     );
-    len = t0.next_len;
+    length = t0.next_len;
     let t1: |tw|::TermOpResult = |tw|::term_push(
         @mutable arena[..],
-        len,
+        length,
         |tw|::TermNode {
             tag: |tw|::TERM_TWO_ZERO,
             payload: 0u32,
@@ -3947,10 +4021,10 @@ public machine test_indexed_data_layout_sigma_and_builders()
             c3: 0u32
         }
     );
-    len = t1.next_len;
+    length = t1.next_len;
     let t2: |tw|::TermOpResult = |tw|::term_push(
         @mutable arena[..],
-        len,
+        length,
         |tw|::TermNode {
             tag: |tw|::TERM_TWO_ONE,
             payload: 0u32,
@@ -3960,10 +4034,10 @@ public machine test_indexed_data_layout_sigma_and_builders()
             c3: 0u32
         }
     );
-    len = t2.next_len;
+    length = t2.next_len;
     let inv: |tw|::TermOpResult = |tw|::term_push(
         @mutable arena[..],
-        len,
+        length,
         |tw|::TermNode {
             tag: |tw|::TERM_CONSTANT,
             payload: 50u32,
@@ -3973,7 +4047,7 @@ public machine test_indexed_data_layout_sigma_and_builders()
             c3: 0u32
         }
     );
-    len = inv.next_len;
+    length = inv.next_len;
 
     // Parameters: [T(name=10), Tag(name=20)]. Shared fields: [Tag(name=20), Len(name=30)].
     // -> T(10) is uniform, Tag(20) is non-uniform (stored in shared fields).
@@ -4028,26 +4102,26 @@ public machine test_indexed_data_layout_sigma_and_builders()
 
     // Empty index -> Box(Empty -> Empty) and BoxIntro(Empty -> Empty, λx:Empty. x).
     let empty_u32: [u32; 0] = [];
-    let unit_ty: |tw|::TermOpResult = |plain_idx|::build_indexed_sigma_type(@mutable arena[..], len, @empty_u32[..]);
+    let unit_ty: |tw|::TermOpResult = |plain_idx|::build_indexed_sigma_type(@mutable arena[..], length, @empty_u32[..]);
     require_true(unit_ty.status == |tw|::KERNEL_OK && node_at_local(@arena[..], unit_ty.handle).tag == |tw|::TERM_BOX);
-    len = unit_ty.next_len;
-    let unit_val: |tw|::TermOpResult = |plain_idx|::build_indexed_value_tuple(@mutable arena[..], len, @empty_u32[..]);
+    length = unit_ty.next_len;
+    let unit_val: |tw|::TermOpResult = |plain_idx|::build_indexed_value_tuple(@mutable arena[..], length, @empty_u32[..]);
     require_true(unit_val.status == |tw|::KERNEL_OK && node_at_local(@arena[..], unit_val.handle).tag == |tw|::TERM_BOX_INTRO);
-    len = unit_val.next_len;
+    length = unit_val.next_len;
 
     // 3-element right-nested Sigma and Pair tuples.
     let dom3: [u32; 3] = [t0.handle, t1.handle, t2.handle];
-    let sig3: |tw|::TermOpResult = |plain_idx|::build_indexed_sigma_type(@mutable arena[..], len, @dom3[..]);
+    let sig3: |tw|::TermOpResult = |plain_idx|::build_indexed_sigma_type(@mutable arena[..], length, @dom3[..]);
     require_true(sig3.status == |tw|::KERNEL_OK);
-    len = sig3.next_len;
+    length = sig3.next_len;
     let s_outer: |tw|::TermNode = node_at_local(@arena[..], sig3.handle);
     require_true(s_outer.tag == |tw|::TERM_SIGMA && s_outer.c0 == t0.handle);
     let s_inner: |tw|::TermNode = node_at_local(@arena[..], s_outer.c1);
     require_true(s_inner.tag == |tw|::TERM_SIGMA && s_inner.c0 == t1.handle && s_inner.c1 == t2.handle);
 
-    let tup3: |tw|::TermOpResult = |plain_idx|::build_indexed_value_tuple(@mutable arena[..], len, @dom3[..]);
+    let tup3: |tw|::TermOpResult = |plain_idx|::build_indexed_value_tuple(@mutable arena[..], length, @dom3[..]);
     require_true(tup3.status == |tw|::KERNEL_OK);
-    len = tup3.next_len;
+    length = tup3.next_len;
     let p_outer: |tw|::TermNode = node_at_local(@arena[..], tup3.handle);
     require_true(p_outer.tag == |tw|::TERM_PAIR && p_outer.c0 == t0.handle);
     let p_inner: |tw|::TermNode = node_at_local(@arena[..], p_outer.c1);
@@ -4057,7 +4131,7 @@ public machine test_indexed_data_layout_sigma_and_builders()
     let u_args: [u32; 1] = [t0.handle];
     let ind_motive: |tw|::TermOpResult = |plain_idx|::build_indexed_induction_motive(
         @mutable arena[..],
-        len,
+        length,
         sig3.handle,
         layout.inductive_decl,
         @u_args[..],
@@ -4067,7 +4141,7 @@ public machine test_indexed_data_layout_sigma_and_builders()
         65536
     );
     require_true(ind_motive.status == |tw|::KERNEL_OK);
-    len = ind_motive.next_len;
+    length = ind_motive.next_len;
     let m_outer: |tw|::TermNode = node_at_local(@arena[..], ind_motive.handle);
     require_true(m_outer.tag == |tw|::TERM_LAMBDA && m_outer.c0 == sig3.handle);
     let m_inner: |tw|::TermNode = node_at_local(@arena[..], m_outer.c1);
@@ -4084,7 +4158,7 @@ public machine test_indexed_data_layout_sigma_and_builders()
     let c_args: [u32; 1] = [t2.handle];
     let c_val: |tw|::TermOpResult = |plain_idx|::build_indexed_constructor_value(
         @mutable arena[..],
-        len,
+        length,
         203u32,
         @u_args[..],
         @f_args[..],
@@ -4173,16 +4247,16 @@ public machine test_strict_lift_unbounded_beyond_64_terms_and_premises()
     require_true(dep_ci.status == |sc|::STRICT_OK && !dep_ci.independent);
 
     // 2. Lift a 70-premise context (> 64 premises!) over the 74-node arena.
-    mutable ctx: [u32; 70];
+    mutable context: [u32; 70];
     mutable out_ctx: [u32; 70];
-    fill_u32_local(@mutable ctx[..], closed_root, 0u64);
+    fill_u32_local(@mutable context[..], closed_root, 0u64);
     fill_u32_local(@mutable out_ctx[..], 0u32, 0u64);
 
     // Share the completed extents across all 70 premises and the conclusion.
     let ok_lift: |sc|::StrictLiftResult = |sc|::strict_proof_evidence_lift(
         @mutable arena[..],
         init_len,
-        @ctx[..],
+        @context[..],
         r_proof.handle,
         closed_root,
         @mutable out_ctx[..],
@@ -4200,11 +4274,11 @@ public machine test_strict_lift_unbounded_beyond_64_terms_and_premises()
     require_true(sq_last.tag == |tw|::TERM_SQUASH && sq_last.c0 == closed_root);
 
     // 3. Dependent premise at index 69 (beyond 64!) rejected with exact failed_premise == 69.
-    ctx[69u64] = r_var0.handle;
+    context[69u64] = r_var0.handle;
     let dep_lift: |sc|::StrictLiftResult = |sc|::strict_proof_evidence_lift(
         @mutable arena[..],
         init_len,
-        @ctx[..],
+        @context[..],
         r_proof.handle,
         closed_root,
         @mutable out_ctx[..],
@@ -4215,47 +4289,47 @@ public machine test_strict_lift_unbounded_beyond_64_terms_and_premises()
 
     machine push_pi_chain(
         arena: @mutable [|tw|::TermNode],
-        len: u32,
+        length: u32,
         dom: u32,
-        cur: u32,
-        rem: u32
+        current: u32,
+        remaining: u32
     ) -> u32
-        terminates by rem {
-        transition rem > 0u32 {
-            false -> len,
+        terminates by remaining {
+        transition remaining > 0u32 {
+            false -> length,
             true -> {
-                let res: |tw|::TermOpResult = |tw|::term_push(
+                let outcome: |tw|::TermOpResult = |tw|::term_push(
                     arena,
-                    len,
+                    length,
                     |tw|::TermNode {
                         tag: |tw|::TERM_PI,
                         payload: 0u32,
                         c0: dom,
-                        c1: cur,
+                        c1: current,
                         c2: 0u32,
                         c3: 0u32
                     }
                 );
-                match res.status == |tw|::KERNEL_OK {
-                    true -> push_pi_chain(arena, res.next_len, dom, res.handle, rem - 1u32),
-                    _ -> len
+                match outcome.status == |tw|::KERNEL_OK {
+                    true -> push_pi_chain(arena, outcome.next_len, dom, outcome.handle, remaining - 1u32),
+                    _ -> length
                 }
             }
         }
     }
 
     machine fill_u32_local(
-        buf: @mutable [u32],
-        val: u32,
-        idx: u64
+        buffer: @mutable [u32],
+        value: u32,
+        index: u64
     )
-        requires idx <= buf.length
-        terminates by buf.length - idx {
-        transition idx < buf.length {
+        requires index <= buffer.length
+        terminates by buffer.length - index {
+        transition index < buffer.length {
             false -> {},
             true -> {
-                buf[idx] = val;
-                fill_u32_local(buf, val, idx + 1u64)
+                buffer[index] = value;
+                fill_u32_local(buffer, value, index + 1u64)
             }
         }
     }
@@ -4272,7 +4346,7 @@ public machine test_batch_and_abstraction_use_caller_storage()
     //   135 = Pi(0, 134)
     mutable src_arena: [|tw|::TermNode; 320];
     zero_term_nodes_local(@mutable src_arena[..], 0u64);
-    let r0: |tw|::TermOpResult = |tw|::term_push(
+    let first_value: |tw|::TermOpResult = |tw|::term_push(
         @mutable src_arena[..],
         0u32,
         |tw|::TermNode {
@@ -4284,9 +4358,9 @@ public machine test_batch_and_abstraction_use_caller_storage()
             c3: 0u32
         }
     );
-    let r1: |tw|::TermOpResult = |tw|::term_push(
+    let second_value: |tw|::TermOpResult = |tw|::term_push(
         @mutable src_arena[..],
-        r0.next_len,
+        first_value.next_len,
         |tw|::TermNode {
             tag: |tw|::TERM_TWO,
             payload: 0u32,
@@ -4296,7 +4370,7 @@ public machine test_batch_and_abstraction_use_caller_storage()
             c3: 0u32
         }
     );
-    let chain_end: u32 = push_pi_chain_ba(@mutable src_arena[..], r1.next_len, r0.handle, r1.handle, 132u32);
+    let chain_end: u32 = push_pi_chain_ba(@mutable src_arena[..], second_value.next_len, first_value.handle, second_value.handle, 132u32);
     require_true(chain_end == 134u32);
     let chain_root: u32 = 133u32;
 
@@ -4318,7 +4392,7 @@ public machine test_batch_and_abstraction_use_caller_storage()
         |tw|::TermNode {
             tag: |tw|::TERM_PI,
             payload: 0u32,
-            c0: r0.handle,
+            c0: first_value.handle,
             c1: r_c68.handle,
             c2: 0u32,
             c3: 0u32
@@ -4392,11 +4466,11 @@ public machine test_batch_and_abstraction_use_caller_storage()
     require_true(ok_imp.status == |tw|::KERNEL_OK && ok_imp.next_len == 133u32);
 
     mutable decls: [|tw|::Declaration; 70];
-    init_assumptions_ba(@mutable decls[..], r0.handle, 0u64);
+    init_assumptions_ba(@mutable decls[..], first_value.handle, 0u64);
     // Decl 69 is a definition whose body references decl 68 (r_c68).
     decls[69u64] = |tw|::Declaration {
         level_arity: 0u32,
-        ty: r0.handle,
+        ty: first_value.handle,
         has_body: true,
         body: r_c68.handle,
         kind: |tw|::DeclarationKind::Ordinary
@@ -4472,30 +4546,30 @@ public machine test_batch_and_abstraction_use_caller_storage()
 
     machine push_pi_chain_ba(
         arena: @mutable [|tw|::TermNode],
-        len: u32,
+        length: u32,
         dom: u32,
-        cur: u32,
-        rem: u32
+        current: u32,
+        remaining: u32
     ) -> u32
-        terminates by rem {
-        transition rem > 0u32 {
-            false -> len,
+        terminates by remaining {
+        transition remaining > 0u32 {
+            false -> length,
             true -> {
-                let res: |tw|::TermOpResult = |tw|::term_push(
+                let outcome: |tw|::TermOpResult = |tw|::term_push(
                     arena,
-                    len,
+                    length,
                     |tw|::TermNode {
                         tag: |tw|::TERM_PI,
                         payload: 0u32,
                         c0: dom,
-                        c1: cur,
+                        c1: current,
                         c2: 0u32,
                         c3: 0u32
                     }
                 );
-                match res.status == |tw|::KERNEL_OK {
-                    true -> push_pi_chain_ba(arena, res.next_len, dom, res.handle, rem - 1u32),
-                    _ -> len
+                match outcome.status == |tw|::KERNEL_OK {
+                    true -> push_pi_chain_ba(arena, outcome.next_len, dom, outcome.handle, remaining - 1u32),
+                    _ -> length
                 }
             }
         }
@@ -4504,36 +4578,36 @@ public machine test_batch_and_abstraction_use_caller_storage()
     machine init_assumptions_ba(
         decls: @mutable [|tw|::Declaration],
         ty: u32,
-        idx: u64
+        index: u64
     )
-        requires idx <= decls.length
-        terminates by decls.length - idx {
-        transition idx < decls.length {
+        requires index <= decls.length
+        terminates by decls.length - index {
+        transition index < decls.length {
             false -> {},
             true -> {
-                decls[idx] = |tw|::Declaration {
+                decls[index] = |tw|::Declaration {
                     level_arity: 0u32,
                     ty: ty,
                     has_body: false,
                     body: 0u32,
                     kind: |tw|::DeclarationKind::Ordinary
                 };
-                init_assumptions_ba(decls, ty, idx + 1u64)
+                init_assumptions_ba(decls, ty, index + 1u64)
             }
         }
     }
 
     machine init_iota_u32_ba(
-        buf: @mutable [u32],
-        idx: u64
+        buffer: @mutable [u32],
+        index: u64
     )
-        requires idx <= buf.length && buf.length <= 69u64
-        terminates by buf.length - idx {
-        transition idx < buf.length {
+        requires index <= buffer.length && buffer.length <= 69u64
+        terminates by buffer.length - index {
+        transition index < buffer.length {
             false -> {},
             true -> {
-                buf[idx] = idx as u32;
-                init_iota_u32_ba(buf, idx + 1u64)
+                buffer[index] = index as u32;
+                init_iota_u32_ba(buffer, index + 1u64)
             }
         }
     }
@@ -4550,66 +4624,66 @@ public machine test_levels_unbounded_slices()
     // - rev_root: left-nested max of succ(u_71), succ(u_70), ..., succ(u_0)
     // - sub_root: left-nested max of succ(u_0), ..., succ(u_70) (strictly <= fwd_root)
     mutable nodes: [|lv|::LevelNode; 1024] = zero_value::<[|lv|::LevelNode; 1024]>();
-    mutable len: u32 = 0u32;
+    mutable byte_length: u32 = 0u32;
 
     // Allocate leaf handles succ(u_0) .. succ(u_71) into leaves[0..72].
     mutable leaves: [u32; 72] = zero_value::<[u32; 72]>();
-    len = build_succ_params(@mutable nodes[..], len, @mutable leaves[..], 0u64);
-    require_true(len == 144u32);
+    byte_length = build_succ_params(@mutable nodes[..], byte_length, @mutable leaves[..], 0u64);
+    require_true(byte_length == 144u32);
 
     // Build left-nested max trees.
-    let sub_built: |lv|::LevelAllocResult = build_left_max_fwd(@mutable nodes[..], len, @leaves[..], leaves[0u64], 1u64, 71u64);
+    let sub_built: |lv|::LevelAllocResult = build_left_max_fwd(@mutable nodes[..], byte_length, @leaves[..], leaves[0u64], 1u64, 71u64);
     require_true(sub_built.status == |lv|::LEVEL_OK);
     let sub_root: u32 = sub_built.handle;
-    len = sub_built.next_len;
+    byte_length = sub_built.next_len;
 
-    let fwd_built: |lv|::LevelAllocResult = |lv|::level_maximum(@mutable nodes[..], len, sub_root, leaves[71u64]);
+    let fwd_built: |lv|::LevelAllocResult = |lv|::level_maximum(@mutable nodes[..], byte_length, sub_root, leaves[71u64]);
     require_true(fwd_built.status == |lv|::LEVEL_OK);
     let fwd_root: u32 = fwd_built.handle;
-    len = fwd_built.next_len;
+    byte_length = fwd_built.next_len;
 
-    let rev_built: |lv|::LevelAllocResult = build_left_max_rev(@mutable nodes[..], len, @leaves[..], leaves[71u64], 71u64);
+    let rev_built: |lv|::LevelAllocResult = build_left_max_rev(@mutable nodes[..], byte_length, @leaves[..], leaves[71u64], 71u64);
     require_true(rev_built.status == |lv|::LEVEL_OK);
     let rev_root: u32 = rev_built.handle;
-    len = rev_built.next_len;
+    byte_length = rev_built.next_len;
 
     mutable level_visits: [|lv|::LevelVisit; 1024];
-    let a_ok: |lv|::LevelGraph = |lv|::index_level(@nodes[..], len, fwd_root, @mutable level_visits[..]);
+    let a_ok: |lv|::LevelGraph = |lv|::index_level(@nodes[..], byte_length, fwd_root, @mutable level_visits[..]);
     require_true(a_ok.status == |lv|::LEVEL_OK && a_ok.arity == 72);
-    let a_oom: |lv|::LevelGraph = |lv|::index_level(@nodes[..], len, fwd_root, @mutable level_visits[..16]);
+    let a_oom: |lv|::LevelGraph = |lv|::index_level(@nodes[..], byte_length, fwd_root, @mutable level_visits[..16]);
     require_true(a_oom.status == |lv|::LEVEL_ERR_STACK_OVERFLOW);
 
     mutable normal_params: [|lv|::NormalParameter; 144];
-    let n_ok: |lv|::NormalLevel = |lv|::normalize_level(@nodes[..], len, rev_root, @mutable level_visits[..], @mutable normal_params[..72]);
+    let n_ok: |lv|::NormalLevel = |lv|::normalize_level(@nodes[..], byte_length, rev_root, @mutable level_visits[..], @mutable normal_params[..72]);
     require_true(n_ok.status == |lv|::LEVEL_OK && n_ok.count == 72 && n_ok.constant == 0 && n_ok.max_param_offset == 1);
     require_true(normal_params[0].param == 0 && normal_params[0].offset == 1 && normal_params[71].param == 71 && normal_params[71].offset == 1);
-    let n_oom: |lv|::NormalLevel = |lv|::normalize_level(@nodes[..], len, rev_root, @mutable level_visits[..], @mutable normal_params[..71]);
+    let n_oom: |lv|::NormalLevel = |lv|::normalize_level(@nodes[..], byte_length, rev_root, @mutable level_visits[..], @mutable normal_params[..71]);
     require_true(n_oom.status == |lv|::LEVEL_ERR_STACK_OVERFLOW);
 
     // Both paths reach the same leaves. The later path has the larger offset.
-    let succ_fwd: |lv|::LevelAllocResult = |lv|::level_successor(@mutable nodes[..], len, fwd_root);
+    let succ_fwd: |lv|::LevelAllocResult = |lv|::level_successor(@mutable nodes[..], byte_length, fwd_root);
     require_true(succ_fwd.status == |lv|::LEVEL_OK);
-    len = succ_fwd.next_len;
-    let dup_built: |lv|::LevelAllocResult = |lv|::level_maximum(@mutable nodes[..], len, rev_root, succ_fwd.handle);
+    byte_length = succ_fwd.next_len;
+    let dup_built: |lv|::LevelAllocResult = |lv|::level_maximum(@mutable nodes[..], byte_length, rev_root, succ_fwd.handle);
     require_true(dup_built.status == |lv|::LEVEL_OK);
-    len = dup_built.next_len;
-    let n_dup: |lv|::NormalLevel = |lv|::normalize_level(@nodes[..], len, dup_built.handle, @mutable level_visits[..], @mutable normal_params[..72]);
+    byte_length = dup_built.next_len;
+    let n_dup: |lv|::NormalLevel = |lv|::normalize_level(@nodes[..], byte_length, dup_built.handle, @mutable level_visits[..], @mutable normal_params[..72]);
     require_true(n_dup.status == |lv|::LEVEL_OK && n_dup.count == 72 && n_dup.constant == 0 && n_dup.max_param_offset == 2);
     require_true(normal_params[0].param == 0 && normal_params[0].offset == 2 && normal_params[35].param == 35 && normal_params[35].offset == 2
         && normal_params[71].param == 71 && normal_params[71].offset == 2);
 
-    let p72: |lv|::LevelAllocResult = |lv|::level_parameter(@mutable nodes[..], len, 72u32);
+    let p72: |lv|::LevelAllocResult = |lv|::level_parameter(@mutable nodes[..], byte_length, 72u32);
     require_true(p72.status == |lv|::LEVEL_OK);
-    len = p72.next_len;
-    let over_built: |lv|::LevelAllocResult = |lv|::level_maximum(@mutable nodes[..], len, dup_built.handle, p72.handle);
+    byte_length = p72.next_len;
+    let over_built: |lv|::LevelAllocResult = |lv|::level_maximum(@mutable nodes[..], byte_length, dup_built.handle, p72.handle);
     require_true(over_built.status == |lv|::LEVEL_OK);
-    len = over_built.next_len;
-    let n_over: |lv|::NormalLevel = |lv|::normalize_level(@nodes[..], len, over_built.handle, @mutable level_visits[..], @mutable normal_params[..72]);
+    byte_length = over_built.next_len;
+    let n_over: |lv|::NormalLevel = |lv|::normalize_level(@nodes[..], byte_length, over_built.handle, @mutable level_visits[..], @mutable normal_params[..72]);
     require_true(n_over.status == |lv|::LEVEL_ERR_STACK_OVERFLOW);
 
     let eq_res: |lv|::LevelCompareResult = |lv|::compare_levels(
         @nodes[..],
-        len,
+        byte_length,
         fwd_root,
         rev_root,
         |lv|::Relation::Equal,
@@ -4619,9 +4693,9 @@ public machine test_levels_unbounded_slices()
     require_true(eq_res.status == |lv|::LEVEL_OK && eq_res.holds);
     let sort_a: |lv|::Sort = |lv|::Sort { kind: |lv|::SORT_TYPE, level: fwd_root };
     let sort_b: |lv|::Sort = |lv|::Sort { kind: |lv|::SORT_TYPE, level: rev_root };
-    let sort_eq: |lv|::LevelCompareResult = |lv|::compare_sorts(@nodes[..], len, sort_a, sort_b, @mutable level_visits[..], @mutable normal_params[..]);
+    let sort_eq: |lv|::LevelCompareResult = |lv|::compare_sorts(@nodes[..], byte_length, sort_a, sort_b, @mutable level_visits[..], @mutable normal_params[..]);
     require_true(sort_eq.status == |lv|::LEVEL_OK && sort_eq.holds);
-    let short: |lv|::LevelCompareResult = |lv|::compare_sorts(@nodes[..], len, sort_a, sort_b, @mutable level_visits[..], @mutable normal_params[..143]);
+    let short: |lv|::LevelCompareResult = |lv|::compare_sorts(@nodes[..], byte_length, sort_a, sort_b, @mutable level_visits[..], @mutable normal_params[..143]);
     require_true(short.status == |lv|::LEVEL_ERR_STACK_OVERFLOW && !short.holds);
     // Conversion must reach the same comparison after the structural fast path misses.
     // Three input universes and the three sorts inferred during conversion.
@@ -4629,7 +4703,7 @@ public machine test_levels_unbounded_slices()
     terms[0] = |tw|::TermNode { tag: |tw|::TERM_SORT, c0: fwd_root, .. };
     terms[1] = |tw|::TermNode { tag: |tw|::TERM_SORT, c0: rev_root, .. };
     terms[2] = |tw|::TermNode { tag: |tw|::TERM_SORT, c0: succ_fwd.handle, .. };
-    let ctx: [u32; 0] = [];
+    let context: [u32; 0] = [];
     mutable scratch_ctx: [u32; 1];
     mutable judgment_frames_types: [|types|::Slot; 128];
     mutable judgment_frames: [|tc|::JudgmentFrame; 4];
@@ -4645,9 +4719,9 @@ public machine test_levels_unbounded_slices()
         @mutable terms[..],
         3,
         @mutable nodes[..],
-        len,
+        byte_length,
         @sig_decls[..],
-        @ctx[..],
+        @context[..],
         72,
         conversion,
         |tw|::budget_default(),
@@ -4670,9 +4744,9 @@ public machine test_levels_unbounded_slices()
         @mutable terms[..],
         3,
         @mutable nodes[..],
-        len,
+        byte_length,
         @sig_decls[..],
-        @ctx[..],
+        @context[..],
         72,
         conversion,
         |tw|::budget_default(),
@@ -4691,7 +4765,7 @@ public machine test_levels_unbounded_slices()
     require_true(accepted.status == |tc|::TYPE_OK && accepted.converted);
     let leq_yes: |lv|::LevelCompareResult = |lv|::compare_levels(
         @nodes[..],
-        len,
+        byte_length,
         sub_root,
         rev_root,
         |lv|::Relation::AtMost,
@@ -4701,7 +4775,7 @@ public machine test_levels_unbounded_slices()
     require_true(leq_yes.status == |lv|::LEVEL_OK && leq_yes.holds);
     let leq_no: |lv|::LevelCompareResult = |lv|::compare_levels(
         @nodes[..],
-        len,
+        byte_length,
         rev_root,
         sub_root,
         |lv|::Relation::AtMost,
@@ -4710,12 +4784,20 @@ public machine test_levels_unbounded_slices()
     );
     require_true(leq_no.status == |lv|::LEVEL_OK && !leq_no.holds);
 
-    let c5: |lv|::LevelAllocResult = |lv|::level_constant(@mutable nodes[..], len, 5u32);
+    let c5: |lv|::LevelAllocResult = |lv|::level_constant(@mutable nodes[..], byte_length, 5u32);
     require_true(c5.status == |lv|::LEVEL_OK);
-    len = c5.next_len;
-    let args: |lv|::Arguments = |lv|::Arguments { first: len, count: 72 };
-    len = fill_const_args(@mutable nodes[..], len, 72);
-    let inst_ok: |lv|::LevelAllocResult = |lv|::level_instantiate(@mutable nodes[..], len, len, fwd_root, args, @mutable level_visits[..], 8192u64);
+    byte_length = c5.next_len;
+    let args: |lv|::Arguments = |lv|::Arguments { first: byte_length, count: 72 };
+    byte_length = fill_const_args(@mutable nodes[..], byte_length, 72);
+    let inst_ok: |lv|::LevelAllocResult = |lv|::level_instantiate(
+        @mutable nodes[..],
+        byte_length,
+        byte_length,
+        fwd_root,
+        args,
+        @mutable level_visits[..],
+        8192u64
+    );
     require_true(inst_ok.status == |lv|::LEVEL_OK);
     let inst_idx: u64 = inst_ok.handle as u64;
     require_true(inst_idx < nodes.length && nodes[inst_idx].tag == |lv|::LEVEL_CONSTANT && nodes[inst_idx].payload == 6u32);
@@ -4733,48 +4815,48 @@ public machine test_levels_unbounded_slices()
 
     machine build_succ_params(
         nodes: @mutable [|lv|::LevelNode],
-        len: u32,
+        byte_length: u32,
         leaves: @mutable [u32],
-        i: u64
+        index: u64
     ) -> u32
-        requires leaves.length == 72u64 && i <= 72u64
-        terminates by 72u64 - i
+        requires leaves.length == 72u64 && index <= 72u64
+        terminates by 72u64 - index
         crashes? Trap {
-        transition i < 72u64 {
-            false -> len,
+        transition index < 72u64 {
+            false -> byte_length,
             true -> {
-                let p: |lv|::LevelAllocResult = |lv|::level_parameter(nodes, len, i as u32);
-                require_true(p.status == |lv|::LEVEL_OK);
-                let s: |lv|::LevelAllocResult = |lv|::level_successor(nodes, p.next_len, p.handle);
-                require_true(s.status == |lv|::LEVEL_OK);
-                leaves[i] = s.handle;
-                build_succ_params(nodes, s.next_len, leaves, i + 1u64)
+                let position: |lv|::LevelAllocResult = |lv|::level_parameter(nodes, byte_length, index as u32);
+                require_true(position.status == |lv|::LEVEL_OK);
+                let slice: |lv|::LevelAllocResult = |lv|::level_successor(nodes, position.next_len, position.handle);
+                require_true(slice.status == |lv|::LEVEL_OK);
+                leaves[index] = slice.handle;
+                build_succ_params(nodes, slice.next_len, leaves, index + 1u64)
             }
         }
     }
 
     machine build_left_max_fwd(
         nodes: @mutable [|lv|::LevelNode],
-        len: u32,
+        byte_length: u32,
         leaves: @[u32],
-        acc: u32,
-        i: u64,
+        accumulator: u32,
+        index: u64,
         limit: u64
     ) -> |lv|::LevelAllocResult
-        requires limit <= leaves.length && i <= limit
-        terminates by limit - i {
-        transition i < limit {
+        requires limit <= leaves.length && index <= limit
+        terminates by limit - index {
+        transition index < limit {
             false -> |lv|::LevelAllocResult {
                     status: |lv|::LEVEL_OK,
-                    handle: acc,
-                    next_len: len,
+                    handle: accumulator,
+                    next_len: byte_length,
                     unbound_param: 0u32
                 },
             true -> {
-                let m: |lv|::LevelAllocResult = |lv|::level_maximum(nodes, len, acc, leaves[i]);
-                match m.status == |lv|::LEVEL_OK {
-                    true -> build_left_max_fwd(nodes, m.next_len, leaves, m.handle, i + 1u64, limit),
-                    _ -> m
+                let mask: |lv|::LevelAllocResult = |lv|::level_maximum(nodes, byte_length, accumulator, leaves[index]);
+                match mask.status == |lv|::LEVEL_OK {
+                    true -> build_left_max_fwd(nodes, mask.next_len, leaves, mask.handle, index + 1u64, limit),
+                    _ -> mask
                 }
             }
         }
@@ -4782,26 +4864,26 @@ public machine test_levels_unbounded_slices()
 
     machine build_left_max_rev(
         nodes: @mutable [|lv|::LevelNode],
-        len: u32,
+        byte_length: u32,
         leaves: @[u32],
-        acc: u32,
-        rem: u64
+        accumulator: u32,
+        remaining: u64
     ) -> |lv|::LevelAllocResult
-        requires rem <= leaves.length
-        terminates by rem {
-        transition rem > 0u64 {
+        requires remaining <= leaves.length
+        terminates by remaining {
+        transition remaining > 0u64 {
             false -> |lv|::LevelAllocResult {
                     status: |lv|::LEVEL_OK,
-                    handle: acc,
-                    next_len: len,
+                    handle: accumulator,
+                    next_len: byte_length,
                     unbound_param: 0u32
                 },
             true -> {
-                let idx: u64 = rem - 1u64;
-                let m: |lv|::LevelAllocResult = |lv|::level_maximum(nodes, len, acc, leaves[idx]);
-                match m.status == |lv|::LEVEL_OK {
-                    true -> build_left_max_rev(nodes, m.next_len, leaves, m.handle, idx),
-                    _ -> m
+                let index: u64 = remaining - 1u64;
+                let mask: |lv|::LevelAllocResult = |lv|::level_maximum(nodes, byte_length, accumulator, leaves[index]);
+                match mask.status == |lv|::LEVEL_OK {
+                    true -> build_left_max_rev(nodes, mask.next_len, leaves, mask.handle, index),
+                    _ -> mask
                 }
             }
         }
@@ -4809,15 +4891,15 @@ public machine test_levels_unbounded_slices()
 
     machine fill_const_args(
         nodes: @mutable [|lv|::LevelNode],
-        len: u32,
+        length: u32,
         count: u32
     ) -> u32
         crashes? Trap
         terminates by count {
         transition count == 0 {
-            true -> len,
+            true -> length,
             false -> {
-                let arg: |lv|::LevelAllocResult = |lv|::level_constant(nodes, len, 5);
+                let arg: |lv|::LevelAllocResult = |lv|::level_constant(nodes, length, 5);
                 require_true(arg.status == |lv|::LEVEL_OK);
                 fill_const_args(nodes, arg.next_len, count - 1)
             }
@@ -5297,16 +5379,16 @@ public machine test_unbounded_typing_and_conversion_slices()
     require_true(init_overflow_pi.status == |tc|::TYPE_ERR_STACK_OVERFLOW);
 
     machine fill_dirty_u32(
-        buf: @mutable [u32],
-        val: u32,
-        idx: u64
+        buffer: @mutable [u32],
+        value: u32,
+        index: u64
     )
-        requires idx <= buf.length
-        terminates by buf.length - idx {
-        transition idx < buf.length {
+        requires index <= buffer.length
+        terminates by buffer.length - index {
+        transition index < buffer.length {
             true -> {
-                buf[idx] = val;
-                fill_dirty_u32(buf, val, idx + 1u64)
+                buffer[index] = value;
+                fill_dirty_u32(buffer, value, index + 1u64)
             },
             _ -> {}
         }
@@ -5314,35 +5396,35 @@ public machine test_unbounded_typing_and_conversion_slices()
 
     machine build_apply_chain(
         terms: @mutable [|tw|::TermNode],
-        len: u32,
-        cur: u32,
+        length: u32,
+        current: u32,
         arg: u32,
-        rem: u64
+        remaining: u64
     ) -> |tw|::TermOpResult
-        terminates by rem {
-        transition rem > 0u64 {
+        terminates by remaining {
+        transition remaining > 0u64 {
             false -> |tw|::TermOpResult {
                     status: |tw|::KERNEL_OK,
-                    handle: cur,
-                    next_len: len,
+                    handle: current,
+                    next_len: length,
                     budget: |tw|::budget_default()
                 },
             true -> {
-                let r: |tw|::TermOpResult = |tw|::term_push(
+                let range_value: |tw|::TermOpResult = |tw|::term_push(
                     terms,
-                    len,
+                    length,
                     |tw|::TermNode {
                         tag: |tw|::TERM_APPLY,
                         payload: 0u32,
-                        c0: cur,
+                        c0: current,
                         c1: arg,
                         c2: 0u32,
                         c3: 0u32
                     }
                 );
-                match r.status == |tw|::KERNEL_OK {
-                    true -> build_apply_chain(terms, r.next_len, r.handle, arg, rem - 1u64),
-                    _ -> r
+                match range_value.status == |tw|::KERNEL_OK {
+                    true -> build_apply_chain(terms, range_value.next_len, range_value.handle, arg, remaining - 1u64),
+                    _ -> range_value
                 }
             }
         }
@@ -5350,23 +5432,23 @@ public machine test_unbounded_typing_and_conversion_slices()
 
     machine build_pi_chain(
         terms: @mutable [|tw|::TermNode],
-        len: u32,
+        length: u32,
         dom: u32,
         body: u32,
-        rem: u64
+        remaining: u64
     ) -> |tw|::TermOpResult
-        terminates by rem {
-        transition rem > 0u64 {
+        terminates by remaining {
+        transition remaining > 0u64 {
             false -> |tw|::TermOpResult {
                     status: |tw|::KERNEL_OK,
                     handle: body,
-                    next_len: len,
+                    next_len: length,
                     budget: |tw|::budget_default()
                 },
             true -> {
-                let r: |tw|::TermOpResult = |tw|::term_push(
+                let range_value: |tw|::TermOpResult = |tw|::term_push(
                     terms,
-                    len,
+                    length,
                     |tw|::TermNode {
                         tag: |tw|::TERM_PI,
                         payload: 0u32,
@@ -5376,9 +5458,9 @@ public machine test_unbounded_typing_and_conversion_slices()
                         c3: 0u32
                     }
                 );
-                match r.status == |tw|::KERNEL_OK {
-                    true -> build_pi_chain(terms, r.next_len, dom, r.handle, rem - 1u64),
-                    _ -> r
+                match range_value.status == |tw|::KERNEL_OK {
+                    true -> build_pi_chain(terms, range_value.next_len, dom, range_value.handle, remaining - 1u64),
+                    _ -> range_value
                 }
             }
         }
@@ -5393,12 +5475,12 @@ public machine test_inductive_unbounded_beyond_32_args_and_64_nodes()
     mutable reduction_args: [u32; 72];
 
     mutable arena: [|tw|::TermNode; 352] = zero_value::<[|tw|::TermNode; 352]>();
-    mutable len: u32 = 0u32;
+    mutable byte_length: u32 = 0u32;
 
     // 0: Two (neutral leaf), 1: Constant(10) (inductive head), 2: Constant(20) (constructor head)
     let r_two: |tw|::TermOpResult = |tw|::term_push(
         @mutable arena[..],
-        len,
+        byte_length,
         |tw|::TermNode {
             tag: |tw|::TERM_TWO,
             payload: 0u32,
@@ -5409,12 +5491,12 @@ public machine test_inductive_unbounded_beyond_32_args_and_64_nodes()
         }
     );
     require_true(r_two.status == |tw|::KERNEL_OK);
-    len = r_two.next_len;
+    byte_length = r_two.next_len;
     let two_h: u32 = r_two.handle;
 
     let r_ind: |tw|::TermOpResult = |tw|::term_push(
         @mutable arena[..],
-        len,
+        byte_length,
         |tw|::TermNode {
             tag: |tw|::TERM_CONSTANT,
             payload: 10u32,
@@ -5425,12 +5507,12 @@ public machine test_inductive_unbounded_beyond_32_args_and_64_nodes()
         }
     );
     require_true(r_ind.status == |tw|::KERNEL_OK);
-    len = r_ind.next_len;
+    byte_length = r_ind.next_len;
     let ind_h: u32 = r_ind.handle;
 
     let r_ctor: |tw|::TermOpResult = |tw|::term_push(
         @mutable arena[..],
-        len,
+        byte_length,
         |tw|::TermNode {
             tag: |tw|::TERM_CONSTANT,
             payload: 20u32,
@@ -5441,20 +5523,20 @@ public machine test_inductive_unbounded_beyond_32_args_and_64_nodes()
         }
     );
     require_true(r_ctor.status == |tw|::KERNEL_OK);
-    len = r_ctor.next_len;
+    byte_length = r_ctor.next_len;
     let ctor_h: u32 = r_ctor.handle;
 
     // 1. Build a 78-deep Pi chain of neutral nodes (arena_len = 81 > 64!).
-    let r_clean_dag: |tw|::TermOpResult = build_pi_chain_ind(@mutable arena[..], len, two_h, two_h, 78u64);
+    let r_clean_dag: |tw|::TermOpResult = build_pi_chain_ind(@mutable arena[..], byte_length, two_h, two_h, 78u64);
     require_true(r_clean_dag.status == |tw|::KERNEL_OK);
-    len = r_clean_dag.next_len;
+    byte_length = r_clean_dag.next_len;
     let clean_root: u32 = r_clean_dag.handle;
-    require_true(len == 81u32);
+    require_true(byte_length == 81u32);
 
     // Build a dirty DAG with inductive Constant(10) nested inside a handle > 64.
     let r_dirty_dag: |tw|::TermOpResult = |tw|::term_push(
         @mutable arena[..],
-        len,
+        byte_length,
         |tw|::TermNode {
             tag: |tw|::TERM_PI,
             payload: 0u32,
@@ -5465,39 +5547,39 @@ public machine test_inductive_unbounded_beyond_32_args_and_64_nodes()
         }
     );
     require_true(r_dirty_dag.status == |tw|::KERNEL_OK);
-    len = r_dirty_dag.next_len;
+    byte_length = r_dirty_dag.next_len;
     let dirty_root: u32 = r_dirty_dag.handle;
 
     // Reuse the same scratch for both clean and recursive DAGs.
     mutable seen: [bool8; 320] = zero_value::<[bool8; 320]>();
     mutable pending: [u32; 320] = zero_value::<[u32; 320]>();
-    require_true(!|ind|::contains_any_inductive_into(@arena[..], len, clean_root, 10u32, 1u32, @mutable seen[..], @mutable pending[..]));
-    require_true(|ind|::contains_any_inductive_into(@arena[..], len, dirty_root, 10u32, 1u32, @mutable seen[..], @mutable pending[..]));
+    require_true(!|ind|::contains_any_inductive_into(@arena[..], byte_length, clean_root, 10u32, 1u32, @mutable seen[..], @mutable pending[..]));
+    require_true(|ind|::contains_any_inductive_into(@arena[..], byte_length, dirty_root, 10u32, 1u32, @mutable seen[..], @mutable pending[..]));
 
     // Negative twins: undersized `seen` or `pending` slice fails closed (`true`).
     mutable tiny_seen: [bool8; 16] = zero_value::<[bool8; 16]>();
     mutable tiny_pending: [u32; 1] = zero_value::<[u32; 1]>();
-    require_true(|ind|::contains_any_inductive_into(@arena[..], len, clean_root, 10u32, 1u32, @mutable tiny_seen[..], @mutable pending[..]));
-    require_true(|ind|::contains_any_inductive_into(@arena[..], len, clean_root, 10u32, 1u32, @mutable seen[..], @mutable tiny_pending[..]));
+    require_true(|ind|::contains_any_inductive_into(@arena[..], byte_length, clean_root, 10u32, 1u32, @mutable tiny_seen[..], @mutable pending[..]));
+    require_true(|ind|::contains_any_inductive_into(@arena[..], byte_length, clean_root, 10u32, 1u32, @mutable seen[..], @mutable tiny_pending[..]));
 
     // 2. Build a 40-param + 40-index (= 80-arg > 32 and > 64!) inductive head:
     //    `I v_{depth+39} ... v_{depth+0} clean_root ... clean_root` with depth_after_params = 5.
-    let r_params: |tw|::TermOpResult = build_param_apps(@mutable arena[..], len, ind_h, 5u32, 40u32, 0u32);
+    let r_params: |tw|::TermOpResult = build_param_apps(@mutable arena[..], byte_length, ind_h, 5u32, 40u32, 0u32);
     require_true(r_params.status == |tw|::KERNEL_OK);
-    len = r_params.next_len;
-    let r_ok_head: |tw|::TermOpResult = build_const_apps(@mutable arena[..], len, r_params.handle, clean_root, 40u64);
+    byte_length = r_params.next_len;
+    let r_ok_head: |tw|::TermOpResult = build_const_apps(@mutable arena[..], byte_length, r_params.handle, clean_root, 40u64);
     require_true(r_ok_head.status == |tw|::KERNEL_OK);
-    len = r_ok_head.next_len;
+    byte_length = r_ok_head.next_len;
     let ok_head_term: u32 = r_ok_head.handle;
 
     // `unwind_app` succeeds on an 80-arg spine (> 64!) and fails closed on 79-slot output.
     mutable unw_args: [u32; 80] = zero_value::<[u32; 80]>();
-    let unw_ok: |ind|::UnwindResult = |ind|::unwind_app(@arena[..], len, ok_head_term, @mutable unw_args[..]);
+    let unw_ok: |ind|::UnwindResult = |ind|::unwind_app(@arena[..], byte_length, ok_head_term, @mutable unw_args[..]);
     require_true(unw_ok.ok && unw_ok.head == ind_h && unw_ok.arg_count == 80u64);
     require_true(unw_args[40u64] == clean_root && unw_args[79u64] == clean_root);
 
     mutable unw_short: [u32; 79] = zero_value::<[u32; 79]>();
-    let unw_fail: |ind|::UnwindResult = |ind|::unwind_app(@arena[..], len, ok_head_term, @mutable unw_short[..]);
+    let unw_fail: |ind|::UnwindResult = |ind|::unwind_app(@arena[..], byte_length, ok_head_term, @mutable unw_short[..]);
     require_true(!unw_fail.ok && unw_fail.arg_count == 0u64);
 
     // Check the full spine of 40 parameters and 40 indices.
@@ -5515,7 +5597,7 @@ public machine test_inductive_unbounded_beyond_32_args_and_64_nodes()
         @|tw|::NO_SUMMARIES[..],
         @mutable intern_slots[..],
         @mutable arena[..],
-        @mutable len,
+        @mutable byte_length,
         @mutable head_levels[..],
         @mutable head_level_len,
         @sig_head_decls[..],
@@ -5545,12 +5627,12 @@ public machine test_inductive_unbounded_beyond_32_args_and_64_nodes()
     require_true(out_indices[0u64] == clean_root && out_indices[39u64] == clean_root);
 
     // Negative twin 1: non-strictly-positive 40th index is refused with `IND_ERR_NON_STRICTLY_POSITIVE`.
-    let r_bad_39: |tw|::TermOpResult = build_const_apps(@mutable arena[..], len, r_params.handle, clean_root, 39u64);
+    let r_bad_39: |tw|::TermOpResult = build_const_apps(@mutable arena[..], byte_length, r_params.handle, clean_root, 39u64);
     require_true(r_bad_39.status == |tw|::KERNEL_OK);
-    len = r_bad_39.next_len;
+    byte_length = r_bad_39.next_len;
     let r_bad_head: |tw|::TermOpResult = |tw|::term_push(
         @mutable arena[..],
-        len,
+        byte_length,
         |tw|::TermNode {
             tag: |tw|::TERM_APPLY,
             payload: 0u32,
@@ -5561,13 +5643,13 @@ public machine test_inductive_unbounded_beyond_32_args_and_64_nodes()
         }
     );
     require_true(r_bad_head.status == |tw|::KERNEL_OK);
-    len = r_bad_head.next_len;
+    byte_length = r_bad_head.next_len;
 
     let bad_pos_res: |ind|::HeadCheckResult = |ind|::check_inductive_head(
         @|tw|::NO_SUMMARIES[..],
         @mutable intern_slots[..],
         @mutable arena[..],
-        @mutable len,
+        @mutable byte_length,
         @mutable head_levels[..],
         @mutable head_level_len,
         @sig_head_decls[..],
@@ -5601,7 +5683,7 @@ public machine test_inductive_unbounded_beyond_32_args_and_64_nodes()
         @|tw|::NO_SUMMARIES[..],
         @mutable intern_slots[..],
         @mutable arena[..],
-        @mutable len,
+        @mutable byte_length,
         @mutable head_levels[..],
         @mutable head_level_len,
         @sig_head_decls[..],
@@ -5633,7 +5715,7 @@ public machine test_inductive_unbounded_beyond_32_args_and_64_nodes()
         @|tw|::NO_SUMMARIES[..],
         @mutable intern_slots[..],
         @mutable arena[..],
-        @mutable len,
+        @mutable byte_length,
         @mutable head_levels[..],
         @mutable head_level_len,
         @sig_head_decls[..],
@@ -5662,12 +5744,12 @@ public machine test_inductive_unbounded_beyond_32_args_and_64_nodes()
     require_true(short_seen_res.status == |ind|::IND_ERR_NON_STRICTLY_POSITIVE);
 
     // A constructor with 10 parameters and 60 fields. The branch returns the first and last field.
-    let r_ctor_params: |tw|::TermOpResult = build_const_apps(@mutable arena[..], len, ctor_h, two_h, 10u64);
+    let r_ctor_params: |tw|::TermOpResult = build_const_apps(@mutable arena[..], byte_length, ctor_h, two_h, 10u64);
     require_true(r_ctor_params.status == |tw|::KERNEL_OK);
-    len = r_ctor_params.next_len;
+    byte_length = r_ctor_params.next_len;
     let r_ctor_f0: |tw|::TermOpResult = |tw|::term_push(
         @mutable arena[..],
-        len,
+        byte_length,
         |tw|::TermNode {
             tag: |tw|::TERM_APPLY,
             payload: 0u32,
@@ -5678,13 +5760,13 @@ public machine test_inductive_unbounded_beyond_32_args_and_64_nodes()
         }
     );
     require_true(r_ctor_f0.status == |tw|::KERNEL_OK);
-    len = r_ctor_f0.next_len;
-    let r_ctor_mid: |tw|::TermOpResult = build_const_apps(@mutable arena[..], len, r_ctor_f0.handle, two_h, 58u64);
+    byte_length = r_ctor_f0.next_len;
+    let r_ctor_mid: |tw|::TermOpResult = build_const_apps(@mutable arena[..], byte_length, r_ctor_f0.handle, two_h, 58u64);
     require_true(r_ctor_mid.status == |tw|::KERNEL_OK);
-    len = r_ctor_mid.next_len;
+    byte_length = r_ctor_mid.next_len;
     let r_ctor_last: |tw|::TermOpResult = |tw|::term_push(
         @mutable arena[..],
-        len,
+        byte_length,
         |tw|::TermNode {
             tag: |tw|::TERM_APPLY,
             payload: 0u32,
@@ -5695,22 +5777,22 @@ public machine test_inductive_unbounded_beyond_32_args_and_64_nodes()
         }
     );
     require_true(r_ctor_last.status == |tw|::KERNEL_OK);
-    len = r_ctor_last.next_len;
+    byte_length = r_ctor_last.next_len;
 
     require_true(!|ind|::unwind_app(@arena[..], |lv|::U32_MAX, ok_head_term, @mutable unw_args[..]).ok);
     require_true(|ind|::contains_any_inductive_into(@arena[..], |lv|::U32_MAX, clean_root, 10, 1, @mutable seen[..], @mutable pending[..]));
 
     // Serialized declarations have no field for a branch or an eliminator.
     // Supply the evaluator entries directly to stress the application spine.
-    let first: |tw|::TermOpResult = |tw|::term_push(@mutable arena[..], len, |tw|::TermNode { tag: |tw|::TERM_VARIABLE, payload: 59,.. });
+    let first: |tw|::TermOpResult = |tw|::term_push(@mutable arena[..], byte_length, |tw|::TermNode { tag: |tw|::TERM_VARIABLE, payload: 59,.. });
     let last: |tw|::TermOpResult = |tw|::term_push(@mutable arena[..], first.next_len, |tw|::TermNode { tag: |tw|::TERM_VARIABLE, payload: 0,.. });
     let pair: |tw|::TermOpResult = |tw|::term_push(
         @mutable arena[..],
         last.next_len,
         |tw|::TermNode { tag: |tw|::TERM_PAIR, c0: first.handle, c1: last.handle, .. }
     );
-    let rec: |tw|::TermOpResult = |tw|::term_push(@mutable arena[..], pair.next_len, |tw|::TermNode { tag: |tw|::TERM_CONSTANT, payload: 21, c1: 1,.. });
-    let prefix: |tw|::TermOpResult = build_const_apps(@mutable arena[..], rec.next_len, rec.handle, two_h, 12);
+    let record: |tw|::TermOpResult = |tw|::term_push(@mutable arena[..], pair.next_len, |tw|::TermNode { tag: |tw|::TERM_CONSTANT, payload: 21, c1: 1,.. });
+    let prefix: |tw|::TermOpResult = build_const_apps(@mutable arena[..], record.next_len, record.handle, two_h, 12);
     let full: |tw|::TermOpResult = |tw|::term_push(
         @mutable arena[..],
         prefix.next_len,
@@ -5777,13 +5859,13 @@ public machine test_inductive_unbounded_beyond_32_args_and_64_nodes()
         @mutable reduction_args[..72],
         4096
     );
-    let h: u64 = reduced.handle as u64;
-    match reduced.status == |tw|::KERNEL_OK && h < arena.length {
+    let header: u64 = reduced.handle as u64;
+    match reduced.status == |tw|::KERNEL_OK && header < arena.length {
         false -> {
             crash Trap;
         },
         true -> {
-            require_true(arena[h].tag == |tw|::TERM_PAIR && arena[h].c0 == clean_root && arena[h].c1 == dirty_root);
+            require_true(arena[header].tag == |tw|::TERM_PAIR && arena[header].c0 == clean_root && arena[header].c1 == dirty_root);
         }
     };
     let bad: u64 = r_ctor_last.handle as u64;
@@ -5819,10 +5901,10 @@ public machine test_inductive_unbounded_beyond_32_args_and_64_nodes()
         cur_len: u32,
         dom: u32,
         body: u32,
-        rem: u64
+        remaining: u64
     ) -> |tw|::TermOpResult
-        terminates by rem {
-        transition rem > 0u64 {
+        terminates by remaining {
+        transition remaining > 0u64 {
             false -> |tw|::TermOpResult {
                     status: |tw|::KERNEL_OK,
                     handle: body,
@@ -5830,7 +5912,7 @@ public machine test_inductive_unbounded_beyond_32_args_and_64_nodes()
                     budget: |tw|::budget_default()
                 },
             true -> {
-                let r: |tw|::TermOpResult = |tw|::term_push(
+                let range_value: |tw|::TermOpResult = |tw|::term_push(
                     terms,
                     cur_len,
                     |tw|::TermNode {
@@ -5842,9 +5924,9 @@ public machine test_inductive_unbounded_beyond_32_args_and_64_nodes()
                         c3: 0u32
                     }
                 );
-                match r.status == |tw|::KERNEL_OK {
-                    true -> build_pi_chain_ind(terms, r.next_len, dom, r.handle, rem - 1u64),
-                    _ -> r
+                match range_value.status == |tw|::KERNEL_OK {
+                    true -> build_pi_chain_ind(terms, range_value.next_len, dom, range_value.handle, remaining - 1u64),
+                    _ -> range_value
                 }
             }
         }
@@ -5853,34 +5935,34 @@ public machine test_inductive_unbounded_beyond_32_args_and_64_nodes()
     machine build_const_apps(
         terms: @mutable [|tw|::TermNode],
         cur_len: u32,
-        cur: u32,
+        current: u32,
         arg: u32,
-        rem: u64
+        remaining: u64
     ) -> |tw|::TermOpResult
-        terminates by rem {
-        transition rem > 0u64 {
+        terminates by remaining {
+        transition remaining > 0u64 {
             false -> |tw|::TermOpResult {
                     status: |tw|::KERNEL_OK,
-                    handle: cur,
+                    handle: current,
                     next_len: cur_len,
                     budget: |tw|::budget_default()
                 },
             true -> {
-                let r: |tw|::TermOpResult = |tw|::term_push(
+                let range_value: |tw|::TermOpResult = |tw|::term_push(
                     terms,
                     cur_len,
                     |tw|::TermNode {
                         tag: |tw|::TERM_APPLY,
                         payload: 0u32,
-                        c0: cur,
+                        c0: current,
                         c1: arg,
                         c2: 0u32,
                         c3: 0u32
                     }
                 );
-                match r.status == |tw|::KERNEL_OK {
-                    true -> build_const_apps(terms, r.next_len, r.handle, arg, rem - 1u64),
-                    _ -> r
+                match range_value.status == |tw|::KERNEL_OK {
+                    true -> build_const_apps(terms, range_value.next_len, range_value.handle, arg, remaining - 1u64),
+                    _ -> range_value
                 }
             }
         }
@@ -5889,22 +5971,22 @@ public machine test_inductive_unbounded_beyond_32_args_and_64_nodes()
     machine build_param_apps(
         terms: @mutable [|tw|::TermNode],
         cur_len: u32,
-        cur: u32,
+        current: u32,
         depth_after: u32,
-        np: u32,
-        idx: u32
+        param_count: u32,
+        index: u32
     ) -> |tw|::TermOpResult
-        requires idx <= np && depth_after <= 1000u32 && np <= 1000u32
-        terminates by np - idx {
-        transition idx < np {
+        requires index <= param_count && depth_after <= 1000u32 && param_count <= 1000u32
+        terminates by param_count - index {
+        transition index < param_count {
             false -> |tw|::TermOpResult {
                     status: |tw|::KERNEL_OK,
-                    handle: cur,
+                    handle: current,
                     next_len: cur_len,
                     budget: |tw|::budget_default()
                 },
             true -> {
-                let var_id: u32 = depth_after + (np - 1u32 - idx);
+                let var_id: u32 = depth_after + (param_count - 1u32 - index);
                 let rv: |tw|::TermOpResult = |tw|::term_push(
                     terms,
                     cur_len,
@@ -5926,14 +6008,14 @@ public machine test_inductive_unbounded_beyond_32_args_and_64_nodes()
                             |tw|::TermNode {
                                 tag: |tw|::TERM_APPLY,
                                 payload: 0u32,
-                                c0: cur,
+                                c0: current,
                                 c1: rv.handle,
                                 c2: 0u32,
                                 c3: 0u32
                             }
                         );
                         match ra.status == |tw|::KERNEL_OK {
-                            true -> build_param_apps(terms, ra.next_len, ra.handle, depth_after, np, idx + 1u32),
+                            true -> build_param_apps(terms, ra.next_len, ra.handle, depth_after, param_count, index + 1u32),
                             _ -> ra
                         }
                     }
@@ -5961,7 +6043,7 @@ public machine test_shared_universe_arity_in_sort_inference()
     mutable level_visits: [|lv|::LevelVisit; 81];
     mutable remap_slots: [|rm|::RemapSlot; 1];
     mutable remap_frames: [|tw|::RemapFrame; 1];
-    let ctx: [u32; 0] = [];
+    let context: [u32; 0] = [];
     let sig_decls: [|tw|::SignatureEntry; 0] = [];
     let short: |tc|::JudgmentResult = |tc|::infer_leaf_type(
         @|tw|::NO_SUMMARIES[..],
@@ -5972,7 +6054,7 @@ public machine test_shared_universe_arity_in_sort_inference()
         @mutable levels[..],
         81,
         @sig_decls[..],
-        @ctx[..],
+        @context[..],
         0,
         5,
         0,
@@ -5992,7 +6074,7 @@ public machine test_shared_universe_arity_in_sort_inference()
         @mutable levels[..],
         81,
         @sig_decls[..],
-        @ctx[..],
+        @context[..],
         0,
         5,
         0,
@@ -6012,7 +6094,7 @@ public machine test_shared_universe_arity_in_sort_inference()
         @mutable levels[..],
         81,
         @sig_decls[..],
-        @ctx[..],
+        @context[..],
         0,
         4,
         0,
@@ -6043,7 +6125,7 @@ public machine test_shared_universe_arity_in_sort_inference()
         @mutable levels[..],
         81,
         @sig_decls[..],
-        @ctx[..],
+        @context[..],
         0,
         |lv|::U32_MAX,
         0,
@@ -6065,16 +6147,16 @@ public machine test_shared_universe_arity_in_sort_inference()
 
     machine build(
         levels: @mutable [|lv|::LevelNode],
-        i: u64
+        index: u64
     )
-        requires i >= 1 && i <= 81 && levels.length >= 81
-        terminates by 81 - i {
-        transition i < 81 {
+        requires index >= 1 && index <= 81 && levels.length >= 81
+        terminates by 81 - index {
+        transition index < 81 {
             false -> {},
             true -> {
-                let child: u32 = (i - 1) as u32;
-                levels[i] = |lv|::LevelNode { tag: |lv|::LEVEL_MAXIMUM, left: child, right: child, .. };
-                build(levels, i + 1)
+                let child: u32 = (index - 1) as u32;
+                levels[index] = |lv|::LevelNode { tag: |lv|::LEVEL_MAXIMUM, left: child, right: child, .. };
+                build(levels, index + 1)
             }
         }
     }
@@ -6200,7 +6282,7 @@ public machine test_infer_instantiated_constant()
             ..
         }
     ];
-    let ctx: [u32; 0] = [];
+    let context: [u32; 0] = [];
     mutable visits: [|lv|::LevelVisit; 8];
     mutable slots: [|rm|::RemapSlot; 8];
     mutable work: [|tw|::RemapFrame; 8];
@@ -6214,7 +6296,7 @@ public machine test_infer_instantiated_constant()
         @mutable levels[..],
         3,
         @sig_decls[..],
-        @ctx[..],
+        @context[..],
         0,
         0,
         2,
@@ -6234,7 +6316,7 @@ public machine test_infer_instantiated_constant()
         @mutable levels[..],
         3,
         @sig_decls[..],
-        @ctx[..],
+        @context[..],
         0,
         0,
         3,
@@ -6254,7 +6336,7 @@ public machine test_infer_instantiated_constant()
         @mutable levels[..],
         3,
         @sig_decls[..],
-        @ctx[..],
+        @context[..],
         0,
         0,
         4,
@@ -6274,7 +6356,7 @@ public machine test_infer_instantiated_constant()
         @mutable levels[..],
         3,
         @sig_decls[..],
-        @ctx[..],
+        @context[..],
         0,
         0,
         5,
@@ -6285,7 +6367,7 @@ public machine test_infer_instantiated_constant()
         @mutable visits[..]
     );
     require_true(r5.status == |tc|::TYPE_ERR_INVALID_HANDLE);
-    let r1: |tc|::JudgmentResult = |tc|::infer_leaf_type(
+    let second_value: |tc|::JudgmentResult = |tc|::infer_leaf_type(
         @|tw|::NO_SUMMARIES[..],
         @mutable intern_slots[..],
         @mutable intern_count,
@@ -6294,7 +6376,7 @@ public machine test_infer_instantiated_constant()
         @mutable levels[..],
         3,
         @sig_decls[..],
-        @ctx[..],
+        @context[..],
         0,
         0,
         1,
@@ -6304,8 +6386,8 @@ public machine test_infer_instantiated_constant()
         64,
         @mutable visits[..]
     );
-    require_true(r1.status == |tc|::TYPE_OK);
-    require_true(r1.term == 6 && r1.next_term_len == 7 && r1.next_level_len == 4);
+    require_true(second_value.status == |tc|::TYPE_OK);
+    require_true(second_value.term == 6 && second_value.next_term_len == 7 && second_value.next_level_len == 4);
     require_true(terms[6].tag == |tw|::TERM_SORT && terms[6].c0 == 3);
     require_true(levels[3].tag == |lv|::LEVEL_CONSTANT && levels[3].payload == 5);
 }
@@ -6342,7 +6424,7 @@ public machine test_neutral_constant_universes()
         }
     ];
     let empty_ctx: [u32; 0] = [];
-    mutable ctx: [u32; 8];
+    mutable context: [u32; 8];
     mutable frames_types: [|types|::Slot; 128];
     mutable frames: [|tc|::JudgmentFrame; 24];
     mutable applications: [|delta|::Application; 16];
@@ -6364,7 +6446,7 @@ public machine test_neutral_constant_universes()
         2,
         |tc|::Judgment::Convert { left: 2, right: 3, shared_type: 1 },
         |tw|::budget_default(),
-        @mutable ctx[..],
+        @mutable context[..],
         @mutable frames_types[..],
         @mutable frames[..],
         @mutable applications[..],
@@ -6389,7 +6471,7 @@ public machine test_neutral_constant_universes()
         2,
         |tc|::Judgment::Convert { left: 2, right: 4, shared_type: 1 },
         |tw|::budget_default(),
-        @mutable ctx[..],
+        @mutable context[..],
         @mutable frames_types[..],
         @mutable frames[..],
         @mutable applications[..],
@@ -6404,10 +6486,10 @@ public machine test_neutral_constant_universes()
     require_true(r4.status == |tc|::TYPE_OK && !r4.converted);
     // The first arguments agree, the second differ.
     levels[4] = |lv|::LevelNode { tag: |lv|::LEVEL_PARAMETER, payload: 0, .. };
-    let a: |tw|::TermNode = |tw|::TermNode { tag: |tw|::TERM_CONSTANT, c0: 2, c1: 2, .. };
-    let b: |tw|::TermNode = |tw|::TermNode { tag: |tw|::TERM_CONSTANT, c0: 3, c1: 2, .. };
-    require_true(!|seq_eq|::constants_equal(@levels[..], 5, a, b, @mutable level_visits[..], @mutable params[..]));
-    require_true(!|seq_eq|::constants_equal(@levels[..], 4, b, b, @mutable level_visits[..], @mutable params[..]));
+    let first: |tw|::TermNode = |tw|::TermNode { tag: |tw|::TERM_CONSTANT, c0: 2, c1: 2, .. };
+    let second: |tw|::TermNode = |tw|::TermNode { tag: |tw|::TERM_CONSTANT, c0: 3, c1: 2, .. };
+    require_true(!|seq_eq|::constants_equal(@levels[..], 5, first, second, @mutable level_visits[..], @mutable params[..]));
+    require_true(!|seq_eq|::constants_equal(@levels[..], 4, second, second, @mutable level_visits[..], @mutable params[..]));
 }
 
 public machine test_unfold_instantiates_before_projection()
@@ -6431,7 +6513,7 @@ public machine test_unfold_instantiates_before_projection()
     mutable visits: [|lv|::LevelVisit; 12];
     mutable slots: [|rm|::RemapSlot; 16];
     mutable work: [|tw|::RemapFrame; 3];
-    mutable len: u32 = 3;
+    mutable length: u32 = 3;
     let sig_decls: [|tw|::SignatureEntry; 1] = [|tw|::entry(decls[0])];
     let bad: |tc|::SortCheckResult = |tc|::check_inferred_sort(
         @|tw|::NO_SUMMARIES[..],
@@ -6440,7 +6522,7 @@ public machine test_unfold_instantiates_before_projection()
         @mutable terms[..],
         5,
         @mutable levels[..],
-        @mutable len,
+        @mutable length,
         @mutable visits[..],
         @sig_decls[..],
         4,
@@ -6450,7 +6532,7 @@ public machine test_unfold_instantiates_before_projection()
         @mutable reduction_args[..],
         128
     );
-    require_true(bad.status == |tc|::TYPE_ERR_ARITY_MISMATCH && len == 3);
+    require_true(bad.status == |tc|::TYPE_ERR_ARITY_MISMATCH && length == 3);
     let short: |tc|::SortCheckResult = |tc|::check_inferred_sort(
         @|tw|::NO_SUMMARIES[..],
         @mutable intern_slots[..],
@@ -6458,7 +6540,7 @@ public machine test_unfold_instantiates_before_projection()
         @mutable terms[..],
         5,
         @mutable levels[..],
-        @mutable len,
+        @mutable length,
         @mutable visits[..],
         @sig_decls[..],
         3,
@@ -6468,7 +6550,7 @@ public machine test_unfold_instantiates_before_projection()
         @mutable reduction_args[..],
         128
     );
-    require_true(short.status == |tc|::TYPE_ERR_STACK_OVERFLOW && len == 3);
+    require_true(short.status == |tc|::TYPE_ERR_STACK_OVERFLOW && length == 3);
     let result: |tc|::SortCheckResult = |tc|::check_inferred_sort(
         @|tw|::NO_SUMMARIES[..],
         @mutable intern_slots[..],
@@ -6476,7 +6558,7 @@ public machine test_unfold_instantiates_before_projection()
         @mutable terms[..],
         5,
         @mutable levels[..],
-        @mutable len,
+        @mutable length,
         @mutable visits[..],
         @sig_decls[..],
         3,
@@ -6487,7 +6569,7 @@ public machine test_unfold_instantiates_before_projection()
         128
     );
     require_true(result.status == |tc|::TYPE_OK && result.budget.remaining_steps == 0);
-    require_true(result.level == 3 && len == 4 && levels[3].tag == |lv|::LEVEL_CONSTANT && levels[3].payload == 7);
+    require_true(result.level == 3 && length == 4 && levels[3].tag == |lv|::LEVEL_CONSTANT && levels[3].payload == 7);
 }
 
 public machine test_check_signature_through_universe_alias()
@@ -6578,7 +6660,7 @@ machine check_ordinary<const N: u64>(
     mutable intern_slots: [|syntax|::Slot; 128];
     mutable reduction_args: [u32; 0];
 
-    mutable ctx: [u32; 8];
+    mutable context: [u32; 8];
     mutable frames_types: [|types|::Slot; 128];
     mutable frames: [|tc|::JudgmentFrame; 24];
     mutable applications: [|delta|::Application; 48];
@@ -6613,7 +6695,7 @@ machine check_ordinary<const N: u64>(
         @mutable block_args[..],
         @mutable block_seen[..],
         @mutable block_pending[..],
-        @mutable ctx[..],
+        @mutable context[..],
         @mutable frames_types[..],
         @mutable frames[..],
         @mutable applications[..],
@@ -6669,7 +6751,7 @@ public machine test_head_instantiation_and_uniform_parameters()
         mutable intern_slots: [|syntax|::Slot; 128];
         mutable reduction_args: [u32; 0];
 
-        mutable len: u32 = 7;
+        mutable length: u32 = 7;
         mutable level_len: u32 = 4;
         let counts: [|rules|::Member; 2] = [|rules|::Member { .. }, |rules|::Member { .. }];
         mutable indices: [u32; 0];
@@ -6685,7 +6767,7 @@ public machine test_head_instantiation_and_uniform_parameters()
             @|tw|::NO_SUMMARIES[..],
             @mutable intern_slots[..],
             arena,
-            @mutable len,
+            @mutable length,
             levels,
             @mutable level_len,
             @sig_decls[..],
@@ -6734,7 +6816,7 @@ machine judgment_with_budget(
     mutable levels: [|lv|::LevelNode; 128];
     let decls: [|tw|::SignatureEntry; 0] = [];
     let empty: [u32; 0] = [];
-    mutable ctx: [u32; 16];
+    mutable context: [u32; 16];
     mutable frames_types: [|types|::Slot; 128];
     mutable frames: [|tc|::JudgmentFrame; 64];
     mutable apps: [|delta|::Application; 32];
@@ -6756,7 +6838,7 @@ machine judgment_with_budget(
         0,
         judgment,
         budget,
-        @mutable ctx[..],
+        @mutable context[..],
         @mutable frames_types[..],
         @mutable frames[..],
         @mutable apps[..],

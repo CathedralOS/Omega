@@ -279,9 +279,9 @@ public machine test_compile_body_and_observations_entrypoints()
     require_true(|body_mod|::validate_target_replay_custody(true, false, false) == |body_mod|::CUSTODY_REFUSE_MISMATCH);
 
     // frontier
-    let z: [u8; 32] = |body_mod|::digest_zero();
+    let third_value: [u8; 32] = |body_mod|::digest_zero();
     let t1: [u8; 32] = |body_mod|::digest_tag(1u8);
     let t2: [u8; 32] = |body_mod|::digest_tag(1u8);
     require_true(|body_mod|::digest_equal(@t1, @t2));
-    require_true(!|body_mod|::digest_equal(@z, @t1));
+    require_true(!|body_mod|::digest_equal(@third_value, @t1));
 }

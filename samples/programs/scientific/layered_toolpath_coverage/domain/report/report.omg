@@ -15,58 +15,58 @@ machine number(
 }
 
 machine coordinate(
-    x: i32 in |numeric_policy|::Wrapping,
-    y: i32 in |numeric_policy|::Wrapping,
-    z: i32 in |numeric_policy|::Wrapping
+    first_value: i32 in |numeric_policy|::Wrapping,
+    second_value: i32 in |numeric_policy|::Wrapping,
+    third_value: i32 in |numeric_policy|::Wrapping
 )
     reaches |process_authority|::StandardOutput {
-    number(x);
+    number(first_value);
     |console|::Console::write(" ");
-    number(y);
+    number(second_value);
     |console|::Console::write(" ");
-    number(z);
+    number(third_value);
 }
 
 public machine segment(
     kind: bool8,
-    x: i32 in |numeric_policy|::Wrapping,
-    y: i32 in |numeric_policy|::Wrapping,
-    z: i32 in |numeric_policy|::Wrapping,
+    first_value: i32 in |numeric_policy|::Wrapping,
+    second_value: i32 in |numeric_policy|::Wrapping,
+    third_value: i32 in |numeric_policy|::Wrapping,
     end_x: i32 in |numeric_policy|::Wrapping,
     end_y: i32 in |numeric_policy|::Wrapping,
     end_z: i32 in |numeric_policy|::Wrapping
 )
     reaches |process_authority|::StandardOutput {
     transition kind {
-        true -> deposition(x, y, z, end_x, end_y, end_z),
-        _ -> travel(x, y, z, end_x, end_y, end_z)
+        true -> deposition(first_value, second_value, third_value, end_x, end_y, end_z),
+        _ -> travel(first_value, second_value, third_value, end_x, end_y, end_z)
     }
 
     machine deposition(
-        x: i32 in |numeric_policy|::Wrapping,
-        y: i32 in |numeric_policy|::Wrapping,
-        z: i32 in |numeric_policy|::Wrapping,
+        first_value: i32 in |numeric_policy|::Wrapping,
+        second_value: i32 in |numeric_policy|::Wrapping,
+        third_value: i32 in |numeric_policy|::Wrapping,
         end_x: i32 in |numeric_policy|::Wrapping,
         end_y: i32 in |numeric_policy|::Wrapping,
         end_z: i32 in |numeric_policy|::Wrapping
     ) {
         |console|::Console::write("D ");
-        coordinate(x, y, z);
+        coordinate(first_value, second_value, third_value);
         |console|::Console::write(" ");
         coordinate(end_x, end_y, end_z);
         |console|::Console::write_line("");
     }
 
     machine travel(
-        x: i32 in |numeric_policy|::Wrapping,
-        y: i32 in |numeric_policy|::Wrapping,
-        z: i32 in |numeric_policy|::Wrapping,
+        first_value: i32 in |numeric_policy|::Wrapping,
+        second_value: i32 in |numeric_policy|::Wrapping,
+        third_value: i32 in |numeric_policy|::Wrapping,
         end_x: i32 in |numeric_policy|::Wrapping,
         end_y: i32 in |numeric_policy|::Wrapping,
         end_z: i32 in |numeric_policy|::Wrapping
     ) {
         |console|::Console::write("T ");
-        coordinate(x, y, z);
+        coordinate(first_value, second_value, third_value);
         |console|::Console::write(" ");
         coordinate(end_x, end_y, end_z);
         |console|::Console::write_line("");

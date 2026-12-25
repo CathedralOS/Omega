@@ -24,13 +24,13 @@ machine exercise(
     }
 
     machine step(
-        m: u64,
+        mask: u64,
         flag: bool8
     ) -> u64
-        requires m >= 40u64 && m <= 63u64 {
+        requires mask >= 40u64 && mask <= 63u64 {
         let joined: u64 = match flag {
-            true -> m,
-            false -> m
+            true -> mask,
+            false -> mask
         };
         verify_masked(joined)
     }

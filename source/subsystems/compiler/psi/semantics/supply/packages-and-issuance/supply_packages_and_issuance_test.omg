@@ -383,37 +383,45 @@ public machine test_unbounded_requirements_owned_and_lender_interner_past_16()
         sup_f: @mutable [u64],
         pub_c: @mutable [|pro|::FieldClause],
         act_c: @mutable [|pro|::FieldClause],
-        idx: u64
+        index: u64
     )
         requires pub_f.length == 24u64 && sup_f.length == 24u64
         requires pub_c.length == 24u64 && act_c.length == 24u64
-        requires idx <= 24u64
-        terminates by 24u64 - idx {
-        transition idx < 24u64 {
+        requires index <= 24u64
+        terminates by 24u64 - index {
+        transition index < 24u64 {
             false -> {},
             true -> {
-                pub_f[idx] = 100u64 + idx;
-                sup_f[idx] = 500u64 + idx;
-                pub_c[idx] = |pro|::FieldClause { root: 1u64, field_id: 100u64 + idx, rhs_const: 1000u64 + idx };
-                let rev: u64 = 23u64 - idx;
-                act_c[rev] = |pro|::FieldClause { root: 1u64, field_id: 500u64 + idx, rhs_const: 1000u64 + idx };
-                fill_clauses_24(pub_f, sup_f, pub_c, act_c, idx + 1u64)
+                pub_f[index] = 100u64 + index;
+                sup_f[index] = 500u64 + index;
+                pub_c[index] = |pro|::FieldClause {
+                    root: 1u64,
+                    field_id: 100u64 + index,
+                    rhs_const: 1000u64 + index
+                };
+                let rev: u64 = 23u64 - index;
+                act_c[rev] = |pro|::FieldClause {
+                    root: 1u64,
+                    field_id: 500u64 + index,
+                    rhs_const: 1000u64 + index
+                };
+                fill_clauses_24(pub_f, sup_f, pub_c, act_c, index + 1u64)
             }
         }
     }
 
     machine fill_origin_chain(
         nodes: @mutable [|pro|::OwnedOriginNode],
-        idx: u64,
+        index: u64,
         total: u64
     )
-        requires total <= nodes.length && idx >= 1u64 && idx <= total
-        terminates by total - idx {
-        transition idx < total {
+        requires total <= nodes.length && index >= 1u64 && index <= total
+        terminates by total - index {
+        transition index < total {
             false -> {},
             true -> {
-                nodes[idx] = |pro|::OwnedOriginNode { kind: 2u64, opening_or_prev_place: idx };
-                fill_origin_chain(nodes, idx + 1u64, total)
+                nodes[index] = |pro|::OwnedOriginNode { kind: 2u64, opening_or_prev_place: index };
+                fill_origin_chain(nodes, index + 1u64, total)
             }
         }
     }
@@ -421,7 +429,7 @@ public machine test_unbounded_requirements_owned_and_lender_interner_past_16()
     machine intern_slice_sequence(
         entries: @mutable [|pro|::LenderKey],
         slots: @mutable [u64],
-        len: u64,
+        length: u64,
         using_open: bool8,
         step: u64,
         limit: u64
@@ -433,7 +441,7 @@ public machine test_unbounded_requirements_owned_and_lender_interner_past_16()
             false -> |pro|::LenderInternSliceOutcome {
                     ok: true,
                     entry_index: 0u64,
-                    next_len: len,
+                    next_len: length,
                     next_using_open_slots: using_open
                 },
             true -> {
@@ -442,7 +450,13 @@ public machine test_unbounded_requirements_owned_and_lender_interner_past_16()
                     field_id: step * 10u64,
                     input_id: step & 3u64
                 };
-                let first: |pro|::LenderInternSliceOutcome = |entrypoints|::supply_packages_lender_interner_intern_slices(entries, len, using_open, slots, key);
+                let first: |pro|::LenderInternSliceOutcome = |entrypoints|::supply_packages_lender_interner_intern_slices(
+                    entries,
+                    length,
+                    using_open,
+                    slots,
+                    key
+                );
                 assert_true(first.ok && first.entry_index == step - 1u64 && first.next_len == step);
                 let second: |pro|::LenderInternSliceOutcome = |entrypoints|::supply_packages_lender_interner_intern_slices(
                     entries,

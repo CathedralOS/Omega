@@ -2304,11 +2304,11 @@ public machine claude_human_message_check(
         transition elem.found && elem.item_start <= elem.item_end && elem.item_end <= array_json.length && elem.item_start < elem.item_end {
             false -> !has_tool_result && has_allowed_text,
             true -> {
-                let blk: @[u8] = @array_json[elem.item_start..elem.item_end];
-                let t_span: |json|::JsonSpan = |json|::find_object_field_raw(blk, "type");
-                let raw_t: @[u8] = match t_span.found && t_span.start <= t_span.end && t_span.end <= blk.length {
-                    true -> @blk[t_span.start..t_span.end],
-                    false -> @blk[0..0]
+                let block: @[u8] = @array_json[elem.item_start..elem.item_end];
+                let t_span: |json|::JsonSpan = |json|::find_object_field_raw(block, "type");
+                let raw_t: @[u8] = match t_span.found && t_span.start <= t_span.end && t_span.end <= block.length {
+                    true -> @block[t_span.start..t_span.end],
+                    false -> @block[0..0]
                 };
                 match raw_t.length > 0u64 && |json|::is_json_string_equal(raw_t, "tool_result") {
                     true -> false,
@@ -2319,7 +2319,7 @@ public machine claude_human_message_check(
                                 match |bytes|::buffer_allocate(1024u64) {
                                     |bytes|::BufferCreateOutcome::Failed -> {},
                                     |bytes|::BufferCreateOutcome::Ok { buffer as text_decode_buffer } -> {
-                                        match |json|::parse_object_string_field_to_buffer(blk, "text", move text_decode_buffer) {
+                                        match |json|::parse_object_string_field_to_buffer(block, "text", move text_decode_buffer) {
                                             |json|::JsonStringFieldOutcome::Found { buffer as ready_t } -> {
                                                 let slice_raw_bytes_8: @[u8] = |pages|::as_slice::<u8>(@ready_t.run);
                                                 let slice_bytes_8: @[u8] = @slice_raw_bytes_8[0..|bytes|::min_u64(ready_t.length, slice_raw_bytes_8.length)];
@@ -2904,8 +2904,8 @@ machine parse_claude_transcript_with_env(
                                             move counted_responses
                                         ),
                                     true -> {
-                                        let msg: @[u8] = @line[msg_span.start..msg_span.end];
-                                        let metrics_msg_model: SessionMetrics = replace_metrics_model_value(msg, "model", move metrics_active);
+                                        let message: @[u8] = @line[msg_span.start..msg_span.end];
+                                        let metrics_msg_model: SessionMetrics = replace_metrics_model_value(message, "model", move metrics_active);
                                         count_assistant_usage_and_advance(
                                             text,
                                             start,
@@ -3094,7 +3094,7 @@ machine parse_claude_transcript_with_env(
             let span_slice_16: @[u8] = @span_src_16[span_bounds_16.start..span_bounds_16.end];
             let line: @[u8] = span_slice_16;
             let msg_span: |json|::JsonSpan = |json|::find_object_field_raw(line, "message");
-            let msg: @[u8] = match msg_span.found && msg_span.start <= msg_span.end && msg_span.end <= line.length {
+            let message: @[u8] = match msg_span.found && msg_span.start <= msg_span.end && msg_span.end <= line.length {
                 true -> @line[msg_span.start..msg_span.end],
                 false -> @line[0..0]
             };
@@ -3114,7 +3114,7 @@ machine parse_claude_transcript_with_env(
                         move counted
                     ),
                 |bytes|::BufferCreateOutcome::Ok { buffer as id_buffer } ->
-                    match |json|::parse_object_string_field_to_buffer(msg, "id", move id_buffer) {
+                    match |json|::parse_object_string_field_to_buffer(message, "id", move id_buffer) {
                         |json|::JsonStringFieldOutcome::Found { buffer as ready_id } ->
                             apply_id_and_advance(
                                 text,
@@ -3187,7 +3187,7 @@ machine parse_claude_transcript_with_env(
                 let span_slice_17: @[u8] = @span_src_17[span_bounds_17.start..span_bounds_17.end];
                 let line: @[u8] = span_slice_17;
                 let msg_span: |json|::JsonSpan = |json|::find_object_field_raw(line, "message");
-                let msg: @[u8] = match msg_span.found && msg_span.start <= msg_span.end && msg_span.end <= line.length {
+                let message: @[u8] = match msg_span.found && msg_span.start <= msg_span.end && msg_span.end <= line.length {
                     true -> @line[msg_span.start..msg_span.end],
                     false -> @line[0..0]
                 };
@@ -3209,7 +3209,7 @@ machine parse_claude_transcript_with_env(
                         ),
                     |json|::JsonStringFieldOutcome::Missing { buffer as discarded_buffer } -> {
                         |bytes|::buffer_release(move discarded_buffer);
-                        let updated_metrics: SessionMetrics = add_usage_value(msg, move metrics);
+                        let updated_metrics: SessionMetrics = add_usage_value(message, move metrics);
                         advance_claude_lines(
                             text,
                             start,
@@ -3226,7 +3226,7 @@ machine parse_claude_transcript_with_env(
                     },
                     |json|::JsonStringFieldOutcome::Failed { buffer as discarded_buffer } -> {
                         |bytes|::buffer_release(move discarded_buffer);
-                        let updated_metrics: SessionMetrics = add_usage_value(msg, move metrics);
+                        let updated_metrics: SessionMetrics = add_usage_value(message, move metrics);
                         advance_claude_lines(
                             text,
                             start,
@@ -3268,7 +3268,7 @@ machine parse_claude_transcript_with_env(
                 let span_slice_18: @[u8] = @span_src_18[span_bounds_18.start..span_bounds_18.end];
                 let line: @[u8] = span_slice_18;
                 let msg_span: |json|::JsonSpan = |json|::find_object_field_raw(line, "message");
-                let msg: @[u8] = match msg_span.found && msg_span.start <= msg_span.end && msg_span.end <= line.length {
+                let message: @[u8] = match msg_span.found && msg_span.start <= msg_span.end && msg_span.end <= line.length {
                     true -> @line[msg_span.start..msg_span.end],
                     false -> @line[0..0]
                 };
@@ -3294,7 +3294,7 @@ machine parse_claude_transcript_with_env(
                         )
                     },
                     false -> {
-                        let updated_metrics: SessionMetrics = add_usage_value(msg, move metrics);
+                        let updated_metrics: SessionMetrics = add_usage_value(message, move metrics);
                         match |slist|::list_push(move counted, id_slice) {
                             |slist|::StringListAppendOutcome::Ok { list as updated_string_list } -> {
                                 |bytes|::buffer_release(move ready_id);
@@ -3334,15 +3334,15 @@ machine parse_claude_transcript_with_env(
             }
 
             machine add_usage_value(
-                msg: @[u8],
+                message: @[u8],
                 metrics: SessionMetrics
             ) -> SessionMetrics
                 reaches none {
-                let u_span: |json|::JsonSpan = |json|::find_object_field_raw(msg, "usage");
-                transition u_span.found && u_span.start <= u_span.end && u_span.end <= msg.length {
+                let u_span: |json|::JsonSpan = |json|::find_object_field_raw(message, "usage");
+                transition u_span.found && u_span.start <= u_span.end && u_span.end <= message.length {
                     false -> metrics,
                     true -> {
-                        let usage: @[u8] = @msg[u_span.start..u_span.end];
+                        let usage: @[u8] = @message[u_span.start..u_span.end];
                         let i_opt: |json|::JsonOptionalU64 = |json|::parse_object_u64_field(usage, "input_tokens");
                         let c_create_opt: |json|::JsonOptionalU64 = |json|::parse_object_u64_field(usage, "cache_creation_input_tokens");
                         let c_read_opt: |json|::JsonOptionalU64 = |json|::parse_object_u64_field(usage, "cache_read_input_tokens");
@@ -5150,7 +5150,7 @@ machine select_claude_transcript(
             has_session_id: bool8,
             session_id: @[u8],
             is_win: bool8,
-            acc: ClaudeWalkAcc
+            accumulator: ClaudeWalkAcc
         ) -> ClaudeWalkAcc
             requires index <= project_entries.count
             blocks?
@@ -5159,7 +5159,7 @@ machine select_claude_transcript(
             reaches |fs_auth|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory
             terminates by project_entries.count - index {
             transition index >= project_entries.count {
-                true -> acc,
+                true -> accumulator,
                 false -> {
                     let raw_text: @[u8] = |pages|::as_slice::<u8>(@project_entries.text.run);
                     let full_text: @[u8] = @raw_text[0..|bytes|::min_u64(project_entries.text.length, raw_text.length)];
@@ -5168,21 +5168,21 @@ machine select_claude_transcript(
                     let next_acc: ClaudeWalkAcc = match |bytes|::path_join_to_buffer(allocate_bytes(512u64), projects_dir, entry_name, is_win) {
                         |bytes|::BufferAppendOutcome::Failed { buffer as failed } -> {
                             |bytes|::buffer_release(move failed);
-                            acc
+                            accumulator
                         },
                         |bytes|::BufferAppendOutcome::Ok { buffer as project_buffer } -> {
                             let project_bytes: @[u8] = |pages|::as_slice::<u8>(@project_buffer.run);
                             let proj_dir: @[u8] = @project_bytes[0..|bytes|::min_u64(project_buffer.length, project_bytes.length)];
                             let updated_acc: ClaudeWalkAcc = match has_session_id {
                                 false -> {
-                                    let ClaudeWalkAcc { candidates, dir_stack } = move acc;
+                                    let ClaudeWalkAcc { candidates, dir_stack } = move accumulator;
                                     ClaudeWalkAcc {
                                         candidates: move candidates,
                                         dir_stack: push_string(move dir_stack, proj_dir)
                                     }
                                 },
                                 true -> {
-                                    let ClaudeWalkAcc { candidates as orig_candidates, dir_stack as orig_stack } = move acc;
+                                    let ClaudeWalkAcc { candidates as orig_candidates, dir_stack as orig_stack } = move accumulator;
                                     let filename_buffer: |bytes|::DynamicBytes = set_dynamic_buffer(allocate_bytes(256u64), session_id);
                                     let with_ext: |bytes|::BufferAppendOutcome = |bytes|::buffer_append_bytes(move filename_buffer, ".jsonl");
                                     let next_candidates: |slist|::DynamicStringList = match with_ext {
@@ -5254,7 +5254,7 @@ machine select_claude_transcript(
         }
 
         machine walk_candidate_dirs(
-            acc: ClaudeWalkAcc,
+            accumulator: ClaudeWalkAcc,
             cursor: u64,
             has_session_id: bool8,
             recent_cutoff: i64,
@@ -5265,14 +5265,22 @@ machine select_claude_transcript(
             crashes? Trap
             crashes? Abort
             reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::DirectoryEnumeration + |fs_auth|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory {
-            transition cursor >= acc.dir_stack.count {
-                true -> acc,
+            transition cursor >= accumulator.dir_stack.count {
+                true -> accumulator,
                 false -> {
-                    let current_dir: |bytes|::DynamicBytes = copy_list_item(@acc.dir_stack, cursor);
+                    let current_dir: |bytes|::DynamicBytes = copy_list_item(@accumulator.dir_stack, cursor);
                     let directory_bytes: @[u8] = |pages|::as_slice::<u8>(@current_dir.run);
                     let dir_slice: @[u8] = @directory_bytes[0..|bytes|::min_u64(current_dir.length, directory_bytes.length)];
                     let entries: |slist|::DynamicStringList = blocks? read_dir_entries_into_list(dir_slice);
-                    let next_acc: ClaudeWalkAcc = blocks? inspect_candidate_entries(dir_slice, @entries, 0u64, has_session_id, recent_cutoff, is_win, move acc);
+                    let next_acc: ClaudeWalkAcc = blocks? inspect_candidate_entries(
+                        dir_slice,
+                        @entries,
+                        0u64,
+                        has_session_id,
+                        recent_cutoff,
+                        is_win,
+                        move accumulator
+                    );
                     |slist|::list_release(move entries);
                     |bytes|::buffer_release(move current_dir);
                     blocks? walk_candidate_dirs(move next_acc, cursor + 1u64, has_session_id, recent_cutoff, is_win)
@@ -5301,7 +5309,7 @@ machine select_claude_transcript(
             has_session_id: bool8,
             recent_cutoff: i64,
             is_win: bool8,
-            acc: ClaudeWalkAcc
+            accumulator: ClaudeWalkAcc
         ) -> ClaudeWalkAcc
             requires index <= entries.count
             blocks?
@@ -5310,7 +5318,7 @@ machine select_claude_transcript(
             reaches |fs_auth|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory
             terminates by entries.count - index {
             transition index >= entries.count {
-                true -> acc,
+                true -> accumulator,
                 false -> {
                     let raw_text: @[u8] = |pages|::as_slice::<u8>(@entries.text.run);
                     let full_text: @[u8] = @raw_text[0..|bytes|::min_u64(entries.text.length, raw_text.length)];
@@ -5319,7 +5327,7 @@ machine select_claude_transcript(
                     let next_acc: ClaudeWalkAcc = match |bytes|::path_join_to_buffer(allocate_bytes(512u64), dir_slice, entry_name, is_win) {
                         |bytes|::BufferAppendOutcome::Failed { buffer as failed } -> {
                             |bytes|::buffer_release(move failed);
-                            acc
+                            accumulator
                         },
                         |bytes|::BufferAppendOutcome::Ok { buffer as full_buffer } -> {
                             let full_text_bytes: @[u8] = |pages|::as_slice::<u8>(@full_buffer.run);
@@ -5328,7 +5336,7 @@ machine select_claude_transcript(
                                 |fs_helpers|::MetadataQueryResult::Ok { metadata } ->
                                     match metadata.kind {
                                         |filesystem|::FileKind::Directory -> {
-                                            let ClaudeWalkAcc { candidates, dir_stack } = move acc;
+                                            let ClaudeWalkAcc { candidates, dir_stack } = move accumulator;
                                             ClaudeWalkAcc {
                                                 candidates: move candidates,
                                                 dir_stack: push_string(move dir_stack, full_path)
@@ -5337,17 +5345,17 @@ machine select_claude_transcript(
                                         _ ->
                                             match |bytes|::ends_with(entry_name, ".jsonl") && (has_session_id || (metadata.modified_secs >= recent_cutoff)) {
                                                 true -> {
-                                                    let ClaudeWalkAcc { candidates, dir_stack } = move acc;
+                                                    let ClaudeWalkAcc { candidates, dir_stack } = move accumulator;
                                                     ClaudeWalkAcc {
                                                         candidates: push_string(move candidates, full_path),
                                                         dir_stack: move dir_stack
                                                     }
                                                 },
-                                                false -> acc
+                                                false -> accumulator
                                             }
                                     },
-                                |fs_helpers|::MetadataQueryResult::NotFound -> acc,
-                                |fs_helpers|::MetadataQueryResult::Failed -> acc
+                                |fs_helpers|::MetadataQueryResult::NotFound -> accumulator,
+                                |fs_helpers|::MetadataQueryResult::Failed -> accumulator
                             };
                             |bytes|::buffer_release(move full_buffer);
                             updated_acc
@@ -5362,7 +5370,7 @@ machine select_claude_transcript(
     machine collect_pending_calls(
         candidates: @|slist|::DynamicStringList,
         index: u64,
-        acc: PendingCallsAcc
+        accumulator: PendingCallsAcc
     ) -> PendingCallsAcc
         requires index <= candidates.count
         blocks?
@@ -5371,7 +5379,7 @@ machine select_claude_transcript(
         crashes? Abort
         reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory {
         transition index >= candidates.count {
-            true -> acc,
+            true -> accumulator,
             false -> {
                 let raw_text: @[u8] = |pages|::as_slice::<u8>(@candidates.text.run);
                 let full_text: @[u8] = @raw_text[0..|bytes|::min_u64(candidates.text.length, raw_text.length)];
@@ -5380,15 +5388,15 @@ machine select_claude_transcript(
                 let next_acc: PendingCallsAcc = match blocks? read_transcript_snapshot(path, allocate_bytes(16384u64)) {
                     |fs_helpers|::BytesReadOutcome::TooLarge { buffer as failed } -> {
                         |bytes|::buffer_release(move failed);
-                        acc
+                        accumulator
                     },
                     |fs_helpers|::BytesReadOutcome::InvalidPath { buffer as failed } -> {
                         |bytes|::buffer_release(move failed);
-                        acc
+                        accumulator
                     },
                     |fs_helpers|::BytesReadOutcome::Failed { buffer as failed } -> {
                         |bytes|::buffer_release(move failed);
-                        acc
+                        accumulator
                     },
                     |fs_helpers|::BytesReadOutcome::Ok { buffer as loaded } -> {
                         let loaded_bytes: @[u8] = |pages|::as_slice::<u8>(@loaded.run);
@@ -5396,13 +5404,13 @@ machine select_claude_transcript(
                         let pending_outcome: PendingCallOutcome = claude_pending_provenance_call_text(loaded_slice);
                         |bytes|::buffer_release(move loaded);
                         let updated_acc: PendingCallsAcc = match pending_outcome.found {
-                            false -> acc,
+                            false -> accumulator,
                             true -> {
                                 let command_bytes: @[u8] = |pages|::as_slice::<u8>(@pending_outcome.command.run);
                                 let cmd_slice: @[u8] = @command_bytes[0..|bytes|::min_u64(pending_outcome.command.length, command_bytes.length)];
                                 let cwd_bytes: @[u8] = |pages|::as_slice::<u8>(@pending_outcome.cwd.run);
                                 let cwd_slice: @[u8] = @cwd_bytes[0..|bytes|::min_u64(pending_outcome.cwd.length, cwd_bytes.length)];
-                                let PendingCallsAcc { paths, cmds, cwds } = move acc;
+                                let PendingCallsAcc { paths, cmds, cwds } = move accumulator;
                                 PendingCallsAcc {
                                     paths: push_string(move paths, path),
                                     cmds: push_string(move cmds, cmd_slice),

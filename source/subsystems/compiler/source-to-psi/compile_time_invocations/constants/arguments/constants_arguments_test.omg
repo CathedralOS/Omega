@@ -133,7 +133,7 @@ public machine test_carrier_resolution_and_pending_admission()
     assert_true(!|ca|::carrier_requires_predicate_check_with_scratch(@nodes[..], @fields[..], 0u64, @mutable stack[..], @mutable visited[..]));
     assert_true(|ca|::carrier_requires_predicate_check_with_scratch(@nodes[..], @fields[..], 2u64, @mutable stack[..], @mutable visited[..]));
 
-    let r0: |ca|::CarrierResolution = |ca|::resolve_const_carrier_with_scratch(
+    let first_value: |ca|::CarrierResolution = |ca|::resolve_const_carrier_with_scratch(
         @nodes[..],
         @fields[..],
         @subs[..],
@@ -142,7 +142,7 @@ public machine test_carrier_resolution_and_pending_admission()
         @mutable stack[..],
         @mutable visited[..]
     );
-    assert_true(r0.supported && !r0.requires_checked_eval);
+    assert_true(first_value.supported && !first_value.requires_checked_eval);
 
     // Dependent parameter T substituted to u64, with declared domain -> requires checked eval.
     let r3: |ca|::CarrierResolution = |ca|::resolve_const_carrier_with_scratch(
@@ -190,7 +190,7 @@ public machine test_carrier_resolution_and_pending_admission()
         is_pending_range_endpoint: false,
         has_existing_recipe: false
     };
-    assert_true(!|ca|::admit_pending_argument(lit_info, r0, @known[..]));
+    assert_true(!|ca|::admit_pending_argument(lit_info, first_value, @known[..]));
     assert_true(|ca|::admit_pending_argument(lit_info, r3, @known[..]));
 }
 
@@ -411,29 +411,29 @@ public machine test_unbounded_carrier_resolution_and_extent_inference_beyond_64_
     machine init_carriers(
         nodes: @mutable [|ca|::CarrierNode],
         field_refs: @mutable [u64],
-        i: u64
+        index: u64
     )
-        requires nodes.length == 72u64 && field_refs.length == 71u64 && i <= 72u64
-        terminates by 72u64 - i {
-        transition i < 72u64 {
+        requires nodes.length == 72u64 && field_refs.length == 71u64 && index <= 72u64
+        terminates by 72u64 - index {
+        transition index < 72u64 {
             false -> {},
             true -> {
-                let has_next: bool8 = i < 71u64;
+                let has_next: bool8 = index < 71u64;
                 let f_end: u64 = match has_next {
-                    true -> i + 1u64,
-                    false -> i
+                    true -> index + 1u64,
+                    false -> index
                 };
                 match has_next {
                     true -> {
-                        field_refs[i] = i + 1u64;
+                        field_refs[index] = index + 1u64;
                     },
                     false -> {}
                 };
-                nodes[i] = |ca|::CarrierNode {
+                nodes[index] = |ca|::CarrierNode {
                     kind: |ca|::CARRIER_NAMED,
                     has_domains: false,
                     domains_closed: true,
-                    symbol: (100u64 + i) as u32,
+                    symbol: (100u64 + index) as u32,
                     is_builtin_int: false,
                     is_builtin_bool: false,
                     is_canonical_supported: true,
@@ -441,32 +441,32 @@ public machine test_unbounded_carrier_resolution_and_extent_inference_beyond_64_
                     has_requires_facts: false,
                     has_closed_array_len: false,
                     element_index: 0u64,
-                    field_start: i,
+                    field_start: index,
                     field_end: f_end
                 };
-                init_carriers(nodes, field_refs, i + 1u64)
+                init_carriers(nodes, field_refs, index + 1u64)
             }
         }
     }
 
     machine init_exprs(
         exprs: @mutable [|ca|::ExtentExprNode],
-        i: u64
+        index: u64
     )
-        requires exprs.length == 72u64 && i <= 70u64
-        terminates by 70u64 - i {
-        transition i < 70u64 {
+        requires exprs.length == 72u64 && index <= 70u64
+        terminates by 70u64 - index {
+        transition index < 70u64 {
             false -> {},
             true -> {
-                exprs[i] = |ca|::ExtentExprNode {
+                exprs[index] = |ca|::ExtentExprNode {
                     kind: |ca|::EXTENT_BINARY,
-                    left_child: i + 1u64,
+                    left_child: index + 1u64,
                     right_child: 71u64,
                     has_landing: false,
                     carrier_symbol: 0u32,
                     carrier_domain: 0u32
                 };
-                init_exprs(exprs, i + 1u64)
+                init_exprs(exprs, index + 1u64)
             }
         }
     }
@@ -492,13 +492,13 @@ public machine test_collect_job_holders_heapsort_compaction_and_capacity()
     verify_sorted_holders(@out_holders[..], 0u64, 1u32);
 
     machine fill_owner_waves(
-        buf: @mutable [|ca|::OwnerDeclRow],
-        idx: u64,
+        buffer: @mutable [|ca|::OwnerDeclRow],
+        index: u64,
         desc: u32
     )
-        requires buf.length >= 160u64 && idx <= 80u64 && desc <= 80u32
-        terminates by 80u64 - idx {
-        transition idx < 80u64 && desc > 0u32 {
+        requires buffer.length >= 160u64 && index <= 80u64 && desc <= 80u32
+        terminates by 80u64 - index {
+        transition index < 80u64 && desc > 0u32 {
             false -> {},
             true -> {
                 let decl_id: u32 = 1000u32 + desc;
@@ -507,26 +507,26 @@ public machine test_collect_job_holders_heapsort_compaction_and_capacity()
                     is_demanded: decl_id == 1042u32,
                     refusal_decl: decl_id
                 };
-                buf[idx] = row;
-                buf[80u64 + idx] = row;
-                fill_owner_waves(buf, idx + 1u64, desc - 1u32)
+                buffer[index] = row;
+                buffer[80u64 + index] = row;
+                fill_owner_waves(buffer, index + 1u64, desc - 1u32)
             }
         }
     }
 
     machine verify_sorted_holders(
         holders: @[u32],
-        idx: u64,
+        index: u64,
         expected: u32
     )
-        requires holders.length >= 80u64 && idx <= 80u64 && expected <= 81u32
-        terminates by 80u64 - idx
+        requires holders.length >= 80u64 && index <= 80u64 && expected <= 81u32
+        terminates by 80u64 - index
         crashes? Trap {
-        transition idx < 80u64 && expected <= 80u32 {
+        transition index < 80u64 && expected <= 80u32 {
             false -> {},
             true -> {
-                assert_eq_u32(holders[idx], 1000u32 + expected);
-                verify_sorted_holders(holders, idx + 1u64, expected + 1u32)
+                assert_eq_u32(holders[index], 1000u32 + expected);
+                verify_sorted_holders(holders, index + 1u64, expected + 1u32)
             }
         }
     }

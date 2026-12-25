@@ -146,17 +146,17 @@ machine push_entries_slice_loop(
     entries: @mutable [|goat|::GitDirectorySpanEntry],
     hashes: @mutable [u64],
     buckets: @mutable [u64],
-    idx: u64,
+    index: u64,
     limit: u64
 )
-    requires idx <= limit && limit <= 20u64 && pool.length >= 160u64 && entries.length >= 20u64 && hashes.length >= 20u64 && buckets.length >= 64u64
+    requires index <= limit && limit <= 20u64 && pool.length >= 160u64 && entries.length >= 20u64 && hashes.length >= 20u64 && buckets.length >= 64u64
     crashes? Trap
-    terminates by limit - idx {
-    transition (idx >= limit) {
+    terminates by limit - index {
+    transition (index >= limit) {
         true -> {},
         false -> {
-            let tag: u8 = (65u64 + idx) as u8;
-            let base: u64 = idx * 7u64;
+            let tag: u8 = (65u64 + index) as u8;
+            let base: u64 = index * 7u64;
             write_indexed_name_7(pool, base, tag);
             let entry: |goat|::GitDirectorySpanEntry = |goat|::GitDirectorySpanEntry { name_start: base, name_len: 7u64, is_tree: false };
             let inserted: u64 = match |goat|::flat_git_dir_slice_push_unique(hdr, @pool[..], entries, hashes, buckets, entry) {
@@ -165,8 +165,8 @@ machine push_entries_slice_loop(
             };
             assert_eq_u64(inserted, 1u64);
             let found: u64 = |goat|::flat_git_dir_slice_lookup(hdr, @pool[..], @entries[..], @hashes[..], @buckets[..], @pool[base..base + 7u64]);
-            assert_eq_u64(found, idx);
-            push_entries_slice_loop(hdr, pool, entries, hashes, buckets, idx + 1u64, limit)
+            assert_eq_u64(found, index);
+            push_entries_slice_loop(hdr, pool, entries, hashes, buckets, index + 1u64, limit)
         }
     }
 }
@@ -177,25 +177,25 @@ machine verify_entries_slice_loop(
     entries: @mutable [|goat|::GitDirectorySpanEntry],
     hashes: @mutable [u64],
     buckets: @mutable [u64],
-    idx: u64,
+    index: u64,
     limit: u64
 )
-    requires idx <= limit && limit <= 20u64 && pool.length >= 160u64 && entries.length >= 20u64 && hashes.length >= 20u64 && buckets.length >= 64u64
+    requires index <= limit && limit <= 20u64 && pool.length >= 160u64 && entries.length >= 20u64 && hashes.length >= 20u64 && buckets.length >= 64u64
     crashes? Trap
-    terminates by limit - idx {
-    transition (idx >= limit) {
+    terminates by limit - index {
+    transition (index >= limit) {
         true -> {},
         false -> {
-            let base: u64 = idx * 7u64;
+            let base: u64 = index * 7u64;
             let found: u64 = |goat|::flat_git_dir_slice_lookup(hdr, pool, @entries[..], @hashes[..], @buckets[..], @pool[base..base + 7u64]);
-            assert_eq_u64(found, idx);
+            assert_eq_u64(found, index);
             let dup_entry: |goat|::GitDirectorySpanEntry = |goat|::GitDirectorySpanEntry { name_start: base, name_len: 7u64, is_tree: false };
             let dup_inserted: u64 = match |goat|::flat_git_dir_slice_push_unique(hdr, pool, entries, hashes, buckets, dup_entry) {
                 true -> 1u64,
                 false -> 0u64
             };
             assert_eq_u64(dup_inserted, 0u64);
-            verify_entries_slice_loop(hdr, pool, entries, hashes, buckets, idx + 1u64, limit)
+            verify_entries_slice_loop(hdr, pool, entries, hashes, buckets, index + 1u64, limit)
         }
     }
 }
@@ -298,23 +298,23 @@ machine fill_pool_name_24_loop(
     pool: @mutable [u8],
     base: u64,
     id: u64,
-    pos: u64
+    position: u64
 )
-    requires base <= 1200u64 && base <= pool.length && 24u64 <= pool.length - base && id < 100u64 && pos <= 24u64
-    terminates by 24u64 - pos {
-    transition (pos < 24u64) {
+    requires base <= 1200u64 && base <= pool.length && 24u64 <= pool.length - base && id < 100u64 && position <= 24u64
+    terminates by 24u64 - position {
+    transition (position < 24u64) {
         false -> {},
         true -> {
-            let b: u8 = match pos == 22u64 {
+            let byte: u8 = match position == 22u64 {
                 true -> (65u64 + (id / 26u64)) as u8,
                 false ->
-                    match pos == 23u64 {
+                    match position == 23u64 {
                         true -> (97u64 + (id % 26u64)) as u8,
                         false -> 120u8
                     }
             };
-            pool[base + pos] = b;
-            fill_pool_name_24_loop(pool, base, id, pos + 1u64)
+            pool[base + position] = byte;
+            fill_pool_name_24_loop(pool, base, id, position + 1u64)
         }
     }
 }
@@ -325,23 +325,23 @@ machine init_pool_and_push_48_loop(
     entries: @mutable [|goat|::GitDirectorySpanEntry],
     hashes: @mutable [u64],
     buckets: @mutable [u64],
-    idx: u64
+    index: u64
 )
-    requires pool.length >= 1200u64 && entries.length >= 48u64 && hashes.length >= 48u64 && buckets.length >= 128u64 && idx <= 48u64
-    terminates by 48u64 - idx
+    requires pool.length >= 1200u64 && entries.length >= 48u64 && hashes.length >= 48u64 && buckets.length >= 128u64 && index <= 48u64
+    terminates by 48u64 - index
     crashes? Trap {
-    transition (idx < 48u64) {
+    transition (index < 48u64) {
         false -> {},
         true -> {
-            let base: u64 = idx * 24u64;
-            fill_pool_name_24_loop(pool, base, idx, 0u64);
-            let e: |goat|::GitDirectorySpanEntry = |goat|::GitDirectorySpanEntry { name_start: base, name_len: 24u64, is_tree: false };
-            let ok: u64 = match |goat|::flat_git_dir_slice_push_unique(hdr, @pool[..], entries, hashes, buckets, e) {
+            let base: u64 = index * 24u64;
+            fill_pool_name_24_loop(pool, base, index, 0u64);
+            let entry: |goat|::GitDirectorySpanEntry = |goat|::GitDirectorySpanEntry { name_start: base, name_len: 24u64, is_tree: false };
+            let ok: u64 = match |goat|::flat_git_dir_slice_push_unique(hdr, @pool[..], entries, hashes, buckets, entry) {
                 true -> 1u64,
                 false -> 0u64
             };
             assert_eq_u64(ok, 1u64);
-            init_pool_and_push_48_loop(hdr, pool, entries, hashes, buckets, idx + 1u64)
+            init_pool_and_push_48_loop(hdr, pool, entries, hashes, buckets, index + 1u64)
         }
     }
 }
@@ -352,36 +352,36 @@ machine verify_lookup_48_loop(
     entries: @[|goat|::GitDirectorySpanEntry],
     hashes: @[u64],
     buckets: @[u64],
-    idx: u64
+    index: u64
 )
-    requires pool.length >= 1200u64 && idx <= 48u64
-    terminates by 48u64 - idx
+    requires pool.length >= 1200u64 && index <= 48u64
+    terminates by 48u64 - index
     crashes? Trap {
-    transition (idx < 48u64) {
+    transition (index < 48u64) {
         false -> {},
         true -> {
-            let base: u64 = idx * 24u64;
+            let base: u64 = index * 24u64;
             let found: u64 = |goat|::flat_git_dir_slice_lookup(hdr, pool, entries, hashes, buckets, @pool[base..base + 24u64]);
-            assert_eq_u64(found, idx);
-            verify_lookup_48_loop(hdr, pool, entries, hashes, buckets, idx + 1u64)
+            assert_eq_u64(found, index);
+            verify_lookup_48_loop(hdr, pool, entries, hashes, buckets, index + 1u64)
         }
     }
 }
 
 machine init_steps_20_loop(
     steps: @mutable [u64],
-    idx: u64
+    index: u64
 )
-    requires steps.length >= 20u64 && idx <= 20u64
-    terminates by 20u64 - idx {
-    transition (idx < 20u64) {
+    requires steps.length >= 20u64 && index <= 20u64
+    terminates by 20u64 - index {
+    transition (index < 20u64) {
         false -> {},
         true -> {
-            steps[idx] = match idx < 10u64 {
+            steps[index] = match index < 10u64 {
                 true -> |goat|::STEP_NORMAL,
                 false -> |goat|::STEP_DOTDOT
             };
-            init_steps_20_loop(steps, idx + 1u64)
+            init_steps_20_loop(steps, index + 1u64)
         }
     }
 }
@@ -517,17 +517,17 @@ public machine test_unbounded_slice_tree_auth_and_48_entry_flat_dir()
     assert_eq_u64(bad_act_buckets[0u64], 555u64);
 
     machine fill_u64_loop(
-        buf: @mutable [u64],
-        idx: u64,
-        val: u64
+        buffer: @mutable [u64],
+        index: u64,
+        value: u64
     )
-        requires idx <= buf.length
-        terminates by buf.length - idx {
-        transition idx >= buf.length {
+        requires index <= buffer.length
+        terminates by buffer.length - index {
+        transition index >= buffer.length {
             true -> {},
             false -> {
-                buf[idx] = val;
-                fill_u64_loop(buf, idx + 1u64, val)
+                buffer[index] = value;
+                fill_u64_loop(buffer, index + 1u64, value)
             }
         }
     }

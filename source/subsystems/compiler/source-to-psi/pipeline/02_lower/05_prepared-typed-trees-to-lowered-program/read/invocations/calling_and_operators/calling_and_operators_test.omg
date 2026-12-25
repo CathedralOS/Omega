@@ -57,11 +57,11 @@ public machine test_calling_instances_and_entry_nominations()
         signatures_hash: 77u64,
         schema_hash: 88u64
     };
-    let r1: |cl|::RecordInstanceResult = |cl|::record_calling_instance(@mutable instances[..], 0u64, inst1);
-    assert_true(r1.status == |cl|::CALL_OK && r1.count == 1u64 && r1.inserted);
+    let second_value: |cl|::RecordInstanceResult = |cl|::record_calling_instance(@mutable instances[..], 0u64, inst1);
+    assert_true(second_value.status == |cl|::CALL_OK && second_value.count == 1u64 && second_value.inserted);
 
     // Identical re-insert deduplicates; differing policy rejects as ForeignIdentity.
-    let r2: |cl|::RecordInstanceResult = |cl|::record_calling_instance(@mutable instances[..], r1.count, inst1);
+    let r2: |cl|::RecordInstanceResult = |cl|::record_calling_instance(@mutable instances[..], second_value.count, inst1);
     assert_true(r2.status == |cl|::CALL_OK && r2.count == 1u64 && !r2.inserted);
 
     let conflict: |cl|::CallingInstanceRow = |cl|::CallingInstanceRow {
@@ -75,38 +75,7 @@ public machine test_calling_instances_and_entry_nominations()
 
     // Entry nomination admission: valid, duplicate target, and unadmitted schema.
     let digest: [u8; 32] = [
-        17,
-        1,
-        2,
-        3,
-        4,
-        5,
-        6,
-        7,
-        8,
-        9,
-        10,
-        11,
-        12,
-        13,
-        14,
-        15,
-        16,
-        17,
-        18,
-        19,
-        20,
-        21,
-        22,
-        23,
-        24,
-        25,
-        26,
-        27,
-        28,
-        29,
-        30,
-        201
+        17, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 201
     ];
     let noms_ok: [|cl|::EntryNominationInput; 1] = [|cl|::EntryNominationInput { target_hash: 1u64, target_empty: false, declaration_hash: 10u64, application_hash: 100u64, physical_source_digest: digest, entry_machine: 3u64 }];
     mutable seen: [u64; 4];

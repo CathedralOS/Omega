@@ -73,15 +73,15 @@ machine make_digest(
 }
 
 machine bytes32_eq(
-    a: @[u8; 32],
-    b: @[u8; 32]
+    left_slice: @[u8; 32],
+    bytes: @[u8; 32]
 ) -> bool8 {
-    bytes32_eq_at(a, b, 0u64)
+    bytes32_eq_at(left_slice, bytes, 0u64)
 }
 
 machine bytes32_eq_at(
-    a: @[u8; 32],
-    b: @[u8; 32],
+    left_slice: @[u8; 32],
+    bytes: @[u8; 32],
     byte_index: u64
 ) -> bool8
     requires byte_index <= 32u64
@@ -89,9 +89,9 @@ machine bytes32_eq_at(
     transition byte_index < 32u64 {
         false -> true,
         true -> {
-            transition a[byte_index] == b[byte_index] {
+            transition left_slice[byte_index] == bytes[byte_index] {
                 false -> false,
-                true -> bytes32_eq_at(a, b, byte_index + 1u64)
+                true -> bytes32_eq_at(left_slice, bytes, byte_index + 1u64)
             }
         }
     }
@@ -121,7 +121,7 @@ public machine test_snake_case_validation()
 public machine test_closure_acceptance_and_refusals()
     satisfies BuildInputsTests::run
     crashes? Trap {
-    let p1: |dg|::PackageKeyDigest = make_digest(1u8);
+    let second_param: |dg|::PackageKeyDigest = make_digest(1u8);
     let p2: |dg|::PackageKeyDigest = make_digest(2u8);
     let p3: |dg|::PackageKeyDigest = make_digest(3u8);
     let p4: |dg|::PackageKeyDigest = make_digest(4u8);
@@ -138,26 +138,26 @@ public machine test_closure_acceptance_and_refusals()
     mutable stack: [u64; 8];
 
     // 1. Valid diamond DAG: p1 -> p2 ("dep_a"), p1 -> p3 ("dep_b"), p2 -> p4 ("leaf"), p3 -> p4 ("leaf")
-    let pkgs4: [|dg|::PackageKeyDigest; 4] = [p1, p2, p3, p4];
-    let p0: |dg|::PackageKeyDigest = make_digest(0u8);
+    let pkgs4: [|dg|::PackageKeyDigest; 4] = [second_param, p2, p3, p4];
+    let first_param: |dg|::PackageKeyDigest = make_digest(0u8);
     let p5: |dg|::PackageKeyDigest = make_digest(5u8);
-    require_true(|dg|::binary_search_package(@pkgs4[0..0], @p1) == 0u64);
-    require_true(|dg|::binary_search_package(@pkgs4[..], @p0) == 4u64);
-    require_true(|dg|::binary_search_package(@pkgs4[..], @p1) == 0u64);
+    require_true(|dg|::binary_search_package(@pkgs4[0..0], @second_param) == 0u64);
+    require_true(|dg|::binary_search_package(@pkgs4[..], @first_param) == 4u64);
+    require_true(|dg|::binary_search_package(@pkgs4[..], @second_param) == 0u64);
     require_true(|dg|::binary_search_package(@pkgs4[..], @p2) == 1u64);
     require_true(|dg|::binary_search_package(@pkgs4[..], @p3) == 2u64);
     require_true(|dg|::binary_search_package(@pkgs4[..], @p4) == 3u64);
     require_true(|dg|::binary_search_package(@pkgs4[..], @p5) == 4u64);
     let diamond_edges: [|dg|::PackageDependencyEdge; 4] = [
         |dg|::PackageDependencyEdge {
-            requester: p1,
+            requester: second_param,
             target: p2,
             purpose: |dg|::PURPOSE_PRODUCT,
             alias_offset: 0u64,
             alias_len: 5u64
         },
         |dg|::PackageDependencyEdge {
-            requester: p1,
+            requester: second_param,
             target: p3,
             purpose: |dg|::PURPOSE_PRODUCT,
             alias_offset: 5u64,
@@ -179,7 +179,7 @@ public machine test_closure_acceptance_and_refusals()
         }
     ];
     require_true(|dg|::validate_canonical_closure(
-        @p1,
+        @second_param,
         |dg|::DECL_APPLICATION,
         @pkgs4[..],
         @diamond_edges[..],
@@ -193,7 +193,7 @@ public machine test_closure_acceptance_and_refusals()
 
     // 2. Workspace root refused.
     require_true(|dg|::validate_canonical_closure(
-        @p1,
+        @second_param,
         |dg|::DECL_WORKSPACE,
         @pkgs4[..],
         @diamond_edges[..],
@@ -207,7 +207,7 @@ public machine test_closure_acceptance_and_refusals()
 
     // 3. Empty packages refused.
     require_true(|dg|::validate_canonical_closure(
-        @p1,
+        @second_param,
         |dg|::DECL_PACKAGE,
         @pkgs4[0..0],
         @diamond_edges[0..0],
@@ -220,9 +220,9 @@ public machine test_closure_acceptance_and_refusals()
     ) == |dg|::CLOSURE_ERR_EMPTY_PACKAGES);
 
     // 4. Unsorted packages refused.
-    let unsorted_pkgs: [|dg|::PackageKeyDigest; 2] = [p2, p1];
+    let unsorted_pkgs: [|dg|::PackageKeyDigest; 2] = [p2, second_param];
     require_true(|dg|::validate_canonical_closure(
-        @p1,
+        @second_param,
         |dg|::DECL_PACKAGE,
         @unsorted_pkgs[..],
         @diamond_edges[0..0],
@@ -237,7 +237,7 @@ public machine test_closure_acceptance_and_refusals()
     // 5. Missing root refused.
     let pkgs_no_root: [|dg|::PackageKeyDigest; 2] = [p2, p3];
     require_true(|dg|::validate_canonical_closure(
-        @p1,
+        @second_param,
         |dg|::DECL_PACKAGE,
         @pkgs_no_root[..],
         @diamond_edges[0..0],
@@ -250,10 +250,10 @@ public machine test_closure_acceptance_and_refusals()
     ) == |dg|::CLOSURE_ERR_MISSING_ROOT);
 
     // 6. Non-product edge refused.
-    let pkgs2: [|dg|::PackageKeyDigest; 2] = [p1, p2];
-    let build_edges: [|dg|::PackageDependencyEdge; 1] = [|dg|::PackageDependencyEdge { requester: p1, target: p2, purpose: |dg|::PURPOSE_BUILD, alias_offset: 0u64, alias_len: 5u64 }];
+    let pkgs2: [|dg|::PackageKeyDigest; 2] = [second_param, p2];
+    let build_edges: [|dg|::PackageDependencyEdge; 1] = [|dg|::PackageDependencyEdge { requester: second_param, target: p2, purpose: |dg|::PURPOSE_BUILD, alias_offset: 0u64, alias_len: 5u64 }];
     require_true(|dg|::validate_canonical_closure(
-        @p1,
+        @second_param,
         |dg|::DECL_PACKAGE,
         @pkgs2[..],
         @build_edges[..],
@@ -266,17 +266,17 @@ public machine test_closure_acceptance_and_refusals()
     ) == |dg|::CLOSURE_ERR_NON_PRODUCT_EDGE);
 
     // 7. Unsorted edges refused (alias "dep_b" before "dep_a" for same requester).
-    let pkgs3: [|dg|::PackageKeyDigest; 3] = [p1, p2, p3];
+    let pkgs3: [|dg|::PackageKeyDigest; 3] = [second_param, p2, p3];
     let unsorted_edges: [|dg|::PackageDependencyEdge; 2] = [
         |dg|::PackageDependencyEdge {
-            requester: p1,
+            requester: second_param,
             target: p3,
             purpose: |dg|::PURPOSE_PRODUCT,
             alias_offset: 5u64,
             alias_len: 5u64
         },
         |dg|::PackageDependencyEdge {
-            requester: p1,
+            requester: second_param,
             target: p2,
             purpose: |dg|::PURPOSE_PRODUCT,
             alias_offset: 0u64,
@@ -284,7 +284,7 @@ public machine test_closure_acceptance_and_refusals()
         }
     ];
     require_true(|dg|::validate_canonical_closure(
-        @p1,
+        @second_param,
         |dg|::DECL_PACKAGE,
         @pkgs3[..],
         @unsorted_edges[..],
@@ -297,9 +297,9 @@ public machine test_closure_acceptance_and_refusals()
     ) == |dg|::CLOSURE_ERR_UNSORTED_EDGES);
 
     // 8. Non-canonical alias ("Bad") refused.
-    let bad_alias_edges: [|dg|::PackageDependencyEdge; 1] = [|dg|::PackageDependencyEdge { requester: p1, target: p2, purpose: |dg|::PURPOSE_PRODUCT, alias_offset: 14u64, alias_len: 3u64 }];
+    let bad_alias_edges: [|dg|::PackageDependencyEdge; 1] = [|dg|::PackageDependencyEdge { requester: second_param, target: p2, purpose: |dg|::PURPOSE_PRODUCT, alias_offset: 14u64, alias_len: 3u64 }];
     require_true(|dg|::validate_canonical_closure(
-        @p1,
+        @second_param,
         |dg|::DECL_PACKAGE,
         @pkgs2[..],
         @bad_alias_edges[..],
@@ -312,9 +312,9 @@ public machine test_closure_acceptance_and_refusals()
     ) == |dg|::CLOSURE_ERR_NON_CANONICAL_ALIAS);
 
     // 9. Open edge (target p4 not in pkgs2) refused.
-    let open_edges: [|dg|::PackageDependencyEdge; 1] = [|dg|::PackageDependencyEdge { requester: p1, target: p4, purpose: |dg|::PURPOSE_PRODUCT, alias_offset: 0u64, alias_len: 5u64 }];
+    let open_edges: [|dg|::PackageDependencyEdge; 1] = [|dg|::PackageDependencyEdge { requester: second_param, target: p4, purpose: |dg|::PURPOSE_PRODUCT, alias_offset: 0u64, alias_len: 5u64 }];
     require_true(|dg|::validate_canonical_closure(
-        @p1,
+        @second_param,
         |dg|::DECL_PACKAGE,
         @pkgs2[..],
         @open_edges[..],
@@ -327,9 +327,9 @@ public machine test_closure_acceptance_and_refusals()
     ) == |dg|::CLOSURE_ERR_OPEN_EDGE);
 
     // 10. Unreachable package (p3 isolated) refused.
-    let reach_edges: [|dg|::PackageDependencyEdge; 1] = [|dg|::PackageDependencyEdge { requester: p1, target: p2, purpose: |dg|::PURPOSE_PRODUCT, alias_offset: 0u64, alias_len: 5u64 }];
+    let reach_edges: [|dg|::PackageDependencyEdge; 1] = [|dg|::PackageDependencyEdge { requester: second_param, target: p2, purpose: |dg|::PURPOSE_PRODUCT, alias_offset: 0u64, alias_len: 5u64 }];
     require_true(|dg|::validate_canonical_closure(
-        @p1,
+        @second_param,
         |dg|::DECL_PACKAGE,
         @pkgs3[..],
         @reach_edges[..],
@@ -344,7 +344,7 @@ public machine test_closure_acceptance_and_refusals()
     // 11. Cycle (p1 -> p2 -> p1) refused.
     let cycle_edges: [|dg|::PackageDependencyEdge; 2] = [
         |dg|::PackageDependencyEdge {
-            requester: p1,
+            requester: second_param,
             target: p2,
             purpose: |dg|::PURPOSE_PRODUCT,
             alias_offset: 0u64,
@@ -352,14 +352,14 @@ public machine test_closure_acceptance_and_refusals()
         },
         |dg|::PackageDependencyEdge {
             requester: p2,
-            target: p1,
+            target: second_param,
             purpose: |dg|::PURPOSE_PRODUCT,
             alias_offset: 5u64,
             alias_len: 5u64
         }
     ];
     require_true(|dg|::validate_canonical_closure(
-        @p1,
+        @second_param,
         |dg|::DECL_PACKAGE,
         @pkgs2[..],
         @cycle_edges[..],
@@ -375,11 +375,11 @@ public machine test_closure_acceptance_and_refusals()
 public machine test_input_identity_framing()
     satisfies BuildInputsTests::run
     crashes? Trap {
-    let p1: |dg|::PackageKeyDigest = make_digest(1u8);
+    let second_param: |dg|::PackageKeyDigest = make_digest(1u8);
     let p2: |dg|::PackageKeyDigest = make_digest(2u8);
-    let pkgs: [|dg|::PackageKeyDigest; 2] = [p1, p2];
+    let pkgs: [|dg|::PackageKeyDigest; 2] = [second_param, p2];
     let pool: [u8; 8] = [100u8, 101u8, 112u8, 115u8, 97u8, 46u8, 111u8, 109u8];
-    let edges: [|dg|::PackageDependencyEdge; 1] = [|dg|::PackageDependencyEdge { requester: p1, target: p2, purpose: |dg|::PURPOSE_PRODUCT, alias_offset: 0u64, alias_len: 4u64 }];
+    let edges: [|dg|::PackageDependencyEdge; 1] = [|dg|::PackageDependencyEdge { requester: second_param, target: p2, purpose: |dg|::PURPOSE_PRODUCT, alias_offset: 0u64, alias_len: 4u64 }];
     let meta_rows: [|id|::MetadataRowRecord; 2] = [
         |id|::MetadataRowRecord {
             path: |id|::ByteSpan { offset: 0u64, len: 4u64 },
@@ -401,7 +401,7 @@ public machine test_input_identity_framing()
         program_fingerprint: make_digest(5u8).bytes,
         description: |id|::ByteSpan { offset: 0u64, len: 4u64 }
     };
-    let suppliers: [|dg|::PackageKeyDigest; 1] = [p1];
+    let suppliers: [|dg|::PackageKeyDigest; 1] = [second_param];
 
     let dom_inputs: [u8; 35] = |id|::inputs_digest_domain();
     let dom_handoff: [u8; 32] = |id|::handoff_digest_domain();
@@ -410,27 +410,27 @@ public machine test_input_identity_framing()
 
     // Deterministic digest for identical inputs.
     |de|::dde_init(@mutable enc, @dom_inputs[..]);
-    require_true(|id|::encode_dependency_closure(@mutable enc, @p1, |dg|::DECL_APPLICATION, @pkgs[..], @edges[..], @pool[..]));
+    require_true(|id|::encode_dependency_closure(@mutable enc, @second_param, |dg|::DECL_APPLICATION, @pkgs[..], @edges[..], @pool[..]));
     require_true(|id|::encode_metadata_index(@mutable enc, 1u32, @commit, @meta_rows[..], @pool[..]));
     require_true(|id|::encode_component_description(@mutable enc, @comp, @suppliers[..], @pool[..]));
     let d1: [u8; 32] = |de|::dde_finish(@enc);
 
     |de|::dde_init(@mutable enc, @dom_inputs[..]);
-    require_true(|id|::encode_dependency_closure(@mutable enc, @p1, |dg|::DECL_APPLICATION, @pkgs[..], @edges[..], @pool[..]));
+    require_true(|id|::encode_dependency_closure(@mutable enc, @second_param, |dg|::DECL_APPLICATION, @pkgs[..], @edges[..], @pool[..]));
     require_true(|id|::encode_metadata_index(@mutable enc, 1u32, @commit, @meta_rows[..], @pool[..]));
     require_true(|id|::encode_component_description(@mutable enc, @comp, @suppliers[..], @pool[..]));
     let d2: [u8; 32] = |de|::dde_finish(@enc);
 
     // Changing root_role changes the digest.
     |de|::dde_init(@mutable enc, @dom_inputs[..]);
-    require_true(|id|::encode_dependency_closure(@mutable enc, @p1, |dg|::DECL_PACKAGE, @pkgs[..], @edges[..], @pool[..]));
+    require_true(|id|::encode_dependency_closure(@mutable enc, @second_param, |dg|::DECL_PACKAGE, @pkgs[..], @edges[..], @pool[..]));
     require_true(|id|::encode_metadata_index(@mutable enc, 1u32, @commit, @meta_rows[..], @pool[..]));
     require_true(|id|::encode_component_description(@mutable enc, @comp, @suppliers[..], @pool[..]));
     let d_role: [u8; 32] = |de|::dde_finish(@enc);
 
     // Changing domain separates handoff from inputs.
     |de|::dde_init(@mutable enc, @dom_handoff[..]);
-    require_true(|id|::encode_dependency_closure(@mutable enc, @p1, |dg|::DECL_APPLICATION, @pkgs[..], @edges[..], @pool[..]));
+    require_true(|id|::encode_dependency_closure(@mutable enc, @second_param, |dg|::DECL_APPLICATION, @pkgs[..], @edges[..], @pool[..]));
     require_true(|id|::encode_metadata_index(@mutable enc, 1u32, @commit, @meta_rows[..], @pool[..]));
     require_true(|id|::encode_component_description(@mutable enc, @comp, @suppliers[..], @pool[..]));
     let d_dom: [u8; 32] = |de|::dde_finish(@enc);
@@ -443,12 +443,12 @@ public machine test_input_identity_framing()
     let svc_spans: [|id|::ByteSpan; 1] = [|id|::ByteSpan { offset: 0u64, len: 4u64 }];
     let edge_ranges: [|id|::ByteSpan; 1] = [|id|::ByteSpan { offset: 0u64, len: 1u64 }];
     |de|::dde_init(@mutable enc, @dom_inputs[..]);
-    require_true(|id|::encode_dependency_closure(@mutable enc, @p1, |dg|::DECL_APPLICATION, @pkgs[..], @edges[..], @pool[..]));
+    require_true(|id|::encode_dependency_closure(@mutable enc, @second_param, |dg|::DECL_APPLICATION, @pkgs[..], @edges[..], @pool[..]));
     let d_no_reach: [u8; 32] = |de|::dde_finish(@enc);
     |de|::dde_init(@mutable enc, @dom_inputs[..]);
     require_true(|id|::encode_dependency_closure_with_reach(
         @mutable enc,
-        @p1,
+        @second_param,
         |dg|::DECL_APPLICATION,
         @pkgs[..],
         @edges[..],
@@ -479,7 +479,7 @@ public machine test_input_identity_framing()
     mutable seen_flags: [bool8; 4];
     let empty_bundles: [|handoffs|::HandoffBundleRow; 0] = [];
     require_true(|handoffs|::validate_dependency_handoff_bundle_with_scratch(
-        @p1,
+        @second_param,
         @pkgs[..],
         @req_entries[..],
         3u64,
@@ -1519,26 +1519,26 @@ public machine test_package_construction_acceptance_and_refusals()
 public machine test_fail_closed_inputs_hardening()
     satisfies BuildInputsTests::run
     crashes? Trap {
-    let p1: |dg|::PackageKeyDigest = make_digest(1u8);
+    let second_param: |dg|::PackageKeyDigest = make_digest(1u8);
     let p2: |dg|::PackageKeyDigest = make_digest(2u8);
     let zero_digest: |dg|::PackageKeyDigest = make_digest(0u8);
 
     // 1. binary_search_package fails closed on unsorted package slices.
-    let unsorted_pkgs: [|dg|::PackageKeyDigest; 2] = [p2, p1];
-    require_true(|dg|::binary_search_package(@unsorted_pkgs[..], @p1) == 2u64);
+    let unsorted_pkgs: [|dg|::PackageKeyDigest; 2] = [p2, second_param];
+    require_true(|dg|::binary_search_package(@unsorted_pkgs[..], @second_param) == 2u64);
     require_true(|dg|::binary_search_package(@unsorted_pkgs[..], @p2) == 2u64);
 
     // 2. validate_canonical_closure refuses unknown root_role > DECL_SHARED_LIBRARY.
-    let sorted_pkgs: [|dg|::PackageKeyDigest; 2] = [p1, p2];
+    let sorted_pkgs: [|dg|::PackageKeyDigest; 2] = [second_param, p2];
     let pool: [u8; 8] = [100u8, 101u8, 112u8, 115u8, 97u8, 46u8, 111u8, 109u8];
-    let valid_edges: [|dg|::PackageDependencyEdge; 1] = [|dg|::PackageDependencyEdge { requester: p1, target: p2, purpose: |dg|::PURPOSE_PRODUCT, alias_offset: 0u64, alias_len: 4u64 }];
+    let valid_edges: [|dg|::PackageDependencyEdge; 1] = [|dg|::PackageDependencyEdge { requester: second_param, target: p2, purpose: |dg|::PURPOSE_PRODUCT, alias_offset: 0u64, alias_len: 4u64 }];
     mutable offsets: [u64; 3] = [0u64, 0u64, 0u64];
     mutable targets: [u64; 1] = [0u64];
     mutable inbound: [u64; 2] = [0u64, 0u64];
     mutable visited: [bool8; 2] = [false, false];
     mutable stack: [u64; 2] = [0u64, 0u64];
     require_true(|dg|::validate_canonical_closure(
-        @p1,
+        @second_param,
         99u8,
         @sorted_pkgs[..],
         @valid_edges[..],
@@ -1553,27 +1553,27 @@ public machine test_fail_closed_inputs_hardening()
     // 3. required_slice_contains fails closed on unsorted tables; collect_required_handoff_instances_into rejects unknown purpose tags.
     let unsorted_entries: [|handoffs|::HandoffInstanceKey; 2] = [
         |handoffs|::HandoffInstanceKey { package_digest: p2, purpose: |dg|::PURPOSE_PRODUCT },
-        |handoffs|::HandoffInstanceKey { package_digest: p1, purpose: |dg|::PURPOSE_PRODUCT }
+        |handoffs|::HandoffInstanceKey { package_digest: second_param, purpose: |dg|::PURPOSE_PRODUCT }
     ];
     require_true(!|handoffs|::required_slice_contains(
         @unsorted_entries[..],
         2u64,
         false,
-        |handoffs|::HandoffInstanceKey { package_digest: p1, purpose: |dg|::PURPOSE_PRODUCT }
+        |handoffs|::HandoffInstanceKey { package_digest: second_param, purpose: |dg|::PURPOSE_PRODUCT }
     ));
 
     mutable bad_purpose_entries: [|handoffs|::HandoffInstanceKey; 4];
     let bad_purpose_res: |handoffs|::RequiredInstancesSliceResult = |handoffs|::collect_required_handoff_instances_into(
-        p1,
+        second_param,
         2u8,
         @valid_edges[..],
         @mutable bad_purpose_entries[..]
     );
     require_true(bad_purpose_res.overflowed && bad_purpose_res.entry_count == 0u64);
 
-    let bad_edge_purpose: [|dg|::PackageDependencyEdge; 1] = [|dg|::PackageDependencyEdge { requester: p1, target: p2, purpose: 9u8, alias_offset: 0u64, alias_len: 4u64 }];
+    let bad_edge_purpose: [|dg|::PackageDependencyEdge; 1] = [|dg|::PackageDependencyEdge { requester: second_param, target: p2, purpose: 9u8, alias_offset: 0u64, alias_len: 4u64 }];
     let bad_edge_res: |handoffs|::RequiredInstancesSliceResult = |handoffs|::collect_required_handoff_instances_into(
-        p1,
+        second_param,
         |dg|::PURPOSE_PRODUCT,
         @bad_edge_purpose[..],
         @mutable bad_purpose_entries[..]
@@ -1584,7 +1584,7 @@ public machine test_fail_closed_inputs_hardening()
     mutable empty_seen: [bool8; 1];
     let bad_bundle_rows: [|handoffs|::HandoffBundleRow; 1] = [|handoffs|::HandoffBundleRow { target_profile: 10u64, execution_profile: 10u64, package_digest: p2, purpose: 7u8, closure_matches: true, has_execution_profile: true }];
     require_true(|handoffs|::validate_dependency_handoff_bundle_with_scratch(
-        @p1,
+        @second_param,
         @sorted_pkgs[..],
         @unsorted_entries[0u64..0u64],
         0u64,
@@ -1609,10 +1609,10 @@ public machine test_fail_closed_inputs_hardening()
             path_length: 3u64,
             node_kind: 3u8,
             executable: false,
-            content_digest: p1
+            content_digest: second_param
         }
     ];
-    let unknown_child: [|construct|::CaptureEntryRow; 1] = [|construct|::CaptureEntryRow { path_offset: 2u64, path_length: 1u64, node_kind: 3u8, executable: false, content_digest: p1 }];
+    let unknown_child: [|construct|::CaptureEntryRow; 1] = [|construct|::CaptureEntryRow { path_offset: 2u64, path_length: 1u64, node_kind: 3u8, executable: false, content_digest: second_param }];
     require_true(!|construct|::compatible_nested_capture(@unknown_parent[..], @cap_pool[..], @cap_pool[0..1], @unknown_child[..], @cap_pool[..]));
 
     mutable slots: [u64; 5];
@@ -1625,7 +1625,7 @@ public machine test_fail_closed_inputs_hardening()
     ];
     let pkg_rows: [|construct|::PackageSourceRow; 2] = [
         |construct|::PackageSourceRow {
-            package_digest: p1,
+            package_digest: second_param,
             name_offset: 0u64,
             name_length: 3u64,
             source_root_offset: 6u64,
@@ -1659,10 +1659,10 @@ public machine test_fail_closed_inputs_hardening()
             capture_entry_count: 0u64
         }
     ];
-    let ok_edge: [|dg|::PackageDependencyEdge; 1] = [|dg|::PackageDependencyEdge { requester: p1, target: p2, purpose: |dg|::PURPOSE_PRODUCT, alias_offset: 3u64, alias_len: 3u64 }];
-    let bad_purpose_edge: [|dg|::PackageDependencyEdge; 1] = [|dg|::PackageDependencyEdge { requester: p1, target: p2, purpose: 5u8, alias_offset: 3u64, alias_len: 3u64 }];
+    let ok_edge: [|dg|::PackageDependencyEdge; 1] = [|dg|::PackageDependencyEdge { requester: second_param, target: p2, purpose: |dg|::PURPOSE_PRODUCT, alias_offset: 3u64, alias_len: 3u64 }];
+    let bad_purpose_edge: [|dg|::PackageDependencyEdge; 1] = [|dg|::PackageDependencyEdge { requester: second_param, target: p2, purpose: 5u8, alias_offset: 3u64, alias_len: 3u64 }];
     require_true(|construct|::validate_package_construction(
-        @p1,
+        @second_param,
         99u8,
         @pkg_rows[..],
         @ok_edge[..],
@@ -1674,7 +1674,7 @@ public machine test_fail_closed_inputs_hardening()
         @mutable links[..]
     ).status == |construct|::CONSTRUCT_ERR_INVALID_ROOT_ROLE);
     require_true(|construct|::validate_package_construction(
-        @p1,
+        @second_param,
         |dg|::DECL_APPLICATION,
         @pkg_rows[..],
         @bad_purpose_edge[..],
@@ -1694,8 +1694,8 @@ public machine test_fail_closed_inputs_hardening()
 
     mutable test_enc: |de|::DomainDigestEncoder;
     |de|::dde_init(@mutable test_enc, @dom_inputs[..]);
-    require_true(!|id|::encode_dependency_closure(@mutable test_enc, @p1, 99u8, @sorted_pkgs[..], @valid_edges[..], @pool[..]));
-    require_true(!|id|::encode_dependency_closure(@mutable test_enc, @p1, |dg|::DECL_APPLICATION, @sorted_pkgs[..], @bad_edge_purpose[..], @pool[..]));
+    require_true(!|id|::encode_dependency_closure(@mutable test_enc, @second_param, 99u8, @sorted_pkgs[..], @valid_edges[..], @pool[..]));
+    require_true(!|id|::encode_dependency_closure(@mutable test_enc, @second_param, |dg|::DECL_APPLICATION, @sorted_pkgs[..], @bad_edge_purpose[..], @pool[..]));
     let bad_meta_rows: [|id|::MetadataRowRecord; 2] = [
         |id|::MetadataRowRecord {
             path: |id|::ByteSpan { offset: 0u64, len: 4u64 },
@@ -1762,17 +1762,17 @@ public machine test_wired_all_build_inputs_direct_modules()
 machine fill_unbounded_packages(
     packages: @mutable [|construct|::PackageSourceRow],
     pool: @mutable [u8],
-    idx: u64,
+    index: u64,
     count: u64
 )
-    requires count <= packages.length && count <= 48u64 && pool.length >= 576u64 && idx <= count
+    requires count <= packages.length && count <= 48u64 && pool.length >= 576u64 && index <= count
     reaches none
-    terminates by count - idx {
-    transition idx < count {
+    terminates by count - index {
+    transition index < count {
         true -> {
-            let base: u64 = idx * 12u64;
-            let hi_digit: u8 = ((idx / 10u64) as u8) + 48u8;
-            let lo_digit: u8 = ((idx % 10u64) as u8) + 48u8;
+            let base: u64 = index * 12u64;
+            let hi_digit: u8 = ((index / 10u64) as u8) + 48u8;
+            let lo_digit: u8 = ((index % 10u64) as u8) + 48u8;
             // Name (4 bytes): "p_XY" at base..base+4
             pool[base + 0u64] = 112u8;
             pool[base + 1u64] = 95u8;
@@ -1787,8 +1787,8 @@ machine fill_unbounded_packages(
             pool[base + 9u64] = hi_digit;
             pool[base + 10u64] = lo_digit;
             pool[base + 11u64] = 0u8;
-            packages[idx] = |construct|::PackageSourceRow {
-                package_digest: make_digest((idx + 1u64) as u8),
+            packages[index] = |construct|::PackageSourceRow {
+                package_digest: make_digest((index + 1u64) as u8),
                 name_offset: base,
                 name_length: 4u64,
                 source_root_offset: base + 4u64,
@@ -1796,7 +1796,7 @@ machine fill_unbounded_packages(
                 acquired_root_offset: base + 4u64,
                 acquired_root_length: 7u64,
                 has_captured_source: false,
-                has_canonical_metadata: idx == 0u64,
+                has_canonical_metadata: index == 0u64,
                 has_preparing_source: false,
                 preparing_root_offset: 0u64,
                 preparing_root_length: 0u64,
@@ -1804,7 +1804,7 @@ machine fill_unbounded_packages(
                 capture_entry_start: 0u64,
                 capture_entry_count: 0u64
             };
-            fill_unbounded_packages(packages, pool, idx + 1u64, count)
+            fill_unbounded_packages(packages, pool, index + 1u64, count)
         },
         _ -> {}
     }
@@ -1812,23 +1812,23 @@ machine fill_unbounded_packages(
 
 machine fill_unbounded_edges(
     edges: @mutable [|dg|::PackageDependencyEdge],
-    idx: u64,
+    index: u64,
     count: u64
 )
-    requires count <= edges.length && count <= 64u64 && idx <= count
+    requires count <= edges.length && count <= 64u64 && index <= count
     reaches none
-    terminates by count - idx {
-    transition idx < count {
+    terminates by count - index {
+    transition index < count {
         true -> {
-            let next_idx: u64 = idx + 1u64;
-            edges[idx] = |dg|::PackageDependencyEdge {
-                requester: make_digest((idx + 1u64) as u8),
+            let next_idx: u64 = index + 1u64;
+            edges[index] = |dg|::PackageDependencyEdge {
+                requester: make_digest((index + 1u64) as u8),
                 target: make_digest((next_idx + 1u64) as u8),
                 purpose: |dg|::PURPOSE_PRODUCT,
                 alias_offset: next_idx * 12u64,
                 alias_len: 4u64
             };
-            fill_unbounded_edges(edges, idx + 1u64, count)
+            fill_unbounded_edges(edges, index + 1u64, count)
         },
         _ -> {}
     }
@@ -1939,26 +1939,26 @@ machine fill_unbounded_handoff_fixtures(
     known: @mutable [|dg|::PackageKeyDigest],
     edges: @mutable [|dg|::PackageDependencyEdge],
     bundles: @mutable [|handoffs|::HandoffBundleRow],
-    idx: u64,
+    index: u64,
     dep_count: u64
 )
-    requires dep_count <= 60u64 && dep_count + 1u64 <= known.length && dep_count <= edges.length && dep_count <= bundles.length && idx <= dep_count
+    requires dep_count <= 60u64 && dep_count + 1u64 <= known.length && dep_count <= edges.length && dep_count <= bundles.length && index <= dep_count
     reaches none
-    terminates by dep_count - idx {
-    transition idx < dep_count {
+    terminates by dep_count - index {
+    transition index < dep_count {
         true -> {
             // Root is digest(1); deps are digest(2)..digest(dep_count+1) in a chain.
-            let target_tag: u8 = (idx + 2u64) as u8;
+            let target_tag: u8 = (index + 2u64) as u8;
             let target_digest: |dg|::PackageKeyDigest = make_digest(target_tag);
-            known[idx + 1u64] = target_digest;
-            edges[idx] = |dg|::PackageDependencyEdge {
-                requester: make_digest((idx + 1u64) as u8),
+            known[index + 1u64] = target_digest;
+            edges[index] = |dg|::PackageDependencyEdge {
+                requester: make_digest((index + 1u64) as u8),
                 target: target_digest,
                 purpose: |dg|::PURPOSE_PRODUCT,
                 alias_offset: 0u64,
                 alias_len: 0u64
             };
-            bundles[idx] = |handoffs|::HandoffBundleRow {
+            bundles[index] = |handoffs|::HandoffBundleRow {
                 target_profile: 1u64,
                 execution_profile: 0u64,
                 package_digest: target_digest,
@@ -1966,7 +1966,7 @@ machine fill_unbounded_handoff_fixtures(
                 closure_matches: true,
                 has_execution_profile: false
             };
-            fill_unbounded_handoff_fixtures(known, edges, bundles, idx + 1u64, dep_count)
+            fill_unbounded_handoff_fixtures(known, edges, bundles, index + 1u64, dep_count)
         },
         _ -> {}
     }
@@ -2068,17 +2068,17 @@ public machine test_unbounded_build_handoffs_closure_and_bundle_validation()
 }
 
 machine poison_u64_inputs(
-    dst: @mutable [u64],
-    val: u64,
-    idx: u64
+    destination: @mutable [u64],
+    value: u64,
+    index: u64
 )
-    requires idx <= dst.length
+    requires index <= destination.length
     reaches none
-    terminates by dst.length - idx {
-    transition idx < dst.length {
+    terminates by destination.length - index {
+    transition index < destination.length {
         true -> {
-            dst[idx] = val;
-            poison_u64_inputs(dst, val, idx + 1u64)
+            destination[index] = value;
+            poison_u64_inputs(destination, value, index + 1u64)
         },
         _ -> {}
     }
@@ -2087,17 +2087,17 @@ machine poison_u64_inputs(
 machine fill_unbounded_packages_64(
     packages: @mutable [|construct|::PackageSourceRow],
     pool: @mutable [u8],
-    idx: u64,
+    index: u64,
     count: u64
 )
-    requires count <= packages.length && count <= 64u64 && pool.length >= 768u64 && idx <= count
+    requires count <= packages.length && count <= 64u64 && pool.length >= 768u64 && index <= count
     reaches none
-    terminates by count - idx {
-    transition idx < count {
+    terminates by count - index {
+    transition index < count {
         true -> {
-            let base: u64 = idx * 12u64;
-            let hi_digit: u8 = ((idx / 10u64) as u8) + 48u8;
-            let lo_digit: u8 = ((idx % 10u64) as u8) + 48u8;
+            let base: u64 = index * 12u64;
+            let hi_digit: u8 = ((index / 10u64) as u8) + 48u8;
+            let lo_digit: u8 = ((index % 10u64) as u8) + 48u8;
             pool[base + 0u64] = 112u8;
             pool[base + 1u64] = 95u8;
             pool[base + 2u64] = hi_digit;
@@ -2110,8 +2110,8 @@ machine fill_unbounded_packages_64(
             pool[base + 9u64] = hi_digit;
             pool[base + 10u64] = lo_digit;
             pool[base + 11u64] = 0u8;
-            packages[idx] = |construct|::PackageSourceRow {
-                package_digest: make_digest((idx + 1u64) as u8),
+            packages[index] = |construct|::PackageSourceRow {
+                package_digest: make_digest((index + 1u64) as u8),
                 name_offset: base,
                 name_length: 4u64,
                 source_root_offset: base + 4u64,
@@ -2119,7 +2119,7 @@ machine fill_unbounded_packages_64(
                 acquired_root_offset: base + 4u64,
                 acquired_root_length: 7u64,
                 has_captured_source: false,
-                has_canonical_metadata: idx == 0u64,
+                has_canonical_metadata: index == 0u64,
                 has_preparing_source: false,
                 preparing_root_offset: 0u64,
                 preparing_root_length: 0u64,
@@ -2127,7 +2127,7 @@ machine fill_unbounded_packages_64(
                 capture_entry_start: 0u64,
                 capture_entry_count: 0u64
             };
-            fill_unbounded_packages_64(packages, pool, idx + 1u64, count)
+            fill_unbounded_packages_64(packages, pool, index + 1u64, count)
         },
         _ -> {}
     }

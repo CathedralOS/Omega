@@ -96,7 +96,7 @@ public machine test_slot_consistency_diamond_rejoin_and_reach_binding()
     crashes? Trap {
     mutable products: [|cset|::ComponentProductRow; 4];
 
-    let p0: |cset|::ComponentProductRow = |cset|::ComponentProductRow {
+    let first_param: |cset|::ComponentProductRow = |cset|::ComponentProductRow {
         slot_commitment: 10u64,
         locator_digest: 20u64,
         description_digest: 30u64,
@@ -110,7 +110,7 @@ public machine test_slot_consistency_diamond_rejoin_and_reach_binding()
         hosted_foreign_frame_count: 0u32,
         exclusion_mask: 0x05u64
     };
-    let rec0: |cset|::RecordResult = |cset|::record_emitted_product(@mutable products[..], 0u64, p0);
+    let rec0: |cset|::RecordResult = |cset|::record_emitted_product(@mutable products[..], 0u64, first_param);
     assert_true(rec0.code == |cset|::OK);
     assert_true(rec0.new_len == 1u64);
 
@@ -134,9 +134,9 @@ public machine test_slot_consistency_diamond_rejoin_and_reach_binding()
 
     // Conflict after an earlier agreeing entry for the same slot_commitment must still be detected.
     mutable mixed_products: [|cset|::ComponentProductRow; 3];
-    mixed_products[0] = p0;
+    mixed_products[0] = first_param;
     mixed_products[1] = p_conflict;
-    let rec_mixed: |cset|::RecordResult = |cset|::record_emitted_product(@mutable mixed_products[..], 2u64, p0);
+    let rec_mixed: |cset|::RecordResult = |cset|::record_emitted_product(@mutable mixed_products[..], 2u64, first_param);
     assert_true(rec_mixed.code == |cset|::ERR_INCONSISTENT_SHARED_EXPORT);
 
     // Diamond rejoin succeeds when exclusion_mask covers required_mask (0x05 covers 0x01),

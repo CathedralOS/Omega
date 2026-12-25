@@ -239,12 +239,12 @@ public machine test_guarded_crash_requires_visible_boolean_values()
         };
         let finish: |body|::ScalarBlock = |body|::ScalarBlock { id: 4, exit: |body|::ScalarExit::ReturnUnit { edge: 6 }, .. };
         let guard: |body|::BooleanGuard = |body|::BooleanGuard { value: 1, expected: true };
-        let a: |bytes|::WriteResult = |body|::write_block(@formal[..], @ops[..], @args[..], @mutable out[..], 106, first, no_guard);
-        let b: |bytes|::WriteResult = |body|::write_block(@formal[..], @ops[..], @args[..], @mutable out[..], a.next_pos, second, no_guard);
-        let c: |bytes|::WriteResult = |body|::write_block(@formal[..], @ops[..], @args[..], @mutable out[..], b.next_pos, trap, guard);
-        |fixtures|::require_true(a.ok && b.ok && c.ok && c.next_pos >= 34 && c.next_pos <= out.length - 75);
+        let left_value: |bytes|::WriteResult = |body|::write_block(@formal[..], @ops[..], @args[..], @mutable out[..], 106, first, no_guard);
+        let buffer: |bytes|::WriteResult = |body|::write_block(@formal[..], @ops[..], @args[..], @mutable out[..], left_value.next_pos, second, no_guard);
+        let third: |bytes|::WriteResult = |body|::write_block(@formal[..], @ops[..], @args[..], @mutable out[..], buffer.next_pos, trap, guard);
+        |fixtures|::require_true(left_value.ok && buffer.ok && third.ok && third.next_pos >= 34 && third.next_pos <= out.length - 75);
         // Append three Equal predicates before the empty frontier and cleanup.
-        let start: u64 = c.next_pos - 5;
+        let start: u64 = third.next_pos - 5;
         out[start - 29] = 4;
         |fixtures|::require_true(|bytes|::write_bytes(@mutable out[..], start, @template[714..739]).ok);
         |fixtures|::require_true(|bytes|::write_bytes(@mutable out[..], start + 25, @template[714..739]).ok);
@@ -252,10 +252,10 @@ public machine test_guarded_crash_requires_visible_boolean_values()
         out[start + 10] = 4;
         out[start + 35] = 2;
         out[start + 60] = 5;
-        let d: |bytes|::WriteResult = |body|::write_block(@formal[..], @ops[..], @args[..], @mutable out[..], start + 80, finish, no_guard);
-        let suffix: |bytes|::WriteResult = |bytes|::write_bytes(@mutable out[..], d.next_pos, @template[769..]);
+        let depth: |bytes|::WriteResult = |body|::write_block(@formal[..], @ops[..], @args[..], @mutable out[..], start + 80, finish, no_guard);
+        let suffix: |bytes|::WriteResult = |bytes|::write_bytes(@mutable out[..], depth.next_pos, @template[769..]);
         let end: u64 = suffix.next_pos;
-        |fixtures|::require_true(d.ok && suffix.ok && end <= out.length);
+        |fixtures|::require_true(depth.ok && suffix.ok && end <= out.length);
         |fixtures|::require_true(read(@out[..end], table, true).ok && table.guards[2].count == 4);
         out[start - 1] = 0;
         |fixtures|::require_true(!read(@out[..end], table, true).ok);
@@ -335,12 +335,12 @@ public machine test_guarded_crash_requires_visible_boolean_values()
         };
         let guard: |body|::BooleanGuard = |body|::BooleanGuard { value: 3, expected: expected };
         let finish: |body|::ScalarBlock = |body|::ScalarBlock { id: 4, exit: |body|::ScalarExit::ReturnUnit { edge: 5 }, .. };
-        let a: |bytes|::WriteResult = |body|::write_block(@formal[..], @ops[..], @args[..], @mutable out[..], 106, first, no_guard);
-        let b: |bytes|::WriteResult = |body|::write_block(@formal[..], @ops[..], @args[..], @mutable out[..], a.next_pos, second, no_guard);
-        let c: |bytes|::WriteResult = |body|::write_block(@formal[..], @ops[..], @args[..], @mutable out[..], b.next_pos, trap, guard);
-        let d: |bytes|::WriteResult = |body|::write_block(@formal[..], @ops[..], @args[..], @mutable out[..], c.next_pos, finish, no_guard);
-        |fixtures|::require_true(a.ok && b.ok && c.ok && d.ok);
-        let suffix: |bytes|::WriteResult = |bytes|::write_bytes(@mutable out[..], d.next_pos, @template[769..]);
+        let left: |bytes|::WriteResult = |body|::write_block(@formal[..], @ops[..], @args[..], @mutable out[..], 106, first, no_guard);
+        let buffer: |bytes|::WriteResult = |body|::write_block(@formal[..], @ops[..], @args[..], @mutable out[..], left.next_pos, second, no_guard);
+        let count: |bytes|::WriteResult = |body|::write_block(@formal[..], @ops[..], @args[..], @mutable out[..], buffer.next_pos, trap, guard);
+        let depth: |bytes|::WriteResult = |body|::write_block(@formal[..], @ops[..], @args[..], @mutable out[..], count.next_pos, finish, no_guard);
+        |fixtures|::require_true(left.ok && buffer.ok && count.ok && depth.ok);
+        let suffix: |bytes|::WriteResult = |bytes|::write_bytes(@mutable out[..], depth.next_pos, @template[769..]);
         let end: u64 = suffix.next_pos;
         |fixtures|::require_true(suffix.ok && end <= out.length);
         let result: |body|::ScalarBodyResult = read(@out[..end], table, true);
@@ -864,14 +864,14 @@ public machine test_guarded_trap_binds_the_actual_and_requires_exact_exclusion()
     crashes? Trap {
     // Rust's Trap route for formal v1 == 0u64.
     let bytes: [u8; 57] = "\x01\0\0\0\x01\x01\0\0\0\x01\x01\0\0\0\x04\x01\0\0\0\x01\x01\0\0\0\0\0\0\0\x02\x02\x40\0\x01\0\0\0\x03\x02\x40\0\x02\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0";
-    mutable pos: |cursor|::Cursor;
+    mutable cursor_position: |cursor|::Cursor;
     mutable locals: |homes|::Locals;
     mutable callee: |body|::ScalarBodyResult;
     callee.ok = true;
     callee.parameter_count = 1;
     callee.result.scalar_type = |body|::unit_result_type();
-    callee.crash_mask = |crash_routes|::read(@bytes[..], @mutable pos, @locals, @mutable callee.routes);
-    |fixtures|::require_true(callee.crash_mask == |body|::CRASH_MASK_TRAP && pos.offset == bytes.length && |conditions|::value_id(callee.routes.trap.subject) == 1);
+    callee.crash_mask = |crash_routes|::read(@bytes[..], @mutable cursor_position, @locals, @mutable callee.routes);
+    |fixtures|::require_true(callee.crash_mask == |body|::CRASH_MASK_TRAP && cursor_position.offset == bytes.length && |conditions|::value_id(callee.routes.trap.subject) == 1);
     let word: |body|::ScalarType = |body|::unsigned_type(64);
     let params: [|body|::ScalarValue; 1] = [|body|::ScalarValue { id: 1, scalar_type: word }];
     mutable table: |body|::ScalarBlocks;
@@ -1002,15 +1002,15 @@ public machine test_indexed_crash_route_keeps_the_array_and_index_together()
     mutable locals: |homes|::Locals;
     locals.count = 1;
     locals.slots[0] = |homes|::Place { extent: 2, element: |body|::scalar_type_to_wire(word), .. };
-    mutable pos: |cursor|::Cursor;
+    mutable cursor_position: |cursor|::Cursor;
     mutable callee: |body|::ScalarBodyResult;
     callee.ok = true;
     callee.parameter_count = 1;
     callee.layout.parameters.span.count = 1;
     callee.result.scalar_type = |body|::unit_result_type();
-    callee.crash_mask = |crash_routes|::read(@bytes[..], @mutable pos, @locals, @mutable callee.routes);
+    callee.crash_mask = |crash_routes|::read(@bytes[..], @mutable cursor_position, @locals, @mutable callee.routes);
     let formal: |conditions|::Term = |conditions|::Term::Indexed { place: 1, first: 0, count: 2, id: 1, width: 64 };
-    |fixtures|::require_true(callee.crash_mask == |body|::CRASH_MASK_TRAP && pos.offset == bytes.length && |conditions|::same(
+    |fixtures|::require_true(callee.crash_mask == |body|::CRASH_MASK_TRAP && cursor_position.offset == bytes.length && |conditions|::same(
         callee.routes.trap.subject,
         formal
     ));

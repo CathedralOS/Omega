@@ -758,16 +758,16 @@ public machine test_reference_bearing_csr_into_above_cap_dirty_scratch_and_fail_
     require_true(ov.overflow && ov.marked_count == 24u64 && ov_marked[0u64] && ov_marked[23u64]);
 
     machine fill_chain_edges(
-        buf: @mutable [|oar|::TypeChildEdge],
-        idx: u64
+        buffer: @mutable [|oar|::TypeChildEdge],
+        index: u64
     )
-        requires idx <= buf.length && buf.length == 19u64
-        terminates by buf.length - idx {
-        transition idx < buf.length {
+        requires index <= buffer.length && buffer.length == 19u64
+        terminates by buffer.length - index {
+        transition index < buffer.length {
             false -> {},
             true -> {
-                buf[idx] = |oar|::TypeChildEdge { parent_slot: (idx + 1u64) as u32, child_slot: idx as u32 };
-                fill_chain_edges(buf, idx + 1u64)
+                buffer[index] = |oar|::TypeChildEdge { parent_slot: (index + 1u64) as u32, child_slot: index as u32 };
+                fill_chain_edges(buffer, index + 1u64)
             }
         }
     }
@@ -1046,7 +1046,7 @@ public machine test_block_transfers_rehoming_and_successor_validation()
     // 2. re_home_bound_references: affine move vs unrestricted copy (MutableBorrow copy rejected)
     mutable counts: |ret|::RefTransferCounts = |ret|::ref_transfer_counts_init();
     mutable refs: [|ret|::LiveRefSlot; 2];
-    mutable src: [u64; 1];
+    mutable source: [u64; 1];
     mutable new_refs: [|ret|::LiveRefSlot; 1];
     mutable p_sub: [|ret|::RefPathSeg; 2];
     p_sub[0u64] = |ret|::RefPathSeg { kind: |ret|::RSEG_FIELD, id: 1u64 };
@@ -1088,7 +1088,7 @@ public machine test_block_transfers_rehoming_and_successor_validation()
         @bind_path[..],
         1u64,
         true,
-        @mutable src[..],
+        @mutable source[..],
         @mutable new_refs[..]
     ).err == |ret|::RET_ERR_UNSUPPORTED_CONTROL_FLOW);
 
@@ -1102,7 +1102,7 @@ public machine test_block_transfers_rehoming_and_successor_validation()
         @bind_path[..],
         1u64,
         true,
-        @mutable src[..],
+        @mutable source[..],
         @mutable new_refs[..]
     );
     require_true(rh_ok.err == |ret|::RET_OK && rh_ok.rehomed_count == 1u64 && !refs[0u64].active && refs[1u64].active);
@@ -1225,12 +1225,12 @@ public machine test_observation_fields_reference_paths_and_carrier_sizes()
     require_true(!field.valid);
 
     // 2. reference_establishment_and_transfers.omg
-    mutable p1: [|ret|::RefPathSeg; 1];
-    p1[0u64] = |ret|::RefPathSeg { kind: |ret|::RSEG_FIELD, id: 7u64 };
+    mutable second_param: [|ret|::RefPathSeg; 1];
+    second_param[0u64] = |ret|::RefPathSeg { kind: |ret|::RSEG_FIELD, id: 7u64 };
     mutable p2: [|ret|::RefPathSeg; 1];
     p2[0u64] = |ret|::RefPathSeg { kind: |ret|::RSEG_FIELD, id: 8u64 };
-    require_true(|ret|::rpath_eq(@p1[..], @p1[..]));
-    require_true(!|ret|::rpath_eq(@p1[..], @p2[..]));
+    require_true(|ret|::rpath_eq(@second_param[..], @second_param[..]));
+    require_true(!|ret|::rpath_eq(@second_param[..], @p2[..]));
 
     // 3. stored_calls.omg (positive Owned covers SharedBorrow vs fail-closed unknown requested access)
     require_true(|sc|::structural_access_covers(|oar|::ACCESS_OWNED, |oar|::ACCESS_SHARED_BORROW));
@@ -1340,19 +1340,19 @@ public machine test_unbounded_observations_scalar_values_and_paths()
     require_true(|oar|::check_shared_owner_view_with_path(view_spec, @deep_path[..]) == |oar|::ERR_NOT_APPLICABLE);
 
     machine init_live(
-        arr: @mutable [|oar|::ScalarEntry],
-        i: u64
+        array: @mutable [|oar|::ScalarEntry],
+        index: u64
     )
-        requires arr.length == 24u64 && i <= 24u64
-        terminates by 24u64 - i {
-        transition i < 24u64 {
+        requires array.length == 24u64 && index <= 24u64
+        terminates by 24u64 - index {
+        transition index < 24u64 {
             true -> {
-                arr[i] = |oar|::ScalarEntry {
-                    value_id: 1000u64 + i,
+                array[index] = |oar|::ScalarEntry {
+                    value_id: 1000u64 + index,
                     kind: |oar|::SCALAR_BOOL_RUNTIME,
-                    payload: i
+                    payload: index
                 };
-                init_live(arr, i + 1u64)
+                init_live(array, index + 1u64)
             },
             _ -> {}
         }
@@ -1619,121 +1619,121 @@ public machine test_unbounded_ref_establishment_and_transfers()
         pfx: @mutable [|ret|::RefPathSeg],
         st_arr: @mutable [|ret|::RefPathSeg],
         ev: @mutable [bool8],
-        i: u64
+        index: u64
     )
-        requires pfx.length == 12u64 && st_arr.length == 14u64 && ev.length == 12u64 && i <= 12u64
-        terminates by 12u64 - i {
-        transition i < 12u64 {
+        requires pfx.length == 12u64 && st_arr.length == 14u64 && ev.length == 12u64 && index <= 12u64
+        terminates by 12u64 - index {
+        transition index < 12u64 {
             false -> {},
             true -> {
-                let seg: |ret|::RefPathSeg = |ret|::RefPathSeg { kind: |ret|::RSEG_FIELD, id: i };
-                pfx[i] = seg;
-                st_arr[i] = seg;
-                ev[i] = false;
-                init_deep_paths(pfx, st_arr, ev, i + 1u64)
+                let seg: |ret|::RefPathSeg = |ret|::RefPathSeg { kind: |ret|::RSEG_FIELD, id: index };
+                pfx[index] = seg;
+                st_arr[index] = seg;
+                ev[index] = false;
+                init_deep_paths(pfx, st_arr, ev, index + 1u64)
             }
         }
     }
 
     machine init_origins(
-        arr: @mutable [|ret|::OriginStepSpec],
-        i: u64
+        array: @mutable [|ret|::OriginStepSpec],
+        index: u64
     )
-        requires arr.length == 12u64 && i <= 12u64
-        terminates by 12u64 - i {
-        transition i < 12u64 {
+        requires array.length == 12u64 && index <= 12u64
+        terminates by 12u64 - index {
+        transition index < 12u64 {
             false -> {},
             true -> {
-                arr[i] = |ret|::OriginStepSpec { base_kind: |ret|::ORIG_BASE_LOCAL, cursor_ok: true };
-                init_origins(arr, i + 1u64)
+                array[index] = |ret|::OriginStepSpec { base_kind: |ret|::ORIG_BASE_LOCAL, cursor_ok: true };
+                init_origins(array, index + 1u64)
             }
         }
     }
 
     machine establish_20_trusted_slices(
-        cnt: @mutable |ret|::RefTransferCounts,
+        count: @mutable |ret|::RefTransferCounts,
         hm: @mutable [|ret|::LiveHomeSlot],
         vw: @mutable [|ret|::LiveViewSlot],
         rf: @mutable [|ret|::LiveRefSlot],
-        i: u64
+        index: u64
     ) -> bool8
-        requires i <= 20u64
-        terminates by 20u64 - i {
-        transition i < 20u64 {
+        requires index <= 20u64
+        terminates by 20u64 - index {
+        transition index < 20u64 {
             false -> true,
             true -> {
                 mutable ts: |ret|::EstablishTrustedSpec;
                 ts.kind = |ret|::TRUSTED_BORROW_AT_SLICE;
-                ts.op_id = 100u64 + i;
-                ts.result_place = i;
+                ts.op_id = 100u64 + index;
+                ts.result_place = index;
                 ts.result_type = 50u64;
                 ts.result_multiplicity = |oar|::MULTIPLICITY_AFFINE;
                 ts.result_claims_empty = true;
                 ts.result_qual_estabs_empty = true;
                 ts.result_home_ok = true;
                 ts.has_native_slice_access = true;
-                let out: |ret|::RefLoweringOut = |ret|::lower_establish_trusted(cnt, hm, vw, rf, @ts);
+                let out: |ret|::RefLoweringOut = |ret|::lower_establish_trusted(count, hm, vw, rf, @ts);
                 match out.err == |ret|::RET_OK && out.inserted_view && out.inserted_home {
                     false -> false,
-                    true -> establish_20_trusted_slices(cnt, hm, vw, rf, i + 1u64)
+                    true -> establish_20_trusted_slices(count, hm, vw, rf, index + 1u64)
                 }
             }
         }
     }
 
     machine retain_20_deep_refs(
-        cnt: @mutable |ret|::RefTransferCounts,
+        count: @mutable |ret|::RefTransferCounts,
         rf: @mutable [|ret|::LiveRefSlot],
         segs: @mutable [|ret|::RefPathSeg],
         path: @[|ret|::RefPathSeg],
-        i: u64
+        index: u64
     ) -> bool8
-        requires i <= 20u64
-        terminates by 20u64 - i {
-        transition i < 20u64 {
+        requires index <= 20u64
+        terminates by 20u64 - index {
+        transition index < 20u64 {
             false -> true,
             true -> {
-                let err: u8 = |ret|::retain_access_result(cnt, rf, segs, 1000u64 + i, path, 60u64, 61u64, true, true);
-                match err == |ret|::RET_OK {
+                let error: u8 = |ret|::retain_access_result(count, rf, segs, 1000u64 + index, path, 60u64, 61u64, true, true);
+                match error == |ret|::RET_OK {
                     false -> false,
-                    true -> retain_20_deep_refs(cnt, rf, segs, path, i + 1u64)
+                    true -> retain_20_deep_refs(count, rf, segs, path, index + 1u64)
                 }
             }
         }
     }
 
     machine init_block_params(
-        arr: @mutable [|ret|::BlockScalarParamSpec],
-        i: u64
+        array: @mutable [|ret|::BlockScalarParamSpec],
+        index: u64
     )
-        requires arr.length == 20u64 && i <= 20u64
-        terminates by 20u64 - i {
-        transition i < 20u64 {
+        requires array.length == 20u64 && index <= 20u64
+        terminates by 20u64 - index {
+        transition index < 20u64 {
             false -> {},
             true -> {
-                arr[i] = |ret|::BlockScalarParamSpec {
+                array[index] = |ret|::BlockScalarParamSpec {
                     is_entry_block: false,
-                    value_id: 300u64 + i,
+                    value_id: 300u64 + index,
                     shape_valid: true
                 };
-                init_block_params(arr, i + 1u64)
+                init_block_params(array, index + 1u64)
             }
         }
     }
 
     machine init_rehome_bindings(
-        arr: @mutable [|ret|::RehomeBindingSpec],
-        i: u64
+        array: @mutable [|ret|::RehomeBindingSpec],
+        index: u64
     )
-        requires arr.length == 20u64 && i <= 20u64
-        terminates by 20u64 - i {
-        transition i < 20u64 {
+        requires array.length == 20u64 && index <= 20u64
+        terminates by 20u64 - index {
+        transition index < 20u64 {
             false -> {},
             true -> {
-                arr[i] = |ret|::RehomeBindingSpec {
-                    binding_param: 2000u64 + i,
-                    param_place: 2000u64 + i,
-                    arg_place: 1000u64 + i,
+                array[index] = |ret|::RehomeBindingSpec {
+                    binding_param: 2000u64 + index,
+                    param_place: 2000u64 + index,
+                    arg_place: 1000u64 + index,
                     arg_path_offset: 0u64,
                     arg_path_len: 10u64,
                     new_carrier_type: 70u64,
@@ -1743,24 +1743,24 @@ public machine test_unbounded_ref_establishment_and_transfers()
                     value_input_unrestricted: false,
                     leaf_referent_matches: true
                 };
-                init_rehome_bindings(arr, i + 1u64)
+                init_rehome_bindings(array, index + 1u64)
             }
         }
     }
 
     machine init_rehome_copy_bindings(
-        arr: @mutable [|ret|::RehomeBindingSpec],
-        i: u64
+        array: @mutable [|ret|::RehomeBindingSpec],
+        index: u64
     )
-        requires arr.length == 20u64 && i <= 20u64
-        terminates by 20u64 - i {
-        transition i < 20u64 {
+        requires array.length == 20u64 && index <= 20u64
+        terminates by 20u64 - index {
+        transition index < 20u64 {
             false -> {},
             true -> {
-                arr[i] = |ret|::RehomeBindingSpec {
-                    binding_param: 3000u64 + i,
-                    param_place: 3000u64 + i,
-                    arg_place: 2000u64 + i,
+                array[index] = |ret|::RehomeBindingSpec {
+                    binding_param: 3000u64 + index,
+                    param_place: 3000u64 + index,
+                    arg_place: 2000u64 + index,
                     arg_path_offset: 0u64,
                     arg_path_len: 1u64,
                     new_carrier_type: 70u64,
@@ -1770,7 +1770,7 @@ public machine test_unbounded_ref_establishment_and_transfers()
                     value_input_unrestricted: true,
                     leaf_referent_matches: true
                 };
-                init_rehome_copy_bindings(arr, i + 1u64)
+                init_rehome_copy_bindings(array, index + 1u64)
             }
         }
     }
@@ -1778,19 +1778,19 @@ public machine test_unbounded_ref_establishment_and_transfers()
     machine init_edge_bindings(
         sb: @mutable [|ret|::StructuralEdgeBindingSpec],
         scb: @mutable [|ret|::ScalarEdgeBindingSpec],
-        i: u64
+        index: u64
     )
-        requires sb.length == 20u64 && scb.length == 20u64 && i <= 20u64
-        terminates by 20u64 - i {
-        transition i < 20u64 {
+        requires sb.length == 20u64 && scb.length == 20u64 && index <= 20u64
+        terminates by 20u64 - index {
+        transition index < 20u64 {
             false -> {},
             true -> {
                 let empty_aj: |ret|::AddressJoinArgSpec;
-                sb[i] = |ret|::StructuralEdgeBindingSpec {
-                    binding_param: 4000u64 + i,
-                    param_place: 4000u64 + i,
+                sb[index] = |ret|::StructuralEdgeBindingSpec {
+                    binding_param: 4000u64 + index,
+                    param_place: 4000u64 + index,
                     param_type: 80u64,
-                    arg_place: 6000u64 + i,
+                    arg_place: 6000u64 + index,
                     arg_path_offset: 0u64,
                     arg_path_len: 12u64,
                     descriptor_selected_type: 0u64,
@@ -1811,15 +1811,15 @@ public machine test_unbounded_ref_establishment_and_transfers()
                     is_static_projection: true,
                     param_is_bounded_owned_bytes: false
                 };
-                scb[i] = |ret|::ScalarEdgeBindingSpec {
-                    binding_param: 500u64 + i,
-                    param_value: 500u64 + i,
+                scb[index] = |ret|::ScalarEdgeBindingSpec {
+                    binding_param: 500u64 + index,
+                    param_value: 500u64 + index,
                     binding_scalar_type: 1u8,
                     param_scalar_type: 1u8,
                     resolved_scalar_found: true,
                     resolved_scalar_type: 1u8
                 };
-                init_edge_bindings(sb, scb, i + 1u64)
+                init_edge_bindings(sb, scb, index + 1u64)
             }
         }
     }

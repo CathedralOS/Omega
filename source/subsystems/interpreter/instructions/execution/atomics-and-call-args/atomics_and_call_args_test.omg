@@ -180,13 +180,13 @@ public machine test_unified_atomics_and_call_args_entrypoints()
     assert_true(bad_ord.status == |atom|::ATOMIC_MALFORMED);
 
     // call_arguments: matching arity partition positive + fail-closed arity mismatch.
-    let p: |args|::CallParamSpec = |args|::CallParamSpec {
+    let parameter: |args|::CallParamSpec = |args|::CallParamSpec {
         place_id: 1u64,
         structural_type: 10u64,
         is_owned: true,
         is_scalar_array: false
     };
-    let params: [|args|::CallParamSpec; 1] = [p];
+    let params: [|args|::CallParamSpec; 1] = [parameter];
     mutable out_opaque: [u64; 2];
     mutable out_arrays: [u64; 2];
     let part_ok: |args|::PartitionSliceOutcome = |entry|::partition_call_arguments_slices(

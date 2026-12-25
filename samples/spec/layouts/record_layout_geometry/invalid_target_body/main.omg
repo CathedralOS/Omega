@@ -71,10 +71,10 @@ X86ComputeGeometry satisfies SelectedComputeGeometry {
         invokes SelectedBodyCheck
         crashes? Trap {
         SelectedBodyCheck::require_tag(17u64);
-        let s: u64 = size_of::<PaddedFrame>();
-        let a: u64 = align_of::<PaddedFrame>();
+        let slice: u64 = size_of::<PaddedFrame>();
+        let left: u64 = align_of::<PaddedFrame>();
         let extra: u64 = align_of::<u32>();
-        (s + a + extra) - 100u64
+        (slice + left + extra) - 100u64
     }
 }
 
@@ -85,10 +85,10 @@ ArmComputeGeometry satisfies SelectedComputeGeometry {
         invokes SelectedBodyCheck
         crashes? Trap {
         SelectedBodyCheck::require_tag(29u64);
-        let s: u64 = size_of::<PaddedFrame>();
-        let a: u64 = align_of::<PaddedFrame>();
+        let slice: u64 = size_of::<PaddedFrame>();
+        let left: u64 = align_of::<PaddedFrame>();
         let extra: u64 = align_of::<u32>();
-        (s + a + extra) - 100u64
+        (slice + left + extra) - 100u64
     }
 }
 

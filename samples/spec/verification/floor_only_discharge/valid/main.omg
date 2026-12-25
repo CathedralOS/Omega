@@ -1,11 +1,11 @@
 // Fact: Obligations within the required automatic discharge floor pass under `omega --check --floor-only`.
 machine get(
     items: @[u8],
-    i: u64,
-    n: u64
+    index: u64,
+    count: u64
 ) -> u8
-    requires i < n && n <= items.length {
-    items[i]
+    requires index < count && count <= items.length {
+    items[index]
 }
 
 machine area(
@@ -18,22 +18,22 @@ machine area(
 }
 
 machine chain(
-    a: u64,
-    b: u64,
-    c: u64,
-    d: u64
+    left: u64,
+    right: u64,
+    count: u64,
+    depth: u64
 ) -> u64
-    requires a < b && b <= c && c < d
-    ensures a < d && a != d {
-    a
+    requires left < right && right <= count && count < depth
+    ensures left < depth && left != depth {
+    left
 }
 
 machine split(
-    x: u64
+    first_value: u64
 ) -> u64
-    requires x == 1u64 || x == 2u64 || x == 3u64
+    requires first_value == 1u64 || first_value == 2u64 || first_value == 3u64
     ensures result <= 10u64 {
-    x + 7u64
+    first_value + 7u64
 }
 
 public machine main() {

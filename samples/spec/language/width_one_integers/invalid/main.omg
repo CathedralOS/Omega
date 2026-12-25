@@ -1,11 +1,11 @@
 // Signed one-bit integers admit -1 and 0. The literal 1i1 is out of range.
 machine main()
     crashes? Trap {
-    let a: u1 = 0u1;
-    let b: u1 = 1u1;
-    let c: i1 = -1i1;
-    let d: i1 = 1i1;
-    transition a == 0u1 && b == 1u1 && c == -1i1 && d == 0i1 {
+    let left: u1 = 0u1;
+    let right: u1 = 1u1;
+    let count: i1 = -1i1;
+    let depth: i1 = 1i1;
+    transition left == 0u1 && right == 1u1 && count == -1i1 && depth == 0i1 {
         true -> done(),
         false -> bad()
     }

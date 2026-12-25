@@ -95,16 +95,16 @@ public machine test_quotient_representations_and_carriers()
 
 machine fill_partition_32(
     outs: @mutable [|ip|::HalfOpenInterval],
-    idx: u64
+    index: u64
 )
     requires outs.length == 32u64
-    requires idx <= 32u64
-    terminates by 32u64 - idx {
-    transition idx == 32u64 {
+    requires index <= 32u64
+    terminates by 32u64 - index {
+    transition index == 32u64 {
         true -> {},
         false -> {
-            outs[idx] = |ip|::HalfOpenInterval { start: idx * 10u64, end: (idx + 1u64) * 10u64 };
-            fill_partition_32(outs, idx + 1u64)
+            outs[index] = |ip|::HalfOpenInterval { start: index * 10u64, end: (index + 1u64) * 10u64 };
+            fill_partition_32(outs, index + 1u64)
         }
     }
 }

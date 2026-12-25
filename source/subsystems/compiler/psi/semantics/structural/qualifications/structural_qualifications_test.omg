@@ -34,7 +34,7 @@ public machine test_memberships_and_formal_coverage()
         |sq|::ProjectedMembership { path_start: 0u64, path_len: 1u64, domain: 40u64 },
         |sq|::ProjectedMembership { path_start: 0u64, path_len: 2u64, domain: 50u64 }
     ];
-    let m: |sq|::MembershipsSummary = |sq|::MembershipsSummary {
+    let mask: |sq|::MembershipsSummary = |sq|::MembershipsSummary {
         whole_start: 0u64,
         whole_len: 2u64,
         projected_start: 0u64,
@@ -47,12 +47,12 @@ public machine test_memberships_and_formal_coverage()
         |sq|::PathSegment { kind: |sq|::SEG_FIXED_INDEX, id: 3u64 }
     ];
     mutable out_doms: [u64; 4];
-    let cnt: u64 = |sq|::memberships_whole_at(m, @whole_pool[..], @projected[..], @decl_paths[..], @query_paths[..], 0u64, 2u64, @mutable out_doms[..]);
-    assert_true(cnt == 1u64);
+    let count: u64 = |sq|::memberships_whole_at(mask, @whole_pool[..], @projected[..], @decl_paths[..], @query_paths[..], 0u64, 2u64, @mutable out_doms[..]);
+    assert_true(count == 1u64);
     assert_true(out_doms[0u64] == 50u64);
 
     // Formal requirements coverage.
-    let formals: [|sq|::FormalDeclarationRow; 1] = [|sq|::FormalDeclarationRow { position: 0u64, memberships: m }];
+    let formals: [|sq|::FormalDeclarationRow; 1] = [|sq|::FormalDeclarationRow { position: 0u64, memberships: mask }];
     let req_paths: [|sq|::PathSegment; 1] = [|sq|::PathSegment { kind: |sq|::SEG_FIELD, id: 1u64 }];
     let reqs_ok: [|sq|::DomainRequirementRow; 2] = [
         |sq|::DomainRequirementRow {
@@ -101,10 +101,10 @@ public machine test_memberships_and_formal_coverage()
 
     // Declared root row lookup: empty, endpoints, dense 1-based, shifted base-offset, and miss.
     let declared_rows: [|sq|::DeclaredRootRow; 4] = [
-        |sq|::DeclaredRootRow { place: 10u64, carrier: 1u64, memberships: m },
-        |sq|::DeclaredRootRow { place: 11u64, carrier: 1u64, memberships: m },
-        |sq|::DeclaredRootRow { place: 12u64, carrier: 1u64, memberships: m },
-        |sq|::DeclaredRootRow { place: 30u64, carrier: 1u64, memberships: m }
+        |sq|::DeclaredRootRow { place: 10u64, carrier: 1u64, memberships: mask },
+        |sq|::DeclaredRootRow { place: 11u64, carrier: 1u64, memberships: mask },
+        |sq|::DeclaredRootRow { place: 12u64, carrier: 1u64, memberships: mask },
+        |sq|::DeclaredRootRow { place: 30u64, carrier: 1u64, memberships: mask }
     ];
     assert_true(|sq|::declared_find_row(@declared_rows[..], 0u64, 10u64) == 0u64);
     assert_true(|sq|::declared_find_row(@declared_rows[..], 4u64, 10u64) == 0u64);
@@ -864,23 +864,23 @@ public machine test_wired_all_structural_qualifications_entrypoints()
 
 machine fill_64_sorted_flow_edges(
     edges: @mutable [|op|::FlowEdge],
-    i: u64
+    index: u64
 )
-    requires edges.length == 64u64 && i <= 64u64
-    terminates by 64u64 - i {
-    transition i < 64u64 {
+    requires edges.length == 64u64 && index <= 64u64
+    terminates by 64u64 - index {
+    transition index < 64u64 {
         false -> {},
         true -> {
             // Sorted by from_pos: (i, 0) -> (i+1, 0), with final back-edge (63, 0) -> (0, 0).
-            let next_block: u64 = match i + 1u64 < 64u64 {
-                true -> i + 1u64,
+            let next_block: u64 = match index + 1u64 < 64u64 {
+                true -> index + 1u64,
                 false -> 0u64
             };
-            edges[i] = |op|::FlowEdge {
-                from_pos: |op|::FlowPosition { block_id: i, op_index: 0u64 },
+            edges[index] = |op|::FlowEdge {
+                from_pos: |op|::FlowPosition { block_id: index, op_index: 0u64 },
                 to_pos: |op|::FlowPosition { block_id: next_block, op_index: 0u64 }
             };
-            fill_64_sorted_flow_edges(edges, i + 1u64)
+            fill_64_sorted_flow_edges(edges, index + 1u64)
         }
     }
 }

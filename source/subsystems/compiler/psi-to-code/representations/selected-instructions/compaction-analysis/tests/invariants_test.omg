@@ -126,9 +126,9 @@ machine check_fixture(
 }
 
 machine seed_minimal_valid_function(
-    f: @mutable InvariantsTestBufs
+    field_value: @mutable InvariantsTestBufs
 ) {
-    f.header = |inv|::FlatInvariantHeader {
+    field_value.header = |inv|::FlatInvariantHeader {
         machine: 1u64,
         ids_are_positions: true,
         local_slot_count: 2u64,
@@ -137,12 +137,12 @@ machine seed_minimal_valid_function(
         inst_count: 3u64,
         block_count: 2u64
     };
-    f.local_slots[0u64] = 10u64;
-    f.local_slots[1u64] = 20u64;
-    f.outgoing_slots[0u64] = 5u64;
+    field_value.local_slots[0u64] = 10u64;
+    field_value.local_slots[1u64] = 20u64;
+    field_value.outgoing_slots[0u64] = 5u64;
 
     // v0: defined by inst 0
-    f.vregs[0u64] = |inv|::InvariantVreg {
+    field_value.vregs[0u64] = |inv|::InvariantVreg {
         id: 0u32,
         is_entry_defined: false,
         has_entry_fixed_view: false,
@@ -152,7 +152,7 @@ machine seed_minimal_valid_function(
         origin_block: 0u32
     };
     // v1: entry fixed view (live-in at entry)
-    f.vregs[1u64] = |inv|::InvariantVreg {
+    field_value.vregs[1u64] = |inv|::InvariantVreg {
         id: 1u32,
         is_entry_defined: false,
         has_entry_fixed_view: true,
@@ -162,7 +162,7 @@ machine seed_minimal_valid_function(
         origin_block: 0u32
     };
     // v2: block parameter defined on edge to block 1
-    f.vregs[2u64] = |inv|::InvariantVreg {
+    field_value.vregs[2u64] = |inv|::InvariantVreg {
         id: 2u32,
         is_entry_defined: false,
         has_entry_fixed_view: false,
@@ -172,7 +172,7 @@ machine seed_minimal_valid_function(
         origin_block: 1u32
     };
     // v3: unreferenced tombstone with dangling origin (must be ignored!)
-    f.vregs[3u64] = |inv|::InvariantVreg {
+    field_value.vregs[3u64] = |inv|::InvariantVreg {
         id: 3u32,
         is_entry_defined: false,
         has_entry_fixed_view: false,
@@ -183,59 +183,59 @@ machine seed_minimal_valid_function(
     };
 
     // inst 0: local slot load defining v0
-    f.insts[0u64].operand_start = 0u64;
-    f.insts[1u64].operand_start = 1u64;
-    f.insts[2u64].operand_start = 3u64;
-    f.insts[0u64].id = 0u32;
-    f.insts[0u64].slot_ref_kind = |inv|::SLOT_REF_FRAME_LOCAL;
-    f.insts[0u64].slot_id = 10u64;
-    f.insts[0u64].operand_count = 1u64;
-    f.operands[0u64] = |inv|::InvariantOperand { vreg: 0u32, access: |inv|::OP_ACCESS_DEF };
+    field_value.insts[0u64].operand_start = 0u64;
+    field_value.insts[1u64].operand_start = 1u64;
+    field_value.insts[2u64].operand_start = 3u64;
+    field_value.insts[0u64].id = 0u32;
+    field_value.insts[0u64].slot_ref_kind = |inv|::SLOT_REF_FRAME_LOCAL;
+    field_value.insts[0u64].slot_id = 10u64;
+    field_value.insts[0u64].operand_count = 1u64;
+    field_value.operands[0u64] = |inv|::InvariantOperand { vreg: 0u32, access: |inv|::OP_ACCESS_DEF };
     // inst 1: outgoing slot store reading v0 & v1
-    f.insts[1u64].id = 1u32;
-    f.insts[1u64].slot_ref_kind = |inv|::SLOT_REF_FRAME_OUTGOING;
-    f.insts[1u64].slot_id = 5u64;
-    f.insts[1u64].operand_count = 2u64;
-    f.operands[1u64] = |inv|::InvariantOperand { vreg: 0u32, access: |inv|::OP_ACCESS_USE };
-    f.operands[2u64] = |inv|::InvariantOperand { vreg: 1u32, access: |inv|::OP_ACCESS_USE };
+    field_value.insts[1u64].id = 1u32;
+    field_value.insts[1u64].slot_ref_kind = |inv|::SLOT_REF_FRAME_OUTGOING;
+    field_value.insts[1u64].slot_id = 5u64;
+    field_value.insts[1u64].operand_count = 2u64;
+    field_value.operands[1u64] = |inv|::InvariantOperand { vreg: 0u32, access: |inv|::OP_ACCESS_USE };
+    field_value.operands[2u64] = |inv|::InvariantOperand { vreg: 1u32, access: |inv|::OP_ACCESS_USE };
     // inst 2: block 1 return reading v2
-    f.insts[2u64].id = 2u32;
-    f.insts[2u64].slot_ref_kind = |inv|::SLOT_REF_DEDICATED_LOCAL;
-    f.insts[2u64].slot_id = 20u64;
-    f.insts[2u64].operand_count = 1u64;
-    f.operands[3u64] = |inv|::InvariantOperand { vreg: 2u32, access: |inv|::OP_ACCESS_USE };
+    field_value.insts[2u64].id = 2u32;
+    field_value.insts[2u64].slot_ref_kind = |inv|::SLOT_REF_DEDICATED_LOCAL;
+    field_value.insts[2u64].slot_id = 20u64;
+    field_value.insts[2u64].operand_count = 1u64;
+    field_value.operands[3u64] = |inv|::InvariantOperand { vreg: 2u32, access: |inv|::OP_ACCESS_USE };
 
-    f.blocks[0u64].id = 0u32;
-    f.blocks[0u64].inst_start = 0u64;
-    f.blocks[0u64].inst_count = 2u64;
-    f.blocks[0u64].succ_start = 0u64;
-    f.blocks[1u64].succ_start = 1u64;
-    f.blocks[0u64].succ_count = 1u64;
-    f.succs[0u64].val_binding_start = 0u64;
-    f.succs[0u64].struct_binding_start = 0u64;
-    f.succs[0u64].case_payload_start = 0u64;
-    f.succs[0u64].val_binding_count = 1u64;
-    f.val_bindings[0u64] = |inv|::InvariantValueBinding { is_registers: true, argument: 0u32, parameter: 2u32 };
-    f.succs[0u64].struct_binding_count = 1u64;
-    f.struct_bindings[0u64] = |inv|::InvariantStructuralBinding {
+    field_value.blocks[0u64].id = 0u32;
+    field_value.blocks[0u64].inst_start = 0u64;
+    field_value.blocks[0u64].inst_count = 2u64;
+    field_value.blocks[0u64].succ_start = 0u64;
+    field_value.blocks[1u64].succ_start = 1u64;
+    field_value.blocks[0u64].succ_count = 1u64;
+    field_value.succs[0u64].val_binding_start = 0u64;
+    field_value.succs[0u64].struct_binding_start = 0u64;
+    field_value.succs[0u64].case_payload_start = 0u64;
+    field_value.succs[0u64].val_binding_count = 1u64;
+    field_value.val_bindings[0u64] = |inv|::InvariantValueBinding { is_registers: true, argument: 0u32, parameter: 2u32 };
+    field_value.succs[0u64].struct_binding_count = 1u64;
+    field_value.struct_bindings[0u64] = |inv|::InvariantStructuralBinding {
         transport_kind: |inv|::STRANS_ADDRESS_LOCAL,
         destination_slot: 20u64,
         base_slot: 10u64,
         reg: 0u32
     };
-    f.succs[0u64].case_source_kind = |inv|::CASE_SRC_BORROWED;
-    f.succs[0u64].case_source_reg = 1u32;
-    f.succs[0u64].case_payload_count = 1u64;
-    f.case_payloads[0u64] = |inv|::InvariantCasePayload {
+    field_value.succs[0u64].case_source_kind = |inv|::CASE_SRC_BORROWED;
+    field_value.succs[0u64].case_source_reg = 1u32;
+    field_value.succs[0u64].case_payload_count = 1u64;
+    field_value.case_payloads[0u64] = |inv|::InvariantCasePayload {
         transport_kind: |inv|::CPAYLOAD_UNMATERIALIZED,
         argument: 0u32,
         parameter: 2u32
     };
 
-    f.blocks[1u64].id = 1u32;
-    f.blocks[1u64].inst_start = 2u64;
-    f.blocks[1u64].inst_count = 1u64;
-    f.blocks[1u64].succ_count = 0u64;
+    field_value.blocks[1u64].id = 1u32;
+    field_value.blocks[1u64].inst_start = 2u64;
+    field_value.blocks[1u64].inst_count = 1u64;
+    field_value.blocks[1u64].succ_count = 0u64;
 }
 
 public machine test_invariants_valid_tombstones_non_contiguous_and_scratch_reuse(
@@ -376,19 +376,19 @@ public machine test_invariants_all_error_classes_and_plan_ranges(
 }
 
 machine fill_u64_stride(
-    buf: @mutable [u64],
+    buffer: @mutable [u64],
     base: u64,
     stride: u64,
-    idx: u64,
+    index: u64,
     count: u64
 )
-    requires idx <= count && count <= buf.length && count <= 128u64 && base <= 1000000u64 && stride <= 1000u64
-    terminates by count - idx {
-    transition idx < count {
+    requires index <= count && count <= buffer.length && count <= 128u64 && base <= 1000000u64 && stride <= 1000u64
+    terminates by count - index {
+    transition index < count {
         false -> {},
         true -> {
-            buf[idx] = base + idx * stride;
-            fill_u64_stride(buf, base, stride, idx + 1u64, count)
+            buffer[index] = base + index * stride;
+            fill_u64_stride(buffer, base, stride, index + 1u64, count)
         }
     }
 }
@@ -398,40 +398,40 @@ machine fill_flat_vregs_and_insts(
     blocks: @mutable [|inv|::FlatInvariantBlock],
     insts: @mutable [|inv|::FlatInvariantInstruction],
     operands: @mutable [|inv|::InvariantOperand],
-    idx: u64,
+    index: u64,
     count: u64
 )
-    requires idx <= count && count <= 64u64 && count <= vregs.length && count <=
+    requires index <= count && count <= 64u64 && count <= vregs.length && count <=
     blocks.length && count <= insts.length && count <= operands.length
-    terminates by count - idx {
-    transition idx < count {
+    terminates by count - index {
+    transition index < count {
         false -> {},
         true -> {
-            vregs[idx] = |inv|::InvariantVreg {
-                id: idx as u32,
+            vregs[index] = |inv|::InvariantVreg {
+                id: index as u32,
                 is_entry_defined: false,
                 has_entry_fixed_view: false,
                 has_origin_inst: true,
-                origin_inst: idx as u32,
+                origin_inst: index as u32,
                 has_origin_block: false,
                 origin_block: 0u32
             };
-            operands[idx] = |inv|::InvariantOperand { vreg: idx as u32, access: |inv|::OP_ACCESS_DEF };
-            insts[idx] = |inv|::FlatInvariantInstruction {
-                slot_id: 100u64 + idx * 10u64,
-                operand_start: idx,
+            operands[index] = |inv|::InvariantOperand { vreg: index as u32, access: |inv|::OP_ACCESS_DEF };
+            insts[index] = |inv|::FlatInvariantInstruction {
+                slot_id: 100u64 + index * 10u64,
+                operand_start: index,
                 operand_count: 1u64,
-                id: idx as u32,
+                id: index as u32,
                 slot_ref_kind: |inv|::SLOT_REF_FRAME_LOCAL
             };
-            blocks[idx] = |inv|::FlatInvariantBlock {
-                inst_start: idx,
+            blocks[index] = |inv|::FlatInvariantBlock {
+                inst_start: index,
                 inst_count: 1u64,
                 succ_start: 0u64,
                 succ_count: 0u64,
-                id: idx as u32
+                id: index as u32
             };
-            fill_flat_vregs_and_insts(vregs, blocks, insts, operands, idx + 1u64, count)
+            fill_flat_vregs_and_insts(vregs, blocks, insts, operands, index + 1u64, count)
         }
     }
 }
@@ -439,16 +439,16 @@ machine fill_flat_vregs_and_insts(
 machine fill_extra_read_operands(
     operands: @mutable [|inv|::InvariantOperand],
     start: u64,
-    idx: u64,
+    index: u64,
     count: u64
 )
-    requires start <= operands.length && count <= operands.length - start && idx <= count && count <= 32u64
-    terminates by count - idx {
-    transition idx < count {
+    requires start <= operands.length && count <= operands.length - start && index <= count && count <= 32u64
+    terminates by count - index {
+    transition index < count {
         false -> {},
         true -> {
-            operands[start + idx] = |inv|::InvariantOperand { vreg: idx as u32, access: |inv|::OP_ACCESS_USE };
-            fill_extra_read_operands(operands, start, idx + 1u64, count)
+            operands[start + index] = |inv|::InvariantOperand { vreg: index as u32, access: |inv|::OP_ACCESS_USE };
+            fill_extra_read_operands(operands, start, index + 1u64, count)
         }
     }
 }
@@ -457,47 +457,47 @@ machine fill_edge_tables(
     val_bindings: @mutable [|inv|::InvariantValueBinding],
     struct_bindings: @mutable [|inv|::InvariantStructuralBinding],
     case_payloads: @mutable [|inv|::InvariantCasePayload],
-    idx: u64,
+    index: u64,
     count: u64
 )
-    requires idx <= count && count <= 32u64 && count <= val_bindings.length && count <= struct_bindings.length && count <= case_payloads.length
-    terminates by count - idx {
-    transition idx < count {
+    requires index <= count && count <= 32u64 && count <= val_bindings.length && count <= struct_bindings.length && count <= case_payloads.length
+    terminates by count - index {
+    transition index < count {
         false -> {},
         true -> {
-            val_bindings[idx] = |inv|::InvariantValueBinding {
+            val_bindings[index] = |inv|::InvariantValueBinding {
                 is_registers: true,
-                argument: idx as u32,
-                parameter: (20u64 + idx) as u32
+                argument: index as u32,
+                parameter: (20u64 + index) as u32
             };
-            struct_bindings[idx] = |inv|::InvariantStructuralBinding {
+            struct_bindings[index] = |inv|::InvariantStructuralBinding {
                 transport_kind: |inv|::STRANS_ADDRESS_LOCAL,
-                destination_slot: 100u64 + idx * 10u64,
-                base_slot: 100u64 + (idx + 1u64) * 10u64,
+                destination_slot: 100u64 + index * 10u64,
+                base_slot: 100u64 + (index + 1u64) * 10u64,
                 reg: 0u32
             };
-            case_payloads[idx] = |inv|::InvariantCasePayload {
+            case_payloads[index] = |inv|::InvariantCasePayload {
                 transport_kind: |inv|::CPAYLOAD_REGISTERS,
-                argument: idx as u32,
-                parameter: (20u64 + idx) as u32
+                argument: index as u32,
+                parameter: (20u64 + index) as u32
             };
-            fill_edge_tables(val_bindings, struct_bindings, case_payloads, idx + 1u64, count)
+            fill_edge_tables(val_bindings, struct_bindings, case_payloads, index + 1u64, count)
         }
     }
 }
 
 machine fill_plan_ranges(
     entries: @mutable [|inv|::PlanRangeEntry],
-    idx: u64,
+    index: u64,
     count: u64
 )
-    requires idx <= count && count <= entries.length && count <= 64u64
-    terminates by count - idx {
-    transition idx < count {
+    requires index <= count && count <= entries.length && count <= 64u64
+    terminates by count - index {
+    transition index < count {
         false -> {},
         true -> {
-            entries[idx] = |inv|::PlanRangeEntry { machine_id: idx + 1u64, invariants_valid: true };
-            fill_plan_ranges(entries, idx + 1u64, count)
+            entries[index] = |inv|::PlanRangeEntry { machine_id: index + 1u64, invariants_valid: true };
+            fill_plan_ranges(entries, index + 1u64, count)
         }
     }
 }
@@ -753,15 +753,15 @@ machine seed_10_deferred_vregs(
     vregs: @mutable [|inv|::InvariantVreg],
     insts: @mutable [|inv|::FlatInvariantInstruction],
     operands: @mutable [|inv|::InvariantOperand],
-    idx: u64
+    index: u64
 )
-    requires vregs.length >= 10u64 && insts.length >= 2u64 && operands.length >= 20u64 && idx <= 10u64
-    terminates by 10u64 - idx {
-    transition idx < 10u64 {
+    requires vregs.length >= 10u64 && insts.length >= 2u64 && operands.length >= 20u64 && index <= 10u64
+    terminates by 10u64 - index {
+    transition index < 10u64 {
         false -> {},
         true -> {
-            vregs[idx] = |inv|::InvariantVreg {
-                id: idx as u32,
+            vregs[index] = |inv|::InvariantVreg {
+                id: index as u32,
                 is_entry_defined: false,
                 has_entry_fixed_view: false,
                 has_origin_inst: true,
@@ -770,9 +770,9 @@ machine seed_10_deferred_vregs(
                 origin_block: 0u32
             };
             // Block 0 inst 0 reads all 10 vregs before block 1 inst 1 defines them.
-            operands[idx] = |inv|::InvariantOperand { vreg: idx as u32, access: |inv|::OP_ACCESS_USE };
-            operands[10u64 + idx] = |inv|::InvariantOperand { vreg: idx as u32, access: |inv|::OP_ACCESS_DEF };
-            seed_10_deferred_vregs(vregs, insts, operands, idx + 1u64)
+            operands[index] = |inv|::InvariantOperand { vreg: index as u32, access: |inv|::OP_ACCESS_USE };
+            operands[10u64 + index] = |inv|::InvariantOperand { vreg: index as u32, access: |inv|::OP_ACCESS_DEF };
+            seed_10_deferred_vregs(vregs, insts, operands, index + 1u64)
         }
     }
 }

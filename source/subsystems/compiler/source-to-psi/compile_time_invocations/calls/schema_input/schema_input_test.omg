@@ -294,7 +294,7 @@ public machine test_admit_refusals()
 
     mutable work: [|si|::WorkEntry; 2];
     mutable visited: [|si|::Visit; 2];
-    let r1: |si|::SchemaAdmitOutcome = |si|::admit_schema_input(
+    let second_value: |si|::SchemaAdmitOutcome = |si|::admit_schema_input(
         @qualified_formals[..],
         @types[..],
         @cases[0u64..0u64],
@@ -307,7 +307,7 @@ public machine test_admit_refusals()
         @mutable work[..],
         @mutable visited[..]
     );
-    require_true(r1.error == |si|::SCHEMA_ERR_FORMAL_QUALIFIED);
+    require_true(second_value.error == |si|::SCHEMA_ERR_FORMAL_QUALIFIED);
 
     // Value 3 fails clause `field > 10`.
     let r2: |si|::SchemaAdmitOutcome = |si|::admit_schema_input(
@@ -329,16 +329,16 @@ public machine test_admit_refusals()
 machine fill_array_values_loop(
     values: @mutable [|si|::SchemaValueNode],
     items: @mutable [u32],
-    idx: u64,
+    index: u64,
     count: u64
 )
-    requires count <= 128u64 && count + 1u64 <= values.length && count <= items.length && idx <= count
-    terminates by count - idx {
-    transition idx < count {
+    requires count <= 128u64 && count + 1u64 <= values.length && count <= items.length && index <= count
+    terminates by count - index {
+    transition index < count {
         false -> {},
         true -> {
-            let val_idx: u64 = idx + 1u64;
-            let elem_bits: i64 = idx as i64;
+            let val_idx: u64 = index + 1u64;
+            let elem_bits: i64 = index as i64;
             values[val_idx] = |si|::SchemaValueNode {
                 kind: |si|::VAL_INT,
                 int_bits: elem_bits,
@@ -346,23 +346,23 @@ machine fill_array_values_loop(
                 child_start: 0u64,
                 child_len: 0u64
             };
-            items[idx] = val_idx as u32;
-            fill_array_values_loop(values, items, idx + 1u64, count)
+            items[index] = val_idx as u32;
+            fill_array_values_loop(values, items, index + 1u64, count)
         }
     }
 }
 
 machine dirty_visited_loop(
     visited: @mutable [|si|::Visit],
-    idx: u64
+    index: u64
 )
-    requires idx <= visited.length
-    terminates by visited.length - idx {
-    transition idx < visited.length {
+    requires index <= visited.length
+    terminates by visited.length - index {
+    transition index < visited.length {
         false -> {},
         true -> {
-            visited[idx] = |si|::Visit::Checked { type_id: 0 };
-            dirty_visited_loop(visited, idx + 1u64)
+            visited[index] = |si|::Visit::Checked { type_id: 0 };
+            dirty_visited_loop(visited, index + 1u64)
         }
     }
 }

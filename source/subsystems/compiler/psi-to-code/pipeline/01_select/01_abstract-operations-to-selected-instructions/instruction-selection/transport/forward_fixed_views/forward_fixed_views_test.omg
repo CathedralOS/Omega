@@ -45,13 +45,13 @@ machine empty_vreg(
 }
 
 machine make_copy(
-    src: u64,
-    dst: u64
+    source: u64,
+    destination: u64
 ) -> |ffv|::InstEntry {
     |ffv|::InstEntry {
         kind: |ffv|::INST_COPY_I64,
-        src_reg: src,
-        dst_reg: dst,
+        src_reg: source,
+        dst_reg: destination,
         has_src: true,
         has_dst: true,
         src_fixed_view: |ffv|::NO_VIEW,
@@ -487,7 +487,7 @@ public machine test_multi_view_dst_invalidation_and_no_view_guard()
     mutable dead_copies: [bool8; 5] = [false, false, false, false, false];
     mutable prefix: [u64; 6] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
 
-    let res: |ffv|::ForwardSummary = |ffv|::forward_fixed_views_block(
+    let outcome: |ffv|::ForwardSummary = |ffv|::forward_fixed_views_block(
         true,
         @mutable insts[..],
         5u64,
@@ -498,7 +498,7 @@ public machine test_multi_view_dst_invalidation_and_no_view_guard()
         @mutable prefix[..]
     );
     // Only inst2 (x0) forwards; inst3 (x1) must NOT forward because inst2's dst touched mask bit 2.
-    assert_true(res.rewritten == 1u64 && res.removed_copies == 1u64 && res.new_len == 4u64);
+    assert_true(outcome.rewritten == 1u64 && outcome.removed_copies == 1u64 && outcome.new_len == 4u64);
     assert_true(insts[2u64].src_reg == 3u64 && insts[2u64].dst_reg == 5u64);
 }
 

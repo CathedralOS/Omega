@@ -778,8 +778,8 @@ public machine test_collect_accepted_build_bodies_filters_visibility_instantiati
     ];
 
     // Positive: retains only machine_id=1 / declaration_id=11.
-    let res: |preparation|::CollectBuildBodiesResult = |preparation|::collect_accepted_build_bodies(build_scope, @candidates[..], @mutable retained[..]);
-    require_true(res.status == |preparation|::COLLECT_BODIES_OK && res.count == 1u64);
+    let outcome: |preparation|::CollectBuildBodiesResult = |preparation|::collect_accepted_build_bodies(build_scope, @candidates[..], @mutable retained[..]);
+    require_true(outcome.status == |preparation|::COLLECT_BODIES_OK && outcome.count == 1u64);
     require_true(retained[0u64].declaration_id == 11u64 && retained[0u64].machine_id == 1u64);
 
     // Negative twin: zero-capacity output fails closed with COLLECT_BODIES_ERR_CAPACITY.

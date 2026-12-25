@@ -1396,8 +1396,8 @@ public machine test_integer_policies_carry_the_machine_obligation(
         @mutable bufs.ab_facts[..],
         @mutable bufs.ab_types[..]
     ) == |abstract_ir|::ADMIT_OK);
-    let rem: |integer|::IntegerArithmetic = bufs.ab_operations[1].arithmetic;
-    require_ok(|integer|::integer_arithmetic_is(rem, |integer|::OVERFLOW_WRAPPING, |integer|::OP_REMAINDER) && rem.obligation == id);
+    let remaining: |integer|::IntegerArithmetic = bufs.ab_operations[1].arithmetic;
+    require_ok(|integer|::integer_arithmetic_is(remaining, |integer|::OVERFLOW_WRAPPING, |integer|::OP_REMAINDER) && remaining.obligation == id);
 
     bufs.ad_ops[1].operation_kind = |abstract_ir|::ADMIT_OP_SHIFT;
     bufs.ad_ops[1].overflow_policy = |integer|::SHIFT_POLICY_EXACT;
@@ -2290,10 +2290,10 @@ public machine test_trapping_shift_preserves_the_independent_count_type(
         @mutable bufs.ab_facts[..],
         @mutable bufs.ab_types[..]
     ) == |abstract_ir|::ADMIT_OK);
-    let op: |abstract_ir|::AbstractOperationEntry = bufs.ab_operations[2];
-    require_ok(op.operation_kind == |abstract_ir|::ADMIT_OP_TRAPPING_INTEGER && op.psi_operation == 13);
-    require_ok(op.trapping.primitive == |abstract_ir|::TRAPPING_SHIFT_LEFT && op.result_scalar_type == |abstract_ir|::SCALAR_TYPE_U64);
-    require_ok(op.trapping.operand_type == |abstract_ir|::SCALAR_TYPE_I8 && op.left_value_id == 1 && op.right_value_id == 2);
+    let operation: |abstract_ir|::AbstractOperationEntry = bufs.ab_operations[2];
+    require_ok(operation.operation_kind == |abstract_ir|::ADMIT_OP_TRAPPING_INTEGER && operation.psi_operation == 13);
+    require_ok(operation.trapping.primitive == |abstract_ir|::TRAPPING_SHIFT_LEFT && operation.result_scalar_type == |abstract_ir|::SCALAR_TYPE_U64);
+    require_ok(operation.trapping.operand_type == |abstract_ir|::SCALAR_TYPE_I8 && operation.left_value_id == 1 && operation.right_value_id == 2);
     bufs.ad_ops[2].trapping.operand_type = |abstract_ir|::SCALAR_TYPE_INVALID;
     require_ok(|stage00|::admit_native_inputs_to_abstract_operations(
         @bufs.input_program,

@@ -93,15 +93,15 @@ public machine test_weighted_seal_ranges()
 
     machine fill_light(
         seals: @mutable [|oe|::ObligationEvidenceSeal],
-        i: u64
+        index: u64
     )
-        requires seals.length >= 70, i <= 70
-        terminates by 70u64 - i
+        requires seals.length >= 70, index <= 70
+        terminates by 70u64 - index
         reaches none {
-        transition i < 70 {
+        transition index < 70 {
             true -> {
-                seals[i] = make_seal(1, i + 1, 1, 0, 0, 1, 1);
-                fill_light(seals, i + 1)
+                seals[index] = make_seal(1, index + 1, 1, 0, 0, 1, 1);
+                fill_light(seals, index + 1)
             },
             _ -> {}
         }
@@ -704,22 +704,22 @@ public machine test_unbounded_obligation_evidence_csr_slices()
     machine fill_big_machine_reverse(
         sites: @mutable [|oe|::ExecutionSite],
         goals: @mutable [|oe|::ExecutionEvidenceGoal],
-        i: u64
+        index: u64
     )
-        requires sites.length >= 80, goals.length >= 80, i <= 80
-        terminates by 80u64 - i
+        requires sites.length >= 80, goals.length >= 80, index <= 80
+        terminates by 80u64 - index
         reaches none {
-        transition i < 80 {
+        transition index < 80 {
             true -> {
-                let rev: u64 = 79 - i;
-                sites[i] = |oe|::ExecutionSite { kind: |oe|::SITE_OPERATION, id: rev };
-                goals[i] = |oe|::ExecutionEvidenceGoal {
+                let rev: u64 = 79 - index;
+                sites[index] = |oe|::ExecutionSite { kind: |oe|::SITE_OPERATION, id: rev };
+                goals[index] = |oe|::ExecutionEvidenceGoal {
                     site: |oe|::ExecutionSite { kind: |oe|::SITE_OPERATION, id: rev },
                     obligation_id: rev * 10,
                     has_proposition: true,
                     proposition_digest: 5000 + rev
                 };
-                fill_big_machine_reverse(sites, goals, i + 1)
+                fill_big_machine_reverse(sites, goals, index + 1)
             },
             _ -> {}
         }
@@ -767,17 +767,17 @@ public machine test_unbounded_obligation_evidence_csr_slices()
 
     machine fill_seals_reverse(
         seals: @mutable [|oe|::ObligationEvidenceSeal],
-        idx: u64
+        index: u64
     )
-        requires seals.length >= 158, idx <= 158
-        terminates by 158u64 - idx
+        requires seals.length >= 158, index <= 158
+        terminates by 158u64 - index
         reaches none {
-        transition idx < 158 {
+        transition index < 158 {
             true -> {
-                let rev: u64 = 157 - idx;
+                let rev: u64 = 157 - index;
                 match rev < 80 {
                     true -> {
-                        seals[idx] = make_seal(1040, rev * 10, 5000 + rev, 1, 0, rev * 100, rev * 100);
+                        seals[index] = make_seal(1040, rev * 10, 5000 + rev, 1, 0, rev * 100, rev * 100);
                     },
                     _ -> {
                         let rel: u64 = rev - 80;
@@ -785,26 +785,26 @@ public machine test_unbounded_obligation_evidence_csr_slices()
                         let mid: u64 = 1040 - slot;
                         let ob: u64 = 1 + rel % 2;
                         let fp: u64 = mid * 100 + ob;
-                        seals[idx] = make_seal(mid, ob, mid * 10 + ob, 0, 1, fp, fp);
+                        seals[index] = make_seal(mid, ob, mid * 10 + ob, 0, 1, fp, fp);
                     }
                 };
-                fill_seals_reverse(seals, idx + 1)
+                fill_seals_reverse(seals, index + 1)
             },
             _ -> {}
         }
     }
 
     machine fill_dirty(
-        buf: @mutable [u64],
-        i: u64
+        buffer: @mutable [u64],
+        index: u64
     )
-        requires i <= buf.length
-        terminates by buf.length - i
+        requires index <= buffer.length
+        terminates by buffer.length - index
         reaches none {
-        transition i < buf.length {
+        transition index < buffer.length {
             true -> {
-                buf[i] = 999999;
-                fill_dirty(buf, i + 1)
+                buffer[index] = 999999;
+                fill_dirty(buffer, index + 1)
             },
             _ -> {}
         }
@@ -813,18 +813,18 @@ public machine test_unbounded_obligation_evidence_csr_slices()
     machine verify_contiguous_ranges(
         ranges: @[|oe|::SealRange],
         count: u64,
-        i: u64,
+        index: u64,
         expected_start: u64
     )
         crashes? Trap
-        requires count <= ranges.length, i <= count
-        terminates by count - i
+        requires count <= ranges.length, index <= count
+        terminates by count - index
         reaches none {
-        transition i < count {
+        transition index < count {
             true -> {
-                let r: |oe|::SealRange = ranges[i];
-                require_true(r.start == expected_start && r.end > r.start && r.end - r.start <= |oe|::MAX_SEALS_PER_CHUNK);
-                verify_contiguous_ranges(ranges, count, i + 1, r.end)
+                let range_value: |oe|::SealRange = ranges[index];
+                require_true(range_value.start == expected_start && range_value.end > range_value.start && range_value.end - range_value.start <= |oe|::MAX_SEALS_PER_CHUNK);
+                verify_contiguous_ranges(ranges, count, index + 1, range_value.end)
             },
             _ -> {
                 require_true(expected_start == 160);
@@ -833,32 +833,32 @@ public machine test_unbounded_obligation_evidence_csr_slices()
     }
 
     machine fill_selected_36(
-        dst: @mutable [u64],
-        i: u64
+        destination: @mutable [u64],
+        index: u64
     )
-        requires dst.length >= 36, i <= 36
-        terminates by 36u64 - i
+        requires destination.length >= 36, index <= 36
+        terminates by 36u64 - index
         reaches none {
-        transition i < 36 {
+        transition index < 36 {
             true -> {
-                dst[i] = 1005 + i;
-                fill_selected_36(dst, i + 1)
+                destination[index] = 1005 + index;
+                fill_selected_36(destination, index + 1)
             },
             _ -> {}
         }
     }
 
     machine fill_selected_all(
-        dst: @mutable [u64],
-        i: u64
+        destination: @mutable [u64],
+        index: u64
     )
-        requires dst.length == 40, i <= 40
-        terminates by 40u64 - i
+        requires destination.length == 40, index <= 40
+        terminates by 40u64 - index
         reaches none {
-        transition i < 40 {
+        transition index < 40 {
             true -> {
-                dst[i] = 1001 + i;
-                fill_selected_all(dst, i + 1)
+                destination[index] = 1001 + index;
+                fill_selected_all(destination, index + 1)
             },
             _ -> {}
         }
@@ -1135,25 +1135,25 @@ public machine test_heapsort_machine_and_seal_orders_reverse()
         machines: @mutable [|oe|::MachineEvidenceSpan],
         sites: @mutable [|oe|::ExecutionSite],
         goals: @mutable [|oe|::ExecutionEvidenceGoal],
-        idx: u64
+        index: u64
     )
-        requires machines.length == 24u64 && sites.length == 24u64 && goals.length == 48u64 && idx <= 24u64
-        terminates by 24u64 - idx
+        requires machines.length == 24u64 && sites.length == 24u64 && goals.length == 48u64 && index <= 24u64
+        terminates by 24u64 - index
         reaches none {
-        transition idx < 24u64 {
+        transition index < 24u64 {
             false -> {},
             true -> {
-                let mid: u64 = 24u64 - idx;
-                let g0: u64 = idx * 2u64;
+                let mid: u64 = 24u64 - index;
+                let g0: u64 = index * 2u64;
                 let g1: u64 = g0 + 1u64;
-                machines[idx] = |oe|::MachineEvidenceSpan {
+                machines[index] = |oe|::MachineEvidenceSpan {
                     machine_id: mid,
-                    site_start: idx,
+                    site_start: index,
                     site_count: 1u64,
                     goal_start: g0,
                     goal_count: 2u64
                 };
-                sites[idx] = |oe|::ExecutionSite { kind: |oe|::SITE_OPERATION, id: 1u64 };
+                sites[index] = |oe|::ExecutionSite { kind: |oe|::SITE_OPERATION, id: 1u64 };
                 goals[g0] = |oe|::ExecutionEvidenceGoal {
                     site: |oe|::ExecutionSite { kind: |oe|::SITE_OPERATION, id: 1u64 },
                     obligation_id: 1u64,
@@ -1166,27 +1166,27 @@ public machine test_heapsort_machine_and_seal_orders_reverse()
                     has_proposition: true,
                     proposition_digest: mid * 10u64 + 2u64
                 };
-                fill_rev_machines(machines, sites, goals, idx + 1u64)
+                fill_rev_machines(machines, sites, goals, index + 1u64)
             }
         }
     }
 
     machine fill_rev_seals(
         seals: @mutable [|oe|::ObligationEvidenceSeal],
-        idx: u64
+        index: u64
     )
-        requires seals.length >= 48u64 && idx <= 48u64
-        terminates by 48u64 - idx
+        requires seals.length >= 48u64 && index <= 48u64
+        terminates by 48u64 - index
         reaches none {
-        transition idx < 48u64 {
+        transition index < 48u64 {
             false -> {},
             true -> {
-                let rev: u64 = 47u64 - idx;
+                let rev: u64 = 47u64 - index;
                 let mid: u64 = rev / 2u64 + 1u64;
                 let oid: u64 = rev % 2u64 + 1u64;
                 let fp: u64 = mid * 100u64 + oid;
-                seals[idx] = make_seal(mid, oid, mid * 10u64 + oid, 1u64, 0u64, fp, fp);
-                fill_rev_seals(seals, idx + 1u64)
+                seals[index] = make_seal(mid, oid, mid * 10u64 + oid, 1u64, 0u64, fp, fp);
+                fill_rev_seals(seals, index + 1u64)
             }
         }
     }

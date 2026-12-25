@@ -51,10 +51,10 @@ machine record_decl(
     fields_start: u64,
     fields_len: u64
 ) -> |f|::StructuralTypeDecl {
-    mutable d: |f|::StructuralTypeDecl = empty_decl(id, |f|::SHAPE_RECORD);
-    d.fields_start = fields_start;
-    d.fields_len = fields_len;
-    d
+    mutable declaration: |f|::StructuralTypeDecl = empty_decl(id, |f|::SHAPE_RECORD);
+    declaration.fields_start = fields_start;
+    declaration.fields_len = fields_len;
+    declaration
 }
 
 public machine test_structural_type_positions()
@@ -176,29 +176,45 @@ public machine contains_walks_cycles_and_deep_chain_test()
 
     mutable pending: [u64; 34];
     mutable visited: [bool8; 34];
-    let n: u64 = 34u64;
-    require_true(!|q|::type_contains(@types[..n], @cases[..], @fields[..], 999u64, |q|::Query::Reference, @mutable pending[..], @mutable visited[..]));
-    require_true(!|q|::type_contains(@types[..n], @cases[..], @fields[..], 999u64, |q|::Query::ConcreteReference, @mutable pending[..], @mutable visited[..]));
-    require_true(!|q|::type_contains(@types[..n], @cases[..], @fields[..], 999u64, |q|::Query::BorrowedStorage, @mutable pending[..], @mutable visited[..]));
-    require_true(!|q|::type_contains(@types[..n], @cases[..], @fields[..], 1u64, |q|::Query::Reference, @mutable pending[..], @mutable visited[..]));
-    require_true(|q|::type_contains(@types[..n], @cases[..], @fields[..], 2u64, |q|::Query::Reference, @mutable pending[..], @mutable visited[..]));
-    require_true(!|q|::type_contains(@types[..n], @cases[..], @fields[..], 2u64, |q|::Query::ConcreteReference, @mutable pending[..], @mutable visited[..]));
-    require_true(|q|::type_contains(@types[..n], @cases[..], @fields[..], 2u64, |q|::Query::BorrowedStorage, @mutable pending[..], @mutable visited[..]));
-    require_true(|q|::type_contains(@types[..n], @cases[..], @fields[..], 3u64, |q|::Query::Reference, @mutable pending[..], @mutable visited[..]));
-    require_true(|q|::type_contains(@types[..n], @cases[..], @fields[..], 3u64, |q|::Query::ConcreteReference, @mutable pending[..], @mutable visited[..]));
-    require_true(!|q|::type_contains(@types[..n], @cases[..], @fields[..], 4u64, |q|::Query::Reference, @mutable pending[..], @mutable visited[..]));
-    require_true(!|q|::type_contains(@types[..n], @cases[..], @fields[..], 5u64, |q|::Query::ConcreteReference, @mutable pending[..], @mutable visited[..]));
-    require_true(|q|::type_contains(@types[..n], @cases[..], @fields[..], 6u64, |q|::Query::Reference, @mutable pending[..], @mutable visited[..]));
-    require_true(|q|::type_contains(@types[..n], @cases[..], @fields[..], 6u64, |q|::Query::ConcreteReference, @mutable pending[..], @mutable visited[..]));
-    require_true(!|q|::type_contains(@types[..n], @cases[..], @fields[..], 150u64, |q|::Query::Reference, @mutable pending[..], @mutable visited[..]));
-    require_true(!|q|::type_contains(@types[..n], @cases[..], @fields[..], 150u64, |q|::Query::ConcreteReference, @mutable pending[..], @mutable visited[..]));
-    require_true(!|q|::type_contains(@types[..n], @cases[..], @fields[..], 150u64, |q|::Query::BorrowedStorage, @mutable pending[..], @mutable visited[..]));
-    require_true(|q|::type_contains(@types[..n], @cases[..], @fields[..], 151u64, |q|::Query::Reference, @mutable pending[..], @mutable visited[..]));
-    require_true(|q|::type_contains(@types[..n], @cases[..], @fields[..], 151u64, |q|::Query::ConcreteReference, @mutable pending[..], @mutable visited[..]));
-    require_true(|q|::type_contains(@types[..n], @cases[..], @fields[..], 151u64, |q|::Query::BorrowedStorage, @mutable pending[..], @mutable visited[..]));
-    require_true(!|q|::type_contains(@types[..n], @cases[..], @fields[..], 152u64, |q|::Query::Reference, @mutable pending[..], @mutable visited[..]));
-    require_true(!|q|::type_contains(@types[..n], @cases[..], @fields[..], 153u64, |q|::Query::Reference, @mutable pending[..], @mutable visited[..]));
-    require_true(|q|::type_contains(@types[..n], @cases[..], @fields[..], 153u64, |q|::Query::BorrowedStorage, @mutable pending[..], @mutable visited[..]));
+    let count: u64 = 34u64;
+    require_true(!|q|::type_contains(@types[..count], @cases[..], @fields[..], 999u64, |q|::Query::Reference, @mutable pending[..], @mutable visited[..]));
+    require_true(!|q|::type_contains(
+        @types[..count],
+        @cases[..],
+        @fields[..],
+        999u64,
+        |q|::Query::ConcreteReference,
+        @mutable pending[..],
+        @mutable visited[..]
+    ));
+    require_true(!|q|::type_contains(@types[..count], @cases[..], @fields[..], 999u64, |q|::Query::BorrowedStorage, @mutable pending[..], @mutable visited[..]));
+    require_true(!|q|::type_contains(@types[..count], @cases[..], @fields[..], 1u64, |q|::Query::Reference, @mutable pending[..], @mutable visited[..]));
+    require_true(|q|::type_contains(@types[..count], @cases[..], @fields[..], 2u64, |q|::Query::Reference, @mutable pending[..], @mutable visited[..]));
+    require_true(!|q|::type_contains(@types[..count], @cases[..], @fields[..], 2u64, |q|::Query::ConcreteReference, @mutable pending[..], @mutable visited[..]));
+    require_true(|q|::type_contains(@types[..count], @cases[..], @fields[..], 2u64, |q|::Query::BorrowedStorage, @mutable pending[..], @mutable visited[..]));
+    require_true(|q|::type_contains(@types[..count], @cases[..], @fields[..], 3u64, |q|::Query::Reference, @mutable pending[..], @mutable visited[..]));
+    require_true(|q|::type_contains(@types[..count], @cases[..], @fields[..], 3u64, |q|::Query::ConcreteReference, @mutable pending[..], @mutable visited[..]));
+    require_true(!|q|::type_contains(@types[..count], @cases[..], @fields[..], 4u64, |q|::Query::Reference, @mutable pending[..], @mutable visited[..]));
+    require_true(!|q|::type_contains(@types[..count], @cases[..], @fields[..], 5u64, |q|::Query::ConcreteReference, @mutable pending[..], @mutable visited[..]));
+    require_true(|q|::type_contains(@types[..count], @cases[..], @fields[..], 6u64, |q|::Query::Reference, @mutable pending[..], @mutable visited[..]));
+    require_true(|q|::type_contains(@types[..count], @cases[..], @fields[..], 6u64, |q|::Query::ConcreteReference, @mutable pending[..], @mutable visited[..]));
+    require_true(!|q|::type_contains(@types[..count], @cases[..], @fields[..], 150u64, |q|::Query::Reference, @mutable pending[..], @mutable visited[..]));
+    require_true(!|q|::type_contains(
+        @types[..count],
+        @cases[..],
+        @fields[..],
+        150u64,
+        |q|::Query::ConcreteReference,
+        @mutable pending[..],
+        @mutable visited[..]
+    ));
+    require_true(!|q|::type_contains(@types[..count], @cases[..], @fields[..], 150u64, |q|::Query::BorrowedStorage, @mutable pending[..], @mutable visited[..]));
+    require_true(|q|::type_contains(@types[..count], @cases[..], @fields[..], 151u64, |q|::Query::Reference, @mutable pending[..], @mutable visited[..]));
+    require_true(|q|::type_contains(@types[..count], @cases[..], @fields[..], 151u64, |q|::Query::ConcreteReference, @mutable pending[..], @mutable visited[..]));
+    require_true(|q|::type_contains(@types[..count], @cases[..], @fields[..], 151u64, |q|::Query::BorrowedStorage, @mutable pending[..], @mutable visited[..]));
+    require_true(!|q|::type_contains(@types[..count], @cases[..], @fields[..], 152u64, |q|::Query::Reference, @mutable pending[..], @mutable visited[..]));
+    require_true(!|q|::type_contains(@types[..count], @cases[..], @fields[..], 153u64, |q|::Query::Reference, @mutable pending[..], @mutable visited[..]));
+    require_true(|q|::type_contains(@types[..count], @cases[..], @fields[..], 153u64, |q|::Query::BorrowedStorage, @mutable pending[..], @mutable visited[..]));
 }
 
 public machine field_case_lookup_and_initializer_test()
@@ -399,18 +415,18 @@ public machine atomic_outcomes_and_field_carriers_test()
 
 machine fill_plain_fields_step(
     fields: @mutable [|f|::StructuralFieldDecl],
-    idx: u64,
+    index: u64,
     count: u64,
     child_id: u64
 )
-    requires idx <= count
+    requires index <= count
     requires count <= fields.length
-    terminates by count - idx {
-    transition idx == count {
+    terminates by count - index {
+    transition index == count {
         true -> {},
         false -> {
-            fields[idx] = struct_field(idx + 1u64, 0u32, child_id);
-            fill_plain_fields_step(fields, idx + 1u64, count, child_id)
+            fields[index] = struct_field(index + 1u64, 0u32, child_id);
+            fill_plain_fields_step(fields, index + 1u64, count, child_id)
         }
     }
 }
@@ -418,22 +434,22 @@ machine fill_plain_fields_step(
 machine fill_chain_records_step(
     types: @mutable [|f|::StructuralTypeDecl],
     fields: @mutable [|f|::StructuralFieldDecl],
-    idx: u64,
+    index: u64,
     count: u64
 )
-    requires idx <= count
+    requires index <= count
     requires count < 128u64
     requires count + 1u64 <= types.length
     requires count <= fields.length
-    terminates by count - idx {
-    transition idx == count {
+    terminates by count - index {
+    transition index == count {
         true -> {},
         false -> {
-            let cur_id: u64 = idx + 1u64;
-            let next_id: u64 = idx + 2u64;
-            fields[idx] = struct_field(1u64, 0u32, next_id);
-            types[idx] = record_decl(cur_id, idx, 1u64);
-            fill_chain_records_step(types, fields, idx + 1u64, count)
+            let cur_id: u64 = index + 1u64;
+            let next_id: u64 = index + 2u64;
+            fields[index] = struct_field(1u64, 0u32, next_id);
+            types[index] = record_decl(cur_id, index, 1u64);
+            fill_chain_records_step(types, fields, index + 1u64, count)
         }
     }
 }
@@ -465,14 +481,14 @@ public machine initializer_shape_and_wide_graph_test()
         fields_len: 1u64
     };
 
-    mutable rec: |f|::StructuralTypeDecl = record_decl(10u64, 0u64, 1u64);
-    rec.cases_start = 0u64;
-    rec.cases_len = 1u64;
+    mutable record: |f|::StructuralTypeDecl = record_decl(10u64, 0u64, 1u64);
+    record.cases_start = 0u64;
+    record.cases_len = 1u64;
     // Positive twin: Record with no selected case succeeds.
-    let rec_ok: |q|::InitializerTarget = |q|::structural_initializer_target(rec, @init_cases[..], @init_fields[..], false, 0u64, 0u64, 2u64);
+    let rec_ok: |q|::InitializerTarget = |q|::structural_initializer_target(record, @init_cases[..], @init_fields[..], false, 0u64, 0u64, 2u64);
     // Negative twins: Record with selected case fails for both direct and payload ordinals.
-    let rec_bad_direct: |q|::InitializerTarget = |q|::structural_initializer_target(rec, @init_cases[..], @init_fields[..], true, 50u64, 0u64, 2u64);
-    let rec_bad_payload: |q|::InitializerTarget = |q|::structural_initializer_target(rec, @init_cases[..], @init_fields[..], true, 50u64, 1u64, 4u64);
+    let rec_bad_direct: |q|::InitializerTarget = |q|::structural_initializer_target(record, @init_cases[..], @init_fields[..], true, 50u64, 0u64, 2u64);
+    let rec_bad_payload: |q|::InitializerTarget = |q|::structural_initializer_target(record, @init_cases[..], @init_fields[..], true, 50u64, 1u64, 4u64);
 
     mutable mixed: |f|::StructuralTypeDecl = empty_decl(11u64, |f|::SHAPE_MIXED);
     mixed.fields_start = 0u64;
@@ -609,16 +625,16 @@ public machine test_wired_structural_queries_entrypoints()
 }
 
 machine poison_bools_sq(
-    dst: @mutable [bool8],
-    val: bool8,
-    idx: u64
+    destination: @mutable [bool8],
+    value: bool8,
+    index: u64
 )
-    requires idx <= dst.length
-    terminates by dst.length - idx {
-    transition idx < dst.length {
+    requires index <= destination.length
+    terminates by destination.length - index {
+    transition index < destination.length {
         true -> {
-            dst[idx] = val;
-            poison_bools_sq(dst, val, idx + 1u64)
+            destination[index] = value;
+            poison_bools_sq(destination, value, index + 1u64)
         },
         false -> {}
     }

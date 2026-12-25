@@ -1215,93 +1215,93 @@ public machine test_proof_scope_dense_probe_classification_and_ceiling_owner()
 public machine test_calling_roster_and_visited_type_refs_fast_paths()
     satisfies Stage05PublicationTests::run
     crashes? Trap {
-    let a: [u64; 3] = [10u64, 20u64, 30u64];
+    let left_slice: [u64; 3] = [10u64, 20u64, 30u64];
     let b_ok: [u64; 3] = [10u64, 20u64, 30u64];
     let b_mismatch: [u64; 3] = [10u64, 25u64, 30u64];
     let b_dup: [u64; 3] = [10u64, 10u64, 30u64];
     let b_short: [u64; 2] = [10u64, 20u64];
-    fail_if(|psc|::validate_sorted_signature_rosters(@a[0u64..0u64], @b_ok[0u64..0u64]) != |psc|::ROSTER_OK);
-    fail_if(|psc|::validate_sorted_signature_rosters(@a[..], @b_ok[..]) != |psc|::ROSTER_OK);
-    fail_if(|psc|::validate_sorted_signature_rosters(@a[..], @b_short[..]) != |psc|::ROSTER_ERR_LEN_MISMATCH);
-    fail_if(|psc|::validate_sorted_signature_rosters(@a[..], @b_mismatch[..]) != |psc|::ROSTER_ERR_DUPLICATE_OR_MISMATCH);
+    fail_if(|psc|::validate_sorted_signature_rosters(@left_slice[0u64..0u64], @b_ok[0u64..0u64]) != |psc|::ROSTER_OK);
+    fail_if(|psc|::validate_sorted_signature_rosters(@left_slice[..], @b_ok[..]) != |psc|::ROSTER_OK);
+    fail_if(|psc|::validate_sorted_signature_rosters(@left_slice[..], @b_short[..]) != |psc|::ROSTER_ERR_LEN_MISMATCH);
+    fail_if(|psc|::validate_sorted_signature_rosters(@left_slice[..], @b_mismatch[..]) != |psc|::ROSTER_ERR_DUPLICATE_OR_MISMATCH);
     fail_if(|psc|::validate_sorted_signature_rosters(@b_dup[..], @b_dup[..]) != |psc|::ROSTER_ERR_DUPLICATE_OR_MISMATCH);
 
     mutable visited: [u64; 48] = [
         0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64,
         0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64
     ];
-    let e: u64 = |psc|::VISITED_EMPTY_SLOT;
+    let entry: u64 = |psc|::VISITED_EMPTY_SLOT;
     mutable slots: [u64; 64] = [
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e
+        entry,
+        entry,
+        entry,
+        entry,
+        entry,
+        entry,
+        entry,
+        entry,
+        entry,
+        entry,
+        entry,
+        entry,
+        entry,
+        entry,
+        entry,
+        entry,
+        entry,
+        entry,
+        entry,
+        entry,
+        entry,
+        entry,
+        entry,
+        entry,
+        entry,
+        entry,
+        entry,
+        entry,
+        entry,
+        entry,
+        entry,
+        entry,
+        entry,
+        entry,
+        entry,
+        entry,
+        entry,
+        entry,
+        entry,
+        entry,
+        entry,
+        entry,
+        entry,
+        entry,
+        entry,
+        entry,
+        entry,
+        entry,
+        entry,
+        entry,
+        entry,
+        entry,
+        entry,
+        entry,
+        entry,
+        entry,
+        entry,
+        entry,
+        entry,
+        entry,
+        entry,
+        entry,
+        entry,
+        entry
     ];
     mutable set: |psc|::VisitedTypeRefSet = |psc|::new_visited_type_ref_set();
-    let r0: |psc|::VisitedInsertResult = |psc|::insert_visited_type_ref(@mutable set, @mutable visited[..], @mutable slots[..], 10u64);
-    fail_if(r0.status != |psc|::VISITED_NEW_INLINE || r0.new_count != 1u64);
-    let r1: |psc|::VisitedInsertResult = |psc|::insert_visited_type_ref(@mutable set, @mutable visited[..], @mutable slots[..], 30u64);
-    fail_if(r1.status != |psc|::VISITED_NEW_INLINE || r1.new_count != 2u64);
+    let first_value: |psc|::VisitedInsertResult = |psc|::insert_visited_type_ref(@mutable set, @mutable visited[..], @mutable slots[..], 10u64);
+    fail_if(first_value.status != |psc|::VISITED_NEW_INLINE || first_value.new_count != 1u64);
+    let second_value: |psc|::VisitedInsertResult = |psc|::insert_visited_type_ref(@mutable set, @mutable visited[..], @mutable slots[..], 30u64);
+    fail_if(second_value.status != |psc|::VISITED_NEW_INLINE || second_value.new_count != 2u64);
     let r2: |psc|::VisitedInsertResult = |psc|::insert_visited_type_ref(@mutable set, @mutable visited[..], @mutable slots[..], 30u64);
     fail_if(r2.status != |psc|::VISITED_ALREADY_SEEN || r2.new_count != 2u64);
     let r3: |psc|::VisitedInsertResult = |psc|::insert_visited_type_ref(@mutable set, @mutable visited[..], @mutable slots[..], 20u64);
@@ -1468,138 +1468,138 @@ public machine test_service_map_open_index_inline_and_spill()
         empty_binding,
         empty_binding
     ];
-    let e: u64 = |rch|::SERVICE_LOOKUP_EMPTY_SLOT;
+    let entry: u64 = |rch|::SERVICE_LOOKUP_EMPTY_SLOT;
     mutable applied_slots: [u64; 64] = [
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e
+        entry,
+        entry,
+        entry,
+        entry,
+        entry,
+        entry,
+        entry,
+        entry,
+        entry,
+        entry,
+        entry,
+        entry,
+        entry,
+        entry,
+        entry,
+        entry,
+        entry,
+        entry,
+        entry,
+        entry,
+        entry,
+        entry,
+        entry,
+        entry,
+        entry,
+        entry,
+        entry,
+        entry,
+        entry,
+        entry,
+        entry,
+        entry,
+        entry,
+        entry,
+        entry,
+        entry,
+        entry,
+        entry,
+        entry,
+        entry,
+        entry,
+        entry,
+        entry,
+        entry,
+        entry,
+        entry,
+        entry,
+        entry,
+        entry,
+        entry,
+        entry,
+        entry,
+        entry,
+        entry,
+        entry,
+        entry,
+        entry,
+        entry,
+        entry,
+        entry,
+        entry,
+        entry,
+        entry,
+        entry
     ];
     mutable binding_slots: [u64; 64] = [
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e
+        entry,
+        entry,
+        entry,
+        entry,
+        entry,
+        entry,
+        entry,
+        entry,
+        entry,
+        entry,
+        entry,
+        entry,
+        entry,
+        entry,
+        entry,
+        entry,
+        entry,
+        entry,
+        entry,
+        entry,
+        entry,
+        entry,
+        entry,
+        entry,
+        entry,
+        entry,
+        entry,
+        entry,
+        entry,
+        entry,
+        entry,
+        entry,
+        entry,
+        entry,
+        entry,
+        entry,
+        entry,
+        entry,
+        entry,
+        entry,
+        entry,
+        entry,
+        entry,
+        entry,
+        entry,
+        entry,
+        entry,
+        entry,
+        entry,
+        entry,
+        entry,
+        entry,
+        entry,
+        entry,
+        entry,
+        entry,
+        entry,
+        entry,
+        entry,
+        entry,
+        entry,
+        entry,
+        entry,
+        entry
     ];
 
     _ = fill_service_bindings_step(0u64, 24u64, @mutable applied[..], @mutable bindings[..]);
@@ -1897,12 +1897,12 @@ public machine test_closed_call_csr_and_policy_sig_buckets()
         |rch|::POLICY_SIG_BUCKET_EMPTY
     ];
     mutable nodes: [|rch|::PolicySigNode; 4] = zero_value::<[|rch|::PolicySigNode; 4]>();
-    let p0: |rch|::PolicySigPushOut = |rch|::policy_sig_bucket_push(@mutable heads[..], @mutable nodes[..], 0u64, 1u64, 5u64);
-    let p1: |rch|::PolicySigPushOut = |rch|::policy_sig_bucket_push(@mutable heads[..], @mutable nodes[..], p0.next_len, 1u64, 1u64);
-    let p2: |rch|::PolicySigPushOut = |rch|::policy_sig_bucket_push(@mutable heads[..], @mutable nodes[..], p1.next_len, 1u64, 5u64);
+    let first_param: |rch|::PolicySigPushOut = |rch|::policy_sig_bucket_push(@mutable heads[..], @mutable nodes[..], 0u64, 1u64, 5u64);
+    let second_param: |rch|::PolicySigPushOut = |rch|::policy_sig_bucket_push(@mutable heads[..], @mutable nodes[..], first_param.next_len, 1u64, 1u64);
+    let p2: |rch|::PolicySigPushOut = |rch|::policy_sig_bucket_push(@mutable heads[..], @mutable nodes[..], second_param.next_len, 1u64, 5u64);
     let p3: |rch|::PolicySigPushOut = |rch|::policy_sig_bucket_push(@mutable heads[..], @mutable nodes[..], p2.next_len, 2u64, 3u64);
     let p_full: |rch|::PolicySigPushOut = |rch|::policy_sig_bucket_push(@mutable heads[..], @mutable nodes[..], p3.next_len, 0u64, 9u64);
-    fail_if(!p0.ok || !p1.ok || !p2.ok || !p3.ok || p_full.ok);
+    fail_if(!first_param.ok || !second_param.ok || !p2.ok || !p3.ok || p_full.ok);
 
     mutable out: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
     let n0: u64 = |rch|::policy_sig_bucket_collect_sorted_dedup(@heads[..], @nodes[..], p3.next_len, 0u64, @mutable out[..]);
@@ -1977,58 +1977,58 @@ public machine test_boundary_trait_invokes_validation_and_propagation()
 
 machine fill_claim_chain(
     edges: @mutable [|clm|::ClaimTypeEdge],
-    idx: u64,
+    index: u64,
     edge_count: u64
 )
-    requires edge_count <= edges.length && idx <= edge_count
-    terminates by edge_count - idx {
-    transition idx < edge_count {
+    requires edge_count <= edges.length && index <= edge_count
+    terminates by edge_count - index {
+    transition index < edge_count {
         false -> {},
         true -> {
-            edges[idx] = |clm|::ClaimTypeEdge { child_slot: idx + 1u64, parent_slot: idx };
-            fill_claim_chain(edges, idx + 1u64, edge_count)
+            edges[index] = |clm|::ClaimTypeEdge { child_slot: index + 1u64, parent_slot: index };
+            fill_claim_chain(edges, index + 1u64, edge_count)
         }
     }
 }
 
 machine fill_provenance_chain(
     nodes: @mutable [|psc|::ProvenanceNode],
-    idx: u64,
+    index: u64,
     count: u64
 )
-    requires count <= 100u64 && count <= nodes.length && idx <= count
-    terminates by count - idx {
-    transition idx < count {
+    requires count <= 100u64 && count <= nodes.length && index <= count
+    terminates by count - index {
+    transition index < count {
         false -> {},
         true -> {
-            let is_root: bool8 = idx == 0u64;
+            let is_root: bool8 = index == 0u64;
             let parent: u32 = match is_root {
                 true -> 0u32,
-                false -> (idx - 1u64) as u32
+                false -> (index - 1u64) as u32
             };
-            nodes[idx] = |psc|::ProvenanceNode {
+            nodes[index] = |psc|::ProvenanceNode {
                 valid: true,
                 has_authored_row: is_root,
                 has_template: !is_root,
                 template_index: parent
             };
-            fill_provenance_chain(nodes, idx + 1u64, count)
+            fill_provenance_chain(nodes, index + 1u64, count)
         }
     }
 }
 
 machine dirty_pub_bools(
-    buf: @mutable [bool8],
-    val: bool8,
-    idx: u64
+    buffer: @mutable [bool8],
+    value: bool8,
+    index: u64
 )
-    requires idx <= buf.length
-    terminates by buf.length - idx {
-    transition idx < buf.length {
+    requires index <= buffer.length
+    terminates by buffer.length - index {
+    transition index < buffer.length {
         false -> {},
         true -> {
-            buf[idx] = val;
-            dirty_pub_bools(buf, val, idx + 1u64)
+            buffer[index] = value;
+            dirty_pub_bools(buffer, value, index + 1u64)
         }
     }
 }
@@ -2098,21 +2098,21 @@ public machine test_reach_heapsort_union_unsorted_closure_and_policy_sig_compact
     satisfies Stage05PublicationTests::run
     crashes? Trap {
     // 1. sorted_union_u64 with 40 reverse-ordered unique items + duplicates inside an exact 40-slot destination.
-    mutable dst: [u64; 40] = zero_value::<[u64; 40]>();
-    mutable src: [u64; 80] = zero_value::<[u64; 80]>();
-    seed_reverse_dup_u64(@mutable src[..], 0u64, 40u64);
-    let u_ok: |rch|::UnionResult = |rch|::sorted_union_u64(@mutable dst[..], 0u64, @src[..], 0u64, 80u64);
+    mutable destination: [u64; 40] = zero_value::<[u64; 40]>();
+    mutable source: [u64; 80] = zero_value::<[u64; 80]>();
+    seed_reverse_dup_u64(@mutable source[..], 0u64, 40u64);
+    let u_ok: |rch|::UnionResult = |rch|::sorted_union_u64(@mutable destination[..], 0u64, @source[..], 0u64, 80u64);
     fail_if(u_ok.status != |rch|::REACH_OK || u_ok.count != 40u64);
-    check_seq_from_100(@dst[..], 0u64, 40u64);
+    check_seq_from_100(@destination[..], 0u64, 40u64);
 
     // Absorbing duplicates into a full buffer succeeds, while a genuinely missing item fails closed with REACH_CAPACITY and leaves dst sorted.
     let dup_only: [u64; 2] = [100u64, 139u64];
-    let u_dup: |rch|::UnionResult = |rch|::sorted_union_u64(@mutable dst[..], 40u64, @dup_only[..], 0u64, 2u64);
+    let u_dup: |rch|::UnionResult = |rch|::sorted_union_u64(@mutable destination[..], 40u64, @dup_only[..], 0u64, 2u64);
     fail_if(u_dup.status != |rch|::REACH_OK || u_dup.count != 40u64);
     let extra_one: [u64; 2] = [120u64, 999u64];
-    let u_cap: |rch|::UnionResult = |rch|::sorted_union_u64(@mutable dst[..], 40u64, @extra_one[..], 0u64, 2u64);
+    let u_cap: |rch|::UnionResult = |rch|::sorted_union_u64(@mutable destination[..], 40u64, @extra_one[..], 0u64, 2u64);
     fail_if(u_cap.status != |rch|::REACH_CAPACITY || u_cap.count != 40u64);
-    check_seq_from_100(@dst[..], 0u64, 40u64);
+    check_seq_from_100(@destination[..], 0u64, 40u64);
 
     // 2. compute_source_closure with 32 reverse-ordered ServiceNodeDefs -> published strictly ascending.
     mutable defs: [|rch|::ServiceNodeDef; 32] = zero_value::<[|rch|::ServiceNodeDef; 32]>();
@@ -2144,36 +2144,36 @@ public machine test_reach_heapsort_union_unsorted_closure_and_policy_sig_compact
     check_seq_from_100(@sig_out[..], 0u64, 20u64);
 
     machine seed_reverse_dup_u64(
-        buf: @mutable [u64],
-        i: u64,
-        n: u64
+        buffer: @mutable [u64],
+        index: u64,
+        count: u64
     )
-        requires n <= 40u64 && i <= n && buf.length >= 80u64
-        terminates by n - i {
-        transition i < n {
+        requires count <= 40u64 && index <= count && buffer.length >= 80u64
+        terminates by count - index {
+        transition index < count {
             false -> {},
             true -> {
-                let v: u64 = 139u64 - i;
-                buf[i * 2u64] = v;
-                buf[i * 2u64 + 1u64] = v;
-                seed_reverse_dup_u64(buf, i + 1u64, n)
+                let value: u64 = 139u64 - index;
+                buffer[index * 2u64] = value;
+                buffer[index * 2u64 + 1u64] = value;
+                seed_reverse_dup_u64(buffer, index + 1u64, count)
             }
         }
     }
 
     machine check_seq_from_100(
-        buf: @[u64],
-        i: u64,
-        n: u64
+        buffer: @[u64],
+        index: u64,
+        count: u64
     )
-        requires n <= buf.length && n <= 40u64 && i <= n
+        requires count <= buffer.length && count <= 40u64 && index <= count
         crashes? Trap
-        terminates by n - i {
-        transition i < n {
+        terminates by count - index {
+        transition index < count {
             false -> {},
             true -> {
-                fail_if(buf[i] != 100u64 + i);
-                check_seq_from_100(buf, i + 1u64, n)
+                fail_if(buffer[index] != 100u64 + index);
+                check_seq_from_100(buffer, index + 1u64, count)
             }
         }
     }
@@ -2181,30 +2181,30 @@ public machine test_reach_heapsort_union_unsorted_closure_and_policy_sig_compact
     machine seed_reverse_service_chain(
         defs_buf: @mutable [|rch|::ServiceNodeDef],
         parents_buf: @mutable [u64],
-        i: u64,
-        n: u64
+        index: u64,
+        count: u64
     )
-        requires n <= 32u64 && i <= n && defs_buf.length >= 32u64 && parents_buf.length >= 32u64
-        terminates by n - i {
-        transition i < n {
+        requires count <= 32u64 && index <= count && defs_buf.length >= 32u64 && parents_buf.length >= 32u64
+        terminates by count - index {
+        transition index < count {
             false -> {},
             true -> {
                 // Service IDs stored in reverse order 131, 130, ..., 100; each points to id - 1 except 100.
-                let id: u64 = 131u64 - i;
+                let id: u64 = 131u64 - index;
                 let has_parent: bool8 = id > 100u64;
-                parents_buf[i] = match has_parent {
+                parents_buf[index] = match has_parent {
                     true -> id - 1u64,
                     false -> 0u64
                 };
-                defs_buf[i] = |rch|::ServiceNodeDef {
+                defs_buf[index] = |rch|::ServiceNodeDef {
                     id: id,
-                    parent_start: i,
+                    parent_start: index,
                     parent_count: match has_parent {
                         true -> 1u64,
                         false -> 0u64
                     }
                 };
-                seed_reverse_service_chain(defs_buf, parents_buf, i + 1u64, n)
+                seed_reverse_service_chain(defs_buf, parents_buf, index + 1u64, count)
             }
         }
     }
@@ -2212,23 +2212,23 @@ public machine test_reach_heapsort_union_unsorted_closure_and_policy_sig_compact
     machine push_reverse_dup_policy_sigs(
         heads_buf: @mutable [u32],
         nodes_buf: @mutable [|rch|::PolicySigNode],
-        cur: u64,
-        i: u64,
-        n: u64
+        current: u64,
+        index: u64,
+        count: u64
     ) -> u64
-        requires n <= 20u64 && i <= n && heads_buf.length >= 1u64 && nodes_buf.length >= 40u64 && cur <= nodes_buf.length
+        requires count <= 20u64 && index <= count && heads_buf.length >= 1u64 && nodes_buf.length >= 40u64 && current <= nodes_buf.length
         ensures result <= nodes_buf.length
         crashes? Trap
-        terminates by n - i {
-        transition i < n {
-            false -> cur,
+        terminates by count - index {
+        transition index < count {
+            false -> current,
             true -> {
-                let id: u64 = 119u64 - i;
-                let r1: |rch|::PolicySigPushOut = |rch|::policy_sig_bucket_push(heads_buf, nodes_buf, cur, 0u64, id);
-                fail_if(!r1.ok);
-                let r2: |rch|::PolicySigPushOut = |rch|::policy_sig_bucket_push(heads_buf, nodes_buf, r1.next_len, 0u64, id);
+                let id: u64 = 119u64 - index;
+                let second_value: |rch|::PolicySigPushOut = |rch|::policy_sig_bucket_push(heads_buf, nodes_buf, current, 0u64, id);
+                fail_if(!second_value.ok);
+                let r2: |rch|::PolicySigPushOut = |rch|::policy_sig_bucket_push(heads_buf, nodes_buf, second_value.next_len, 0u64, id);
                 fail_if(!r2.ok);
-                push_reverse_dup_policy_sigs(heads_buf, nodes_buf, r2.next_len, i + 1u64, n)
+                push_reverse_dup_policy_sigs(heads_buf, nodes_buf, r2.next_len, index + 1u64, count)
             }
         }
     }

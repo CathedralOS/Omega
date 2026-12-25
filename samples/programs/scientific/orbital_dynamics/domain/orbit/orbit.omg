@@ -79,9 +79,9 @@ public machine step(
         dy: f64,
         fraction: f64
     ) {
-        let x: f64 = orbit.x + fraction * dx;
-        let y: f64 = orbit.y + fraction * dy;
-        transition x * x + y * y <= 0.000000000001 {
+        let first_value: f64 = orbit.x + fraction * dx;
+        let second_value: f64 = orbit.y + fraction * dy;
+        transition first_value * first_value + second_value * second_value <= 0.000000000001 {
             true -> collision(orbit),
             false -> finish(orbit, half_vx, half_vy, dx, dy)
         }
@@ -94,11 +94,11 @@ public machine step(
         dx: f64,
         dy: f64
     ) {
-        let x: f64 = orbit.x + dx;
-        let y: f64 = orbit.y + dy;
-        let radius_squared: f64 = x * x + y * y;
+        let first_value: f64 = orbit.x + dx;
+        let second_value: f64 = orbit.y + dy;
+        let radius_squared: f64 = first_value * first_value + second_value * second_value;
         transition radius_squared > 0.000000000001 {
-            true -> kick(orbit, half_vx, half_vy, x, y, radius_squared),
+            true -> kick(orbit, half_vx, half_vy, first_value, second_value, radius_squared),
             false -> collision(orbit)
         }
     }
@@ -107,16 +107,16 @@ public machine step(
         orbit: @mutable Orbit,
         half_vx: f64,
         half_vy: f64,
-        x: f64,
-        y: f64,
+        first_value: f64,
+        second_value: f64,
         radius_squared: f64
     ) {
         let radius: f64 = |float_operations|::F64::square_root(radius_squared);
         let factor: f64 = (0.0 - orbit.parameter) / (radius_squared * radius);
-        orbit.x = x;
-        orbit.y = y;
-        orbit.vx = half_vx + 0.5 * orbit.timestep * factor * x;
-        orbit.vy = half_vy + 0.5 * orbit.timestep * factor * y;
+        orbit.x = first_value;
+        orbit.y = second_value;
+        orbit.vx = half_vx + 0.5 * orbit.timestep * factor * first_value;
+        orbit.vy = half_vy + 0.5 * orbit.timestep * factor * second_value;
         diagnostics(orbit);
         transition orbit.previous_radial < 0.0 && orbit.radial >= 0.0 {
             true -> event(orbit),

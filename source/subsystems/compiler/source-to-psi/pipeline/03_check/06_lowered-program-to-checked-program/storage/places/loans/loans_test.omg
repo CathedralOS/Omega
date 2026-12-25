@@ -588,6 +588,6 @@ public machine test_empty_loan_records_and_access()
     assert_true(!|conf|::access_is_exclusive(|conf|::REF_SHARED));
     let sel: |lv|::IndexSelectorSpec = |lv|::empty_index_selector();
     assert_true(sel.selector_kind == |lv|::SELECTOR_FIXED && sel.selector_value == 0u64);
-    let rec: |sf|::FormedLoanRecord = |sf|::empty_formed_loan_record();
-    assert_true(rec.obligation == 0u64 && !rec.has_invocation);
+    let record: |sf|::FormedLoanRecord = |sf|::empty_formed_loan_record();
+    assert_true(record.obligation == 0u64 && !record.has_invocation);
 }

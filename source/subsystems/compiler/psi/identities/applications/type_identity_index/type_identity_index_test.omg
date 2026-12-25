@@ -54,8 +54,8 @@ public machine test_match_patterns_and_static_applications()
     satisfies TypeIdentityIndexTests::run
     crashes? Trap {
     // Match with multiple subjects, destructure, guarded, components, wildcard, and proof selectors.
-    let m: @[u8] = "match(subjects(const-name(a),const-name(b)),arm(components(destructure(const-name(Pair),fields(field(name(x),bind),field(name(y),equal(integer(1)))),rest(closed),no-guard,proof-selectors(proof-selector(field(x),binding(b0)))),guarded(wildcard,boolean(true))),integer(10)),arm(wildcard,integer(0)))";
-    require_true(|tii|::parse_index_expression(m).status == |tii|::ERR_OK);
+    let mask: @[u8] = "match(subjects(const-name(a),const-name(b)),arm(components(destructure(const-name(Pair),fields(field(name(x),bind),field(name(y),equal(integer(1)))),rest(closed),no-guard,proof-selectors(proof-selector(field(x),binding(b0)))),guarded(wildcard,boolean(true))),integer(10)),arm(wildcard,integer(0)))";
+    require_true(|tii|::parse_index_expression(mask).status == |tii|::ERR_OK);
 
     // Static application parses head expression, lifetimes, and nested static arguments and counts ordinals.
     let sa: |tii|::ParseResult = |tii|::parse_static_argument("static-application(const-name(fn_ref),lifetime(r0),named(name(u64)),integer(4))");

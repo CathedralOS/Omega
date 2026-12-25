@@ -455,8 +455,8 @@ machine single_provider_edge_status(
     ];
     let providers: [|s_orig|::ProviderPair; 1] = [|s_orig|::ProviderPair { boundary_id: query_boundary_id, machine_id: query_machine_id }];
     mutable out: [|s_orig|::ProofEdge; 1];
-    let res: |s_orig|::EdgeBuildResult = |s_orig|::proof_provider_edges(@bindings[..], @providers[..], @mutable out[..]);
-    res.error
+    let outcome: |s_orig|::EdgeBuildResult = |s_orig|::proof_provider_edges(@bindings[..], @providers[..], @mutable out[..]);
+    outcome.error
 }
 
 machine float_source_matches_empty(
@@ -526,46 +526,46 @@ public machine test_scalar_observation_dependencies()
 }
 
 machine fill_apps_unbounded(
-    buf: @mutable [|so|::ScalarApplicationEntry],
-    idx: u64
+    buffer: @mutable [|so|::ScalarApplicationEntry],
+    index: u64
 )
-    requires idx <= buf.length
-    requires buf.length <= 1000u64
-    terminates by buf.length - idx {
-    transition (idx == buf.length) {
+    requires index <= buffer.length
+    requires buffer.length <= 1000u64
+    terminates by buffer.length - index {
+    transition (index == buffer.length) {
         true -> {},
         false -> {
-            let meas: u8 = match idx == 14u64 {
+            let meas: u8 = match index == 14u64 {
                 true -> |so|::LAYOUT_ALIGNMENT,
                 false -> |so|::LAYOUT_SIZE
             };
-            buf[idx] = |so|::ScalarApplicationEntry {
-                application_id: 100u64 + idx,
-                subject_type_id: 500u64 + idx,
+            buffer[index] = |so|::ScalarApplicationEntry {
+                application_id: 100u64 + index,
+                subject_type_id: 500u64 + index,
                 measurement: meas,
                 carrier: |so|::u64_scalar()
             };
-            fill_apps_unbounded(buf, idx + 1u64)
+            fill_apps_unbounded(buffer, index + 1u64)
         }
     }
 }
 
 machine fill_move_chain(
-    buf: @mutable [|so|::PlaceProducer],
-    idx: u64
+    buffer: @mutable [|so|::PlaceProducer],
+    index: u64
 )
-    requires idx <= buf.length
-    requires buf.length <= 1000u64
-    terminates by buf.length - idx {
-    transition (idx == buf.length) {
+    requires index <= buffer.length
+    requires buffer.length <= 1000u64
+    terminates by buffer.length - index {
+    transition (index == buffer.length) {
         true -> {},
         false -> {
-            let op: |so|::Producer = match idx == 0u64 {
+            let op_entry: |so|::Producer = match index == 0u64 {
                 true -> |so|::Producer::FreshInline { base_alignment: 32u64 },
-                false -> |so|::Producer::Move { source: whole(idx) }
+                false -> |so|::Producer::Move { source: whole(index) }
             };
-            buf[idx] = |so|::PlaceProducer { place_id: idx + 1u64, operation: op };
-            fill_move_chain(buf, idx + 1u64)
+            buffer[index] = |so|::PlaceProducer { place_id: index + 1u64, operation: op_entry };
+            fill_move_chain(buffer, index + 1u64)
         }
     }
 }
@@ -574,14 +574,14 @@ machine fill_deep_record_chain(
     types: @mutable [|so|::TypeDecl],
     fields: @mutable [|so|::FieldDecl],
     path: @mutable [|so|::ReadProjection],
-    idx: u64
+    index: u64
 )
     requires types.length == 14u64
     requires fields.length == 13u64
     requires path.length == 12u64
-    requires idx <= 12u64
-    terminates by 12u64 - idx {
-    transition (idx == 12u64) {
+    requires index <= 12u64
+    terminates by 12u64 - index {
+    transition (index == 12u64) {
         true -> {
             types[12u64] = |so|::TypeDecl {
                 type_id: 13u64,
@@ -614,8 +614,8 @@ machine fill_deep_record_chain(
             fields[12u64] = empty_field();
         },
         false -> {
-            types[idx] = |so|::TypeDecl {
-                type_id: idx + 1u64,
+            types[index] = |so|::TypeDecl {
+                type_id: index + 1u64,
                 shape: |so|::SHAPE_RECORD,
                 scalar: |so|::u64_scalar(),
                 element_type_id: 0u64,
@@ -628,25 +628,25 @@ machine fill_deep_record_chain(
                 has_alignment_cap: true,
                 alignment_cap: 8u64
             };
-            fields[idx] = |so|::FieldDecl {
-                owner_type_id: idx + 1u64,
+            fields[index] = |so|::FieldDecl {
+                owner_type_id: index + 1u64,
                 case_id: 0u64,
-                field_id: 10u64 + idx,
+                field_id: 10u64 + index,
                 is_erased: false,
                 kind: |so|::FIELD_STRUCTURAL,
                 scalar: |so|::u64_scalar(),
-                child_type_id: idx + 2u64,
+                child_type_id: index + 2u64,
                 byte_carrier: |so|::CARRIER_OWNED,
                 byte_access: |so|::ACCESS_OWNED,
                 byte_capacity: 0u64
             };
-            path[idx] = |so|::ReadProjection {
+            path[index] = |so|::ReadProjection {
                 kind: |so|::PROJ_STATIC_FIELD,
-                target_id: 10u64 + idx,
+                target_id: 10u64 + index,
                 index_is_valid_integer: false,
                 index_is_address: false
             };
-            fill_deep_record_chain(types, fields, path, idx + 1u64)
+            fill_deep_record_chain(types, fields, path, index + 1u64)
         }
     }
 }

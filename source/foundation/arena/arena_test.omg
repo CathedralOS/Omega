@@ -244,8 +244,8 @@ public machine test_handle_set_inline_spill_and_unique_order(
         |h|::handle_invalid(),
         |h|::handle_from_parts(7u32, 2u32)
     ];
-    let n: |hs|::HandleCountResult = |hs|::unique_handles_in_order(@mutable bufs.hset_b, @seq[..], @mutable bufs.unique_out[..]);
-    require_true(n.ok && n.count == 4u64);
+    let total_count: |hs|::HandleCountResult = |hs|::unique_handles_in_order(@mutable bufs.hset_b, @seq[..], @mutable bufs.unique_out[..]);
+    require_true(total_count.ok && total_count.count == 4u64);
     require_true(|h|::handle_eq(bufs.unique_out[0u64], |h|::handle_from_parts(8u32, 1u32)));
     require_true(|h|::handle_eq(bufs.unique_out[1u64], |h|::handle_from_parts(7u32, 2u32)));
     require_true(|h|::handle_eq(bufs.unique_out[2u64], |h|::handle_from_parts(7u32, 1u32)));
@@ -273,16 +273,16 @@ public machine test_handle_set_inline_spill_and_unique_order(
 
     machine insert_range_rev(
         set: @mutable |hs|::HandleSet,
-        rem: u32,
+        remaining: u32,
         generation: u32
     )
         crashes? Trap
-        terminates by rem {
-        transition rem > 0u32 {
+        terminates by remaining {
+        transition remaining > 0u32 {
             true -> {
-                let inserted: |hs|::HandleInsertResult = |hs|::hset_insert(set, |h|::handle_from_parts(rem, generation));
+                let inserted: |hs|::HandleInsertResult = |hs|::hset_insert(set, |h|::handle_from_parts(remaining, generation));
                 require_true(inserted.ok && inserted.inserted);
-                insert_range_rev(set, rem - 1u32, generation)
+                insert_range_rev(set, remaining - 1u32, generation)
             },
             _ -> {}
         }
@@ -578,16 +578,16 @@ public machine test_id_table_id_set_and_index_hasher(
 
     machine fill_sparse_cap(
         set: @mutable |idt|::IdSet,
-        i: u64
+        index: u64
     )
-        requires i <= |idt|::IDSET_OVERFLOW_CAP
-        terminates by |idt|::IDSET_OVERFLOW_CAP - i
+        requires index <= |idt|::IDSET_OVERFLOW_CAP
+        terminates by |idt|::IDSET_OVERFLOW_CAP - index
         crashes? Trap {
-        transition i < |idt|::IDSET_OVERFLOW_CAP {
+        transition index < |idt|::IDSET_OVERFLOW_CAP {
             true -> {
-                let res: |idt|::IdSetInsertResult = |idt|::idset_insert(set, |idt|::IDSET_DENSE_BIT_LIMIT + i);
-                require_true(res.ok && res.inserted);
-                fill_sparse_cap(set, i + 1u64)
+                let outcome: |idt|::IdSetInsertResult = |idt|::idset_insert(set, |idt|::IDSET_DENSE_BIT_LIMIT + index);
+                require_true(outcome.ok && outcome.inserted);
+                fill_sparse_cap(set, index + 1u64)
             },
             _ -> {}
         }
@@ -683,16 +683,16 @@ public machine test_normalized_identity_set(
     }
 
     machine fill_u64_seq(
-        buf: @mutable [u64],
+        buffer: @mutable [u64],
         cursor: u64,
         limit: u64
     )
-        requires cursor <= limit && limit <= buf.length && limit <= 1000u64
+        requires cursor <= limit && limit <= buffer.length && limit <= 1000u64
         terminates by limit - cursor {
         transition cursor < limit {
             true -> {
-                buf[cursor] = cursor + 1000u64;
-                fill_u64_seq(buf, cursor + 1u64, limit)
+                buffer[cursor] = cursor + 1000u64;
+                fill_u64_seq(buffer, cursor + 1u64, limit)
             },
             _ -> {}
         }
@@ -778,12 +778,12 @@ public machine test_ordered_root_arena(
     |ord|::ordered_roots_init(@mutable bufs.ordered);
     require_true(|ord|::ordered_roots_is_empty(@bufs.ordered));
 
-    let r0: |h|::OptHandle = |ord|::ordered_roots_push(@mutable bufs.ordered);
-    let r1: |h|::OptHandle = |ord|::ordered_roots_push(@mutable bufs.ordered);
+    let first_value: |h|::OptHandle = |ord|::ordered_roots_push(@mutable bufs.ordered);
+    let second_value: |h|::OptHandle = |ord|::ordered_roots_push(@mutable bufs.ordered);
     let r2: |h|::OptHandle = |ord|::ordered_roots_push(@mutable bufs.ordered);
-    require_true(r0.some && r1.some && r2.some);
+    require_true(first_value.some && second_value.some && r2.some);
     require_true(|ord|::ordered_roots_len(@bufs.ordered) == 3u64);
-    require_true(|ord|::ordered_roots_contains(@bufs.ordered, r1.handle));
+    require_true(|ord|::ordered_roots_contains(@bufs.ordered, second_value.handle));
     require_true(|ord|::ordered_roots_validate(@bufs.ordered, @mutable bufs.hset_a));
 
     // Retaining all roots does not bump revision.
@@ -797,10 +797,10 @@ public machine test_ordered_root_arena(
     require_true(|ord|::ordered_roots_retain_flags(@mutable bufs.ordered, @keep_ends[..]) == 2u64);
     require_true(|ord|::ordered_roots_revision(@bufs.ordered) != rev_before);
     require_true(|ord|::ordered_roots_retained_count(@bufs.ordered) == 3u64);
-    require_true(!|ord|::ordered_roots_contains(@bufs.ordered, r1.handle));
+    require_true(!|ord|::ordered_roots_contains(@bufs.ordered, second_value.handle));
     let g0: |h|::OptHandle = |ord|::ordered_roots_get(@bufs.ordered, 0u64);
     let g1: |h|::OptHandle = |ord|::ordered_roots_get(@bufs.ordered, 1u64);
-    require_true(g0.some && |h|::handle_eq(g0.handle, r0.handle));
+    require_true(g0.some && |h|::handle_eq(g0.handle, first_value.handle));
     require_true(g1.some && |h|::handle_eq(g1.handle, r2.handle));
     // Strictly ascending root rosters validate without touching `seen`.
     |hs|::hset_reset(@mutable bufs.hset_a);
@@ -811,39 +811,39 @@ public machine test_ordered_root_arena(
 
     // Out-of-order valid roster ([r2, r0]) falls back to HandleSet and validates cleanly.
     bufs.ordered.roots[0] = r2.handle;
-    bufs.ordered.roots[1] = r0.handle;
+    bufs.ordered.roots[1] = first_value.handle;
     require_true(|ord|::ordered_roots_validate(@bufs.ordered, @mutable bufs.hset_a));
     require_true(bufs.hset_a.len == 2u64);
 
     // Duplicate root and out-of-range root_len must fail validation.
     bufs.ordered.roots[1] = r2.handle;
     require_true(!|ord|::ordered_roots_validate(@bufs.ordered, @mutable bufs.hset_a));
-    bufs.ordered.roots[1] = r0.handle;
+    bufs.ordered.roots[1] = first_value.handle;
     bufs.ordered.root_len = |sa|::ARENA_MAX_SLOTS + 1u64;
     require_true(!|ord|::ordered_roots_validate(@bufs.ordered, @mutable bufs.hset_a));
 
     // Prefix-truncation fast path (0 moved handles) and first/last endpoints.
     |ord|::ordered_roots_init(@mutable bufs.ordered);
-    let p0: |h|::OptHandle = |ord|::ordered_roots_push(@mutable bufs.ordered);
-    let p1: |h|::OptHandle = |ord|::ordered_roots_push(@mutable bufs.ordered);
+    let first_param: |h|::OptHandle = |ord|::ordered_roots_push(@mutable bufs.ordered);
+    let second_param: |h|::OptHandle = |ord|::ordered_roots_push(@mutable bufs.ordered);
     let p2: |h|::OptHandle = |ord|::ordered_roots_push(@mutable bufs.ordered);
-    require_true(p0.some && p1.some && p2.some);
+    require_true(first_param.some && second_param.some && p2.some);
     let first_h: |h|::OptHandle = |ord|::ordered_roots_first(@bufs.ordered);
     let last_h: |h|::OptHandle = |ord|::ordered_roots_last(@bufs.ordered);
-    require_true(first_h.some && |h|::handle_eq(first_h.handle, p0.handle));
+    require_true(first_h.some && |h|::handle_eq(first_h.handle, first_param.handle));
     require_true(last_h.some && |h|::handle_eq(last_h.handle, p2.handle));
 
     let keep_prefix: [bool8; 3] = [true, false, false];
     let stat_prefix: |ord|::RetainOutcome = |ord|::ordered_roots_retain_with_stats(@mutable bufs.ordered, @keep_prefix[..]);
     require_true(stat_prefix.kept_count == 1u64 && stat_prefix.moved_handles == 0u64 && stat_prefix.prefix_truncated);
     let last_after: |h|::OptHandle = |ord|::ordered_roots_last(@bufs.ordered);
-    require_true(last_after.some && |h|::handle_eq(last_after.handle, p0.handle));
+    require_true(last_after.some && |h|::handle_eq(last_after.handle, first_param.handle));
 
     // Corrupted root_len > ARENA_MAX_SLOTS fails closed instead of clamping across get/contains/retain.
     let rev_corrupt: u64 = |ord|::ordered_roots_revision(@bufs.ordered);
     bufs.ordered.root_len = |sa|::ARENA_MAX_SLOTS + 5u64;
     require_true(!|ord|::ordered_roots_get(@bufs.ordered, 0u64).some);
-    require_true(!|ord|::ordered_roots_contains(@bufs.ordered, p0.handle));
+    require_true(!|ord|::ordered_roots_contains(@bufs.ordered, first_param.handle));
     require_true(|ord|::ordered_roots_retain_flags(@mutable bufs.ordered, @keep_prefix[..]) == |sa|::ARENA_MAX_SLOTS + 5u64);
     let bad_ret: |ord|::RetainOutcome = |ord|::ordered_roots_retain_with_stats(@mutable bufs.ordered, @keep_prefix[..]);
     require_true(bad_ret.kept_count == |sa|::ARENA_MAX_SLOTS + 5u64 && bad_ret.moved_handles == 0u64 && !bad_ret.prefix_truncated);
@@ -921,13 +921,13 @@ public machine test_retained_arena_and_rows(
     require_true(page_count == 2u64 && append_start == 7u64);
 
     let h_page0: |h|::Handle = |ret|::handle_to_absolute(|h|::handle_from_parts(2u32, 1u32), 0u64);
-    let p0: |ret|::PageLookupResult = |ret|::lookup_handle_page(@pages[..], page_count, @page_by_slot[..], append_start, h_page0);
-    require_true(p0.found && !p0.in_appended && p0.page_index == 0u64 && p0.page_start == 0u64);
+    let first_param: |ret|::PageLookupResult = |ret|::lookup_handle_page(@pages[..], page_count, @page_by_slot[..], append_start, h_page0);
+    require_true(first_param.found && !first_param.in_appended && first_param.page_index == 0u64 && first_param.page_start == 0u64);
 
     let h_page1: |h|::Handle = |ret|::handle_to_absolute(|h|::handle_from_parts(2u32, 1u32), 4u64);
-    let p1: |ret|::PageLookupResult = |ret|::lookup_handle_page(@pages[..], page_count, @page_by_slot[..], append_start, h_page1);
-    require_true(p1.found && !p1.in_appended && p1.page_index == 1u64 && p1.page_start == 4u64);
-    let loc1: |h|::Handle = |ret|::handle_to_local(h_page1, p1.page_start);
+    let second_param: |ret|::PageLookupResult = |ret|::lookup_handle_page(@pages[..], page_count, @page_by_slot[..], append_start, h_page1);
+    require_true(second_param.found && !second_param.in_appended && second_param.page_index == 1u64 && second_param.page_start == 4u64);
+    let loc1: |h|::Handle = |ret|::handle_to_local(h_page1, second_param.page_start);
     require_true(loc1.arena_index == 2u32 && loc1.generation == 1u32);
 
     let h_app: |h|::Handle = |ret|::handle_to_absolute(|h|::handle_from_parts(1u32, 1u32), 7u64);
@@ -1964,8 +1964,8 @@ public machine test_unbounded_slice_views_and_index_hasher(
         crashes? Trap {
         transition current < end_exclusive {
             true -> {
-                let res: |hs|::HandleInsertResult = |hs|::hset_view_insert(view, items, buckets, |h|::handle_from_parts(current as u32, 1u32));
-                require_true(res.ok && res.inserted);
+                let outcome: |hs|::HandleInsertResult = |hs|::hset_view_insert(view, items, buckets, |h|::handle_from_parts(current as u32, 1u32));
+                require_true(outcome.ok && outcome.inserted);
                 insert_handle_range(view, items, buckets, current + 1u64, end_exclusive)
             },
             _ -> {}

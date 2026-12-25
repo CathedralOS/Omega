@@ -92,11 +92,11 @@ public machine test_order_and_last_failure_survive_filtered_disabled_and_empty_g
     misplaced.registration = 0;
     misplaced.position = 1;
     check(|roster|::next(@plan, misplaced) in |roster|::Step::Invalid);
-    let a: |roster|::Cursor = expect(|roster|::next(@plan, first), 0, 11, 42, passed);
-    let b: |roster|::Cursor = expect(|roster|::next(@plan, a), 0, 11, 44, |diagnostic|::Failure::PsiFailed);
-    let c: |roster|::Cursor = expect(|roster|::next(@plan, b), 4, 9, 31, |diagnostic|::Failure::NativeIncomplete);
-    let d: |roster|::Cursor = expect(|roster|::next(@plan, c), 4, 9, 33, passed);
-    transition |roster|::next(@plan, d) {
+    let left: |roster|::Cursor = expect(|roster|::next(@plan, first), 0, 11, 42, passed);
+    let right: |roster|::Cursor = expect(|roster|::next(@plan, left), 0, 11, 44, |diagnostic|::Failure::PsiFailed);
+    let cursor: |roster|::Cursor = expect(|roster|::next(@plan, right), 4, 9, 31, |diagnostic|::Failure::NativeIncomplete);
+    let depth: |roster|::Cursor = expect(|roster|::next(@plan, cursor), 4, 9, 33, passed);
+    transition |roster|::next(@plan, depth) {
         |roster|::Step::Done { totals, last_failure } -> {
             check(totals.executed == 4 && totals.failed == 2 && totals.skipped == 2);
             check(!totals.unmatched[0] && !totals.unmatched[1] && !totals.unmatched[2] && totals.unmatched[3] && !totals.unmatched[4]);

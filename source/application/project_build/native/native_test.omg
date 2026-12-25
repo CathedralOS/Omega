@@ -300,12 +300,12 @@ machine check_candidate_path(
     reaches |auth|::FilesystemMetadataQuery
     blocks?
     terminates? {
-    let len: u64 = write_joined_path(directory, leaf, windows, destination);
-    transition len > 0 && len <= destination.length {
+    let byte_length: u64 = write_joined_path(directory, leaf, windows, destination);
+    transition byte_length > 0 && byte_length <= destination.length {
         false -> Discovery::Missing,
         true ->
-            match blocks? is_regular_file(@destination[..len]) {
-                true -> Discovery::Found { length: len },
+            match blocks? is_regular_file(@destination[..byte_length]) {
+                true -> Discovery::Found { length: byte_length },
                 false -> Discovery::Missing
             }
     }
@@ -602,7 +602,7 @@ machine invoke_wasmtime(
     reaches |launch_auth|::ProgramLaunch + |time_host|::TimeHost
     blocks?
     terminates? {
-    let env: [@[u8]; 1] = ["MALLOC_ARENA_MAX=2"];
+    let environment: [@[u8]; 1] = ["MALLOC_ARENA_MAX=2"];
     match target {
         |targets|::PROFILE_WASM32_FREESTANDING ->
             match is_shared {
@@ -619,7 +619,7 @@ machine invoke_wasmtime(
                         "simd=y",
                         executable_path
                     ];
-                    blocks? |native_capture|::run_command(wasmtime_path, @args[..], working_directory, @env[..], native_stdout, native_stderr)
+                    blocks? |native_capture|::run_command(wasmtime_path, @args[..], working_directory, @environment[..], native_stdout, native_stderr)
                 },
                 true -> {
                     let args: [@[u8]; 14] = [
@@ -638,7 +638,7 @@ machine invoke_wasmtime(
                         "shared-memory=y",
                         executable_path
                     ];
-                    blocks? |native_capture|::run_command(wasmtime_path, @args[..], working_directory, @env[..], native_stdout, native_stderr)
+                    blocks? |native_capture|::run_command(wasmtime_path, @args[..], working_directory, @environment[..], native_stdout, native_stderr)
                 }
             },
         |targets|::PROFILE_WASM64_FREESTANDING ->
@@ -658,7 +658,7 @@ machine invoke_wasmtime(
                         "memory64=y",
                         executable_path
                     ];
-                    blocks? |native_capture|::run_command(wasmtime_path, @args[..], working_directory, @env[..], native_stdout, native_stderr)
+                    blocks? |native_capture|::run_command(wasmtime_path, @args[..], working_directory, @environment[..], native_stdout, native_stderr)
                 },
                 true -> {
                     let args: [@[u8]; 16] = [
@@ -679,7 +679,7 @@ machine invoke_wasmtime(
                         "shared-memory=y",
                         executable_path
                     ];
-                    blocks? |native_capture|::run_command(wasmtime_path, @args[..], working_directory, @env[..], native_stdout, native_stderr)
+                    blocks? |native_capture|::run_command(wasmtime_path, @args[..], working_directory, @environment[..], native_stdout, native_stderr)
                 }
             },
         |targets|::PROFILE_WASM32_WASI ->
@@ -698,7 +698,7 @@ machine invoke_wasmtime(
                         "--argv0=omega-program",
                         executable_path
                     ];
-                    blocks? |native_capture|::run_command(wasmtime_path, @args[..], working_directory, @env[..], native_stdout, native_stderr)
+                    blocks? |native_capture|::run_command(wasmtime_path, @args[..], working_directory, @environment[..], native_stdout, native_stderr)
                 },
                 true -> {
                     let args: [@[u8]; 15] = [
@@ -718,7 +718,7 @@ machine invoke_wasmtime(
                         "--argv0=omega-program",
                         executable_path
                     ];
-                    blocks? |native_capture|::run_command(wasmtime_path, @args[..], working_directory, @env[..], native_stdout, native_stderr)
+                    blocks? |native_capture|::run_command(wasmtime_path, @args[..], working_directory, @environment[..], native_stdout, native_stderr)
                 }
             },
         |targets|::PROFILE_WASM64_WASI ->
@@ -739,7 +739,7 @@ machine invoke_wasmtime(
                         "--argv0=omega-program",
                         executable_path
                     ];
-                    blocks? |native_capture|::run_command(wasmtime_path, @args[..], working_directory, @env[..], native_stdout, native_stderr)
+                    blocks? |native_capture|::run_command(wasmtime_path, @args[..], working_directory, @environment[..], native_stdout, native_stderr)
                 },
                 true -> {
                     let args: [@[u8]; 17] = [
@@ -761,7 +761,7 @@ machine invoke_wasmtime(
                         "--argv0=omega-program",
                         executable_path
                     ];
-                    blocks? |native_capture|::run_command(wasmtime_path, @args[..], working_directory, @env[..], native_stdout, native_stderr)
+                    blocks? |native_capture|::run_command(wasmtime_path, @args[..], working_directory, @environment[..], native_stdout, native_stderr)
                 }
             },
         |targets|::PROFILE_WASM32_WASI_P2 ->
@@ -784,7 +784,7 @@ machine invoke_wasmtime(
                         "--argv0=omega-program",
                         executable_path
                     ];
-                    blocks? |native_capture|::run_command(wasmtime_path, @args[..], working_directory, @env[..], native_stdout, native_stderr)
+                    blocks? |native_capture|::run_command(wasmtime_path, @args[..], working_directory, @environment[..], native_stdout, native_stderr)
                 },
                 true -> {
                     let args: [@[u8]; 19] = [
@@ -808,7 +808,7 @@ machine invoke_wasmtime(
                         "--argv0=omega-program",
                         executable_path
                     ];
-                    blocks? |native_capture|::run_command(wasmtime_path, @args[..], working_directory, @env[..], native_stdout, native_stderr)
+                    blocks? |native_capture|::run_command(wasmtime_path, @args[..], working_directory, @environment[..], native_stdout, native_stderr)
                 }
             },
         _ -> |native_capture|::Result::SpawnFailed

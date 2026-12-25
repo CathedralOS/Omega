@@ -485,16 +485,16 @@ public machine test_native_scalar_closure_and_scope_evidence_admission()
 
 machine init_80_block_loop_chain(
     blocks: @mutable [|selected_input_and_loop_lengths|::LoopBlockSummary],
-    idx: u64
+    index: u64
 )
     requires
-    blocks.length == 80u64 && idx <= 80u64
-    terminates by 80u64 - idx {
-    transition idx < 80u64 {
+    blocks.length == 80u64 && index <= 80u64
+    terminates by 80u64 - index {
+    transition index < 80u64 {
         false -> {},
         true -> {
-            let block_id: u64 = idx + 1u64;
-            blocks[idx] = match idx == 0u64 {
+            let block_id: u64 = index + 1u64;
+            blocks[index] = match index == 0u64 {
                 true ->
                     |selected_input_and_loop_lengths|::LoopBlockSummary {
                         block_identifier: 1u64,
@@ -505,7 +505,7 @@ machine init_80_block_loop_chain(
                         predecessor_second: 0u64
                     },
                 false ->
-                    match idx == 1u64 {
+                    match index == 1u64 {
                         true ->
                             |selected_input_and_loop_lengths|::LoopBlockSummary {
                                 block_identifier: 2u64,
@@ -519,14 +519,14 @@ machine init_80_block_loop_chain(
                             |selected_input_and_loop_lengths|::LoopBlockSummary {
                                 block_identifier: block_id,
                                 is_read_only: true,
-                                ends_with_read_only_jump_to_header: idx == 79u64,
+                                ends_with_read_only_jump_to_header: index == 79u64,
                                 predecessor_count: 1u8,
                                 predecessor_first: block_id - 1u64,
                                 predecessor_second: 0u64
                             }
                     }
             };
-            init_80_block_loop_chain(blocks, idx + 1u64)
+            init_80_block_loop_chain(blocks, index + 1u64)
         }
     }
 }

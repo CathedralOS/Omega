@@ -103,18 +103,7 @@ public machine test_shared_empty_siblings()
         linear_leaf()
     ];
     let children: [u64; 12] = [
-        0u64,
-        2u64,
-        0u64,
-        3u64,
-        0u64,
-        4u64,
-        0u64,
-        5u64,
-        0u64,
-        6u64,
-        0u64,
-        7u64
+        0u64, 2u64, 0u64, 3u64, 0u64, 4u64, 0u64, 5u64, 0u64, 6u64, 0u64, 7u64
     ];
     mutable path: [|cri|::ClaimFrame; 8];
     mutable seen: [u8; 8];
@@ -154,16 +143,16 @@ public machine test_intrinsic_claim_multiplicity()
 machine init_csr_chain_80(
     nodes: @mutable [|cri|::TypeNodeSpan],
     children: @mutable [u64],
-    idx: u64
+    index: u64
 )
     requires nodes.length == 80u64
     requires children.length == 82u64
-    requires idx <= 80u64
-    terminates by 80u64 - idx {
-    transition idx == 80u64 {
+    requires index <= 80u64
+    terminates by 80u64 - index {
+    transition index == 80u64 {
         true -> {},
         false -> {
-            match idx == 0u64 {
+            match index == 0u64 {
                 true -> {
                     // Root with fan-out 3 (exceeds legacy 2-child cap): children 1, 2, 3
                     children[0u64] = 1u64;
@@ -178,7 +167,7 @@ machine init_csr_chain_80(
                     };
                 },
                 false ->
-                    match idx == 79u64 {
+                    match index == 79u64 {
                         true -> {
                             nodes[79u64] = |cri|::TypeNodeSpan {
                                 owns_linear_claim: true,
@@ -190,18 +179,18 @@ machine init_csr_chain_80(
                         },
                         false -> {
                             // Node idx points to idx + 1 at children[idx + 2]
-                            children[idx + 2u64] = idx + 1u64;
-                            nodes[idx] = |cri|::TypeNodeSpan {
+                            children[index + 2u64] = index + 1u64;
+                            nodes[index] = |cri|::TypeNodeSpan {
                                 owns_linear_claim: false,
                                 unknown_owned: false,
-                                child_start: idx + 2u64,
+                                child_start: index + 2u64,
                                 child_len: 1u64,
                                 zero_child_len: 1u64
                             };
                         }
                     }
             };
-            init_csr_chain_80(nodes, children, idx + 1u64)
+            init_csr_chain_80(nodes, children, index + 1u64)
         }
     }
 }

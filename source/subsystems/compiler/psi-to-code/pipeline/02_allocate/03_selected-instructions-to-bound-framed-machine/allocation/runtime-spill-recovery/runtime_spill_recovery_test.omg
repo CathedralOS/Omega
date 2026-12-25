@@ -698,23 +698,23 @@ machine pick_min_traffic(
 machine simulate_strategy_4(
     requests: @[|tr|::SpillRequest],
     action_code: u64,
-    pos: u64,
+    position: u64,
     has_carried: bool8,
     carried_slot: u32,
     carried_dirty: bool8,
     stores: u64,
     reloads: u64
 ) -> |tr|::TrafficOptimumResult
-    requires requests.length == 4u64 && pos <= 4u64
-    terminates by 4u64 - pos {
+    requires requests.length == 4u64 && position <= 4u64
+    terminates by 4u64 - position {
     let dirty: u64 = match has_carried && carried_dirty {
         true -> 1u64,
         _ -> 0u64
     };
-    transition pos >= 4u64 {
+    transition position >= 4u64 {
         true -> |tr|::TrafficOptimumResult { supported: true, stores: stores +% dirty, reloads: reloads },
         _ -> {
-            let req: |tr|::SpillRequest = requests[pos];
+            let req: |tr|::SpillRequest = requests[position];
             let action: u64 = action_code % 3u64;
             let next_code: u64 = action_code / 3u64;
             let hit: bool8 = has_carried && carried_slot == req.slot;
@@ -732,19 +732,29 @@ machine simulate_strategy_4(
                 _ -> 0u64
             };
             match action == 0u64 {
-                true -> simulate_strategy_4(requests, next_code, pos + 1u64, true, req.slot, op_dirty, stores +% evict_add, reloads +% read_add),
+                true -> simulate_strategy_4(requests, next_code, position + 1u64, true, req.slot, op_dirty, stores +% evict_add, reloads +% read_add),
                 _ ->
                     match action == 1u64 {
                         true ->
-                            simulate_strategy_4(requests, next_code, pos + 1u64, false, 0u32, false, stores +% evict_add +% op_write_add, reloads +% read_add),
+                            simulate_strategy_4(
+                                requests,
+                                next_code,
+                                position + 1u64,
+                                false,
+                                0u32,
+                                false,
+                                stores +% evict_add +% op_write_add,
+                                reloads +% read_add
+                            ),
                         _ ->
                             match hit {
-                                true -> simulate_strategy_4(requests, next_code, pos + 1u64, false, 0u32, false, stores +% op_write_add, reloads +% read_add),
+                                true ->
+                                    simulate_strategy_4(requests, next_code, position + 1u64, false, 0u32, false, stores +% op_write_add, reloads +% read_add),
                                 _ ->
                                     simulate_strategy_4(
                                         requests,
                                         next_code,
-                                        pos + 1u64,
+                                        position + 1u64,
                                         has_carried,
                                         carried_slot,
                                         carried_dirty,
@@ -823,14 +833,14 @@ machine verify_all_4_request_patterns_loop(
 
 machine fill_read_requests_loop(
     reqs: @mutable [|tr|::SpillRequest],
-    idx: u64
+    index: u64
 )
-    requires idx <= reqs.length
-    terminates by reqs.length - idx {
-    transition idx < reqs.length {
+    requires index <= reqs.length
+    terminates by reqs.length - index {
+    transition index < reqs.length {
         true -> {
-            reqs[idx] = |tr|::SpillRequest { slot: 0u32, writes: false };
-            fill_read_requests_loop(reqs, idx + 1u64)
+            reqs[index] = |tr|::SpillRequest { slot: 0u32, writes: false };
+            fill_read_requests_loop(reqs, index + 1u64)
         },
         _ -> {}
     }
@@ -997,20 +1007,20 @@ public machine test_traffic_dp_writeback_and_block_measurement()
 
 machine fill_establishing_rows_loop(
     rows: @mutable [|u|::MemoryAccessRow],
-    idx: u64
+    index: u64
 )
-    requires idx <= rows.length && rows.length <= 1024u64
-    terminates by rows.length - idx {
-    transition idx < rows.length {
+    requires index <= rows.length && rows.length <= 1024u64
+    terminates by rows.length - index {
+    transition index < rows.length {
         true -> {
-            rows[idx] = |u|::MemoryAccessRow {
+            rows[index] = |u|::MemoryAccessRow {
                 instruction_id: 10u32,
                 has_operation_origin: true,
-                operation_id: idx as u32,
-                place_id: idx as u32,
+                operation_id: index as u32,
+                place_id: index as u32,
                 role: |u|::ROLE_ADDRESS_LOCAL
             };
-            fill_establishing_rows_loop(rows, idx + 1u64)
+            fill_establishing_rows_loop(rows, index + 1u64)
         },
         _ -> {}
     }
@@ -1565,7 +1575,7 @@ public machine test_cold_call_discount_euler_beyond_64_blocks_and_fail_closed()
         depths: @mutable [u32],
         succ_offsets: @mutable [u32],
         succ_targets: @mutable [u32],
-        i: u64
+        index: u64
     )
         requires dom_tin.length == 72u64
             && dom_tout.length == 72u64
@@ -1573,18 +1583,18 @@ public machine test_cold_call_discount_euler_beyond_64_blocks_and_fail_closed()
             && depths.length == 72u64
             && succ_offsets.length == 73u64
             && succ_targets.length == 72u64
-            && i <= 68u64
-        terminates by 68u64 - i {
-        transition i < 68u64 {
+            && index <= 68u64
+        terminates by 68u64 - index {
+        transition index < 68u64 {
             false -> {},
             true -> {
-                dom_tin[i] = i as u32;
-                dom_tout[i] = (140u64 - i) as u32;
-                has_call[i] = false;
-                depths[i] = 0u32;
-                succ_offsets[i] = i as u32;
-                succ_targets[i] = (i + 1u64) as u32;
-                init_spine(dom_tin, dom_tout, has_call, depths, succ_offsets, succ_targets, i + 1u64)
+                dom_tin[index] = index as u32;
+                dom_tout[index] = (140u64 - index) as u32;
+                has_call[index] = false;
+                depths[index] = 0u32;
+                succ_offsets[index] = index as u32;
+                succ_targets[index] = (index + 1u64) as u32;
+                init_spine(dom_tin, dom_tout, has_call, depths, succ_offsets, succ_targets, index + 1u64)
             }
         }
     }
@@ -1780,37 +1790,37 @@ public machine test_frontier_bitset_over_64_peers()
 
     machine init_rows(
         rows: @mutable [|fr|::FrontierDomainRow],
-        i: u64
+        index: u64
     )
-        requires rows.length == 80u64 && i <= 80u64
-        terminates by 80u64 - i {
-        match i < 80u64 {
+        requires rows.length == 80u64 && index <= 80u64
+        terminates by 80u64 - index {
+        match index < 80u64 {
             false -> {},
             true -> {
-                rows[i] = |fr|::FrontierDomainRow {
-                    register_id: (100u64 + i) as u32,
+                rows[index] = |fr|::FrontierDomainRow {
+                    register_id: (100u64 + index) as u32,
                     views_start: 0u32,
                     views_len: 2u32,
                     has_entry_transitions: false,
                     is_eligible: true,
-                    is_cheap_frame: i == 75u64 || i == 79u64
+                    is_cheap_frame: index == 75u64 || index == 79u64
                 };
-                init_rows(rows, i + 1u64)
+                init_rows(rows, index + 1u64)
             }
         }
     }
 
     machine zero_words(
-        buf: @mutable [u64],
-        i: u64
+        buffer: @mutable [u64],
+        index: u64
     )
-        requires i <= buf.length
-        terminates by buf.length - i {
-        match i < buf.length {
+        requires index <= buffer.length
+        terminates by buffer.length - index {
+        match index < buffer.length {
             false -> {},
             true -> {
-                buf[i] = 0u64;
-                zero_words(buf, i + 1u64)
+                buffer[index] = 0u64;
+                zero_words(buffer, index + 1u64)
             }
         }
     }
@@ -1871,94 +1881,94 @@ public machine test_heapsort_compaction_neighbors_and_established_stores()
     require_true(!s_small_out.some);
 
     machine fill_pairs72(
-        dst: @mutable [|cand|::InterferencePair],
-        idx: u64
+        destination: @mutable [|cand|::InterferencePair],
+        index: u64
     )
-        requires dst.length == 72u64 && idx <= 72u64
-        terminates by 72u64 - idx {
-        match idx < 72u64 {
+        requires destination.length == 72u64 && index <= 72u64
+        terminates by 72u64 - index {
+        match index < 72u64 {
             true -> {
-                let nb: u32 = match idx < 48u64 {
-                    true -> (148u64 - idx) as u32,
-                    false -> (101u64 + (idx - 48u64)) as u32
+                let nb: u32 = match index < 48u64 {
+                    true -> (148u64 - index) as u32,
+                    false -> (101u64 + (index - 48u64)) as u32
                 };
-                dst[idx] = |cand|::InterferencePair { lower: 0u32, higher: nb };
-                fill_pairs72(dst, idx + 1u64)
+                destination[index] = |cand|::InterferencePair { lower: 0u32, higher: nb };
+                fill_pairs72(destination, index + 1u64)
             },
             false -> {}
         }
     }
 
     machine verify_neighbors48(
-        src: @[u32],
-        idx: u64
+        source: @[u32],
+        index: u64
     )
-        requires src.length == 48u64 && idx <= 48u64
-        terminates by 48u64 - idx
+        requires source.length == 48u64 && index <= 48u64
+        terminates by 48u64 - index
         crashes? Trap {
-        match idx < 48u64 {
+        match index < 48u64 {
             true -> {
-                require_true(src[idx] == ((101u64 + idx) as u32));
-                verify_neighbors48(src, idx + 1u64)
+                require_true(source[index] == ((101u64 + index) as u32));
+                verify_neighbors48(source, index + 1u64)
             },
             false -> {}
         }
     }
 
     machine fill_accesses144(
-        dst: @mutable [|u|::MemoryAccessRow],
-        idx: u64
+        destination: @mutable [|u|::MemoryAccessRow],
+        index: u64
     )
-        requires dst.length == 144u64 && idx <= 144u64
-        terminates by 144u64 - idx {
-        match idx < 144u64 {
+        requires destination.length == 144u64 && index <= 144u64
+        terminates by 144u64 - index {
+        match index < 144u64 {
             true -> {
-                match idx < 72u64 {
+                match index < 72u64 {
                     true -> {
-                        let k: u64 = match idx < 48u64 {
-                            true -> 47u64 - idx,
-                            false -> idx - 48u64
+                        let key: u64 = match index < 48u64 {
+                            true -> 47u64 - index,
+                            false -> index - 48u64
                         };
-                        dst[idx] = |u|::MemoryAccessRow {
+                        destination[index] = |u|::MemoryAccessRow {
                             instruction_id: 7u32,
                             role: |u|::ROLE_ADDRESS_LOCAL,
                             has_operation_origin: true,
-                            operation_id: (10u64 + (k / 8u64)) as u32,
-                            place_id: (k % 8u64) as u32
+                            operation_id: (10u64 + (key / 8u64)) as u32,
+                            place_id: (key % 8u64) as u32
                         };
                     },
                     false -> {
-                        let widx: u64 = idx - 72u64;
-                        let k: u64 = match widx < 48u64 {
+                        let widx: u64 = index - 72u64;
+                        let kind: u64 = match widx < 48u64 {
                             true -> 47u64 - widx,
                             false -> widx - 48u64
                         };
-                        dst[idx] = |u|::MemoryAccessRow {
-                            instruction_id: (500u64 + k) as u32,
+                        destination[index] = |u|::MemoryAccessRow {
+                            instruction_id: (500u64 + kind) as u32,
                             role: |u|::ROLE_WRITE_PLACE,
                             has_operation_origin: true,
-                            operation_id: (10u64 + (k / 8u64)) as u32,
-                            place_id: (k % 8u64) as u32
+                            operation_id: (10u64 + (kind / 8u64)) as u32,
+                            place_id: (kind % 8u64) as u32
                         };
                     }
                 };
-                fill_accesses144(dst, idx + 1u64)
+                fill_accesses144(destination, index + 1u64)
             },
             false -> {}
         }
     }
 
     machine verify_stores48(
-        src: @[u32],
-        idx: u64
+        source: @[u32],
+        index: u64
     )
-        requires src.length == 48u64 && idx <= 48u64
-        terminates by 48u64 - idx
+        requires source.length == 48u64 && index <= 48u64
+        terminates by 48u64 - index
         crashes? Trap {
-        match idx < 48u64 {
+        match index < 48u64 {
             true -> {
-                require_true(src[idx] == ((500u64 + idx) as u32));
-                verify_stores48(src, idx + 1u64)
+                require_true(source[index] == ((500u64 + index) as u32));
+                verify_stores48(source, index + 1u64)
             },
             false -> {}
         }
@@ -2068,49 +2078,49 @@ public machine test_traffic_dp_unbounded_slices()
     require_true(small_win_totals.windows == 1u64 && small_win_totals.unsupported == 1u64);
 
     machine fill_pairs_260(
-        dst: @mutable [|tr|::SpillRequest],
-        k: u64
+        destination: @mutable [|tr|::SpillRequest],
+        key: u64
     )
-        requires dst.length == 260u64 && k <= 130u64
-        terminates by 130u64 - k {
-        transition k < 130u64 {
+        requires destination.length == 260u64 && key <= 130u64
+        terminates by 130u64 - key {
+        transition key < 130u64 {
             true -> {
-                let slot: u32 = (129u64 - k) as u32;
-                let base: u64 = k + k;
-                dst[base] = |tr|::SpillRequest { slot: slot, writes: true };
-                dst[base + 1u64] = |tr|::SpillRequest { slot: slot, writes: false };
-                fill_pairs_260(dst, k + 1u64)
+                let slot: u32 = (129u64 - key) as u32;
+                let base: u64 = key + key;
+                destination[base] = |tr|::SpillRequest { slot: slot, writes: true };
+                destination[base + 1u64] = |tr|::SpillRequest { slot: slot, writes: false };
+                fill_pairs_260(destination, key + 1u64)
             },
             _ -> {}
         }
     }
 
     machine fill_distinct_reads_270(
-        dst: @mutable [|tr|::SpillRequest],
-        i: u64
+        destination: @mutable [|tr|::SpillRequest],
+        index: u64
     )
-        requires dst.length == 270u64 && i <= 270u64
-        terminates by 270u64 - i {
-        transition i < 270u64 {
+        requires destination.length == 270u64 && index <= 270u64
+        terminates by 270u64 - index {
+        transition index < 270u64 {
             true -> {
-                dst[i] = |tr|::SpillRequest { slot: (269u64 - i) as u32, writes: false };
-                fill_distinct_reads_270(dst, i + 1u64)
+                destination[index] = |tr|::SpillRequest { slot: (269u64 - index) as u32, writes: false };
+                fill_distinct_reads_270(destination, index + 1u64)
             },
             _ -> {}
         }
     }
 
     machine fill_block_insts_260(
-        dst: @mutable [|tr|::TrafficInstruction],
-        k: u64
+        destination: @mutable [|tr|::TrafficInstruction],
+        key: u64
     )
-        requires dst.length == 260u64 && k <= 130u64
-        terminates by 130u64 - k {
-        transition k < 130u64 {
+        requires destination.length == 260u64 && key <= 130u64
+        terminates by 130u64 - key {
+        transition key < 130u64 {
             true -> {
-                let slot: u32 = (129u64 - k) as u32;
-                let base: u64 = k + k;
-                dst[base] = |tr|::TrafficInstruction {
+                let slot: u32 = (129u64 - key) as u32;
+                let base: u64 = key + key;
+                destination[base] = |tr|::TrafficInstruction {
                     kind: |tr|::TRAFFIC_INST_DIRECT_FRAME,
                     slot: slot,
                     writes: true,
@@ -2123,7 +2133,7 @@ public machine test_traffic_dp_unbounded_slices()
                     has_use: false,
                     use_vreg: 0u32
                 };
-                dst[base + 1u64] = |tr|::TrafficInstruction {
+                destination[base + 1u64] = |tr|::TrafficInstruction {
                     kind: |tr|::TRAFFIC_INST_DIRECT_FRAME,
                     slot: slot,
                     writes: false,
@@ -2136,7 +2146,7 @@ public machine test_traffic_dp_unbounded_slices()
                     has_use: false,
                     use_vreg: 0u32
                 };
-                fill_block_insts_260(dst, k + 1u64)
+                fill_block_insts_260(destination, key + 1u64)
             },
             _ -> {}
         }

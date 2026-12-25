@@ -21,10 +21,15 @@ machine expect(
 }
 
 machine same(
-    a: @[u8],
-    b: @[u8]
+    left_slice: @[u8],
+    bytes: @[u8]
 ) -> bool8 {
-    |text|::source_bytes_eq(a, |text|::SourceByteRange { start: 0, end: a.length }, b, |text|::SourceByteRange { start: 0, end: b.length })
+    |text|::source_bytes_eq(
+        left_slice,
+        |text|::SourceByteRange { start: 0, end: left_slice.length },
+        bytes,
+        |text|::SourceByteRange { start: 0, end: bytes.length }
+    )
 }
 
 machine primary(

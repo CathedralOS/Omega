@@ -9,10 +9,10 @@ data PaddedFrame {
 
 machine compute_geometry(
 ) -> u64 {
-    let s: u64 = size_of::<PaddedFrame>();
-    let a: u64 = align_of::<PaddedFrame>();
+    let slice: u64 = size_of::<PaddedFrame>();
+    let left: u64 = align_of::<PaddedFrame>();
     let extra: u64 = align_of::<u32>();
-    (s + a + extra) - 100u64
+    (slice + left + extra) - 100u64
 }
 
 machine main()

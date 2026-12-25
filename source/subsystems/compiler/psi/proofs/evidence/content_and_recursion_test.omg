@@ -165,35 +165,35 @@ machine fill_content_slices_48(
     outputs: @mutable [|cr|::ContentClaimProjection],
     addrs: @mutable [|cr|::ContentBackingAddressTransport],
     mapping: @mutable [|cr|::PlaceRemap],
-    idx: u64
+    index: u64
 )
-    requires inputs.length == 48u64 && outputs.length == 48u64 && addrs.length == 48u64 && mapping.length == 48u64 && idx <= 48u64
+    requires inputs.length == 48u64 && outputs.length == 48u64 && addrs.length == 48u64 && mapping.length == 48u64 && index <= 48u64
     reaches none
-    terminates by 48u64 - idx {
-    match idx < 48u64 {
+    terminates by 48u64 - index {
+    match index < 48u64 {
         true -> {
-            let root_id: u64 = idx + 1u64;
-            let rev_id: u64 = 48u64 - idx;
-            mapping[idx] = |cr|::PlaceRemap { old_root: root_id, new_root: rev_id };
-            inputs[idx] = |cr|::ContentClaimProjection {
+            let root_id: u64 = index + 1u64;
+            let rev_id: u64 = 48u64 - index;
+            mapping[index] = |cr|::PlaceRemap { old_root: root_id, new_root: rev_id };
+            inputs[index] = |cr|::ContentClaimProjection {
                 claim: 1u64,
                 projection: 2u64,
                 place_root: root_id,
-                path_hash: idx
+                path_hash: index
             };
-            outputs[idx] = |cr|::ContentClaimProjection {
+            outputs[index] = |cr|::ContentClaimProjection {
                 claim: 3u64,
                 projection: 4u64,
                 place_root: root_id,
-                path_hash: idx
+                path_hash: index
             };
-            addrs[idx] = |cr|::ContentBackingAddressTransport {
+            addrs[index] = |cr|::ContentBackingAddressTransport {
                 in_claim: 1u64,
                 in_place_root: root_id,
                 out_claim: 3u64,
                 out_place_root: rev_id
             };
-            fill_content_slices_48(inputs, outputs, addrs, mapping, idx + 1u64)
+            fill_content_slices_48(inputs, outputs, addrs, mapping, index + 1u64)
         },
         false -> {}
     }
@@ -203,19 +203,19 @@ machine verify_sorted_content_slices_48(
     inputs: @[|cr|::ContentClaimProjection],
     outputs: @[|cr|::ContentClaimProjection],
     addrs: @[|cr|::ContentBackingAddressTransport],
-    idx: u64
+    index: u64
 ) -> bool8
-    requires inputs.length == 48u64 && outputs.length == 48u64 && addrs.length == 48u64 && idx <= 48u64
+    requires inputs.length == 48u64 && outputs.length == 48u64 && addrs.length == 48u64 && index <= 48u64
     reaches none
-    terminates by 48u64 - idx {
-    match idx < 48u64 {
+    terminates by 48u64 - index {
+    match index < 48u64 {
         false -> true,
         true -> {
-            let expected: u64 = idx + 1u64;
-            let rev_expected: u64 = 48u64 - idx;
-            match inputs[idx].place_root == expected && outputs[idx].place_root == expected && addrs[idx].in_place_root == expected && addrs[idx].out_place_root == rev_expected {
+            let expected: u64 = index + 1u64;
+            let rev_expected: u64 = 48u64 - index;
+            match inputs[index].place_root == expected && outputs[index].place_root == expected && addrs[index].in_place_root == expected && addrs[index].out_place_root == rev_expected {
                 false -> false,
-                true -> verify_sorted_content_slices_48(inputs, outputs, addrs, idx + 1u64)
+                true -> verify_sorted_content_slices_48(inputs, outputs, addrs, index + 1u64)
             }
         }
     }

@@ -142,7 +142,18 @@ public machine test_illegal_callee_saved_and_link_writes_rejected()
     let empty: |ec|::UnitMask = |ec|::unit_mask_empty();
 
     let cs_write_rows: [|ec|::ExitInstRow; 1] = [|ec|::ExitInstRow { instruction_id: 5u32, control_kind: |ec|::CTRL_ORDINARY, eff_control: |ec|::EFF_CTRL_NONE, eff_stack: |ec|::EFF_STACK_UNCHANGED, eff_memory: |ec|::EFF_MEM_NONE, eff_trap: |ec|::EFF_TRAP_NONE, offset: 0u64, byte_len: 4u64, block_end: 4u64, opcode_tag: 0u32, has_branch: false, has_callback_mem: false, is_syscall: false, has_selector_read: false, writes: cs }];
-    let r1: |ec|::ExitCheckResult = |ec|::verify_function_exit_contract(|ec|::ARCH_AARCH64, false, false, cs, empty, lr, false, sp, @cs_write_rows[..], 1u64);
+    let second_value: |ec|::ExitCheckResult = |ec|::verify_function_exit_contract(
+        |ec|::ARCH_AARCH64,
+        false,
+        false,
+        cs,
+        empty,
+        lr,
+        false,
+        sp,
+        @cs_write_rows[..],
+        1u64
+    );
 
     let lr_write_rows: [|ec|::ExitInstRow; 1] = [|ec|::ExitInstRow { instruction_id: 6u32, control_kind: |ec|::CTRL_ORDINARY, eff_control: |ec|::EFF_CTRL_NONE, eff_stack: |ec|::EFF_STACK_UNCHANGED, eff_memory: |ec|::EFF_MEM_NONE, eff_trap: |ec|::EFF_TRAP_NONE, offset: 0u64, byte_len: 4u64, block_end: 4u64, opcode_tag: 0u32, has_branch: false, has_callback_mem: false, is_syscall: false, has_selector_read: false, writes: lr }];
     let r2: |ec|::ExitCheckResult = |ec|::verify_function_exit_contract(|ec|::ARCH_AARCH64, false, false, cs, empty, lr, false, sp, @lr_write_rows[..], 1u64);
@@ -150,8 +161,8 @@ public machine test_illegal_callee_saved_and_link_writes_rejected()
     // Exact-control privileged-exit bypasses preservation checks.
     let r3: |ec|::ExitCheckResult = |ec|::verify_function_exit_contract(|ec|::ARCH_AARCH64, false, true, cs, empty, lr, false, sp, @cs_write_rows[..], 1u64);
 
-    require_ok(r1.status == |ec|::EXIT_ERR_CALLEE_SAVED_WRITE && r1.bad_instruction == 5u32 && r1.bad_unit == 70u16 && r2.status == |ec|::EXIT_ERR_LINK_REGISTER_WRITE
-        && r2.bad_instruction == 6u32 && r3.status == |ec|::EXIT_OK);
+    require_ok(second_value.status == |ec|::EXIT_ERR_CALLEE_SAVED_WRITE && second_value.bad_instruction == 5u32 && second_value.bad_unit == 70u16
+        && r2.status == |ec|::EXIT_ERR_LINK_REGISTER_WRITE && r2.bad_instruction == 6u32 && r3.status == |ec|::EXIT_OK);
 }
 
 public machine test_duplicate_instruction_and_stack_write_rejected()

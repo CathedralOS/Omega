@@ -2391,34 +2391,34 @@ public machine test_unbounded_report_tarjan_cycles_and_helpers_slices()
 }
 
 machine fill_complexity_sentinel_loop(
-    buf: @mutable [u8],
+    buffer: @mutable [u8],
     value: u8,
     cursor: u64
 )
-    requires cursor <= buf.length
-    terminates by buf.length - cursor {
-    transition cursor == buf.length {
+    requires cursor <= buffer.length
+    terminates by buffer.length - cursor {
+    transition cursor == buffer.length {
         true -> {},
         false -> {
-            buf[cursor] = value;
-            fill_complexity_sentinel_loop(buf, value, cursor + 1u64)
+            buffer[cursor] = value;
+            fill_complexity_sentinel_loop(buffer, value, cursor + 1u64)
         }
     }
 }
 
 machine all_complexity_bytes_equal_loop(
-    buf: @[u8],
+    buffer: @[u8],
     value: u8,
     cursor: u64
 ) -> bool8
-    requires cursor <= buf.length
-    terminates by buf.length - cursor {
-    transition cursor == buf.length {
+    requires cursor <= buffer.length
+    terminates by buffer.length - cursor {
+    transition cursor == buffer.length {
         true -> true,
         false -> {
-            transition buf[cursor] != value {
+            transition buffer[cursor] != value {
                 true -> false,
-                false -> all_complexity_bytes_equal_loop(buf, value, cursor + 1u64)
+                false -> all_complexity_bytes_equal_loop(buffer, value, cursor + 1u64)
             }
         }
     }

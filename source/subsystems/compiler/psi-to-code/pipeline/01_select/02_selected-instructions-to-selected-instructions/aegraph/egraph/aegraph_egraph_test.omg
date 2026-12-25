@@ -54,16 +54,16 @@ machine require_true(
 }
 
 machine zero_u64_loop(
-    buf: @mutable [u64],
-    idx: u64
+    buffer: @mutable [u64],
+    index: u64
 ) -> u64
-    requires idx <= buf.length
-    terminates by buf.length - idx {
-    transition (idx >= buf.length) {
+    requires index <= buffer.length
+    terminates by buffer.length - index {
+    transition (index >= buffer.length) {
         true -> 0u64,
         false -> {
-            buf[idx] = 0u64;
-            zero_u64_loop(buf, idx + 1u64)
+            buffer[index] = 0u64;
+            zero_u64_loop(buffer, index + 1u64)
         }
     }
 }
@@ -71,51 +71,51 @@ machine zero_u64_loop(
 machine count_class_nodes(
     class_head: @[u64],
     node_next: @[u64],
-    c: u64
+    count: u64
 ) -> u64 {
-    transition (c >= class_head.length) {
+    transition (count >= class_head.length) {
         true -> 0u64,
-        false -> count_list_loop(node_next, class_head[c], 0u64)
+        false -> count_list_loop(node_next, class_head[count], 0u64)
     }
 }
 
 machine count_list_loop(
     node_next: @[u64],
     nid: u64,
-    acc: u64
+    accumulator: u64
 ) -> u64
-    requires acc <= node_next.length
-    terminates by node_next.length - acc {
-    transition (nid == |en|::EMPTY_SLOT || acc >= node_next.length || nid >= node_next.length) {
-        true -> acc,
-        false -> count_list_loop(node_next, node_next[nid], acc + 1u64)
+    requires accumulator <= node_next.length
+    terminates by node_next.length - accumulator {
+    transition (nid == |en|::EMPTY_SLOT || accumulator >= node_next.length || nid >= node_next.length) {
+        true -> accumulator,
+        false -> count_list_loop(node_next, node_next[nid], accumulator + 1u64)
     }
 }
 
 machine read_range_at(
     ranges: @[|eg|::ValueRange],
-    idx: u64
+    index: u64
 ) -> |eg|::ValueRange {
-    transition idx < ranges.length {
-        true -> ranges[idx],
+    transition index < ranges.length {
+        true -> ranges[index],
         false -> |eg|::range_none()
     }
 }
 
 machine pos_in_order(
     order: @[u64],
-    len: u64,
+    byte_length: u64,
     target: u64,
-    idx: u64
+    index: u64
 ) -> u64
-    requires idx <= order.length
-    terminates by order.length - idx {
-    transition (idx >= len || idx >= order.length) {
+    requires index <= order.length
+    terminates by order.length - index {
+    transition (index >= byte_length || index >= order.length) {
         true -> |en|::EMPTY_SLOT,
         false -> {
-            transition (order[idx] == target) {
-                true -> idx,
-                false -> pos_in_order(order, len, target, idx + 1u64)
+            transition (order[index] == target) {
+                true -> index,
+                false -> pos_in_order(order, byte_length, target, index + 1u64)
             }
         }
     }
@@ -160,7 +160,7 @@ public machine test_hashcons_and_commutativity(
         @mutable bufs.hc_slots[..],
         |en|::enode_external(20u64)
     );
-    let r1: |eg|::AddResult = |eg|::aegraph_add(
+    let second_value: |eg|::AddResult = |eg|::aegraph_add(
         ry.meta,
         @mutable bufs.nodes[..],
         @mutable bufs.node_class[..],
@@ -176,7 +176,7 @@ public machine test_hashcons_and_commutativity(
         |en|::enode_binary(|en|::ENODE_ADD, rx.class_id, ry.class_id)
     );
     let r2: |eg|::AddResult = |eg|::aegraph_add(
-        r1.meta,
+        second_value.meta,
         @mutable bufs.nodes[..],
         @mutable bufs.node_class[..],
         @mutable bufs.node_next[..],
@@ -220,7 +220,7 @@ public machine test_hashcons_and_commutativity(
         @mutable bufs.hc_slots[..],
         |en|::enode_binary(|en|::ENODE_SUB, ry.class_id, rx.class_id)
     );
-    require_true(r1.class_id == r2.class_id);
+    require_true(second_value.class_id == r2.class_id);
     require_true(rs1.class_id != rs2.class_id);
     require_true(rs2.meta.class_count == 5u64);
     require_true(|en|::enode_reg_class(|en|::ENODE_ADD) == |en|::REG_FILE_GPR);
@@ -251,7 +251,7 @@ public machine test_acyclic_union_and_cycle_rejection(
         @mutable bufs.hc_slots[..],
         |en|::enode_external(1u64)
     );
-    let r0: |eg|::AddResult = |eg|::aegraph_add(
+    let first_value: |eg|::AddResult = |eg|::aegraph_add(
         rx.meta,
         @mutable bufs.nodes[..],
         @mutable bufs.node_class[..],
@@ -267,7 +267,7 @@ public machine test_acyclic_union_and_cycle_rejection(
         |en|::enode_const(0u64)
     );
     let radd: |eg|::AddResult = |eg|::aegraph_add(
-        r0.meta,
+        first_value.meta,
         @mutable bufs.nodes[..],
         @mutable bufs.node_class[..],
         @mutable bufs.node_next[..],
@@ -279,7 +279,7 @@ public machine test_acyclic_union_and_cycle_rejection(
         @mutable bufs.is_vec_zero[..],
         @mutable bufs.ranges[..],
         @mutable bufs.hc_slots[..],
-        |en|::enode_binary(|en|::ENODE_ADD, rx.class_id, r0.class_id)
+        |en|::enode_binary(|en|::ENODE_ADD, rx.class_id, first_value.class_id)
     );
     let cyc: |eg|::MutBoolResult = |eg|::aegraph_add_equivalent(
         radd.meta,
@@ -297,7 +297,7 @@ public machine test_acyclic_union_and_cycle_rejection(
         @mutable bufs.reach_marks[..],
         @mutable bufs.reach_stack[..],
         rx.class_id,
-        |en|::enode_binary(|en|::ENODE_ADD, radd.class_id, r0.class_id)
+        |en|::enode_binary(|en|::ENODE_ADD, radd.class_id, first_value.class_id)
     );
     let uni: |eg|::MutBoolResult = |eg|::aegraph_union_acyclic(
         cyc.meta,
@@ -578,7 +578,7 @@ public machine test_add_equivalent_fast_path_and_cycle_guard(
         @mutable bufs.hc_slots[..],
         |en|::enode_external(1u64)
     );
-    let r0: |eg|::AddResult = |eg|::aegraph_add(
+    let first_value: |eg|::AddResult = |eg|::aegraph_add(
         rx.meta,
         @mutable bufs.nodes[..],
         @mutable bufs.node_class[..],
@@ -594,7 +594,7 @@ public machine test_add_equivalent_fast_path_and_cycle_guard(
         |en|::enode_const(0u64)
     );
     let rsum: |eg|::AddResult = |eg|::aegraph_add(
-        r0.meta,
+        first_value.meta,
         @mutable bufs.nodes[..],
         @mutable bufs.node_class[..],
         @mutable bufs.node_next[..],
@@ -606,7 +606,7 @@ public machine test_add_equivalent_fast_path_and_cycle_guard(
         @mutable bufs.is_vec_zero[..],
         @mutable bufs.ranges[..],
         @mutable bufs.hc_slots[..],
-        |en|::enode_binary(|en|::ENODE_ADD, rx.class_id, r0.class_id)
+        |en|::enode_binary(|en|::ENODE_ADD, rx.class_id, first_value.class_id)
     );
     let rother: |eg|::AddResult = |eg|::aegraph_add(
         rsum.meta,
@@ -643,7 +643,7 @@ public machine test_add_equivalent_fast_path_and_cycle_guard(
         @mutable bufs.reach_marks[..],
         @mutable bufs.reach_stack[..],
         rsum.class_id,
-        |en|::enode_binary(|en|::ENODE_ADD, r0.class_id, rx.class_id)
+        |en|::enode_binary(|en|::ENODE_ADD, first_value.class_id, rx.class_id)
     );
     require_true(!dup.changed && dup.meta.reach_epoch == epoch_before);
 
@@ -665,7 +665,7 @@ public machine test_add_equivalent_fast_path_and_cycle_guard(
         @mutable bufs.reach_marks[..],
         @mutable bufs.reach_stack[..],
         rx.class_id,
-        |en|::enode_binary(|en|::ENODE_ADD, rx.class_id, r0.class_id)
+        |en|::enode_binary(|en|::ENODE_ADD, rx.class_id, first_value.class_id)
     );
     require_true(!cyc_existing.changed);
     require_true(|eg|::uf_find_const(@bufs.parent[..], rx.class_id) != |eg|::uf_find_const(@bufs.parent[..], rsum.class_id));
@@ -687,7 +687,7 @@ public machine test_add_equivalent_fast_path_and_cycle_guard(
         @mutable bufs.reach_marks[..],
         @mutable bufs.reach_stack[..],
         rother.class_id,
-        |en|::enode_binary(|en|::ENODE_ADD, rx.class_id, r0.class_id)
+        |en|::enode_binary(|en|::ENODE_ADD, rx.class_id, first_value.class_id)
     );
     require_true(merge_ok.changed);
     require_true(|eg|::uf_find_const(@bufs.parent[..], rother.class_id) == |eg|::uf_find_const(@bufs.parent[..], rsum.class_id));
@@ -953,7 +953,7 @@ public machine test_reachability_fails_closed_on_overflow_and_epoch_wrap(
     crashes? Trap {
     _ = |eg|::hashcons_clear(@mutable bufs.hc_slots[..]);
     let m0: |eg|::AeGraphMeta = |eg|::meta_empty();
-    let r0: |eg|::AddResult = |eg|::aegraph_add(
+    let first_value: |eg|::AddResult = |eg|::aegraph_add(
         m0,
         @mutable bufs.nodes[..],
         @mutable bufs.node_class[..],
@@ -968,8 +968,8 @@ public machine test_reachability_fails_closed_on_overflow_and_epoch_wrap(
         @mutable bufs.hc_slots[..],
         |en|::enode_const(7u64)
     );
-    let r1: |eg|::AddResult = |eg|::aegraph_add(
-        r0.meta,
+    let second_value: |eg|::AddResult = |eg|::aegraph_add(
+        first_value.meta,
         @mutable bufs.nodes[..],
         @mutable bufs.node_class[..],
         @mutable bufs.node_next[..],
@@ -981,10 +981,10 @@ public machine test_reachability_fails_closed_on_overflow_and_epoch_wrap(
         @mutable bufs.is_vec_zero[..],
         @mutable bufs.ranges[..],
         @mutable bufs.hc_slots[..],
-        |en|::enode_unary(|en|::ENODE_ZEXT, r0.class_id, 8u64)
+        |en|::enode_unary(|en|::ENODE_ZEXT, first_value.class_id, 8u64)
     );
     let r2: |eg|::AddResult = |eg|::aegraph_add(
-        r1.meta,
+        second_value.meta,
         @mutable bufs.nodes[..],
         @mutable bufs.node_class[..],
         @mutable bufs.node_next[..],
@@ -996,7 +996,7 @@ public machine test_reachability_fails_closed_on_overflow_and_epoch_wrap(
         @mutable bufs.is_vec_zero[..],
         @mutable bufs.ranges[..],
         @mutable bufs.hc_slots[..],
-        |en|::enode_unary(|en|::ENODE_ZEXT, r1.class_id, 16u64)
+        |en|::enode_unary(|en|::ENODE_ZEXT, second_value.class_id, 16u64)
     );
     let r3: |eg|::AddResult = |eg|::aegraph_add(
         r2.meta,
@@ -1045,9 +1045,9 @@ public machine test_reachability_fails_closed_on_overflow_and_epoch_wrap(
     require_true(overflowed.reached);
 
     // Epoch wrap clears stale epoch-1 marks so r2 -> r1 -> r0 is still detected.
-    match r1.class_id < 32u64 {
+    match second_value.class_id < 32u64 {
         true -> {
-            bufs.reach_marks[r1.class_id] = 1u64;
+            bufs.reach_marks[second_value.class_id] = 1u64;
         },
         false -> {}
     };
@@ -1057,7 +1057,7 @@ public machine test_reachability_fails_closed_on_overflow_and_epoch_wrap(
         @bufs.class_head[..],
         @bufs.node_next[..],
         r2.class_id,
-        r0.class_id,
+        first_value.class_id,
         |en|::EMPTY_SLOT,
         18446744073709551614u64,
         @mutable bufs.reach_marks[..],
@@ -1081,9 +1081,9 @@ public machine test_reachability_fails_closed_on_overflow_and_epoch_wrap(
         @mutable bufs.topo_nid[..],
         @mutable bufs.topo_out[..]
     );
-    require_true(r0.class_id < 32u64 && r3.class_id < 32u64);
-    let h0: u64 = match r0.class_id < 32u64 {
-        true -> bufs.class_head[r0.class_id],
+    require_true(first_value.class_id < 32u64 && r3.class_id < 32u64);
+    let h0: u64 = match first_value.class_id < 32u64 {
+        true -> bufs.class_head[first_value.class_id],
         false -> |en|::EMPTY_SLOT
     };
     let h3: u64 = match r3.class_id < 32u64 {
@@ -1836,60 +1836,15 @@ public machine test_propagate_function_vreg_ranges_csr_and_fail_closed(
     mutable watch_counts: [u32; 8] = [0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32];
     mutable watch_offsets: [u32; 9] = [0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32];
     mutable watch_props: [u32; 16] = [
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32
+        0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32
     ];
     mutable in_wl: [bool8; 8] = [false, false, false, false, false, false, false, false];
     mutable pop_counts: [u8; 8] = [0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8];
     mutable worklist: [u32; 32] = [
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32
+        0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32,
+        0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32
     ];
-    let res: |er|::PropagateRangesOutcome = |er|::propagate_function_vreg_ranges_csr(
+    let outcome: |er|::PropagateRangesOutcome = |er|::propagate_function_vreg_ranges_csr(
         @insts[..],
         @def_counts[..],
         @mutable ranges[..],
@@ -1901,7 +1856,7 @@ public machine test_propagate_function_vreg_ranges_csr_and_fail_closed(
         @mutable pop_counts[..],
         @mutable worklist[..]
     );
-    require_true(res.ok && res.propagator_count == 4u64 && res.worklist_pops > 0u64);
+    require_true(outcome.ok && outcome.propagator_count == 4u64 && outcome.worklist_pops > 0u64);
     require_true(ranges[0u64].has && ranges[0u64].min_v == 200i64 && ranges[0u64].max_v == 200i64);
     require_true(ranges[1u64].has && ranges[1u64].min_v == 63i64 && ranges[1u64].max_v == 63i64);
     require_true(ranges[2u64].has && ranges[2u64].min_v == 200i64 && ranges[2u64].max_v == 200i64);
@@ -1956,7 +1911,7 @@ public machine test_propagate_function_vreg_ranges_csr_and_fail_closed(
         @mutable pop_counts[..],
         @mutable worklist[..]
     ).ok);
-    bufs.parent[0u64] = res.worklist_pops;
+    bufs.parent[0u64] = outcome.worklist_pops;
 }
 
 public machine test_wired_egraph_entrypoints(

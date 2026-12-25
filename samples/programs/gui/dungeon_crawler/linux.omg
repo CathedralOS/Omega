@@ -216,29 +216,29 @@ public LinuxX86X11 satisfies LinuxX11Syscall {
 
     machine read(
         fd: i32,
-        buf: @mutable [u8; 4096],
+        buffer: @mutable [u8; 4096],
         count: u64
     ) -> i64
         reaches WindowEventObservation {
-        LinuxX86X11Syscall::read(fd, buf, count)
+        LinuxX86X11Syscall::read(fd, buffer, count)
     }
 
     machine write_small(
         fd: i32,
-        buf: @[u8; 256],
+        buffer: @[u8; 256],
         count: u64
     ) -> i64
         reaches SurfacePresentation {
-        LinuxX86X11Syscall::write_small(fd, buf, count)
+        LinuxX86X11Syscall::write_small(fd, buffer, count)
     }
 
     machine write_strip(
         fd: i32,
-        buf: @[u8; 65560],
+        buffer: @[u8; 65560],
         count: u64
     ) -> i64
         reaches SurfacePresentation {
-        LinuxX86X11Syscall::write_strip(fd, buf, count)
+        LinuxX86X11Syscall::write_strip(fd, buffer, count)
     }
 
     machine ppoll(
@@ -289,29 +289,29 @@ public LinuxArm64X11 satisfies LinuxX11Syscall {
 
     machine read(
         fd: i32,
-        buf: @mutable [u8; 4096],
+        buffer: @mutable [u8; 4096],
         count: u64
     ) -> i64
         reaches WindowEventObservation {
-        LinuxArm64X11Syscall::read(fd, buf, count)
+        LinuxArm64X11Syscall::read(fd, buffer, count)
     }
 
     machine write_small(
         fd: i32,
-        buf: @[u8; 256],
+        buffer: @[u8; 256],
         count: u64
     ) -> i64
         reaches SurfacePresentation {
-        LinuxArm64X11Syscall::write_small(fd, buf, count)
+        LinuxArm64X11Syscall::write_small(fd, buffer, count)
     }
 
     machine write_strip(
         fd: i32,
-        buf: @[u8; 65560],
+        buffer: @[u8; 65560],
         count: u64
     ) -> i64
         reaches SurfacePresentation {
-        LinuxArm64X11Syscall::write_strip(fd, buf, count)
+        LinuxArm64X11Syscall::write_strip(fd, buffer, count)
     }
 
     machine ppoll(
@@ -371,63 +371,63 @@ data X11State {
 }
 
 machine put_u16_le(
-    buf: @mutable [u8; 256],
+    buffer: @mutable [u8; 256],
     offset: u64,
     value: u32
 )
     requires offset <= 254 {
-    buf[offset] = (value & 255) as u8;
-    buf[offset + 1] = ((value >> 8) & 255) as u8;
+    buffer[offset] = (value & 255) as u8;
+    buffer[offset + 1] = ((value >> 8) & 255) as u8;
 }
 
 machine put_u32_le(
-    buf: @mutable [u8; 256],
+    buffer: @mutable [u8; 256],
     offset: u64,
     value: u32
 )
     requires offset <= 252 {
-    buf[offset] = (value & 255) as u8;
-    buf[offset + 1] = ((value >> 8) & 255) as u8;
-    buf[offset + 2] = ((value >> 16) & 255) as u8;
-    buf[offset + 3] = ((value >> 24) & 255) as u8;
+    buffer[offset] = (value & 255) as u8;
+    buffer[offset + 1] = ((value >> 8) & 255) as u8;
+    buffer[offset + 2] = ((value >> 16) & 255) as u8;
+    buffer[offset + 3] = ((value >> 24) & 255) as u8;
 }
 
 machine strip_put_u16_le(
-    buf: @mutable [u8; 65560],
+    buffer: @mutable [u8; 65560],
     offset: u64,
     value: u32
 )
     requires offset <= 65558 {
-    buf[offset] = (value & 255) as u8;
-    buf[offset + 1] = ((value >> 8) & 255) as u8;
+    buffer[offset] = (value & 255) as u8;
+    buffer[offset + 1] = ((value >> 8) & 255) as u8;
 }
 
 machine strip_put_u32_le(
-    buf: @mutable [u8; 65560],
+    buffer: @mutable [u8; 65560],
     offset: u64,
     value: u32
 )
     requires offset <= 65556 {
-    buf[offset] = (value & 255) as u8;
-    buf[offset + 1] = ((value >> 8) & 255) as u8;
-    buf[offset + 2] = ((value >> 16) & 255) as u8;
-    buf[offset + 3] = ((value >> 24) & 255) as u8;
+    buffer[offset] = (value & 255) as u8;
+    buffer[offset + 1] = ((value >> 8) & 255) as u8;
+    buffer[offset + 2] = ((value >> 16) & 255) as u8;
+    buffer[offset + 3] = ((value >> 24) & 255) as u8;
 }
 
 machine read_u16_le(
-    buf: @[u8; 4096],
+    buffer: @[u8; 4096],
     offset: u64
 ) -> u32
     requires offset <= 4094 {
-    (buf[offset] as u32) | ((buf[offset + 1] as u32) << 8)
+    (buffer[offset] as u32) | ((buffer[offset + 1] as u32) << 8)
 }
 
 machine read_u32_le(
-    buf: @[u8; 4096],
+    buffer: @[u8; 4096],
     offset: u64
 ) -> u32
     requires offset <= 4092 {
-    (buf[offset] as u32) | ((buf[offset + 1] as u32) << 8) | ((buf[offset + 2] as u32) << 16) | ((buf[offset + 3] as u32) << 24)
+    (buffer[offset] as u32) | ((buffer[offset + 1] as u32) << 8) | ((buffer[offset + 2] as u32) << 16) | ((buffer[offset + 3] as u32) << 24)
 }
 
 machine linux_now_ns(
@@ -831,13 +831,13 @@ machine pump_events(
     machine walk(
         x11: @mutable X11State,
         close_requested: @mutable bool8,
-        off: u64,
+        offset: u64,
         limit: u64
     )
-        requires off <= limit && limit <= 4096
+        requires offset <= limit && limit <= 4096
         terminates? {
-        transition off <= 4064 && off + 32 <= limit {
-            true -> handle(x11, close_requested, off, limit),
+        transition offset <= 4064 && offset + 32 <= limit {
+            true -> handle(x11, close_requested, offset, limit),
             _ -> done()
         }
     }
@@ -845,78 +845,78 @@ machine pump_events(
     machine handle(
         x11: @mutable X11State,
         close_requested: @mutable bool8,
-        off: u64,
+        offset: u64,
         limit: u64
     )
-        requires off <= 4064 && limit <= 4096 && off + 32 <= limit
+        requires offset <= 4064 && limit <= 4096 && offset + 32 <= limit
         terminates? {
-        let kind: u8 = x11.read_buf[off] & 127;
-        let detail: u8 = x11.read_buf[off + 1];
+        let kind: u8 = x11.read_buf[offset] & 127;
+        let detail: u8 = x11.read_buf[offset + 1];
         transition kind {
-            2 -> on_press(x11, close_requested, off, limit, detail),
-            3 -> on_release(x11, close_requested, off, limit, detail),
-            9 -> on_focus_in(x11, close_requested, off, limit),
-            10 -> on_focus_out(x11, close_requested, off, limit),
+            2 -> on_press(x11, close_requested, offset, limit, detail),
+            3 -> on_release(x11, close_requested, offset, limit, detail),
+            9 -> on_focus_in(x11, close_requested, offset, limit),
+            10 -> on_focus_out(x11, close_requested, offset, limit),
             17 -> on_close(close_requested),
-            _ -> walk(x11, close_requested, off + 32, limit)
+            _ -> walk(x11, close_requested, offset + 32, limit)
         }
     }
 
     machine on_press(
         x11: @mutable X11State,
         close_requested: @mutable bool8,
-        off: u64,
+        offset: u64,
         limit: u64,
         keycode: u8
     )
-        requires off <= 4064 && limit <= 4096 && off + 32 <= limit
+        requires offset <= 4064 && limit <= 4096 && offset + 32 <= limit
         terminates? {
         apply_key(x11, keycode, true);
         transition {
-            _ -> walk(x11, close_requested, off + 32, limit)
+            _ -> walk(x11, close_requested, offset + 32, limit)
         }
     }
 
     machine on_release(
         x11: @mutable X11State,
         close_requested: @mutable bool8,
-        off: u64,
+        offset: u64,
         limit: u64,
         keycode: u8
     )
-        requires off <= 4064 && limit <= 4096 && off + 32 <= limit
+        requires offset <= 4064 && limit <= 4096 && offset + 32 <= limit
         terminates? {
         apply_key(x11, keycode, false);
         transition {
-            _ -> walk(x11, close_requested, off + 32, limit)
+            _ -> walk(x11, close_requested, offset + 32, limit)
         }
     }
 
     machine on_focus_in(
         x11: @mutable X11State,
         close_requested: @mutable bool8,
-        off: u64,
+        offset: u64,
         limit: u64
     )
-        requires off <= 4064 && limit <= 4096 && off + 32 <= limit
+        requires offset <= 4064 && limit <= 4096 && offset + 32 <= limit
         terminates? {
         x11.focused = true;
         transition {
-            _ -> walk(x11, close_requested, off + 32, limit)
+            _ -> walk(x11, close_requested, offset + 32, limit)
         }
     }
 
     machine on_focus_out(
         x11: @mutable X11State,
         close_requested: @mutable bool8,
-        off: u64,
+        offset: u64,
         limit: u64
     )
-        requires off <= 4064 && limit <= 4096 && off + 32 <= limit
+        requires offset <= 4064 && limit <= 4096 && offset + 32 <= limit
         terminates? {
         x11.focused = false;
         transition {
-            _ -> walk(x11, close_requested, off + 32, limit)
+            _ -> walk(x11, close_requested, offset + 32, limit)
         }
     }
 
@@ -937,36 +937,36 @@ machine pump_events(
 }
 
 machine write_pixel_4x(
-    buf: @mutable [u8; 65560],
+    buffer: @mutable [u8; 65560],
     row_off: u64,
     col: u64,
     pixel: i32
 )
     requires row_off <= 61464 && col < 256 {
-    let b: u8 = (pixel & 255) as u8;
-    let g: u8 = ((pixel >> 8) & 255) as u8;
-    let r: u8 = ((pixel >> 16) & 255) as u8;
+    let byte: u8 = (pixel & 255) as u8;
+    let group: u8 = ((pixel >> 8) & 255) as u8;
+    let range_value: u8 = ((pixel >> 16) & 255) as u8;
     let base: u64 = row_off + col * 16;
-    buf[base] = b;
-    buf[base + 1] = g;
-    buf[base + 2] = r;
-    buf[base + 3] = 0;
-    buf[base + 4] = b;
-    buf[base + 5] = g;
-    buf[base + 6] = r;
-    buf[base + 7] = 0;
-    buf[base + 8] = b;
-    buf[base + 9] = g;
-    buf[base + 10] = r;
-    buf[base + 11] = 0;
-    buf[base + 12] = b;
-    buf[base + 13] = g;
-    buf[base + 14] = r;
-    buf[base + 15] = 0;
+    buffer[base] = byte;
+    buffer[base + 1] = group;
+    buffer[base + 2] = range_value;
+    buffer[base + 3] = 0;
+    buffer[base + 4] = byte;
+    buffer[base + 5] = group;
+    buffer[base + 6] = range_value;
+    buffer[base + 7] = 0;
+    buffer[base + 8] = byte;
+    buffer[base + 9] = group;
+    buffer[base + 10] = range_value;
+    buffer[base + 11] = 0;
+    buffer[base + 12] = byte;
+    buffer[base + 13] = group;
+    buffer[base + 14] = range_value;
+    buffer[base + 15] = 0;
 }
 
 machine fill_scaled_row(
-    buf: @mutable [u8; 65560],
+    buffer: @mutable [u8; 65560],
     pixels: @[i32; |configuration|::FRAME_PIXELS],
     src_row: u64,
     dst_row_in_strip: u64
@@ -975,11 +975,11 @@ machine fill_scaled_row(
     terminates? {
     let row_off: u64 = 24 + dst_row_in_strip * 4096;
     transition {
-        _ -> col_loop(buf, pixels, src_row, row_off, 0)
+        _ -> col_loop(buffer, pixels, src_row, row_off, 0)
     }
 
     machine col_loop(
-        buf: @mutable [u8; 65560],
+        buffer: @mutable [u8; 65560],
         pixels: @[i32; |configuration|::FRAME_PIXELS],
         src_row: u64,
         row_off: u64,
@@ -988,13 +988,13 @@ machine fill_scaled_row(
         requires src_row < 192 && row_off <= 61464 && col <= 256
         terminates? {
         transition col < 256 {
-            true -> put_col(buf, pixels, src_row, row_off, col),
+            true -> put_col(buffer, pixels, src_row, row_off, col),
             _ -> done()
         }
     }
 
     machine put_col(
-        buf: @mutable [u8; 65560],
+        buffer: @mutable [u8; 65560],
         pixels: @[i32; |configuration|::FRAME_PIXELS],
         src_row: u64,
         row_off: u64,
@@ -1003,9 +1003,9 @@ machine fill_scaled_row(
         requires src_row < 192 && row_off <= 61464 && col < 256
         terminates? {
         let px: i32 = pixels[src_row * 256 + col];
-        write_pixel_4x(buf, row_off, col, px);
+        write_pixel_4x(buffer, row_off, col, px);
         transition {
-            _ -> col_loop(buf, pixels, src_row, row_off, col + 1)
+            _ -> col_loop(buffer, pixels, src_row, row_off, col + 1)
         }
     }
 

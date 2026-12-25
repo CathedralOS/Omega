@@ -1057,9 +1057,9 @@ public machine test_filesystem_entrypoints()
     // record_file
     require_true(|fsep|::is_single_file_name("index.bin"));
     require_true(!|fsep|::is_single_file_name("dir/index.bin"));
-    let lim: |rf|::RecordFileLimits = |rf|::RecordFileLimits { maximum_bytes: 1024u64 };
-    require_true(|fsep|::enforce_record_byte_limit(512u64, lim) == |rf|::REC_FILE_OK);
-    require_true(|fsep|::enforce_record_byte_limit(2048u64, lim) == |rf|::REC_FILE_ERR_BYTE_LIMIT);
+    let limit: |rf|::RecordFileLimits = |rf|::RecordFileLimits { maximum_bytes: 1024u64 };
+    require_true(|fsep|::enforce_record_byte_limit(512u64, limit) == |rf|::REC_FILE_OK);
+    require_true(|fsep|::enforce_record_byte_limit(2048u64, limit) == |rf|::REC_FILE_ERR_BYTE_LIMIT);
 
     // temporary_directory
     mutable tmp_buf: [u8; 64];
@@ -1086,22 +1086,22 @@ public machine test_directory_mappings_unbounded_slices()
     crashes? Trap {
     // 1. Insert 41 mounts (> MAX_MOUNTS = 16) with 810 pool bytes (> PATH_POOL_CAP = 512):
     //    "/workspace" (10 bytes, backing_id=1, RW) + 40 descendants "/workspace/pkg/modDD" (20 bytes each, RW).
-    mutable h: |dm|::DirectoryMappingsHeader = |dm|::mappings_empty_header();
+    mutable handle: |dm|::DirectoryMappingsHeader = |dm|::mappings_empty_header();
     mutable entries: [|dm|::MountEntry; 41];
     mutable pool: [u8; 1024];
 
-    require_true(|fsep|::mappings_insert_slice(@mutable h, @mutable entries[..], @mutable pool[..], "/workspace", 1u64, |dm|::ACCESS_READ_WRITE, true) == |dm|::MAP_OK);
-    insert_40_descendants(@mutable h, @mutable entries[..], @mutable pool[..], 0u64);
-    require_true(h.count == 41u64 && h.pool_used == 810u64);
+    require_true(|fsep|::mappings_insert_slice(@mutable handle, @mutable entries[..], @mutable pool[..], "/workspace", 1u64, |dm|::ACCESS_READ_WRITE, true) == |dm|::MAP_OK);
+    insert_40_descendants(@mutable handle, @mutable entries[..], @mutable pool[..], 0u64);
+    require_true(handle.count == 41u64 && handle.pool_used == 810u64);
 
     // Resolve exact mount, nested file under mod00, and parent fallback under /workspace.
-    let r_exact: |dm|::ResolveResult = |fsep|::mappings_resolve_entry_slice(@h, @entries[..], @pool[..], "/workspace/pkg/mod39", true);
+    let r_exact: |dm|::ResolveResult = |fsep|::mappings_resolve_entry_slice(@handle, @entries[..], @pool[..], "/workspace/pkg/mod39", true);
     require_true(r_exact.status == |dm|::MAP_OK && r_exact.backing_id == 139u64 && r_exact.access == |dm|::ACCESS_READ_WRITE && r_exact.rel_len == 0u64);
 
-    let r_file: |dm|::ResolveResult = |fsep|::mappings_resolve_file_slice(@h, @entries[..], @pool[..], "/workspace/pkg/mod00/lib.omg", true);
+    let r_file: |dm|::ResolveResult = |fsep|::mappings_resolve_file_slice(@handle, @entries[..], @pool[..], "/workspace/pkg/mod00/lib.omg", true);
     require_true(r_file.status == |dm|::MAP_OK && r_file.backing_id == 100u64 && r_file.rel_start == 21u64 && r_file.rel_len == 7u64);
 
-    let r_parent: |dm|::ResolveResult = |fsep|::mappings_resolve_file_slice(@h, @entries[..], @pool[..], "/workspace/other/a.omg", true);
+    let r_parent: |dm|::ResolveResult = |fsep|::mappings_resolve_file_slice(@handle, @entries[..], @pool[..], "/workspace/other/a.omg", true);
     require_true(r_parent.status == |dm|::MAP_OK && r_parent.backing_id == 1u64 && r_parent.rel_start == 11u64 && r_parent.rel_len == 11u64);
 
     // 2. Remount /workspace -> /ro as ReadOnly over caller slices: copies all 41 mounts and attenuates every descendant to RO.
@@ -1110,7 +1110,7 @@ public machine test_directory_mappings_unbounded_slices()
     mutable ro_pool: [u8; 1024];
     mutable scratch: [u8; 64];
     require_true(|fsep|::mappings_remount_slice(
-        @h,
+        @handle,
         @entries[..],
         @pool[..],
         "/workspace",
@@ -1148,7 +1148,7 @@ public machine test_directory_mappings_unbounded_slices()
 
     // 3. Fail-closed checks: undersized entry slice (40 < 41), undersized pool (512 < 523), undersized scratch_path (10 < 13).
     require_true(|fsep|::mappings_remount_slice(
-        @h,
+        @handle,
         @entries[..],
         @pool[..],
         "/workspace",
@@ -1163,7 +1163,7 @@ public machine test_directory_mappings_unbounded_slices()
     ) == |dm|::MAP_ERR_CAPACITY);
     require_true(fail_h.count == 0u64);
     require_true(|fsep|::mappings_remount_slice(
-        @h,
+        @handle,
         @entries[..],
         @pool[..],
         "/workspace",
@@ -1177,7 +1177,7 @@ public machine test_directory_mappings_unbounded_slices()
         @mutable scratch[..]
     ) == |dm|::MAP_ERR_CAPACITY);
     require_true(|fsep|::mappings_remount_slice(
-        @h,
+        @handle,
         @entries[..],
         @pool[..],
         "/workspace",
@@ -1199,43 +1199,43 @@ public machine test_directory_mappings_unbounded_slices()
     require_true(|dm|::mappings_insert_slice(@mutable tight_h, @mutable tight_entries[..], @mutable tight_pool[..], "/m16", 16u64, |dm|::ACCESS_READ_ONLY, true) == |dm|::MAP_ERR_CAPACITY);
 
     machine insert_40_descendants(
-        h: @mutable |dm|::DirectoryMappingsHeader,
+        handle: @mutable |dm|::DirectoryMappingsHeader,
         entries: @mutable [|dm|::MountEntry],
         pool: @mutable [u8],
-        i: u64
+        index: u64
     )
-        requires i <= 40u64
-        terminates by 40u64 - i
+        requires index <= 40u64
+        terminates by 40u64 - index
         crashes? Trap {
-        transition i < 40u64 {
+        transition index < 40u64 {
             true -> {
-                let k: u64 = 39u64 - i;
-                mutable p: [u8; 20] = "/workspace/pkg/mod00";
-                p[18u64] = (48u64 + (k / 10u64)) as u8;
-                p[19u64] = (48u64 + (k % 10u64)) as u8;
-                require_true(|fsep|::mappings_insert_slice(h, entries, pool, @p[..], 100u64 + k, |dm|::ACCESS_READ_WRITE, true) == |dm|::MAP_OK);
-                insert_40_descendants(h, entries, pool, i + 1u64)
+                let key: u64 = 39u64 - index;
+                mutable position: [u8; 20] = "/workspace/pkg/mod00";
+                position[18u64] = (48u64 + (key / 10u64)) as u8;
+                position[19u64] = (48u64 + (key % 10u64)) as u8;
+                require_true(|fsep|::mappings_insert_slice(handle, entries, pool, @position[..], 100u64 + key, |dm|::ACCESS_READ_WRITE, true) == |dm|::MAP_OK);
+                insert_40_descendants(handle, entries, pool, index + 1u64)
             },
             _ -> {}
         }
     }
 
     machine fill_tight_16(
-        h: @mutable |dm|::DirectoryMappingsHeader,
+        handle: @mutable |dm|::DirectoryMappingsHeader,
         entries: @mutable [|dm|::MountEntry],
         pool: @mutable [u8],
-        i: u64
+        index: u64
     )
-        requires i <= 16u64
-        terminates by 16u64 - i
+        requires index <= 16u64
+        terminates by 16u64 - index
         crashes? Trap {
-        transition i < 16u64 {
+        transition index < 16u64 {
             true -> {
-                mutable p: [u8; 4] = "/m00";
-                p[2u64] = (48u64 + (i / 10u64)) as u8;
-                p[3u64] = (48u64 + (i % 10u64)) as u8;
-                require_true(|dm|::mappings_insert_slice(h, entries, pool, @p[..], i, |dm|::ACCESS_READ_ONLY, true) == |dm|::MAP_OK);
-                fill_tight_16(h, entries, pool, i + 1u64)
+                mutable position: [u8; 4] = "/m00";
+                position[2u64] = (48u64 + (index / 10u64)) as u8;
+                position[3u64] = (48u64 + (index % 10u64)) as u8;
+                require_true(|dm|::mappings_insert_slice(handle, entries, pool, @position[..], index, |dm|::ACCESS_READ_ONLY, true) == |dm|::MAP_OK);
+                fill_tight_16(handle, entries, pool, index + 1u64)
             },
             _ -> {}
         }

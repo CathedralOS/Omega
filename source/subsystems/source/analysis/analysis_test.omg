@@ -951,8 +951,8 @@ machine sweep_all_four_field_shapes(
     transition code == total_codes {
         true -> true,
         false -> {
-            let idx0: u64 = code % 5u64;
-            let idx1: u64 = (code / 5u64) % 5u64;
+            let first_index: u64 = code % 5u64;
+            let second_index: u64 = (code / 5u64) % 5u64;
             let idx2: u64 = (code / 25u64) % 5u64;
             let idx3: u64 = (code / 125u64) % 5u64;
             let fields: [|ordering|::Placement; 4] = [
@@ -960,15 +960,15 @@ machine sweep_all_four_field_shapes(
                     field_id: 1u64,
                     ordinal: 0u32,
                     offset: 0u32,
-                    size: choice_sizes[idx0],
-                    alignment: choice_aligns[idx0]
+                    size: choice_sizes[first_index],
+                    alignment: choice_aligns[first_index]
                 },
                 |ordering|::Placement {
                     field_id: 2u64,
                     ordinal: 1u32,
                     offset: 0u32,
-                    size: choice_sizes[idx1],
-                    alignment: choice_aligns[idx1]
+                    size: choice_sizes[second_index],
+                    alignment: choice_aligns[second_index]
                 },
                 |ordering|::Placement {
                     field_id: 3u64,
@@ -1399,7 +1399,7 @@ public machine test_layout_ordering_constraints_and_standalone_padding()
     mutable pad_orders_out: [u32; 16];
     let empty_sparse_out: [|model|::TextSlice; 1] = [|model|::empty_text_slice()];
 
-    let res: |analysis|::AnalyzeOutcome = |analysis|::analyze_padding_module(
+    let outcome: |analysis|::AnalyzeOutcome = |analysis|::analyze_padding_module(
         |layout|::TARGET_LINUX,
         s_target,
         |model|::config_default(),
@@ -1429,8 +1429,8 @@ public machine test_layout_ordering_constraints_and_standalone_padding()
         @mutable pad_orders_out[..],
         @empty_sparse_out[..]
     );
-    require_true(res.status == |analysis|::ANALYZE_OK && res.report.finding_count == 1u32);
-    require_true(res.timings.layout.calls == 1u64 && res.timings.padding.calls == 1u64 && res.timings.report.calls == 1u64);
+    require_true(outcome.status == |analysis|::ANALYZE_OK && outcome.report.finding_count == 1u32);
+    require_true(outcome.timings.layout.calls == 1u64 && outcome.timings.padding.calls == 1u64 && outcome.timings.report.calls == 1u64);
     let f0: |model|::Finding = findings_out[0u64];
     require_true(|entrypoints|::text_slice_equals_bytes(@pool[..], f0.subject, "Frame"));
     require_true(!f0.has_location);
@@ -2752,8 +2752,8 @@ public machine test_wired_source_analysis_entrypoints()
     cfg.allocations = false;
     require_true(|entrypoints|::config_validate(cfg) == |model|::CONFIG_ERR_NO_RULES);
 
-    let t: |timings|::Timings = |entrypoints|::timings_default();
-    require_true(t.layout.elapsed_nanos == 0u64 && t.report.calls == 0u64);
+    let target: |timings|::Timings = |entrypoints|::timings_default();
+    require_true(target.layout.elapsed_nanos == 0u64 && target.report.calls == 0u64);
 
     let empty_ts: |model|::TextSlice = |entrypoints|::empty_text_slice();
     require_true(empty_ts.offset == 0u32 && empty_ts.length == 0u32);
@@ -2777,22 +2777,22 @@ public machine test_wired_source_analysis_entrypoints()
 machine fill_rev_induction_ops_loop(
     ops: @mutable [|induction|::CycleScalarOp],
     count: u64,
-    idx: u64
+    index: u64
 )
-    requires idx <= count && count <= 64u64 && count <= ops.length
-    terminates by count - idx {
-    transition idx < count {
+    requires index <= count && count <= 64u64 && count <= ops.length
+    terminates by count - index {
+    transition index < count {
         false -> {},
         true -> {
-            let rev: u64 = count - 1u64 - idx;
-            ops[idx] = |induction|::CycleScalarOp {
+            let rev: u64 = count - 1u64 - index;
+            ops[index] = |induction|::CycleScalarOp {
                 op_kind: |induction|::IND_OP_UNIT_CONST,
                 has_scalar_result: true,
                 result_value_id: 1000u64 + rev,
                 left_value_id: 0u64,
                 right_value_id: 0u64
             };
-            fill_rev_induction_ops_loop(ops, count, idx + 1u64)
+            fill_rev_induction_ops_loop(ops, count, index + 1u64)
         }
     }
 }
@@ -2800,25 +2800,25 @@ machine fill_rev_induction_ops_loop(
 machine fill_rev_forwards_loop(
     forwards: @mutable [|induction|::CycleParamForward],
     count: u64,
-    idx: u64
+    index: u64
 )
-    requires idx <= count && count <= 64u64 && count <= forwards.length
-    terminates by count - idx {
-    transition idx < count {
+    requires index <= count && count <= 64u64 && count <= forwards.length
+    terminates by count - index {
+    transition index < count {
         false -> {},
         true -> {
-            let rev: u64 = count - 1u64 - idx;
+            let rev: u64 = count - 1u64 - index;
             let param_id: u64 = 100u64 + rev;
             let src_id: u64 = match rev == 0u64 {
                 true -> 500u64,
                 false -> 100u64 + (rev - 1u64)
             };
-            forwards[idx] = |induction|::CycleParamForward {
+            forwards[index] = |induction|::CycleParamForward {
                 target_block_id: 7u64,
                 parameter_value_id: param_id,
                 source_value_id: src_id
             };
-            fill_rev_forwards_loop(forwards, count, idx + 1u64)
+            fill_rev_forwards_loop(forwards, count, index + 1u64)
         }
     }
 }
@@ -2884,15 +2884,15 @@ public machine test_induction_heapsort_reverse_ordered_64_units_and_transfers()
 machine fill_rev_claims_loop(
     claims: @mutable [|allocation|::ActivationClaim],
     count: u64,
-    idx: u64
+    index: u64
 )
-    requires idx <= count && count <= 64u64 && count <= claims.length
-    terminates by count - idx {
-    transition idx < count {
+    requires index <= count && count <= 64u64 && count <= claims.length
+    terminates by count - index {
+    transition index < count {
         false -> {},
         true -> {
-            let rev: u64 = count - 1u64 - idx;
-            claims[idx] = |allocation|::ActivationClaim {
+            let rev: u64 = count - 1u64 - index;
+            claims[index] = |allocation|::ActivationClaim {
                 machine_id: rev / 4u64,
                 operation_id: rev % 4u64,
                 bound: 1024u64,
@@ -2901,7 +2901,7 @@ machine fill_rev_claims_loop(
                 parameter_position: 0,
                 callee_name: |model|::empty_text_slice()
             };
-            fill_rev_claims_loop(claims, count, idx + 1u64)
+            fill_rev_claims_loop(claims, count, index + 1u64)
         }
     }
 }
@@ -2910,19 +2910,19 @@ machine fill_rev_findings_loop(
     findings: @mutable [|model|::Finding],
     base_finding: |model|::Finding,
     count: u64,
-    idx: u64
+    index: u64
 )
-    requires idx <= count && count <= 64u64 && count <= findings.length
-    terminates by count - idx {
-    transition idx < count {
+    requires index <= count && count <= 64u64 && count <= findings.length
+    terminates by count - index {
+    transition index < count {
         false -> {},
         true -> {
-            let rev: u64 = count - 1u64 - idx;
-            mutable f: |model|::Finding = base_finding;
-            f.subject_id = 1000u64 + rev;
-            f.allocation.operation = rev;
-            findings[idx] = f;
-            fill_rev_findings_loop(findings, base_finding, count, idx + 1u64)
+            let rev: u64 = count - 1u64 - index;
+            mutable field_value: |model|::Finding = base_finding;
+            field_value.subject_id = 1000u64 + rev;
+            field_value.allocation.operation = rev;
+            findings[index] = field_value;
+            fill_rev_findings_loop(findings, base_finding, count, index + 1u64)
         }
     }
 }
@@ -2930,27 +2930,27 @@ machine fill_rev_findings_loop(
 machine fill_mixed_placements_loop(
     fields: @mutable [|ordering|::Placement],
     count: u64,
-    idx: u64
+    index: u64
 )
-    requires idx <= count && count <= 64u64 && count <= fields.length
-    terminates by count - idx {
-    transition idx < count {
+    requires index <= count && count <= 64u64 && count <= fields.length
+    terminates by count - index {
+    transition index < count {
         false -> {},
         true -> {
-            let align: u32 = match idx % 4u64 {
+            let align: u32 = match index % 4u64 {
                 0u64 -> 1u32,
                 1u64 -> 2u32,
                 2u64 -> 4u32,
                 _ -> 8u32
             };
-            fields[idx] = |ordering|::Placement {
-                field_id: idx,
-                ordinal: idx as u32,
+            fields[index] = |ordering|::Placement {
+                field_id: index,
+                ordinal: index as u32,
                 offset: 0u32,
                 size: align,
                 alignment: align
             };
-            fill_mixed_placements_loop(fields, count, idx + 1u64)
+            fill_mixed_placements_loop(fields, count, index + 1u64)
         }
     }
 }
@@ -3023,34 +3023,34 @@ public machine test_source_analysis_64_item_heapsorts_claims_findings_layout()
 }
 
 machine fill_u8_sentinel_loop(
-    buf: @mutable [u8],
+    buffer: @mutable [u8],
     value: u8,
     cursor: u64
 )
-    requires cursor <= buf.length
-    terminates by buf.length - cursor {
-    transition cursor == buf.length {
+    requires cursor <= buffer.length
+    terminates by buffer.length - cursor {
+    transition cursor == buffer.length {
         true -> {},
         false -> {
-            buf[cursor] = value;
-            fill_u8_sentinel_loop(buf, value, cursor + 1u64)
+            buffer[cursor] = value;
+            fill_u8_sentinel_loop(buffer, value, cursor + 1u64)
         }
     }
 }
 
 machine all_u8_equal_loop(
-    buf: @[u8],
+    buffer: @[u8],
     value: u8,
     cursor: u64
 ) -> bool8
-    requires cursor <= buf.length
-    terminates by buf.length - cursor {
-    transition cursor == buf.length {
+    requires cursor <= buffer.length
+    terminates by buffer.length - cursor {
+    transition cursor == buffer.length {
         true -> true,
         false -> {
-            transition buf[cursor] != value {
+            transition buffer[cursor] != value {
                 true -> false,
-                false -> all_u8_equal_loop(buf, value, cursor + 1u64)
+                false -> all_u8_equal_loop(buffer, value, cursor + 1u64)
             }
         }
     }

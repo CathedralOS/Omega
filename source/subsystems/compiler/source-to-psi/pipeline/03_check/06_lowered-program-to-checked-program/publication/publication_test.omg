@@ -170,15 +170,15 @@ public machine test_mathematical_carrier_publication_and_sort_guard()
     // 1. Already-sorted incoming skips sort pass (`sorted_needed == false`).
     incoming[0u64] = |publication|::MathCarrierRow { type_identity: 2u64, carrier_key: 20u64 };
     incoming[1u64] = |publication|::MathCarrierRow { type_identity: 5u64, carrier_key: 50u64 };
-    let r1: |publication|::MathPublishResult = |publication|::publish_mathematical_carriers(@mutable rows[..], 0u64, @incoming[..], 2u64);
-    assert_true(r1.ok);
-    assert_true(r1.row_count == 2u64);
-    assert_true(!r1.sorted_needed);
+    let second_value: |publication|::MathPublishResult = |publication|::publish_mathematical_carriers(@mutable rows[..], 0u64, @incoming[..], 2u64);
+    assert_true(second_value.ok);
+    assert_true(second_value.row_count == 2u64);
+    assert_true(!second_value.sorted_needed);
 
     // 2. Duplicate with same key is idempotent; out-of-order new entry triggers sort.
     incoming[0u64] = |publication|::MathCarrierRow { type_identity: 5u64, carrier_key: 50u64 };
     incoming[1u64] = |publication|::MathCarrierRow { type_identity: 1u64, carrier_key: 10u64 };
-    let r2: |publication|::MathPublishResult = |publication|::publish_mathematical_carriers(@mutable rows[..], r1.row_count, @incoming[..], 2u64);
+    let r2: |publication|::MathPublishResult = |publication|::publish_mathematical_carriers(@mutable rows[..], second_value.row_count, @incoming[..], 2u64);
     assert_true(r2.ok);
     assert_true(r2.row_count == 3u64);
     assert_true(r2.sorted_needed);

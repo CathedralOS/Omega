@@ -320,7 +320,7 @@ public machine test_move_buckets_intrusive_chain_and_fail_closed()
     mutable out_indices: [u32; 6] = zero_value::<[u32; 6]>();
 
     // Zero moves fast path succeeds with multi_count == 0 without touching heads.
-    let z: |palt|::MoveBucketsOutcome = |palt|::build_move_buckets(
+    let third_value: |palt|::MoveBucketsOutcome = |palt|::build_move_buckets(
         @move_slots[..],
         0u64,
         6u64,
@@ -329,10 +329,10 @@ public machine test_move_buckets_intrusive_chain_and_fail_closed()
         @mutable next_links[..],
         @mutable multi_slots[..]
     );
-    require_true(z.ok && z.multi_count == 0u64);
+    require_true(third_value.ok && third_value.multi_count == 0u64);
 
     // 6 moves across slots {4, 1, 4, 1, 4, 3}: multi_slots == [4, 1] in first-second-move order.
-    let res: |palt|::MoveBucketsOutcome = |palt|::build_move_buckets(
+    let outcome: |palt|::MoveBucketsOutcome = |palt|::build_move_buckets(
         @move_slots[..],
         6u64,
         6u64,
@@ -341,7 +341,7 @@ public machine test_move_buckets_intrusive_chain_and_fail_closed()
         @mutable next_links[..],
         @mutable multi_slots[..]
     );
-    require_true(res.ok && res.multi_count == 2u64);
+    require_true(outcome.ok && outcome.multi_count == 2u64);
     require_true(multi_slots[0u64] == 4u32 && multi_slots[1u64] == 1u32);
 
     // Forward insertion order preserved per slot.
@@ -416,31 +416,31 @@ public machine test_unbounded_300_blocks_dominates_and_live_entries_fixpoint()
     machine fill_300_blocks(
         transfers: @mutable [|palt|::BlockTransferRow],
         succs: @mutable [u64],
-        idx: u64
+        index: u64
     )
-        requires transfers.length == 300u64 && succs.length == 300u64 && idx <= 300u64
-        terminates by 300u64 - idx {
-        transition idx < 300u64 {
+        requires transfers.length == 300u64 && succs.length == 300u64 && index <= 300u64
+        terminates by 300u64 - index {
+        transition index < 300u64 {
             false -> {},
             true -> {
-                let has_next: bool8 = idx + 1u64 < 300u64;
+                let has_next: bool8 = index + 1u64 < 300u64;
                 let slen: u64 = match has_next {
                     true -> 1u64,
                     false -> 0u64
                 };
                 match has_next {
                     true -> {
-                        succs[idx] = idx + 1u64;
+                        succs[index] = index + 1u64;
                     },
                     false -> {}
                 };
-                transfers[idx] = |palt|::BlockTransferRow {
+                transfers[index] = |palt|::BlockTransferRow {
                     uses_mask: 0u64,
                     defs_mask: 0u64,
-                    succ_start: idx,
+                    succ_start: index,
                     succ_len: slen
                 };
-                fill_300_blocks(transfers, succs, idx + 1u64)
+                fill_300_blocks(transfers, succs, index + 1u64)
             }
         }
     }

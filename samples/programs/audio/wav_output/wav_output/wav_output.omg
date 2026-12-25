@@ -34,10 +34,10 @@ PosixWavOutput satisfies WavOutput {
             fd: i32,
             bytes: @[u8]
         ) -> i64 {
-            let n: i64 = |posix|::PosixFilesystemHost::write(fd, bytes);
+            let count: i64 = |posix|::PosixFilesystemHost::write(fd, bytes);
             let rc: i32 = |posix|::PosixFilesystemHost::close(fd);
             transition {
-                _ -> (n)
+                _ -> (count)
             }
         }
     }
@@ -63,10 +63,10 @@ WindowsWavOutput satisfies WavOutput {
             bytes: @[u8]
         ) -> i64
             blocks? {
-            let n: i64 = blocks? |windows|::WindowsFilesystemHost::write_file(handle, bytes);
+            let count: i64 = blocks? |windows|::WindowsFilesystemHost::write_file(handle, bytes);
             let rc: i32 = blocks? |windows|::WindowsFilesystemHost::close_handle(handle);
             transition {
-                _ -> (n)
+                _ -> (count)
             }
         }
 

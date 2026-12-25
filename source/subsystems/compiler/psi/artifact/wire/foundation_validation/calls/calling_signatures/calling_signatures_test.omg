@@ -213,40 +213,40 @@ public machine test_telescope_48_positions_heapsort_and_uniqueness()
 
     machine fill_params(
         params: @mutable [|cs|::RuntimeFormalSpec],
-        i: u64
+        index: u64
     )
-        requires params.length == 24u64 && i <= 24u64
-        terminates by 24u64 - i {
-        transition i < 24u64 {
+        requires params.length == 24u64 && index <= 24u64
+        terminates by 24u64 - index {
+        transition index < 24u64 {
             false -> {},
             true -> {
-                let ord: u64 = i * 2u64;
+                let ord: u64 = index * 2u64;
                 let perm_id: u64 = ((ord * 29u64 + 7u64) % 48u64) + 100u64;
-                params[i] = |cs|::RuntimeFormalSpec { identity: perm_id, native_ordinal: ord as u32 };
-                fill_params(params, i + 1u64)
+                params[index] = |cs|::RuntimeFormalSpec { identity: perm_id, native_ordinal: ord as u32 };
+                fill_params(params, index + 1u64)
             }
         }
     }
 
     machine fill_cbs(
         cbs: @mutable [|cs|::DirectCallbackSpec],
-        i: u64
+        index: u64
     )
-        requires cbs.length == 24u64 && i <= 24u64
-        terminates by 24u64 - i {
-        transition i < 24u64 {
+        requires cbs.length == 24u64 && index <= 24u64
+        terminates by 24u64 - index {
+        transition index < 24u64 {
             false -> {},
             true -> {
-                let rev: u64 = 23u64 - i;
+                let rev: u64 = 23u64 - index;
                 let ord: u64 = rev * 2u64 + 1u64;
                 let perm_id: u64 = ((ord * 29u64 + 7u64) % 48u64) + 100u64;
-                cbs[i] = |cs|::DirectCallbackSpec {
+                cbs[index] = |cs|::DirectCallbackSpec {
                     binder: 10u64,
                     requirement: 500u64,
                     identity: perm_id,
                     native_ordinal: ord as u32
                 };
-                fill_cbs(cbs, i + 1u64)
+                fill_cbs(cbs, index + 1u64)
             }
         }
     }

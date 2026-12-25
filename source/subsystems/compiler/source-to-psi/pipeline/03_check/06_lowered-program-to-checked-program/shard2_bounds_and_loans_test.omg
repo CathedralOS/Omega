@@ -1407,8 +1407,8 @@ machine build_multi_block_dead_call_loan_program(
     _ = |ir|::append_inst(program, b0, |ir|::OP_PARAM, mut_box_ty, m0_b, 0u32, 0u64);
     let lb0: u32 = |ir|::append_inst(program, b0, |ir|::OP_LOAD_LOCAL, mut_box_ty, m0_b, 0u32, 0u64);
     let f0: u32 = |ir|::append_inst(program, b0, |ir|::OP_FIELD_READ, |types|::TYPE_U64, lb0, 0u32, 0u64);
-    let r0: u32 = |ir|::append_inst(program, b0, |ir|::OP_BORROW, mut_u64_ty, f0, |types|::REF_ACCESS_MUTABLE, 0u64);
-    |ir|::set_block_terminator(program, b0, |ir|::TERM_RETURN, r0, 0u32, 0u32, 0u32);
+    let first_value: u32 = |ir|::append_inst(program, b0, |ir|::OP_BORROW, mut_u64_ty, f0, |types|::REF_ACCESS_MUTABLE, 0u64);
+    |ir|::set_block_terminator(program, b0, |ir|::TERM_RETURN, first_value, 0u32, 0u32, 0u32);
 
     // Machine 1 (`use_two`, sym 2151): (a: @u64, s: @mutable u64) -> u64 (or @mutable u64 in mode 3)
     let m1_a: u32 = |ir|::append_local(program, 2151u32, shared_u64_ty, true, false);
@@ -1451,19 +1451,19 @@ machine build_multi_block_dead_call_loan_program(
     _ = |ir|::append_inst(program, c_entry, |ir|::OP_STORE_LOCAL, box_ty, m2_scratch, linit, 0u64);
     let lscr0: u32 = |ir|::append_inst(program, c_entry, |ir|::OP_LOAD_LOCAL, box_ty, m2_scratch, 0u32, 0u64);
     let bscr0: u32 = |ir|::append_inst(program, c_entry, |ir|::OP_BORROW, mut_box_ty, lscr0, |types|::REF_ACCESS_MUTABLE, 0u64);
-    let a0: u32 = program.arg_count as u32;
+    let first_arg: u32 = program.arg_count as u32;
     _ = |ir|::append_arg(program, bscr0);
-    let s_raw: u32 = |ir|::append_inst(program, c_entry, |ir|::OP_CALL, mut_u64_ty, 2150u32, a0, 1u64);
+    let s_raw: u32 = |ir|::append_inst(program, c_entry, |ir|::OP_CALL, mut_u64_ty, 2150u32, first_arg, 1u64);
     _ = |ir|::append_inst(program, c_entry, |ir|::OP_STORE_LOCAL, mut_u64_ty, m2_s, s_raw, 0u64);
 
     // First use of m2_s
     let lx0: u32 = |ir|::append_inst(program, c_entry, |ir|::OP_LOAD_LOCAL, |types|::TYPE_U64, m2_x, 0u32, 0u64);
     let bx0: u32 = |ir|::append_inst(program, c_entry, |ir|::OP_BORROW, shared_u64_ty, lx0, |types|::REF_ACCESS_SHARED, 0u64);
     let ls0: u32 = |ir|::append_inst(program, c_entry, |ir|::OP_LOAD_LOCAL, mut_u64_ty, m2_s, 0u32, 0u64);
-    let a1: u32 = program.arg_count as u32;
+    let second_arg: u32 = program.arg_count as u32;
     _ = |ir|::append_arg(program, bx0);
     _ = |ir|::append_arg(program, ls0);
-    _ = |ir|::append_inst(program, c_entry, |ir|::OP_CALL, use_ret_ty, 2151u32, a1, 2u64);
+    _ = |ir|::append_inst(program, c_entry, |ir|::OP_CALL, use_ret_ty, 2151u32, second_arg, 2u64);
 
     // Second use of m2_s before reborrow (so single-use resolver cannot retire bscr0)
     let lx1: u32 = |ir|::append_inst(program, c_entry, |ir|::OP_LOAD_LOCAL, |types|::TYPE_U64, m2_x, 0u32, 0u64);
@@ -1662,18 +1662,18 @@ machine build_readonly_aggregate_temp_loan_program(
     };
     let lscr0: u32 = |ir|::append_inst(program, b1, |ir|::OP_LOAD_LOCAL, box_ty, m1_scratch, 0u32, 0u64);
     let bscr0: u32 = |ir|::append_inst(program, b1, |ir|::OP_BORROW, mut_box_ty, lscr0, |types|::REF_ACCESS_MUTABLE, 0u64);
-    let a0: u32 = program.arg_count as u32;
+    let first_arg: u32 = program.arg_count as u32;
     _ = |ir|::append_arg(program, w_arg);
     _ = |ir|::append_arg(program, bscr0);
-    _ = |ir|::append_inst(program, b1, |ir|::OP_CALL, |types|::TYPE_U64, 2250u32, a0, 2u64);
+    _ = |ir|::append_inst(program, b1, |ir|::OP_CALL, |types|::TYPE_U64, 2250u32, first_arg, 2u64);
     // Reborrow scratch to verify bscr0 was released (mode 0) or still conflicts (modes 1, 2).
     let lscr1: u32 = |ir|::append_inst(program, b1, |ir|::OP_LOAD_LOCAL, box_ty, m1_scratch, 0u32, 0u64);
     let bscr1: u32 = |ir|::append_inst(program, b1, |ir|::OP_BORROW, mut_box_ty, lscr1, |types|::REF_ACCESS_MUTABLE, 0u64);
     let lw1: u32 = |ir|::append_inst(program, b1, |ir|::OP_LOAD_LOCAL, wrap_ty, m1_w, 0u32, 0u64);
-    let a1: u32 = program.arg_count as u32;
+    let second_arg: u32 = program.arg_count as u32;
     _ = |ir|::append_arg(program, lw1);
     _ = |ir|::append_arg(program, bscr1);
-    _ = |ir|::append_inst(program, b1, |ir|::OP_CALL, |types|::TYPE_U64, 2250u32, a1, 2u64);
+    _ = |ir|::append_inst(program, b1, |ir|::OP_CALL, |types|::TYPE_U64, 2250u32, second_arg, 2u64);
     let zret: u32 = |ir|::append_inst(program, b1, |ir|::OP_CONST_UINT, |types|::TYPE_U64, 0u32, 0u32, 0u64);
     |ir|::set_block_terminator(program, b1, |ir|::TERM_RETURN, zret, 0u32, 0u32, 0u32);
 
@@ -1803,8 +1803,8 @@ machine build_transitive_branch_window_program(
     let lmid2_3: u32 = |ir|::append_inst(program, b_len, |ir|::OP_LOAD_LOCAL, |types|::TYPE_U64, p_mid2, 0u32, 0u64);
     let lstart2: u32 = |ir|::append_inst(program, b_len, |ir|::OP_LOAD_LOCAL, |types|::TYPE_U64, p_start, 0u32, 0u64);
     let llen1: u32 = |ir|::append_inst(program, b_len, |ir|::OP_LOAD_LOCAL, |types|::TYPE_U64, p_len, 0u32, 0u64);
-    let rem: u32 = |ir|::append_inst(program, b_len, |ir|::OP_SUB, |types|::TYPE_U64, lmid2_3, lstart2, 0u64);
-    let gt_len: u32 = |ir|::append_inst(program, b_len, |ir|::OP_GT, |types|::TYPE_BOOL, llen1, rem, 0u64);
+    let remaining: u32 = |ir|::append_inst(program, b_len, |ir|::OP_SUB, |types|::TYPE_U64, lmid2_3, lstart2, 0u64);
+    let gt_len: u32 = |ir|::append_inst(program, b_len, |ir|::OP_GT, |types|::TYPE_BOOL, llen1, remaining, 0u64);
     |ir|::set_block_terminator(program, b_len, |ir|::TERM_BRANCH, gt_len, 0u32, b_fail, b_ok);
 
     |ir|::begin_block_insts(program, b_ok);
@@ -2349,10 +2349,10 @@ machine build_guarded_exact_inst_program(
 public machine test_guarded_exact_inst_below_length_twins()
     satisfies Shard2BoundsAndLoansTests::run
     crashes? Trap {
-    mutable pos: |ir|::LoweredProgram;
-    build_guarded_exact_inst_program(@mutable pos, true);
+    mutable position: |ir|::LoweredProgram;
+    build_guarded_exact_inst_program(@mutable position, true);
     mutable v_pos: |checks|::CheckedProgramVerdict;
-    |checker|::check_lowered_program(@pos, @mutable v_pos);
+    |checker|::check_lowered_program(@position, @mutable v_pos);
     require_ok(|checks|::is_ok(@v_pos));
 
     mutable neg: |ir|::LoweredProgram;
@@ -2437,10 +2437,10 @@ machine build_guarded_sum_lt_len_sub_program(
 public machine test_guarded_sum_lt_len_sub_twins()
     satisfies Shard2BoundsAndLoansTests::run
     crashes? Trap {
-    mutable pos: |ir|::LoweredProgram;
-    build_guarded_sum_lt_len_sub_program(@mutable pos, 0u8);
+    mutable position: |ir|::LoweredProgram;
+    build_guarded_sum_lt_len_sub_program(@mutable position, 0u8);
     mutable v_pos: |checks|::CheckedProgramVerdict;
-    |checker|::check_lowered_program(@pos, @mutable v_pos);
+    |checker|::check_lowered_program(@position, @mutable v_pos);
     require_ok(|checks|::is_ok(@v_pos));
 
     mutable neg1: |ir|::LoweredProgram;
@@ -2528,17 +2528,17 @@ machine build_param_offset_program(
 public machine test_param_offset_below_length_twins()
     satisfies Shard2BoundsAndLoansTests::run
     crashes? Trap {
-    mutable p1: |ir|::LoweredProgram;
-    build_param_offset_program(@mutable p1, false, true, true);
-    mutable v1: |checks|::CheckedProgramVerdict;
-    |checker|::check_lowered_program(@p1, @mutable v1);
-    require_ok(|checks|::is_ok(@v1));
+    mutable second_param: |ir|::LoweredProgram;
+    build_param_offset_program(@mutable second_param, false, true, true);
+    mutable second_value: |checks|::CheckedProgramVerdict;
+    |checker|::check_lowered_program(@second_param, @mutable second_value);
+    require_ok(|checks|::is_ok(@second_value));
 
     mutable p2: |ir|::LoweredProgram;
     build_param_offset_program(@mutable p2, false, false, false);
-    mutable v2: |checks|::CheckedProgramVerdict;
-    |checker|::check_lowered_program(@p2, @mutable v2);
-    require_ok(|checks|::is_ok(@v2));
+    mutable third_value: |checks|::CheckedProgramVerdict;
+    |checker|::check_lowered_program(@p2, @mutable third_value);
+    require_ok(|checks|::is_ok(@third_value));
 
     mutable p3: |ir|::LoweredProgram;
     build_param_offset_program(@mutable p3, true, true, true);
@@ -2627,11 +2627,11 @@ machine build_ordered_field_init_program(
         2u8 -> |ir|::append_inst(program, b1, |ir|::OP_CONST_UINT, |types|::TYPE_U64, 0u32, 0u32, 2u64),
         _ -> v_old1
     };
-    let a0: u32 = program.arg_count as u32;
+    let first_arg: u32 = program.arg_count as u32;
     require_ok(|ir|::append_arg(program, v_run1));
     require_ok(|ir|::append_arg(program, v_len));
     require_ok(|ir|::append_arg(program, v_hw));
-    let v_out: u32 = |ir|::append_inst(program, b1, |ir|::OP_STRUCT_INIT, outer_ty, a0, 3u32, 0u64);
+    let v_out: u32 = |ir|::append_inst(program, b1, |ir|::OP_STRUCT_INIT, outer_ty, first_arg, 3u32, 0u64);
     |ir|::set_block_terminator(program, b1, |ir|::TERM_RETURN, v_out, 0u32, 0u32, 0u32);
 
     |ir|::begin_block_insts(program, b2);
@@ -2660,21 +2660,21 @@ machine build_ordered_field_init_program(
 public machine test_field_restoration_ordered_p0_zero()
     satisfies Shard2BoundsAndLoansTests::run
     crashes? Trap {
-    mutable p0: |ir|::LoweredProgram;
-    build_ordered_field_init_program(@mutable p0, 0u8);
-    mutable v0: |checks|::CheckedProgramVerdict;
-    |checker|::check_lowered_program(@p0, @mutable v0);
-    require_ok(|checks|::is_ok(@v0));
+    mutable first_param: |ir|::LoweredProgram;
+    build_ordered_field_init_program(@mutable first_param, 0u8);
+    mutable first_value: |checks|::CheckedProgramVerdict;
+    |checker|::check_lowered_program(@first_param, @mutable first_value);
+    require_ok(|checks|::is_ok(@first_value));
 }
 
 public machine test_field_restoration_ordered_p1_branch()
     satisfies Shard2BoundsAndLoansTests::run
     crashes? Trap {
-    mutable p1: |ir|::LoweredProgram;
-    build_ordered_field_init_program(@mutable p1, 1u8);
-    mutable v1: |checks|::CheckedProgramVerdict;
-    |checker|::check_lowered_program(@p1, @mutable v1);
-    require_ok(|checks|::is_ok(@v1));
+    mutable second_param: |ir|::LoweredProgram;
+    build_ordered_field_init_program(@mutable second_param, 1u8);
+    mutable second_value: |checks|::CheckedProgramVerdict;
+    |checker|::check_lowered_program(@second_param, @mutable second_value);
+    require_ok(|checks|::is_ok(@second_value));
 }
 
 public machine test_field_restoration_ordered_p2_neg_d1()
@@ -2682,9 +2682,9 @@ public machine test_field_restoration_ordered_p2_neg_d1()
     crashes? Trap {
     mutable p2: |ir|::LoweredProgram;
     build_ordered_field_init_program(@mutable p2, 2u8);
-    mutable v2: |checks|::CheckedProgramVerdict;
-    |checker|::check_lowered_program(@p2, @mutable v2);
-    require_ok(!|checks|::is_ok(@v2) && v2.refusal.kind == |checks|::CHECK_REFUSAL_DOMAIN_RESTORATION);
+    mutable third_value: |checks|::CheckedProgramVerdict;
+    |checker|::check_lowered_program(@p2, @mutable third_value);
+    require_ok(!|checks|::is_ok(@third_value) && third_value.refusal.kind == |checks|::CHECK_REFUSAL_DOMAIN_RESTORATION);
 }
 
 public machine test_field_restoration_ordered_p3_neg_d2()
@@ -2859,13 +2859,13 @@ machine run_ordered_field_window_mode(
     mode: u8
 ) -> u8
     crashes? Trap {
-    mutable p: |ir|::LoweredProgram;
-    build_ordered_field_window_program(@mutable p, mode);
-    mutable v: |checks|::CheckedProgramVerdict;
-    |checker|::check_lowered_program(@p, @mutable v);
-    match |checks|::is_ok(@v) {
+    mutable position: |ir|::LoweredProgram;
+    build_ordered_field_window_program(@mutable position, mode);
+    mutable value: |checks|::CheckedProgramVerdict;
+    |checker|::check_lowered_program(@position, @mutable value);
+    match |checks|::is_ok(@value) {
         true -> |checks|::CHECK_REFUSAL_NONE,
-        false -> v.refusal.kind
+        false -> value.refusal.kind
     }
 }
 
@@ -2973,13 +2973,13 @@ machine run_peer_fixed_extent_mode(
     mode: u8
 ) -> u8
     crashes? Trap {
-    mutable p: |ir|::LoweredProgram;
-    build_peer_fixed_extent_window_program(@mutable p, mode);
-    mutable v: |checks|::CheckedProgramVerdict;
-    |checker|::check_lowered_program(@p, @mutable v);
-    match |checks|::is_ok(@v) {
+    mutable position: |ir|::LoweredProgram;
+    build_peer_fixed_extent_window_program(@mutable position, mode);
+    mutable value: |checks|::CheckedProgramVerdict;
+    |checker|::check_lowered_program(@position, @mutable value);
+    match |checks|::is_ok(@value) {
         true -> |checks|::CHECK_REFUSAL_NONE,
-        false -> v.refusal.kind
+        false -> value.refusal.kind
     }
 }
 
@@ -3043,10 +3043,10 @@ machine build_struct_init_binder_program(
         true -> |ir|::append_inst(program, b0, |ir|::OP_CONST_UINT, |types|::TYPE_U64, 0u32, 0u32, 0u64),
         false -> p_second
     };
-    let a0: u32 = program.arg_count as u32;
+    let first_arg: u32 = program.arg_count as u32;
     require_ok(|ir|::append_arg(program, chosen_slice));
     require_ok(|ir|::append_arg(program, chosen_pos));
-    let v_found: u32 = |ir|::append_inst(program, b0, |ir|::OP_STRUCT_INIT, found_ty, a0, 2u32, 0u64);
+    let v_found: u32 = |ir|::append_inst(program, b0, |ir|::OP_STRUCT_INIT, found_ty, first_arg, 2u32, 0u64);
     |ir|::set_block_terminator(program, b0, |ir|::TERM_RETURN, v_found, 0u32, 0u32, 0u32);
     program.machines[0] = |ir|::LoweredMachine {
         sym_id: 1u32,
@@ -3073,11 +3073,11 @@ machine run_struct_init_binder_mode(
     mode: u8
 ) -> bool8
     crashes? Trap {
-    mutable p: |ir|::LoweredProgram;
-    build_struct_init_binder_program(@mutable p, mode);
-    mutable v: |checks|::CheckedProgramVerdict;
-    |checker|::check_lowered_program(@p, @mutable v);
-    |checks|::is_ok(@v)
+    mutable position: |ir|::LoweredProgram;
+    build_struct_init_binder_program(@mutable position, mode);
+    mutable value: |checks|::CheckedProgramVerdict;
+    |checker|::check_lowered_program(@position, @mutable value);
+    |checks|::is_ok(@value)
 }
 
 public machine test_struct_init_lifetime_binder_twins()
@@ -3173,10 +3173,10 @@ machine build_contains_args_field_diff_program(
     |ir|::begin_block_insts(program, b1);
     let p_tab: u32 = |ir|::append_inst(program, b1, |ir|::OP_PARAM, ref_table_ty, m1_tab, 0u32, 0u64);
     let p_span: u32 = |ir|::append_inst(program, b1, |ir|::OP_PARAM, span_ty, m1_span, 0u32, 0u64);
-    let a0: u32 = program.arg_count as u32;
+    let first_arg: u32 = program.arg_count as u32;
     require_ok(|ir|::append_arg(program, p_tab));
     require_ok(|ir|::append_arg(program, p_span));
-    let v_ok: u32 = |ir|::append_inst(program, b1, |ir|::OP_CALL, |types|::TYPE_BOOL, 1u32, a0, 2u64);
+    let v_ok: u32 = |ir|::append_inst(program, b1, |ir|::OP_CALL, |types|::TYPE_BOOL, 1u32, first_arg, 2u64);
     |ir|::set_block_terminator(program, b1, |ir|::TERM_BRANCH, v_ok, 0u32, b2, b3);
 
     |ir|::begin_block_insts(program, b2);
@@ -3216,13 +3216,13 @@ machine run_contains_args_field_diff_mode(
     mode: u8
 ) -> u8
     crashes? Trap {
-    mutable p: |ir|::LoweredProgram;
-    build_contains_args_field_diff_program(@mutable p, mode);
-    mutable v: |checks|::CheckedProgramVerdict;
-    |checker|::check_lowered_program(@p, @mutable v);
-    match |checks|::is_ok(@v) {
+    mutable position: |ir|::LoweredProgram;
+    build_contains_args_field_diff_program(@mutable position, mode);
+    mutable value: |checks|::CheckedProgramVerdict;
+    |checker|::check_lowered_program(@position, @mutable value);
+    match |checks|::is_ok(@value) {
         true -> |checks|::CHECK_REFUSAL_NONE,
-        false -> v.refusal.kind
+        false -> value.refusal.kind
     }
 }
 
@@ -3294,13 +3294,13 @@ machine run_word_eq_literal_length_mode(
     mode: u8
 ) -> u8
     crashes? Trap {
-    mutable p: |ir|::LoweredProgram;
-    build_word_eq_literal_length_program(@mutable p, mode);
-    mutable v: |checks|::CheckedProgramVerdict;
-    |checker|::check_lowered_program(@p, @mutable v);
-    match |checks|::is_ok(@v) {
+    mutable position: |ir|::LoweredProgram;
+    build_word_eq_literal_length_program(@mutable position, mode);
+    mutable value: |checks|::CheckedProgramVerdict;
+    |checker|::check_lowered_program(@position, @mutable value);
+    match |checks|::is_ok(@value) {
         true -> |checks|::CHECK_REFUSAL_NONE,
-        false -> v.refusal.kind
+        false -> value.refusal.kind
     }
 }
 
@@ -3420,10 +3420,10 @@ machine build_split_at_space_window_program(
     let l_sec: u32 = |ir|::append_inst(program, b2, |ir|::OP_LOAD_LOCAL, ref_slice_ty, m_sec, 0u32, 0u64);
     let l_s: u32 = |ir|::append_inst(program, b2, |ir|::OP_LOAD_LOCAL, |types|::TYPE_U64, m_s, 0u32, 0u64);
     let l_e: u32 = |ir|::append_inst(program, b2, |ir|::OP_LOAD_LOCAL, |types|::TYPE_U64, m_e, 0u32, 0u64);
-    let a0: u32 = program.arg_count as u32;
+    let first_arg: u32 = program.arg_count as u32;
     require_ok(|ir|::append_arg(program, l_s));
     require_ok(|ir|::append_arg(program, l_e));
-    let v_sp: u32 = |ir|::append_inst(program, b2, |ir|::OP_CALL, split_ty, 1u32, a0, 2u64);
+    let v_sp: u32 = |ir|::append_inst(program, b2, |ir|::OP_CALL, split_ty, 1u32, first_arg, 2u64);
     let v_win: u32 = match mode == 1u8 {
         true -> {
             let v_rem: u32 = |ir|::append_inst(program, b2, |ir|::OP_FIELD_READ, |types|::TYPE_U64, v_sp, 1u32, 0u64);
@@ -3487,13 +3487,13 @@ machine run_split_at_space_mode(
     mode: u8
 ) -> u8
     crashes? Trap {
-    mutable p: |ir|::LoweredProgram;
-    build_split_at_space_window_program(@mutable p, mode);
-    mutable v: |checks|::CheckedProgramVerdict;
-    |checker|::check_lowered_program(@p, @mutable v);
-    match |checks|::is_ok(@v) {
+    mutable position: |ir|::LoweredProgram;
+    build_split_at_space_window_program(@mutable position, mode);
+    mutable value: |checks|::CheckedProgramVerdict;
+    |checker|::check_lowered_program(@position, @mutable value);
+    match |checks|::is_ok(@value) {
         true -> |checks|::CHECK_REFUSAL_NONE,
-        false -> v.refusal.kind
+        false -> value.refusal.kind
     }
 }
 
@@ -3589,13 +3589,13 @@ machine run_bsearch_mid_mode(
     mode: u8
 ) -> u8
     crashes? Trap {
-    mutable p: |ir|::LoweredProgram;
-    build_bsearch_mid_program(@mutable p, mode);
-    mutable v: |checks|::CheckedProgramVerdict;
-    |checker|::check_lowered_program(@p, @mutable v);
-    match |checks|::is_ok(@v) {
+    mutable position: |ir|::LoweredProgram;
+    build_bsearch_mid_program(@mutable position, mode);
+    mutable value: |checks|::CheckedProgramVerdict;
+    |checker|::check_lowered_program(@position, @mutable value);
+    match |checks|::is_ok(@value) {
         true -> |checks|::CHECK_REFUSAL_NONE,
-        false -> v.refusal.kind
+        false -> value.refusal.kind
     }
 }
 
@@ -3690,13 +3690,13 @@ machine run_sub_const_param_mode(
     mode: u8
 ) -> u8
     crashes? Trap {
-    mutable p: |ir|::LoweredProgram;
-    build_sub_const_param_program(@mutable p, mode);
-    mutable v: |checks|::CheckedProgramVerdict;
-    |checker|::check_lowered_program(@p, @mutable v);
-    match |checks|::is_ok(@v) {
+    mutable position: |ir|::LoweredProgram;
+    build_sub_const_param_program(@mutable position, mode);
+    mutable value: |checks|::CheckedProgramVerdict;
+    |checker|::check_lowered_program(@position, @mutable value);
+    match |checks|::is_ok(@value) {
         true -> |checks|::CHECK_REFUSAL_NONE,
-        false -> v.refusal.kind
+        false -> value.refusal.kind
     }
 }
 
@@ -3805,13 +3805,13 @@ machine run_correlated_addend_mode(
     mode: u8
 ) -> u8
     crashes? Trap {
-    mutable p: |ir|::LoweredProgram;
-    build_correlated_addend_program(@mutable p, mode);
-    mutable v: |checks|::CheckedProgramVerdict;
-    |checker|::check_lowered_program(@p, @mutable v);
-    match |checks|::is_ok(@v) {
+    mutable position: |ir|::LoweredProgram;
+    build_correlated_addend_program(@mutable position, mode);
+    mutable value: |checks|::CheckedProgramVerdict;
+    |checker|::check_lowered_program(@position, @mutable value);
+    match |checks|::is_ok(@value) {
         true -> |checks|::CHECK_REFUSAL_NONE,
-        false -> v.refusal.kind
+        false -> value.refusal.kind
     }
 }
 
@@ -3893,13 +3893,13 @@ machine run_sub_const_width_mode(
     mode: u8
 ) -> u8
     crashes? Trap {
-    mutable p: |ir|::LoweredProgram;
-    build_sub_const_width_program(@mutable p, mode);
-    mutable v: |checks|::CheckedProgramVerdict;
-    |checker|::check_lowered_program(@p, @mutable v);
-    match |checks|::is_ok(@v) {
+    mutable position: |ir|::LoweredProgram;
+    build_sub_const_width_program(@mutable position, mode);
+    mutable value: |checks|::CheckedProgramVerdict;
+    |checker|::check_lowered_program(@position, @mutable value);
+    match |checks|::is_ok(@value) {
         true -> |checks|::CHECK_REFUSAL_NONE,
-        false -> v.refusal.kind
+        false -> value.refusal.kind
     }
 }
 
@@ -3969,13 +3969,13 @@ machine run_temp_loan_plain_read_mode(
     mode: u8
 ) -> u8
     crashes? Trap {
-    mutable p: |ir|::LoweredProgram;
-    build_temp_loan_plain_read_program(@mutable p, mode);
-    mutable v: |checks|::CheckedProgramVerdict;
-    |checker|::check_lowered_program(@p, @mutable v);
-    match |checks|::is_ok(@v) {
+    mutable position: |ir|::LoweredProgram;
+    build_temp_loan_plain_read_program(@mutable position, mode);
+    mutable value: |checks|::CheckedProgramVerdict;
+    |checker|::check_lowered_program(@position, @mutable value);
+    match |checks|::is_ok(@value) {
         true -> |checks|::CHECK_REFUSAL_NONE,
-        false -> v.refusal.kind
+        false -> value.refusal.kind
     }
 }
 
@@ -4042,13 +4042,13 @@ machine run_switch_len_word_mode(
     mode: u8
 ) -> u8
     crashes? Trap {
-    mutable p: |ir|::LoweredProgram;
-    build_switch_len_word_program(@mutable p, mode);
-    mutable v: |checks|::CheckedProgramVerdict;
-    |checker|::check_lowered_program(@p, @mutable v);
-    match |checks|::is_ok(@v) {
+    mutable position: |ir|::LoweredProgram;
+    build_switch_len_word_program(@mutable position, mode);
+    mutable value: |checks|::CheckedProgramVerdict;
+    |checker|::check_lowered_program(@position, @mutable value);
+    match |checks|::is_ok(@value) {
         true -> |checks|::CHECK_REFUSAL_NONE,
-        false -> v.refusal.kind
+        false -> value.refusal.kind
     }
 }
 
@@ -4125,13 +4125,13 @@ machine run_sat_mul_add_mode(
     mode: u8
 ) -> u8
     crashes? Trap {
-    mutable p: |ir|::LoweredProgram;
-    build_sat_mul_add_program(@mutable p, mode);
-    mutable v: |checks|::CheckedProgramVerdict;
-    |checker|::check_lowered_program(@p, @mutable v);
-    match |checks|::is_ok(@v) {
+    mutable position: |ir|::LoweredProgram;
+    build_sat_mul_add_program(@mutable position, mode);
+    mutable value: |checks|::CheckedProgramVerdict;
+    |checker|::check_lowered_program(@position, @mutable value);
+    match |checks|::is_ok(@value) {
         true -> |checks|::CHECK_REFUSAL_NONE,
-        false -> v.refusal.kind
+        false -> value.refusal.kind
     }
 }
 
@@ -4220,13 +4220,13 @@ machine run_dedup_add1_mode(
     mode: u8
 ) -> u8
     crashes? Trap {
-    mutable p: |ir|::LoweredProgram;
-    build_dedup_add1_program(@mutable p, mode);
-    mutable v: |checks|::CheckedProgramVerdict;
-    |checker|::check_lowered_program(@p, @mutable v);
-    match |checks|::is_ok(@v) {
+    mutable position: |ir|::LoweredProgram;
+    build_dedup_add1_program(@mutable position, mode);
+    mutable value: |checks|::CheckedProgramVerdict;
+    |checker|::check_lowered_program(@position, @mutable value);
+    match |checks|::is_ok(@value) {
         true -> |checks|::CHECK_REFUSAL_NONE,
-        false -> v.refusal.kind
+        false -> value.refusal.kind
     }
 }
 
@@ -4313,7 +4313,7 @@ machine build_dynamic_buffer_restore_program(
             let f_run: u32 = |ir|::append_inst(program, b0, |ir|::OP_FIELD_READ, inner_ty, p_buf, 0u32, 0u64);
             let f_len: u32 = |ir|::append_inst(program, b0, |ir|::OP_FIELD_READ, |types|::TYPE_U64, p_buf, 1u32, 0u64);
             let f_hw: u32 = |ir|::append_inst(program, b0, |ir|::OP_FIELD_READ, |types|::TYPE_U64, p_buf, 2u32, 0u64);
-            let a0: u32 = program.arg_count as u32;
+            let first_arg: u32 = program.arg_count as u32;
             require_ok(|ir|::append_arg(program, f_run));
             match mode == 1u8 {
                 true -> {
@@ -4325,7 +4325,7 @@ machine build_dynamic_buffer_restore_program(
                     require_ok(|ir|::append_arg(program, f_hw));
                 }
             };
-            let v_out: u32 = |ir|::append_inst(program, b0, |ir|::OP_STRUCT_INIT, outer_ty, a0, 3u32, 0u64);
+            let v_out: u32 = |ir|::append_inst(program, b0, |ir|::OP_STRUCT_INIT, outer_ty, first_arg, 3u32, 0u64);
             |ir|::set_block_terminator(program, b0, |ir|::TERM_RETURN, v_out, 0u32, 0u32, 0u32);
             program.machines[0] = |ir|::LoweredMachine {
                 sym_id: 1u32,
@@ -4349,13 +4349,13 @@ machine run_dynamic_buffer_restore_mode(
     mode: u8
 ) -> u8
     crashes? Trap {
-    mutable p: |ir|::LoweredProgram;
-    build_dynamic_buffer_restore_program(@mutable p, mode);
-    mutable v: |checks|::CheckedProgramVerdict;
-    |checker|::check_lowered_program(@p, @mutable v);
-    match |checks|::is_ok(@v) {
+    mutable position: |ir|::LoweredProgram;
+    build_dynamic_buffer_restore_program(@mutable position, mode);
+    mutable value: |checks|::CheckedProgramVerdict;
+    |checker|::check_lowered_program(@position, @mutable value);
+    match |checks|::is_ok(@value) {
         true -> |checks|::CHECK_REFUSAL_NONE,
-        false -> v.refusal.kind
+        false -> value.refusal.kind
     }
 }
 
@@ -4436,13 +4436,13 @@ machine run_full_window_sub_const_mode(
     mode: u8
 ) -> u8
     crashes? Trap {
-    mutable p: |ir|::LoweredProgram;
-    build_full_window_sub_const_program(@mutable p, mode);
-    mutable v: |checks|::CheckedProgramVerdict;
-    |checker|::check_lowered_program(@p, @mutable v);
-    match |checks|::is_ok(@v) {
+    mutable position: |ir|::LoweredProgram;
+    build_full_window_sub_const_program(@mutable position, mode);
+    mutable value: |checks|::CheckedProgramVerdict;
+    |checker|::check_lowered_program(@position, @mutable value);
+    match |checks|::is_ok(@value) {
         true -> |checks|::CHECK_REFUSAL_NONE,
-        false -> v.refusal.kind
+        false -> value.refusal.kind
     }
 }
 
@@ -4538,13 +4538,13 @@ machine run_word_matches_eq_len_mode(
     mode: u8
 ) -> u8
     crashes? Trap {
-    mutable p: |ir|::LoweredProgram;
-    build_word_matches_eq_len_program(@mutable p, mode);
-    mutable v: |checks|::CheckedProgramVerdict;
-    |checker|::check_lowered_program(@p, @mutable v);
-    match |checks|::is_ok(@v) {
+    mutable position: |ir|::LoweredProgram;
+    build_word_matches_eq_len_program(@mutable position, mode);
+    mutable value: |checks|::CheckedProgramVerdict;
+    |checker|::check_lowered_program(@position, @mutable value);
+    match |checks|::is_ok(@value) {
         true -> |checks|::CHECK_REFUSAL_NONE,
-        false -> v.refusal.kind
+        false -> value.refusal.kind
     }
 }
 
@@ -4654,16 +4654,16 @@ machine build_fixed_sum_chain_program(
 public machine test_fixed_sum_chain_below_cap_twins()
     satisfies Shard2BoundsAndLoansTests::run
     crashes? Trap {
-    mutable p0: |ir|::LoweredProgram;
-    build_fixed_sum_chain_program(@mutable p0, 0u8);
-    mutable v0: |checks|::CheckedProgramVerdict;
-    |checker|::check_lowered_program(@p0, @mutable v0);
-    require_ok(|checks|::is_ok(@v0));
-    mutable p1: |ir|::LoweredProgram;
-    build_fixed_sum_chain_program(@mutable p1, 1u8);
-    mutable v1: |checks|::CheckedProgramVerdict;
-    |checker|::check_lowered_program(@p1, @mutable v1);
-    require_ok(!|checks|::is_ok(@v1) && v1.refusal.kind == |checks|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS);
+    mutable first_param: |ir|::LoweredProgram;
+    build_fixed_sum_chain_program(@mutable first_param, 0u8);
+    mutable first_value: |checks|::CheckedProgramVerdict;
+    |checker|::check_lowered_program(@first_param, @mutable first_value);
+    require_ok(|checks|::is_ok(@first_value));
+    mutable second_param: |ir|::LoweredProgram;
+    build_fixed_sum_chain_program(@mutable second_param, 1u8);
+    mutable second_value: |checks|::CheckedProgramVerdict;
+    |checker|::check_lowered_program(@second_param, @mutable second_value);
+    require_ok(!|checks|::is_ok(@second_value) && second_value.refusal.kind == |checks|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS);
 }
 
 // 17. shard2_ssa_transitive_below_len (prepare_cells/cases/views, frame_release_place)
@@ -4724,21 +4724,21 @@ machine build_ssa_transitive_len_program(
 public machine test_ssa_transitive_len_twins()
     satisfies Shard2BoundsAndLoansTests::run
     crashes? Trap {
-    mutable p0: |ir|::LoweredProgram;
-    build_ssa_transitive_len_program(@mutable p0, 0u8);
-    mutable v0: |checks|::CheckedProgramVerdict;
-    |checker|::check_lowered_program(@p0, @mutable v0);
-    require_ok(|checks|::is_ok(@v0));
-    mutable p1: |ir|::LoweredProgram;
-    build_ssa_transitive_len_program(@mutable p1, 1u8);
-    mutable v1: |checks|::CheckedProgramVerdict;
-    |checker|::check_lowered_program(@p1, @mutable v1);
-    require_ok(!|checks|::is_ok(@v1) && v1.refusal.kind == |checks|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS);
+    mutable first_param: |ir|::LoweredProgram;
+    build_ssa_transitive_len_program(@mutable first_param, 0u8);
+    mutable first_value: |checks|::CheckedProgramVerdict;
+    |checker|::check_lowered_program(@first_param, @mutable first_value);
+    require_ok(|checks|::is_ok(@first_value));
+    mutable second_param: |ir|::LoweredProgram;
+    build_ssa_transitive_len_program(@mutable second_param, 1u8);
+    mutable second_value: |checks|::CheckedProgramVerdict;
+    |checker|::check_lowered_program(@second_param, @mutable second_value);
+    require_ok(!|checks|::is_ok(@second_value) && second_value.refusal.kind == |checks|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS);
     mutable p2: |ir|::LoweredProgram;
     build_ssa_transitive_len_program(@mutable p2, 2u8);
-    mutable v2: |checks|::CheckedProgramVerdict;
-    |checker|::check_lowered_program(@p2, @mutable v2);
-    require_ok(|checks|::is_ok(@v2));
+    mutable third_value: |checks|::CheckedProgramVerdict;
+    |checker|::check_lowered_program(@p2, @mutable third_value);
+    require_ok(|checks|::is_ok(@third_value));
 }
 
 // 18. shard2_nested_sub_below_slice (order_call_sites)
@@ -4800,14 +4800,14 @@ machine build_nested_sub_slice_program(
 public machine test_nested_sub_slice_twins()
     satisfies Shard2BoundsAndLoansTests::run
     crashes? Trap {
-    mutable p0: |ir|::LoweredProgram;
-    build_nested_sub_slice_program(@mutable p0, 0u8);
-    mutable v0: |checks|::CheckedProgramVerdict;
-    |checker|::check_lowered_program(@p0, @mutable v0);
-    require_ok(|checks|::is_ok(@v0));
-    mutable p1: |ir|::LoweredProgram;
-    build_nested_sub_slice_program(@mutable p1, 1u8);
-    mutable v1: |checks|::CheckedProgramVerdict;
-    |checker|::check_lowered_program(@p1, @mutable v1);
-    require_ok(!|checks|::is_ok(@v1) && v1.refusal.kind == |checks|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS);
+    mutable first_param: |ir|::LoweredProgram;
+    build_nested_sub_slice_program(@mutable first_param, 0u8);
+    mutable first_value: |checks|::CheckedProgramVerdict;
+    |checker|::check_lowered_program(@first_param, @mutable first_value);
+    require_ok(|checks|::is_ok(@first_value));
+    mutable second_param: |ir|::LoweredProgram;
+    build_nested_sub_slice_program(@mutable second_param, 1u8);
+    mutable second_value: |checks|::CheckedProgramVerdict;
+    |checker|::check_lowered_program(@second_param, @mutable second_value);
+    require_ok(!|checks|::is_ok(@second_value) && second_value.refusal.kind == |checks|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS);
 }

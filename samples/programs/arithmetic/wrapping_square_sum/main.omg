@@ -31,33 +31,33 @@ machine main()
     }
 
     machine loop_(
-        acc: u64 in |numeric_policy|::Wrapping,
-        i: u64 in |numeric_policy|::Wrapping
+        accumulator: u64 in |numeric_policy|::Wrapping,
+        index: u64 in |numeric_policy|::Wrapping
     )
         terminates?
         crashes? Trap {
-        transition i <= 2000000 {
-            true -> step(acc, i),
-            _ -> done(acc)
+        transition index <= 2000000 {
+            true -> step(accumulator, index),
+            _ -> done(accumulator)
         }
     }
 
     machine step(
-        acc: u64 in |numeric_policy|::Wrapping,
-        i: u64 in |numeric_policy|::Wrapping
+        accumulator: u64 in |numeric_policy|::Wrapping,
+        index: u64 in |numeric_policy|::Wrapping
     )
         terminates?
         crashes? Trap {
         transition {
-            _ -> loop_(acc + i * i, i + 1)
+            _ -> loop_(accumulator + index * index, index + 1)
         }
     }
 
     machine done(
-        acc: u64 in |numeric_policy|::Wrapping
+        accumulator: u64 in |numeric_policy|::Wrapping
     )
         crashes? Trap {
-        transition acc == 2666668666667000000 {
+        transition accumulator == 2666668666667000000 {
             true -> passed(),
             _ -> failed()
         }

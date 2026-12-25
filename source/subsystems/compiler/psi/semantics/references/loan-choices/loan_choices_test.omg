@@ -538,22 +538,22 @@ public machine test_unbounded_loan_choices_slices()
 
     machine fill_cands72(
         cands: @mutable [|lc|::ReturnedCandidate],
-        idx: u64
+        index: u64
     )
-        requires cands.length == 72u64 && idx <= 72u64
-        terminates by 72u64 - idx {
-        transition idx < 72u64 {
+        requires cands.length == 72u64 && index <= 72u64
+        terminates by 72u64 - index {
+        transition index < 72u64 {
             true -> {
-                cands[idx] = |lc|::ReturnedCandidate {
-                    loan_id: (100u64 + idx) as u32,
+                cands[index] = |lc|::ReturnedCandidate {
+                    loan_id: (100u64 + index) as u32,
                     origin: |lc|::ReturnedOrigin {
                         leaf_pos: 9u32,
                         leaf_loc: 4u32,
                         alternatives: 72u32,
-                        source: (71u64 - idx) as u32
+                        source: (71u64 - index) as u32
                     }
                 };
-                fill_cands72(cands, idx + 1u64)
+                fill_cands72(cands, index + 1u64)
             },
             false -> {}
         }
@@ -563,27 +563,27 @@ public machine test_unbounded_loan_choices_slices()
         kinds: @mutable [u8],
         from: @mutable [u32],
         to: @mutable [u32],
-        idx: u64
+        index: u64
     )
-        requires kinds.length == 40u64 && from.length == 40u64 && to.length == 40u64 && idx <= 40u64
-        terminates by 40u64 - idx {
-        transition idx < 40u64 {
+        requires kinds.length == 40u64 && from.length == 40u64 && to.length == 40u64 && index <= 40u64
+        terminates by 40u64 - index {
+        transition index < 40u64 {
             true -> {
-                kinds[idx] = match idx == 0u64 {
+                kinds[index] = match index == 0u64 {
                     true -> |lc|::NODE_INCOMING,
                     false -> |lc|::NODE_ARRIVALS
                 };
-                match idx < 39u64 {
+                match index < 39u64 {
                     true -> {
-                        from[idx] = idx as u32;
-                        to[idx] = (idx + 1u64) as u32;
+                        from[index] = index as u32;
+                        to[index] = (index + 1u64) as u32;
                     },
                     false -> {
-                        from[idx] = 39u32;
-                        to[idx] = 1u32;
+                        from[index] = 39u32;
+                        to[index] = 1u32;
                     }
                 };
-                fill_grounding40(kinds, from, to, idx + 1u64)
+                fill_grounding40(kinds, from, to, index + 1u64)
             },
             false -> {}
         }
@@ -622,10 +622,10 @@ public machine test_unbounded_loan_choices_slices()
             terminates by 22u64 - step {
             transition step < 22u64 {
                 true -> {
-                    let pos: u32 = (step + 3u64) as u32;
+                    let position: u32 = (step + 3u64) as u32;
                     let fi: u64 = 2u64 + step * 2u64;
                     facts[fi] = |lc|::LifetimeFact {
-                        pos: pos,
+                        pos: position,
                         loc: 10u32,
                         source_id: 1u32,
                         is_incoming: false,
@@ -633,7 +633,7 @@ public machine test_unbounded_loan_choices_slices()
                         is_authorized: false
                     };
                     facts[fi + 1u64] = |lc|::LifetimeFact {
-                        pos: pos,
+                        pos: position,
                         loc: 10u32,
                         source_id: 2u32,
                         is_incoming: true,
@@ -654,14 +654,14 @@ public machine test_unbounded_loan_choices_slices()
                     };
                     edges[ei] = |lc|::TransportEdge {
                         from_pos: p_prev1,
-                        to_pos: pos,
+                        to_pos: position,
                         edge_id: (ei + 1u64) as u32,
                         src_loc: loc1,
                         dst_loc: 10u32
                     };
                     edges[ei + 1u64] = |lc|::TransportEdge {
                         from_pos: p_prev2,
-                        to_pos: pos,
+                        to_pos: position,
                         edge_id: (ei + 2u64) as u32,
                         src_loc: loc2,
                         dst_loc: 10u32

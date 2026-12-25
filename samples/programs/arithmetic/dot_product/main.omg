@@ -25,17 +25,17 @@ machine main(
     blocks?
     reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
     |console|::Console::write_line("dot_product: [1,2,3] . [4,5,6] via inline indexed multiply-accumulate");
-    let a: [i32 in |numeric_policy|::Wrapping; 3] = [
+    let left_slice: [i32 in |numeric_policy|::Wrapping; 3] = [
         1 as + |numeric_policy|::Wrapping,
         2 as + |numeric_policy|::Wrapping,
         3 as + |numeric_policy|::Wrapping
     ];
-    let b: [i32 in |numeric_policy|::Wrapping; 3] = [
+    let bytes: [i32 in |numeric_policy|::Wrapping; 3] = [
         4 as + |numeric_policy|::Wrapping,
         5 as + |numeric_policy|::Wrapping,
         6 as + |numeric_policy|::Wrapping
     ];
-    let sum: i32 in |numeric_policy|::Wrapping = compute_dot_product(@a, @b);
+    let sum: i32 in |numeric_policy|::Wrapping = compute_dot_product(@left_slice, @bytes);
     |console|::Console::write_line("result: the dot product, 32 for these vectors (the exit code)");
     |console|::Console::write_line("[press Enter to close]");
     mutable pause: [u8; 256];
@@ -44,40 +44,40 @@ machine main(
 }
 
 machine compute_dot_product(
-    a: @[i32 in |numeric_policy|::Wrapping; 3],
-    b: @[i32 in |numeric_policy|::Wrapping; 3]
+    left_slice: @[i32 in |numeric_policy|::Wrapping; 3],
+    bytes: @[i32 in |numeric_policy|::Wrapping; 3]
 ) -> i32 in |numeric_policy|::Wrapping
     terminates? {
     transition {
-        _ -> step(a, b, 0, 0 as + |numeric_policy|::Wrapping)
+        _ -> step(left_slice, bytes, 0, 0 as + |numeric_policy|::Wrapping)
     }
 
     machine step(
-        a: @[i32 in |numeric_policy|::Wrapping; 3],
-        b: @[i32 in |numeric_policy|::Wrapping; 3],
+        left_slice: @[i32 in |numeric_policy|::Wrapping; 3],
+        bytes: @[i32 in |numeric_policy|::Wrapping; 3],
         index: i32,
         sum: i32 in |numeric_policy|::Wrapping
     ) -> i32 in |numeric_policy|::Wrapping
         requires index >= 0
         terminates? {
         transition index < 3 {
-            true -> accumulate(a, b, index, sum),
+            true -> accumulate(left_slice, bytes, index, sum),
             _ -> done(sum)
         }
     }
 
     machine accumulate(
-        a: @[i32 in |numeric_policy|::Wrapping; 3],
-        b: @[i32 in |numeric_policy|::Wrapping; 3],
+        left_slice: @[i32 in |numeric_policy|::Wrapping; 3],
+        bytes: @[i32 in |numeric_policy|::Wrapping; 3],
         index: i32,
         sum: i32 in |numeric_policy|::Wrapping
     ) -> i32 in |numeric_policy|::Wrapping
         requires index >= 0
         requires index < 3
         terminates? {
-        let next_sum: i32 in |numeric_policy|::Wrapping = sum + a[index] * b[index];
+        let next_sum: i32 in |numeric_policy|::Wrapping = sum + left_slice[index] * bytes[index];
         transition {
-            _ -> step(a, b, index + 1, next_sum)
+            _ -> step(left_slice, bytes, index + 1, next_sum)
         }
     }
 

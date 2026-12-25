@@ -1,23 +1,23 @@
 public machine may_diverge(
-    x: u32
+    first_value: u32
 ) -> u32
-    requires x <= 42
+    requires first_value <= 42
     terminates? {
-    x + 1
+    first_value + 1
 }
 
 machine caller(
-    x: u32
+    first_value: u32
 ) -> u32
-    requires x <= 42 {
-    may_diverge(x)
+    requires first_value <= 42 {
+    may_diverge(first_value)
 }
 
 machine main()
     crashes? Trap
     terminates? {
-    let v: u32 = caller(41);
-    transition v == 42 {
+    let value: u32 = caller(41);
+    transition value == 42 {
         true -> done(),
         false -> bad()
     }

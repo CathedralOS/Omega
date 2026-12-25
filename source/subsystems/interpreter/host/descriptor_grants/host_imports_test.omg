@@ -61,23 +61,21 @@ public machine test_program_grant_table()
     let bad_rel: [u8; 7] = [116u8, 111u8, 111u8, 108u8, 115u8, 47u8, 97u8];
     // Invalid traversal "/tools/../a"
     let bad_dotdot: [u8; 11] = [
-        47u8,
-        116u8,
-        111u8,
-        111u8,
-        108u8,
-        115u8,
-        47u8,
-        46u8,
-        46u8,
-        47u8,
-        97u8
+        47u8, 116u8, 111u8, 111u8, 108u8, 115u8, 47u8, 46u8, 46u8, 47u8, 97u8
     ];
 
-    let r1: |hi|::GrantInsertResult = |hi|::insert_program_grant(@mutable entries[..], count, @mutable pool[..], pool_used, @path_z[..], 60000u64, 10u64);
-    assert_true(r1.status == |hi|::GRANT_OK);
-    count = r1.new_count;
-    pool_used = r1.new_pool_used;
+    let second_value: |hi|::GrantInsertResult = |hi|::insert_program_grant(
+        @mutable entries[..],
+        count,
+        @mutable pool[..],
+        pool_used,
+        @path_z[..],
+        60000u64,
+        10u64
+    );
+    assert_true(second_value.status == |hi|::GRANT_OK);
+    count = second_value.new_count;
+    pool_used = second_value.new_pool_used;
 
     let r2: |hi|::GrantInsertResult = |hi|::insert_program_grant(@mutable entries[..], count, @mutable pool[..], pool_used, @path_a[..], 30000u64, 20u64);
     assert_true(r2.status == |hi|::GRANT_OK);
@@ -114,42 +112,42 @@ public machine test_windows_handle_table()
     satisfies InterpreterHostImportsTests::run
     crashes? Trap {
     mutable slots: [|hi|::WindowsHandleSlot; 8];
-    mutable len: u64 = 0u64;
+    mutable length: u64 = 0u64;
 
     // Sentinel handles 0 and -1 pass through without allocating slots.
-    let s0: |hi|::WindowsAcquireResult = |hi|::windows_acquire_handle(@mutable slots[..], len, 0i64);
+    let s0: |hi|::WindowsAcquireResult = |hi|::windows_acquire_handle(@mutable slots[..], length, 0i64);
     assert_true(s0.ok && s0.guest == 0i64 && s0.new_len == 0u64);
-    let s1: |hi|::WindowsAcquireResult = |hi|::windows_acquire_handle(@mutable slots[..], len, -1i64);
+    let s1: |hi|::WindowsAcquireResult = |hi|::windows_acquire_handle(@mutable slots[..], length, -1i64);
     assert_true(s1.ok && s1.guest == -1i64 && s1.new_len == 0u64);
-    let t0: |hi|::WindowsTranslateResult = |hi|::windows_translate_handle(@slots[..], len, 0i64);
+    let t0: |hi|::WindowsTranslateResult = |hi|::windows_translate_handle(@slots[..], length, 0i64);
     assert_true(t0.status == |hi|::WIN_TRANS_OK && t0.native == 0i64);
 
     // Acquire two handles: guests 3 and 4.
-    let a1: |hi|::WindowsAcquireResult = |hi|::windows_acquire_handle(@mutable slots[..], len, 100i64);
-    assert_true(a1.ok && a1.guest == 3i64);
-    len = a1.new_len;
-    let a2: |hi|::WindowsAcquireResult = |hi|::windows_acquire_handle(@mutable slots[..], len, 200i64);
+    let second_arg: |hi|::WindowsAcquireResult = |hi|::windows_acquire_handle(@mutable slots[..], length, 100i64);
+    assert_true(second_arg.ok && second_arg.guest == 3i64);
+    length = second_arg.new_len;
+    let a2: |hi|::WindowsAcquireResult = |hi|::windows_acquire_handle(@mutable slots[..], length, 200i64);
     assert_true(a2.ok && a2.guest == 4i64);
-    len = a2.new_len;
+    length = a2.new_len;
 
-    let tr1: |hi|::WindowsTranslateResult = |hi|::windows_translate_handle(@slots[..], len, 3i64);
+    let tr1: |hi|::WindowsTranslateResult = |hi|::windows_translate_handle(@slots[..], length, 3i64);
     assert_true(tr1.status == |hi|::WIN_TRANS_OK && tr1.native == 100i64);
 
     // Failed close poisons guest 3 as Uncertain; next acquire skips it (gets 5).
-    |hi|::windows_close_handle(@mutable slots[..], len, 3i64, false);
-    let tu: |hi|::WindowsTranslateResult = |hi|::windows_translate_handle(@slots[..], len, 3i64);
+    |hi|::windows_close_handle(@mutable slots[..], length, 3i64, false);
+    let tu: |hi|::WindowsTranslateResult = |hi|::windows_translate_handle(@slots[..], length, 3i64);
     assert_true(tu.status == |hi|::WIN_TRANS_UNCERTAIN);
 
-    let a3: |hi|::WindowsAcquireResult = |hi|::windows_acquire_handle(@mutable slots[..], len, 300i64);
+    let a3: |hi|::WindowsAcquireResult = |hi|::windows_acquire_handle(@mutable slots[..], length, 300i64);
     assert_true(a3.ok && a3.guest == 5i64);
-    len = a3.new_len;
+    length = a3.new_len;
 
     // Successful close frees guest 4; next acquire reuses lowest empty slot (4).
-    |hi|::windows_close_handle(@mutable slots[..], len, 4i64, true);
-    let to: |hi|::WindowsTranslateResult = |hi|::windows_translate_handle(@slots[..], len, 4i64);
+    |hi|::windows_close_handle(@mutable slots[..], length, 4i64, true);
+    let to: |hi|::WindowsTranslateResult = |hi|::windows_translate_handle(@slots[..], length, 4i64);
     assert_true(to.status == |hi|::WIN_TRANS_OUTSIDE);
 
-    let a4: |hi|::WindowsAcquireResult = |hi|::windows_acquire_handle(@mutable slots[..], len, 400i64);
+    let a4: |hi|::WindowsAcquireResult = |hi|::windows_acquire_handle(@mutable slots[..], length, 400i64);
     assert_true(a4.ok && a4.guest == 4i64 && a4.new_len == 3u64);
 }
 
@@ -179,9 +177,9 @@ public machine test_wasi_handle_tables()
     // 1-based monotonic pollables.
     mutable pollables: [|hi|::WasiPollableSlot; 8];
     mutable poll_len: u64 = 0u64;
-    let p1: |hi|::WasiPollableAllocResult = |hi|::wasi_alloc_pollable(@mutable pollables[..], poll_len, 5000u64);
-    assert_true(p1.ok && p1.id == 1u32);
-    poll_len = p1.new_len;
+    let second_param: |hi|::WasiPollableAllocResult = |hi|::wasi_alloc_pollable(@mutable pollables[..], poll_len, 5000u64);
+    assert_true(second_param.ok && second_param.id == 1u32);
+    poll_len = second_param.new_len;
     let q1: |hi|::WasiPollableLookup = |hi|::wasi_get_pollable(@pollables[..], poll_len, 1u32);
     assert_true(q1.live && q1.duration_ns == 5000u64);
     |hi|::wasi_drop_pollable(@mutable pollables[..], poll_len, 1u32);

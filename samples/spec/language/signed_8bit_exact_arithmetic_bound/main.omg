@@ -13,14 +13,14 @@ machine add_i8(
 
 machine evaluate(
 ) -> i32 {
-    let h: i8 = add_i8(30, 25);
-    h as i32
+    let handle: i8 = add_i8(30, 25);
+    handle as i32
 }
 
 machine main()
     crashes? Trap {
-    let res: i32 = evaluate();
-    transition res == 25 {
+    let outcome: i32 = evaluate();
+    transition outcome == 25 {
         true -> done(),
         _ -> bad()
     }

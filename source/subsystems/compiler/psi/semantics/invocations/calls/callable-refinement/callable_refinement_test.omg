@@ -510,10 +510,10 @@ public machine test_unbounded_refinement_tables_beyond_64_entries()
         transition step == limit {
             true -> {},
             false -> {
-                let src: u64 = step + 1u64;
-                let dst: u64 = step + 1001u64;
-                require_true(|cr|::atom_correspondence_insert_consistent_slice(hdr, entries, slots, src, dst) == |cr|::ERR_OK);
-                require_true(|cr|::atom_correspondence_insert_consistent_slice(hdr, entries, slots, src, dst) == |cr|::ERR_OK);
+                let source: u64 = step + 1u64;
+                let destination: u64 = step + 1001u64;
+                require_true(|cr|::atom_correspondence_insert_consistent_slice(hdr, entries, slots, source, destination) == |cr|::ERR_OK);
+                require_true(|cr|::atom_correspondence_insert_consistent_slice(hdr, entries, slots, source, destination) == |cr|::ERR_OK);
                 fill_atoms_slice(hdr, entries, slots, step + 1u64, limit)
             }
         }

@@ -944,18 +944,18 @@ public machine test_wired_jump_contraction_entrypoints()
 
 machine fill_36_entry_fixed_sources(
     vregs: @mutable [|ffv|::ForwardVregInfo],
-    i: u64
+    index: u64
 )
-    requires vregs.length == 38u64 && i <= 36u64
-    terminates by 36u64 - i {
-    match i == 36u64 {
+    requires vregs.length == 38u64 && index <= 36u64
+    terminates by 36u64 - index {
+    match index == 36u64 {
         true -> {},
         false -> {
-            let mask: u64 = 1u64 << (i as u8);
-            vregs[i] = |ffv|::ForwardVregInfo {
+            let mask: u64 = 1u64 << (index as u8);
+            vregs[index] = |ffv|::ForwardVregInfo {
                 is_entry_defined: true,
                 has_entry_fixed_view: true,
-                entry_fixed_view: (i + 1u64) as u32,
+                entry_fixed_view: (index + 1u64) as u32,
                 entry_fixed_mask: mask,
                 class_and_type_tag: 1u32,
                 total_defs: 0u32,
@@ -973,7 +973,7 @@ machine fill_36_entry_fixed_sources(
                 use_ambiguous: false,
                 all_fixed_views_mask: mask
             };
-            fill_36_entry_fixed_sources(vregs, i + 1u64)
+            fill_36_entry_fixed_sources(vregs, index + 1u64)
         }
     }
 }

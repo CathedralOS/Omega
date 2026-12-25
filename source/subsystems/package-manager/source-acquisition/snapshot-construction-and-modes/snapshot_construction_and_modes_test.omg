@@ -118,32 +118,32 @@ public machine test_snapshot_tree_verification_metadata_reuse_and_drift()
 
 machine fill_outcomes_ok_loop(
     outcomes: @mutable [u64],
-    idx: u64
+    index: u64
 )
-    requires idx <=
+    requires index <=
     outcomes.length
     terminates by
-    outcomes.length - idx {
-    transition (idx >= outcomes.length) {
+    outcomes.length - index {
+    transition (index >= outcomes.length) {
         true -> {},
         false -> {
-            outcomes[idx] = |scm|::OPEN_OK;
-            fill_outcomes_ok_loop(outcomes, idx + 1u64)
+            outcomes[index] = |scm|::OPEN_OK;
+            fill_outcomes_ok_loop(outcomes, index + 1u64)
         }
     }
 }
 
 machine fill_valid_tree_entries_loop(
     entries: @mutable [|scm|::SnapshotTreeEntry],
-    idx: u64
+    index: u64
 )
-    requires idx <= entries.length
-    terminates by entries.length - idx {
-    transition (idx >= entries.length) {
+    requires index <= entries.length
+    terminates by entries.length - index {
+    transition (index >= entries.length) {
         true -> {},
         false -> {
-            let rem: u64 = idx % 3u64;
-            let entry: |scm|::SnapshotTreeEntry = match rem == 0u64 {
+            let remaining: u64 = index % 3u64;
+            let entry: |scm|::SnapshotTreeEntry = match remaining == 0u64 {
                 true -> |scm|::SnapshotTreeEntry {
                         kind: |scm|::ENTRY_DIR,
                         identity_matches: true,
@@ -151,7 +151,7 @@ machine fill_valid_tree_entries_loop(
                         windows_readonly: true
                     },
                 false ->
-                    match rem == 1u64 {
+                    match remaining == 1u64 {
                         true -> |scm|::SnapshotTreeEntry {
                                 kind: |scm|::ENTRY_FILE,
                                 identity_matches: true,
@@ -166,8 +166,8 @@ machine fill_valid_tree_entries_loop(
                             }
                     }
             };
-            entries[idx] = entry;
-            fill_valid_tree_entries_loop(entries, idx + 1u64)
+            entries[index] = entry;
+            fill_valid_tree_entries_loop(entries, index + 1u64)
         }
     }
 }

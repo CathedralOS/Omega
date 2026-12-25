@@ -315,8 +315,17 @@ public machine test_assembly_graph_block_param_planning_and_rejections()
 
     // Valid case: block 0 gets written_outer (8), block 1 gets written_outer (8) | in_init (1) = 9
     // (immutable bit 2 is NOT added since block 1 already has runtime params 9).
-    let r1: |ag|::BlockParamPlanResult = |ag|::plan_block_params(2u64, 3u64, 12u64, 4u64, @blocks[..], @reachable[..], @in_init[..], @mutable out_params[..]);
-    require_true(r1.error_code == 0u8 && r1.exit_param_mask == 8u64);
+    let second_value: |ag|::BlockParamPlanResult = |ag|::plan_block_params(
+        2u64,
+        3u64,
+        12u64,
+        4u64,
+        @blocks[..],
+        @reachable[..],
+        @in_init[..],
+        @mutable out_params[..]
+    );
+    require_true(second_value.error_code == 0u8 && second_value.exit_param_mask == 8u64);
     require_true(out_params[0u64] == 8u64 && out_params[1u64] == 9u64);
 
     // Reject uninitialized scratch register bit 1 in block 1's `requires` (error_code = 1).
@@ -624,36 +633,36 @@ public machine test_unranked_loop_and_must_init_fail_closed()
 }
 
 machine fill_chain_graph(
-    idx: u64,
-    n: u64,
+    index: u64,
+    count: u64,
     edge_offsets: @mutable [u32],
     edge_targets: @mutable [u32],
     is_active: @mutable [bool8]
 ) -> u64
-    requires n > 0u64
-    requires n <= 4294967295u64
-    requires n < edge_offsets.length
-    requires n - 1u64 <= edge_targets.length
-    requires n <= is_active.length
-    requires idx <= n
-    terminates by n - idx {
-    transition idx == n {
+    requires count > 0u64
+    requires count <= 4294967295u64
+    requires count < edge_offsets.length
+    requires count - 1u64 <= edge_targets.length
+    requires count <= is_active.length
+    requires index <= count
+    terminates by count - index {
+    transition index == count {
         true -> {
-            edge_offsets[n] = (n - 1u64) as u32;
-            n
+            edge_offsets[count] = (count - 1u64) as u32;
+            count
         },
         false -> {
-            is_active[idx] = true;
-            match idx + 1u64 < n {
+            is_active[index] = true;
+            match index + 1u64 < count {
                 true -> {
-                    edge_offsets[idx] = idx as u32;
-                    edge_targets[idx] = (idx + 1u64) as u32;
+                    edge_offsets[index] = index as u32;
+                    edge_targets[index] = (index + 1u64) as u32;
                 },
                 false -> {
-                    edge_offsets[idx] = (n - 1u64) as u32;
+                    edge_offsets[index] = (count - 1u64) as u32;
                 }
             };
-            fill_chain_graph(idx + 1u64, n, edge_offsets, edge_targets, is_active)
+            fill_chain_graph(index + 1u64, count, edge_offsets, edge_targets, is_active)
         }
     }
 }
@@ -738,12 +747,12 @@ public machine test_assembly_block_slice_pool_and_fail_closed()
     );
     require_true(c2.ok && c2.next_pool_len == 3u64);
 
-    let r0: |ag|::BlockParamRange = |ag|::block_param_ranges_get(@ranges[..], 4u64, 0u64);
-    let r1: |ag|::BlockParamRange = |ag|::block_param_ranges_get(@ranges[..], 4u64, 1u64);
+    let first_value: |ag|::BlockParamRange = |ag|::block_param_ranges_get(@ranges[..], 4u64, 0u64);
+    let second_value: |ag|::BlockParamRange = |ag|::block_param_ranges_get(@ranges[..], 4u64, 1u64);
     let r2: |ag|::BlockParamRange = |ag|::block_param_ranges_get(@ranges[..], 4u64, 2u64);
     let r_oob: |ag|::BlockParamRange = |ag|::block_param_ranges_get(@ranges[..], 4u64, 7u64);
-    require_true(r0.start == 0u32 && r0.end == 2u32 && pool[0] == 2u64 && pool[1] == 5u64);
-    require_true(r1.start == 0u32 && r1.end == 0u32);
+    require_true(first_value.start == 0u32 && first_value.end == 2u32 && pool[0] == 2u64 && pool[1] == 5u64);
+    require_true(second_value.start == 0u32 && second_value.end == 0u32);
     require_true(r2.start == 2u32 && r2.end == 3u32 && pool[2] == 9u64);
     require_true(r_oob.start == 0u32 && r_oob.end == 0u32);
 

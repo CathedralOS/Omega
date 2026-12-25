@@ -499,39 +499,39 @@ public machine test_lineage_descendant_stealing_epoch_skip_and_join_slot(
 
 machine fill_even_events_64(
     rows: @mutable [|wb|::EventCountRow],
-    len: @mutable u64,
-    idx: u64
+    byte_length: @mutable u64,
+    index: u64
 ) -> bool8
-    requires idx <= 64u64 && rows.length >= 64u64
-    terminates by 64u64 - idx {
-    match idx < 64u64 {
+    requires index <= 64u64 && rows.length >= 64u64
+    terminates by 64u64 - index {
+    match index < 64u64 {
         false -> true,
         true ->
-            match |wb|::event_table_add_slice(rows, len, 1u64, idx * 2u64, 3u64) {
+            match |wb|::event_table_add_slice(rows, byte_length, 1u64, index * 2u64, 3u64) {
                 false -> false,
-                true -> fill_even_events_64(rows, len, idx + 1u64)
+                true -> fill_even_events_64(rows, byte_length, index + 1u64)
             }
     }
 }
 
 machine fill_shifted_events_64(
     rows: @mutable [|wb|::EventCountRow],
-    len: @mutable u64,
-    idx: u64
+    byte_length: @mutable u64,
+    index: u64
 ) -> bool8
-    requires idx <= 64u64 && rows.length >= 64u64
-    terminates by 64u64 - idx {
-    match idx < 64u64 {
+    requires index <= 64u64 && rows.length >= 64u64
+    terminates by 64u64 - index {
+    match index < 64u64 {
         false -> true,
         true -> {
             // 32 overlapping even tags (64..126) + 32 odd tags (1..63) inserted in ascending key order (64..126, then 1..63 -> exercises both tail & binary search!).
-            let tag: u64 = match idx < 32u64 {
-                true -> (idx + 32u64) * 2u64,
-                false -> (idx - 32u64) * 2u64 + 1u64
+            let tag: u64 = match index < 32u64 {
+                true -> (index + 32u64) * 2u64,
+                false -> (index - 32u64) * 2u64 + 1u64
             };
-            match |wb|::event_table_add_slice(rows, len, 1u64, tag, 5u64) {
+            match |wb|::event_table_add_slice(rows, byte_length, 1u64, tag, 5u64) {
                 false -> false,
-                true -> fill_shifted_events_64(rows, len, idx + 1u64)
+                true -> fill_shifted_events_64(rows, byte_length, index + 1u64)
             }
         }
     }
@@ -540,22 +540,22 @@ machine fill_shifted_events_64(
 machine spawn_lineage_chain_80(
     state: @mutable |wb|::LineageArenaState,
     nodes: @mutable [|wb|::LineageNode],
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx <= 80u64 && nodes.length >= 80u64
-    terminates by 80u64 - idx {
-    match idx < 80u64 {
+    requires index <= 80u64 && nodes.length >= 80u64
+    terminates by 80u64 - index {
+    match index < 80u64 {
         false -> true,
         true -> {
-            let has_parent: bool8 = idx > 0u64;
-            let parent_idx: u64 = match idx > 0u64 {
-                true -> idx - 1u64,
+            let has_parent: bool8 = index > 0u64;
+            let parent_idx: u64 = match index > 0u64 {
+                true -> index - 1u64,
                 false -> 0u64
             };
-            let res: |wb|::LineageSpawnResult = |wb|::lineage_spawn_child_slice(state, nodes, has_parent, parent_idx);
-            match res.ok {
+            let outcome: |wb|::LineageSpawnResult = |wb|::lineage_spawn_child_slice(state, nodes, has_parent, parent_idx);
+            match outcome.ok {
                 false -> false,
-                true -> spawn_lineage_chain_80(state, nodes, idx + 1u64)
+                true -> spawn_lineage_chain_80(state, nodes, index + 1u64)
             }
         }
     }

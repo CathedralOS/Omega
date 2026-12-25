@@ -2,11 +2,11 @@
 // Place: root. Evaluates 64-bit unsigned left shift across bounded u64 values.
 // Expected exit: 0
 machine verify_shifted(
-    res: u64
+    outcome: u64
 ) -> i32
-    requires res >= 40 && res <= 80 {
-    let head: u64 = 80 - res;
-    let tail: u64 = res - 40;
+    requires outcome >= 40 && outcome <= 80 {
+    let head: u64 = 80 - outcome;
+    let tail: u64 = outcome - 40;
     let sum: i32 = (head as i32) + (tail as i32);
     sum - 40
 }
@@ -26,8 +26,8 @@ machine evaluate(
 
 machine main()
     crashes? Trap {
-    let res: i32 = evaluate();
-    transition res == 0 {
+    let outcome: i32 = evaluate();
+    transition outcome == 0 {
         true -> done(),
         _ -> bad()
     }

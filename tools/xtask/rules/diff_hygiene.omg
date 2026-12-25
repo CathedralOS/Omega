@@ -482,13 +482,13 @@ public machine mask_rust_comments_and_literals(
     machine count_hashes(
         source: @[u8],
         scan_position: u64,
-        acc: u64
+        accumulator: u64
     ) -> u64
         reaches none
         terminates? {
         transition scan_position < source.length && source[scan_position] == 35 {
-            true -> count_hashes(source, scan_position + 1, acc +| 1),
-            false -> acc
+            true -> count_hashes(source, scan_position + 1, accumulator +| 1),
+            false -> accumulator
         }
     }
 
@@ -808,19 +808,19 @@ public machine test_module_line_ranges(
             slice: @[u8],
             entry_slot_index: u64,
             rem_count: u64,
-            acc: u64
+            accumulator: u64
         ) -> u64
             requires rem_count <= slice.length && entry_slot_index == slice.length - rem_count
             reaches none
             terminates by rem_count {
             transition rem_count > 0 {
-                false -> acc,
+                false -> accumulator,
                 true -> {
                     let inc: u64 = match slice[entry_slot_index] == 10 {
                         true -> 1,
                         false -> 0
                     };
-                    step(slice, entry_slot_index + 1, rem_count - 1, acc +| inc)
+                    step(slice, entry_slot_index + 1, rem_count - 1, accumulator +| inc)
                 }
             }
         }
@@ -1143,17 +1143,17 @@ public machine measurement_violations(
     machine count_lines(
         text: @[u8],
         offset: u64,
-        acc: u64
+        accumulator: u64
     ) -> u64
         terminates?
         reaches none {
         transition offset < text.length {
-            false -> acc,
+            false -> accumulator,
             true -> {
                 let split: |dyn|::LineSplit = |dyn|::next_line_split(text, offset);
                 match split.has_line {
-                    false -> acc,
-                    true -> count_lines(text, split.next_offset, acc +| 1)
+                    false -> accumulator,
+                    true -> count_lines(text, split.next_offset, accumulator +| 1)
                 }
             }
         }

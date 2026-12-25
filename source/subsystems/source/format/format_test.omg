@@ -52,9 +52,9 @@ machine check_format_exact(
     input: @[u8],
     expected: @[u8]
 ) -> bool8 {
-    let r1: |fmt|::FormatResult = |fmt|::format_text(input, @mutable bufs.ws, @mutable bufs.out1[..]);
-    transition r1.ok && r1.out_len <= 4096 && |st|::spans_eq(@bufs.out1[..], 0, r1.out_len, expected, 0, expected.length) {
-        true -> check_idem(bufs, r1.out_len, expected),
+    let second_value: |fmt|::FormatResult = |fmt|::format_text(input, @mutable bufs.ws, @mutable bufs.out1[..]);
+    transition second_value.ok && second_value.out_len <= 4096 && |st|::spans_eq(@bufs.out1[..], 0, second_value.out_len, expected, 0, expected.length) {
+        true -> check_idem(bufs, second_value.out_len, expected),
         _ -> false
     }
 
@@ -87,15 +87,15 @@ machine contains_bytes(
         hay: @[u8],
         max_i: u64,
         needle: @[u8],
-        i: u64
+        index: u64
     ) -> bool8
-        requires i <= max_i, max_i < hay.length
-        terminates by max_i - i {
-        transition |st|::spans_eq(hay, i, needle.length, needle, 0, needle.length) {
+        requires index <= max_i, max_i < hay.length
+        terminates by max_i - index {
+        transition |st|::spans_eq(hay, index, needle.length, needle, 0, needle.length) {
             true -> true,
             _ -> {
-                transition i < max_i {
-                    true -> scan(hay, max_i, needle, i + 1),
+                transition index < max_i {
+                    true -> scan(hay, max_i, needle, index + 1),
                     _ -> false
                 }
             }
@@ -173,7 +173,7 @@ public machine fmt_preserves_comments_literals_and_right_shifts(
     satisfies FormatTests::run
     crashes? Trap {
     let input: [u8; 277] = "// Leading module comment\nuse {omega}/language/core/math/nat.omg;\n\n// Machine doc comment\npublic machine shift_and_mask(x: u64) -> u64 reaches none {\n    // Inline step comment\n    let a: u64 = (x >> 8u64) & 0x00ff_u64; // trailing comment\n    let b: u64 = a >>% 1u64;\n    b\n}\n";
-    let r1: |fmt|::FormatResult = |fmt|::format_text(@input[..], @mutable bufs.ws, @mutable bufs.out1[..]);
+    let second_value: |fmt|::FormatResult = |fmt|::format_text(@input[..], @mutable bufs.ws, @mutable bufs.out1[..]);
     let n0: [u8; 25] = "// Leading module comment";
     let n1: [u8; 22] = "// Machine doc comment";
     let n2: [u8; 22] = "// Inline step comment";
@@ -182,18 +182,21 @@ public machine fmt_preserves_comments_literals_and_right_shifts(
     let n5: [u8; 9] = "x >> 8u64";
     let n6: [u8; 10] = "0x00ff_u64";
     let n7: [u8; 10] = "a >>% 1u64";
-    let ok1: bool8 = r1.ok && r1.out_len <= 4096 && contains_bytes(@bufs.out1[..], r1.out_len, @n0[..]) && contains_bytes(@bufs.out1[..], r1.out_len, @n1[..])
-        && contains_bytes(@bufs.out1[..], r1.out_len, @n2[..]) && contains_bytes(@bufs.out1[..], r1.out_len, @n3[..]) && contains_bytes(
+    let ok1: bool8 = second_value.ok && second_value.out_len <= 4096 && contains_bytes(@bufs.out1[..], second_value.out_len, @n0[..]) && contains_bytes(
         @bufs.out1[..],
-        r1.out_len,
+        second_value.out_len,
+        @n1[..]
+    ) && contains_bytes(@bufs.out1[..], second_value.out_len, @n2[..]) && contains_bytes(@bufs.out1[..], second_value.out_len, @n3[..]) && contains_bytes(
+        @bufs.out1[..],
+        second_value.out_len,
         @n4[..]
-    ) && contains_bytes(@bufs.out1[..], r1.out_len, @n5[..]) && contains_bytes(@bufs.out1[..], r1.out_len, @n6[..]) && contains_bytes(
+    ) && contains_bytes(@bufs.out1[..], second_value.out_len, @n5[..]) && contains_bytes(@bufs.out1[..], second_value.out_len, @n6[..]) && contains_bytes(
         @bufs.out1[..],
-        r1.out_len,
+        second_value.out_len,
         @n7[..]
     );
-    let ok2: bool8 = match ok1 && r1.out_len <= 4096 {
-        true -> check_idem(bufs, r1.out_len),
+    let ok2: bool8 = match ok1 && second_value.out_len <= 4096 {
+        true -> check_idem(bufs, second_value.out_len),
         _ -> false
     };
     require_true(ok2);

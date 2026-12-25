@@ -8,11 +8,11 @@ data Counter [copy]
 
 machine main()
     crashes? Trap {
-    mutable c: Counter = Counter { used: 0u64, limit: 80u64 };
-    let r: @mutable Counter = @mutable c;
-    r.used = 50u64;
-    let diff: u64 = 80u64 - c.used;
-    transition diff == 30u64 && c.limit == 80u64 {
+    mutable count: Counter = Counter { used: 0u64, limit: 80u64 };
+    let range_value: @mutable Counter = @mutable count;
+    range_value.used = 50u64;
+    let diff: u64 = 80u64 - count.used;
+    transition diff == 30u64 && count.limit == 80u64 {
         true -> done(),
         false -> bad()
     }

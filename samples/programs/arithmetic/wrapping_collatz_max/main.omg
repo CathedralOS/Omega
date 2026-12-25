@@ -51,12 +51,12 @@ machine main()
     machine inner_(
         start: u64 in |numeric_policy|::Wrapping,
         best: u64 in |numeric_policy|::Wrapping,
-        n: u64 in |numeric_policy|::Wrapping,
+        count: u64 in |numeric_policy|::Wrapping,
         steps: u64 in |numeric_policy|::Wrapping
     )
         terminates? {
-        transition n != 1 && steps < 10000 {
-            true -> even_or_odd(start, best, n, steps),
+        transition count != 1 && steps < 10000 {
+            true -> even_or_odd(start, best, count, steps),
             _ -> settle(start, best, steps)
         }
     }
@@ -64,49 +64,49 @@ machine main()
     machine even_or_odd(
         start: u64 in |numeric_policy|::Wrapping,
         best: u64 in |numeric_policy|::Wrapping,
-        n: u64 in |numeric_policy|::Wrapping,
+        count: u64 in |numeric_policy|::Wrapping,
         steps: u64 in |numeric_policy|::Wrapping
     )
         terminates? {
-        transition n & 1 == 0 {
-            true -> even(start, best, n, steps),
-            _ -> odd(start, best, n, steps)
+        transition count & 1 == 0 {
+            true -> even(start, best, count, steps),
+            _ -> odd(start, best, count, steps)
         }
     }
 
     machine even(
         start: u64 in |numeric_policy|::Wrapping,
         best: u64 in |numeric_policy|::Wrapping,
-        n: u64 in |numeric_policy|::Wrapping,
+        count: u64 in |numeric_policy|::Wrapping,
         steps: u64 in |numeric_policy|::Wrapping
     )
         terminates? {
         transition {
-            _ -> inner_step(start, best, n >> 1, steps)
+            _ -> inner_step(start, best, count >> 1, steps)
         }
     }
 
     machine odd(
         start: u64 in |numeric_policy|::Wrapping,
         best: u64 in |numeric_policy|::Wrapping,
-        n: u64 in |numeric_policy|::Wrapping,
+        count: u64 in |numeric_policy|::Wrapping,
         steps: u64 in |numeric_policy|::Wrapping
     )
         terminates? {
         transition {
-            _ -> inner_step(start, best, n * 3 + 1, steps)
+            _ -> inner_step(start, best, count * 3 + 1, steps)
         }
     }
 
     machine inner_step(
         start: u64 in |numeric_policy|::Wrapping,
         best: u64 in |numeric_policy|::Wrapping,
-        n: u64 in |numeric_policy|::Wrapping,
+        count: u64 in |numeric_policy|::Wrapping,
         steps: u64 in |numeric_policy|::Wrapping
     )
         terminates? {
         transition {
-            _ -> inner_(start, best, n, steps + 1)
+            _ -> inner_(start, best, count, steps + 1)
         }
     }
 

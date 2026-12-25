@@ -47,15 +47,15 @@ machine apply<const Operations: Sum<i32>>(
 // Place: local. Both bounded parameters are copied into locals before combine calls add.
 // Expected exit: 0
 machine probe(
-    a: i32,
-    b: i32
+    first: i32,
+    second: i32
 ) -> i32
     blocks?
-    requires 0 <= a && a <= 50
-    requires 0 <= b && b <= 50
-    ensures (result as i64) == (a as i64) + (b as i64) {
-    let left: i32 = a;
-    let right: i32 = b;
+    requires 0 <= first && first <= 50
+    requires 0 <= second && second <= 50
+    ensures (result as i64) == (first as i64) + (second as i64) {
+    let left: i32 = first;
+    let right: i32 = second;
     blocks? apply::<Selected>(left, right)
 }
 

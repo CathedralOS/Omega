@@ -245,23 +245,23 @@ public machine structural_claim_overlap_and_return_matching_test()
     segs[3u64] = |sc|::ClaimPathSeg { kind: |sc|::SEG_FIELD, id: 1u32 };
     segs[4u64] = |sc|::ClaimPathSeg { kind: |sc|::SEG_FIELD, id: 3u32 };
 
-    let p0: |sc|::ClaimPathRange = |sc|::ClaimPathRange { start: 0u64, len: 1u64 };
-    let p1: |sc|::ClaimPathRange = |sc|::ClaimPathRange { start: 1u64, len: 2u64 };
+    let first_param: |sc|::ClaimPathRange = |sc|::ClaimPathRange { start: 0u64, len: 1u64 };
+    let second_param: |sc|::ClaimPathRange = |sc|::ClaimPathRange { start: 1u64, len: 2u64 };
     let p2: |sc|::ClaimPathRange = |sc|::ClaimPathRange { start: 3u64, len: 2u64 };
-    expect(!|sc|::claim_paths_may_overlap(@segs[..], p0, p1));
-    expect(|sc|::claim_paths_may_overlap(@segs[..], p0, p2));
+    expect(!|sc|::claim_paths_may_overlap(@segs[..], first_param, second_param));
+    expect(|sc|::claim_paths_may_overlap(@segs[..], first_param, p2));
 
     // OOB claim path fails closed as overlapping and fails return matching.
     let p_oob: |sc|::ClaimPathRange = |sc|::ClaimPathRange { start: 4u64, len: 3u64 };
-    expect(|sc|::claim_paths_may_overlap(@segs[..], p0, p_oob));
+    expect(|sc|::claim_paths_may_overlap(@segs[..], first_param, p_oob));
 
     mutable cat_disjoint: [|sc|::ClaimPathRange; 2];
-    cat_disjoint[0u64] = p0;
-    cat_disjoint[1u64] = p1;
+    cat_disjoint[0u64] = first_param;
+    cat_disjoint[1u64] = second_param;
     expect(!|sc|::catalogue_has_overlapping_paths(@cat_disjoint[..], 2u64, @segs[..]));
 
     mutable cat_overlap: [|sc|::ClaimPathRange; 2];
-    cat_overlap[0u64] = p0;
+    cat_overlap[0u64] = first_param;
     cat_overlap[1u64] = p2;
     expect(|sc|::catalogue_has_overlapping_paths(@cat_overlap[..], 2u64, @segs[..]));
 
@@ -277,12 +277,12 @@ public machine structural_claim_overlap_and_return_matching_test()
     expect(|sc|::result_claim_paths_match_returns(@cat_disjoint[..], 2u64, @ret_ranges[..], 2u64, @bindings[..], @segs[..]));
 
     // OOB catalogue entry fails closed even when returns match p0.
-    let cat_oob: [|sc|::ClaimPathRange; 2] = [p0, p_oob];
+    let cat_oob: [|sc|::ClaimPathRange; 2] = [first_param, p_oob];
     expect(!|sc|::result_claim_paths_match_returns(@cat_oob[..], 2u64, @ret_ranges[..], 1u64, @bindings[..], @segs[..]));
 
     // Unknown segment kind fails closed.
     let bad_segs: [|sc|::ClaimPathSeg; 1] = [|sc|::ClaimPathSeg { kind: 99u8, id: 1u32 }];
-    expect(|sc|::claim_paths_may_overlap(@bad_segs[..], p0, p0));
+    expect(|sc|::claim_paths_may_overlap(@bad_segs[..], first_param, first_param));
 
     // Omitting unconditional p0 on a return edge must fail.
     ret_ranges[0u64] = |sc|::ReturnEdgeRange { start: 2u64, len: 1u64 };
@@ -348,22 +348,22 @@ public machine atomic_cell_projection_resolution_test()
         structural_type_id: 0u32
     };
 
-    mutable p1: [u32; 1];
-    p1[0u64] = 10u32;
-    let r1: |ac|::AtomicCellResolution = |ac|::atomic_cell_type(@types[..], 2u64, @fields[..], 1u32, @p1[..], 1u64);
-    expect(r1.found && r1.bit_width == 32u8 && !r1.is_signed);
+    mutable second_param: [u32; 1];
+    second_param[0u64] = 10u32;
+    let second_value: |ac|::AtomicCellResolution = |ac|::atomic_cell_type(@types[..], 2u64, @fields[..], 1u32, @second_param[..], 1u64);
+    expect(second_value.found && second_value.bit_width == 32u8 && !second_value.is_signed);
 
-    p1[0u64] = 11u32;
-    let r2: |ac|::AtomicCellResolution = |ac|::atomic_cell_type(@types[..], 2u64, @fields[..], 1u32, @p1[..], 1u64);
+    second_param[0u64] = 11u32;
+    let r2: |ac|::AtomicCellResolution = |ac|::atomic_cell_type(@types[..], 2u64, @fields[..], 1u32, @second_param[..], 1u64);
     expect(r2.found && r2.bit_width == 64u8 && r2.is_signed);
 
     // Address-typed atomic cell is not supported.
-    p1[0u64] = 12u32;
-    let r3: |ac|::AtomicCellResolution = |ac|::atomic_cell_type(@types[..], 2u64, @fields[..], 1u32, @p1[..], 1u64);
+    second_param[0u64] = 12u32;
+    let r3: |ac|::AtomicCellResolution = |ac|::atomic_cell_type(@types[..], 2u64, @fields[..], 1u32, @second_param[..], 1u64);
     expect(!r3.found);
 
     // Direct root AtomicCell(T2) with empty path.
-    let r4: |ac|::AtomicCellResolution = |ac|::atomic_cell_type(@types[..], 2u64, @fields[..], 2u32, @p1[..], 0u64);
+    let r4: |ac|::AtomicCellResolution = |ac|::atomic_cell_type(@types[..], 2u64, @fields[..], 2u32, @second_param[..], 0u64);
     expect(r4.found && r4.bit_width == 64u8 && r4.is_signed);
 }
 

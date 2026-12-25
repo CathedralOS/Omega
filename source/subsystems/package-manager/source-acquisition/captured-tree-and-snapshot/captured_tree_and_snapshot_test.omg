@@ -388,39 +388,39 @@ public machine test_wired_captured_tree_and_snapshot_entrypoints()
 }
 
 machine fill_long_entry_path_48_loop(
-    buf: @mutable [u8],
-    idx: u64
+    buffer: @mutable [u8],
+    index: u64
 )
-    requires buf.length == 48u64 && idx <= 48u64
-    terminates by 48u64 - idx {
-    transition (idx >= 48u64) {
+    requires buffer.length == 48u64 && index <= 48u64
+    terminates by 48u64 - index {
+    transition (index >= 48u64) {
         true -> {},
         false -> {
             // "aaaaaaa/aaaaaaa/.../aaaaaaa" (48 bytes)
-            buf[idx] = match idx % 8u64 == 7u64 && idx < 47u64 {
+            buffer[index] = match index % 8u64 == 7u64 && index < 47u64 {
                 true -> 47u8,
                 false -> 97u8
             };
-            fill_long_entry_path_48_loop(buf, idx + 1u64)
+            fill_long_entry_path_48_loop(buffer, index + 1u64)
         }
     }
 }
 
 machine fill_deep_dir_pool_loop(
     pool: @mutable [u8],
-    idx: u64
+    index: u64
 )
-    requires pool.length == 512u64 && idx <= 39u64
-    terminates by 39u64 - idx {
-    transition (idx >= 39u64) {
+    requires pool.length == 512u64 && index <= 39u64
+    terminates by 39u64 - index {
+    transition (index >= 39u64) {
         true -> {},
         false -> {
             // "d/d/d/.../d" (39 bytes = 20 nested 'd' levels, slashes at odd indices)
-            pool[idx] = match idx % 2u64 == 1u64 {
+            pool[index] = match index % 2u64 == 1u64 {
                 true -> 47u8,
                 false -> 100u8
             };
-            fill_deep_dir_pool_loop(pool, idx + 1u64)
+            fill_deep_dir_pool_loop(pool, index + 1u64)
         }
     }
 }
@@ -496,16 +496,16 @@ machine insert_26_files_under_root_dir_loop(
 }
 
 machine fill_hex64_loop(
-    buf: @mutable [u8],
-    idx: u64
+    buffer: @mutable [u8],
+    index: u64
 )
-    requires buf.length == 64u64 && idx <= 64u64
-    terminates by 64u64 - idx {
-    transition (idx >= 64u64) {
+    requires buffer.length == 64u64 && index <= 64u64
+    terminates by 64u64 - index {
+    transition (index >= 64u64) {
         true -> {},
         false -> {
-            buf[idx] = 97u8; // 'a'
-            fill_hex64_loop(buf, idx + 1u64)
+            buffer[index] = 97u8; // 'a'
+            fill_hex64_loop(buffer, index + 1u64)
         }
     }
 }
@@ -741,58 +741,58 @@ public machine test_captured_tree_heapsort_builder_and_trusted_cached_reads()
     assert_true(rd_sat.err == |ct|::TREE_OK && sat_hdr.validations_performed == 18446744073709551615u64);
 
     machine seed_rev_32_paths(
-        p: @mutable [u8],
-        e: @mutable [|ct|::TreeSpanEntry],
-        i: u64,
-        n: u64
+        position: @mutable [u8],
+        entry: @mutable [|ct|::TreeSpanEntry],
+        index: u64,
+        count: u64
     )
-        requires n <= 32u64 && i <= n && p.length >= 128u64 && e.length >= 32u64
-        terminates by n - i {
-        transition (i < n) {
+        requires count <= 32u64 && index <= count && position.length >= 128u64 && entry.length >= 32u64
+        terminates by count - index {
+        transition (index < count) {
             false -> {},
             true -> {
-                let rev: u64 = 31u64 - i;
-                let off: u64 = i * 4u64;
+                let rev: u64 = 31u64 - index;
+                let offset: u64 = index * 4u64;
                 let tens: u8 = (48u64 + rev / 10u64) as u8;
                 let ones: u8 = (48u64 + rev % 10u64) as u8;
-                p[off] = 102u8; // 'f'
-                p[off + 1u64] = tens;
-                p[off + 2u64] = ones;
-                e[i] = |ct|::TreeSpanEntry {
-                    path_offset: off,
+                position[offset] = 102u8; // 'f'
+                position[offset + 1u64] = tens;
+                position[offset + 2u64] = ones;
+                entry[index] = |ct|::TreeSpanEntry {
+                    path_offset: offset,
                     path_len: 3u64,
                     kind: |ct|::NODE_FILE,
                     symlink_offset: 0u64,
                     symlink_len: 0u64
                 };
-                seed_rev_32_paths(p, e, i + 1u64, n)
+                seed_rev_32_paths(position, entry, index + 1u64, count)
             }
         }
     }
 
     machine verify_asc_32_paths(
-        p: @[u8],
-        e: @[|ct|::TreeSpanEntry],
-        i: u64,
-        n: u64
+        position: @[u8],
+        entry: @[|ct|::TreeSpanEntry],
+        index: u64,
+        count: u64
     )
-        requires n <= 32u64 && i <= n && p.length >= 128u64 && e.length >= 32u64
+        requires count <= 32u64 && index <= count && position.length >= 128u64 && entry.length >= 32u64
         crashes? Trap
-        terminates by n - i {
-        transition (i < n) {
+        terminates by count - index {
+        transition (index < count) {
             false -> {},
             true -> {
-                let off: u64 = e[i].path_offset;
-                assert_true(e[i].path_len == 3u64);
-                let tens: u8 = (48u64 + i / 10u64) as u8;
-                let ones: u8 = (48u64 + i % 10u64) as u8;
-                match off <= 124u64 {
+                let offset: u64 = entry[index].path_offset;
+                assert_true(entry[index].path_len == 3u64);
+                let tens: u8 = (48u64 + index / 10u64) as u8;
+                let ones: u8 = (48u64 + index % 10u64) as u8;
+                match offset <= 124u64 {
                     false -> {
                         assert_true(false);
                     },
                     true -> {
-                        assert_true(p[off] == 102u8 && p[off + 1u64] == tens && p[off + 2u64] == ones);
-                        verify_asc_32_paths(p, e, i + 1u64, n)
+                        assert_true(position[offset] == 102u8 && position[offset + 1u64] == tens && position[offset + 2u64] == ones);
+                        verify_asc_32_paths(position, entry, index + 1u64, count)
                     }
                 }
             }

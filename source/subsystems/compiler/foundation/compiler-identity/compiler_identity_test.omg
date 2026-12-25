@@ -224,16 +224,16 @@ public machine test_cargo_env_prefix_matching(
 }
 
 machine fill_byte_slice(
-    buf: @mutable [u8],
-    val: u8,
-    i: u64
+    buffer: @mutable [u8],
+    value: u8,
+    index: u64
 )
-    requires i <= buf.length
-    terminates by buf.length - i {
-    transition i < buf.length {
+    requires index <= buffer.length
+    terminates by buffer.length - index {
+    transition index < buffer.length {
         true -> {
-            buf[i] = val;
-            fill_byte_slice(buf, val, i + 1u64)
+            buffer[index] = value;
+            fill_byte_slice(buffer, value, index + 1u64)
         },
         _ -> {}
     }

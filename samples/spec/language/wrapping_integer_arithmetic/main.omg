@@ -2,8 +2,8 @@
 // Expected exit: 0.
 machine main()
     crashes? Trap {
-    let val: u64 = 100u64;
-    let masked: u64 = val & 63u64;
+    let value: u64 = 100u64;
+    let masked: u64 = value & 63u64;
     let diff: u64 = 63u64 - masked;
     transition diff == 27u64 {
         true -> done(),

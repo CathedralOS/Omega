@@ -127,14 +127,14 @@ machine reachable_assumptions(
     root: u32
 ) -> |assumptions|::Result {
     let count: u64 = buffers.arena.declaration_count;
-    let len: u64 = buffers.arena.term_count;
+    let byte_length: u64 = buffers.arena.term_count;
     let roots: [|assumptions|::Root; 1] = [|assumptions|::Root::Declaration { index: root }];
-    transition count <= buffers.decls.length && len <= buffers.terms.length && len <= 4294967295 {
+    transition count <= buffers.decls.length && byte_length <= buffers.terms.length && byte_length <= 4294967295 {
         false -> |assumptions|::Result { status: |tw|::KERNEL_ERR_INVALID_HANDLE, .. },
         true ->
             |assumptions|::count(
                 @buffers.terms[..],
-                len as u32,
+                byte_length as u32,
                 @buffers.decls[..count],
                 |assumptions|::Prefix { .. },
                 @roots[..],
@@ -960,12 +960,12 @@ public machine test_unbounded_slice_shift_equality_peel_closed_and_assumptions(
     // A constant referencing the axiom needs only one pending slot.
     // Visiting the definition itself queues its type and its body together.
     let roots: [|assumptions|::Root; 1] = [|assumptions|::Root::Term { handle: dep_body }];
-    let len: u64 = buffers.arena.term_count;
+    let byte_length: u64 = buffers.arena.term_count;
     let count: u64 = buffers.arena.declaration_count;
-    require_true(len <= buffers.terms.length && len <= (|ico|::U32_MAXIMUM as u64) && count <= buffers.decls.length);
+    require_true(byte_length <= buffers.terms.length && byte_length <= (|ico|::U32_MAXIMUM as u64) && count <= buffers.decls.length);
     require_true(|assumptions|::count(
         @buffers.terms[..],
-        len as u32,
+        byte_length as u32,
         @buffers.decls[..count],
         |assumptions|::Prefix { .. },
         @roots[..],
@@ -976,7 +976,7 @@ public machine test_unbounded_slice_shift_equality_peel_closed_and_assumptions(
     ).status == |tw|::KERNEL_ERR_STACK_OVERFLOW);
     require_true(|assumptions|::count(
         @buffers.terms[..],
-        len as u32,
+        byte_length as u32,
         @buffers.decls[..count],
         |assumptions|::Prefix { .. },
         @roots[..],
@@ -988,7 +988,7 @@ public machine test_unbounded_slice_shift_equality_peel_closed_and_assumptions(
     let definition: [|assumptions|::Root; 1] = [|assumptions|::Root::Declaration { index: dep_decl }];
     require_true(|assumptions|::count(
         @buffers.terms[..],
-        len as u32,
+        byte_length as u32,
         @buffers.decls[..count],
         |assumptions|::Prefix { .. },
         @definition[..],

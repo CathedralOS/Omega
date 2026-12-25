@@ -178,7 +178,7 @@ public machine test_ordinary_and_hardware_entry_traversal()
     ];
     mutable fn_units_scratch: [u16; 8] = [0u16, 0u16, 0u16, 0u16, 0u16, 0u16, 0u16, 0u16];
 
-    let res: |pc|::PreservationResult = |pc|::derive_callee_saved_requirements(
+    let outcome: |pc|::PreservationResult = |pc|::derive_callee_saved_requirements(
         |pc|::POLICY_ALLOCATED_WRITES_INTERSECT_ABI_V1,
         true,
         2u64,
@@ -202,9 +202,10 @@ public machine test_ordinary_and_hardware_entry_traversal()
     // Writes: 2 (view) + 1 (implicit def) + 1 (clobber) = 4.
     // Extent = 2 fns + 1 block + 1 inst + 2 ops + 4 writes = 10.
     // Commits = 1 + 2 fns + 2 modified_units + 3 witnesses = 8.
-    let ok_counts: bool8 = res.status == |pc|::PRES_OK && res.function_count == 2u64 && res.block_count == 1u64 && res.instruction_count == 1u64
-        && res.operand_count == 2u64 && res.write_count == 4u64 && res.witness_count == 3u64 && res.modified_unit_count == 2u64;
-    let ok_usage: bool8 = res.usage.rule_evaluations == 3u64 && res.usage.candidates == 2u64 && res.usage.validation_steps == 10u64 && res.usage.commits == 8u64;
+    let ok_counts: bool8 = outcome.status == |pc|::PRES_OK && outcome.function_count == 2u64 && outcome.block_count == 1u64 && outcome.instruction_count == 1u64
+        && outcome.operand_count == 2u64 && outcome.write_count == 4u64 && outcome.witness_count == 3u64 && outcome.modified_unit_count == 2u64;
+    let ok_usage: bool8 = outcome.usage.rule_evaluations == 3u64 && outcome.usage.candidates == 2u64 && outcome.usage.validation_steps == 10u64
+        && outcome.usage.commits == 8u64;
     let ok_witnesses: bool8 = witness_out[0].unit == 3u16 && witness_out[0].kind == |pc|::WITNESS_OPERAND_DEF && witness_out[1].unit == 140u16
         && witness_out[2].unit == 140u16 && witness_out[2].kind == |pc|::WITNESS_IMPLICIT_DEF;
     require_ok(ok_counts && ok_usage && ok_witnesses);

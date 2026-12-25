@@ -102,13 +102,13 @@ public machine descriptor_coordinate_equality_test()
         obligation_id: 10u32
     };
 
-    let a: |se|::DescriptorCoordinate = |se|::DescriptorCoordinate { place: 1u32, access: 1u8, path_start: 0u64, path_len: 2u64 };
-    let b: |se|::DescriptorCoordinate = |se|::DescriptorCoordinate { place: 1u32, access: 1u8, path_start: 2u64, path_len: 2u64 };
+    let left: |se|::DescriptorCoordinate = |se|::DescriptorCoordinate { place: 1u32, access: 1u8, path_start: 0u64, path_len: 2u64 };
+    let right: |se|::DescriptorCoordinate = |se|::DescriptorCoordinate { place: 1u32, access: 1u8, path_start: 2u64, path_len: 2u64 };
     let diff_idx: |se|::DescriptorCoordinate = |se|::DescriptorCoordinate { place: 1u32, access: 1u8, path_start: 3u64, path_len: 2u64 };
     let diff_place: |se|::DescriptorCoordinate = |se|::DescriptorCoordinate { place: 2u32, access: 1u8, path_start: 0u64, path_len: 2u64 };
 
     // Runtime index obligation metadata is ignored when comparing descriptor coordinates.
-    expect(|se|::same_descriptor_coordinate(@segs[..], a, b));
-    expect(!|se|::same_descriptor_coordinate(@segs[..], a, diff_idx));
-    expect(!|se|::same_descriptor_coordinate(@segs[..], a, diff_place));
+    expect(|se|::same_descriptor_coordinate(@segs[..], left, right));
+    expect(!|se|::same_descriptor_coordinate(@segs[..], left, diff_idx));
+    expect(!|se|::same_descriptor_coordinate(@segs[..], left, diff_place));
 }

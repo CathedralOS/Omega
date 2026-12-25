@@ -103,8 +103,8 @@ public machine test_view_windows_subslice_and_fixed_element()
     wins[0u64] = |siv|::ViewWindow { backing_id: 1u64, start: 2u64, end: 6u64 };
     wins[1u64] = |siv|::ViewWindow { backing_id: 2u64, start: 10u64, end: 18u64 };
 
-    let b: |siv|::LengthBounds = |siv|::view_lengths(@wins[..]);
-    assert_true(b.min_len == 4u64 && b.max_len == 8u64);
+    let right: |siv|::LengthBounds = |siv|::view_lengths(@wins[..]);
+    assert_true(right.min_len == 4u64 && right.max_len == 8u64);
     assert_true(!|siv|::view_has_single_length(false, @wins[..]));
     assert_true(|siv|::view_has_single_length(true, @wins[..]));
 
@@ -123,11 +123,11 @@ public machine test_view_windows_subslice_and_fixed_element()
 public machine test_wired_all_private_storage_contents_and_views_entrypoints()
     satisfies PrivateStorageContentsAndViewsTests::run
     crashes? Trap {
-    let w: |siv|::ViewWindow = |siv|::ViewWindow { backing_id: 1u64, start: 2u64, end: 6u64 };
-    let sub: |siv|::SubsliceRes = |entrypoints|::private_storage_window_subslice(w, 1u64, 3u64);
+    let width: |siv|::ViewWindow = |siv|::ViewWindow { backing_id: 1u64, start: 2u64, end: 6u64 };
+    let sub: |siv|::SubsliceRes = |entrypoints|::private_storage_window_subslice(width, 1u64, 3u64);
     assert_true(sub.valid && sub.start == 3u64 && sub.end == 5u64);
 
-    let elem: |siv|::FixedElemRes = |entrypoints|::private_storage_window_fixed_element(w, 3u64);
+    let elem: |siv|::FixedElemRes = |entrypoints|::private_storage_window_fixed_element(width, 3u64);
     assert_true(elem.valid && elem.index == 5u64);
 
     assert_true(|entrypoints|::private_storage_field_default_join(|scd|::FILL_ZERO, |scd|::FILL_ZERO) == |scd|::FILL_ZERO);

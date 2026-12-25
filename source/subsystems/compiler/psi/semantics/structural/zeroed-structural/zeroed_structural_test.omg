@@ -34,7 +34,7 @@ machine check_graph(
     mutable state: [u32; 16] = zero_value::<[u32; 16]>();
     mutable stack_kind: [u32; 32] = zero_value::<[u32; 32]>();
     mutable stack_val: [u64; 32] = zero_value::<[u64; 32]>();
-    let res: |zs|::ZeroedGraphResult = |zs|::zeroed_declaration_graph_into(
+    let outcome: |zs|::ZeroedGraphResult = |zs|::zeroed_declaration_graph_into(
         types,
         fields,
         root,
@@ -45,7 +45,7 @@ machine check_graph(
         @mutable stack_kind[..],
         @mutable stack_val[..]
     );
-    res.ok && res.valid
+    outcome.ok && outcome.valid
 }
 
 machine check_element_zeroes(
@@ -56,7 +56,7 @@ machine check_element_zeroes(
     mutable state: [u32; 16] = zero_value::<[u32; 16]>();
     mutable stack_kind: [u32; 32] = zero_value::<[u32; 32]>();
     mutable stack_val: [u64; 32] = zero_value::<[u64; 32]>();
-    let res: |zs|::ZeroedGraphResult = |zs|::element_uses_declared_zeroes_into(
+    let outcome: |zs|::ZeroedGraphResult = |zs|::element_uses_declared_zeroes_into(
         types,
         fields,
         element,
@@ -64,7 +64,7 @@ machine check_element_zeroes(
         @mutable stack_kind[..],
         @mutable stack_val[..]
     );
-    res.ok && res.valid
+    outcome.ok && outcome.valid
 }
 
 machine check_sum_summary(
@@ -80,7 +80,7 @@ machine check_sum_summary(
     mutable cells_arr: [u64; 16] = zero_value::<[u64; 16]>();
     mutable leaves_arr: [u64; 16] = zero_value::<[u64; 16]>();
     mutable sel_arr: [bool8; 16] = zero_value::<[bool8; 16]>();
-    let res: |zs|::ZeroedSumSummaryResult = |zs|::zeroed_sum_summary_into(
+    let outcome: |zs|::ZeroedSumSummaryResult = |zs|::zeroed_sum_summary_into(
         types,
         fields,
         root,
@@ -93,8 +93,8 @@ machine check_sum_summary(
         @mutable leaves_arr[..],
         @mutable sel_arr[..]
     );
-    match res.ok {
-        true -> res.summary,
+    match outcome.ok {
+        true -> outcome.summary,
         _ -> |zs|::ZeroedSumSummary {
                 valid: false,
                 cells: 0u64,
@@ -590,13 +590,13 @@ public machine test_zeroed_structural_unbounded_slices()
     machine init_chain(
         types: @mutable [|zs|::ZeroedTypeDesc],
         fields: @mutable [|zs|::ZeroedFieldDesc],
-        idx: u64
+        index: u64
     )
-        requires types.length == 72u64 && fields.length == 71u64 && idx <= 72u64
-        terminates by 72u64 - idx {
-        transition idx < 72u64 {
+        requires types.length == 72u64 && fields.length == 71u64 && index <= 72u64
+        terminates by 72u64 - index {
+        transition index < 72u64 {
             true -> {
-                match idx == 0u64 {
+                match index == 0u64 {
                     true -> {
                         fields[0u64] = |zs|::ZeroedFieldDesc {
                             erased: false,
@@ -623,17 +623,17 @@ public machine test_zeroed_structural_unbounded_slices()
                         };
                     },
                     false ->
-                        match idx < 71u64 {
+                        match index < 71u64 {
                             true -> {
-                                fields[idx] = |zs|::ZeroedFieldDesc {
+                                fields[index] = |zs|::ZeroedFieldDesc {
                                     erased: false,
                                     kind: |zs|::FIELD_STRUCTURAL,
-                                    structural_target: idx,
+                                    structural_target: index,
                                     scalar_accepts_zero: false,
                                     byte_zero_valid: false
                                 };
-                                types[idx] = |zs|::ZeroedTypeDesc {
-                                    id: idx + 1u64,
+                                types[index] = |zs|::ZeroedTypeDesc {
+                                    id: index + 1u64,
                                     shape: |zs|::SHAPE_RECORD,
                                     scalar_restriction_rejects_zero: false,
                                     atomic_supported_zero: false,
@@ -642,7 +642,7 @@ public machine test_zeroed_structural_unbounded_slices()
                                     element_type: 0u64,
                                     has_literal_length: false,
                                     array_length: 0u64,
-                                    fields_start: idx,
+                                    fields_start: index,
                                     fields_len: 1u64,
                                     has_zero_case: false,
                                     zero_case_fields_start: 0u64,
@@ -669,7 +669,7 @@ public machine test_zeroed_structural_unbounded_slices()
                             }
                         }
                 };
-                init_chain(types, fields, idx + 1u64)
+                init_chain(types, fields, index + 1u64)
             },
             _ -> {}
         }

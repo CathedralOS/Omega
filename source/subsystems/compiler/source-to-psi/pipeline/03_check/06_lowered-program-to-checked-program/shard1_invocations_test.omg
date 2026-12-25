@@ -189,11 +189,11 @@ machine check_chained_window_offset(
     let c_pos: u32 = |ir|::append_inst(@mutable program, m3_blk, |ir|::OP_PARAM, |types|::TYPE_U64, m3_pos, 0u32, 0u64);
     let arg_base_1: u32 = push_arg(@mutable program, c_out);
     _ = push_arg(@mutable program, c_pos);
-    let p0: u32 = |ir|::append_inst(@mutable program, m3_blk, |ir|::OP_CALL, |types|::TYPE_U64, 101u32, arg_base_1, 2u64);
+    let first_param: u32 = |ir|::append_inst(@mutable program, m3_blk, |ir|::OP_CALL, |types|::TYPE_U64, 101u32, arg_base_1, 2u64);
     let arg_base_2: u32 = push_arg(@mutable program, c_out);
-    _ = push_arg(@mutable program, p0);
-    let p1: u32 = |ir|::append_inst(@mutable program, m3_blk, |ir|::OP_CALL, |types|::TYPE_U64, 102u32, arg_base_2, 2u64);
-    |ir|::set_block_terminator(@mutable program, m3_blk, |ir|::TERM_RETURN, p1, 0u32, 0u32, 0u32);
+    _ = push_arg(@mutable program, first_param);
+    let second_param: u32 = |ir|::append_inst(@mutable program, m3_blk, |ir|::OP_CALL, |types|::TYPE_U64, 102u32, arg_base_2, 2u64);
+    |ir|::set_block_terminator(@mutable program, m3_blk, |ir|::TERM_RETURN, second_param, 0u32, 0u32, 0u32);
     let m3: u32 = |ir|::append_machine(
         @mutable program,
         |ir|::LoweredMachine {
@@ -541,8 +541,8 @@ machine check_scalar_range_via_result_upper(
     let cm: u32 = |ir|::append_inst(@mutable program, m3_blk, |ir|::OP_CONST_UINT, |types|::TYPE_U64, 0u32, 0u32, mask_value);
     let ab1: u32 = push_arg(@mutable program, cx);
     _ = push_arg(@mutable program, cm);
-    let idx: u32 = |ir|::append_inst(@mutable program, m3_blk, |ir|::OP_CALL, |types|::TYPE_U64, 401u32, ab1, 2u64);
-    let ab2: u32 = push_arg(@mutable program, idx);
+    let index: u32 = |ir|::append_inst(@mutable program, m3_blk, |ir|::OP_CALL, |types|::TYPE_U64, 401u32, ab1, 2u64);
+    let ab2: u32 = push_arg(@mutable program, index);
     let ret: u32 = |ir|::append_inst(@mutable program, m3_blk, |ir|::OP_CALL, |types|::TYPE_U64, 402u32, ab2, 1u64);
     |ir|::set_block_terminator(@mutable program, m3_blk, |ir|::TERM_RETURN, ret, 0u32, 0u32, 0u32);
     _ = |ir|::append_machine(
@@ -665,8 +665,8 @@ machine check_branch_entry_multiple(
     let pn: u32 = |ir|::append_inst(@mutable program, b_entry, |ir|::OP_PARAM, |types|::TYPE_U64, m2_n, 0u32, 0u64);
     let cdiv: u32 = |ir|::append_inst(@mutable program, b_entry, |ir|::OP_CONST_UINT, |types|::TYPE_U64, 0u32, 0u32, checked_divisor);
     let c0: u32 = |ir|::append_inst(@mutable program, b_entry, |ir|::OP_CONST_UINT, |types|::TYPE_U64, 0u32, 0u32, 0u64);
-    let rem: u32 = |ir|::append_inst(@mutable program, b_entry, |ir|::OP_MOD, |types|::TYPE_U64, pn, cdiv, 0u64);
-    let eq0: u32 = |ir|::append_inst(@mutable program, b_entry, |ir|::OP_EQ, |types|::TYPE_BOOL, rem, c0, 0u64);
+    let remaining: u32 = |ir|::append_inst(@mutable program, b_entry, |ir|::OP_MOD, |types|::TYPE_U64, pn, cdiv, 0u64);
+    let eq0: u32 = |ir|::append_inst(@mutable program, b_entry, |ir|::OP_EQ, |types|::TYPE_BOOL, remaining, c0, 0u64);
     |ir|::set_block_terminator(@mutable program, b_entry, |ir|::TERM_BRANCH, eq0, 0u32, b_then, b_else);
     |ir|::begin_block_insts(@mutable program, b_then);
     let ab: u32 = push_arg(@mutable program, pn);
@@ -1096,15 +1096,15 @@ machine run_diff_bound_const_window(
     |ir|::begin_block_insts(@mutable program, m3_b);
     let p_out: u32 = |ir|::append_inst(@mutable program, m3_b, |ir|::OP_PARAM, slice_ref, m3_out, 0u32, 0u64);
     let p_pos: u32 = |ir|::append_inst(@mutable program, m3_b, |ir|::OP_PARAM, |types|::TYPE_U64, m3_pos, 0u32, 0u64);
-    let a1: u32 = push_arg(@mutable program, p_out);
+    let second_arg: u32 = push_arg(@mutable program, p_out);
     _ = push_arg(@mutable program, p_pos);
-    let p4: u32 = |ir|::append_inst(@mutable program, m3_b, |ir|::OP_CALL, |types|::TYPE_U64, 901u32, a1, 2u64);
-    let cnt: u32 = |ir|::append_inst(@mutable program, m3_b, |ir|::OP_CONST_UINT, |types|::TYPE_U64, 0u32, 0u32, zero_count);
+    let p4: u32 = |ir|::append_inst(@mutable program, m3_b, |ir|::OP_CALL, |types|::TYPE_U64, 901u32, second_arg, 2u64);
+    let item_count: u32 = |ir|::append_inst(@mutable program, m3_b, |ir|::OP_CONST_UINT, |types|::TYPE_U64, 0u32, 0u32, zero_count);
     let a2: u32 = push_arg(@mutable program, p_out);
     _ = push_arg(@mutable program, p4);
-    _ = push_arg(@mutable program, cnt);
-    let res: u32 = |ir|::append_inst(@mutable program, m3_b, |ir|::OP_CALL, |types|::TYPE_U64, 902u32, a2, 3u64);
-    |ir|::set_block_terminator(@mutable program, m3_b, |ir|::TERM_RETURN, res, 0u32, 0u32, 0u32);
+    _ = push_arg(@mutable program, item_count);
+    let outcome: u32 = |ir|::append_inst(@mutable program, m3_b, |ir|::OP_CALL, |types|::TYPE_U64, 902u32, a2, 3u64);
+    |ir|::set_block_terminator(@mutable program, m3_b, |ir|::TERM_RETURN, outcome, 0u32, 0u32, 0u32);
     let m3: u32 = |ir|::append_machine(
         @mutable program,
         |ir|::LoweredMachine {
@@ -1418,8 +1418,8 @@ machine run_lr_const_sum_branch(
     let c_cnt: u32 = |ir|::append_local(@mutable program, 2u32, |types|::TYPE_U64, true, false);
     let b1: u32 = |ir|::append_block(@mutable program);
     |ir|::begin_block_insts(@mutable program, b1);
-    let p1: u32 = |ir|::append_inst(@mutable program, b1, |ir|::OP_PARAM, |types|::TYPE_U64, c_cnt, 0u32, 0u64);
-    |ir|::set_block_terminator(@mutable program, b1, |ir|::TERM_RETURN, p1, 0u32, 0u32, 0u32);
+    let second_param: u32 = |ir|::append_inst(@mutable program, b1, |ir|::OP_PARAM, |types|::TYPE_U64, c_cnt, 0u32, 0u64);
+    |ir|::set_block_terminator(@mutable program, b1, |ir|::TERM_RETURN, second_param, 0u32, 0u32, 0u32);
     let m1: u32 = |ir|::append_machine(
         @mutable program,
         |ir|::LoweredMachine {
@@ -1507,8 +1507,8 @@ machine run_lr_const_sum_tele(
     let c_cnt: u32 = |ir|::append_local(@mutable program, 2u32, |types|::TYPE_U64, true, false);
     let b1: u32 = |ir|::append_block(@mutable program);
     |ir|::begin_block_insts(@mutable program, b1);
-    let p1: u32 = |ir|::append_inst(@mutable program, b1, |ir|::OP_PARAM, |types|::TYPE_U64, c_cnt, 0u32, 0u64);
-    |ir|::set_block_terminator(@mutable program, b1, |ir|::TERM_RETURN, p1, 0u32, 0u32, 0u32);
+    let second_param: u32 = |ir|::append_inst(@mutable program, b1, |ir|::OP_PARAM, |types|::TYPE_U64, c_cnt, 0u32, 0u64);
+    |ir|::set_block_terminator(@mutable program, b1, |ir|::TERM_RETURN, second_param, 0u32, 0u32, 0u32);
     let m1: u32 = |ir|::append_machine(
         @mutable program,
         |ir|::LoweredMachine {
@@ -1696,9 +1696,9 @@ machine run_compound_col_len_case(
     |ir|::begin_block_insts(@mutable program, b_e);
     let pf: u32 = |ir|::append_inst(@mutable program, b_e, |ir|::OP_PARAM, |types|::TYPE_BOOL, m2_flag, 0u32, 0u64);
     let pt: u32 = |ir|::append_inst(@mutable program, b_e, |ir|::OP_PARAM, slice_ref, m2_txt, 0u32, 0u64);
-    let sz: u32 = |ir|::append_inst(@mutable program, b_e, |ir|::OP_COLLECTION_LENGTH, |types|::TYPE_U64, pt, 0u32, 0u64);
+    let size: u32 = |ir|::append_inst(@mutable program, b_e, |ir|::OP_COLLECTION_LENGTH, |types|::TYPE_U64, pt, 0u32, 0u64);
     let k0: u32 = |ir|::append_inst(@mutable program, b_e, |ir|::OP_CONST_UINT, |types|::TYPE_U64, 0u32, 0u32, 0u64);
-    let eq0: u32 = |ir|::append_inst(@mutable program, b_e, |ir|::OP_EQ, |types|::TYPE_BOOL, sz, k0, 0u64);
+    let eq0: u32 = |ir|::append_inst(@mutable program, b_e, |ir|::OP_EQ, |types|::TYPE_BOOL, size, k0, 0u64);
     let or_bad: u32 = match guard_nonzero {
         true -> |ir|::append_inst(@mutable program, b_e, |ir|::OP_LOG_OR, |types|::TYPE_BOOL, pf, eq0, 0u64),
         false -> pf
@@ -1706,7 +1706,7 @@ machine run_compound_col_len_case(
     |ir|::set_block_terminator(@mutable program, b_e, |ir|::TERM_BRANCH, or_bad, 0u32, b_no, b_mid);
     |ir|::begin_block_insts(@mutable program, b_mid);
     let k8: u32 = |ir|::append_inst(@mutable program, b_mid, |ir|::OP_CONST_UINT, |types|::TYPE_U64, 0u32, 0u32, 8u64);
-    let le8: u32 = |ir|::append_inst(@mutable program, b_mid, |ir|::OP_LE, |types|::TYPE_BOOL, sz, k8, 0u64);
+    let le8: u32 = |ir|::append_inst(@mutable program, b_mid, |ir|::OP_LE, |types|::TYPE_BOOL, size, k8, 0u64);
     |ir|::set_block_terminator(@mutable program, b_mid, |ir|::TERM_BRANCH, le8, 0u32, b_ok, b_no);
     |ir|::begin_block_insts(@mutable program, b_ok);
     let ab: u32 = push_arg(@mutable program, pt);
@@ -1853,8 +1853,8 @@ machine run_sub1_rhs_case(
     let c_stop: u32 = |ir|::append_local(@mutable program, 2u32, |types|::TYPE_U64, true, false);
     let b1: u32 = |ir|::append_block(@mutable program);
     |ir|::begin_block_insts(@mutable program, b1);
-    let p1: u32 = |ir|::append_inst(@mutable program, b1, |ir|::OP_PARAM, |types|::TYPE_U64, c_dst, 0u32, 0u64);
-    |ir|::set_block_terminator(@mutable program, b1, |ir|::TERM_RETURN, p1, 0u32, 0u32, 0u32);
+    let second_param: u32 = |ir|::append_inst(@mutable program, b1, |ir|::OP_PARAM, |types|::TYPE_U64, c_dst, 0u32, 0u64);
+    |ir|::set_block_terminator(@mutable program, b1, |ir|::TERM_RETURN, second_param, 0u32, 0u32, 0u32);
     _ = |ir|::append_machine(
         @mutable program,
         |ir|::LoweredMachine {
@@ -1954,8 +1954,8 @@ machine run_lr_strict_lt_case(
     let c_n: u32 = |ir|::append_local(@mutable program, 2u32, |types|::TYPE_U64, true, false);
     let b1: u32 = |ir|::append_block(@mutable program);
     |ir|::begin_block_insts(@mutable program, b1);
-    let p1: u32 = |ir|::append_inst(@mutable program, b1, |ir|::OP_PARAM, |types|::TYPE_U64, c_n, 0u32, 0u64);
-    |ir|::set_block_terminator(@mutable program, b1, |ir|::TERM_RETURN, p1, 0u32, 0u32, 0u32);
+    let second_param: u32 = |ir|::append_inst(@mutable program, b1, |ir|::OP_PARAM, |types|::TYPE_U64, c_n, 0u32, 0u64);
+    |ir|::set_block_terminator(@mutable program, b1, |ir|::TERM_RETURN, second_param, 0u32, 0u32, 0u32);
     _ = |ir|::append_machine(
         @mutable program,
         |ir|::LoweredMachine {
@@ -2477,8 +2477,8 @@ machine check_deref_struct_ordered(
     let ld_t1: u32 = |ir|::append_inst(@mutable program, b_true, |ir|::OP_LOAD_LOCAL, ref_ty, m_tgt, 0u32, 0u64);
     match write_before_deref {
         true -> {
-            let z: u32 = |ir|::append_inst(@mutable program, b_true, |ir|::OP_CONST_UINT, |types|::TYPE_U64, 0u32, 0u32, 0u64);
-            _ = |ir|::append_inst(@mutable program, b_true, |ir|::OP_FIELD_WRITE, |types|::TYPE_UNIT, ld_t1, z, 2u64);
+            let third_value: u32 = |ir|::append_inst(@mutable program, b_true, |ir|::OP_CONST_UINT, |types|::TYPE_U64, 0u32, 0u32, 0u64);
+            _ = |ir|::append_inst(@mutable program, b_true, |ir|::OP_FIELD_WRITE, |types|::TYPE_UNIT, ld_t1, third_value, 2u64);
         },
         false -> {}
     };
@@ -2679,9 +2679,9 @@ machine check_scu_call_offset_chain(
     let p_o: u32 = |ir|::append_inst(@mutable program, bm, |ir|::OP_PARAM, ref_slice, m_o, 0u32, 0u64);
     let p_p: u32 = |ir|::append_inst(@mutable program, bm, |ir|::OP_PARAM, |types|::TYPE_U64, m_p, 0u32, 0u64);
     let ab1: u32 = push_arg(@mutable program, p_p);
-    let p1: u32 = |ir|::append_inst(@mutable program, bm, |ir|::OP_CALL, |types|::TYPE_U64, 966u32, ab1, 1u64);
+    let second_param: u32 = |ir|::append_inst(@mutable program, bm, |ir|::OP_CALL, |types|::TYPE_U64, 966u32, ab1, 1u64);
     let ab2: u32 = push_arg(@mutable program, p_o);
-    _ = push_arg(@mutable program, p1);
+    _ = push_arg(@mutable program, second_param);
     let ret: u32 = |ir|::append_inst(@mutable program, bm, |ir|::OP_CALL, |types|::TYPE_U64, 967u32, ab2, 2u64);
     |ir|::set_block_terminator(@mutable program, bm, |ir|::TERM_RETURN, ret, 0u32, 0u32, 0u32);
     let mm: u32 = |ir|::append_machine(

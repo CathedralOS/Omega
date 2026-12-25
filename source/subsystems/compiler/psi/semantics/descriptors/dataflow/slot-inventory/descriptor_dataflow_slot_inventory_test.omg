@@ -238,46 +238,46 @@ public machine test_unbounded_slot_inventory_slices_past_caps()
 
     machine init_field_segs(
         segs: @mutable [|wto|::StructSeg],
-        idx: u64
+        index: u64
     )
-        requires idx <= segs.length
-        terminates by segs.length - idx {
-        transition (idx < segs.length) {
+        requires index <= segs.length
+        terminates by segs.length - index {
+        transition (index < segs.length) {
             false -> {},
             true -> {
-                segs[idx] = |ep|::sseg_field(idx);
-                init_field_segs(segs, idx + 1u64)
+                segs[index] = |ep|::sseg_field(index);
+                init_field_segs(segs, index + 1u64)
             }
         }
     }
 
     machine init_u64_segs(
         segs: @mutable [u64],
-        idx: u64
+        index: u64
     )
         requires segs.length <= 1000u64
-        requires idx <= segs.length
-        terminates by segs.length - idx {
-        transition (idx < segs.length) {
+        requires index <= segs.length
+        terminates by segs.length - index {
+        transition (index < segs.length) {
             false -> {},
             true -> {
-                segs[idx] = idx + 10u64;
-                init_u64_segs(segs, idx + 1u64)
+                segs[index] = index + 10u64;
+                init_u64_segs(segs, index + 1u64)
             }
         }
     }
 
     machine init_inline_steps(
         steps: @mutable [|wto|::PathAccessStep],
-        idx: u64
+        index: u64
     )
-        requires idx <= steps.length
-        terminates by steps.length - idx {
-        transition (idx < steps.length) {
+        requires index <= steps.length
+        terminates by steps.length - index {
+        transition (index < steps.length) {
             false -> {},
             true -> {
-                steps[idx] = |ep|::step_inline();
-                init_inline_steps(steps, idx + 1u64)
+                steps[index] = |ep|::step_inline();
+                init_inline_steps(steps, index + 1u64)
             }
         }
     }

@@ -66,12 +66,12 @@ public machine test_machine_table_and_retirement()
     assert_true(!|vm|::is_pure_scalar_machine(impure_info));
 
     // Pure-scalar machine skips dominator matrix completely.
-    let e: |vm|::BlockStructuralSummary = |vm|::BlockStructuralSummary {
+    let element: |vm|::BlockStructuralSummary = |vm|::BlockStructuralSummary {
         block_id: 1u64,
         has_structural_params: false,
         has_structural_ops: false
     };
-    let empty_blocks: [|vm|::BlockStructuralSummary; 3] = [e, e, e];
+    let empty_blocks: [|vm|::BlockStructuralSummary; 3] = [element, element, element];
     let zero_doms: [u64; 3] = [0u64, 0u64, 0u64];
     mutable scratch: [u64; 3];
     mutable pure_retires: [bool8; 3];
@@ -201,9 +201,9 @@ public machine test_fast_ops_and_edge_swap()
     mutable descs: [|vm_arr|::FastArraySlotDescriptor; 4];
     mutable pres_pool: [bool8; 16];
     mutable val_pool: [u64; 16];
-    let a0: |vm_arr|::FastArrayTableState = |vm_arr|::empty_fast_array_table_state();
-    let a1: |vm_arr|::FastArrayTableState = |vm_arr|::fast_array_table_set_slices(
-        a0,
+    let first_arg: |vm_arr|::FastArrayTableState = |vm_arr|::empty_fast_array_table_state();
+    let second_arg: |vm_arr|::FastArrayTableState = |vm_arr|::fast_array_table_set_slices(
+        first_arg,
         @mutable descs[..],
         @mutable pres_pool[..],
         @mutable val_pool[..],
@@ -215,7 +215,7 @@ public machine test_fast_ops_and_edge_swap()
         11u64
     );
     let a2: |vm_arr|::FastArrayTableState = |vm_arr|::fast_array_table_set_slices(
-        a1,
+        second_arg,
         @mutable descs[..],
         @mutable pres_pool[..],
         @mutable val_pool[..],

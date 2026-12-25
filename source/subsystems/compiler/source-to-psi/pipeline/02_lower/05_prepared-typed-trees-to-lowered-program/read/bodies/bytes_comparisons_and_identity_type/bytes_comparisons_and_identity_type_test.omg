@@ -394,17 +394,17 @@ public machine test_bytes_comparisons_and_identity_type_entrypoints_wiring()
 }
 
 machine fill_u64_const_loop(
-    buf: @mutable [u64],
-    val: u64,
-    idx: u64
+    buffer: @mutable [u64],
+    value: u64,
+    index: u64
 )
-    requires idx <= buf.length
-    terminates by buf.length - idx {
-    transition idx < buf.length {
+    requires index <= buffer.length
+    terminates by buffer.length - index {
+    transition index < buffer.length {
         false -> {},
         true -> {
-            buf[idx] = val;
-            fill_u64_const_loop(buf, val, idx + 1u64)
+            buffer[index] = value;
+            fill_u64_const_loop(buffer, value, index + 1u64)
         }
     }
 }

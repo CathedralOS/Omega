@@ -8,11 +8,11 @@ data Topo {
 }
 
 machine mark_emitted(
-    t: @mutable Topo,
+    table: @mutable Topo,
     node: u64
 )
     requires node < 8 {
-    t.emitted[node] = 1u64 as + |numeric_policy|::Wrapping;
+    table.emitted[node] = 1u64 as + |numeric_policy|::Wrapping;
 }
 
 data Main {

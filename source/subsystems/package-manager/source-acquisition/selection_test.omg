@@ -55,8 +55,8 @@ public machine test_source_capture_request_and_selected_table()
         |sel|::CaptureEntry { path: p_root, obligation: 0u8 },
         |sel|::CaptureEntry { path: p_root, obligation: 0u8 }
     ];
-    let r1: |sel|::RequestInsertResult = |sel|::register_capture_entry(@pool[..], @mutable req[..], 0u64, p_main, |sel|::OBLIGATION_REQUIRED);
-    require_true(r1.status == |sel|::REQ_OK && r1.new_len == 1u64);
+    let second_value: |sel|::RequestInsertResult = |sel|::register_capture_entry(@pool[..], @mutable req[..], 0u64, p_main, |sel|::OBLIGATION_REQUIRED);
+    require_true(second_value.status == |sel|::REQ_OK && second_value.new_len == 1u64);
     let r2: |sel|::RequestInsertResult = |sel|::register_capture_entry(@pool[..], @mutable req[..], 1u64, p_other, |sel|::OBLIGATION_OPTIONAL);
     require_true(r2.status == |sel|::REQ_OK && r2.new_len == 2u64);
     require_true(req[0u64].path.start == 12u64 && req[1u64].path.start == 0u64);
@@ -254,18 +254,18 @@ public machine test_capture_overlap_after_prefix_stack_fills()
 
     machine prefixes(
         rows: @mutable [|sel|::CaptureEntry; 34],
-        pos: u64
+        position: u64
     )
-        requires pos <= 33
-        terminates by 33u64 - pos {
-        transition pos < 33 {
+        requires position <= 33
+        terminates by 33u64 - position {
+        transition position < 33 {
             false -> {},
             true -> {
-                rows[pos] = |sel|::CaptureEntry {
-                    path: |sel|::PathSpan { start: 0, len: pos + 1 },
+                rows[position] = |sel|::CaptureEntry {
+                    path: |sel|::PathSpan { start: 0, len: position + 1 },
                     obligation: |sel|::OBLIGATION_REQUIRED
                 };
-                prefixes(rows, pos + 1)
+                prefixes(rows, position + 1)
             }
         }
     }

@@ -334,14 +334,14 @@ public machine test_incoming_fixed_array_membership_selection()
 machine fill_dummy_types(
     types: @mutable [|pfp|::TypeDecl],
     count: u64,
-    idx: u64
+    index: u64
 )
-    requires count <= types.length && idx <= count && count <= 1000u64
-    terminates by count - idx {
-    transition idx < count {
+    requires count <= types.length && index <= count && count <= 1000u64
+    terminates by count - index {
+    transition index < count {
         true -> {
-            types[idx] = |pfp|::TypeDecl {
-                id: idx + 1u64,
+            types[index] = |pfp|::TypeDecl {
+                id: index + 1u64,
                 shape: |pfp|::SHAPE_SCALAR,
                 decl_identity: 0u64,
                 fields_start: 0u64,
@@ -349,7 +349,7 @@ machine fill_dummy_types(
                 elem_type: 0u64,
                 array_len: 0u64
             };
-            fill_dummy_types(types, count, idx + 1u64)
+            fill_dummy_types(types, count, index + 1u64)
         },
         false -> {}
     }
@@ -493,7 +493,7 @@ public machine test_unbounded_field_paths_and_memberships_above_64()
     mutable pool: [|pfp|::PathSeg; 64];
 
     // Sibling reuse at type indices 67 & 69 (>= 64) succeeds and emits 2 leaf pairs of depth 2 in declaration order.
-    let res: |pfp|::WalkResult = |pfp|::compute_package_field_paths_with_scratch(
+    let outcome: |pfp|::WalkResult = |pfp|::compute_package_field_paths_with_scratch(
         @types[..],
         @fields[..],
         701u64,
@@ -503,7 +503,7 @@ public machine test_unbounded_field_paths_and_memberships_above_64()
         @mutable pairs[..],
         @mutable pool[..]
     );
-    require_true(res.ok && res.pair_count == 2u64 && pairs[0u64].a_len == 2u64 && pairs[1u64].a_len == 2u64);
+    require_true(outcome.ok && outcome.pair_count == 2u64 && pairs[0u64].a_len == 2u64 && pairs[1u64].a_len == 2u64);
     let p0a: u64 = pairs[0u64].a_start;
     let p1a: u64 = pairs[1u64].a_start;
     require_true(p0a < 63u64 && p1a < 63u64);

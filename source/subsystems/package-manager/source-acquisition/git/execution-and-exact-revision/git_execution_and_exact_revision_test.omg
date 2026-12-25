@@ -73,9 +73,9 @@ public machine test_exact_revision_selection_and_fetch_decision_matrix()
     assert_true(!reuse.cloned_tree_string);
 
     // Missing commit in Offline mode -> FETCH_OFFLINE_UNAVAILABLE
-    let off: |ger|::ExactFetchDecision = |ger|::exact_revision_fetch_decision(true, false, true, true, false, true, |ger|::ACQ_OFFLINE);
-    assert_true(off.outcome == |ger|::FETCH_OFFLINE_UNAVAILABLE);
-    assert_true(!off.cloned_tree_string);
+    let offset: |ger|::ExactFetchDecision = |ger|::exact_revision_fetch_decision(true, false, true, true, false, true, |ger|::ACQ_OFFLINE);
+    assert_true(offset.outcome == |ger|::FETCH_OFFLINE_UNAVAILABLE);
+    assert_true(!offset.cloned_tree_string);
 
     // Missing commit in AllowFetch mode -> FETCH_NEEDED (zero tree clone)
     let fetch: |ger|::ExactFetchDecision = |ger|::exact_revision_fetch_decision(true, false, true, true, false, true, |ger|::ACQ_ALLOW_FETCH);
@@ -94,8 +94,8 @@ public machine test_exact_revision_selection_and_fetch_decision_matrix()
 public machine test_fail_closed_nul_path_unknown_phase_and_mode()
     satisfies GitExecutionAndExactRevisionTests::run
     crashes? Trap {
-    let p: [u8; 4] = [47u8, 97u8, 0u8, 98u8];
-    assert_true(!|ger|::is_lexically_canonical_unix_bytes_slice(@p[..]));
+    let position: [u8; 4] = [47u8, 97u8, 0u8, 98u8];
+    assert_true(!|ger|::is_lexically_canonical_unix_bytes_slice(@position[..]));
 
     assert_true(|ger|::phase_root_kind(0u64) == |ger|::ROOT_INVALID);
     assert_true(|ger|::phase_root_kind(99u64) == |ger|::ROOT_INVALID);
@@ -108,20 +108,20 @@ public machine test_fail_closed_nul_path_unknown_phase_and_mode()
 }
 
 machine fill_canonical_unix_96_loop(
-    buf: @mutable [u8],
-    idx: u64
+    buffer: @mutable [u8],
+    index: u64
 )
-    requires buf.length == 96u64 && idx <= 96u64
-    terminates by 96u64 - idx {
-    transition (idx >= 96u64) {
+    requires buffer.length == 96u64 && index <= 96u64
+    terminates by 96u64 - index {
+    transition (index >= 96u64) {
         true -> {},
         false -> {
             // "/aaaaaaa/aaaaaaa/..." (8-byte groups, leading slash, no trailing slash)
-            buf[idx] = match idx % 8u64 == 0u64 {
+            buffer[index] = match index % 8u64 == 0u64 {
                 true -> 47u8,
                 false -> 97u8
             };
-            fill_canonical_unix_96_loop(buf, idx + 1u64)
+            fill_canonical_unix_96_loop(buffer, index + 1u64)
         }
     }
 }
@@ -129,30 +129,30 @@ machine fill_canonical_unix_96_loop(
 public machine test_unbounded_slice_canonical_unix_path_96()
     satisfies GitExecutionAndExactRevisionTests::run
     crashes? Trap {
-    mutable p: [u8; 96];
-    fill_canonical_unix_96_loop(@mutable p[..], 0u64);
-    assert_true(|ger|::is_lexically_canonical_unix_bytes_slice(@p[..]));
+    mutable position: [u8; 96];
+    fill_canonical_unix_96_loop(@mutable position[..], 0u64);
+    assert_true(|ger|::is_lexically_canonical_unix_bytes_slice(@position[..]));
 
     // Trailing slash at byte 95 fails closed.
-    p[95u64] = 47u8;
-    assert_true(!|ger|::is_lexically_canonical_unix_bytes_slice(@p[..]));
-    p[95u64] = 97u8;
+    position[95u64] = 47u8;
+    assert_true(!|ger|::is_lexically_canonical_unix_bytes_slice(@position[..]));
+    position[95u64] = 97u8;
 
     // Double slash past byte 64 (bytes 72..73) fails closed.
-    p[73u64] = 47u8;
-    assert_true(!|ger|::is_lexically_canonical_unix_bytes_slice(@p[..]));
-    p[73u64] = 97u8;
+    position[73u64] = 47u8;
+    assert_true(!|ger|::is_lexically_canonical_unix_bytes_slice(@position[..]));
+    position[73u64] = 97u8;
 
     // Parent traversal ".." segment past byte 64 (bytes 89..91) fails closed.
-    p[89u64] = 46u8;
-    p[90u64] = 46u8;
-    p[91u64] = 47u8;
-    assert_true(!|ger|::is_lexically_canonical_unix_bytes_slice(@p[..]));
-    p[89u64] = 97u8;
-    p[90u64] = 97u8;
-    p[91u64] = 97u8;
+    position[89u64] = 46u8;
+    position[90u64] = 46u8;
+    position[91u64] = 47u8;
+    assert_true(!|ger|::is_lexically_canonical_unix_bytes_slice(@position[..]));
+    position[89u64] = 97u8;
+    position[90u64] = 97u8;
+    position[91u64] = 97u8;
 
     // Embedded NUL byte at byte 90 fails closed.
-    p[90u64] = 0u8;
-    assert_true(!|ger|::is_lexically_canonical_unix_bytes_slice(@p[..]));
+    position[90u64] = 0u8;
+    assert_true(!|ger|::is_lexically_canonical_unix_bytes_slice(@position[..]));
 }

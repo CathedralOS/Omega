@@ -1159,9 +1159,9 @@ machine insert_env_range_step(
     transition item_index == limit {
         true -> state,
         false -> {
-            let res: |gds|::GenericEnvSliceInsertResult = |gds|::generic_env_insert_slices(rows, state, slots, item_index, item_index * 3u64);
-            assert_true(res.ok);
-            insert_env_range_step(rows, res.state, slots, item_index + 1u64, limit)
+            let outcome: |gds|::GenericEnvSliceInsertResult = |gds|::generic_env_insert_slices(rows, state, slots, item_index, item_index * 3u64);
+            assert_true(outcome.ok);
+            insert_env_range_step(rows, outcome.state, slots, item_index + 1u64, limit)
         }
     }
 }
@@ -1609,14 +1609,14 @@ public machine test_wired_all_generic_data_substitution_entrypoints()
 
 machine dirty_env_slots_loop(
     slots: @mutable [u64],
-    idx: u64
+    index: u64
 )
-    requires idx <= slots.length
-    terminates by slots.length - idx {
-    transition idx < slots.length {
+    requires index <= slots.length
+    terminates by slots.length - index {
+    transition index < slots.length {
         true -> {
-            slots[idx] = 6666u64 + ((idx % 13u64) * 11u64);
-            dirty_env_slots_loop(slots, idx + 1u64)
+            slots[index] = 6666u64 + ((index % 13u64) * 11u64);
+            dirty_env_slots_loop(slots, index + 1u64)
         },
         false -> {}
     }
@@ -1634,10 +1634,16 @@ machine insert_env_slices_reverse(
     transition remaining == 0u64 {
         true -> state,
         false -> {
-            let idx: u64 = remaining - 1u64;
-            let res: |gds|::GenericEnvSliceInsertResult = |gdse|::gds_generic_env_insert_slices(rows, state, slots, idx * 5u64 + 11u64, idx * 100u64 + 7u64);
-            assert_true(res.ok);
-            insert_env_slices_reverse(rows, res.state, slots, idx)
+            let index: u64 = remaining - 1u64;
+            let outcome: |gds|::GenericEnvSliceInsertResult = |gdse|::gds_generic_env_insert_slices(
+                rows,
+                state,
+                slots,
+                index * 5u64 + 11u64,
+                index * 100u64 + 7u64
+            );
+            assert_true(outcome.ok);
+            insert_env_slices_reverse(rows, outcome.state, slots, index)
         }
     }
 }
@@ -1646,23 +1652,23 @@ machine remove_even_env_slices_loop(
     rows: @mutable [|gds|::GenericEnvEntry],
     state: |gds|::GenericEnvSliceState,
     slots: @mutable [u64],
-    idx: u64
+    index: u64
 ) -> |gds|::GenericEnvSliceState
-    requires idx <= 160u64
-    terminates by 160u64 - idx
+    requires index <= 160u64
+    terminates by 160u64 - index
     crashes? Trap {
-    transition idx == 160u64 {
+    transition index == 160u64 {
         true -> state,
         false -> {
-            let next_state: |gds|::GenericEnvSliceState = match (idx % 2u64) == 0u64 {
+            let next_state: |gds|::GenericEnvSliceState = match (index % 2u64) == 0u64 {
                 true -> {
-                    let rem: |gds|::GenericEnvSliceRemoveResult = |gdse|::gds_generic_env_remove_slices(rows, state, slots, idx * 5u64 + 11u64);
-                    assert_true(rem.found && rem.value == idx * 100u64 + 7u64);
-                    rem.state
+                    let remaining: |gds|::GenericEnvSliceRemoveResult = |gdse|::gds_generic_env_remove_slices(rows, state, slots, index * 5u64 + 11u64);
+                    assert_true(remaining.found && remaining.value == index * 100u64 + 7u64);
+                    remaining.state
                 },
                 false -> state
             };
-            remove_even_env_slices_loop(rows, next_state, slots, idx + 1u64)
+            remove_even_env_slices_loop(rows, next_state, slots, index + 1u64)
         }
     }
 }
@@ -1671,20 +1677,20 @@ machine verify_odd_only_env_slices_loop(
     rows: @[|gds|::GenericEnvEntry],
     state: |gds|::GenericEnvSliceState,
     slots: @[u64],
-    idx: u64
+    index: u64
 )
-    requires idx <= 160u64
-    terminates by 160u64 - idx
+    requires index <= 160u64
+    terminates by 160u64 - index
     crashes? Trap {
-    transition idx == 160u64 {
+    transition index == 160u64 {
         true -> {},
         false -> {
-            let got: |gds|::GenericEnvLookup = |gdse|::gds_generic_env_get_slices(rows, state, slots, idx * 5u64 + 11u64);
-            match (idx % 2u64) == 0u64 {
+            let got: |gds|::GenericEnvLookup = |gdse|::gds_generic_env_get_slices(rows, state, slots, index * 5u64 + 11u64);
+            match (index % 2u64) == 0u64 {
                 true -> assert_true(!got.found),
-                false -> assert_true(got.found && got.value == idx * 100u64 + 7u64)
+                false -> assert_true(got.found && got.value == index * 100u64 + 7u64)
             };
-            verify_odd_only_env_slices_loop(rows, state, slots, idx + 1u64)
+            verify_odd_only_env_slices_loop(rows, state, slots, index + 1u64)
         }
     }
 }
@@ -1693,29 +1699,29 @@ machine reinsert_even_env_slices_loop(
     rows: @mutable [|gds|::GenericEnvEntry],
     state: |gds|::GenericEnvSliceState,
     slots: @mutable [u64],
-    idx: u64
+    index: u64
 ) -> |gds|::GenericEnvSliceState
-    requires idx <= 160u64
-    terminates by 160u64 - idx
+    requires index <= 160u64
+    terminates by 160u64 - index
     crashes? Trap {
-    transition idx == 160u64 {
+    transition index == 160u64 {
         true -> state,
         false -> {
-            let next_state: |gds|::GenericEnvSliceState = match (idx % 2u64) == 0u64 {
+            let next_state: |gds|::GenericEnvSliceState = match (index % 2u64) == 0u64 {
                 true -> {
                     let ins: |gds|::GenericEnvSliceInsertResult = |gdse|::gds_generic_env_insert_slices(
                         rows,
                         state,
                         slots,
-                        idx * 5u64 + 11u64,
-                        idx * 200u64 + 9u64
+                        index * 5u64 + 11u64,
+                        index * 200u64 + 9u64
                     );
                     assert_true(ins.ok);
                     ins.state
                 },
                 false -> state
             };
-            reinsert_even_env_slices_loop(rows, next_state, slots, idx + 1u64)
+            reinsert_even_env_slices_loop(rows, next_state, slots, index + 1u64)
         }
     }
 }
@@ -1724,21 +1730,21 @@ machine verify_all_160_reinserted_env_loop(
     rows: @[|gds|::GenericEnvEntry],
     state: |gds|::GenericEnvSliceState,
     slots: @[u64],
-    idx: u64
+    index: u64
 )
-    requires idx <= 160u64
-    terminates by 160u64 - idx
+    requires index <= 160u64
+    terminates by 160u64 - index
     crashes? Trap {
-    transition idx == 160u64 {
+    transition index == 160u64 {
         true -> {},
         false -> {
-            let got: |gds|::GenericEnvLookup = |gdse|::gds_generic_env_get_slices(rows, state, slots, idx * 5u64 + 11u64);
-            let expected: u64 = match (idx % 2u64) == 0u64 {
-                true -> idx * 200u64 + 9u64,
-                false -> idx * 100u64 + 7u64
+            let got: |gds|::GenericEnvLookup = |gdse|::gds_generic_env_get_slices(rows, state, slots, index * 5u64 + 11u64);
+            let expected: u64 = match (index % 2u64) == 0u64 {
+                true -> index * 200u64 + 9u64,
+                false -> index * 100u64 + 7u64
             };
             assert_true(got.found && got.value == expected);
-            verify_all_160_reinserted_env_loop(rows, state, slots, idx + 1u64)
+            verify_all_160_reinserted_env_loop(rows, state, slots, index + 1u64)
         }
     }
 }

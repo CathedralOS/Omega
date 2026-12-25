@@ -12,19 +12,19 @@ data Stepper<'a, some S> {
 }
 
 machine read_b(
-    c: @mutable CounterB
+    count: @mutable CounterB
 ) -> u32 {
-    c.value
+    count.value
 }
 
 machine run_stepper(
-    s: @mutable Stepper
+    slice: @mutable Stepper
 ) -> u32 {
-    invoke s.step(s.state)
+    invoke slice.step(slice.state)
 }
 
 machine main() {
-    mutable a: CounterA = CounterA { value: 42 };
-    mutable s: Stepper = Stepper { state: @mutable a, step: read_b };
-    _ = run_stepper(@mutable s);
+    mutable left: CounterA = CounterA { value: 42 };
+    mutable slice: Stepper = Stepper { state: @mutable left, step: read_b };
+    _ = run_stepper(@mutable slice);
 }

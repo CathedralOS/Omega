@@ -860,7 +860,7 @@ machine fill_si_fixture(
     mod_ops: @mutable [|si|::ModuleOperation],
     reached: @mutable [|si|::OperationSite],
     plan_ops: @mutable [|si|::PlanOperation],
-    i: u64
+    index: u64
 )
     requires bounds.length == 48
         && scopes.length == 24
@@ -868,54 +868,54 @@ machine fill_si_fixture(
         && mod_ops.length == 64
         && reached.length == 48
         && plan_ops.length == 64
-        && i <= 48
-    terminates by 48 - i {
-    transition i < 48 {
+        && index <= 48
+    terminates by 48 - index {
+    transition index < 48 {
         true -> {
-            let b_id: u64 = 1000 + i * 10;
-            let execution: |bm|::CheckedBoundaryExecution = match i < 12 {
+            let b_id: u64 = 1000 + index * 10;
+            let execution: |bm|::CheckedBoundaryExecution = match index < 12 {
                 true -> |bm|::CheckedBoundaryExecution::Provider,
                 _ ->
-                    match i < 36 {
+                    match index < 36 {
                         true -> |bm|::CheckedBoundaryExecution::StaticInterruptInstall,
                         _ ->
-                            match i % 2 == 0 {
+                            match index % 2 == 0 {
                                 true -> |bm|::CheckedBoundaryExecution::StaticInterruptContext,
                                 _ -> |bm|::CheckedBoundaryExecution::StaticInterruptFinishCompletion
                             }
                     }
             };
-            bounds[i] = |si|::BoundaryDecl {
+            bounds[index] = |si|::BoundaryDecl {
                 boundary_id: b_id,
                 execution: execution,
                 policy_allowed: true,
                 in_catalog: true
             };
-            let site_m: u64 = 1 + i / 8;
-            let site_op: u64 = 10 + (i % 8) * 10;
-            reached[i] = |si|::OperationSite { machine_id: site_m, operation_id: site_op };
-            mod_ops[i] = |si|::ModuleOperation {
+            let site_m: u64 = 1 + index / 8;
+            let site_op: u64 = 10 + (index % 8) * 10;
+            reached[index] = |si|::OperationSite { machine_id: site_m, operation_id: site_op };
+            mod_ops[index] = |si|::ModuleOperation {
                 machine_id: site_m,
                 operation_id: site_op,
                 kind: |si|::OP_KIND_BOUNDARY_CALL,
                 boundary_id: b_id
             };
-            plan_ops[i] = |si|::PlanOperation {
+            plan_ops[index] = |si|::PlanOperation {
                 machine_id: site_m,
                 psi_operation: site_op,
                 kind: |si|::OP_KIND_BOUNDARY_CALL,
                 boundary_id: b_id
             };
-            match i >= 12 && i < 36 {
+            match index >= 12 && index < 36 {
                 true -> {
-                    scopes[i - 12] = |si|::AdmittedScopeRow { machine_id: site_m, operation_id: site_op, boundary_id: b_id };
+                    scopes[index - 12] = |si|::AdmittedScopeRow { machine_id: site_m, operation_id: site_op, boundary_id: b_id };
                 },
                 _ -> {}
             };
-            match i >= 36 {
+            match index >= 36 {
                 true -> {
-                    let h_slot: u64 = (i - 36) * 2;
-                    let h_kind: u8 = match i % 2 == 0 {
+                    let h_slot: u64 = (index - 36) * 2;
+                    let h_kind: u8 = match index % 2 == 0 {
                         true -> |arch|::STATIC_INT_CONTEXT,
                         _ -> |arch|::STATIC_INT_FINISH_COMPLETION
                     };
@@ -924,7 +924,7 @@ machine fill_si_fixture(
                 },
                 _ -> {}
             };
-            fill_si_fixture(bounds, scopes, helpers, mod_ops, reached, plan_ops, i + 1)
+            fill_si_fixture(bounds, scopes, helpers, mod_ops, reached, plan_ops, index + 1)
         },
         _ -> {}
     }
@@ -933,86 +933,86 @@ machine fill_si_fixture(
 machine fill_extra_ops(
     mod_ops: @mutable [|si|::ModuleOperation],
     plan_ops: @mutable [|si|::PlanOperation],
-    i: u64
+    index: u64
 )
-    requires mod_ops.length == 64 && plan_ops.length == 64 && i <= 16
-    terminates by 16 - i {
-    transition i < 16 {
+    requires mod_ops.length == 64 && plan_ops.length == 64 && index <= 16
+    terminates by 16 - index {
+    transition index < 16 {
         true -> {
-            let slot: u64 = 48 + i;
-            let src_slot: u64 = 36 + (i % 12);
+            let slot: u64 = 48 + index;
+            let src_slot: u64 = 36 + (index % 12);
             mod_ops[slot] = |si|::ModuleOperation {
                 machine_id: 99,
-                operation_id: 500 + i,
+                operation_id: 500 + index,
                 kind: |si|::OP_KIND_OTHER,
                 boundary_id: 0
             };
             plan_ops[slot] = plan_ops[src_slot];
-            fill_extra_ops(mod_ops, plan_ops, i + 1)
+            fill_extra_ops(mod_ops, plan_ops, index + 1)
         },
         _ -> {}
     }
 }
 
 machine reverse_bounds(
-    src: @[|si|::BoundaryDecl],
-    dst: @mutable [|si|::BoundaryDecl],
-    i: u64
+    source: @[|si|::BoundaryDecl],
+    destination: @mutable [|si|::BoundaryDecl],
+    index: u64
 )
-    requires src.length == 48 && dst.length == 48 && i <= 48
-    terminates by 48 - i {
-    transition i < 48 {
+    requires source.length == 48 && destination.length == 48 && index <= 48
+    terminates by 48 - index {
+    transition index < 48 {
         true -> {
-            dst[i] = src[47 - i];
-            reverse_bounds(src, dst, i + 1)
+            destination[index] = source[47 - index];
+            reverse_bounds(source, destination, index + 1)
         },
         _ -> {}
     }
 }
 
 machine reverse_scopes(
-    src: @[|si|::AdmittedScopeRow],
-    dst: @mutable [|si|::AdmittedScopeRow],
-    i: u64
+    source: @[|si|::AdmittedScopeRow],
+    destination: @mutable [|si|::AdmittedScopeRow],
+    index: u64
 )
-    requires src.length == 24 && dst.length == 24 && i <= 24
-    terminates by 24 - i {
-    transition i < 24 {
+    requires source.length == 24 && destination.length == 24 && index <= 24
+    terminates by 24 - index {
+    transition index < 24 {
         true -> {
-            dst[i] = src[23 - i];
-            reverse_scopes(src, dst, i + 1)
+            destination[index] = source[23 - index];
+            reverse_scopes(source, destination, index + 1)
         },
         _ -> {}
     }
 }
 
 machine reverse_helpers(
-    src: @[|si|::AdmittedHelperRow],
-    dst: @mutable [|si|::AdmittedHelperRow],
-    i: u64
+    source: @[|si|::AdmittedHelperRow],
+    destination: @mutable [|si|::AdmittedHelperRow],
+    index: u64
 )
-    requires src.length == 24 && dst.length == 24 && i <= 24
-    terminates by 24 - i {
-    transition i < 24 {
+    requires source.length == 24 && destination.length == 24 && index <= 24
+    terminates by 24 - index {
+    transition index < 24 {
         true -> {
-            dst[i] = src[23 - i];
-            reverse_helpers(src, dst, i + 1)
+            destination[index] = source[23 - index];
+            reverse_helpers(source, destination, index + 1)
         },
         _ -> {}
     }
 }
 
 machine reverse_sites(
-    src: @[|si|::OperationSite],
-    dst: @mutable [|si|::OperationSite],
-    i: u64
+    source: @[|si|::OperationSite],
+    destination: @mutable [|si|::OperationSite],
+    index: u64
 )
-    requires src.length == 48 && dst.length == 48 && i <= 48
-    terminates by 48 - i {
-    transition i < 48 {
+    requires source.length == 48 && destination.length == 48 && index <= 48
+    terminates by 48 - index {
+    transition index < 48 {
         true -> {
-            dst[i] = src[47 - i];
-            reverse_sites(src, dst, i + 1)
+            destination[index] = source[47 - index];
+            reverse_sites(source, destination, index + 1)
         },
         _ -> {}
     }
@@ -1020,23 +1020,23 @@ machine reverse_sites(
 
 machine verify_settlements(
     execs: @[|si|::ExecutionPair],
-    i: u64
+    index: u64
 ) -> bool8
-    requires execs.length >= 36 && i <= 36
-    terminates by 36 - i {
-    transition i < 36 {
+    requires execs.length >= 36 && index <= 36
+    terminates by 36 - index {
+    transition index < 36 {
         true -> {
-            let expected_b: u64 = 1000 + (i + 12) * 10;
-            let expected_k: u8 = match i < 24 {
+            let expected_b: u64 = 1000 + (index + 12) * 10;
+            let expected_k: u8 = match index < 24 {
                 true -> |arch|::STATIC_INT_INSTALL,
                 _ ->
-                    match (i + 12) % 2 == 0 {
+                    match (index + 12) % 2 == 0 {
                         true -> |arch|::STATIC_INT_CONTEXT,
                         _ -> |arch|::STATIC_INT_FINISH_COMPLETION
                     }
             };
-            match execs[i].boundary_id == expected_b && execs[i].operation_kind == expected_k {
-                true -> verify_settlements(execs, i + 1),
+            match execs[index].boundary_id == expected_b && execs[index].operation_kind == expected_k {
+                true -> verify_settlements(execs, index + 1),
                 _ -> false
             }
         },
@@ -1046,14 +1046,14 @@ machine verify_settlements(
 
 machine clear_si_ops(
     bounds: @mutable [|si|::BoundaryDecl],
-    i: u64
+    index: u64
 )
-    requires bounds.length == 48 && i <= 48
-    terminates by 48 - i {
-    transition i < 48 {
+    requires bounds.length == 48 && index <= 48
+    terminates by 48 - index {
+    transition index < 48 {
         true -> {
-            bounds[i].execution = |bm|::CheckedBoundaryExecution::Provider;
-            clear_si_ops(bounds, i + 1)
+            bounds[index].execution = |bm|::CheckedBoundaryExecution::Provider;
+            clear_si_ops(bounds, index + 1)
         },
         _ -> {}
     }
@@ -1126,16 +1126,16 @@ public machine test_repeated_reached_sites()
 
     machine fill(
         sites: @mutable [|si|::OperationSite],
-        i: u64
+        index: u64
     )
-        requires i <= 80 && sites.length == 80
-        terminates by 80 - i {
-        transition i < 80 {
+        requires index <= 80 && sites.length == 80
+        terminates by 80 - index {
+        transition index < 80 {
             false -> {},
             true -> {
-                let key: u64 = (79 - i) % 40;
-                sites[i] = |si|::OperationSite { machine_id: 1 + key / 4, operation_id: 10 + key % 4 };
-                fill(sites, i + 1)
+                let key: u64 = (79 - index) % 40;
+                sites[index] = |si|::OperationSite { machine_id: 1 + key / 4, operation_id: 10 + key % 4 };
+                fill(sites, index + 1)
             }
         }
     }
@@ -1394,14 +1394,14 @@ public machine test_helper_associations_and_settle()
 
 machine build_cfg_chain(
     edges: @mutable [|cfg|::CfgEdge],
-    i: u64
+    index: u64
 )
-    requires edges.length == 76 && i <= 37
-    terminates by 37 - i {
-    transition i < 37 {
+    requires edges.length == 76 && index <= 37
+    terminates by 37 - index {
+    transition index < 37 {
         true -> {
-            edges[i] = |cfg|::CfgEdge { source_block: 38 - i, target_block: 37 - i };
-            build_cfg_chain(edges, i + 1)
+            edges[index] = |cfg|::CfgEdge { source_block: 38 - index, target_block: 37 - index };
+            build_cfg_chain(edges, index + 1)
         },
         _ -> {}
     }
@@ -1409,15 +1409,15 @@ machine build_cfg_chain(
 
 machine build_cfg_skips(
     edges: @mutable [|cfg|::CfgEdge],
-    i: u64
+    index: u64
 )
-    requires edges.length == 76 && i <= 17
-    terminates by 17 - i {
-    transition i < 17 {
+    requires edges.length == 76 && index <= 17
+    terminates by 17 - index {
+    transition index < 17 {
         true -> {
-            edges[37 + i] = |cfg|::CfgEdge { source_block: 38 - i, target_block: 36 - i };
-            edges[54 + i] = |cfg|::CfgEdge { source_block: 19 - i, target_block: 17 - i };
-            build_cfg_skips(edges, i + 1)
+            edges[37 + index] = |cfg|::CfgEdge { source_block: 38 - index, target_block: 36 - index };
+            edges[54 + index] = |cfg|::CfgEdge { source_block: 19 - index, target_block: 17 - index };
+            build_cfg_skips(edges, index + 1)
         },
         _ -> {}
     }
@@ -1426,16 +1426,16 @@ machine build_cfg_skips(
 machine verify_cfg_reach(
     can_reach: @[bool8],
     before_install: @[bool8],
-    i: u64
+    index: u64
 ) -> bool8
-    requires can_reach.length == 40 && before_install.length == 40 && i <= 40
-    terminates by 40 - i {
-    transition i < 40 {
+    requires can_reach.length == 40 && before_install.length == 40 && index <= 40
+    terminates by 40 - index {
+    transition index < 40 {
         true -> {
-            let expected_can_reach: bool8 = i >= 20;
-            let expected_before: bool8 = i == 0 || (i >= 20 && i <= 38);
-            match can_reach[i] == expected_can_reach && before_install[i] == expected_before {
-                true -> verify_cfg_reach(can_reach, before_install, i + 1),
+            let expected_can_reach: bool8 = index >= 20;
+            let expected_before: bool8 = index == 0 || (index >= 20 && index <= 38);
+            match can_reach[index] == expected_can_reach && before_install[index] == expected_before {
+                true -> verify_cfg_reach(can_reach, before_install, index + 1),
                 _ -> false
             }
         },

@@ -157,7 +157,7 @@ public machine test_routed_domain_closure_and_authorization()
     mutable deliv_buf: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
 
     // Requiring domain 10 transitively requires routed unauthorized domain 20 -> rejected with 20.
-    let r1: |cm|::LookupU64 = |cm|::find_unauthorized_routed_domain(
+    let second_value: |cm|::LookupU64 = |cm|::find_unauthorized_routed_domain(
         @domains[..],
         @req_edges[..],
         @req_seeds[..],
@@ -166,7 +166,7 @@ public machine test_routed_domain_closure_and_authorization()
         @mutable deliv_buf[..],
         16u64
     );
-    require_true(r1.found && r1.value == 20u64);
+    require_true(second_value.found && second_value.value == 20u64);
 
     // Delivering domain 20 discharges 20 (and 30 is authorized) -> allowed!
     let r2: |cm|::LookupU64 = |cm|::find_unauthorized_routed_domain(

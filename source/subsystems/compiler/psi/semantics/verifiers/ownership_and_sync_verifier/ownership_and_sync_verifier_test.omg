@@ -235,26 +235,26 @@ machine init_suspension_births_and_surviving(
     births: @mutable [|suspension_loans|::BirthNode],
     surviving: @mutable [|suspension_loans|::SurvivingEntry],
     count: u64,
-    idx: u64
+    index: u64
 )
     requires count <= 64u64
     requires count <= births.length
     requires count <= surviving.length
-    requires idx <= count
-    terminates by count - idx {
-    transition idx == count {
+    requires index <= count
+    terminates by count - index {
+    transition index == count {
         true -> {},
         false -> {
-            births[idx] = |suspension_loans|::BirthNode {
+            births[index] = |suspension_loans|::BirthNode {
                 kind: |suspension_loans|::BIRTH_FORMATION,
                 origin_kind: |suspension_loans|::ORIGIN_DIRECT_OWNER,
-                owner_or_param: 100u64 + idx,
+                owner_or_param: 100u64 + index,
                 at_pos: 0u64,
                 parent_loc: 0u64,
                 access: |suspension_loans|::ACCESS_SHARED
             };
-            surviving[idx] = |suspension_loans|::SurvivingEntry { pos: 1u64, loc: 50u64 + idx, birth_idx: idx };
-            init_suspension_births_and_surviving(births, surviving, count, idx + 1u64)
+            surviving[index] = |suspension_loans|::SurvivingEntry { pos: 1u64, loc: 50u64 + index, birth_idx: index };
+            init_suspension_births_and_surviving(births, surviving, count, index + 1u64)
         }
     }
 }
@@ -727,18 +727,18 @@ machine init_perm_type_chain(
     types: @mutable [|affine_permissions|::TypePermDesc],
     children: @mutable [u64],
     count: u64,
-    idx: u64
+    index: u64
 )
     requires count >= 2u64
     requires count <= 128u64
     requires count <= types.length
     requires count - 1u64 <= children.length
-    requires idx <= count
-    terminates by count - idx {
-    transition idx == count {
+    requires index <= count
+    terminates by count - index {
+    transition index == count {
         true -> {},
         false -> {
-            match idx == 0u64 {
+            match index == 0u64 {
                 true -> {
                     types[0u64] = |affine_permissions|::TypePermDesc {
                         id: 1u64,
@@ -758,8 +758,8 @@ machine init_perm_type_chain(
                     };
                 },
                 false -> {
-                    types[idx] = |affine_permissions|::TypePermDesc {
-                        id: idx + 1u64,
+                    types[index] = |affine_permissions|::TypePermDesc {
+                        id: index + 1u64,
                         shape: |affine_permissions|::SHAPE_RECORD_SUM_MIXED,
                         multiplicity: |affine_permissions|::MULT_AFFINE,
                         is_copyable: true,
@@ -771,13 +771,13 @@ machine init_perm_type_chain(
                         has_literal_array_len: false,
                         array_element: 0u64,
                         has_erased_field: false,
-                        child_start: idx - 1u64,
+                        child_start: index - 1u64,
                         child_len: 1u64
                     };
-                    children[idx - 1u64] = idx;
+                    children[index - 1u64] = index;
                 }
             };
-            init_perm_type_chain(types, children, count, idx + 1u64)
+            init_perm_type_chain(types, children, count, index + 1u64)
         }
     }
 }
@@ -786,37 +786,37 @@ machine init_shape_type_chain(
     types: @mutable [|shape_transfers|::ShapeType],
     fields: @mutable [|shape_transfers|::ShapeField],
     count: u64,
-    idx: u64
+    index: u64
 )
     requires count >= 2u64
     requires count <= 64u64
     requires count <= types.length
     requires count - 1u64 <= fields.length
-    requires idx <= count
-    terminates by count - idx {
-    transition idx == count {
+    requires index <= count
+    terminates by count - index {
+    transition index == count {
         true -> {},
         false -> {
-            match idx + 1u64 < count {
+            match index + 1u64 < count {
                 true -> {
-                    types[idx] = |shape_transfers|::ShapeType {
-                        id: idx + 1u64,
+                    types[index] = |shape_transfers|::ShapeType {
+                        id: index + 1u64,
                         child_type: 0u64,
-                        fields_start: idx,
+                        fields_start: index,
                         fields_len: 1u64,
                         shape: |shape_transfers|::SHAPE_RECORD_OR_SUM,
                         has_erased_lifetimes: false,
                         access: |shape_transfers|::ACCESS_OWNED
                     };
-                    fields[idx] = |shape_transfers|::ShapeField {
-                        target_type: idx + 2u64,
+                    fields[index] = |shape_transfers|::ShapeField {
+                        target_type: index + 2u64,
                         kind: |shape_transfers|::FIELD_STRUCTURAL,
                         is_erased_relevance: false
                     };
                 },
                 false -> {
-                    types[idx] = |shape_transfers|::ShapeType {
-                        id: idx + 1u64,
+                    types[index] = |shape_transfers|::ShapeType {
+                        id: index + 1u64,
                         child_type: 0u64,
                         fields_start: 0u64,
                         fields_len: 0u64,
@@ -826,7 +826,7 @@ machine init_shape_type_chain(
                     };
                 }
             };
-            init_shape_type_chain(types, fields, count, idx + 1u64)
+            init_shape_type_chain(types, fields, count, index + 1u64)
         }
     }
 }
@@ -835,29 +835,29 @@ machine init_domain_chain(
     domains: @mutable [|shape_transfers|::DomainInfo],
     edges: @mutable [|shape_transfers|::DomainReqEdge],
     count: u64,
-    idx: u64
+    index: u64
 )
     requires count >= 2u64
     requires count <= 64u64
     requires count <= domains.length
     requires count - 1u64 <= edges.length
-    requires idx <= count
-    terminates by count - idx {
-    transition idx == count {
+    requires index <= count
+    terminates by count - index {
+    transition index == count {
         true -> {},
         false -> {
-            domains[idx] = |shape_transfers|::DomainInfo {
-                id: 10u64 + idx,
+            domains[index] = |shape_transfers|::DomainInfo {
+                id: 10u64 + index,
                 has_establishment_routes: true,
                 known_prerequisites: true
             };
-            match idx + 1u64 < count {
+            match index + 1u64 < count {
                 true -> {
-                    edges[idx] = |shape_transfers|::DomainReqEdge { from_domain: 10u64 + idx, req_domain: 11u64 + idx };
+                    edges[index] = |shape_transfers|::DomainReqEdge { from_domain: 10u64 + index, req_domain: 11u64 + index };
                 },
                 false -> {}
             };
-            init_domain_chain(domains, edges, count, idx + 1u64)
+            init_domain_chain(domains, edges, count, index + 1u64)
         }
     }
 }
@@ -866,19 +866,19 @@ machine init_partial_missing_fields(
     segs: @mutable [|partial_core|::PathSeg],
     slices: @mutable [|partial_core|::PathSlice],
     count: u64,
-    idx: u64
+    index: u64
 )
     requires count <= 32u64
     requires count <= segs.length
     requires count <= slices.length
-    requires idx <= count
-    terminates by count - idx {
-    transition idx == count {
+    requires index <= count
+    terminates by count - index {
+    transition index == count {
         true -> {},
         false -> {
-            segs[idx] = |partial_core|::PathSeg { kind: |partial_core|::SEG_FIELD, id: idx + 1u64 };
-            slices[idx] = |partial_core|::PathSlice { start: idx, len: 1u64 };
-            init_partial_missing_fields(segs, slices, count, idx + 1u64)
+            segs[index] = |partial_core|::PathSeg { kind: |partial_core|::SEG_FIELD, id: index + 1u64 };
+            slices[index] = |partial_core|::PathSlice { start: index, len: 1u64 };
+            init_partial_missing_fields(segs, slices, count, index + 1u64)
         }
     }
 }
@@ -887,26 +887,26 @@ machine init_schedule_actions(
     actions: @mutable [|affine_schedule|::CleanupActionRow],
     expected: @mutable [|affine_schedule|::CleanupActionRow],
     count: u64,
-    idx: u64
+    index: u64
 )
     requires count <= 64u64
     requires count <= actions.length
     requires count <= expected.length
-    requires idx <= count
-    terminates by count - idx {
-    transition idx == count {
+    requires index <= count
+    terminates by count - index {
+    transition index == count {
         true -> {},
         false -> {
             let row: |affine_schedule|::CleanupActionRow = |affine_schedule|::CleanupActionRow {
                 kind: |affine_schedule|::ACTION_DISPOSE_AFFINE,
-                place: idx,
+                place: index,
                 structural_type: 100u64,
                 cleanup_machine: 10u64,
                 aux_tag: 0u64
             };
-            actions[idx] = row;
-            expected[idx] = row;
-            init_schedule_actions(actions, expected, count, idx + 1u64)
+            actions[index] = row;
+            expected[index] = row;
+            init_schedule_actions(actions, expected, count, index + 1u64)
         }
     }
 }

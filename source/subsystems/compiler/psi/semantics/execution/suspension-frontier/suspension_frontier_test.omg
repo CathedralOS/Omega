@@ -147,63 +147,63 @@ machine build_80_block_loop_cfg(
     succ_starts: @mutable [u64],
     succ_counts: @mutable [u64],
     succ_targets: @mutable [u64],
-    idx: u64
+    index: u64
 )
     requires block_uses.length == 80u64
         && block_defs.length == 80u64
         && succ_starts.length == 80u64
         && succ_counts.length == 80u64
         && succ_targets.length == 80u64
-        && idx <= 80u64
-    terminates by 80u64 - idx {
+        && index <= 80u64
+    terminates by 80u64 - index {
     // 80-block CFG (> MAX_BLOCKS = 64):
     //   0 -> 1 -> 2 -> ... -> 78 -> {79, 1} (loop backedge from 78 to 1!), 79 -> exit.
     //   Block 79 uses n0 (propagates all the way back through 78..0).
     //   Block 78 uses n1 (propagates back through 77..1; defined in block 0, so NOT live_in[0]).
     //   Block 40 uses n2 (defined in block 39, so live_in[40] has n2, live_in[39] does NOT).
-    transition idx < 80u64 {
+    transition index < 80u64 {
         true -> {
-            block_uses[idx] = match idx == 79u64 {
+            block_uses[index] = match index == 79u64 {
                 true -> |sf|::bit_u64(0u64),
                 _ ->
-                    match idx == 78u64 {
+                    match index == 78u64 {
                         true -> |sf|::bit_u64(1u64),
                         _ ->
-                            match idx == 40u64 {
+                            match index == 40u64 {
                                 true -> |sf|::bit_u64(2u64),
                                 _ -> 0u64
                             }
                     }
             };
-            block_defs[idx] = match idx == 0u64 {
+            block_defs[index] = match index == 0u64 {
                 true -> |sf|::bit_u64(1u64),
                 _ ->
-                    match idx == 39u64 {
+                    match index == 39u64 {
                         true -> |sf|::bit_u64(2u64),
                         _ -> 0u64
                     }
             };
-            match idx < 78u64 {
+            match index < 78u64 {
                 true -> {
-                    succ_starts[idx] = idx;
-                    succ_counts[idx] = 1u64;
-                    succ_targets[idx] = idx + 1u64;
+                    succ_starts[index] = index;
+                    succ_counts[index] = 1u64;
+                    succ_targets[index] = index + 1u64;
                 },
                 _ ->
-                    match idx == 78u64 {
+                    match index == 78u64 {
                         true -> {
-                            succ_starts[idx] = 78u64;
-                            succ_counts[idx] = 2u64;
+                            succ_starts[index] = 78u64;
+                            succ_counts[index] = 2u64;
                             succ_targets[78u64] = 79u64;
                             succ_targets[79u64] = 1u64;
                         },
                         _ -> {
-                            succ_starts[idx] = 80u64;
-                            succ_counts[idx] = 0u64;
+                            succ_starts[index] = 80u64;
+                            succ_counts[index] = 0u64;
                         }
                     }
             };
-            build_80_block_loop_cfg(block_uses, block_defs, succ_starts, succ_counts, succ_targets, idx + 1u64)
+            build_80_block_loop_cfg(block_uses, block_defs, succ_starts, succ_counts, succ_targets, index + 1u64)
         },
         _ -> {}
     }

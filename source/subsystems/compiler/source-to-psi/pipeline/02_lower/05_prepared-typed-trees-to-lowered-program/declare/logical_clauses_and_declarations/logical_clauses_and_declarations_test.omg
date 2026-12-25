@@ -237,22 +237,22 @@ public machine test_identity_remap_and_declaration_pass_fast_paths()
     machines[2u64] = 3u64;
     mutable reqs: [u64; 16];
 
-    let p0: |d|::DeclarePassPlan = |d|::plan_declaration_pass(@machines[..], 3u64, @reqs[..], 0u64, 1u64, 0u64, false, true, false);
-    assert_true((p0.declared_machines == 3u64) && (p0.skipped_requirements == 0u64) && (p0.req_binary_searches == 0u64));
-    assert_true(!p0.sorted_predicates && !p0.sorted_conformances && p0.early_exit_no_contracts);
+    let first_param: |d|::DeclarePassPlan = |d|::plan_declaration_pass(@machines[..], 3u64, @reqs[..], 0u64, 1u64, 0u64, false, true, false);
+    assert_true((first_param.declared_machines == 3u64) && (first_param.skipped_requirements == 0u64) && (first_param.req_binary_searches == 0u64));
+    assert_true(!first_param.sorted_predicates && !first_param.sorted_conformances && first_param.early_exit_no_contracts);
 
     // With sorted requirements [2] + 2 predicates + 2 conformances + contracts -> binary search skips 2, sorts both.
     reqs[0u64] = 2u64;
-    let p1: |d|::DeclarePassPlan = |d|::plan_declaration_pass(@machines[..], 3u64, @reqs[..], 1u64, 2u64, 2u64, true, true, false);
-    assert_true((p1.declared_machines == 2u64) && (p1.skipped_requirements == 1u64) && (p1.req_binary_searches == 3u64));
-    assert_true(p1.sorted_predicates && p1.sorted_conformances && !p1.early_exit_no_contracts);
+    let second_param: |d|::DeclarePassPlan = |d|::plan_declaration_pass(@machines[..], 3u64, @reqs[..], 1u64, 2u64, 2u64, true, true, false);
+    assert_true((second_param.declared_machines == 2u64) && (second_param.skipped_requirements == 1u64) && (second_param.req_binary_searches == 3u64));
+    assert_true(second_param.sorted_predicates && second_param.sorted_conformances && !second_param.early_exit_no_contracts);
 }
 
 public machine test_logical_clauses_and_declarations_entrypoints_wiring()
     satisfies Stage05LogicalClausesAndDeclarationsTests::run
     crashes? Trap {
-    let arr: [u64; 3] = [10u64, 20u64, 30u64];
-    let hit: |d|::BinarySearchResult = |entry|::binary_search_u64(@arr[..], 0u64, 3u64, 20u64);
+    let array: [u64; 3] = [10u64, 20u64, 30u64];
+    let hit: |d|::BinarySearchResult = |entry|::binary_search_u64(@array[..], 0u64, 3u64, 20u64);
     assert_true(hit.found && (hit.index == 1u64));
 
     assert_true(|entry|::is_mutable_reference(|l|::access_mutable()));

@@ -152,7 +152,7 @@ public machine test_x86_64_frame_protocol_and_refusals()
     mutable out_fns: [|fp|::PlannedFrameFunction; 2] = [zf, zf];
     mutable out_slots: [|fp|::PlannedFrameSlot; 4] = [zs, zs, zs, zs];
 
-    let res: |fp|::FrameProtocolPlanResult = |fp|::plan_target_frame_protocols(
+    let outcome: |fp|::FrameProtocolPlanResult = |fp|::plan_target_frame_protocols(
         header,
         2u64,
         @fns[..],
@@ -162,10 +162,10 @@ public machine test_x86_64_frame_protocol_and_refusals()
         @mutable out_fns[..],
         @mutable out_slots[..]
     );
-    expect(res.status == |fp|::PROTO_OK);
-    expect(res.codec == |fp|::CODEC_X86_64);
-    expect(res.planned_count == 2u64);
-    expect(res.total_slots_written == 3u64);
+    expect(outcome.status == |fp|::PROTO_OK);
+    expect(outcome.codec == |fp|::CODEC_X86_64);
+    expect(outcome.planned_count == 2u64);
+    expect(outcome.total_slots_written == 3u64);
 
     expect(out_slots[0u64].view_id == 10u32 && out_slots[0u64].offset_bytes == 40u64);
     expect(out_slots[1u64].view_id == 11u32 && out_slots[1u64].offset_bytes == 48u64);
@@ -277,7 +277,7 @@ public machine test_aarch64_split_lower_and_scratch_selection()
     mutable out_fns: [|fp|::PlannedFrameFunction; 2] = [zf, zf];
     mutable out_slots: [|fp|::PlannedFrameSlot; 4] = [zs, zs, zs, zs];
 
-    let r1: |fp|::FrameProtocolPlanResult = |fp|::plan_target_frame_protocols(
+    let second_value: |fp|::FrameProtocolPlanResult = |fp|::plan_target_frame_protocols(
         header,
         1u64,
         @split_fns[..],
@@ -287,7 +287,7 @@ public machine test_aarch64_split_lower_and_scratch_selection()
         @mutable out_fns[..],
         @mutable out_slots[..]
     );
-    expect(r1.status == |fp|::PROTO_OK);
+    expect(second_value.status == |fp|::PROTO_OK);
     expect(out_fns[0u64].split_lower_bytes == 592u64);
     expect(out_fns[0u64].address_scratch_reg == |fp|::SCRATCH_NONE);
     expect(!out_fns[0u64].effects.uses_address_scratch);
@@ -463,7 +463,7 @@ public machine test_physical_stack_direct_tail_and_callable_calls()
     mutable out_foreign: [|sd|::PhysicalForeignCallOut; 2] = [zfc, zfc];
     mutable out_cbs: [u32; 2] = [0u32, 0u32];
 
-    let res: |sd|::PhysicalStackPlanResult = |sd|::plan_physical_stack_program_for_entry(
+    let outcome: |sd|::PhysicalStackPlanResult = |sd|::plan_physical_stack_program_for_entry(
         true,
         |sd|::ARCH_X86_64,
         3u64,
@@ -482,9 +482,9 @@ public machine test_physical_stack_direct_tail_and_callable_calls()
         @mutable out_foreign[..],
         @mutable out_cbs[..]
     );
-    expect(res.status == |sd|::STACK_OK);
-    expect(res.function_count == 3u64);
-    expect(res.total_calls == 4u64);
+    expect(outcome.status == |sd|::STACK_OK);
+    expect(outcome.function_count == 3u64);
+    expect(outcome.total_calls == 4u64);
     expect(out_fns[0u64].local_peak_bytes == 72u64);
     expect(out_fns[0u64].calls_count == 4u64);
     expect(out_calls[0u64].target_machine == 2u32 && out_calls[0u64].caller_live_bytes == 72u32);
@@ -568,7 +568,7 @@ public machine test_physical_stack_foreign_calls_and_callbacks()
     mutable out_foreign: [|sd|::PhysicalForeignCallOut; 2] = [zfc, zfc];
     mutable out_cbs: [u32; 4] = [0u32, 0u32, 0u32, 0u32];
 
-    let res: |sd|::PhysicalStackPlanResult = |sd|::plan_physical_stack_program_for_entry(
+    let outcome: |sd|::PhysicalStackPlanResult = |sd|::plan_physical_stack_program_for_entry(
         true,
         |sd|::ARCH_X86_64,
         1u64,
@@ -587,9 +587,9 @@ public machine test_physical_stack_foreign_calls_and_callbacks()
         @mutable out_foreign[..],
         @mutable out_cbs[..]
     );
-    expect(res.status == |sd|::STACK_OK);
-    expect(res.total_foreign_calls == 2u64);
-    expect(res.total_callbacks == 2u64);
+    expect(outcome.status == |sd|::STACK_OK);
+    expect(outcome.total_foreign_calls == 2u64);
+    expect(outcome.total_callbacks == 2u64);
     expect(out_foreign[0u64].owner_id == 901u32);
     expect(out_foreign[0u64].caller_live_bytes == 72u32);
     expect(out_foreign[0u64].invoked_callbacks_count == 2u64);
@@ -1058,25 +1058,7 @@ public machine test_direct_inputs_use_the_extended_bank_and_policy_stack_layout(
     satisfies FrameProtocolTests::run
     crashes? Trap {
     let bits: [u16; 19] = [
-        64,
-        64,
-        64,
-        64,
-        64,
-        64,
-        64,
-        64,
-        64,
-        64,
-        64,
-        64,
-        64,
-        64,
-        64,
-        1,
-        13,
-        24,
-        64
+        64, 64, 64, 64, 64, 64, 64, 64, 64, 64, 64, 64, 64, 64, 64, 1, 13, 24, 64
     ];
     mutable inputs: |fp|::ScalarInputs;
     expect(|fp|::direct_inputs(|fp|::ABI_AAPCS64, @bits[..], @mutable inputs));

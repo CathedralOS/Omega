@@ -121,25 +121,25 @@ public machine test_import_collisions_and_target_custody()
     satisfies EntryPlanningTests::run
     crashes? Trap {
     let target: |tp|::NativeTarget = |tp|::target_linux_x64();
-    let a: |imp|::ImportLocatorEntry = |imp|::ImportLocatorEntry {
+    let left: |imp|::ImportLocatorEntry = |imp|::ImportLocatorEntry {
         target: target,
         digest_hi: 20u64,
         digest_lo: 2u64,
         symbol_tag: 100u64
     };
-    let b: |imp|::ImportLocatorEntry = |imp|::ImportLocatorEntry {
+    let right: |imp|::ImportLocatorEntry = |imp|::ImportLocatorEntry {
         target: target,
         digest_hi: 10u64,
         digest_lo: 2u64,
         symbol_tag: 200u64
     };
-    let c: |imp|::ImportLocatorEntry = |imp|::ImportLocatorEntry {
+    let count: |imp|::ImportLocatorEntry = |imp|::ImportLocatorEntry {
         target: target,
         digest_hi: 10u64,
         digest_lo: 2u64,
         symbol_tag: 201u64
     };
-    mutable inputs: [|imp|::ImportLocatorEntry; 5] = [a, b, c, b, a];
+    mutable inputs: [|imp|::ImportLocatorEntry; 5] = [left, right, count, right, left];
     mutable retained: [|imp|::ImportLocatorEntry; 3];
     mutable slots: [u64; 3] = [99u64, 99u64, 99u64];
     match |imp|::plan_import_program(target, @inputs[..], @mutable retained[..], @mutable slots[..]) {
@@ -155,7 +155,7 @@ public machine test_import_collisions_and_target_custody()
         |imp|::ImportPlan::CapacityError -> {},
         _ -> require_ok(false)
     };
-    retained[0u64] = c;
+    retained[0u64] = count;
     inputs[4u64].target.pointer_alignment = 4u64;
     match |imp|::plan_import_program(target, @inputs[..], @mutable retained[..], @mutable slots[..]) {
         |imp|::ImportPlan::TargetMismatch -> {},

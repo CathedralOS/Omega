@@ -155,18 +155,25 @@ public machine test_receipt_charge_validation_and_site_checks()
 public machine test_receipt_rejects_invalid_attribution_spans_and_charges()
     satisfies EvaluationReceiptsTests::run
     crashes? Trap {
-    mutable rec: |acc|::PureEvaluationReceipt = make_receipt(|acc|::ReceiptKind::CanonicalScalar, 7u64, |acc|::EvaluationOutcome::Returned, false, 1u64, false);
+    mutable record: |acc|::PureEvaluationReceipt = make_receipt(
+        |acc|::ReceiptKind::CanonicalScalar,
+        7u64,
+        |acc|::EvaluationOutcome::Returned,
+        false,
+        1u64,
+        false
+    );
     let attributes: [u64; 2] = [18446744073709551615u64, 1u64];
-    rec.attr_start = 18446744073709551615u64;
-    require_ok(|acc|::receipt_validate_charge(@rec, @attributes[..]) == |acc|::CHARGE_ERR_ATTRIBUTION_INCONSISTENT);
-    rec.attr_start = 0u64;
-    rec.attr_count = 2u64;
-    require_ok(|acc|::receipt_validate_charge(@rec, @attributes[..]) == |acc|::CHARGE_ERR_ATTRIBUTION_INCONSISTENT);
-    rec.attr_start = 1u64;
-    rec.attr_count = 1u64;
-    require_ok(|acc|::receipt_validate_charge(@rec, @attributes[..]) == |acc|::CHARGE_OK);
-    rec.usage_schedule_marker = 0u32;
-    require_ok(|acc|::receipt_validate_charge(@rec, @attributes[..]) == |acc|::CHARGE_ERR_POLICY_CHANGED);
+    record.attr_start = 18446744073709551615u64;
+    require_ok(|acc|::receipt_validate_charge(@record, @attributes[..]) == |acc|::CHARGE_ERR_ATTRIBUTION_INCONSISTENT);
+    record.attr_start = 0u64;
+    record.attr_count = 2u64;
+    require_ok(|acc|::receipt_validate_charge(@record, @attributes[..]) == |acc|::CHARGE_ERR_ATTRIBUTION_INCONSISTENT);
+    record.attr_start = 1u64;
+    record.attr_count = 1u64;
+    require_ok(|acc|::receipt_validate_charge(@record, @attributes[..]) == |acc|::CHARGE_OK);
+    record.usage_schedule_marker = 0u32;
+    require_ok(|acc|::receipt_validate_charge(@record, @attributes[..]) == |acc|::CHARGE_ERR_POLICY_CHANGED);
 }
 
 public machine test_constant_reach_update_and_release()
@@ -278,28 +285,28 @@ machine fill_reaches(
     reach_slots: @mutable [u32],
     reach_pool: @mutable [|acc|::SymbolKey],
     reach_cursor: @mutable |acc|::ConstantReachCursor,
-    idx: u64,
+    index: u64,
     count: u64
 )
     requires reach_cursor.count <= reach_keys.length
         && reach_cursor.count <= reach_starts.length
         && reach_cursor.count <= reach_lens.length
         && reach_cursor.pool_len <= reach_pool.length
-        && idx <= count
+        && index <= count
         && count <= 128u64
     ensures reach_cursor.count <= reach_keys.length
         && reach_cursor.count <= reach_starts.length
         && reach_cursor.count <= reach_lens.length
         && reach_cursor.pool_len <= reach_pool.length
-    terminates by count - idx
+    terminates by count - index
     crashes? Trap {
-    transition idx < count {
+    transition index < count {
         false -> {},
         true -> {
-            let key: |acc|::SymbolKey = |acc|::SymbolKey { arena_index: (idx + 1u64) as u32, generation: 1u32 };
+            let key: |acc|::SymbolKey = |acc|::SymbolKey { arena_index: (index + 1u64) as u32, generation: 1u32 };
             let target_rows: [|acc|::SymbolKey; 2] = [
-                |acc|::SymbolKey { arena_index: (200u64 + idx) as u32, generation: 1u32 },
-                |acc|::SymbolKey { arena_index: (400u64 + idx) as u32, generation: 2u32 }
+                |acc|::SymbolKey { arena_index: (200u64 + index) as u32, generation: 1u32 },
+                |acc|::SymbolKey { arena_index: (400u64 + index) as u32, generation: 2u32 }
             ];
             require_ok(|acc|::accounting_record_constant_reach_into(
                 reach_keys,
@@ -311,7 +318,7 @@ machine fill_reaches(
                 key,
                 @target_rows[..]
             ));
-            fill_reaches(reach_keys, reach_starts, reach_lens, reach_slots, reach_pool, reach_cursor, idx + 1u64, count)
+            fill_reaches(reach_keys, reach_starts, reach_lens, reach_slots, reach_pool, reach_cursor, index + 1u64, count)
         }
     }
 }
@@ -320,43 +327,43 @@ machine fill_receipts(
     receipts: @mutable [|acc|::PureEvaluationReceipt],
     attribution: @mutable [u64],
     cursor: @mutable |acc|::ReceiptCursor,
-    idx: u64,
+    index: u64,
     count: u64
 )
-    requires cursor.count <= receipts.length && idx <= count && count <= 128u64
+    requires cursor.count <= receipts.length && index <= count && count <= 128u64
     ensures cursor.count <= receipts.length
-    terminates by count - idx
+    terminates by count - index
     crashes? Trap {
-    transition idx < count {
+    transition index < count {
         false -> {},
         true -> {
-            let rec: |acc|::PureEvaluationReceipt = make_receipt(
+            let record: |acc|::PureEvaluationReceipt = make_receipt(
                 |acc|::ReceiptKind::CanonicalScalar,
-                idx + 1u64,
+                index + 1u64,
                 |acc|::EvaluationOutcome::Returned,
                 false,
-                idx + 1u64,
+                index + 1u64,
                 false
             );
-            let units: [u64; 1] = [idx + 1u64];
-            require_ok(|acc|::accounting_push_receipt_into(receipts, attribution, cursor, rec, @units[..]));
-            fill_receipts(receipts, attribution, cursor, idx + 1u64, count)
+            let units: [u64; 1] = [index + 1u64];
+            require_ok(|acc|::accounting_push_receipt_into(receipts, attribution, cursor, record, @units[..]));
+            fill_receipts(receipts, attribution, cursor, index + 1u64, count)
         }
     }
 }
 
 machine fill_attr_ones(
     attrs: @mutable [u64],
-    idx: u64,
+    index: u64,
     count: u64
 )
-    requires idx <= count && count <= attrs.length
-    terminates by count - idx {
-    transition idx < count {
+    requires index <= count && count <= attrs.length
+    terminates by count - index {
+    transition index < count {
         false -> {},
         true -> {
-            attrs[idx] = 1u64;
-            fill_attr_ones(attrs, idx + 1u64, count)
+            attrs[index] = 1u64;
+            fill_attr_ones(attrs, index + 1u64, count)
         }
     }
 }

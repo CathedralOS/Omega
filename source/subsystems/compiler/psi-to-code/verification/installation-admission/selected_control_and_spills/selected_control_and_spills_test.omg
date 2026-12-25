@@ -62,15 +62,15 @@ public machine test_control_graph_dominators_and_precedes()
     blocks[4].succs[0] = 3;
 
     // Out-of-order instruction IDs to exercise guarded insertion sort + binary search.
-    mutable pos: [|scs|::InstrPos; 32];
-    pos[0] = |scs|::InstrPos { instr_id: 40, block_idx: 3, pos_idx: 0 };
-    pos[1] = |scs|::InstrPos { instr_id: 10, block_idx: 0, pos_idx: 0 };
-    pos[2] = |scs|::InstrPos { instr_id: 11, block_idx: 0, pos_idx: 1 };
-    pos[3] = |scs|::InstrPos { instr_id: 20, block_idx: 1, pos_idx: 0 };
-    pos[4] = |scs|::InstrPos { instr_id: 50, block_idx: 4, pos_idx: 0 };
+    mutable position: [|scs|::InstrPos; 32];
+    position[0] = |scs|::InstrPos { instr_id: 40, block_idx: 3, pos_idx: 0 };
+    position[1] = |scs|::InstrPos { instr_id: 10, block_idx: 0, pos_idx: 0 };
+    position[2] = |scs|::InstrPos { instr_id: 11, block_idx: 0, pos_idx: 1 };
+    position[3] = |scs|::InstrPos { instr_id: 20, block_idx: 1, pos_idx: 0 };
+    position[4] = |scs|::InstrPos { instr_id: 50, block_idx: 4, pos_idx: 0 };
 
-    let g: |scs|::ControlGraph = |scs|::build_control_graph(@blocks[..], 5, 0, @pos[..], 5);
-    require_true(g.status == |scs|::SCS_OK);
+    let group: |scs|::ControlGraph = |scs|::build_control_graph(@blocks[..], 5, 0, @position[..], 5);
+    require_true(group.status == |scs|::SCS_OK);
 
     // O(B) Euler-tour dominators match bitset dominators on diamond + unreachable block 4.
     let idom: [u64; 5] = [0u64, 0u64, 0u64, 0u64, |scs|::UNREACHABLE_CONTROL_BLOCK];
@@ -100,7 +100,7 @@ public machine test_control_graph_dominators_and_precedes()
     require_true(!|scs|::control_euler_dominates(@dom_tin[..], @dom_tout[..], 4u64, 4u64));
 
     mutable sorted_pos: [|scs|::InstrPos; 5];
-    require_true(|scs|::index_instr_positions_slice(@pos[..], 5u64, 5u64, @mutable sorted_pos[..]) == |scs|::SCS_OK);
+    require_true(|scs|::index_instr_positions_slice(@position[..], 5u64, 5u64, @mutable sorted_pos[..]) == |scs|::SCS_OK);
     // Same-block ordering: 10 precedes 11, 11 does not precede 10.
     require_true(|scs|::graph_precedes_slice(@sorted_pos[..], 5u64, @dom_tin[..], @dom_tout[..], 10u64, 11u64).value == 1u64);
     require_true(|scs|::graph_precedes_slice(@sorted_pos[..], 5u64, @dom_tin[..], @dom_tout[..], 11u64, 10u64).value == 0u64);
@@ -114,11 +114,11 @@ public machine test_control_graph_dominators_and_precedes()
     require_true(|scs|::graph_block_dominates_slice(@sorted_pos[..], 5u64, @dom_tin[..], @dom_tout[..], 1u64, 40u64).value == 0u64);
 
     // Over-capacity block_count, pos_count, and succ_count must fail closed.
-    require_true(|scs|::build_control_graph(@blocks[..], 17, 0, @pos[..], 5).status == |scs|::ERR_CAPACITY);
-    require_true(|scs|::build_control_graph(@blocks[..], 5, 0, @pos[..], 33).status == |scs|::ERR_CAPACITY);
+    require_true(|scs|::build_control_graph(@blocks[..], 17, 0, @position[..], 5).status == |scs|::ERR_CAPACITY);
+    require_true(|scs|::build_control_graph(@blocks[..], 5, 0, @position[..], 33).status == |scs|::ERR_CAPACITY);
     mutable bad_succ_blocks: [|scs|::SelectedBlockInput; 16] = blocks;
     bad_succ_blocks[0].succ_count = 5;
-    require_true(|scs|::build_control_graph(@bad_succ_blocks[..], 5, 0, @pos[..], 5).status == |scs|::ERR_CAPACITY);
+    require_true(|scs|::build_control_graph(@bad_succ_blocks[..], 5, 0, @position[..], 5).status == |scs|::ERR_CAPACITY);
 
     // Invalid Euler idom (out-of-range parent or entry not self-rooted) must fail closed (return 0 and clear intervals).
     let bad_idom_parent: [u64; 5] = [0u64, 99u64, 0u64, 0u64, |scs|::UNREACHABLE_CONTROL_BLOCK];
@@ -261,22 +261,22 @@ public machine test_spill_flow_cpu_origins_and_privileged_termination()
 
 machine fill_unbounded_positions(
     raw: @mutable [|scs|::InstrPos],
-    i: u64
+    index: u64
 )
-    requires raw.length == 48u64 && i <= 48u64
-    terminates by 48u64 - i {
-    transition i < 48u64 {
+    requires raw.length == 48u64 && index <= 48u64
+    terminates by 48u64 - index {
+    transition index < 48u64 {
         true -> {
             // Reverse order of instr_id (1000 + (47 - i) * 10) across 24 blocks, 2 instrs/block.
-            let rev: u64 = 47u64 - i;
-            let blk: u64 = rev / 2u64;
-            let pos: u64 = rev % 2u64;
-            raw[i] = |scs|::InstrPos {
+            let rev: u64 = 47u64 - index;
+            let block: u64 = rev / 2u64;
+            let position: u64 = rev % 2u64;
+            raw[index] = |scs|::InstrPos {
                 instr_id: 1000u64 + rev * 10u64,
-                block_idx: blk,
-                pos_idx: pos
+                block_idx: block,
+                pos_idx: position
             };
-            fill_unbounded_positions(raw, i + 1u64)
+            fill_unbounded_positions(raw, index + 1u64)
         },
         _ -> {}
     }
@@ -285,52 +285,52 @@ machine fill_unbounded_positions(
 machine fill_unbounded_blocks(
     blocks: @mutable [|scs|::SelectedBlockInput],
     idom: @mutable [u64],
-    i: u64
+    index: u64
 )
     requires
-    blocks.length == 24u64 && idom.length == 24u64 && i <= 24u64
-    terminates by 24u64 - i {
-    transition i < 24u64 {
+    blocks.length == 24u64 && idom.length == 24u64 && index <= 24u64
+    terminates by 24u64 - index {
+    transition index < 24u64 {
         true -> {
-            blocks[i].block_id = i;
+            blocks[index].block_id = index;
             // Chain 0..10, diamond 10 -> {11, 12} -> 13, chain 13..22, unreachable 23.
-            match i == 10u64 {
+            match index == 10u64 {
                 true -> {
-                    blocks[i].succ_count = 2u64;
-                    blocks[i].succs[0] = 11u64;
-                    blocks[i].succs[1] = 12u64;
+                    blocks[index].succ_count = 2u64;
+                    blocks[index].succs[0] = 11u64;
+                    blocks[index].succs[1] = 12u64;
                 },
                 _ ->
-                    match i == 11u64 || i == 12u64 {
+                    match index == 11u64 || index == 12u64 {
                         true -> {
-                            blocks[i].succ_count = 1u64;
-                            blocks[i].succs[0] = 13u64;
+                            blocks[index].succ_count = 1u64;
+                            blocks[index].succs[0] = 13u64;
                         },
                         _ ->
-                            match i < 22u64 {
+                            match index < 22u64 {
                                 true -> {
-                                    blocks[i].succ_count = 1u64;
-                                    blocks[i].succs[0] = i + 1u64;
+                                    blocks[index].succ_count = 1u64;
+                                    blocks[index].succs[0] = index + 1u64;
                                 },
                                 _ -> {
-                                    blocks[i].succ_count = 0u64;
+                                    blocks[index].succ_count = 0u64;
                                 }
                             }
                     }
             };
-            idom[i] = match i == 0u64 {
+            idom[index] = match index == 0u64 {
                 true -> 0u64,
                 _ ->
-                    match i == 11u64 || i == 12u64 || i == 13u64 {
+                    match index == 11u64 || index == 12u64 || index == 13u64 {
                         true -> 10u64,
                         _ ->
-                            match i == 23u64 {
+                            match index == 23u64 {
                                 true -> |scs|::UNREACHABLE_CONTROL_BLOCK,
-                                _ -> i - 1u64
+                                _ -> index - 1u64
                             }
                     }
             };
-            fill_unbounded_blocks(blocks, idom, i + 1u64)
+            fill_unbounded_blocks(blocks, idom, index + 1u64)
         },
         _ -> {}
     }
@@ -338,14 +338,14 @@ machine fill_unbounded_blocks(
 
 machine dirty_spill_entries(
     entries: @mutable [|scs|::SpillWriter],
-    i: u64
+    index: u64
 )
-    requires entries.length == 24u64 && i <= 24u64
-    terminates by 24u64 - i {
-    transition i < 24u64 {
+    requires entries.length == 24u64 && index <= 24u64
+    terminates by 24u64 - index {
+    transition index < 24u64 {
         true -> {
-            entries[i] = |scs|::SpillWriter { tag: |scs|::WRITER_DIFFERENT, store_id: 9999u64 };
-            dirty_spill_entries(entries, i + 1u64)
+            entries[index] = |scs|::SpillWriter { tag: |scs|::WRITER_DIFFERENT, store_id: 9999u64 };
+            dirty_spill_entries(entries, index + 1u64)
         },
         _ -> {}
     }
@@ -353,15 +353,15 @@ machine dirty_spill_entries(
 
 machine fill_unbounded_stores(
     stores: @mutable [|scs|::BlockStore],
-    i: u64
+    index: u64
 )
-    requires stores.length == 24u64 && i <= 24u64
-    terminates by 24u64 - i {
-    transition i < 24u64 {
+    requires stores.length == 24u64 && index <= 24u64
+    terminates by 24u64 - index {
+    transition index < 24u64 {
         true -> {
             // Sorted positions: 2, 4, 6, ..., 48 with store_id = 500 + i.
-            stores[i] = |scs|::BlockStore { position: (i + 1u64) * 2u64, store_id: 500u64 + i };
-            fill_unbounded_stores(stores, i + 1u64)
+            stores[index] = |scs|::BlockStore { position: (index + 1u64) * 2u64, store_id: 500u64 + index };
+            fill_unbounded_stores(stores, index + 1u64)
         },
         _ -> {}
     }
@@ -369,31 +369,31 @@ machine fill_unbounded_stores(
 
 machine fill_unbounded_cpu_origins(
     instrs: @mutable [|scs|::CpuOriginInstr],
-    i: u64
+    index: u64
 )
-    requires instrs.length == 32u64 && i <= 32u64
-    terminates by 32u64 - i {
-    transition i < 32u64 {
+    requires instrs.length == 32u64 && index <= 32u64
+    terminates by 32u64 - index {
+    transition index < 32u64 {
         true -> {
             // 0..19: indirect calls (20), 20..25: unmasks (6), 26..31: MSRs (6).
-            let kind: u64 = match i < 20u64 {
+            let kind: u64 = match index < 20u64 {
                 true -> |scs|::KIND_INDIRECT_CALL,
                 _ ->
-                    match i < 23u64 {
+                    match index < 23u64 {
                         true -> |scs|::KIND_INT_ENABLE,
                         _ ->
-                            match i < 26u64 {
+                            match index < 26u64 {
                                 true -> |scs|::KIND_RESTORE_FLAGS_OR_PRIV_EXIT,
                                 _ ->
-                                    match i < 29u64 {
+                                    match index < 29u64 {
                                         true -> |scs|::KIND_MSR_READ,
                                         _ -> |scs|::KIND_MSR_WRITE
                                     }
                             }
                     }
             };
-            instrs[i] = |scs|::CpuOriginInstr { instr_id: 200u64 + i, kind: kind };
-            fill_unbounded_cpu_origins(instrs, i + 1u64)
+            instrs[index] = |scs|::CpuOriginInstr { instr_id: 200u64 + index, kind: kind };
+            fill_unbounded_cpu_origins(instrs, index + 1u64)
         },
         _ -> {}
     }
@@ -402,15 +402,15 @@ machine fill_unbounded_cpu_origins(
 machine fill_csr_hub_graph(
     offsets: @mutable [u64],
     targets: @mutable [u64],
-    b: u64,
+    right: u64,
     cursor: u64
 )
-    requires offsets.length == 25u64 && targets.length == 28u64 && b <= 24u64 && cursor <= 28u64
-    terminates by 24u64 - b {
-    transition b < 24u64 {
+    requires offsets.length == 25u64 && targets.length == 28u64 && right <= 24u64 && cursor <= 28u64
+    terminates by 24u64 - right {
+    transition right < 24u64 {
         true -> {
-            offsets[b] = cursor;
-            match b == 0u64 && cursor + 6u64 <= 28u64 {
+            offsets[right] = cursor;
+            match right == 0u64 && cursor + 6u64 <= 28u64 {
                 true -> {
                     // 6-way hub from block 0 -> {1, 2, 3, 4, 5, 6} (> 4-succ SelectedBlockInput cap).
                     targets[cursor] = 1u64;
@@ -419,21 +419,21 @@ machine fill_csr_hub_graph(
                     targets[cursor + 3u64] = 4u64;
                     targets[cursor + 4u64] = 5u64;
                     targets[cursor + 5u64] = 6u64;
-                    fill_csr_hub_graph(offsets, targets, b + 1u64, cursor + 6u64)
+                    fill_csr_hub_graph(offsets, targets, right + 1u64, cursor + 6u64)
                 },
                 _ ->
-                    match b >= 1u64 && b <= 6u64 && cursor + 1u64 <= 28u64 {
+                    match right >= 1u64 && right <= 6u64 && cursor + 1u64 <= 28u64 {
                         true -> {
                             targets[cursor] = 7u64;
-                            fill_csr_hub_graph(offsets, targets, b + 1u64, cursor + 1u64)
+                            fill_csr_hub_graph(offsets, targets, right + 1u64, cursor + 1u64)
                         },
                         _ ->
-                            match b >= 7u64 && b < 23u64 && cursor + 1u64 <= 28u64 {
+                            match right >= 7u64 && right < 23u64 && cursor + 1u64 <= 28u64 {
                                 true -> {
-                                    targets[cursor] = b + 1u64;
-                                    fill_csr_hub_graph(offsets, targets, b + 1u64, cursor + 1u64)
+                                    targets[cursor] = right + 1u64;
+                                    fill_csr_hub_graph(offsets, targets, right + 1u64, cursor + 1u64)
                                 },
-                                _ -> fill_csr_hub_graph(offsets, targets, b + 1u64, cursor)
+                                _ -> fill_csr_hub_graph(offsets, targets, right + 1u64, cursor)
                             }
                     }
             }

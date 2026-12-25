@@ -274,7 +274,7 @@ public machine test_collect_predicates_postorder_and_cycle()
     mutable expanded: [|preds|::Expansion; 8];
     mutable out: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
 
-    let r1: |preds|::CollectResult = |preds|::collect_domain_one(
+    let second_value: |preds|::CollectResult = |preds|::collect_domain_one(
         @defs[..],
         @facts[..],
         1u64,
@@ -285,10 +285,10 @@ public machine test_collect_predicates_postorder_and_cycle()
         @mutable out[..],
         0u64
     );
-    assert_true(r1.status == |preds|::PRED_OK && r1.out_len == 2u64);
+    assert_true(second_value.status == |preds|::PRED_OK && second_value.out_len == 2u64);
     assert_true(out[0u64] == 10u64 && out[1u64] == 20u64);
 
-    assert_true(r1.expanded_len == 2u64);
+    assert_true(second_value.expanded_len == 2u64);
     assert_true(expanded[0u64].dom == 0u64 && expanded[0u64].nested);
     assert_true(expanded[1u64].dom == 1u64 && !expanded[1u64].nested);
     let r2: |preds|::CollectResult = |preds|::collect_domain_one(
@@ -390,56 +390,56 @@ public machine test_mathematics_unbounded_level_and_term_slices()
 
     machine fill_level_chain_160(
         out: @mutable [|math|::LevelExpr],
-        idx: u64
+        index: u64
     )
-        requires out.length == 160u64 && idx <= 160u64
-        terminates by 160u64 - idx {
-        transition idx < 160u64 {
+        requires out.length == 160u64 && index <= 160u64
+        terminates by 160u64 - index {
+        transition index < 160u64 {
             false -> {},
             true -> {
-                out[idx] = match idx < 159u64 {
-                    true -> |math|::LevelExpr { kind: 3u64, arg0: idx + 1u64, arg1: 0u64 },
+                out[index] = match index < 159u64 {
+                    true -> |math|::LevelExpr { kind: 3u64, arg0: index + 1u64, arg1: 0u64 },
                     false -> |math|::LevelExpr { kind: 0u64, arg0: 0u64, arg1: 0u64 }
                 };
-                fill_level_chain_160(out, idx + 1u64)
+                fill_level_chain_160(out, index + 1u64)
             }
         }
     }
 
     machine fill_zero_max_chain_160(
         out: @mutable [|math|::LevelExpr],
-        idx: u64
+        index: u64
     )
-        requires out.length == 160u64 && idx <= 160u64
-        terminates by 160u64 - idx {
-        transition idx < 160u64 {
+        requires out.length == 160u64 && index <= 160u64
+        terminates by 160u64 - index {
+        transition index < 160u64 {
             false -> {},
             true -> {
-                out[idx] = match idx < 159u64 {
-                    true -> |math|::LevelExpr { kind: 2u64, arg0: idx + 1u64, arg1: 159u64 },
+                out[index] = match index < 159u64 {
+                    true -> |math|::LevelExpr { kind: 2u64, arg0: index + 1u64, arg1: 159u64 },
                     false -> |math|::LevelExpr { kind: 0u64, arg0: 0u64, arg1: 0u64 }
                 };
-                fill_zero_max_chain_160(out, idx + 1u64)
+                fill_zero_max_chain_160(out, index + 1u64)
             }
         }
     }
 
     machine fill_math_term_chain_160(
         out: @mutable [|math|::MathTermNode],
-        idx: u64,
+        index: u64,
         leaf_is_math: bool8
     )
-        requires out.length == 160u64 && idx <= 160u64
-        terminates by 160u64 - idx {
-        transition idx < 160u64 {
+        requires out.length == 160u64 && index <= 160u64
+        terminates by 160u64 - index {
+        transition index < 160u64 {
             false -> {},
             true -> {
-                out[idx] = match idx < 159u64 {
+                out[index] = match index < 159u64 {
                     true -> |math|::MathTermNode {
                             kind: 4u64,
                             is_address_bound: false,
                             is_math_call_or_def: false,
-                            child0: idx + 1u64,
+                            child0: index + 1u64,
                             child1: 159u64
                         },
                     false -> |math|::MathTermNode {
@@ -450,7 +450,7 @@ public machine test_mathematics_unbounded_level_and_term_slices()
                             child1: 0u64
                         }
                 };
-                fill_math_term_chain_160(out, idx + 1u64, leaf_is_math)
+                fill_math_term_chain_160(out, index + 1u64, leaf_is_math)
             }
         }
     }
@@ -458,22 +458,22 @@ public machine test_mathematics_unbounded_level_and_term_slices()
 
 machine init_1100_formal_slots(
     slots: @mutable [|preds|::FormalSlot],
-    idx: u64
+    index: u64
 )
-    requires slots.length == 1100u64 && idx <= 1100u64
-    terminates by 1100u64 - idx {
-    transition idx < 1100u64 {
+    requires slots.length == 1100u64 && index <= 1100u64
+    terminates by 1100u64 - index {
+    transition index < 1100u64 {
         false -> {},
         true -> {
-            let is_even: bool8 = (idx % 2u64) == 0u64;
-            slots[idx] = |preds|::FormalSlot {
+            let is_even: bool8 = (index % 2u64) == 0u64;
+            slots[index] = |preds|::FormalSlot {
                 erased: false,
                 is_record: is_even,
                 is_borrowed: false,
                 has_scalar_value: !is_even,
-                scalar_value_id: idx + 10000u64
+                scalar_value_id: index + 10000u64
             };
-            init_1100_formal_slots(slots, idx + 1u64)
+            init_1100_formal_slots(slots, index + 1u64)
         }
     }
 }
@@ -481,29 +481,29 @@ machine init_1100_formal_slots(
 machine init_50_nested_domains(
     defs: @mutable [|preds|::DomainDef],
     facts: @mutable [|preds|::DomainFact],
-    idx: u64
+    index: u64
 )
-    requires defs.length == 50u64 && facts.length == 50u64 && idx <= 50u64
-    terminates by 50u64 - idx {
-    transition idx < 50u64 {
+    requires defs.length == 50u64 && facts.length == 50u64 && index <= 50u64
+    terminates by 50u64 - index {
+    transition index < 50u64 {
         false -> {},
         true -> {
-            let is_leaf: bool8 = idx == 49u64;
-            defs[idx] = |preds|::DomainDef {
-                domain_id: idx + 1u64,
+            let is_leaf: bool8 = index == 49u64;
+            defs[index] = |preds|::DomainDef {
+                domain_id: index + 1u64,
                 has_predicates: true,
-                has_parent: idx > 0u64,
-                parent_domain: match idx > 0u64 {
-                    true -> idx - 1u64,
+                has_parent: index > 0u64,
+                parent_domain: match index > 0u64 {
+                    true -> index - 1u64,
                     false -> 0u64
                 },
                 carrier_id: 7u64,
                 requires_result_membership: false,
                 complete_theory: true,
-                facts_start: idx,
+                facts_start: index,
                 facts_len: 1u64
             };
-            facts[idx] = match is_leaf {
+            facts[index] = match is_leaf {
                 true -> |preds|::DomainFact {
                         kind: |preds|::FACT_EXPR,
                         fact_id: 999u64,
@@ -514,13 +514,13 @@ machine init_50_nested_domains(
                 false ->
                     |preds|::DomainFact {
                         kind: |preds|::FACT_SELF_MEMBERSHIP,
-                        fact_id: idx + 100u64,
+                        fact_id: index + 100u64,
                         is_parent_fact: false,
-                        target_domain: idx + 1u64,
+                        target_domain: index + 1u64,
                         states_nothing: false
                     }
             };
-            init_50_nested_domains(defs, facts, idx + 1u64)
+            init_50_nested_domains(defs, facts, index + 1u64)
         }
     }
 }

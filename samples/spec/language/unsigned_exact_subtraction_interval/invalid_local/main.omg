@@ -7,8 +7,8 @@ machine subtract_local(
 ) -> i32
     requires minuend >= 79 && minuend <= 100 && subtrahend >= 20 && subtrahend <= 30 {
     let diff: u64 = minuend - subtrahend;
-    let val: u64 = diff;
-    let transported: u64 = val;
+    let value: u64 = diff;
+    let transported: u64 = value;
     let lower: u64 = transported - 50;
     let upper: u64 = 80 - transported;
     let sum: u64 = lower + upper;
@@ -22,8 +22,8 @@ machine evaluate(
 
 machine main()
     crashes? Trap {
-    let res: i32 = evaluate();
-    transition res == 30 {
+    let outcome: i32 = evaluate();
+    transition outcome == 30 {
         true -> done(),
         _ -> bad()
     }

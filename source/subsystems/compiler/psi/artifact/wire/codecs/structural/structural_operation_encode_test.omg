@@ -40,17 +40,17 @@ machine require_ok(
 }
 
 machine require_delta_and_tag(
-    buf: @[u8],
+    buffer: @[u8],
     start: u64,
     end: u64,
     expected_len: u64,
     expected_tag: u8
 )
     crashes? Trap {
-    match start < buf.length && end >= start {
+    match start < buffer.length && end >= start {
         true -> {
             require_true(end - start == expected_len);
-            require_true(buf[start] == expected_tag);
+            require_true(buffer[start] == expected_tag);
         },
         false -> {
             crash Trap;
@@ -59,17 +59,17 @@ machine require_delta_and_tag(
 }
 
 machine fill_bytes(
-    buf: @mutable [u8],
+    buffer: @mutable [u8],
     value: u8,
-    idx: u64
+    index: u64
 )
-    requires idx <= buf.length
-    terminates by buf.length - idx {
-    transition idx < buf.length {
+    requires index <= buffer.length
+    terminates by buffer.length - index {
+    transition index < buffer.length {
         false -> done(),
         true -> {
-            buf[idx] = value;
-            fill_bytes(buf, value, idx + 1u64)
+            buffer[index] = value;
+            fill_bytes(buffer, value, index + 1u64)
         }
     }
 
@@ -78,18 +78,18 @@ machine fill_bytes(
 }
 
 machine all_bytes_equal(
-    buf: @[u8],
+    buffer: @[u8],
     value: u8,
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx <= buf.length
-    terminates by buf.length - idx {
-    transition idx < buf.length {
+    requires index <= buffer.length
+    terminates by buffer.length - index {
+    transition index < buffer.length {
         false -> true,
         true ->
-            match buf[idx] == value {
+            match buffer[index] == value {
                 false -> false,
-                true -> all_bytes_equal(buf, value, idx + 1u64)
+                true -> all_bytes_equal(buffer, value, index + 1u64)
             }
     }
 }
@@ -126,43 +126,43 @@ machine f64_scalar_type(
 
 machine write_machine_and_entry_block_header(
     writer: @mutable |wire|::WireWriter,
-    buf: @mutable [u8],
+    buffer: @mutable [u8],
     machine_id: u64,
     block_id: u64,
     operation_count: u32
 )
     crashes? Trap {
     // TerminalMachine fields 1..11
-    require_ok(|wire|::write_id(writer, buf, machine_id));
-    require_ok(|wire|::write_u8(writer, buf, |catalog|::ASSEMBLY_TARGET_ANY));
-    require_ok(|wire|::write_optional_id(writer, buf, false, 0u64)); // attachment
-    require_ok(|wire|::write_u8(writer, buf, 0u8)); // RankedScc::None
-    require_ok(|wire|::write_u32(writer, buf, 0u32)); // structural_places
-    require_ok(|wire|::write_u32(writer, buf, 0u32)); // block_entry_claims
-    require_ok(|wire|::write_u32(writer, buf, 0u32)); // call_formations
-    require_ok(|wire|::write_u32(writer, buf, 0u32)); // loan_completions
-    require_ok(|wire|::write_u32(writer, buf, 0u32)); // content_identity_reshuffles
-    require_ok(|wire|::write_u32(writer, buf, 0u32)); // content_partition_compositions
-    require_ok(|wire|::write_id(writer, buf, block_id)); // entry
+    require_ok(|wire|::write_id(writer, buffer, machine_id));
+    require_ok(|wire|::write_u8(writer, buffer, |catalog|::ASSEMBLY_TARGET_ANY));
+    require_ok(|wire|::write_optional_id(writer, buffer, false, 0u64)); // attachment
+    require_ok(|wire|::write_u8(writer, buffer, 0u8)); // RankedScc::None
+    require_ok(|wire|::write_u32(writer, buffer, 0u32)); // structural_places
+    require_ok(|wire|::write_u32(writer, buffer, 0u32)); // block_entry_claims
+    require_ok(|wire|::write_u32(writer, buffer, 0u32)); // call_formations
+    require_ok(|wire|::write_u32(writer, buffer, 0u32)); // loan_completions
+    require_ok(|wire|::write_u32(writer, buffer, 0u32)); // content_identity_reshuffles
+    require_ok(|wire|::write_u32(writer, buffer, 0u32)); // content_partition_compositions
+    require_ok(|wire|::write_id(writer, buffer, block_id)); // entry
     // Field 12: 1 block
-    require_ok(|wire|::write_u32(writer, buf, 1u32));
-    let hdr: |bw|::WireCursor = |bw|::encode_block_header(buf, writer.offset, |bw|::BlockHeader { block_id: block_id, param_count: 0u32 });
+    require_ok(|wire|::write_u32(writer, buffer, 1u32));
+    let hdr: |bw|::WireCursor = |bw|::encode_block_header(buffer, writer.offset, |bw|::BlockHeader { block_id: block_id, param_count: 0u32 });
     require_true(hdr.code == |bw|::OK);
     writer.offset = hdr.offset;
-    require_ok(|wire|::write_u32(writer, buf, 0u32)); // erased_scalar_formals
-    require_ok(|wire|::write_u32(writer, buf, 0u32)); // erased_proof_formals
-    require_ok(|wire|::write_u32(writer, buf, 0u32)); // structural_parameters
-    require_ok(|wire|::write_u32(writer, buf, operation_count));
+    require_ok(|wire|::write_u32(writer, buffer, 0u32)); // erased_scalar_formals
+    require_ok(|wire|::write_u32(writer, buffer, 0u32)); // erased_proof_formals
+    require_ok(|wire|::write_u32(writer, buffer, 0u32)); // structural_parameters
+    require_ok(|wire|::write_u32(writer, buffer, operation_count));
 }
 
 machine write_op_prefix_unit(
     writer: @mutable |wire|::WireWriter,
-    buf: @mutable [u8],
+    buffer: @mutable [u8],
     op_id: u64
 )
     crashes? Trap {
-    let cur: |bw|::WireCursor = |bw|::encode_operation_prefix(
-        buf,
+    let current: |bw|::WireCursor = |bw|::encode_operation_prefix(
+        buffer,
         writer.offset,
         |bw|::OperationPrefix {
             operation_id: op_id,
@@ -173,20 +173,20 @@ machine write_op_prefix_unit(
             result_tag: |bw|::TAG_OP_RESULT_UNIT
         }
     );
-    require_true(cur.code == |bw|::OK);
-    writer.offset = cur.offset;
+    require_true(current.code == |bw|::OK);
+    writer.offset = current.offset;
 }
 
 machine write_op_prefix_scalar(
     writer: @mutable |wire|::WireWriter,
-    buf: @mutable [u8],
+    buffer: @mutable [u8],
     op_id: u64,
     value_id: u64,
     scalar_type: |places|::ScalarTypeWire
 )
     crashes? Trap {
-    let cur: |bw|::WireCursor = |bw|::encode_operation_prefix(
-        buf,
+    let current: |bw|::WireCursor = |bw|::encode_operation_prefix(
+        buffer,
         writer.offset,
         |bw|::OperationPrefix {
             operation_id: op_id,
@@ -197,24 +197,24 @@ machine write_op_prefix_scalar(
             result_tag: |bw|::TAG_OP_RESULT_SCALAR
         }
     );
-    require_true(cur.code == |bw|::OK);
-    writer.offset = cur.offset;
-    require_ok(|wire|::write_id(writer, buf, value_id));
-    require_ok(|places|::encode_scalar_type_wire(writer, buf, scalar_type));
-    require_ok(|wire|::write_u64(writer, buf, 0u64)); // bare qualification set
+    require_true(current.code == |bw|::OK);
+    writer.offset = current.offset;
+    require_ok(|wire|::write_id(writer, buffer, value_id));
+    require_ok(|places|::encode_scalar_type_wire(writer, buffer, scalar_type));
+    require_ok(|wire|::write_u64(writer, buffer, 0u64)); // bare qualification set
 }
 
 machine write_op_prefix_structural(
     writer: @mutable |wire|::WireWriter,
-    buf: @mutable [u8],
+    buffer: @mutable [u8],
     op_id: u64,
     place_id: u64,
     structural_type: u64,
     multiplicity: u8
 )
     crashes? Trap {
-    let cur: |bw|::WireCursor = |bw|::encode_operation_prefix(
-        buf,
+    let current: |bw|::WireCursor = |bw|::encode_operation_prefix(
+        buffer,
         writer.offset,
         |bw|::OperationPrefix {
             operation_id: op_id,
@@ -225,14 +225,14 @@ machine write_op_prefix_structural(
             result_tag: |bw|::TAG_OP_RESULT_STRUCTURAL
         }
     );
-    require_true(cur.code == |bw|::OK);
+    require_true(current.code == |bw|::OK);
     mutable empty_ids: [u64; 1];
     mutable empty_pqs: [|bw|::PathQualificationWire; 1];
     mutable empty_ests: [|bw|::QualificationEstablishmentWire; 1];
     mutable empty_claims: [|bw|::ClaimBindingWire; 1];
-    let res: |bw|::WireCursor = |bw|::encode_structural_operation_result_payload(
-        buf,
-        cur.offset,
+    let outcome: |bw|::WireCursor = |bw|::encode_structural_operation_result_payload(
+        buffer,
+        current.offset,
         |bw|::StructuralResultHeader {
             place_id: place_id,
             structural_type: structural_type,
@@ -244,13 +244,13 @@ machine write_op_prefix_structural(
         @empty_ests[..0],
         @empty_claims[..0]
     );
-    require_true(res.code == |bw|::OK);
-    writer.offset = res.offset;
+    require_true(outcome.code == |bw|::OK);
+    writer.offset = outcome.offset;
 }
 
 machine write_op_prefix_structural_tagged(
     writer: @mutable |wire|::WireWriter,
-    buf: @mutable [u8],
+    buffer: @mutable [u8],
     op_id: u64,
     place_id: u64,
     structural_type: u64,
@@ -258,15 +258,15 @@ machine write_op_prefix_structural_tagged(
 )
     crashes? Trap {
     // Exercises `block_wire::encode_structural_operation_result` (which emits tag 2 + payload).
-    require_ok(|wire|::write_id(writer, buf, op_id));
-    require_ok(|wire|::write_bool(writer, buf, false)); // static_reach_binding
-    require_ok(|wire|::write_bool(writer, buf, false)); // required_contract
+    require_ok(|wire|::write_id(writer, buffer, op_id));
+    require_ok(|wire|::write_bool(writer, buffer, false)); // static_reach_binding
+    require_ok(|wire|::write_bool(writer, buffer, false)); // required_contract
     mutable empty_ids: [u64; 1];
     mutable empty_pqs: [|bw|::PathQualificationWire; 1];
     mutable empty_ests: [|bw|::QualificationEstablishmentWire; 1];
     mutable empty_claims: [|bw|::ClaimBindingWire; 1];
-    let res: |bw|::WireCursor = |bw|::encode_structural_operation_result(
-        buf,
+    let outcome: |bw|::WireCursor = |bw|::encode_structural_operation_result(
+        buffer,
         writer.offset,
         |bw|::StructuralResultHeader {
             place_id: place_id,
@@ -279,21 +279,21 @@ machine write_op_prefix_structural_tagged(
         @empty_ests[..0],
         @empty_claims[..0]
     );
-    require_true(res.code == |bw|::OK);
-    writer.offset = res.offset;
+    require_true(outcome.code == |bw|::OK);
+    writer.offset = outcome.offset;
 }
 
 machine write_op_suffix_none(
     writer: @mutable |wire|::WireWriter,
-    buf: @mutable [u8]
+    buffer: @mutable [u8]
 )
     crashes? Trap {
-    require_ok(|wire|::write_bool(writer, buf, false)); // suspension_crossing = None
+    require_ok(|wire|::write_bool(writer, buffer, false)); // suspension_crossing = None
 }
 
 machine write_block_return_unit_and_sentinel(
     writer: @mutable |wire|::WireWriter,
-    buf: @mutable [u8],
+    buffer: @mutable [u8],
     edge_id: u64
 ) -> u64
     crashes? Trap {
@@ -301,24 +301,24 @@ machine write_block_return_unit_and_sentinel(
     head.tag = |tw|::TAG_RETURN_UNIT;
     head.primary_id = edge_id;
     head.list_count_a = 0u32;
-    let term: |tw|::WireCursor = |tw|::encode_terminator_head(buf, writer.offset, head);
+    let term: |tw|::WireCursor = |tw|::encode_terminator_head(buffer, writer.offset, head);
     require_true(term.code == |tw|::OK);
     writer.offset = term.offset;
-    require_ok(|wire|::write_bool(writer, buf, false)); // assembly_exit = None
+    require_ok(|wire|::write_bool(writer, buffer, false)); // assembly_exit = None
     let body_end: u64 = writer.offset;
-    require_ok(|wire|::write_u32(writer, buf, 305419896u32)); // contract sentinel 0x12345678
+    require_ok(|wire|::write_u32(writer, buffer, 305419896u32)); // contract sentinel 0x12345678
     body_end
 }
 
 machine verify_decoded_machine_body(
-    buf: @[u8],
+    buffer: @[u8],
     expected_end: u64,
     expected_machine_id: u64,
     expected_block_id: u64,
     expected_op_count: u64
 )
     crashes? Trap {
-    let decoded: |catalog|::MachineBodyPrefixResult = |catalog|::decode_machine_body_prefix(buf, 0u64);
+    let decoded: |catalog|::MachineBodyPrefixResult = |catalog|::decode_machine_body_prefix(buffer, 0u64);
     require_true(decoded.status == |codec|::CODEC_OK);
     require_true(decoded.next == expected_end);
     require_true(decoded.row.start == 0u64);
@@ -329,7 +329,7 @@ machine verify_decoded_machine_body(
     require_true(decoded.row.operation_count == expected_op_count);
     // Confirm the streaming reader stops cleanly at the trailing sentinel.
     mutable reader: |wire|::WireReader = |wire|::WireReader { offset: decoded.next };
-    let sentinel: |wire|::ReadU32Result = |wire|::read_u32(@mutable reader, buf);
+    let sentinel: |wire|::ReadU32Result = |wire|::read_u32(@mutable reader, buffer);
     require_ok(sentinel.status);
     require_true(sentinel.value == 305419896u32);
 }
@@ -341,10 +341,10 @@ machine verify_decoded_machine_body(
 public machine test_boundary_and_structural_call_ops_roundtrip()
     satisfies StructuralOperationEncodeTests::run
     crashes? Trap {
-    mutable buf: [u8; 2048];
+    mutable buffer: [u8; 2048];
     mutable writer: |wire|::WireWriter = |wire|::writer_new();
 
-    write_machine_and_entry_block_header(@mutable writer, @mutable buf[..], 11u64, 1u64, 6u32);
+    write_machine_and_entry_block_header(@mutable writer, @mutable buffer[..], 11u64, 1u64, 6u32);
 
     mutable scalar_args: [u64; 2];
     scalar_args[0] = 10u64;
@@ -373,20 +373,20 @@ public machine test_boundary_and_structural_call_ops_roundtrip()
     trap_and_abort[1] = |tags|::CRASH_CAUSE_ABORT;
 
     // Op 1: BoundaryCall (tag 35) with scalar args, structural args, receipts, obligations
-    write_op_prefix_scalar(@mutable writer, @mutable buf[..], 1u64, 21u64, u32_scalar_type());
-    require_ok(|enc|::encode_boundary_call(@mutable writer, @mutable buf[..], 900u64, @scalar_args[..], @struct_args[..], @transfers[..], @obligations[..]));
-    write_op_suffix_none(@mutable writer, @mutable buf[..]);
+    write_op_prefix_scalar(@mutable writer, @mutable buffer[..], 1u64, 21u64, u32_scalar_type());
+    require_ok(|enc|::encode_boundary_call(@mutable writer, @mutable buffer[..], 900u64, @scalar_args[..], @struct_args[..], @transfers[..], @obligations[..]));
+    write_op_suffix_none(@mutable writer, @mutable buffer[..]);
 
     // Op 2: CallScalar (tag 33) with scalar args, obligation, Trap crash cause
-    write_op_prefix_scalar(@mutable writer, @mutable buf[..], 2u64, 22u64, u32_scalar_type());
-    require_ok(|enc|::encode_call_scalar(@mutable writer, @mutable buf[..], 901u64, @scalar_args[..1], @obligations[..], @trap_and_abort[..1]));
-    write_op_suffix_none(@mutable writer, @mutable buf[..]);
+    write_op_prefix_scalar(@mutable writer, @mutable buffer[..], 2u64, 22u64, u32_scalar_type());
+    require_ok(|enc|::encode_call_scalar(@mutable writer, @mutable buffer[..], 901u64, @scalar_args[..1], @obligations[..], @trap_and_abort[..1]));
+    write_op_suffix_none(@mutable writer, @mutable buffer[..]);
 
     // Op 3: CallUnit (tag 34) with non-empty structural args, transfer, obligations, Trap+Abort
-    write_op_prefix_unit(@mutable writer, @mutable buf[..], 3u64);
+    write_op_prefix_unit(@mutable writer, @mutable buffer[..], 3u64);
     require_ok(|enc|::encode_call_unit(
         @mutable writer,
-        @mutable buf[..],
+        @mutable buffer[..],
         902u64,
         @scalar_args[..],
         @struct_args[..],
@@ -394,13 +394,13 @@ public machine test_boundary_and_structural_call_ops_roundtrip()
         @obligations[..],
         @trap_and_abort[..]
     ));
-    write_op_suffix_none(@mutable writer, @mutable buf[..]);
+    write_op_suffix_none(@mutable writer, @mutable buffer[..]);
 
     // Op 4: CallStructuralScalar (tag 39) with non-empty structural args
-    write_op_prefix_scalar(@mutable writer, @mutable buf[..], 4u64, 24u64, bool_scalar_type());
+    write_op_prefix_scalar(@mutable writer, @mutable buffer[..], 4u64, 24u64, bool_scalar_type());
     require_ok(|enc|::encode_call_structural_scalar(
         @mutable writer,
-        @mutable buf[..],
+        @mutable buffer[..],
         903u64,
         @scalar_args[..1],
         @struct_args[..1],
@@ -408,26 +408,26 @@ public machine test_boundary_and_structural_call_ops_roundtrip()
         @obligations[..0],
         @trap_and_abort[..0]
     ));
-    write_op_suffix_none(@mutable writer, @mutable buf[..]);
+    write_op_suffix_none(@mutable writer, @mutable buffer[..]);
 
     // Op 5: CallStructural (tag 41) returning structural result
-    write_op_prefix_structural(@mutable writer, @mutable buf[..], 5u64, 30u64, 70u64, |tags|::MULTIPLICITY_AFFINE);
+    write_op_prefix_structural(@mutable writer, @mutable buffer[..], 5u64, 30u64, 70u64, |tags|::MULTIPLICITY_AFFINE);
     require_ok(|enc|::encode_call_structural(
         @mutable writer,
-        @mutable buf[..],
+        @mutable buffer[..],
         904u64,
         @struct_args[..],
         @transfers[..],
         @obligations[..],
         @trap_and_abort[..1]
     ));
-    write_op_suffix_none(@mutable writer, @mutable buf[..]);
+    write_op_suffix_none(@mutable writer, @mutable buffer[..]);
 
     // Op 6: CallStructuralWithScalarArguments (tag 50) returning structural result
-    write_op_prefix_structural(@mutable writer, @mutable buf[..], 6u64, 31u64, 71u64, |tags|::MULTIPLICITY_UNRESTRICTED);
+    write_op_prefix_structural(@mutable writer, @mutable buffer[..], 6u64, 31u64, 71u64, |tags|::MULTIPLICITY_UNRESTRICTED);
     require_ok(|enc|::encode_call_structural_with_scalars(
         @mutable writer,
-        @mutable buf[..],
+        @mutable buffer[..],
         905u64,
         @scalar_args[..],
         @struct_args[..1],
@@ -435,10 +435,10 @@ public machine test_boundary_and_structural_call_ops_roundtrip()
         @obligations[..],
         @trap_and_abort[..]
     ));
-    write_op_suffix_none(@mutable writer, @mutable buf[..]);
+    write_op_suffix_none(@mutable writer, @mutable buffer[..]);
 
-    let body_end: u64 = write_block_return_unit_and_sentinel(@mutable writer, @mutable buf[..], 100u64);
-    verify_decoded_machine_body(@buf[..], body_end, 11u64, 1u64, 6u64);
+    let body_end: u64 = write_block_return_unit_and_sentinel(@mutable writer, @mutable buffer[..], 100u64);
+    verify_decoded_machine_body(@buffer[..], body_end, 11u64, 1u64, 6u64);
 }
 
 // ============================================================================
@@ -448,85 +448,85 @@ public machine test_boundary_and_structural_call_ops_roundtrip()
 public machine test_safety_trapping_float_bit_ops_roundtrip()
     satisfies StructuralOperationEncodeTests::run
     crashes? Trap {
-    mutable buf: [u8; 3072];
+    mutable buffer: [u8; 3072];
     mutable writer: |wire|::WireWriter = |wire|::writer_new();
 
     // 1 (tag 21) + 11 (tags 22..=32) + 2 (tag 44) + 6 (tag 65) + 2 (tag 99) + 8 (tag 91) + 4 (tag 155) = 34 ops
-    write_machine_and_entry_block_header(@mutable writer, @mutable buf[..], 12u64, 1u64, 34u32);
+    write_machine_and_entry_block_header(@mutable writer, @mutable buffer[..], 12u64, 1u64, 34u32);
 
     // Op 1: IntegerExactCast (tag 21)
-    write_op_prefix_scalar(@mutable writer, @mutable buf[..], 1u64, 101u64, u32_scalar_type());
-    require_ok(|enc|::encode_integer_exact_cast(@mutable writer, @mutable buf[..], 10u64, 200u64));
-    write_op_suffix_none(@mutable writer, @mutable buf[..]);
+    write_op_prefix_scalar(@mutable writer, @mutable buffer[..], 1u64, 101u64, u32_scalar_type());
+    require_ok(|enc|::encode_integer_exact_cast(@mutable writer, @mutable buffer[..], 10u64, 200u64));
+    write_op_suffix_none(@mutable writer, @mutable buffer[..]);
 
     // Ops 2..12: All 11 safety binary integer ops (tags 22..=32)
-    encode_safety_range(@mutable writer, @mutable buf[..], 22u64);
+    encode_safety_range(@mutable writer, @mutable buffer[..], 22u64);
 
     // Ops 13..14: IeeeFloatConstant (tag 44) for Binary32 and Binary64
-    write_op_prefix_scalar(@mutable writer, @mutable buf[..], 13u64, 113u64, f64_scalar_type());
+    write_op_prefix_scalar(@mutable writer, @mutable buffer[..], 13u64, 113u64, f64_scalar_type());
     require_ok(|enc|::encode_ieee_float_constant(
         @mutable writer,
-        @mutable buf[..],
+        @mutable buffer[..],
         |enc|::FloatConstantWire {
             format: |places|::FLOAT_BINARY32,
             bits32: 1065353216u32,
             bits64: 0u64
         }
     ));
-    write_op_suffix_none(@mutable writer, @mutable buf[..]);
+    write_op_suffix_none(@mutable writer, @mutable buffer[..]);
 
-    write_op_prefix_scalar(@mutable writer, @mutable buf[..], 14u64, 114u64, f64_scalar_type());
+    write_op_prefix_scalar(@mutable writer, @mutable buffer[..], 14u64, 114u64, f64_scalar_type());
     require_ok(|enc|::encode_ieee_float_constant(
         @mutable writer,
-        @mutable buf[..],
+        @mutable buffer[..],
         |enc|::FloatConstantWire {
             format: |places|::FLOAT_BINARY64,
             bits32: 0u32,
             bits64: 4607182418800017408u64
         }
     ));
-    write_op_suffix_none(@mutable writer, @mutable buf[..]);
+    write_op_suffix_none(@mutable writer, @mutable buffer[..]);
 
     // Ops 15..20: IeeeFloatCompare (tag 65) across all 6 relations (0..=5)
-    encode_float_cmp_range(@mutable writer, @mutable buf[..], 0u64);
+    encode_float_cmp_range(@mutable writer, @mutable buffer[..], 0u64);
 
     // Ops 21..22: FloatResultPolicy (tag 99) Trapping (1) and Saturating (4)
-    write_op_prefix_scalar(@mutable writer, @mutable buf[..], 21u64, 121u64, f64_scalar_type());
+    write_op_prefix_scalar(@mutable writer, @mutable buffer[..], 21u64, 121u64, f64_scalar_type());
     require_ok(|enc|::encode_float_result_policy(
         @mutable writer,
-        @mutable buf[..],
+        @mutable buffer[..],
         |enc|::FloatPolicyWire {
             policy: |enc|::FLOAT_POLICY_TRAPPING,
             raw_result: 113u64,
             eligible: 0u64
         }
     ));
-    write_op_suffix_none(@mutable writer, @mutable buf[..]);
+    write_op_suffix_none(@mutable writer, @mutable buffer[..]);
 
-    write_op_prefix_scalar(@mutable writer, @mutable buf[..], 22u64, 122u64, f64_scalar_type());
+    write_op_prefix_scalar(@mutable writer, @mutable buffer[..], 22u64, 122u64, f64_scalar_type());
     require_ok(|enc|::encode_float_result_policy(
         @mutable writer,
-        @mutable buf[..],
+        @mutable buffer[..],
         |enc|::FloatPolicyWire {
             policy: |enc|::FLOAT_POLICY_SATURATING,
             raw_result: 114u64,
             eligible: 115u64
         }
     ));
-    write_op_suffix_none(@mutable writer, @mutable buf[..]);
+    write_op_suffix_none(@mutable writer, @mutable buffer[..]);
 
     // Ops 23..30: TrappingInteger (tag 91) across all 8 primitives (1..=8)
-    encode_trapping_range(@mutable writer, @mutable buf[..], 1u64);
+    encode_trapping_range(@mutable writer, @mutable buffer[..], 1u64);
 
     // Ops 31..34: IntegerBitOp (tag 155) across TrailingZeros (0), LeadingZeros (1), SwapBytes (2), CountOnes (3)
-    encode_bit_op_range(@mutable writer, @mutable buf[..], 0u64);
+    encode_bit_op_range(@mutable writer, @mutable buffer[..], 0u64);
 
-    let body_end: u64 = write_block_return_unit_and_sentinel(@mutable writer, @mutable buf[..], 101u64);
-    verify_decoded_machine_body(@buf[..], body_end, 12u64, 1u64, 34u64);
+    let body_end: u64 = write_block_return_unit_and_sentinel(@mutable writer, @mutable buffer[..], 101u64);
+    verify_decoded_machine_body(@buffer[..], body_end, 12u64, 1u64, 34u64);
 
     machine encode_safety_range(
         writer: @mutable |wire|::WireWriter,
-        buf: @mutable [u8],
+        buffer: @mutable [u8],
         opcode: u64
     )
         requires opcode >= 22u64, opcode <= 33u64
@@ -536,10 +536,10 @@ public machine test_safety_trapping_float_bit_ops_roundtrip()
             false -> done(),
             true -> {
                 let op_id: u64 = opcode - 20u64;
-                write_op_prefix_scalar(writer, buf, op_id, 100u64 + op_id, u32_scalar_type());
-                require_ok(|enc|::encode_safety_binary_integer_op(writer, buf, opcode as u8, 10u64, 11u64, 200u64 + op_id));
-                write_op_suffix_none(writer, buf);
-                encode_safety_range(writer, buf, opcode + 1u64)
+                write_op_prefix_scalar(writer, buffer, op_id, 100u64 + op_id, u32_scalar_type());
+                require_ok(|enc|::encode_safety_binary_integer_op(writer, buffer, opcode as u8, 10u64, 11u64, 200u64 + op_id));
+                write_op_suffix_none(writer, buffer);
+                encode_safety_range(writer, buffer, opcode + 1u64)
             }
         }
 
@@ -549,7 +549,7 @@ public machine test_safety_trapping_float_bit_ops_roundtrip()
 
     machine encode_float_cmp_range(
         writer: @mutable |wire|::WireWriter,
-        buf: @mutable [u8],
+        buffer: @mutable [u8],
         cmp: u64
     )
         requires cmp <= 6u64
@@ -559,10 +559,10 @@ public machine test_safety_trapping_float_bit_ops_roundtrip()
             false -> done(),
             true -> {
                 let op_id: u64 = 15u64 + cmp;
-                write_op_prefix_scalar(writer, buf, op_id, 100u64 + op_id, bool_scalar_type());
-                require_ok(|enc|::encode_ieee_float_compare(writer, buf, cmp as u8, 113u64, 114u64));
-                write_op_suffix_none(writer, buf);
-                encode_float_cmp_range(writer, buf, cmp + 1u64)
+                write_op_prefix_scalar(writer, buffer, op_id, 100u64 + op_id, bool_scalar_type());
+                require_ok(|enc|::encode_ieee_float_compare(writer, buffer, cmp as u8, 113u64, 114u64));
+                write_op_suffix_none(writer, buffer);
+                encode_float_cmp_range(writer, buffer, cmp + 1u64)
             }
         }
 
@@ -572,7 +572,7 @@ public machine test_safety_trapping_float_bit_ops_roundtrip()
 
     machine encode_trapping_range(
         writer: @mutable |wire|::WireWriter,
-        buf: @mutable [u8],
+        buffer: @mutable [u8],
         prim: u64
     )
         requires prim >= 1u64, prim <= 9u64
@@ -582,10 +582,10 @@ public machine test_safety_trapping_float_bit_ops_roundtrip()
             false -> done(),
             true -> {
                 let op_id: u64 = 22u64 + prim;
-                write_op_prefix_scalar(writer, buf, op_id, 100u64 + op_id, u32_scalar_type());
-                require_ok(|enc|::encode_trapping_integer(writer, buf, |enc|::TrappingIntegerWire { primitive: prim as u8, first: 10u64, second: 11u64 }));
-                write_op_suffix_none(writer, buf);
-                encode_trapping_range(writer, buf, prim + 1u64)
+                write_op_prefix_scalar(writer, buffer, op_id, 100u64 + op_id, u32_scalar_type());
+                require_ok(|enc|::encode_trapping_integer(writer, buffer, |enc|::TrappingIntegerWire { primitive: prim as u8, first: 10u64, second: 11u64 }));
+                write_op_suffix_none(writer, buffer);
+                encode_trapping_range(writer, buffer, prim + 1u64)
             }
         }
 
@@ -595,7 +595,7 @@ public machine test_safety_trapping_float_bit_ops_roundtrip()
 
     machine encode_bit_op_range(
         writer: @mutable |wire|::WireWriter,
-        buf: @mutable [u8],
+        buffer: @mutable [u8],
         bit_op: u64
     )
         requires bit_op <= 4u64
@@ -605,10 +605,10 @@ public machine test_safety_trapping_float_bit_ops_roundtrip()
             false -> done(),
             true -> {
                 let op_id: u64 = 31u64 + bit_op;
-                write_op_prefix_scalar(writer, buf, op_id, 100u64 + op_id, u32_scalar_type());
-                require_ok(|enc|::encode_integer_bit_op(writer, buf, bit_op as u8, 10u64));
-                write_op_suffix_none(writer, buf);
-                encode_bit_op_range(writer, buf, bit_op + 1u64)
+                write_op_prefix_scalar(writer, buffer, op_id, 100u64 + op_id, u32_scalar_type());
+                require_ok(|enc|::encode_integer_bit_op(writer, buffer, bit_op as u8, 10u64));
+                write_op_suffix_none(writer, buffer);
+                encode_bit_op_range(writer, buffer, bit_op + 1u64)
             }
         }
 
@@ -650,28 +650,28 @@ public machine test_array_establishment_keeps_order_and_rejects_zero_ids_before_
     let structural: [u8; 31] = [
         107, 2, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0
     ];
-    mutable buf: [u8; 31];
+    mutable buffer: [u8; 31];
     ids[1] = 0;
     writer.offset = 0;
-    require_true(|enc|::encode_establish_array(@mutable writer, @mutable buf[..], places, @ids[..]) == |codec|::CODEC_ERR_ZERO_IDENTITY);
+    require_true(|enc|::encode_establish_array(@mutable writer, @mutable buffer[..], places, @ids[..]) == |codec|::CODEC_ERR_ZERO_IDENTITY);
     ids[1] = 2;
-    require_true(|enc|::encode_establish_array(@mutable writer, @mutable buf[..30], places, @ids[..]) == |codec|::CODEC_ERR_UNEXPECTED_END);
-    require_true(writer.offset == 0 && all_bytes_equal(@buf[..], 0, 0));
-    require_ok(|enc|::encode_establish_array(@mutable writer, @mutable buf[..], places, @ids[..]));
-    require_true(writer.offset == 31 && equal(@buf[..], @structural[..], 0));
+    require_true(|enc|::encode_establish_array(@mutable writer, @mutable buffer[..30], places, @ids[..]) == |codec|::CODEC_ERR_UNEXPECTED_END);
+    require_true(writer.offset == 0 && all_bytes_equal(@buffer[..], 0, 0));
+    require_ok(|enc|::encode_establish_array(@mutable writer, @mutable buffer[..], places, @ids[..]));
+    require_true(writer.offset == 31 && equal(@buffer[..], @structural[..], 0));
 
     machine equal(
-        a: @[u8],
-        b: @[u8],
+        left_slice: @[u8],
+        bytes: @[u8],
         index: u64
     ) -> bool8
-        requires index <= a.length
-        terminates by a.length - index {
+        requires index <= left_slice.length
+        terminates by left_slice.length - index {
         transition {
-            a.length != b.length -> false,
-            index >= a.length -> true,
-            a[index] != b[index] -> false,
-            _ -> equal(a, b, index + 1)
+            left_slice.length != bytes.length -> false,
+            index >= left_slice.length -> true,
+            left_slice[index] != bytes[index] -> false,
+            _ -> equal(left_slice, bytes, index + 1)
         }
     }
 }
@@ -679,10 +679,10 @@ public machine test_array_establishment_keeps_order_and_rejects_zero_ids_before_
 public machine test_structural_aggregate_field_ref_view_ops_roundtrip()
     satisfies StructuralOperationEncodeTests::run
     crashes? Trap {
-    mutable buf: [u8; 4096];
+    mutable buffer: [u8; 4096];
     mutable writer: |wire|::WireWriter = |wire|::writer_new();
 
-    write_machine_and_entry_block_header(@mutable writer, @mutable buf[..], 13u64, 1u64, 34u32);
+    write_machine_and_entry_block_header(@mutable writer, @mutable buffer[..], 13u64, 1u64, 34u32);
 
     mutable canon_path: [|fields|::CanonicalStructuralSegment; 4];
     canon_path[0] = |fields|::CanonicalStructuralSegment { tag: |fields|::SEG_CASE, value: 31u64 };
@@ -710,24 +710,24 @@ public machine test_structural_aggregate_field_ref_view_ops_roundtrip()
     mut_arg.path = empty_path;
 
     // Op 1: BooleanStructuralField (tag 38)
-    write_op_prefix_scalar(@mutable writer, @mutable buf[..], 1u64, 201u64, bool_scalar_type());
-    require_ok(|enc|::encode_structural_scalar_field_read(@mutable writer, @mutable buf[..], true, 2u64, @canon_path[..2], 15u64));
-    write_op_suffix_none(@mutable writer, @mutable buf[..]);
+    write_op_prefix_scalar(@mutable writer, @mutable buffer[..], 1u64, 201u64, bool_scalar_type());
+    require_ok(|enc|::encode_structural_scalar_field_read(@mutable writer, @mutable buffer[..], true, 2u64, @canon_path[..2], 15u64));
+    write_op_suffix_none(@mutable writer, @mutable buffer[..]);
 
     // Op 2: ScalarStructuralField (tag 47)
-    write_op_prefix_scalar(@mutable writer, @mutable buf[..], 2u64, 202u64, u32_scalar_type());
-    require_ok(|enc|::encode_structural_scalar_field_read(@mutable writer, @mutable buf[..], false, 2u64, @canon_path[..], 16u64));
-    write_op_suffix_none(@mutable writer, @mutable buf[..]);
+    write_op_prefix_scalar(@mutable writer, @mutable buffer[..], 2u64, 202u64, u32_scalar_type());
+    require_ok(|enc|::encode_structural_scalar_field_read(@mutable writer, @mutable buffer[..], false, 2u64, @canon_path[..], 16u64));
+    write_op_suffix_none(@mutable writer, @mutable buffer[..]);
 
     // Op 3: StructuralScalarFieldStore unchecked (tag 46)
-    write_op_prefix_unit(@mutable writer, @mutable buf[..], 3u64);
-    require_ok(|enc|::encode_structural_scalar_field_store(@mutable writer, @mutable buf[..], 3u64, @empty_path, 16u64, 202u64, false, 0u64));
-    write_op_suffix_none(@mutable writer, @mutable buf[..]);
+    write_op_prefix_unit(@mutable writer, @mutable buffer[..], 3u64);
+    require_ok(|enc|::encode_structural_scalar_field_store(@mutable writer, @mutable buffer[..], 3u64, @empty_path, 16u64, 202u64, false, 0u64));
+    write_op_suffix_none(@mutable writer, @mutable buffer[..]);
 
     // Op 4: StructuralScalarFieldStore ranged (tag 75)
-    write_op_prefix_unit(@mutable writer, @mutable buf[..], 4u64);
-    require_ok(|enc|::encode_structural_scalar_field_store(@mutable writer, @mutable buf[..], 3u64, @proj_path, 16u64, 202u64, true, 401u64));
-    write_op_suffix_none(@mutable writer, @mutable buf[..]);
+    write_op_prefix_unit(@mutable writer, @mutable buffer[..], 4u64);
+    require_ok(|enc|::encode_structural_scalar_field_store(@mutable writer, @mutable buffer[..], 3u64, @proj_path, 16u64, 202u64, true, 401u64));
+    write_op_suffix_none(@mutable writer, @mutable buffer[..]);
 
     // Op 5: EstablishRecord (tag 68) with all 4 RecordFieldValue kinds, using `encode_structural_operation_result`
     mutable rec_fields: [|enc|::RecordFieldInitializerWire; 5];
@@ -748,9 +748,9 @@ public machine test_structural_aggregate_field_ref_view_ops_roundtrip()
     rec_fields[4].field = 15u64;
     rec_fields[4].value_tag = |enc|::RECORD_FIELD_PENDING_SCALAR;
     rec_fields[4].scalar_value = 201u64;
-    write_op_prefix_structural_tagged(@mutable writer, @mutable buf[..], 5u64, 50u64, 80u64, |tags|::MULTIPLICITY_AFFINE);
-    require_ok(write_constructor(@mutable writer, @mutable buf[..], |enc|::OP_ESTABLISH_RECORD, 0, @rec_fields[..]));
-    write_op_suffix_none(@mutable writer, @mutable buf[..]);
+    write_op_prefix_structural_tagged(@mutable writer, @mutable buffer[..], 5u64, 50u64, 80u64, |tags|::MULTIPLICITY_AFFINE);
+    require_ok(write_constructor(@mutable writer, @mutable buffer[..], |enc|::OP_ESTABLISH_RECORD, 0, @rec_fields[..]));
+    write_op_suffix_none(@mutable writer, @mutable buffer[..]);
 
     // Op 6: EstablishScalarCase (tag 42)
     mutable case_fields: [|enc|::RecordFieldInitializerWire; 2];
@@ -770,84 +770,84 @@ public machine test_structural_aggregate_field_ref_view_ops_roundtrip()
         range_obligation: 403u64,
         ..
     };
-    write_op_prefix_structural(@mutable writer, @mutable buf[..], 6u64, 51u64, 81u64, |tags|::MULTIPLICITY_UNRESTRICTED);
-    require_ok(write_constructor(@mutable writer, @mutable buf[..], |enc|::OP_ESTABLISH_SCALAR_CASE, 31u64, @case_fields[..]));
-    write_op_suffix_none(@mutable writer, @mutable buf[..]);
+    write_op_prefix_structural(@mutable writer, @mutable buffer[..], 6u64, 51u64, 81u64, |tags|::MULTIPLICITY_UNRESTRICTED);
+    require_ok(write_constructor(@mutable writer, @mutable buffer[..], |enc|::OP_ESTABLISH_SCALAR_CASE, 31u64, @case_fields[..]));
+    write_op_suffix_none(@mutable writer, @mutable buffer[..]);
 
     // Op 7: EstablishStructuralCase (tag 83)
-    write_op_prefix_structural(@mutable writer, @mutable buf[..], 7u64, 52u64, 82u64, |tags|::MULTIPLICITY_LINEAR);
-    require_ok(write_constructor(@mutable writer, @mutable buf[..], |enc|::OP_ESTABLISH_STRUCTURAL_CASE, 32u64, @rec_fields[2..5]));
-    write_op_suffix_none(@mutable writer, @mutable buf[..]);
+    write_op_prefix_structural(@mutable writer, @mutable buffer[..], 7u64, 52u64, 82u64, |tags|::MULTIPLICITY_LINEAR);
+    require_ok(write_constructor(@mutable writer, @mutable buffer[..], |enc|::OP_ESTABLISH_STRUCTURAL_CASE, 32u64, @rec_fields[2..5]));
+    write_op_suffix_none(@mutable writer, @mutable buffer[..]);
 
     // Ops 8..9: MoveStructuralField (tag 77) with field == 0 (None) and field != 0 (Some)
-    write_op_prefix_structural(@mutable writer, @mutable buf[..], 8u64, 53u64, 83u64, |tags|::MULTIPLICITY_AFFINE);
-    require_ok(|enc|::encode_move_structural_field(@mutable writer, @mutable buf[..], 50u64, @proj_path, 0u64));
-    write_op_suffix_none(@mutable writer, @mutable buf[..]);
+    write_op_prefix_structural(@mutable writer, @mutable buffer[..], 8u64, 53u64, 83u64, |tags|::MULTIPLICITY_AFFINE);
+    require_ok(|enc|::encode_move_structural_field(@mutable writer, @mutable buffer[..], 50u64, @proj_path, 0u64));
+    write_op_suffix_none(@mutable writer, @mutable buffer[..]);
 
-    write_op_prefix_structural(@mutable writer, @mutable buf[..], 9u64, 54u64, 83u64, |tags|::MULTIPLICITY_AFFINE);
-    require_ok(|enc|::encode_move_structural_field(@mutable writer, @mutable buf[..], 50u64, @empty_path, 13u64));
-    write_op_suffix_none(@mutable writer, @mutable buf[..]);
+    write_op_prefix_structural(@mutable writer, @mutable buffer[..], 9u64, 54u64, 83u64, |tags|::MULTIPLICITY_AFFINE);
+    require_ok(|enc|::encode_move_structural_field(@mutable writer, @mutable buffer[..], 50u64, @empty_path, 13u64));
+    write_op_suffix_none(@mutable writer, @mutable buffer[..]);
 
     // Ops 10..11: StructuralLeafCopy (tag 84) with empty path and projected path
-    write_op_prefix_structural(@mutable writer, @mutable buf[..], 10u64, 55u64, 84u64, |tags|::MULTIPLICITY_UNRESTRICTED);
-    require_ok(|enc|::encode_structural_leaf_copy(@mutable writer, @mutable buf[..], 51u64, @empty_path));
-    write_op_suffix_none(@mutable writer, @mutable buf[..]);
+    write_op_prefix_structural(@mutable writer, @mutable buffer[..], 10u64, 55u64, 84u64, |tags|::MULTIPLICITY_UNRESTRICTED);
+    require_ok(|enc|::encode_structural_leaf_copy(@mutable writer, @mutable buffer[..], 51u64, @empty_path));
+    write_op_suffix_none(@mutable writer, @mutable buffer[..]);
 
-    write_op_prefix_structural(@mutable writer, @mutable buf[..], 11u64, 56u64, 84u64, |tags|::MULTIPLICITY_UNRESTRICTED);
-    require_ok(|enc|::encode_structural_leaf_copy(@mutable writer, @mutable buf[..], 51u64, @proj_path));
-    write_op_suffix_none(@mutable writer, @mutable buf[..]);
+    write_op_prefix_structural(@mutable writer, @mutable buffer[..], 11u64, 56u64, 84u64, |tags|::MULTIPLICITY_UNRESTRICTED);
+    require_ok(|enc|::encode_structural_leaf_copy(@mutable writer, @mutable buffer[..], 51u64, @proj_path));
+    write_op_suffix_none(@mutable writer, @mutable buffer[..]);
 
     // Op 12: StructuralCaseLeafCopy (tag 85) with canonical case path
-    write_op_prefix_structural(@mutable writer, @mutable buf[..], 12u64, 57u64, 84u64, |tags|::MULTIPLICITY_UNRESTRICTED);
-    require_ok(|enc|::encode_structural_case_leaf_copy(@mutable writer, @mutable buf[..], 52u64, @canon_path[..]));
-    write_op_suffix_none(@mutable writer, @mutable buf[..]);
+    write_op_prefix_structural(@mutable writer, @mutable buffer[..], 12u64, 57u64, 84u64, |tags|::MULTIPLICITY_UNRESTRICTED);
+    require_ok(|enc|::encode_structural_case_leaf_copy(@mutable writer, @mutable buffer[..], 52u64, @canon_path[..]));
+    write_op_suffix_none(@mutable writer, @mutable buffer[..]);
 
     // Op 13: EstablishByteSequenceLiteral (tag 40)
     mutable quals: [u64; 1];
     quals[0] = 601u64;
-    write_op_prefix_unit(@mutable writer, @mutable buf[..], 13u64);
-    require_ok(|enc|::encode_establish_byte_sequence_literal(@mutable writer, @mutable buf[..], 58u64, "omega", @quals[..]));
-    write_op_suffix_none(@mutable writer, @mutable buf[..]);
+    write_op_prefix_unit(@mutable writer, @mutable buffer[..], 13u64);
+    require_ok(|enc|::encode_establish_byte_sequence_literal(@mutable writer, @mutable buffer[..], 58u64, "omega", @quals[..]));
+    write_op_suffix_none(@mutable writer, @mutable buffer[..]);
 
     // Ops 14..15: EstablishPrimitiveLocal (tag 117) without and with range obligation
-    write_op_prefix_structural(@mutable writer, @mutable buf[..], 14u64, 59u64, 85u64, |tags|::MULTIPLICITY_UNRESTRICTED);
-    require_ok(|enc|::encode_establish_primitive_local(@mutable writer, @mutable buf[..], 202u64, false, 0u64));
-    write_op_suffix_none(@mutable writer, @mutable buf[..]);
+    write_op_prefix_structural(@mutable writer, @mutable buffer[..], 14u64, 59u64, 85u64, |tags|::MULTIPLICITY_UNRESTRICTED);
+    require_ok(|enc|::encode_establish_primitive_local(@mutable writer, @mutable buffer[..], 202u64, false, 0u64));
+    write_op_suffix_none(@mutable writer, @mutable buffer[..]);
 
-    write_op_prefix_structural(@mutable writer, @mutable buf[..], 15u64, 60u64, 85u64, |tags|::MULTIPLICITY_UNRESTRICTED);
-    require_ok(|enc|::encode_establish_primitive_local(@mutable writer, @mutable buf[..], 202u64, true, 404u64));
-    write_op_suffix_none(@mutable writer, @mutable buf[..]);
+    write_op_prefix_structural(@mutable writer, @mutable buffer[..], 15u64, 60u64, 85u64, |tags|::MULTIPLICITY_UNRESTRICTED);
+    require_ok(|enc|::encode_establish_primitive_local(@mutable writer, @mutable buffer[..], 202u64, true, 404u64));
+    write_op_suffix_none(@mutable writer, @mutable buffer[..]);
 
     // Ops 16..17: PrimitiveScalarRead root (tag 62) and projected (tag 89)
-    write_op_prefix_scalar(@mutable writer, @mutable buf[..], 16u64, 216u64, u32_scalar_type());
-    require_ok(|enc|::encode_primitive_scalar_read(@mutable writer, @mutable buf[..], 59u64, @empty_path));
-    write_op_suffix_none(@mutable writer, @mutable buf[..]);
+    write_op_prefix_scalar(@mutable writer, @mutable buffer[..], 16u64, 216u64, u32_scalar_type());
+    require_ok(|enc|::encode_primitive_scalar_read(@mutable writer, @mutable buffer[..], 59u64, @empty_path));
+    write_op_suffix_none(@mutable writer, @mutable buffer[..]);
 
-    write_op_prefix_scalar(@mutable writer, @mutable buf[..], 17u64, 217u64, u32_scalar_type());
-    require_ok(|enc|::encode_primitive_scalar_read(@mutable writer, @mutable buf[..], 60u64, @proj_path));
-    write_op_suffix_none(@mutable writer, @mutable buf[..]);
+    write_op_prefix_scalar(@mutable writer, @mutable buffer[..], 17u64, 217u64, u32_scalar_type());
+    require_ok(|enc|::encode_primitive_scalar_read(@mutable writer, @mutable buffer[..], 60u64, @proj_path));
+    write_op_suffix_none(@mutable writer, @mutable buffer[..]);
 
     // Ops 18..20: WriteOnlyPrimitiveStore root (43), projected (90), restricted (116)
-    write_op_prefix_unit(@mutable writer, @mutable buf[..], 18u64);
-    require_ok(|enc|::encode_write_only_primitive_store(@mutable writer, @mutable buf[..], 59u64, @empty_path, 216u64, false, 0u64));
-    write_op_suffix_none(@mutable writer, @mutable buf[..]);
+    write_op_prefix_unit(@mutable writer, @mutable buffer[..], 18u64);
+    require_ok(|enc|::encode_write_only_primitive_store(@mutable writer, @mutable buffer[..], 59u64, @empty_path, 216u64, false, 0u64));
+    write_op_suffix_none(@mutable writer, @mutable buffer[..]);
 
-    write_op_prefix_unit(@mutable writer, @mutable buf[..], 19u64);
-    require_ok(|enc|::encode_write_only_primitive_store(@mutable writer, @mutable buf[..], 60u64, @proj_path, 217u64, false, 0u64));
-    write_op_suffix_none(@mutable writer, @mutable buf[..]);
+    write_op_prefix_unit(@mutable writer, @mutable buffer[..], 19u64);
+    require_ok(|enc|::encode_write_only_primitive_store(@mutable writer, @mutable buffer[..], 60u64, @proj_path, 217u64, false, 0u64));
+    write_op_suffix_none(@mutable writer, @mutable buffer[..]);
 
-    write_op_prefix_unit(@mutable writer, @mutable buf[..], 20u64);
-    require_ok(|enc|::encode_write_only_primitive_store(@mutable writer, @mutable buf[..], 60u64, @empty_path, 217u64, true, 405u64));
-    write_op_suffix_none(@mutable writer, @mutable buf[..]);
+    write_op_prefix_unit(@mutable writer, @mutable buffer[..], 20u64);
+    require_ok(|enc|::encode_write_only_primitive_store(@mutable writer, @mutable buffer[..], 60u64, @empty_path, 217u64, true, 405u64));
+    write_op_suffix_none(@mutable writer, @mutable buffer[..]);
 
     // Ops 21..22: ReleaseReference root (70) and projected (108)
-    write_op_prefix_unit(@mutable writer, @mutable buf[..], 21u64);
-    require_ok(|enc|::encode_release_reference(@mutable writer, @mutable buf[..], 59u64, @empty_path));
-    write_op_suffix_none(@mutable writer, @mutable buf[..]);
+    write_op_prefix_unit(@mutable writer, @mutable buffer[..], 21u64);
+    require_ok(|enc|::encode_release_reference(@mutable writer, @mutable buffer[..], 59u64, @empty_path));
+    write_op_suffix_none(@mutable writer, @mutable buffer[..]);
 
-    write_op_prefix_unit(@mutable writer, @mutable buf[..], 22u64);
-    require_ok(|enc|::encode_release_reference(@mutable writer, @mutable buf[..], 60u64, @proj_path));
-    write_op_suffix_none(@mutable writer, @mutable buf[..]);
+    write_op_prefix_unit(@mutable writer, @mutable buffer[..], 22u64);
+    require_ok(|enc|::encode_release_reference(@mutable writer, @mutable buffer[..], 60u64, @proj_path));
+    write_op_suffix_none(@mutable writer, @mutable buffer[..]);
 
     // Ops 23..26: EstablishElementView (tag 79, regions 0/1/2) and EstablishMutableElementView (tag 98, region 0)
     let reg_whole: |enc|::ElementViewRegionWire = |enc|::ElementViewRegionWire {
@@ -869,49 +869,49 @@ public machine test_structural_aggregate_field_ref_view_ops_roundtrip()
         obligation: 407u64
     };
 
-    write_op_prefix_unit(@mutable writer, @mutable buf[..], 23u64);
-    require_ok(|enc|::encode_establish_element_view(@mutable writer, @mutable buf[..], false, 61u64, @shared_arg, 86u64, @reg_whole));
-    write_op_suffix_none(@mutable writer, @mutable buf[..]);
+    write_op_prefix_unit(@mutable writer, @mutable buffer[..], 23u64);
+    require_ok(|enc|::encode_establish_element_view(@mutable writer, @mutable buffer[..], false, 61u64, @shared_arg, 86u64, @reg_whole));
+    write_op_suffix_none(@mutable writer, @mutable buffer[..]);
 
-    write_op_prefix_unit(@mutable writer, @mutable buf[..], 24u64);
-    require_ok(|enc|::encode_establish_element_view(@mutable writer, @mutable buf[..], false, 62u64, @shared_arg, 86u64, @reg_bytes));
-    write_op_suffix_none(@mutable writer, @mutable buf[..]);
+    write_op_prefix_unit(@mutable writer, @mutable buffer[..], 24u64);
+    require_ok(|enc|::encode_establish_element_view(@mutable writer, @mutable buffer[..], false, 62u64, @shared_arg, 86u64, @reg_bytes));
+    write_op_suffix_none(@mutable writer, @mutable buffer[..]);
 
-    write_op_prefix_unit(@mutable writer, @mutable buf[..], 25u64);
-    require_ok(|enc|::encode_establish_element_view(@mutable writer, @mutable buf[..], false, 63u64, @shared_arg, 86u64, @reg_repr));
-    write_op_suffix_none(@mutable writer, @mutable buf[..]);
+    write_op_prefix_unit(@mutable writer, @mutable buffer[..], 25u64);
+    require_ok(|enc|::encode_establish_element_view(@mutable writer, @mutable buffer[..], false, 63u64, @shared_arg, 86u64, @reg_repr));
+    write_op_suffix_none(@mutable writer, @mutable buffer[..]);
 
-    write_op_prefix_unit(@mutable writer, @mutable buf[..], 26u64);
-    require_ok(|enc|::encode_establish_element_view(@mutable writer, @mutable buf[..], true, 64u64, @mut_arg, 86u64, @reg_whole));
-    write_op_suffix_none(@mutable writer, @mutable buf[..]);
+    write_op_prefix_unit(@mutable writer, @mutable buffer[..], 26u64);
+    require_ok(|enc|::encode_establish_element_view(@mutable writer, @mutable buffer[..], true, 64u64, @mut_arg, 86u64, @reg_whole));
+    write_op_suffix_none(@mutable writer, @mutable buffer[..]);
 
     // Op 27: ElementViewWrite (tag 97)
-    write_op_prefix_unit(@mutable writer, @mutable buf[..], 27u64);
-    require_ok(|enc|::encode_element_view_write(@mutable writer, @mutable buf[..], @mut_arg, @proj_path, 201u64, 202u64, 216u64, 408u64));
-    write_op_suffix_none(@mutable writer, @mutable buf[..]);
+    write_op_prefix_unit(@mutable writer, @mutable buffer[..], 27u64);
+    require_ok(|enc|::encode_element_view_write(@mutable writer, @mutable buffer[..], @mut_arg, @proj_path, 201u64, 202u64, 216u64, 408u64));
+    write_op_suffix_none(@mutable writer, @mutable buffer[..]);
 
     // Ops 28..29: ByteSequenceSubslice (tag 113) and ElementViewSubslice (tag 114)
-    write_op_prefix_structural(@mutable writer, @mutable buf[..], 28u64, 65u64, 87u64, |tags|::MULTIPLICITY_AFFINE);
-    require_ok(|enc|::encode_subslice(@mutable writer, @mutable buf[..], false, @shared_arg, 201u64, 202u64, 216u64, 409u64));
-    write_op_suffix_none(@mutable writer, @mutable buf[..]);
+    write_op_prefix_structural(@mutable writer, @mutable buffer[..], 28u64, 65u64, 87u64, |tags|::MULTIPLICITY_AFFINE);
+    require_ok(|enc|::encode_subslice(@mutable writer, @mutable buffer[..], false, @shared_arg, 201u64, 202u64, 216u64, 409u64));
+    write_op_suffix_none(@mutable writer, @mutable buffer[..]);
 
-    write_op_prefix_structural(@mutable writer, @mutable buf[..], 29u64, 66u64, 88u64, |tags|::MULTIPLICITY_AFFINE);
-    require_ok(|enc|::encode_subslice(@mutable writer, @mutable buf[..], true, @shared_arg, 201u64, 202u64, 216u64, 410u64));
-    write_op_suffix_none(@mutable writer, @mutable buf[..]);
+    write_op_prefix_structural(@mutable writer, @mutable buffer[..], 29u64, 66u64, 88u64, |tags|::MULTIPLICITY_AFFINE);
+    require_ok(|enc|::encode_subslice(@mutable writer, @mutable buffer[..], true, @shared_arg, 201u64, 202u64, 216u64, 410u64));
+    write_op_suffix_none(@mutable writer, @mutable buffer[..]);
 
     // Op 30: EstablishZeroedStructural (tag 94)
-    write_op_prefix_structural(@mutable writer, @mutable buf[..], 30u64, 67u64, 89u64, |tags|::MULTIPLICITY_UNRESTRICTED);
+    write_op_prefix_structural(@mutable writer, @mutable buffer[..], 30u64, 67u64, 89u64, |tags|::MULTIPLICITY_UNRESTRICTED);
     let zeroed_start: u64 = writer.offset;
-    require_ok(|enc|::encode_establish_zeroed_structural(@mutable writer, @mutable buf[..]));
-    require_delta_and_tag(@buf[..], zeroed_start, writer.offset, 1u64, |enc|::OP_ESTABLISH_ZEROED_STRUCTURAL);
-    write_op_suffix_none(@mutable writer, @mutable buf[..]);
+    require_ok(|enc|::encode_establish_zeroed_structural(@mutable writer, @mutable buffer[..]));
+    require_delta_and_tag(@buffer[..], zeroed_start, writer.offset, 1u64, |enc|::OP_ESTABLISH_ZEROED_STRUCTURAL);
+    write_op_suffix_none(@mutable writer, @mutable buffer[..]);
 
     // Op 31: EstablishStructuralLocal (tag 103)
-    write_op_prefix_structural(@mutable writer, @mutable buf[..], 31u64, 68u64, 90u64, |tags|::MULTIPLICITY_AFFINE);
+    write_op_prefix_structural(@mutable writer, @mutable buffer[..], 31u64, 68u64, 90u64, |tags|::MULTIPLICITY_AFFINE);
     let local_start: u64 = writer.offset;
-    require_ok(|enc|::encode_establish_structural_local(@mutable writer, @mutable buf[..]));
-    require_delta_and_tag(@buf[..], local_start, writer.offset, 1u64, |enc|::OP_ESTABLISH_STRUCTURAL_LOCAL);
-    write_op_suffix_none(@mutable writer, @mutable buf[..]);
+    require_ok(|enc|::encode_establish_structural_local(@mutable writer, @mutable buffer[..]));
+    require_delta_and_tag(@buffer[..], local_start, writer.offset, 1u64, |enc|::OP_ESTABLISH_STRUCTURAL_LOCAL);
+    write_op_suffix_none(@mutable writer, @mutable buffer[..]);
 
     // Ops 32..33: MoveStructuralValue (tag 124) with root and projected structural argument
     mutable owned_root_arg: |operands|::StructuralArgument;
@@ -924,28 +924,28 @@ public machine test_structural_aggregate_field_ref_view_ops_roundtrip()
     owned_proj_arg.access = |tags|::ACCESS_OWNED;
     owned_proj_arg.path = proj_path;
 
-    write_op_prefix_structural(@mutable writer, @mutable buf[..], 32u64, 69u64, 89u64, |tags|::MULTIPLICITY_UNRESTRICTED);
+    write_op_prefix_structural(@mutable writer, @mutable buffer[..], 32u64, 69u64, 89u64, |tags|::MULTIPLICITY_UNRESTRICTED);
     let mv_root_start: u64 = writer.offset;
-    require_ok(|enc|::encode_move_structural_value(@mutable writer, @mutable buf[..], @owned_root_arg));
+    require_ok(|enc|::encode_move_structural_value(@mutable writer, @mutable buffer[..], @owned_root_arg));
     // tag(1) + place(8) + access(1) + empty path count(4) = 14 bytes
-    require_delta_and_tag(@buf[..], mv_root_start, writer.offset, 14u64, |enc|::OP_MOVE_STRUCTURAL_VALUE);
-    write_op_suffix_none(@mutable writer, @mutable buf[..]);
+    require_delta_and_tag(@buffer[..], mv_root_start, writer.offset, 14u64, |enc|::OP_MOVE_STRUCTURAL_VALUE);
+    write_op_suffix_none(@mutable writer, @mutable buffer[..]);
 
-    write_op_prefix_structural(@mutable writer, @mutable buf[..], 33u64, 70u64, 90u64, |tags|::MULTIPLICITY_AFFINE);
+    write_op_prefix_structural(@mutable writer, @mutable buffer[..], 33u64, 70u64, 90u64, |tags|::MULTIPLICITY_AFFINE);
     let mv_proj_start: u64 = writer.offset;
-    require_ok(|enc|::encode_move_structural_value(@mutable writer, @mutable buf[..], @owned_proj_arg));
+    require_ok(|enc|::encode_move_structural_value(@mutable writer, @mutable buffer[..], @owned_proj_arg));
     // tag(1) + place(8) + access(1) + path count(4) + field seg(5) + runtime index seg(17) = 36 bytes
-    require_delta_and_tag(@buf[..], mv_proj_start, writer.offset, 36u64, |enc|::OP_MOVE_STRUCTURAL_VALUE);
-    write_op_suffix_none(@mutable writer, @mutable buf[..]);
+    require_delta_and_tag(@buffer[..], mv_proj_start, writer.offset, 36u64, |enc|::OP_MOVE_STRUCTURAL_VALUE);
+    write_op_suffix_none(@mutable writer, @mutable buffer[..]);
 
-    write_op_prefix_scalar(@mutable writer, @mutable buf[..], 34u64, 234u64, bool_scalar_type());
+    write_op_prefix_scalar(@mutable writer, @mutable buffer[..], 34u64, 234u64, bool_scalar_type());
     let membership_start: u64 = writer.offset;
-    require_ok(|enc|::encode_structural_case_membership(@mutable writer, @mutable buf[..], 51u64, @proj_path, 31u64));
-    require_delta_and_tag(@buf[..], membership_start, writer.offset, 43u64, |enc|::OP_STRUCTURAL_CASE_MEMBERSHIP);
-    write_op_suffix_none(@mutable writer, @mutable buf[..]);
+    require_ok(|enc|::encode_structural_case_membership(@mutable writer, @mutable buffer[..], 51u64, @proj_path, 31u64));
+    require_delta_and_tag(@buffer[..], membership_start, writer.offset, 43u64, |enc|::OP_STRUCTURAL_CASE_MEMBERSHIP);
+    write_op_suffix_none(@mutable writer, @mutable buffer[..]);
 
-    let body_end: u64 = write_block_return_unit_and_sentinel(@mutable writer, @mutable buf[..], 102u64);
-    verify_decoded_machine_body(@buf[..], body_end, 13u64, 1u64, 34u64);
+    let body_end: u64 = write_block_return_unit_and_sentinel(@mutable writer, @mutable buffer[..], 102u64);
+    verify_decoded_machine_body(@buffer[..], body_end, 13u64, 1u64, 34u64);
 }
 
 // ============================================================================
@@ -955,129 +955,129 @@ public machine test_structural_aggregate_field_ref_view_ops_roundtrip()
 public machine test_shared_byte_field_store_keeps_the_parent_path_and_source_place()
     satisfies StructuralOperationEncodeTests::run
     crashes? Trap {
-    mutable buf: [u8; 256];
+    mutable buffer: [u8; 256];
     mutable writer: |wire|::WireWriter = |wire|::writer_new();
     mutable path: |places|::StructuralPathList;
-    fill_bytes(@mutable buf[..], 165, 0);
-    require_true(|enc|::encode_byte_view_field_store(@mutable writer, @mutable buf[..], 7, @path, 3, 7) == |codec|::CODEC_ERR_MALFORMED_STRUCTURAL);
-    require_true(|enc|::encode_byte_view_field_store(@mutable writer, @mutable buf[..], 7, @path, 0, 8) == |codec|::CODEC_ERR_ZERO_IDENTITY);
-    require_true(|enc|::encode_byte_view_field_store(@mutable writer, @mutable buf[..], 7, @path, 3, 0) == |codec|::CODEC_ERR_ZERO_IDENTITY);
-    require_true(|enc|::encode_byte_view_field_store(@mutable writer, @mutable buf[..28], 7, @path, 3, 8) == |codec|::CODEC_ERR_UNEXPECTED_END);
-    require_true(writer.offset == 0 && all_bytes_equal(@buf[..], 165, 0));
+    fill_bytes(@mutable buffer[..], 165, 0);
+    require_true(|enc|::encode_byte_view_field_store(@mutable writer, @mutable buffer[..], 7, @path, 3, 7) == |codec|::CODEC_ERR_MALFORMED_STRUCTURAL);
+    require_true(|enc|::encode_byte_view_field_store(@mutable writer, @mutable buffer[..], 7, @path, 0, 8) == |codec|::CODEC_ERR_ZERO_IDENTITY);
+    require_true(|enc|::encode_byte_view_field_store(@mutable writer, @mutable buffer[..], 7, @path, 3, 0) == |codec|::CODEC_ERR_ZERO_IDENTITY);
+    require_true(|enc|::encode_byte_view_field_store(@mutable writer, @mutable buffer[..28], 7, @path, 3, 8) == |codec|::CODEC_ERR_UNEXPECTED_END);
+    require_true(writer.offset == 0 && all_bytes_equal(@buffer[..], 165, 0));
 
-    write_machine_and_entry_block_header(@mutable writer, @mutable buf[..], 15, 1, 2);
-    write_op_prefix_unit(@mutable writer, @mutable buf[..], 1);
+    write_machine_and_entry_block_header(@mutable writer, @mutable buffer[..], 15, 1, 2);
+    write_op_prefix_unit(@mutable writer, @mutable buffer[..], 1);
     let direct: u64 = writer.offset;
-    require_ok(|enc|::encode_byte_view_field_store(@mutable writer, @mutable buf[..], 7, @path, 3, 8));
-    require_delta_and_tag(@buf[..], direct, writer.offset, 29, 100);
-    write_op_suffix_none(@mutable writer, @mutable buf[..]);
+    require_ok(|enc|::encode_byte_view_field_store(@mutable writer, @mutable buffer[..], 7, @path, 3, 8));
+    require_delta_and_tag(@buffer[..], direct, writer.offset, 29, 100);
+    write_op_suffix_none(@mutable writer, @mutable buffer[..]);
 
     path.len = 1;
     path.segments[0].tag = |places|::SEG_FIELD;
     path.segments[0].field_index = 4;
-    write_op_prefix_unit(@mutable writer, @mutable buf[..], 2);
+    write_op_prefix_unit(@mutable writer, @mutable buffer[..], 2);
     let nested: u64 = writer.offset;
-    require_ok(|enc|::encode_byte_view_field_store(@mutable writer, @mutable buf[..], 7, @path, 2, 9));
+    require_ok(|enc|::encode_byte_view_field_store(@mutable writer, @mutable buffer[..], 7, @path, 2, 9));
     let finish: u64 = writer.offset;
-    require_delta_and_tag(@buf[..], nested, finish, 34, 100);
+    require_delta_and_tag(@buffer[..], nested, finish, 34, 100);
     require_true(finish >= 16);
     mutable reader: |wire|::WireReader = |wire|::WireReader { offset: finish -| 16 };
-    require_true(|wire|::read_id(@mutable reader, @buf[..]).value == 2);
-    require_true(|wire|::read_id(@mutable reader, @buf[..]).value == 9);
-    write_op_suffix_none(@mutable writer, @mutable buf[..]);
-    let end: u64 = write_block_return_unit_and_sentinel(@mutable writer, @mutable buf[..], 103);
-    verify_decoded_machine_body(@buf[..], end, 15, 1, 2);
+    require_true(|wire|::read_id(@mutable reader, @buffer[..]).value == 2);
+    require_true(|wire|::read_id(@mutable reader, @buffer[..]).value == 9);
+    write_op_suffix_none(@mutable writer, @mutable buffer[..]);
+    let end: u64 = write_block_return_unit_and_sentinel(@mutable writer, @mutable buffer[..], 103);
+    verify_decoded_machine_body(@buffer[..], end, 15, 1, 2);
 }
 
 public machine test_collection_lengths_retain_the_structural_argument()
     satisfies StructuralOperationEncodeTests::run
     crashes? Trap {
-    mutable buf: [u8; 640];
+    mutable buffer: [u8; 640];
     mutable writer: |wire|::WireWriter = |wire|::writer_new();
     mutable result: |places|::ScalarTypeWire = u32_scalar_type();
     result.width_bits = 64u16;
     mutable source: |operands|::StructuralArgument;
     source.place = 7;
     source.access = |tags|::ACCESS_SHARED_BORROW;
-    write_machine_and_entry_block_header(@mutable writer, @mutable buf[..], 14, 1, 7);
-    write_op_prefix_scalar(@mutable writer, @mutable buf[..], 1, 201, result);
+    write_machine_and_entry_block_header(@mutable writer, @mutable buffer[..], 14, 1, 7);
+    write_op_prefix_scalar(@mutable writer, @mutable buffer[..], 1, 201, result);
     let array_start: u64 = writer.offset;
-    require_ok(|enc|::encode_structural_measure(@mutable writer, @mutable buf[..], |enc|::OP_FIXED_ARRAY_LENGTH, @source));
-    require_delta_and_tag(@buf[..], array_start, writer.offset, 14, 147u8);
-    write_op_suffix_none(@mutable writer, @mutable buf[..]);
+    require_ok(|enc|::encode_structural_measure(@mutable writer, @mutable buffer[..], |enc|::OP_FIXED_ARRAY_LENGTH, @source));
+    require_delta_and_tag(@buffer[..], array_start, writer.offset, 14, 147u8);
+    write_op_suffix_none(@mutable writer, @mutable buffer[..]);
 
     source.path.len = 1;
     source.path.segments[0].tag = |places|::SEG_FIELD;
     source.path.segments[0].field_index = 4;
-    write_op_prefix_scalar(@mutable writer, @mutable buf[..], 2, 202, result);
+    write_op_prefix_scalar(@mutable writer, @mutable buffer[..], 2, 202, result);
     let view_start: u64 = writer.offset;
-    require_ok(|enc|::encode_structural_measure(@mutable writer, @mutable buf[..], |enc|::OP_ELEMENT_VIEW_LENGTH, @source));
-    require_delta_and_tag(@buf[..], view_start, writer.offset, 19, 112u8);
-    write_op_suffix_none(@mutable writer, @mutable buf[..]);
+    require_ok(|enc|::encode_structural_measure(@mutable writer, @mutable buffer[..], |enc|::OP_ELEMENT_VIEW_LENGTH, @source));
+    require_delta_and_tag(@buffer[..], view_start, writer.offset, 19, 112u8);
+    write_op_suffix_none(@mutable writer, @mutable buffer[..]);
 
     source.path.len = 2;
     source.path.segments[1].tag = |places|::SEG_FIXED_INDEX;
     source.path.segments[1].u64_a = 2;
-    write_op_prefix_scalar(@mutable writer, @mutable buf[..], 3, 203, result);
+    write_op_prefix_scalar(@mutable writer, @mutable buffer[..], 3, 203, result);
     let bytes_start: u64 = writer.offset;
-    require_ok(|enc|::encode_structural_measure(@mutable writer, @mutable buf[..], |enc|::OP_BYTE_SEQUENCE_LENGTH, @source));
-    require_delta_and_tag(@buf[..], bytes_start, writer.offset, 28, 115u8);
-    write_op_suffix_none(@mutable writer, @mutable buf[..]);
+    require_ok(|enc|::encode_structural_measure(@mutable writer, @mutable buffer[..], |enc|::OP_BYTE_SEQUENCE_LENGTH, @source));
+    require_delta_and_tag(@buffer[..], bytes_start, writer.offset, 28, 115u8);
+    write_op_suffix_none(@mutable writer, @mutable buffer[..]);
 
-    write_op_prefix_scalar(@mutable writer, @mutable buf[..], 4, 204, result);
+    write_op_prefix_scalar(@mutable writer, @mutable buffer[..], 4, 204, result);
     let alignment_start: u64 = writer.offset;
-    require_ok(|enc|::encode_structural_measure(@mutable writer, @mutable buf[..], |enc|::OP_STORAGE_ALIGNMENT, @source));
-    require_delta_and_tag(@buf[..], alignment_start, writer.offset, 28, 141u8);
-    write_op_suffix_none(@mutable writer, @mutable buf[..]);
+    require_ok(|enc|::encode_structural_measure(@mutable writer, @mutable buffer[..], |enc|::OP_STORAGE_ALIGNMENT, @source));
+    require_delta_and_tag(@buffer[..], alignment_start, writer.offset, 28, 141u8);
+    write_op_suffix_none(@mutable writer, @mutable buffer[..]);
 
     result.width_bits = 8u16;
-    write_op_prefix_scalar(@mutable writer, @mutable buf[..], 5, 205, result);
+    write_op_prefix_scalar(@mutable writer, @mutable buffer[..], 5, 205, result);
     let read_start: u64 = writer.offset;
-    require_ok(|enc|::encode_byte_sequence_read(@mutable writer, @mutable buf[..], @source, 201, 203, 307));
-    require_delta_and_tag(@buf[..], read_start, writer.offset, 52, 151u8);
+    require_ok(|enc|::encode_byte_sequence_read(@mutable writer, @mutable buffer[..], @source, 201, 203, 307));
+    require_delta_and_tag(@buffer[..], read_start, writer.offset, 52, 151u8);
     let end_read: u64 = writer.offset;
     match end_read >= 24 {
         true -> {
             mutable reader: |wire|::WireReader = |wire|::WireReader { offset: end_read - 24 };
-            require_true(|wire|::read_id(@mutable reader, @buf[..]).value == 201);
-            require_true(|wire|::read_id(@mutable reader, @buf[..]).value == 203);
-            require_true(|wire|::read_id(@mutable reader, @buf[..]).value == 307);
+            require_true(|wire|::read_id(@mutable reader, @buffer[..]).value == 201);
+            require_true(|wire|::read_id(@mutable reader, @buffer[..]).value == 203);
+            require_true(|wire|::read_id(@mutable reader, @buffer[..]).value == 307);
         },
         false -> {
             crash Trap;
         }
     };
-    write_op_suffix_none(@mutable writer, @mutable buf[..]);
-    write_op_prefix_scalar(@mutable writer, @mutable buf[..], 6, 206, bool_scalar_type());
+    write_op_suffix_none(@mutable writer, @mutable buffer[..]);
+    write_op_prefix_scalar(@mutable writer, @mutable buffer[..], 6, 206, bool_scalar_type());
     let predicate: u64 = writer.offset;
-    require_ok(|enc|::encode_byte_sequence_predicate(@mutable writer, @mutable buf[..], @source, 203, 4));
-    require_delta_and_tag(@buf[..], predicate, writer.offset, 38, 104);
-    match writer.offset <= buf.length && writer.offset >= 38 {
+    require_ok(|enc|::encode_byte_sequence_predicate(@mutable writer, @mutable buffer[..], @source, 203, 4));
+    require_delta_and_tag(@buffer[..], predicate, writer.offset, 38, 104);
+    match writer.offset <= buffer.length && writer.offset >= 38 {
         true -> {
             let last: u64 = writer.offset - 1;
-            require_true(buf[last - 36] == 2 && buf[last] == 4);
+            require_true(buffer[last - 36] == 2 && buffer[last] == 4);
             mutable id: |wire|::WireReader = |wire|::WireReader { offset: last - 8 };
-            require_true(|wire|::read_id(@mutable id, @buf[..]).value == 203);
+            require_true(|wire|::read_id(@mutable id, @buffer[..]).value == 203);
         },
         false -> {
             crash Trap;
         }
     };
-    write_op_suffix_none(@mutable writer, @mutable buf[..]);
+    write_op_suffix_none(@mutable writer, @mutable buffer[..]);
 
     source.access = |tags|::ACCESS_MUTABLE_BORROW;
-    write_op_prefix_unit(@mutable writer, @mutable buf[..], 7);
+    write_op_prefix_unit(@mutable writer, @mutable buffer[..], 7);
     let write_start: u64 = writer.offset;
-    require_ok(|enc|::encode_byte_sequence_write(@mutable writer, @mutable buf[..], @source, 201, 205, 203, 308));
-    require_delta_and_tag(@buf[..], write_start, writer.offset, 60, 152u8);
+    require_ok(|enc|::encode_byte_sequence_write(@mutable writer, @mutable buffer[..], @source, 201, 205, 203, 308));
+    require_delta_and_tag(@buffer[..], write_start, writer.offset, 60, 152u8);
     mutable ids: |wire|::WireReader = |wire|::WireReader { offset: writer.offset -| 32 };
-    require_true(|wire|::read_id(@mutable ids, @buf[..]).value == 201);
-    require_true(|wire|::read_id(@mutable ids, @buf[..]).value == 205);
-    require_true(|wire|::read_id(@mutable ids, @buf[..]).value == 203);
-    require_true(|wire|::read_id(@mutable ids, @buf[..]).value == 308);
-    write_op_suffix_none(@mutable writer, @mutable buf[..]);
-    let end: u64 = write_block_return_unit_and_sentinel(@mutable writer, @mutable buf[..], 103);
-    verify_decoded_machine_body(@buf[..], end, 14, 1, 7);
+    require_true(|wire|::read_id(@mutable ids, @buffer[..]).value == 201);
+    require_true(|wire|::read_id(@mutable ids, @buffer[..]).value == 205);
+    require_true(|wire|::read_id(@mutable ids, @buffer[..]).value == 203);
+    require_true(|wire|::read_id(@mutable ids, @buffer[..]).value == 308);
+    write_op_suffix_none(@mutable writer, @mutable buffer[..]);
+    let end: u64 = write_block_return_unit_and_sentinel(@mutable writer, @mutable buffer[..], 103);
+    verify_decoded_machine_body(@buffer[..], end, 14, 1, 7);
 }
 
 // ============================================================================
@@ -1087,8 +1087,8 @@ public machine test_collection_lengths_retain_the_structural_argument()
 public machine test_encoder_refusals_zero_partial_writes()
     satisfies StructuralOperationEncodeTests::run
     crashes? Trap {
-    mutable buf: [u8; 128];
-    fill_bytes(@mutable buf[..], 165u8, 0u64);
+    mutable buffer: [u8; 128];
+    fill_bytes(@mutable buffer[..], 165u8, 0u64);
 
     mutable valid_ids: [u64; 1];
     valid_ids[0] = 7u64;
@@ -1149,19 +1149,27 @@ public machine test_encoder_refusals_zero_partial_writes()
     mutable writer: |wire|::WireWriter = |wire|::WireWriter { offset: 3u64, role: |wire|::ROLE_CLOSED_PUBLICATION };
 
     // --- Group 1: Call refusals ---
-    require_true(|enc|::encode_boundary_call(@mutable writer, @mutable buf[..], 0u64, @valid_ids[..], @valid_args[..], @valid_transfer[..], @valid_ids[..]) == |codec|::CODEC_ERR_ZERO_IDENTITY);
-    require_true(|enc|::encode_boundary_call(@mutable writer, @mutable buf[..], 9u64, @zero_ids[..], @valid_args[..], @valid_transfer[..], @valid_ids[..]) == |codec|::CODEC_ERR_ZERO_IDENTITY);
-    require_true(|enc|::encode_boundary_call(@mutable writer, @mutable buf[..], 9u64, @valid_ids[..], @bad_access_args[..], @valid_transfer[..], @valid_ids[..]) == |codec|::CODEC_ERR_INVALID_TAG);
-    require_true(|enc|::encode_boundary_call(@mutable writer, @mutable buf[..], 9u64, @valid_ids[..], @valid_args[..], @zero_transfer[..], @valid_ids[..]) == |codec|::CODEC_ERR_ZERO_IDENTITY);
+    require_true(|enc|::encode_boundary_call(@mutable writer, @mutable buffer[..], 0u64, @valid_ids[..], @valid_args[..], @valid_transfer[..], @valid_ids[..]) == |codec|::CODEC_ERR_ZERO_IDENTITY);
+    require_true(|enc|::encode_boundary_call(@mutable writer, @mutable buffer[..], 9u64, @zero_ids[..], @valid_args[..], @valid_transfer[..], @valid_ids[..]) == |codec|::CODEC_ERR_ZERO_IDENTITY);
+    require_true(|enc|::encode_boundary_call(
+        @mutable writer,
+        @mutable buffer[..],
+        9u64,
+        @valid_ids[..],
+        @bad_access_args[..],
+        @valid_transfer[..],
+        @valid_ids[..]
+    ) == |codec|::CODEC_ERR_INVALID_TAG);
+    require_true(|enc|::encode_boundary_call(@mutable writer, @mutable buffer[..], 9u64, @valid_ids[..], @valid_args[..], @zero_transfer[..], @valid_ids[..]) == |codec|::CODEC_ERR_ZERO_IDENTITY);
     // Truncated buffer for BoundaryCall: exact size is 9 + 12 + 17 + 20 + 12 = 70 bytes -> slice of length 3 + 69 = 72 refuses.
-    require_true(|enc|::encode_boundary_call(@mutable writer, @mutable buf[..72], 9u64, @valid_ids[..], @valid_args[..], @valid_transfer[..], @valid_ids[..]) == |codec|::CODEC_ERR_UNEXPECTED_END);
+    require_true(|enc|::encode_boundary_call(@mutable writer, @mutable buffer[..72], 9u64, @valid_ids[..], @valid_args[..], @valid_transfer[..], @valid_ids[..]) == |codec|::CODEC_ERR_UNEXPECTED_END);
 
-    require_true(|enc|::encode_call_scalar(@mutable writer, @mutable buf[..], 0u64, @valid_ids[..], @valid_ids[..], @good_causes[..]) == |codec|::CODEC_ERR_ZERO_IDENTITY);
-    require_true(|enc|::encode_call_scalar(@mutable writer, @mutable buf[..], 9u64, @valid_ids[..], @valid_ids[..], @bad_causes_order[..]) == |codec|::CODEC_ERR_NON_CANONICAL_ORDER);
-    require_true(|enc|::encode_call_scalar(@mutable writer, @mutable buf[..], 9u64, @valid_ids[..], @valid_ids[..], @bad_causes_tag[..]) == |codec|::CODEC_ERR_INVALID_TAG);
+    require_true(|enc|::encode_call_scalar(@mutable writer, @mutable buffer[..], 0u64, @valid_ids[..], @valid_ids[..], @good_causes[..]) == |codec|::CODEC_ERR_ZERO_IDENTITY);
+    require_true(|enc|::encode_call_scalar(@mutable writer, @mutable buffer[..], 9u64, @valid_ids[..], @valid_ids[..], @bad_causes_order[..]) == |codec|::CODEC_ERR_NON_CANONICAL_ORDER);
+    require_true(|enc|::encode_call_scalar(@mutable writer, @mutable buffer[..], 9u64, @valid_ids[..], @valid_ids[..], @bad_causes_tag[..]) == |codec|::CODEC_ERR_INVALID_TAG);
     require_true(|enc|::encode_call_unit(
         @mutable writer,
-        @mutable buf[..40],
+        @mutable buffer[..40],
         9u64,
         @valid_ids[..],
         @valid_args[..],
@@ -1171,7 +1179,7 @@ public machine test_encoder_refusals_zero_partial_writes()
     ) == |codec|::CODEC_ERR_UNEXPECTED_END);
     require_true(|enc|::encode_call_structural(
         @mutable writer,
-        @mutable buf[..20],
+        @mutable buffer[..20],
         9u64,
         @valid_args[..],
         @valid_transfer[..],
@@ -1180,7 +1188,7 @@ public machine test_encoder_refusals_zero_partial_writes()
     ) == |codec|::CODEC_ERR_UNEXPECTED_END);
     require_true(|enc|::encode_call_structural_with_scalars(
         @mutable writer,
-        @mutable buf[..40],
+        @mutable buffer[..40],
         9u64,
         @valid_ids[..],
         @valid_args[..],
@@ -1190,57 +1198,69 @@ public machine test_encoder_refusals_zero_partial_writes()
     ) == |codec|::CODEC_ERR_UNEXPECTED_END);
 
     // --- Group 2: Safety / Float / Trapping / Bit refusals ---
-    require_true(|enc|::encode_integer_exact_cast(@mutable writer, @mutable buf[..], 0u64, 2u64) == |codec|::CODEC_ERR_ZERO_IDENTITY);
-    require_true(|enc|::encode_integer_exact_cast(@mutable writer, @mutable buf[..19], 1u64, 2u64) == |codec|::CODEC_ERR_UNEXPECTED_END);
-    require_true(|enc|::encode_safety_binary_integer_op(@mutable writer, @mutable buf[..], 21u8, 1u64, 2u64, 3u64) == |codec|::CODEC_ERR_INVALID_TAG);
-    require_true(|enc|::encode_safety_binary_integer_op(@mutable writer, @mutable buf[..], 33u8, 1u64, 2u64, 3u64) == |codec|::CODEC_ERR_INVALID_TAG);
-    require_true(|enc|::encode_safety_binary_integer_op(@mutable writer, @mutable buf[..], 24u8, 1u64, 0u64, 3u64) == |codec|::CODEC_ERR_ZERO_IDENTITY);
-    require_true(|enc|::encode_safety_binary_integer_op(@mutable writer, @mutable buf[..27], 24u8, 1u64, 2u64, 3u64) == |codec|::CODEC_ERR_UNEXPECTED_END);
+    require_true(|enc|::encode_integer_exact_cast(@mutable writer, @mutable buffer[..], 0u64, 2u64) == |codec|::CODEC_ERR_ZERO_IDENTITY);
+    require_true(|enc|::encode_integer_exact_cast(@mutable writer, @mutable buffer[..19], 1u64, 2u64) == |codec|::CODEC_ERR_UNEXPECTED_END);
+    require_true(|enc|::encode_safety_binary_integer_op(@mutable writer, @mutable buffer[..], 21u8, 1u64, 2u64, 3u64) == |codec|::CODEC_ERR_INVALID_TAG);
+    require_true(|enc|::encode_safety_binary_integer_op(@mutable writer, @mutable buffer[..], 33u8, 1u64, 2u64, 3u64) == |codec|::CODEC_ERR_INVALID_TAG);
+    require_true(|enc|::encode_safety_binary_integer_op(@mutable writer, @mutable buffer[..], 24u8, 1u64, 0u64, 3u64) == |codec|::CODEC_ERR_ZERO_IDENTITY);
+    require_true(|enc|::encode_safety_binary_integer_op(@mutable writer, @mutable buffer[..27], 24u8, 1u64, 2u64, 3u64) == |codec|::CODEC_ERR_UNEXPECTED_END);
 
-    require_true(|enc|::encode_ieee_float_constant(@mutable writer, @mutable buf[..], |enc|::FloatConstantWire { format: 3u8, bits32: 0u32, bits64: 0u64 }) == |codec|::CODEC_ERR_INVALID_TAG);
+    require_true(|enc|::encode_ieee_float_constant(@mutable writer, @mutable buffer[..], |enc|::FloatConstantWire { format: 3u8, bits32: 0u32, bits64: 0u64 }) == |codec|::CODEC_ERR_INVALID_TAG);
     require_true(|enc|::encode_ieee_float_constant(
         @mutable writer,
-        @mutable buf[..8],
+        @mutable buffer[..8],
         |enc|::FloatConstantWire { format: |places|::FLOAT_BINARY32, bits32: 1u32, bits64: 0u64 }
     ) == |codec|::CODEC_ERR_UNEXPECTED_END);
     require_true(|enc|::encode_ieee_float_constant(
         @mutable writer,
-        @mutable buf[..12],
+        @mutable buffer[..12],
         |enc|::FloatConstantWire { format: |places|::FLOAT_BINARY64, bits32: 0u32, bits64: 1u64 }
     ) == |codec|::CODEC_ERR_UNEXPECTED_END);
 
-    require_true(|enc|::encode_ieee_float_compare(@mutable writer, @mutable buf[..], 6u8, 1u64, 2u64) == |codec|::CODEC_ERR_INVALID_TAG);
-    require_true(|enc|::encode_ieee_float_compare(@mutable writer, @mutable buf[..], 0u8, 1u64, 0u64) == |codec|::CODEC_ERR_ZERO_IDENTITY);
-    require_true(|enc|::encode_ieee_float_compare(@mutable writer, @mutable buf[..20], 0u8, 1u64, 2u64) == |codec|::CODEC_ERR_UNEXPECTED_END);
+    require_true(|enc|::encode_ieee_float_compare(@mutable writer, @mutable buffer[..], 6u8, 1u64, 2u64) == |codec|::CODEC_ERR_INVALID_TAG);
+    require_true(|enc|::encode_ieee_float_compare(@mutable writer, @mutable buffer[..], 0u8, 1u64, 0u64) == |codec|::CODEC_ERR_ZERO_IDENTITY);
+    require_true(|enc|::encode_ieee_float_compare(@mutable writer, @mutable buffer[..20], 0u8, 1u64, 2u64) == |codec|::CODEC_ERR_UNEXPECTED_END);
 
-    require_true(|enc|::encode_float_result_policy(@mutable writer, @mutable buf[..], |enc|::FloatPolicyWire { policy: 2u8, raw_result: 1u64, eligible: 2u64 }) == |codec|::CODEC_ERR_INVALID_TAG);
-    require_true(|enc|::encode_float_result_policy(@mutable writer, @mutable buf[..], |enc|::FloatPolicyWire { policy: 4u8, raw_result: 1u64, eligible: 0u64 }) == |codec|::CODEC_ERR_ZERO_IDENTITY);
     require_true(|enc|::encode_float_result_policy(
         @mutable writer,
-        @mutable buf[..12],
+        @mutable buffer[..],
+        |enc|::FloatPolicyWire { policy: 2u8, raw_result: 1u64, eligible: 2u64 }
+    ) == |codec|::CODEC_ERR_INVALID_TAG);
+    require_true(|enc|::encode_float_result_policy(
+        @mutable writer,
+        @mutable buffer[..],
+        |enc|::FloatPolicyWire { policy: 4u8, raw_result: 1u64, eligible: 0u64 }
+    ) == |codec|::CODEC_ERR_ZERO_IDENTITY);
+    require_true(|enc|::encode_float_result_policy(
+        @mutable writer,
+        @mutable buffer[..12],
         |enc|::FloatPolicyWire { policy: 1u8, raw_result: 1u64, eligible: 0u64 }
     ) == |codec|::CODEC_ERR_UNEXPECTED_END);
 
-    require_true(|enc|::encode_trapping_integer(@mutable writer, @mutable buf[..], |enc|::TrappingIntegerWire { primitive: 0u8, first: 1u64, second: 2u64 }) == |codec|::CODEC_ERR_INVALID_TAG);
-    require_true(|enc|::encode_trapping_integer(@mutable writer, @mutable buf[..], |enc|::TrappingIntegerWire { primitive: 9u8, first: 1u64, second: 2u64 }) == |codec|::CODEC_ERR_INVALID_TAG);
-    require_true(|enc|::encode_trapping_integer(@mutable writer, @mutable buf[..], |enc|::TrappingIntegerWire { primitive: 1u8, first: 1u64, second: 0u64 }) == |codec|::CODEC_ERR_ZERO_IDENTITY);
-    require_true(|enc|::encode_trapping_integer(@mutable writer, @mutable buf[..12], |enc|::TrappingIntegerWire { primitive: 8u8, first: 1u64, second: 0u64 }) == |codec|::CODEC_ERR_UNEXPECTED_END);
+    require_true(|enc|::encode_trapping_integer(@mutable writer, @mutable buffer[..], |enc|::TrappingIntegerWire { primitive: 0u8, first: 1u64, second: 2u64 }) == |codec|::CODEC_ERR_INVALID_TAG);
+    require_true(|enc|::encode_trapping_integer(@mutable writer, @mutable buffer[..], |enc|::TrappingIntegerWire { primitive: 9u8, first: 1u64, second: 2u64 }) == |codec|::CODEC_ERR_INVALID_TAG);
+    require_true(|enc|::encode_trapping_integer(@mutable writer, @mutable buffer[..], |enc|::TrappingIntegerWire { primitive: 1u8, first: 1u64, second: 0u64 }) == |codec|::CODEC_ERR_ZERO_IDENTITY);
+    require_true(|enc|::encode_trapping_integer(
+        @mutable writer,
+        @mutable buffer[..12],
+        |enc|::TrappingIntegerWire { primitive: 8u8, first: 1u64, second: 0u64 }
+    ) == |codec|::CODEC_ERR_UNEXPECTED_END);
 
-    require_true(|enc|::encode_integer_bit_op(@mutable writer, @mutable buf[..], 4u8, 1u64) == |codec|::CODEC_ERR_INVALID_TAG);
-    require_true(|enc|::encode_integer_bit_op(@mutable writer, @mutable buf[..], 0u8, 0u64) == |codec|::CODEC_ERR_ZERO_IDENTITY);
-    require_true(|enc|::encode_integer_bit_op(@mutable writer, @mutable buf[..12], 0u8, 1u64) == |codec|::CODEC_ERR_UNEXPECTED_END);
+    require_true(|enc|::encode_integer_bit_op(@mutable writer, @mutable buffer[..], 4u8, 1u64) == |codec|::CODEC_ERR_INVALID_TAG);
+    require_true(|enc|::encode_integer_bit_op(@mutable writer, @mutable buffer[..], 0u8, 0u64) == |codec|::CODEC_ERR_ZERO_IDENTITY);
+    require_true(|enc|::encode_integer_bit_op(@mutable writer, @mutable buffer[..12], 0u8, 1u64) == |codec|::CODEC_ERR_UNEXPECTED_END);
 
     // --- Group 3: Structural Aggregate / Field / Reference / Element-View refusals ---
-    require_true(|enc|::encode_structural_scalar_field_read(@mutable writer, @mutable buf[..], false, 1u64, @bad_canon_tag[..], 2u64) == |codec|::CODEC_ERR_INVALID_TAG);
-    require_true(|enc|::encode_structural_scalar_field_read(@mutable writer, @mutable buf[..], true, 1u64, @zero_canon_id[..], 2u64) == |codec|::CODEC_ERR_ZERO_IDENTITY);
-    require_true(|enc|::encode_structural_scalar_field_store(@mutable writer, @mutable buf[..], 1u64, @disallowed_path, 2u64, 3u64, false, 0u64) == |codec|::CODEC_ERR_MALFORMED_STRUCTURAL);
-    require_true(|enc|::encode_structural_scalar_field_store(@mutable writer, @mutable buf[..], 1u64, @empty_path, 2u64, 3u64, true, 0u64) == |codec|::CODEC_ERR_ZERO_IDENTITY);
+    require_true(|enc|::encode_structural_scalar_field_read(@mutable writer, @mutable buffer[..], false, 1u64, @bad_canon_tag[..], 2u64) == |codec|::CODEC_ERR_INVALID_TAG);
+    require_true(|enc|::encode_structural_scalar_field_read(@mutable writer, @mutable buffer[..], true, 1u64, @zero_canon_id[..], 2u64) == |codec|::CODEC_ERR_ZERO_IDENTITY);
+    require_true(|enc|::encode_structural_scalar_field_store(@mutable writer, @mutable buffer[..], 1u64, @disallowed_path, 2u64, 3u64, false, 0u64) == |codec|::CODEC_ERR_MALFORMED_STRUCTURAL);
+    require_true(|enc|::encode_structural_scalar_field_store(@mutable writer, @mutable buffer[..], 1u64, @empty_path, 2u64, 3u64, true, 0u64) == |codec|::CODEC_ERR_ZERO_IDENTITY);
 
     mutable bad_rec: [|enc|::RecordFieldInitializerWire; 1];
     bad_rec[0].field = 1u64;
     bad_rec[0].value_tag = 5u8;
-    require_true(write_constructor(@mutable writer, @mutable buf[..], |enc|::OP_ESTABLISH_RECORD, 0, @bad_rec[..]) == |codec|::CODEC_ERR_INVALID_TAG);
-    require_true(write_constructor(@mutable writer, @mutable buf[..], |enc|::OP_ESTABLISH_STRUCTURAL_CASE, 1u64, @bad_rec[..]) == |codec|::CODEC_ERR_INVALID_TAG);
+    require_true(write_constructor(@mutable writer, @mutable buffer[..], |enc|::OP_ESTABLISH_RECORD, 0, @bad_rec[..]) == |codec|::CODEC_ERR_INVALID_TAG);
+    require_true(write_constructor(@mutable writer, @mutable buffer[..], |enc|::OP_ESTABLISH_STRUCTURAL_CASE, 1u64, @bad_rec[..]) == |codec|::CODEC_ERR_INVALID_TAG);
 
     mutable bad_case: [|enc|::RecordFieldInitializerWire; 1];
     bad_case[0] = |enc|::RecordFieldInitializerWire {
@@ -1251,58 +1271,58 @@ public machine test_encoder_refusals_zero_partial_writes()
         range_obligation: 0u64,
         ..
     };
-    require_true(write_constructor(@mutable writer, @mutable buf[..], |enc|::OP_ESTABLISH_SCALAR_CASE, 1u64, @bad_case[..]) == |codec|::CODEC_ERR_ZERO_IDENTITY);
+    require_true(write_constructor(@mutable writer, @mutable buffer[..], |enc|::OP_ESTABLISH_SCALAR_CASE, 1u64, @bad_case[..]) == |codec|::CODEC_ERR_ZERO_IDENTITY);
 
-    require_true(|enc|::encode_move_structural_field(@mutable writer, @mutable buf[..], 1u64, @retired_seg_path, 0u64) == |codec|::CODEC_ERR_INVALID_TAG);
-    require_true(|enc|::encode_structural_case_membership(@mutable writer, @mutable buf[..], 1u64, @empty_path, 0u64) == |codec|::CODEC_ERR_ZERO_IDENTITY);
-    require_true(|enc|::encode_structural_case_membership(@mutable writer, @mutable buf[..], 1u64, @zero_runtime_idx_path, 2u64) == |codec|::CODEC_ERR_ZERO_IDENTITY);
-    require_true(|enc|::encode_structural_leaf_copy(@mutable writer, @mutable buf[..], 1u64, @zero_runtime_idx_path) == |codec|::CODEC_ERR_ZERO_IDENTITY);
-    require_true(|enc|::encode_structural_case_leaf_copy(@mutable writer, @mutable buf[..], 1u64, @bad_canon_tag[..]) == |codec|::CODEC_ERR_INVALID_TAG);
-    require_true(|enc|::encode_establish_byte_sequence_literal(@mutable writer, @mutable buf[..], 1u64, "hi", @zero_ids[..]) == |codec|::CODEC_ERR_ZERO_IDENTITY);
-    require_true(|enc|::encode_establish_primitive_local(@mutable writer, @mutable buf[..], 1u64, true, 0u64) == |codec|::CODEC_ERR_ZERO_IDENTITY);
-    require_true(|enc|::encode_primitive_scalar_read(@mutable writer, @mutable buf[..], 1u64, @overlong_path) == |codec|::CODEC_ERR_COLLECTION_TOO_LONG);
-    require_true(|enc|::encode_write_only_primitive_store(@mutable writer, @mutable buf[..], 1u64, @disallowed_path, 2u64, false, 0u64) == |codec|::CODEC_ERR_MALFORMED_STRUCTURAL);
-    require_true(|enc|::encode_release_reference(@mutable writer, @mutable buf[..], 1u64, @retired_seg_path) == |codec|::CODEC_ERR_INVALID_TAG);
+    require_true(|enc|::encode_move_structural_field(@mutable writer, @mutable buffer[..], 1u64, @retired_seg_path, 0u64) == |codec|::CODEC_ERR_INVALID_TAG);
+    require_true(|enc|::encode_structural_case_membership(@mutable writer, @mutable buffer[..], 1u64, @empty_path, 0u64) == |codec|::CODEC_ERR_ZERO_IDENTITY);
+    require_true(|enc|::encode_structural_case_membership(@mutable writer, @mutable buffer[..], 1u64, @zero_runtime_idx_path, 2u64) == |codec|::CODEC_ERR_ZERO_IDENTITY);
+    require_true(|enc|::encode_structural_leaf_copy(@mutable writer, @mutable buffer[..], 1u64, @zero_runtime_idx_path) == |codec|::CODEC_ERR_ZERO_IDENTITY);
+    require_true(|enc|::encode_structural_case_leaf_copy(@mutable writer, @mutable buffer[..], 1u64, @bad_canon_tag[..]) == |codec|::CODEC_ERR_INVALID_TAG);
+    require_true(|enc|::encode_establish_byte_sequence_literal(@mutable writer, @mutable buffer[..], 1u64, "hi", @zero_ids[..]) == |codec|::CODEC_ERR_ZERO_IDENTITY);
+    require_true(|enc|::encode_establish_primitive_local(@mutable writer, @mutable buffer[..], 1u64, true, 0u64) == |codec|::CODEC_ERR_ZERO_IDENTITY);
+    require_true(|enc|::encode_primitive_scalar_read(@mutable writer, @mutable buffer[..], 1u64, @overlong_path) == |codec|::CODEC_ERR_COLLECTION_TOO_LONG);
+    require_true(|enc|::encode_write_only_primitive_store(@mutable writer, @mutable buffer[..], 1u64, @disallowed_path, 2u64, false, 0u64) == |codec|::CODEC_ERR_MALFORMED_STRUCTURAL);
+    require_true(|enc|::encode_release_reference(@mutable writer, @mutable buffer[..], 1u64, @retired_seg_path) == |codec|::CODEC_ERR_INVALID_TAG);
 
     let bad_region: |enc|::ElementViewRegionWire = |enc|::ElementViewRegionWire { tag: 3u8, start_or_length: 1u64, end: 2u64, obligation: 3u64 };
-    require_true(|enc|::encode_establish_element_view(@mutable writer, @mutable buf[..], false, 1u64, @valid_arg, 2u64, @bad_region) == |codec|::CODEC_ERR_INVALID_TAG);
-    require_true(|enc|::encode_element_view_write(@mutable writer, @mutable buf[..], @valid_arg, @disallowed_path, 1u64, 2u64, 3u64, 4u64) == |codec|::CODEC_ERR_MALFORMED_STRUCTURAL);
-    require_true(|enc|::encode_subslice(@mutable writer, @mutable buf[..], true, @valid_arg, 1u64, 2u64, 3u64, 0u64) == |codec|::CODEC_ERR_ZERO_IDENTITY);
-    require_true(|enc|::encode_subslice(@mutable writer, @mutable buf[..40], false, @valid_arg, 1u64, 2u64, 3u64, 4u64) == |codec|::CODEC_ERR_UNEXPECTED_END);
-    require_true(|enc|::encode_structural_measure(@mutable writer, @mutable buf[..], 55u8, @valid_arg) == |codec|::CODEC_ERR_INVALID_TAG);
-    require_true(|enc|::encode_structural_measure(@mutable writer, @mutable buf[..14], |enc|::OP_BYTE_SEQUENCE_LENGTH, @valid_arg) == |codec|::CODEC_ERR_UNEXPECTED_END);
-    require_true(|enc|::encode_byte_sequence_predicate(@mutable writer, @mutable buf[..], @valid_arg, 0, 2) == |codec|::CODEC_ERR_ZERO_IDENTITY);
-    require_true(|enc|::encode_byte_sequence_predicate(@mutable writer, @mutable buf[..], @valid_arg, 1, 3) == |codec|::CODEC_ERR_INVALID_TAG);
-    require_true(|enc|::encode_byte_sequence_predicate(@mutable writer, @mutable buf[..], @valid_arg, 1, 257) == |codec|::CODEC_ERR_INVALID_TAG);
-    require_true(|enc|::encode_byte_sequence_predicate(@mutable writer, @mutable buf[..26], @valid_arg, 1, 8) == |codec|::CODEC_ERR_UNEXPECTED_END);
+    require_true(|enc|::encode_establish_element_view(@mutable writer, @mutable buffer[..], false, 1u64, @valid_arg, 2u64, @bad_region) == |codec|::CODEC_ERR_INVALID_TAG);
+    require_true(|enc|::encode_element_view_write(@mutable writer, @mutable buffer[..], @valid_arg, @disallowed_path, 1u64, 2u64, 3u64, 4u64) == |codec|::CODEC_ERR_MALFORMED_STRUCTURAL);
+    require_true(|enc|::encode_subslice(@mutable writer, @mutable buffer[..], true, @valid_arg, 1u64, 2u64, 3u64, 0u64) == |codec|::CODEC_ERR_ZERO_IDENTITY);
+    require_true(|enc|::encode_subslice(@mutable writer, @mutable buffer[..40], false, @valid_arg, 1u64, 2u64, 3u64, 4u64) == |codec|::CODEC_ERR_UNEXPECTED_END);
+    require_true(|enc|::encode_structural_measure(@mutable writer, @mutable buffer[..], 55u8, @valid_arg) == |codec|::CODEC_ERR_INVALID_TAG);
+    require_true(|enc|::encode_structural_measure(@mutable writer, @mutable buffer[..14], |enc|::OP_BYTE_SEQUENCE_LENGTH, @valid_arg) == |codec|::CODEC_ERR_UNEXPECTED_END);
+    require_true(|enc|::encode_byte_sequence_predicate(@mutable writer, @mutable buffer[..], @valid_arg, 0, 2) == |codec|::CODEC_ERR_ZERO_IDENTITY);
+    require_true(|enc|::encode_byte_sequence_predicate(@mutable writer, @mutable buffer[..], @valid_arg, 1, 3) == |codec|::CODEC_ERR_INVALID_TAG);
+    require_true(|enc|::encode_byte_sequence_predicate(@mutable writer, @mutable buffer[..], @valid_arg, 1, 257) == |codec|::CODEC_ERR_INVALID_TAG);
+    require_true(|enc|::encode_byte_sequence_predicate(@mutable writer, @mutable buffer[..26], @valid_arg, 1, 8) == |codec|::CODEC_ERR_UNEXPECTED_END);
     mutable unreadable: |operands|::StructuralArgument = valid_arg;
     unreadable.access = |tags|::ACCESS_WRITE_ONLY_BORROW;
-    require_true(|enc|::encode_structural_measure(@mutable writer, @mutable buf[..], |enc|::OP_ELEMENT_VIEW_LENGTH, @unreadable) == |codec|::CODEC_ERR_MALFORMED_STRUCTURAL);
-    require_true(|enc|::encode_byte_sequence_write(@mutable writer, @mutable buf[..], @valid_arg, 1, 2, 3, 4) == |codec|::CODEC_ERR_MALFORMED_STRUCTURAL);
-    require_true(|enc|::encode_byte_sequence_write(@mutable writer, @mutable buf[..], @unreadable, 1, 2, 3, 4) == |codec|::CODEC_ERR_MALFORMED_STRUCTURAL);
+    require_true(|enc|::encode_structural_measure(@mutable writer, @mutable buffer[..], |enc|::OP_ELEMENT_VIEW_LENGTH, @unreadable) == |codec|::CODEC_ERR_MALFORMED_STRUCTURAL);
+    require_true(|enc|::encode_byte_sequence_write(@mutable writer, @mutable buffer[..], @valid_arg, 1, 2, 3, 4) == |codec|::CODEC_ERR_MALFORMED_STRUCTURAL);
+    require_true(|enc|::encode_byte_sequence_write(@mutable writer, @mutable buffer[..], @unreadable, 1, 2, 3, 4) == |codec|::CODEC_ERR_MALFORMED_STRUCTURAL);
     mutable writable: |operands|::StructuralArgument = valid_arg;
     writable.access = |tags|::ACCESS_MUTABLE_BORROW;
-    require_true(|enc|::encode_byte_sequence_write(@mutable writer, @mutable buf[..], @writable, 0, 2, 3, 4) == |codec|::CODEC_ERR_ZERO_IDENTITY);
-    require_true(|enc|::encode_byte_sequence_write(@mutable writer, @mutable buf[..], @writable, 1, 0, 3, 4) == |codec|::CODEC_ERR_ZERO_IDENTITY);
-    require_true(|enc|::encode_byte_sequence_write(@mutable writer, @mutable buf[..], @writable, 1, 2, 0, 4) == |codec|::CODEC_ERR_ZERO_IDENTITY);
-    require_true(|enc|::encode_byte_sequence_write(@mutable writer, @mutable buf[..], @writable, 1, 2, 3, 0) == |codec|::CODEC_ERR_ZERO_IDENTITY);
-    require_true(|enc|::encode_byte_sequence_write(@mutable writer, @mutable buf[..45], @writable, 1, 2, 3, 4) == |codec|::CODEC_ERR_UNEXPECTED_END);
-    require_true(|enc|::encode_byte_sequence_read(@mutable writer, @mutable buf[..], @unreadable, 1, 2, 3) == |codec|::CODEC_ERR_MALFORMED_STRUCTURAL);
-    require_true(|enc|::encode_byte_sequence_read(@mutable writer, @mutable buf[..], @valid_arg, 0, 2, 3) == |codec|::CODEC_ERR_ZERO_IDENTITY);
-    require_true(|enc|::encode_byte_sequence_read(@mutable writer, @mutable buf[..], @valid_arg, 1, 0, 3) == |codec|::CODEC_ERR_ZERO_IDENTITY);
-    require_true(|enc|::encode_byte_sequence_read(@mutable writer, @mutable buf[..], @valid_arg, 1, 2, 0) == |codec|::CODEC_ERR_ZERO_IDENTITY);
-    require_true(|enc|::encode_byte_sequence_read(@mutable writer, @mutable buf[..40], @valid_arg, 1, 2, 3) == |codec|::CODEC_ERR_UNEXPECTED_END);
+    require_true(|enc|::encode_byte_sequence_write(@mutable writer, @mutable buffer[..], @writable, 0, 2, 3, 4) == |codec|::CODEC_ERR_ZERO_IDENTITY);
+    require_true(|enc|::encode_byte_sequence_write(@mutable writer, @mutable buffer[..], @writable, 1, 0, 3, 4) == |codec|::CODEC_ERR_ZERO_IDENTITY);
+    require_true(|enc|::encode_byte_sequence_write(@mutable writer, @mutable buffer[..], @writable, 1, 2, 0, 4) == |codec|::CODEC_ERR_ZERO_IDENTITY);
+    require_true(|enc|::encode_byte_sequence_write(@mutable writer, @mutable buffer[..], @writable, 1, 2, 3, 0) == |codec|::CODEC_ERR_ZERO_IDENTITY);
+    require_true(|enc|::encode_byte_sequence_write(@mutable writer, @mutable buffer[..45], @writable, 1, 2, 3, 4) == |codec|::CODEC_ERR_UNEXPECTED_END);
+    require_true(|enc|::encode_byte_sequence_read(@mutable writer, @mutable buffer[..], @unreadable, 1, 2, 3) == |codec|::CODEC_ERR_MALFORMED_STRUCTURAL);
+    require_true(|enc|::encode_byte_sequence_read(@mutable writer, @mutable buffer[..], @valid_arg, 0, 2, 3) == |codec|::CODEC_ERR_ZERO_IDENTITY);
+    require_true(|enc|::encode_byte_sequence_read(@mutable writer, @mutable buffer[..], @valid_arg, 1, 0, 3) == |codec|::CODEC_ERR_ZERO_IDENTITY);
+    require_true(|enc|::encode_byte_sequence_read(@mutable writer, @mutable buffer[..], @valid_arg, 1, 2, 0) == |codec|::CODEC_ERR_ZERO_IDENTITY);
+    require_true(|enc|::encode_byte_sequence_read(@mutable writer, @mutable buffer[..40], @valid_arg, 1, 2, 3) == |codec|::CODEC_ERR_UNEXPECTED_END);
     unreadable.access = |tags|::ACCESS_MUTABLE_BORROW;
-    require_true(|enc|::encode_byte_sequence_predicate(@mutable writer, @mutable buf[..], @unreadable, 1, 1) == |codec|::CODEC_ERR_MALFORMED_STRUCTURAL);
-    require_true(|enc|::encode_structural_measure(@mutable writer, @mutable buf[..], |enc|::OP_FIXED_ARRAY_LENGTH, @unreadable) == |codec|::CODEC_ERR_MALFORMED_STRUCTURAL);
-    require_true(|enc|::encode_structural_measure(@mutable writer, @mutable buf[..], |enc|::OP_STORAGE_ALIGNMENT, @unreadable) == |codec|::CODEC_ERR_MALFORMED_STRUCTURAL);
+    require_true(|enc|::encode_byte_sequence_predicate(@mutable writer, @mutable buffer[..], @unreadable, 1, 1) == |codec|::CODEC_ERR_MALFORMED_STRUCTURAL);
+    require_true(|enc|::encode_structural_measure(@mutable writer, @mutable buffer[..], |enc|::OP_FIXED_ARRAY_LENGTH, @unreadable) == |codec|::CODEC_ERR_MALFORMED_STRUCTURAL);
+    require_true(|enc|::encode_structural_measure(@mutable writer, @mutable buffer[..], |enc|::OP_STORAGE_ALIGNMENT, @unreadable) == |codec|::CODEC_ERR_MALFORMED_STRUCTURAL);
     unreadable.access = |tags|::ACCESS_OWNED;
-    require_true(|enc|::encode_structural_measure(@mutable writer, @mutable buf[..], |enc|::OP_STORAGE_ALIGNMENT, @unreadable) == |codec|::CODEC_ERR_MALFORMED_STRUCTURAL);
+    require_true(|enc|::encode_structural_measure(@mutable writer, @mutable buffer[..], |enc|::OP_STORAGE_ALIGNMENT, @unreadable) == |codec|::CODEC_ERR_MALFORMED_STRUCTURAL);
 
-    require_true(|enc|::encode_establish_zeroed_structural(@mutable writer, @mutable buf[..3]) == |codec|::CODEC_ERR_UNEXPECTED_END);
-    require_true(|enc|::encode_establish_zeroed_structural(@mutable writer, @mutable buf[..2]) == |codec|::CODEC_ERR_UNEXPECTED_END);
-    require_true(|enc|::encode_establish_structural_local(@mutable writer, @mutable buf[..3]) == |codec|::CODEC_ERR_UNEXPECTED_END);
-    require_true(|enc|::encode_establish_structural_local(@mutable writer, @mutable buf[..2]) == |codec|::CODEC_ERR_UNEXPECTED_END);
+    require_true(|enc|::encode_establish_zeroed_structural(@mutable writer, @mutable buffer[..3]) == |codec|::CODEC_ERR_UNEXPECTED_END);
+    require_true(|enc|::encode_establish_zeroed_structural(@mutable writer, @mutable buffer[..2]) == |codec|::CODEC_ERR_UNEXPECTED_END);
+    require_true(|enc|::encode_establish_structural_local(@mutable writer, @mutable buffer[..3]) == |codec|::CODEC_ERR_UNEXPECTED_END);
+    require_true(|enc|::encode_establish_structural_local(@mutable writer, @mutable buffer[..2]) == |codec|::CODEC_ERR_UNEXPECTED_END);
 
     mutable zero_place_arg: |operands|::StructuralArgument;
     zero_place_arg.place = 0u64;
@@ -1318,17 +1338,17 @@ public machine test_encoder_refusals_zero_partial_writes()
     overlong_path_arg.access = |tags|::ACCESS_OWNED;
     overlong_path_arg.path = overlong_path;
 
-    require_true(|enc|::encode_move_structural_value(@mutable writer, @mutable buf[..], @zero_place_arg) == |codec|::CODEC_ERR_ZERO_IDENTITY);
-    require_true(|enc|::encode_move_structural_value(@mutable writer, @mutable buf[..], @bad_access_args[0]) == |codec|::CODEC_ERR_INVALID_TAG);
-    require_true(|enc|::encode_move_structural_value(@mutable writer, @mutable buf[..], @bad_path_arg) == |codec|::CODEC_ERR_MALFORMED_STRUCTURAL);
-    require_true(|enc|::encode_move_structural_value(@mutable writer, @mutable buf[..], @overlong_path_arg) == |codec|::CODEC_ERR_COLLECTION_TOO_LONG);
+    require_true(|enc|::encode_move_structural_value(@mutable writer, @mutable buffer[..], @zero_place_arg) == |codec|::CODEC_ERR_ZERO_IDENTITY);
+    require_true(|enc|::encode_move_structural_value(@mutable writer, @mutable buffer[..], @bad_access_args[0]) == |codec|::CODEC_ERR_INVALID_TAG);
+    require_true(|enc|::encode_move_structural_value(@mutable writer, @mutable buffer[..], @bad_path_arg) == |codec|::CODEC_ERR_MALFORMED_STRUCTURAL);
+    require_true(|enc|::encode_move_structural_value(@mutable writer, @mutable buffer[..], @overlong_path_arg) == |codec|::CODEC_ERR_COLLECTION_TOO_LONG);
     // Exact size of MoveStructuralValue with empty path is 14 bytes -> slice of length 3 + 13 = 16 refuses.
-    require_true(|enc|::encode_move_structural_value(@mutable writer, @mutable buf[..16], @valid_arg) == |codec|::CODEC_ERR_UNEXPECTED_END);
-    require_true(|enc|::encode_move_structural_value(@mutable writer, @mutable buf[..3], @valid_arg) == |codec|::CODEC_ERR_UNEXPECTED_END);
+    require_true(|enc|::encode_move_structural_value(@mutable writer, @mutable buffer[..16], @valid_arg) == |codec|::CODEC_ERR_UNEXPECTED_END);
+    require_true(|enc|::encode_move_structural_value(@mutable writer, @mutable buffer[..3], @valid_arg) == |codec|::CODEC_ERR_UNEXPECTED_END);
 
     // Every single refusal must have left writer.offset untouched and written ZERO bytes!
     require_true(writer.offset == 3u64);
-    require_true(all_bytes_equal(@buf[..], 165u8, 0u64));
+    require_true(all_bytes_equal(@buffer[..], 165u8, 0u64));
 }
 
 // ============================================================================
@@ -1336,11 +1356,11 @@ public machine test_encoder_refusals_zero_partial_writes()
 // ============================================================================
 
 machine assert_decode_fails(
-    buf: @[u8],
+    buffer: @[u8],
     expected_status: u8
 )
     crashes? Trap {
-    let decoded: |catalog|::MachineBodyPrefixResult = |catalog|::decode_machine_body_prefix(buf, 0u64);
+    let decoded: |catalog|::MachineBodyPrefixResult = |catalog|::decode_machine_body_prefix(buffer, 0u64);
     require_true(decoded.status == expected_status);
     require_true(decoded.next == 0u64);
     require_true(decoded.row.machine_id == 0u64);
@@ -1348,17 +1368,17 @@ machine assert_decode_fails(
 }
 
 machine assert_all_truncations_fail(
-    buf: @[u8],
+    buffer: @[u8],
     limit: u64
 )
-    requires limit <= buf.length
+    requires limit <= buffer.length
     terminates by limit
     crashes? Trap {
     transition limit == 0u64 {
         true -> done(),
         false -> {
-            assert_decode_fails(@buf[..limit - 1u64], |codec|::CODEC_ERR_UNEXPECTED_END);
-            assert_all_truncations_fail(buf, limit - 1u64)
+            assert_decode_fails(@buffer[..limit - 1u64], |codec|::CODEC_ERR_UNEXPECTED_END);
+            assert_all_truncations_fail(buffer, limit - 1u64)
         }
     }
 
@@ -1367,15 +1387,15 @@ machine assert_all_truncations_fail(
 }
 
 machine patch_byte_at(
-    buf: @mutable [u8],
+    buffer: @mutable [u8],
     base: u64,
     delta: u64,
     value: u8
 )
     crashes? Trap {
-    match base < buf.length && delta < buf.length - base {
+    match base < buffer.length && delta < buffer.length - base {
         true -> {
-            buf[base + delta] = value;
+            buffer[base + delta] = value;
         },
         false -> {
             crash Trap;
@@ -1386,89 +1406,97 @@ machine patch_byte_at(
 public machine test_decoder_refusals_malformed_machine_bodies()
     satisfies StructuralOperationEncodeTests::run
     crashes? Trap {
-    mutable buf: [u8; 512];
+    mutable buffer: [u8; 512];
     mutable empty_ids: [u64; 1];
     mutable empty_args: [|operands|::StructuralArgument; 1];
     mutable empty_transfers: [|operands|::ClaimTransfer; 1];
 
     // 1. BoundaryCall (35): every truncated prefix fails + zero boundary ID fails
     mutable writer: |wire|::WireWriter = |wire|::writer_new();
-    write_machine_and_entry_block_header(@mutable writer, @mutable buf[..], 21u64, 1u64, 1u32);
-    write_op_prefix_unit(@mutable writer, @mutable buf[..], 1u64);
+    write_machine_and_entry_block_header(@mutable writer, @mutable buffer[..], 21u64, 1u64, 1u32);
+    write_op_prefix_unit(@mutable writer, @mutable buffer[..], 1u64);
     let op_offset: u64 = writer.offset;
-    require_ok(|enc|::encode_boundary_call(@mutable writer, @mutable buf[..], 55u64, @empty_ids[..0], @empty_args[..0], @empty_transfers[..0], @empty_ids[..0]));
-    write_op_suffix_none(@mutable writer, @mutable buf[..]);
-    let end_1: u64 = write_block_return_unit_and_sentinel(@mutable writer, @mutable buf[..], 10u64);
-    verify_decoded_machine_body(@buf[..], end_1, 21u64, 1u64, 1u64);
+    require_ok(|enc|::encode_boundary_call(
+        @mutable writer,
+        @mutable buffer[..],
+        55u64,
+        @empty_ids[..0],
+        @empty_args[..0],
+        @empty_transfers[..0],
+        @empty_ids[..0]
+    ));
+    write_op_suffix_none(@mutable writer, @mutable buffer[..]);
+    let end_1: u64 = write_block_return_unit_and_sentinel(@mutable writer, @mutable buffer[..], 10u64);
+    verify_decoded_machine_body(@buffer[..], end_1, 21u64, 1u64, 1u64);
     match end_1 <= 512u64 {
-        true -> assert_all_truncations_fail(@buf[..], end_1),
+        true -> assert_all_truncations_fail(@buffer[..], end_1),
         false -> {
             crash Trap;
         }
     };
     // Zero out boundary ID byte at op_offset + 1
-    patch_byte_at(@mutable buf[..], op_offset, 1u64, 0u8);
-    assert_decode_fails(@buf[..], |codec|::CODEC_ERR_ZERO_IDENTITY);
+    patch_byte_at(@mutable buffer[..], op_offset, 1u64, 0u8);
+    assert_decode_fails(@buffer[..], |codec|::CODEC_ERR_ZERO_IDENTITY);
 
     // 2. Float compare (65): invalid relation tag 6 fails
     writer = |wire|::writer_new();
-    write_machine_and_entry_block_header(@mutable writer, @mutable buf[..], 22u64, 1u64, 1u32);
-    write_op_prefix_scalar(@mutable writer, @mutable buf[..], 1u64, 10u64, bool_scalar_type());
+    write_machine_and_entry_block_header(@mutable writer, @mutable buffer[..], 22u64, 1u64, 1u32);
+    write_op_prefix_scalar(@mutable writer, @mutable buffer[..], 1u64, 10u64, bool_scalar_type());
     let cmp_offset: u64 = writer.offset;
-    require_ok(|enc|::encode_ieee_float_compare(@mutable writer, @mutable buf[..], |enc|::FLOAT_CMP_LESS, 1u64, 2u64));
-    write_op_suffix_none(@mutable writer, @mutable buf[..]);
-    let end_2: u64 = write_block_return_unit_and_sentinel(@mutable writer, @mutable buf[..], 11u64);
-    verify_decoded_machine_body(@buf[..], end_2, 22u64, 1u64, 1u64);
-    patch_byte_at(@mutable buf[..], cmp_offset, 1u64, 6u8);
-    assert_decode_fails(@buf[..], |codec|::CODEC_ERR_INVALID_TAG);
+    require_ok(|enc|::encode_ieee_float_compare(@mutable writer, @mutable buffer[..], |enc|::FLOAT_CMP_LESS, 1u64, 2u64));
+    write_op_suffix_none(@mutable writer, @mutable buffer[..]);
+    let end_2: u64 = write_block_return_unit_and_sentinel(@mutable writer, @mutable buffer[..], 11u64);
+    verify_decoded_machine_body(@buffer[..], end_2, 22u64, 1u64, 1u64);
+    patch_byte_at(@mutable buffer[..], cmp_offset, 1u64, 6u8);
+    assert_decode_fails(@buffer[..], |codec|::CODEC_ERR_INVALID_TAG);
 
     // 3. Float policy (99): invalid policy tag 2 fails
     writer = |wire|::writer_new();
-    write_machine_and_entry_block_header(@mutable writer, @mutable buf[..], 23u64, 1u64, 1u32);
-    write_op_prefix_scalar(@mutable writer, @mutable buf[..], 1u64, 10u64, f64_scalar_type());
+    write_machine_and_entry_block_header(@mutable writer, @mutable buffer[..], 23u64, 1u64, 1u32);
+    write_op_prefix_scalar(@mutable writer, @mutable buffer[..], 1u64, 10u64, f64_scalar_type());
     let pol_offset: u64 = writer.offset;
     require_ok(|enc|::encode_float_result_policy(
         @mutable writer,
-        @mutable buf[..],
+        @mutable buffer[..],
         |enc|::FloatPolicyWire {
             policy: |enc|::FLOAT_POLICY_TRAPPING,
             raw_result: 1u64,
             eligible: 0u64
         }
     ));
-    write_op_suffix_none(@mutable writer, @mutable buf[..]);
-    let end_3: u64 = write_block_return_unit_and_sentinel(@mutable writer, @mutable buf[..], 12u64);
-    verify_decoded_machine_body(@buf[..], end_3, 23u64, 1u64, 1u64);
-    patch_byte_at(@mutable buf[..], pol_offset, 1u64, 2u8);
-    assert_decode_fails(@buf[..], |codec|::CODEC_ERR_INVALID_TAG);
+    write_op_suffix_none(@mutable writer, @mutable buffer[..]);
+    let end_3: u64 = write_block_return_unit_and_sentinel(@mutable writer, @mutable buffer[..], 12u64);
+    verify_decoded_machine_body(@buffer[..], end_3, 23u64, 1u64, 1u64);
+    patch_byte_at(@mutable buffer[..], pol_offset, 1u64, 2u8);
+    assert_decode_fails(@buffer[..], |codec|::CODEC_ERR_INVALID_TAG);
 
     // 4. TrappingInteger (91): invalid primitive 9 fails
     writer = |wire|::writer_new();
-    write_machine_and_entry_block_header(@mutable writer, @mutable buf[..], 24u64, 1u64, 1u32);
-    write_op_prefix_scalar(@mutable writer, @mutable buf[..], 1u64, 10u64, u32_scalar_type());
+    write_machine_and_entry_block_header(@mutable writer, @mutable buffer[..], 24u64, 1u64, 1u32);
+    write_op_prefix_scalar(@mutable writer, @mutable buffer[..], 1u64, 10u64, u32_scalar_type());
     let trap_offset: u64 = writer.offset;
     require_ok(|enc|::encode_trapping_integer(
         @mutable writer,
-        @mutable buf[..],
+        @mutable buffer[..],
         |enc|::TrappingIntegerWire { primitive: |enc|::TRAPPING_ADD, first: 1u64, second: 2u64 }
     ));
-    write_op_suffix_none(@mutable writer, @mutable buf[..]);
-    let end_4: u64 = write_block_return_unit_and_sentinel(@mutable writer, @mutable buf[..], 13u64);
-    verify_decoded_machine_body(@buf[..], end_4, 24u64, 1u64, 1u64);
-    patch_byte_at(@mutable buf[..], trap_offset, 1u64, 9u8);
-    assert_decode_fails(@buf[..], |codec|::CODEC_ERR_INVALID_TAG);
+    write_op_suffix_none(@mutable writer, @mutable buffer[..]);
+    let end_4: u64 = write_block_return_unit_and_sentinel(@mutable writer, @mutable buffer[..], 13u64);
+    verify_decoded_machine_body(@buffer[..], end_4, 24u64, 1u64, 1u64);
+    patch_byte_at(@mutable buffer[..], trap_offset, 1u64, 9u8);
+    assert_decode_fails(@buffer[..], |codec|::CODEC_ERR_INVALID_TAG);
 
     // 5. IntegerBitOp (155): invalid op tag 4 fails
     writer = |wire|::writer_new();
-    write_machine_and_entry_block_header(@mutable writer, @mutable buf[..], 25u64, 1u64, 1u32);
-    write_op_prefix_scalar(@mutable writer, @mutable buf[..], 1u64, 10u64, u32_scalar_type());
+    write_machine_and_entry_block_header(@mutable writer, @mutable buffer[..], 25u64, 1u64, 1u32);
+    write_op_prefix_scalar(@mutable writer, @mutable buffer[..], 1u64, 10u64, u32_scalar_type());
     let bit_offset: u64 = writer.offset;
-    require_ok(|enc|::encode_integer_bit_op(@mutable writer, @mutable buf[..], |enc|::BIT_OP_COUNT_ONES, 1u64));
-    write_op_suffix_none(@mutable writer, @mutable buf[..]);
-    let end_5: u64 = write_block_return_unit_and_sentinel(@mutable writer, @mutable buf[..], 14u64);
-    verify_decoded_machine_body(@buf[..], end_5, 25u64, 1u64, 1u64);
-    patch_byte_at(@mutable buf[..], bit_offset, 1u64, 4u8);
-    assert_decode_fails(@buf[..], |codec|::CODEC_ERR_INVALID_TAG);
+    require_ok(|enc|::encode_integer_bit_op(@mutable writer, @mutable buffer[..], |enc|::BIT_OP_COUNT_ONES, 1u64));
+    write_op_suffix_none(@mutable writer, @mutable buffer[..]);
+    let end_5: u64 = write_block_return_unit_and_sentinel(@mutable writer, @mutable buffer[..], 14u64);
+    verify_decoded_machine_body(@buffer[..], end_5, 25u64, 1u64, 1u64);
+    patch_byte_at(@mutable buffer[..], bit_offset, 1u64, 4u8);
+    assert_decode_fails(@buffer[..], |codec|::CODEC_ERR_INVALID_TAG);
 
     // 6. Projected PrimitiveScalarRead (89): disallowed operand segment & empty path fail closed
     mutable one_field_path: |places|::StructuralPathList;
@@ -1476,19 +1504,19 @@ public machine test_decoder_refusals_malformed_machine_bodies()
     one_field_path.segments[0].tag = |places|::SEG_FIELD;
     one_field_path.segments[0].field_index = 2u32;
     writer = |wire|::writer_new();
-    write_machine_and_entry_block_header(@mutable writer, @mutable buf[..], 26u64, 1u64, 1u32);
-    write_op_prefix_scalar(@mutable writer, @mutable buf[..], 1u64, 10u64, u32_scalar_type());
+    write_machine_and_entry_block_header(@mutable writer, @mutable buffer[..], 26u64, 1u64, 1u32);
+    write_op_prefix_scalar(@mutable writer, @mutable buffer[..], 1u64, 10u64, u32_scalar_type());
     let read_offset: u64 = writer.offset;
-    require_ok(|enc|::encode_primitive_scalar_read(@mutable writer, @mutable buf[..], 4u64, @one_field_path));
-    write_op_suffix_none(@mutable writer, @mutable buf[..]);
-    let end_6: u64 = write_block_return_unit_and_sentinel(@mutable writer, @mutable buf[..], 15u64);
-    verify_decoded_machine_body(@buf[..], end_6, 26u64, 1u64, 1u64);
+    require_ok(|enc|::encode_primitive_scalar_read(@mutable writer, @mutable buffer[..], 4u64, @one_field_path));
+    write_op_suffix_none(@mutable writer, @mutable buffer[..]);
+    let end_6: u64 = write_block_return_unit_and_sentinel(@mutable writer, @mutable buffer[..], 15u64);
+    verify_decoded_machine_body(@buffer[..], end_6, 26u64, 1u64, 1u64);
     // Layout of tag 89: tag(1) + source(8) + path_len(4) + seg_tag(1) + field_idx(4)
-    patch_byte_at(@mutable buf[..], read_offset, 13u64, |places|::SEG_ALL_ELEMENTS);
-    assert_decode_fails(@buf[..], |codec|::CODEC_ERR_MALFORMED_STRUCTURAL);
-    patch_byte_at(@mutable buf[..], read_offset, 13u64, |places|::SEG_FIELD);
-    patch_byte_at(@mutable buf[..], read_offset, 9u64, 0u8); // path_len = 0 on projected opcode 89
-    assert_decode_fails(@buf[..], |codec|::CODEC_ERR_MALFORMED_STRUCTURAL);
+    patch_byte_at(@mutable buffer[..], read_offset, 13u64, |places|::SEG_ALL_ELEMENTS);
+    assert_decode_fails(@buffer[..], |codec|::CODEC_ERR_MALFORMED_STRUCTURAL);
+    patch_byte_at(@mutable buffer[..], read_offset, 13u64, |places|::SEG_FIELD);
+    patch_byte_at(@mutable buffer[..], read_offset, 9u64, 0u8); // path_len = 0 on projected opcode 89
+    assert_decode_fails(@buffer[..], |codec|::CODEC_ERR_MALFORMED_STRUCTURAL);
 
     // 7. EstablishElementView (79): invalid region tag 3 fails closed
     mutable view_src: |operands|::StructuralArgument;
@@ -1501,103 +1529,103 @@ public machine test_decoder_refusals_malformed_machine_bodies()
         obligation: 0u64
     };
     writer = |wire|::writer_new();
-    write_machine_and_entry_block_header(@mutable writer, @mutable buf[..], 27u64, 1u64, 1u32);
-    write_op_prefix_unit(@mutable writer, @mutable buf[..], 1u64);
+    write_machine_and_entry_block_header(@mutable writer, @mutable buffer[..], 27u64, 1u64, 1u32);
+    write_op_prefix_unit(@mutable writer, @mutable buffer[..], 1u64);
     let view_offset: u64 = writer.offset;
-    require_ok(|enc|::encode_establish_element_view(@mutable writer, @mutable buf[..], false, 5u64, @view_src, 8u64, @whole_region));
-    write_op_suffix_none(@mutable writer, @mutable buf[..]);
-    let end_7: u64 = write_block_return_unit_and_sentinel(@mutable writer, @mutable buf[..], 16u64);
-    verify_decoded_machine_body(@buf[..], end_7, 27u64, 1u64, 1u64);
+    require_ok(|enc|::encode_establish_element_view(@mutable writer, @mutable buffer[..], false, 5u64, @view_src, 8u64, @whole_region));
+    write_op_suffix_none(@mutable writer, @mutable buffer[..]);
+    let end_7: u64 = write_block_return_unit_and_sentinel(@mutable writer, @mutable buffer[..], 16u64);
+    verify_decoded_machine_body(@buffer[..], end_7, 27u64, 1u64, 1u64);
     // Layout: tag(1) + dest(8) + src(place 8 + access 1 + empty path 4 = 13) + elem(8) = 30 -> region tag at +30
-    patch_byte_at(@mutable buf[..], view_offset, 30u64, 3u8);
-    assert_decode_fails(@buf[..], |codec|::CODEC_ERR_INVALID_TAG);
+    patch_byte_at(@mutable buffer[..], view_offset, 30u64, 3u8);
+    assert_decode_fails(@buffer[..], |codec|::CODEC_ERR_INVALID_TAG);
 
     // 8. ExactIntegerAdd (24): zero obligation ID fails closed
     writer = |wire|::writer_new();
-    write_machine_and_entry_block_header(@mutable writer, @mutable buf[..], 28u64, 1u64, 1u32);
-    write_op_prefix_scalar(@mutable writer, @mutable buf[..], 1u64, 10u64, u32_scalar_type());
+    write_machine_and_entry_block_header(@mutable writer, @mutable buffer[..], 28u64, 1u64, 1u32);
+    write_op_prefix_scalar(@mutable writer, @mutable buffer[..], 1u64, 10u64, u32_scalar_type());
     let add_offset: u64 = writer.offset;
-    require_ok(|enc|::encode_safety_binary_integer_op(@mutable writer, @mutable buf[..], |enc|::OP_EXACT_INTEGER_ADD, 1u64, 2u64, 99u64));
-    write_op_suffix_none(@mutable writer, @mutable buf[..]);
-    let end_8: u64 = write_block_return_unit_and_sentinel(@mutable writer, @mutable buf[..], 17u64);
-    verify_decoded_machine_body(@buf[..], end_8, 28u64, 1u64, 1u64);
+    require_ok(|enc|::encode_safety_binary_integer_op(@mutable writer, @mutable buffer[..], |enc|::OP_EXACT_INTEGER_ADD, 1u64, 2u64, 99u64));
+    write_op_suffix_none(@mutable writer, @mutable buffer[..]);
+    let end_8: u64 = write_block_return_unit_and_sentinel(@mutable writer, @mutable buffer[..], 17u64);
+    verify_decoded_machine_body(@buffer[..], end_8, 28u64, 1u64, 1u64);
     // Layout: tag(1) + left(8) + right(8) = 17 -> obligation low byte at +17
-    patch_byte_at(@mutable buf[..], add_offset, 17u64, 0u8);
-    assert_decode_fails(@buf[..], |codec|::CODEC_ERR_ZERO_IDENTITY);
+    patch_byte_at(@mutable buffer[..], add_offset, 17u64, 0u8);
+    assert_decode_fails(@buffer[..], |codec|::CODEC_ERR_ZERO_IDENTITY);
 
     // 9. EstablishRecord (68): invalid RecordFieldValue tag 5 fails closed
     mutable one_rec: [|enc|::RecordFieldInitializerWire; 1];
     one_rec[0].field = 11u64;
     one_rec[0].value_tag = |enc|::RECORD_FIELD_UNINITIALIZED;
     writer = |wire|::writer_new();
-    write_machine_and_entry_block_header(@mutable writer, @mutable buf[..], 29u64, 1u64, 1u32);
-    write_op_prefix_structural(@mutable writer, @mutable buf[..], 1u64, 50u64, 80u64, |tags|::MULTIPLICITY_AFFINE);
+    write_machine_and_entry_block_header(@mutable writer, @mutable buffer[..], 29u64, 1u64, 1u32);
+    write_op_prefix_structural(@mutable writer, @mutable buffer[..], 1u64, 50u64, 80u64, |tags|::MULTIPLICITY_AFFINE);
     let rec_offset: u64 = writer.offset;
-    require_ok(write_constructor(@mutable writer, @mutable buf[..], |enc|::OP_ESTABLISH_RECORD, 0, @one_rec[..]));
-    write_op_suffix_none(@mutable writer, @mutable buf[..]);
-    let end_9: u64 = write_block_return_unit_and_sentinel(@mutable writer, @mutable buf[..], 18u64);
-    verify_decoded_machine_body(@buf[..], end_9, 29u64, 1u64, 1u64);
+    require_ok(write_constructor(@mutable writer, @mutable buffer[..], |enc|::OP_ESTABLISH_RECORD, 0, @one_rec[..]));
+    write_op_suffix_none(@mutable writer, @mutable buffer[..]);
+    let end_9: u64 = write_block_return_unit_and_sentinel(@mutable writer, @mutable buffer[..], 18u64);
+    verify_decoded_machine_body(@buffer[..], end_9, 29u64, 1u64, 1u64);
     // Layout: tag(1) + count(4) + field(8) = 13 -> value_tag at +13
-    patch_byte_at(@mutable buf[..], rec_offset, 13u64, 5u8);
-    assert_decode_fails(@buf[..], |codec|::CODEC_ERR_INVALID_TAG);
+    patch_byte_at(@mutable buffer[..], rec_offset, 13u64, 5u8);
+    assert_decode_fails(@buffer[..], |codec|::CODEC_ERR_INVALID_TAG);
 
     // 10. IeeeFloatConstant (44): invalid float format tag 3 fails closed
     writer = |wire|::writer_new();
-    write_machine_and_entry_block_header(@mutable writer, @mutable buf[..], 30u64, 1u64, 1u32);
-    write_op_prefix_scalar(@mutable writer, @mutable buf[..], 1u64, 10u64, f64_scalar_type());
+    write_machine_and_entry_block_header(@mutable writer, @mutable buffer[..], 30u64, 1u64, 1u32);
+    write_op_prefix_scalar(@mutable writer, @mutable buffer[..], 1u64, 10u64, f64_scalar_type());
     let flt_offset: u64 = writer.offset;
     require_ok(|enc|::encode_ieee_float_constant(
         @mutable writer,
-        @mutable buf[..],
+        @mutable buffer[..],
         |enc|::FloatConstantWire {
             format: |places|::FLOAT_BINARY32,
             bits32: 1065353216u32,
             bits64: 0u64
         }
     ));
-    write_op_suffix_none(@mutable writer, @mutable buf[..]);
-    let end_10: u64 = write_block_return_unit_and_sentinel(@mutable writer, @mutable buf[..], 19u64);
-    verify_decoded_machine_body(@buf[..], end_10, 30u64, 1u64, 1u64);
-    patch_byte_at(@mutable buf[..], flt_offset, 1u64, 3u8);
-    assert_decode_fails(@buf[..], |codec|::CODEC_ERR_INVALID_TAG);
+    write_op_suffix_none(@mutable writer, @mutable buffer[..]);
+    let end_10: u64 = write_block_return_unit_and_sentinel(@mutable writer, @mutable buffer[..], 19u64);
+    verify_decoded_machine_body(@buffer[..], end_10, 30u64, 1u64, 1u64);
+    patch_byte_at(@mutable buffer[..], flt_offset, 1u64, 3u8);
+    assert_decode_fails(@buffer[..], |codec|::CODEC_ERR_INVALID_TAG);
 
     // 11. MoveStructuralValue (124): every truncated prefix fails + invalid access tag & zero place ID fail closed
     mutable mv_src: |operands|::StructuralArgument;
     mv_src.place = 7u64;
     mv_src.access = |tags|::ACCESS_OWNED;
     writer = |wire|::writer_new();
-    write_machine_and_entry_block_header(@mutable writer, @mutable buf[..], 31u64, 1u64, 1u32);
-    write_op_prefix_structural(@mutable writer, @mutable buf[..], 1u64, 60u64, 80u64, |tags|::MULTIPLICITY_AFFINE);
+    write_machine_and_entry_block_header(@mutable writer, @mutable buffer[..], 31u64, 1u64, 1u32);
+    write_op_prefix_structural(@mutable writer, @mutable buffer[..], 1u64, 60u64, 80u64, |tags|::MULTIPLICITY_AFFINE);
     let mv_offset: u64 = writer.offset;
-    require_ok(|enc|::encode_move_structural_value(@mutable writer, @mutable buf[..], @mv_src));
-    write_op_suffix_none(@mutable writer, @mutable buf[..]);
-    let end_11: u64 = write_block_return_unit_and_sentinel(@mutable writer, @mutable buf[..], 20u64);
-    verify_decoded_machine_body(@buf[..], end_11, 31u64, 1u64, 1u64);
+    require_ok(|enc|::encode_move_structural_value(@mutable writer, @mutable buffer[..], @mv_src));
+    write_op_suffix_none(@mutable writer, @mutable buffer[..]);
+    let end_11: u64 = write_block_return_unit_and_sentinel(@mutable writer, @mutable buffer[..], 20u64);
+    verify_decoded_machine_body(@buffer[..], end_11, 31u64, 1u64, 1u64);
     match end_11 <= 512u64 {
-        true -> assert_all_truncations_fail(@buf[..], end_11),
+        true -> assert_all_truncations_fail(@buffer[..], end_11),
         false -> {
             crash Trap;
         }
     };
     // Layout: tag(1) + place(8) = 9 -> access tag at +9, place low byte at +1
-    patch_byte_at(@mutable buf[..], mv_offset, 9u64, 5u8);
-    assert_decode_fails(@buf[..], |codec|::CODEC_ERR_INVALID_TAG);
-    patch_byte_at(@mutable buf[..], mv_offset, 9u64, |tags|::ACCESS_OWNED);
-    patch_byte_at(@mutable buf[..], mv_offset, 1u64, 0u8);
-    assert_decode_fails(@buf[..], |codec|::CODEC_ERR_ZERO_IDENTITY);
+    patch_byte_at(@mutable buffer[..], mv_offset, 9u64, 5u8);
+    assert_decode_fails(@buffer[..], |codec|::CODEC_ERR_INVALID_TAG);
+    patch_byte_at(@mutable buffer[..], mv_offset, 9u64, |tags|::ACCESS_OWNED);
+    patch_byte_at(@mutable buffer[..], mv_offset, 1u64, 0u8);
+    assert_decode_fails(@buffer[..], |codec|::CODEC_ERR_ZERO_IDENTITY);
 }
 
 machine write_constructor(
     writer: @mutable |wire|::WireWriter,
-    buf: @mutable [u8],
+    buffer: @mutable [u8],
     tag: u8,
     variant: u64,
     fields: @[|enc|::RecordFieldInitializerWire]
 ) -> u8 {
     let layout: |enc|::ConstructorLayout = measure(fields, 0, |enc|::constructor_layout(tag, variant));
-    let status: u8 = |enc|::encode_constructor_header(writer, buf, layout);
+    let status: u8 = |enc|::encode_constructor_header(writer, buffer, layout);
     transition status == |codec|::CODEC_OK {
-        true -> write_rows(writer, buf, tag, fields, 0),
+        true -> write_rows(writer, buffer, tag, fields, 0),
         false -> status
     }
 
@@ -1617,7 +1645,7 @@ machine write_constructor(
     machine write_rows(
         cursor: @mutable |wire|::WireWriter,
         out: @mutable [u8],
-        op: u8,
+        operation: u8,
         rows: @[|enc|::RecordFieldInitializerWire],
         index: u64
     ) -> u8
@@ -1626,9 +1654,9 @@ machine write_constructor(
         transition index < rows.length {
             false -> |codec|::CODEC_OK,
             true -> {
-                let status: u8 = |enc|::encode_constructor_field(cursor, out, op, @rows[index]);
+                let status: u8 = |enc|::encode_constructor_field(cursor, out, operation, @rows[index]);
                 transition status == |codec|::CODEC_OK {
-                    true -> write_rows(cursor, out, op, rows, index + 1),
+                    true -> write_rows(cursor, out, operation, rows, index + 1),
                     false -> status
                 }
             }

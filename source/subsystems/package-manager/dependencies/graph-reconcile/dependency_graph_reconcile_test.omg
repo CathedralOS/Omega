@@ -259,8 +259,8 @@ public machine test_shared_diamond_custody_and_scope_order(
         edges_len: 0u64
     };
 
-    let res: |rec|::ReconcileResult = reconcile_bufs(bufs, 3u64, 0u64, 3u64, default_limits());
-    require_true(res.status == |rec|::RECONCILE_OK && res.package_count == 3u64 && res.edge_count == 3u64);
+    let outcome: |rec|::ReconcileResult = reconcile_bufs(bufs, 3u64, 0u64, 3u64, default_limits());
+    require_true(outcome.status == |rec|::RECONCILE_OK && outcome.package_count == 3u64 && outcome.edge_count == 3u64);
     require_true(bufs.out_edges[0u64].purpose == |rec|::PURPOSE_PRODUCT && bufs.out_edges[0u64].dependency_index == 0u64);
     require_true(bufs.out_edges[1u64].purpose == |rec|::PURPOSE_BUILD && bufs.out_edges[1u64].dependency_index == 0u64);
     require_true(bufs.out_edges[2u64].requester_key == 2u32 && bufs.out_edges[2u64].target_key == 3u32);
@@ -496,8 +496,8 @@ public machine test_bfs_shortest_explanation_paths(
         edges_len: 0u64
     };
 
-    let res: |rec|::ReconcileResult = reconcile_bufs(bufs, 6u64, 0u64, 6u64, default_limits());
-    require_true(res.status == |rec|::RECONCILE_OK && res.package_count == 6u64 && res.edge_count == 6u64);
+    let outcome: |rec|::ReconcileResult = reconcile_bufs(bufs, 6u64, 0u64, 6u64, default_limits());
+    require_true(outcome.status == |rec|::RECONCILE_OK && outcome.package_count == 6u64 && outcome.edge_count == 6u64);
 
     let ok_tree: bool8 = build_paths_bufs(bufs, 6u64, 6u64, 1u32, false, 0u32);
     require_true(ok_tree);
@@ -717,42 +717,42 @@ public machine test_sorted_package_order_and_kahn_queue_reconciliation(
 machine fill_large_dag_loop(
     nodes: @mutable [|rec|::AcceptedNode],
     edges: @mutable [|rec|::ResolvedEdge],
-    idx: u64,
+    index: u64,
     pkg_count: u64
 )
     requires pkg_count <= nodes.length && pkg_count <= edges.length && pkg_count > 1u64 && pkg_count <= 4294967295u64
-    requires idx <= pkg_count
-    terminates by pkg_count - idx {
-    transition idx >= pkg_count {
+    requires index <= pkg_count
+    terminates by pkg_count - index {
+    transition index >= pkg_count {
         true -> {},
         false -> {
-            let has_out: bool8 = idx < pkg_count - 1u64;
+            let has_out: bool8 = index < pkg_count - 1u64;
             let e_len: u64 = match has_out {
                 true -> 1u64,
                 false -> 0u64
             };
-            nodes[idx] = |rec|::AcceptedNode {
-                key_id: (idx + 1u64) as u32,
-                custody_hash: idx + 1u64,
-                depth: idx,
-                edges_start: idx,
+            nodes[index] = |rec|::AcceptedNode {
+                key_id: (index + 1u64) as u32,
+                custody_hash: index + 1u64,
+                depth: index,
+                edges_start: index,
                 edges_len: e_len,
                 has_conflict: false
             };
             match has_out {
                 false -> {},
                 true -> {
-                    edges[idx] = |rec|::ResolvedEdge {
-                        requester_key: (idx + 1u64) as u32,
+                    edges[index] = |rec|::ResolvedEdge {
+                        requester_key: (index + 1u64) as u32,
                         purpose: |rec|::PURPOSE_PRODUCT,
                         dependency_index: 0u64,
-                        alias_id: (idx + 2u64) as u32,
-                        target_key: (idx + 2u64) as u32,
-                        target_node_index: idx + 1u64
+                        alias_id: (index + 2u64) as u32,
+                        target_key: (index + 2u64) as u32,
+                        target_node_index: index + 1u64
                     };
                 }
             };
-            fill_large_dag_loop(nodes, edges, idx + 1u64, pkg_count)
+            fill_large_dag_loop(nodes, edges, index + 1u64, pkg_count)
         }
     }
 }

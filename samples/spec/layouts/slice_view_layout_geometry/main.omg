@@ -3,9 +3,9 @@
 
 machine compute_geometry(
 ) -> u64 {
-    let s: u64 = size_of::<@[u64]>();
-    let a: u64 = align_of::<@[u64]>();
-    s - (a * 2u64)
+    let slice: u64 = size_of::<@[u64]>();
+    let left: u64 = align_of::<@[u64]>();
+    slice - (left * 2u64)
 }
 
 machine main()

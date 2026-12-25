@@ -281,16 +281,16 @@ public machine test_policy_depends_on_non_layout_beyond_64_nodes_and_fail_closed
     machine init_chain(
         nodes: @mutable [|fl|::DepNodeEdges],
         edges: @mutable [u32],
-        i: u64
+        index: u64
     )
-        requires nodes.length == 72u64 && edges.length == 72u64 && i <= 72u64
-        terminates by 72u64 - i {
-        transition i < 72u64 {
+        requires nodes.length == 72u64 && edges.length == 72u64 && index <= 72u64
+        terminates by 72u64 - index {
+        transition index < 72u64 {
             false -> {},
             true -> {
-                nodes[i] = |fl|::DepNodeEdges { edge_start: i, edge_end: i + 1u64 };
-                edges[i] = (i + 1u64) as u32;
-                init_chain(nodes, edges, i + 1u64)
+                nodes[index] = |fl|::DepNodeEdges { edge_start: index, edge_end: index + 1u64 };
+                edges[index] = (index + 1u64) as u32;
+                init_chain(nodes, edges, index + 1u64)
             }
         }
     }

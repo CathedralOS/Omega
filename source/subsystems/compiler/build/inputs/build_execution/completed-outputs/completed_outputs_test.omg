@@ -33,21 +33,21 @@ data PoolWrite [copy] {
 machine push_str(
     pool: @mutable [u8],
     offset: u64,
-    src: @[u8]
+    source: @[u8]
 ) -> PoolWrite
     requires offset <= pool.length
     ensures result.next_offset <= pool.length {
-    let n: u64 = src.length;
-    transition n <= pool.length - offset {
+    let count: u64 = source.length;
+    transition count <= pool.length - offset {
         false -> PoolWrite {
                 span: |cm|::ByteSliceRef { offset: offset, len: 0u64 },
                 next_offset: offset
             },
         true -> {
-            copy(pool, offset, src, n, 0u64);
+            copy(pool, offset, source, count, 0u64);
             PoolWrite {
-                span: |cm|::ByteSliceRef { offset: offset, len: n },
-                next_offset: offset + n
+                span: |cm|::ByteSliceRef { offset: offset, len: count },
+                next_offset: offset + count
             }
         }
     }
@@ -55,20 +55,20 @@ machine push_str(
     machine copy(
         pool: @mutable [u8],
         offset: u64,
-        src: @[u8],
-        n: u64,
-        idx: u64
+        source: @[u8],
+        count: u64,
+        index: u64
     )
         requires offset <= pool.length
-        requires n <= src.length
-        requires n <= pool.length - offset
-        requires idx <= n
-        terminates by n - idx {
-        transition idx == n {
+        requires count <= source.length
+        requires count <= pool.length - offset
+        requires index <= count
+        terminates by count - index {
+        transition index == count {
             true -> {},
             _ -> {
-                pool[offset + idx] = src[idx];
-                copy(pool, offset, src, n, idx + 1u64)
+                pool[offset + index] = source[index];
+                copy(pool, offset, source, count, index + 1u64)
             }
         }
     }
@@ -84,24 +84,24 @@ machine make_digest(
 }
 
 machine digests_equal(
-    a: @[u8; 32],
-    b: @[u8; 32]
+    left_slice: @[u8; 32],
+    bytes: @[u8; 32]
 ) -> bool8 {
-    walk(a, b, 0u64)
+    walk(left_slice, bytes, 0u64)
 
     machine walk(
-        a: @[u8; 32],
-        b: @[u8; 32],
-        idx: u64
+        left_slice: @[u8; 32],
+        bytes: @[u8; 32],
+        index: u64
     ) -> bool8
-        requires idx <= 32u64
-        terminates by 32u64 - idx {
-        transition idx == 32u64 {
+        requires index <= 32u64
+        terminates by 32u64 - index {
+        transition index == 32u64 {
             true -> true,
             _ -> {
-                transition a[idx] != b[idx] {
+                transition left_slice[index] != bytes[index] {
                     true -> false,
-                    _ -> walk(a, b, idx + 1u64)
+                    _ -> walk(left_slice, bytes, index + 1u64)
                 }
             }
         }
@@ -146,8 +146,8 @@ public machine test_completed_manifest_framing_and_identity()
             executable: true
         }
     ];
-    let r1: |cm|::ManifestBuildResult = |cm|::build_completed_outputs_manifest(@obs, @tree_d, @pool[..], @rows1[..], 2u64, @mutable buf1[..]);
-    require_true(r1.status == |cm|::MANIFEST_OK && r1.file_count == 1u64 && r1.manifest_len == 160u64);
+    let second_value: |cm|::ManifestBuildResult = |cm|::build_completed_outputs_manifest(@obs, @tree_d, @pool[..], @rows1[..], 2u64, @mutable buf1[..]);
+    require_true(second_value.status == |cm|::MANIFEST_OK && second_value.file_count == 1u64 && second_value.manifest_len == 160u64);
     require_true(buf1[0u64] == 79u8 && buf1[32u64] == 0u8);
 
     // 4. Changing file content changes the BLAKE3 manifest identity.
@@ -162,7 +162,7 @@ public machine test_completed_manifest_framing_and_identity()
     ];
     mutable buf2: [u8; 256];
     let r2: |cm|::ManifestBuildResult = |cm|::build_completed_outputs_manifest(@obs, @tree_d, @pool[..], @rows2[..], 2u64, @mutable buf2[..]);
-    require_true(r2.status == |cm|::MANIFEST_OK && !digests_equal(@r1.identity, @r2.identity));
+    require_true(r2.status == |cm|::MANIFEST_OK && !digests_equal(@second_value.identity, @r2.identity));
 
     // 5. Buffer too small fails cleanly without mutating out_manifest; OOB content span and unknown kind fail closed.
     mutable tiny: [u8; 64];
@@ -313,10 +313,10 @@ public machine test_expected_entry_table_and_file_verification()
 public machine test_wired_completed_outputs_entrypoints()
     satisfies CompletedOutputsTests::run
     crashes? Trap {
-    let a: [u8; 2] = [1u8, 2u8];
-    let b: [u8; 2] = [1u8, 3u8];
-    let da: [u8; 32] = |entrypoints|::content_identity(@a[..]);
-    let db: [u8; 32] = |entrypoints|::content_identity(@b[..]);
+    let left_slice: [u8; 2] = [1u8, 2u8];
+    let bytes: [u8; 2] = [1u8, 3u8];
+    let da: [u8; 32] = |entrypoints|::content_identity(@left_slice[..]);
+    let db: [u8; 32] = |entrypoints|::content_identity(@bytes[..]);
     let differs: bool8 = da[0u64] != db[0u64] || da[1u64] != db[1u64] || da[2u64] != db[2u64] || da[3u64] != db[3u64];
     require_true(differs);
 

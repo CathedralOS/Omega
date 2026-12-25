@@ -48,27 +48,27 @@ machine require_true(
 }
 
 machine bytes_equal(
-    a: @[u8],
+    left_slice: @[u8],
     a_len: u64,
-    b: @[u8]
+    bytes: @[u8]
 ) -> bool8 {
-    match a_len <= a.length && a_len == b.length {
-        true -> loop_cmp(a, b, a_len, 0),
+    match a_len <= left_slice.length && a_len == bytes.length {
+        true -> loop_cmp(left_slice, bytes, a_len, 0),
         _ -> false
     }
 
     machine loop_cmp(
-        a: @[u8],
-        b: @[u8],
-        len: u64,
-        i: u64
+        left_slice: @[u8],
+        bytes: @[u8],
+        byte_length: u64,
+        index: u64
     ) -> bool8
-        requires len <= a.length && len <= b.length && i <= len
-        terminates by len - i {
-        transition i < len {
+        requires byte_length <= left_slice.length && byte_length <= bytes.length && index <= byte_length
+        terminates by byte_length - index {
+        transition index < byte_length {
             true ->
-                match a[i] == b[i] {
-                    true -> loop_cmp(a, b, len, i + 1),
+                match left_slice[index] == bytes[index] {
+                    true -> loop_cmp(left_slice, bytes, byte_length, index + 1),
                     _ -> false
                 },
             _ -> true
@@ -82,10 +82,10 @@ public machine test_bigint_ring_shifts_bitwise_and_narrowing(
     satisfies BignumTests::run
     crashes? Trap {
     // Zero is signless.
-    let z: |bn|::BigInt = |bn|::bi_zero();
+    let third_value: |bn|::BigInt = |bn|::bi_zero();
     let five: |bn|::BigInt = |bn|::bi_from_i64(5);
     let diff: |bn|::BigInt = |bn|::bi_sub(five, five);
-    require_true(|bn|::bi_eq(z, diff));
+    require_true(|bn|::bi_eq(third_value, diff));
     require_true(!|bn|::bi_is_neg(diff));
     require_true(|bn|::bi_is_one(|bn|::bi_one()));
     require_true(!|bn|::bi_is_one(|bn|::bi_from_i64(-1)));
@@ -104,8 +104,8 @@ public machine test_bigint_ring_shifts_bitwise_and_narrowing(
 
     // Single-limb fast paths: zero identity, u64::MAX carry add, 1-limb sub, 1x1 -> 2-limb mul.
     let umax: |bn|::BigInt = |bn|::bi_from_u64(18446744073709551615u64);
-    require_true(|bn|::bi_eq(|bn|::bi_add(z, five), five));
-    require_true(|bn|::bi_eq(|bn|::bi_add(five, z), five));
+    require_true(|bn|::bi_eq(|bn|::bi_add(third_value, five), five));
+    require_true(|bn|::bi_eq(|bn|::bi_add(five, third_value), five));
     require_true(|bn|::bi_eq(|bn|::bi_add(umax, umax), |bn|::bi_from_u128_parts(18446744073709551614u64, 1u64)));
     require_true(|bn|::bi_eq(|bn|::bi_sub(|bn|::bi_from_u64(100), |bn|::bi_from_u64(37)), |bn|::bi_from_u64(63)));
     require_true(|bn|::bi_eq(|bn|::bi_mul(umax, umax), |bn|::bi_from_u128_parts(1u64, 18446744073709551614u64)));
@@ -113,19 +113,19 @@ public machine test_bigint_ring_shifts_bitwise_and_narrowing(
     require_true(|bn|::bi_eq(|bn|::bi_mul(|bn|::bi_from_i64(-7), |bn|::bi_from_i64(-9)), |bn|::bi_from_i64(63)));
 
     // Multi-limb mul/div/gcd round-trips.
-    let a: |bn|::BigInt = |bn|::bi_add(|bn|::bi_shl_bits(|bn|::bi_one(), 100), |bn|::bi_from_u64(7));
-    let b: |bn|::BigInt = |bn|::bi_add(|bn|::bi_shl_bits(|bn|::bi_one(), 90), |bn|::bi_from_u64(13));
-    let prod: |bn|::BigInt = |bn|::bi_mul(a, b);
-    let dr1: |bn|::BigDivRem = |bn|::bi_div_rem(prod, a);
-    require_true(dr1.ok && |bn|::bi_eq(dr1.q, b) && |bn|::bi_is_zero(dr1.r));
-    let dr2: |bn|::BigDivRem = |bn|::bi_div_rem(prod, b);
-    require_true(dr2.ok && |bn|::bi_eq(dr2.q, a) && |bn|::bi_is_zero(dr2.r));
-    require_true(!|bn|::bi_div_rem(|bn|::bi_from_i64(42), z).ok);
+    let left: |bn|::BigInt = |bn|::bi_add(|bn|::bi_shl_bits(|bn|::bi_one(), 100), |bn|::bi_from_u64(7));
+    let right: |bn|::BigInt = |bn|::bi_add(|bn|::bi_shl_bits(|bn|::bi_one(), 90), |bn|::bi_from_u64(13));
+    let prod: |bn|::BigInt = |bn|::bi_mul(left, right);
+    let dr1: |bn|::BigDivRem = |bn|::bi_div_rem(prod, left);
+    require_true(dr1.ok && |bn|::bi_eq(dr1.q, right) && |bn|::bi_is_zero(dr1.r));
+    let dr2: |bn|::BigDivRem = |bn|::bi_div_rem(prod, right);
+    require_true(dr2.ok && |bn|::bi_eq(dr2.q, left) && |bn|::bi_is_zero(dr2.r));
+    require_true(!|bn|::bi_div_rem(|bn|::bi_from_i64(42), third_value).ok);
 
     // GCD (single-limb fast path and multi-limb).
     require_true(|bn|::bi_eq(|bn|::bi_gcd(|bn|::bi_from_i64(12), |bn|::bi_from_i64(18)), |bn|::bi_from_u64(6)));
     require_true(|bn|::bi_eq(|bn|::bi_gcd(|bn|::bi_from_i64(-12), |bn|::bi_from_i64(18)), |bn|::bi_from_u64(6)));
-    require_true(|bn|::bi_eq(|bn|::bi_gcd(z, |bn|::bi_from_u64(5)), |bn|::bi_from_u64(5)));
+    require_true(|bn|::bi_eq(|bn|::bi_gcd(third_value, |bn|::bi_from_u64(5)), |bn|::bi_from_u64(5)));
     let p100: |bn|::BigInt = |bn|::bi_shl_bits(|bn|::bi_one(), 100);
     let p60: |bn|::BigInt = |bn|::bi_shl_bits(|bn|::bi_one(), 60);
     require_true(|bn|::bi_eq(|bn|::bi_gcd(p100, p60), p60));
@@ -160,9 +160,9 @@ public machine test_bigint_decimal_and_radix_round_trips(
 )
     satisfies BignumTests::run
     crashes? Trap {
-    let v0: |bn|::BigInt = |bt|::bi_from_decimal("0");
-    let r0: |bt|::BignumWriteResult = |bt|::bi_write_decimal(v0, @mutable bufs.out[..], 0);
-    require_true(r0.ok && bytes_equal(@bufs.out[..], r0.out_len, "0"));
+    let first_value: |bn|::BigInt = |bt|::bi_from_decimal("0");
+    let low_word: |bt|::BignumWriteResult = |bt|::bi_write_decimal(first_value, @mutable bufs.out[..], 0);
+    require_true(low_word.ok && bytes_equal(@bufs.out[..], low_word.out_len, "0"));
 
     let v_neg: |bn|::BigInt = |bt|::bi_from_decimal("-340282366920938463463374607431768211456");
     let r_neg: |bt|::BignumWriteResult = |bt|::bi_write_decimal(v_neg, @mutable bufs.out[..], 0);
@@ -213,17 +213,17 @@ public machine test_rational_exact_arithmetic_and_display(
     crashes? Trap {
     let seven: |bn|::BigRational = |bn|::br_from_i64(7);
     let two: |bn|::BigRational = |bn|::br_from_i64(2);
-    let q: |bn|::BigRational = |bn|::br_div(seven, two);
+    let quotient: |bn|::BigRational = |bn|::br_div(seven, two);
     mutable exact: |bn|::BigInt = |bn|::bi_zero();
-    require_true(!|bn|::br_to_integer_exact(q, @mutable exact));
-    require_true(|bn|::bi_eq(|bn|::br_truncate_to_integer(q), |bn|::bi_from_i64(3)));
+    require_true(!|bn|::br_to_integer_exact(quotient, @mutable exact));
+    require_true(|bn|::bi_eq(|bn|::br_truncate_to_integer(quotient), |bn|::bi_from_i64(3)));
 
-    let r_q: |bt|::BignumWriteResult = |bt|::br_write_display(q, @mutable bufs.out[..], 0);
+    let r_q: |bt|::BignumWriteResult = |bt|::br_write_display(quotient, @mutable bufs.out[..], 0);
     require_true(r_q.ok && bytes_equal(@bufs.out[..], r_q.out_len, "7/2"));
 
-    require_true(|bn|::br_to_integer_exact(|bn|::br_mul(q, two), @mutable exact) && |bn|::bi_eq(exact, |bn|::bi_from_i64(7)));
-    require_true(|bn|::br_to_integer_exact(|bn|::br_add(q, q), @mutable exact) && |bn|::bi_eq(exact, |bn|::bi_from_i64(7)));
-    require_true(|bn|::br_to_integer_exact(|bn|::br_sub(q, q), @mutable exact) && |bn|::bi_is_zero(exact));
+    require_true(|bn|::br_to_integer_exact(|bn|::br_mul(quotient, two), @mutable exact) && |bn|::bi_eq(exact, |bn|::bi_from_i64(7)));
+    require_true(|bn|::br_to_integer_exact(|bn|::br_add(quotient, quotient), @mutable exact) && |bn|::bi_eq(exact, |bn|::bi_from_i64(7)));
+    require_true(|bn|::br_to_integer_exact(|bn|::br_sub(quotient, quotient), @mutable exact) && |bn|::bi_is_zero(exact));
     require_true(|bn|::br_div(seven, |bn|::br_zero()).valid == 0);
 
     // Sign and fraction normalization.
@@ -431,11 +431,11 @@ public machine test_shifted_magnitude_comparison(
 )
     satisfies BignumTests::run
     crashes? Trap {
-    let z: |bn|::BigInt = |bn|::bi_zero();
+    let third_value: |bn|::BigInt = |bn|::bi_zero();
     let one: |bn|::BigInt = |bn|::bi_one();
-    require_true(|bo|::bi_cmp_shifted_mag(z, z, 0u64) == |bn|::CMP_EQ);
-    require_true(|bo|::bi_cmp_shifted_mag(one, z, 50u64) == |bn|::CMP_GT);
-    require_true(|bo|::bi_cmp_shifted_mag(z, one, 0u64) == |bn|::CMP_LT);
+    require_true(|bo|::bi_cmp_shifted_mag(third_value, third_value, 0u64) == |bn|::CMP_EQ);
+    require_true(|bo|::bi_cmp_shifted_mag(one, third_value, 50u64) == |bn|::CMP_GT);
+    require_true(|bo|::bi_cmp_shifted_mag(third_value, one, 0u64) == |bn|::CMP_LT);
 
     // Exact multi-limb unaligned shift equality: (base << 73) == base shifted by 73
     let base: |bn|::BigInt = |bn|::bi_from_u128_parts(1311768467294899695u64, 42u64);
@@ -580,15 +580,15 @@ machine verify_div_identity(
     divisor: |bn|::BigInt
 )
     crashes? Trap {
-    let res: |bn|::BigDivRem = |bn|::bi_div_rem(dividend, divisor);
-    require_true(res.ok);
-    let prod: |bn|::BigInt = |bn|::bi_mul(res.q, divisor);
-    let reconstructed: |bn|::BigInt = |bn|::bi_add(prod, res.r);
+    let outcome: |bn|::BigDivRem = |bn|::bi_div_rem(dividend, divisor);
+    require_true(outcome.ok);
+    let prod: |bn|::BigInt = |bn|::bi_mul(outcome.q, divisor);
+    let reconstructed: |bn|::BigInt = |bn|::bi_add(prod, outcome.r);
     require_true(|bn|::bi_eq(reconstructed, dividend));
-    require_true(|bn|::bi_cmp_mag(res.r, divisor) == |bn|::CMP_LT);
-    match !|bn|::bi_is_zero(res.r) {
+    require_true(|bn|::bi_cmp_mag(outcome.r, divisor) == |bn|::CMP_LT);
+    match !|bn|::bi_is_zero(outcome.r) {
         true -> {
-            require_true(res.r.neg == dividend.neg);
+            require_true(outcome.r.neg == dividend.neg);
         },
         _ -> {}
     };
@@ -603,10 +603,7 @@ public machine test_knuth_multi_limb_division_and_shifted_gcd(
     let d1_words: [u64; 1] = [0xfffffffbu64];
     let d1: |bn|::BigInt = |bn|::bi_from_canonical_words(false, @d1_words[..]);
     let u4_words: [u64; 4] = [
-        0x1122334455667788u64,
-        0x99aabbccddeeff00u64,
-        0xfedcba9876543210u64,
-        0x8000000000000001u64
+        0x1122334455667788u64, 0x99aabbccddeeff00u64, 0xfedcba9876543210u64, 0x8000000000000001u64
     ];
     let u4: |bn|::BigInt = |bn|::bi_from_canonical_words(false, @u4_words[..]);
     verify_div_identity(u4, d1);
@@ -636,28 +633,13 @@ public machine test_knuth_multi_limb_division_and_shifted_gcd(
 
     // 4. Non-zero normalization shift (shift in 1..31) across multi-limb dividends/divisors up to 16 limbs.
     let v_shift_words: [u64; 3] = [
-        0xffffffffffffffffu64,
-        0x0000000000000001u64,
-        0x0000000000000005u64
+        0xffffffffffffffffu64, 0x0000000000000001u64, 0x0000000000000005u64
     ];
     let v_shift: |bn|::BigInt = |bn|::bi_from_canonical_words(false, @v_shift_words[..]);
     let u_full_words: [u64; 16] = [
-        0xffffffffffffffffu64,
-        0x123456789abcdef0u64,
-        0x0fedcba987654321u64,
-        0x8000000000000000u64,
-        0x7fffffffffffffffu64,
-        0x0000000000000001u64,
-        0xaaaaaaaaaaaaaaaau64,
-        0x5555555555555555u64,
-        0x0000000100000000u64,
-        0xffffffff00000000u64,
-        0x00000000ffffffffu64,
-        0xdeadbeefcafebabeu64,
-        0x0123456789abcdefu64,
-        0xfedcba9876543210u64,
-        0x0000000000000000u64,
-        0xffffffffffffffffu64
+        0xffffffffffffffffu64, 0x123456789abcdef0u64, 0x0fedcba987654321u64, 0x8000000000000000u64, 0x7fffffffffffffffu64, 0x0000000000000001u64,
+        0xaaaaaaaaaaaaaaaau64, 0x5555555555555555u64, 0x0000000100000000u64, 0xffffffff00000000u64, 0x00000000ffffffffu64, 0xdeadbeefcafebabeu64,
+        0x0123456789abcdefu64, 0xfedcba9876543210u64, 0x0000000000000000u64, 0xffffffffffffffffu64
     ];
     let u_full: |bn|::BigInt = |bn|::bi_from_canonical_words(false, @u_full_words[..]);
     verify_div_identity(u_full, v_shift);
@@ -667,14 +649,8 @@ public machine test_knuth_multi_limb_division_and_shifted_gcd(
 
     // Large 8-limb divisor (v_len == 16) dividing 16-limb dividend (u_len == 32).
     let v8_words: [u64; 8] = [
-        0xffffffffffffffffu64,
-        0x0000000000000000u64,
-        0x123456789abcdef1u64,
-        0x8000000000000000u64,
-        0xfffffffffffffffeu64,
-        0x0000000000000001u64,
-        0x7fffffffffffffffu64,
-        0x0000000000000003u64
+        0xffffffffffffffffu64, 0x0000000000000000u64, 0x123456789abcdef1u64, 0x8000000000000000u64, 0xfffffffffffffffeu64, 0x0000000000000001u64,
+        0x7fffffffffffffffu64, 0x0000000000000003u64
     ];
     let v8: |bn|::BigInt = |bn|::bi_from_canonical_words(false, @v8_words[..]);
     verify_div_identity(u_full, v8);
@@ -707,24 +683,15 @@ public machine test_symmetric_squaring_and_padded_decimals(
     require_true(|bn|::bi_eq(|bn|::bi_square(x2), |bn|::bi_mul(x2, x2)));
 
     let w4: [u64; 4] = [
-        0xffffffffffffffffu64,
-        0x0000000000000000u64,
-        0xdeadbeefcafebabeu64,
-        0xffffffffffffffffu64
+        0xffffffffffffffffu64, 0x0000000000000000u64, 0xdeadbeefcafebabeu64, 0xffffffffffffffffu64
     ];
     let x4: |bn|::BigInt = |bn|::bi_from_canonical_words(false, @w4[..]);
     require_true(|bn|::bi_eq(|bn|::bi_square(x4), |bn|::bi_mul(x4, x4)));
 
     // Full 8-limb max (2^512 - 1): squaring hits maximum carry cascades and still fits in 16 limbs.
     let w8_max: [u64; 8] = [
-        0xffffffffffffffffu64,
-        0xffffffffffffffffu64,
-        0xffffffffffffffffu64,
-        0xffffffffffffffffu64,
-        0xffffffffffffffffu64,
-        0xffffffffffffffffu64,
-        0xffffffffffffffffu64,
-        0xffffffffffffffffu64
+        0xffffffffffffffffu64, 0xffffffffffffffffu64, 0xffffffffffffffffu64, 0xffffffffffffffffu64, 0xffffffffffffffffu64, 0xffffffffffffffffu64,
+        0xffffffffffffffffu64, 0xffffffffffffffffu64
     ];
     let x8_max: |bn|::BigInt = |bn|::bi_from_canonical_words(true, @w8_max[..]);
     let sq8_max: |bn|::BigInt = |bn|::bi_square(x8_max);
@@ -732,14 +699,8 @@ public machine test_symmetric_squaring_and_padded_decimals(
     require_true(|bn|::bi_eq(sq8_max, |bn|::bi_mul(x8_max, x8_max)));
 
     let w8_mix: [u64; 8] = [
-        0x123456789abcdef1u64,
-        0x0000000000000000u64,
-        0x8000000000000001u64,
-        0xfffffffffffffffeu64,
-        0x0fedcba987654321u64,
-        0x7fffffffffffffffu64,
-        0xaaaaaaaaaaaaaaaau64,
-        0x9999999999999999u64
+        0x123456789abcdef1u64, 0x0000000000000000u64, 0x8000000000000001u64, 0xfffffffffffffffeu64, 0x0fedcba987654321u64, 0x7fffffffffffffffu64,
+        0xaaaaaaaaaaaaaaaau64, 0x9999999999999999u64
     ];
     let x8_mix: |bn|::BigInt = |bn|::bi_from_canonical_words(false, @w8_mix[..]);
     require_true(|bn|::bi_eq(|bn|::bi_square(x8_mix), |bn|::bi_mul(x8_mix, x8_mix)));
@@ -789,17 +750,17 @@ public machine test_symmetric_squaring_and_padded_decimals(
     bufs.out[0u64] = 0u8;
 
     machine fill_zeros(
-        dst: @mutable [u8],
-        pos: u64,
+        destination: @mutable [u8],
+        position: u64,
         end_pos: u64
     )
-        requires pos <= end_pos && end_pos <= dst.length
-        terminates by end_pos - pos {
-        transition pos < end_pos {
+        requires position <= end_pos && end_pos <= destination.length
+        terminates by end_pos - position {
+        transition position < end_pos {
             false -> {},
             true -> {
-                dst[pos] = 48u8;
-                fill_zeros(dst, pos + 1u64, end_pos)
+                destination[position] = 48u8;
+                fill_zeros(destination, position + 1u64, end_pos)
             }
         }
     }

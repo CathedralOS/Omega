@@ -527,41 +527,41 @@ public machine test_completion_receipts_csr_unbounded_paths_projections_and_24_c
 
     machine init_8_paired_segments(
         segments: @mutable [|cr|::CsrPathSegment],
-        idx: u64
+        index: u64
     )
-        requires segments.length == 16u64 && idx <= 8u64
-        terminates by 8u64 - idx {
-        transition idx < 8u64 {
+        requires segments.length == 16u64 && index <= 8u64
+        terminates by 8u64 - index {
+        transition index < 8u64 {
             false -> {},
             true -> {
                 let seg: |cr|::CsrPathSegment = |cr|::CsrPathSegment {
-                    identity_or_index: 101u64 + idx,
-                    resolved_text_hash: 201u64 + idx,
+                    identity_or_index: 101u64 + index,
+                    resolved_text_hash: 201u64 + index,
                     kind: |cr|::PATH_SEG_FIELD,
                     name_is_empty: 0u32
                 };
-                segments[idx] = seg;
-                segments[8u64 + idx] = seg;
-                init_8_paired_segments(segments, idx + 1u64)
+                segments[index] = seg;
+                segments[8u64 + index] = seg;
+                init_8_paired_segments(segments, index + 1u64)
             }
         }
     }
 
     machine init_8_projections(
         projections: @mutable [|cr|::CsrContentProjection],
-        idx: u64
+        index: u64
     )
-        requires projections.length == 8u64 && idx <= 8u64
-        terminates by 8u64 - idx {
-        transition idx < 8u64 {
+        requires projections.length == 8u64 && index <= 8u64
+        terminates by 8u64 - index {
+        transition index < 8u64 {
             false -> {},
             true -> {
-                projections[idx] = |cr|::CsrContentProjection {
-                    sort_key: (idx + 1u64) * 10u64,
-                    report_fingerprint: 500u64 + idx,
+                projections[index] = |cr|::CsrContentProjection {
+                    sort_key: (index + 1u64) * 10u64,
+                    report_fingerprint: 500u64 + index,
                     parameter_is_empty: 0u64
                 };
-                init_8_projections(projections, idx + 1u64)
+                init_8_projections(projections, index + 1u64)
             }
         }
     }
@@ -570,17 +570,17 @@ public machine test_completion_receipts_csr_unbounded_paths_projections_and_24_c
         args: @mutable [|cr|::CsrStructuralArgument],
         sources: @mutable [|cr|::CsrCompletionClaimSource],
         receipts: @mutable [|cr|::CsrCompletionReceipt],
-        idx: u64
+        index: u64
     )
-        requires args.length == 24u64 && sources.length == 24u64 && receipts.length == 24u64 && idx <= 24u64
-        terminates by 24u64 - idx {
-        transition idx < 24u64 {
+        requires args.length == 24u64 && sources.length == 24u64 && receipts.length == 24u64 && index <= 24u64
+        terminates by 24u64 - index {
+        transition index < 24u64 {
             false -> {},
             true -> {
-                let rev_arg: u64 = 23u64 - idx;
-                let claim_id: u64 = idx + 1u64;
-                args[idx] = |cr|::CsrStructuralArgument { place: 1000u64 + idx, path_start: 0u64, path_len: 8u64 };
-                sources[idx] = |cr|::CsrCompletionClaimSource {
+                let rev_arg: u64 = 23u64 - index;
+                let claim_id: u64 = index + 1u64;
+                args[index] = |cr|::CsrStructuralArgument { place: 1000u64 + index, path_start: 0u64, path_len: 8u64 };
+                sources[index] = |cr|::CsrCompletionClaimSource {
                     claim: claim_id,
                     source_sort_key: claim_id,
                     entry_claim: claim_id,
@@ -595,12 +595,12 @@ public machine test_completion_receipts_csr_unbounded_paths_projections_and_24_c
                     projection_len: 8u64,
                     flags: |cr|::CSR_SOURCE_FLAG_HAS_ENTRY | |cr|::CSR_SOURCE_FLAG_HAS_CONTENT | |cr|::CSR_SOURCE_FLAG_CONTENT_VERSION_ENTRY
                 };
-                receipts[idx] = |cr|::CsrCompletionReceipt {
+                receipts[index] = |cr|::CsrCompletionReceipt {
                     claim: claim_id,
                     receipt_sort_key: claim_id,
                     argument_index: rev_arg
                 };
-                init_24_custody_rows(args, sources, receipts, idx + 1u64)
+                init_24_custody_rows(args, sources, receipts, index + 1u64)
             }
         }
     }

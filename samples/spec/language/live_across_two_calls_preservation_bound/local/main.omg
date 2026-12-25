@@ -2,17 +2,17 @@
 // Place: local. The bounded value saved is preserved across two sequential calls and used locally.
 // Expected exit: 0
 machine step1(
-    x: u64
+    first_value: u64
 ) -> u64
-    requires x == 10
+    requires first_value == 10
     ensures result == 11 {
     11
 }
 
 machine step2(
-    x: u64
+    first_value: u64
 ) -> u64
-    requires x == 11
+    requires first_value == 11
     ensures result == 12 {
     12
 }
@@ -23,10 +23,10 @@ machine compute_local(
     requires saved >= 40 && saved <= 80 {
     let c1: u64 = step1(10);
     let c2: u64 = step2(c1);
-    let d: u64 = saved;
-    let res: u64 = d;
-    let head: u64 = 80 - res;
-    let underflow: u64 = res - 40;
+    let depth: u64 = saved;
+    let outcome: u64 = depth;
+    let head: u64 = 80 - outcome;
+    let underflow: u64 = outcome - 40;
     transition head + underflow == 40 && c2 == 12 {
         true -> done(),
         _ -> bad()

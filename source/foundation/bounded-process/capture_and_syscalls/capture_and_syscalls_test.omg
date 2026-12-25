@@ -187,11 +187,11 @@ public machine test_private_root_observations_validation_and_merge()
         @mutable flat_out_ends[..]
     );
     require_true(flat_sum.ok && flat_sum.path_count == 2u64 && flat_sum.byte_len == 28u64 && !|cas|::flat_output_paths_is_empty(flat_sum.path_count));
-    let p0: |cas|::FlatOutputPathSliceResult = |cas|::flat_output_paths_get_slice(@flat_out_ends[..], flat_sum.path_count, flat_sum.byte_len, 0u64);
-    let p1: |cas|::FlatOutputPathSliceResult = |cas|::flat_output_paths_get_slice(@flat_out_ends[..], flat_sum.path_count, flat_sum.byte_len, 1u64);
+    let first_param: |cas|::FlatOutputPathSliceResult = |cas|::flat_output_paths_get_slice(@flat_out_ends[..], flat_sum.path_count, flat_sum.byte_len, 0u64);
+    let second_param: |cas|::FlatOutputPathSliceResult = |cas|::flat_output_paths_get_slice(@flat_out_ends[..], flat_sum.path_count, flat_sum.byte_len, 1u64);
     let p_oob: |cas|::FlatOutputPathSliceResult = |cas|::flat_output_paths_get_slice(@flat_out_ends[..], flat_sum.path_count, flat_sum.byte_len, 2u64);
-    require_true(p0.ok && p0.slice.start == 0u64 && p0.slice.len == 11u64);
-    require_true(p1.ok && p1.slice.start == 11u64 && p1.slice.len == 17u64);
+    require_true(first_param.ok && first_param.slice.start == 0u64 && first_param.slice.len == 11u64);
+    require_true(second_param.ok && second_param.slice.start == 11u64 && second_param.slice.len == 17u64);
     require_true(!p_oob.ok);
 
     mutable flat_ro_flags: [bool8; 2] = [false, false];
@@ -324,17 +324,17 @@ public machine test_private_root_observations_validation_and_merge()
     require_true(!flat_sentinel_ro[0u64] && flat_sentinel_ro[1u64]);
 
     machine fill_a(
-        buf: @mutable [u8],
-        idx: u64
+        buffer: @mutable [u8],
+        index: u64
     )
-        requires idx <= buf.length
-        terminates by buf.length - idx
+        requires index <= buffer.length
+        terminates by buffer.length - index
         reaches none {
-        match idx >= buf.length {
+        match index >= buffer.length {
             true -> {},
             false -> {
-                buf[idx] = 97u8;
-                fill_a(buf, idx + 1u64)
+                buffer[index] = 97u8;
+                fill_a(buffer, index + 1u64)
             }
         }
     }
@@ -364,19 +364,19 @@ public machine test_seccomp_and_descriptors_unbounded_slices()
 
     machine fill_step(
         out: @mutable [u32],
-        idx: u64,
+        index: u64,
         base: u32,
         stride: u32
     )
-        requires idx <= out.length && out.length <= 64u64
+        requires index <= out.length && out.length <= 64u64
         requires base <= 1000u32 && stride <= 10u32
-        terminates by out.length - idx
+        terminates by out.length - index
         reaches none {
-        transition idx < out.length {
+        transition index < out.length {
             false -> {},
             true -> {
-                out[idx] = base + (idx as u32) * stride;
-                fill_step(out, idx + 1u64, base, stride)
+                out[index] = base + (index as u32) * stride;
+                fill_step(out, index + 1u64, base, stride)
             }
         }
     }

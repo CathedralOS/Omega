@@ -1457,8 +1457,8 @@ public machine test_wired_all_boundary_values_entrypoints()
     let arr_sum: |ap|::AggregateSummaryResult = |bvep|::bv_summarize_fixed_array_aggregate(elem, 4u64);
     require_true(arr_sum.has_count && arr_sum.leaf_count == 8u64 && arr_sum.is_scalar_only);
 
-    let err: |bve|::InterpretErrorRecord = |bvep|::bv_interpret_error_malformed(42u32);
-    require_true(err.check_line == 42u32);
+    let error: |bve|::InterpretErrorRecord = |bvep|::bv_interpret_error_malformed(42u32);
+    require_true(error.check_line == 42u32);
 
     let ord_arm: |mol|::MemoryOrderingOption = |bvep|::bv_private_sequential_memory_ordering(|mol|::TARGET_ARCH_AARCH64);
     require_true(ord_arm.has_environment && ord_arm.environment.target_architecture == |mol|::TARGET_ARCH_AARCH64);
@@ -1479,10 +1479,10 @@ machine build_deep_nested_aggregate_fixture(
     transition level_cursor < depth {
         false -> {},
         true -> {
-            mutable rec: |ap|::AggregateTypeDecl = make_decl(100u64 + level_cursor, |ap|::AGGREGATE_SHAPE_RECORD);
-            rec.field_start = level_cursor;
-            rec.field_count = 1u64;
-            decls[level_cursor] = rec;
+            mutable record: |ap|::AggregateTypeDecl = make_decl(100u64 + level_cursor, |ap|::AGGREGATE_SHAPE_RECORD);
+            record.field_start = level_cursor;
+            record.field_count = 1u64;
+            decls[level_cursor] = record;
             fields[level_cursor] = match level_cursor + 1u64 == depth {
                 true -> make_scalar_field(1000u64 + level_cursor, |ap|::SCALAR_TAG_U32),
                 false -> make_structural_field(1000u64 + level_cursor, 101u64 + level_cursor)

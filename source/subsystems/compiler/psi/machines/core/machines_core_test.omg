@@ -483,6 +483,6 @@ public machine test_wired_all_machines_core_entrypoints(
     mutable td: |terminator|::TerminatorData;
     td.kind = |terminator|::TERM_JUMP;
     td.single_edge = 9u32;
-    let cnt: u64 = |entry|::machines_core_terminator_collect_edges(td, @buffers.succs[..], @mutable buffers.out_ids[..]);
-    require_true(cnt == 1u64 && buffers.out_ids[0u64] == 9u32);
+    let count: u64 = |entry|::machines_core_terminator_collect_edges(td, @buffers.succs[..], @mutable buffers.out_ids[..]);
+    require_true(count == 1u64 && buffers.out_ids[0u64] == 9u32);
 }

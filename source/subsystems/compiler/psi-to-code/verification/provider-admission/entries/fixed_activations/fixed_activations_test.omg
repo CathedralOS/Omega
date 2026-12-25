@@ -444,25 +444,25 @@ machine init_csr_sum_cases_6(
 
 machine init_csr_record_fields_6(
     record_fields: @mutable [|fa|::FieldLayout],
-    i: u64
+    index: u64
 )
-    requires record_fields.length == 6u64 && i <= 6u64
-    terminates by 6u64 - i {
-    transition i < 6u64 {
+    requires record_fields.length == 6u64 && index <= 6u64
+    terminates by 6u64 - index {
+    transition index < 6u64 {
         true -> {
-            record_fields[i] = |fa|::FieldLayout {
-                field_id: match i == 5u64 {
+            record_fields[index] = |fa|::FieldLayout {
+                field_id: match index == 5u64 {
                     true -> 777u64,
-                    false -> 10u64 + i
+                    false -> 10u64 + index
                 },
-                erased: i == 0u64,
-                byte_offset: i * 8u64,
-                byte_size: match i == 5u64 {
+                erased: index == 0u64,
+                byte_offset: index * 8u64,
+                byte_size: match index == 5u64 {
                     true -> 16u64,
                     false -> 8u64
                 }
             };
-            init_csr_record_fields_6(record_fields, i + 1u64)
+            init_csr_record_fields_6(record_fields, index + 1u64)
         },
         false -> {}
     }
@@ -470,15 +470,15 @@ machine init_csr_record_fields_6(
 
 machine init_csr_types_24(
     types: @mutable [|fa|::CsrStructuralType],
-    i: u64
+    index: u64
 )
-    requires types.length == 24u64 && i <= 24u64
-    terminates by 24u64 - i {
-    transition i < 24u64 {
+    requires types.length == 24u64 && index <= 24u64
+    terminates by 24u64 - index {
+    transition index < 24u64 {
         true -> {
-            let is_sum: bool8 = i == 23u64;
-            types[i] = |fa|::CsrStructuralType {
-                type_id: 1000u64 + i,
+            let is_sum: bool8 = index == 23u64;
+            types[index] = |fa|::CsrStructuralType {
+                type_id: 1000u64 + index,
                 shape_bytes: 64u64,
                 shape_align: 8u64,
                 discriminant: match is_sum {
@@ -501,7 +501,7 @@ machine init_csr_types_24(
                 has_physical_shape: true,
                 has_sum_layout: is_sum
             };
-            init_csr_types_24(types, i + 1u64)
+            init_csr_types_24(types, index + 1u64)
         },
         false -> {}
     }
@@ -511,21 +511,21 @@ machine init_csr_params_12(
     param_orders: @mutable [u64],
     scalar_params: @mutable [u64],
     struct_params: @mutable [|fa|::StructuralParamSpec],
-    i: u64
+    index: u64
 )
-    requires param_orders.length == 12u64 && scalar_params.length == 6u64 && struct_params.length == 6u64 && i <= 6u64
-    terminates by 6u64 - i {
-    transition i < 6u64 {
+    requires param_orders.length == 12u64 && scalar_params.length == 6u64 && struct_params.length == 6u64 && index <= 6u64
+    terminates by 6u64 - index {
+    transition index < 6u64 {
         true -> {
-            param_orders[i * 2u64] = |fa|::PARAM_STRUCTURAL;
-            param_orders[i * 2u64 + 1u64] = |fa|::PARAM_SCALAR;
-            scalar_params[i] = 8u64 + i * 4u64;
-            struct_params[i] = |fa|::StructuralParamSpec {
-                type_id: 1000u64 + i,
+            param_orders[index * 2u64] = |fa|::PARAM_STRUCTURAL;
+            param_orders[index * 2u64 + 1u64] = |fa|::PARAM_SCALAR;
+            scalar_params[index] = 8u64 + index * 4u64;
+            struct_params[index] = |fa|::StructuralParamSpec {
+                type_id: 1000u64 + index,
                 access: |fa|::ACCESS_BORROWED,
                 multiplicity: |fa|::MULT_AFFINE
             };
-            init_csr_params_12(param_orders, scalar_params, struct_params, i + 1u64)
+            init_csr_params_12(param_orders, scalar_params, struct_params, index + 1u64)
         },
         false -> {}
     }
@@ -533,107 +533,107 @@ machine init_csr_params_12(
 
 machine init_csr_bounds_36(
     bounds: @mutable [|fa|::CsrBoundaryDecl],
-    i: u64
+    index: u64
 )
-    requires bounds.length == 36u64 && i <= 36u64
-    terminates by 36u64 - i {
-    transition i < 36u64 {
+    requires bounds.length == 36u64 && index <= 36u64
+    terminates by 36u64 - index {
+    transition index < 36u64 {
         true -> {
-            mutable b: |fa|::CsrBoundaryDecl;
-            b.boundary_id = 2000u64 + i;
-            match i < 12u64 {
+            mutable right: |fa|::CsrBoundaryDecl;
+            right.boundary_id = 2000u64 + index;
+            match index < 12u64 {
                 true -> {
-                    b.activation_op = |fa|::ACT_NONE;
+                    right.activation_op = |fa|::ACT_NONE;
                 },
                 false -> {
-                    let k: u64 = (i - 12u64) % 4u64;
-                    match k == 0u64 {
+                    let key: u64 = (index - 12u64) % 4u64;
+                    match key == 0u64 {
                         true -> {
                             // 12-param (> MAX_PARAMS=8) ACT_STEP_SPLIT_PROGRESS referencing 6-case / 6-field sum type 1023
-                            b.activation_op = |fa|::ACT_STEP_SPLIT_PROGRESS;
-                            b.param_order_start = 0u64;
-                            b.param_order_len = 12u64;
-                            b.scalar_param_start = 0u64;
-                            b.scalar_param_len = 6u64;
-                            b.struct_param_start = 0u64;
-                            b.struct_param_len = 6u64;
-                            b.result_kind = |fa|::RES_STRUCTURAL;
-                            b.result_struct_type = 1023u64;
-                            b.shape_spec.worker_machine = 700u64 + i;
-                            b.shape_spec.result_type_id = 1023u64;
-                            b.shape_spec.case0_id = 13u64;
-                            b.shape_spec.case0_field_count = 2u64;
-                            b.shape_spec.case0_roles[0u64] = 50u64;
-                            b.shape_spec.case0_roles[1u64] = 60u64;
-                            b.shape_spec.case1_id = 14u64;
-                            b.shape_spec.case1_field_count = 1u64;
-                            b.shape_spec.case1_roles[0u64] = 50u64;
-                            b.shape_spec.has_case2 = true;
-                            b.shape_spec.case2_id = 15u64;
-                            b.shape_spec.case2_field_count = 1u64;
-                            b.shape_spec.case2_roles[0u64] = 60u64;
+                            right.activation_op = |fa|::ACT_STEP_SPLIT_PROGRESS;
+                            right.param_order_start = 0u64;
+                            right.param_order_len = 12u64;
+                            right.scalar_param_start = 0u64;
+                            right.scalar_param_len = 6u64;
+                            right.struct_param_start = 0u64;
+                            right.struct_param_len = 6u64;
+                            right.result_kind = |fa|::RES_STRUCTURAL;
+                            right.result_struct_type = 1023u64;
+                            right.shape_spec.worker_machine = 700u64 + index;
+                            right.shape_spec.result_type_id = 1023u64;
+                            right.shape_spec.case0_id = 13u64;
+                            right.shape_spec.case0_field_count = 2u64;
+                            right.shape_spec.case0_roles[0u64] = 50u64;
+                            right.shape_spec.case0_roles[1u64] = 60u64;
+                            right.shape_spec.case1_id = 14u64;
+                            right.shape_spec.case1_field_count = 1u64;
+                            right.shape_spec.case1_roles[0u64] = 50u64;
+                            right.shape_spec.has_case2 = true;
+                            right.shape_spec.case2_id = 15u64;
+                            right.shape_spec.case2_field_count = 1u64;
+                            right.shape_spec.case2_roles[0u64] = 60u64;
                         },
                         false ->
-                            match k == 1u64 {
+                            match key == 1u64 {
                                 true -> {
                                     // ACT_PARK referencing anchor at field index 5 (> MAX_FIELDS=4)
-                                    b.activation_op = |fa|::ACT_PARK;
-                                    b.param_order_start = 0u64;
-                                    b.param_order_len = 2u64;
-                                    b.scalar_param_start = 0u64;
-                                    b.scalar_param_len = 1u64;
-                                    b.struct_param_start = 0u64;
-                                    b.struct_param_len = 1u64;
-                                    b.result_kind = |fa|::RES_SCALAR;
-                                    b.result_scalar_bytes = 8u64;
-                                    b.shape_spec.anchor_field_id = 777u64;
+                                    right.activation_op = |fa|::ACT_PARK;
+                                    right.param_order_start = 0u64;
+                                    right.param_order_len = 2u64;
+                                    right.scalar_param_start = 0u64;
+                                    right.scalar_param_len = 1u64;
+                                    right.struct_param_start = 0u64;
+                                    right.struct_param_len = 1u64;
+                                    right.result_kind = |fa|::RES_SCALAR;
+                                    right.result_scalar_bytes = 8u64;
+                                    right.shape_spec.anchor_field_id = 777u64;
                                 },
                                 false ->
-                                    match k == 2u64 {
+                                    match key == 2u64 {
                                         true -> {
                                             // ACT_RESUME with 12 params (reply_bytes = param[2] = struct ptr = 8)
-                                            b.activation_op = |fa|::ACT_RESUME;
-                                            b.param_order_start = 0u64;
-                                            b.param_order_len = 12u64;
-                                            b.scalar_param_start = 0u64;
-                                            b.scalar_param_len = 6u64;
-                                            b.struct_param_start = 0u64;
-                                            b.struct_param_len = 6u64;
-                                            b.result_kind = |fa|::RES_STRUCTURAL;
-                                            b.result_struct_type = 1023u64;
-                                            b.shape_spec.worker_machine = 800u64 + i;
-                                            b.shape_spec.anchor_field_id = 777u64;
-                                            b.shape_spec.result_type_id = 1023u64;
-                                            b.shape_spec.case0_id = 14u64;
-                                            b.shape_spec.case0_field_count = 1u64;
-                                            b.shape_spec.case0_roles[0u64] = 50u64;
-                                            b.shape_spec.case1_id = 15u64;
-                                            b.shape_spec.case1_field_count = 2u64;
-                                            b.shape_spec.case1_roles[0u64] = 50u64;
-                                            b.shape_spec.case1_roles[1u64] = 60u64;
+                                            right.activation_op = |fa|::ACT_RESUME;
+                                            right.param_order_start = 0u64;
+                                            right.param_order_len = 12u64;
+                                            right.scalar_param_start = 0u64;
+                                            right.scalar_param_len = 6u64;
+                                            right.struct_param_start = 0u64;
+                                            right.struct_param_len = 6u64;
+                                            right.result_kind = |fa|::RES_STRUCTURAL;
+                                            right.result_struct_type = 1023u64;
+                                            right.shape_spec.worker_machine = 800u64 + index;
+                                            right.shape_spec.anchor_field_id = 777u64;
+                                            right.shape_spec.result_type_id = 1023u64;
+                                            right.shape_spec.case0_id = 14u64;
+                                            right.shape_spec.case0_field_count = 1u64;
+                                            right.shape_spec.case0_roles[0u64] = 50u64;
+                                            right.shape_spec.case1_id = 15u64;
+                                            right.shape_spec.case1_field_count = 2u64;
+                                            right.shape_spec.case1_roles[0u64] = 50u64;
+                                            right.shape_spec.case1_roles[1u64] = 60u64;
                                         },
                                         false -> {
                                             // ACT_RESUME_LEASE (reply_bytes = param[1] = scalar_params[0] = 8)
-                                            b.activation_op = |fa|::ACT_RESUME_LEASE;
-                                            b.param_order_start = 0u64;
-                                            b.param_order_len = 4u64;
-                                            b.scalar_param_start = 0u64;
-                                            b.scalar_param_len = 2u64;
-                                            b.struct_param_start = 0u64;
-                                            b.struct_param_len = 2u64;
-                                            b.result_kind = |fa|::RES_UNIT;
-                                            b.shape_spec.worker_machine = 900u64 + i;
+                                            right.activation_op = |fa|::ACT_RESUME_LEASE;
+                                            right.param_order_start = 0u64;
+                                            right.param_order_len = 4u64;
+                                            right.scalar_param_start = 0u64;
+                                            right.scalar_param_len = 2u64;
+                                            right.struct_param_start = 0u64;
+                                            right.struct_param_len = 2u64;
+                                            right.result_kind = |fa|::RES_UNIT;
+                                            right.shape_spec.worker_machine = 900u64 + index;
                                         }
                                     }
                             }
                     };
-                    b.abi_transport_ok = true;
-                    b.policy_allowed = true;
-                    b.in_builtin_catalog = true;
+                    right.abi_transport_ok = true;
+                    right.policy_allowed = true;
+                    right.in_builtin_catalog = true;
                 }
             };
-            bounds[i] = b;
-            init_csr_bounds_36(bounds, i + 1u64)
+            bounds[index] = right;
+            init_csr_bounds_36(bounds, index + 1u64)
         },
         false -> {}
     }
@@ -641,52 +641,52 @@ machine init_csr_bounds_36(
 
 machine init_csr_ops_96(
     ops: @mutable [|fa|::PlanOp],
-    i: u64
+    index: u64
 )
-    requires ops.length == 96u64 && i <= 96u64
-    terminates by 96u64 - i {
-    transition i < 96u64 {
+    requires ops.length == 96u64 && index <= 96u64
+    terminates by 96u64 - index {
+    transition index < 96u64 {
         true -> {
-            ops[i] = match i % 5u64 == 4u64 {
+            ops[index] = match index % 5u64 == 4u64 {
                 true -> |fa|::PlanOp { kind: |fa|::OP_OTHER, boundary_id: 0u64 },
                 false -> |fa|::PlanOp {
                         kind: |fa|::OP_BOUNDARY_CALL,
-                        boundary_id: 2000u64 + (i % 36u64)
+                        boundary_id: 2000u64 + (index % 36u64)
                     }
             };
-            init_csr_ops_96(ops, i + 1u64)
+            init_csr_ops_96(ops, index + 1u64)
         },
         false -> {}
     }
 }
 
 machine reverse_csr_types_24(
-    src: @[|fa|::CsrStructuralType],
-    dst: @mutable [|fa|::CsrStructuralType],
-    i: u64
+    source: @[|fa|::CsrStructuralType],
+    destination: @mutable [|fa|::CsrStructuralType],
+    index: u64
 )
-    requires src.length == 24u64 && dst.length == 24u64 && i <= 24u64
-    terminates by 24u64 - i {
-    transition i < 24u64 {
+    requires source.length == 24u64 && destination.length == 24u64 && index <= 24u64
+    terminates by 24u64 - index {
+    transition index < 24u64 {
         true -> {
-            dst[i] = src[23u64 - i];
-            reverse_csr_types_24(src, dst, i + 1u64)
+            destination[index] = source[23u64 - index];
+            reverse_csr_types_24(source, destination, index + 1u64)
         },
         false -> {}
     }
 }
 
 machine reverse_csr_bounds_36(
-    src: @[|fa|::CsrBoundaryDecl],
-    dst: @mutable [|fa|::CsrBoundaryDecl],
-    i: u64
+    source: @[|fa|::CsrBoundaryDecl],
+    destination: @mutable [|fa|::CsrBoundaryDecl],
+    index: u64
 )
-    requires src.length == 36u64 && dst.length == 36u64 && i <= 36u64
-    terminates by 36u64 - i {
-    transition i < 36u64 {
+    requires source.length == 36u64 && destination.length == 36u64 && index <= 36u64
+    terminates by 36u64 - index {
+    transition index < 36u64 {
         true -> {
-            dst[i] = src[35u64 - i];
-            reverse_csr_bounds_36(src, dst, i + 1u64)
+            destination[index] = source[35u64 - index];
+            reverse_csr_bounds_36(source, destination, index + 1u64)
         },
         false -> {}
     }
@@ -694,14 +694,14 @@ machine reverse_csr_bounds_36(
 
 machine clear_csr_activation_ops_36(
     bounds: @mutable [|fa|::CsrBoundaryDecl],
-    i: u64
+    index: u64
 )
-    requires bounds.length == 36u64 && i <= 36u64
-    terminates by 36u64 - i {
-    transition i < 36u64 {
+    requires bounds.length == 36u64 && index <= 36u64
+    terminates by 36u64 - index {
+    transition index < 36u64 {
         true -> {
-            bounds[i].activation_op = |fa|::ACT_NONE;
-            clear_csr_activation_ops_36(bounds, i + 1u64)
+            bounds[index].activation_op = |fa|::ACT_NONE;
+            clear_csr_activation_ops_36(bounds, index + 1u64)
         },
         false -> {}
     }

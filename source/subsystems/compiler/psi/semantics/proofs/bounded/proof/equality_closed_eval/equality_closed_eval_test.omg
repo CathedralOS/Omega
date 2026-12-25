@@ -19,7 +19,7 @@ machine require_true(
 }
 
 machine norm_with_scratch(
-    h: @mutable |ece|::EvalArenaHeader,
+    handle: @mutable |ece|::EvalArenaHeader,
     terms: @mutable [|ece|::EvalTerm],
     root: u32
 ) -> |ece|::NormalizeSliceResult
@@ -29,8 +29,8 @@ machine norm_with_scratch(
     mutable reach: [u64; 2];
     mutable reach_stack: [u32; 64];
     mutable mapped: [u32; 128];
-    let res: |ece|::NormalizeSliceResult = |ece|::normalize_transport_term_slice(
-        h,
+    let outcome: |ece|::NormalizeSliceResult = |ece|::normalize_transport_term_slice(
+        handle,
         terms,
         root,
         32u32,
@@ -40,35 +40,63 @@ machine norm_with_scratch(
         @mutable reach_stack[..],
         @mutable mapped[..]
     );
-    require_true(res.ok);
-    res
+    require_true(outcome.ok);
+    outcome
 }
 
 public machine test_add_reassociation_cancellation_and_exact_shl()
     satisfies EqualityClosedEvalTests::run
     crashes? Trap {
-    mutable h: |ece|::EvalArenaHeader;
+    mutable handle: |ece|::EvalArenaHeader;
     mutable terms: [|ece|::EvalTerm; 128];
-    require_true(|ece|::eval_arena_header_init(@mutable h, @mutable terms[..]));
+    require_true(|ece|::eval_arena_header_init(@mutable handle, @mutable terms[..]));
 
     // ((x + 5) + (-5)) -> right-reassociates to x + (5 + (-5)) -> folds to x + 0 -> cancels to x!
-    let x: u32 = |ece|::eval_intern_slice(@mutable h, @mutable terms[..], |ece|::EvalTerm { kind: |ece|::TK_ATOM, a: 1u32, b: 0u32, c: 0u32, val: 0i64 });
-    let pos5: u32 = |ece|::eval_lit_slice(@mutable h, @mutable terms[..], 5i64);
-    let neg5: u32 = |ece|::eval_lit_slice(@mutable h, @mutable terms[..], -5i64);
-    let x_plus_5: u32 = |ece|::eval_intern_slice(@mutable h, @mutable terms[..], |ece|::EvalTerm { kind: |ece|::TK_ADD, a: x, b: pos5, c: 0u32, val: 0i64 });
-    let expr: u32 = |ece|::eval_intern_slice(@mutable h, @mutable terms[..], |ece|::EvalTerm { kind: |ece|::TK_ADD, a: x_plus_5, b: neg5, c: 0u32, val: 0i64 });
+    let first_value: u32 = |ece|::eval_intern_slice(
+        @mutable handle,
+        @mutable terms[..],
+        |ece|::EvalTerm { kind: |ece|::TK_ATOM, a: 1u32, b: 0u32, c: 0u32, val: 0i64 }
+    );
+    let pos5: u32 = |ece|::eval_lit_slice(@mutable handle, @mutable terms[..], 5i64);
+    let neg5: u32 = |ece|::eval_lit_slice(@mutable handle, @mutable terms[..], -5i64);
+    let x_plus_5: u32 = |ece|::eval_intern_slice(
+        @mutable handle,
+        @mutable terms[..],
+        |ece|::EvalTerm {
+            kind: |ece|::TK_ADD,
+            a: first_value,
+            b: pos5,
+            c: 0u32,
+            val: 0i64
+        }
+    );
+    let expr: u32 = |ece|::eval_intern_slice(
+        @mutable handle,
+        @mutable terms[..],
+        |ece|::EvalTerm {
+            kind: |ece|::TK_ADD,
+            a: x_plus_5,
+            b: neg5,
+            c: 0u32,
+            val: 0i64
+        }
+    );
 
-    let norm: |ece|::NormalizeSliceResult = norm_with_scratch(@mutable h, @mutable terms[..], expr);
-    require_true(norm.term_id == x);
+    let norm: |ece|::NormalizeSliceResult = norm_with_scratch(@mutable handle, @mutable terms[..], expr);
+    require_true(norm.term_id == first_value);
     require_true(norm.rewrite_steps == 3u32);
     require_true(norm.last_rule == |ece|::RW_ADD_ZERO);
 
     // exact_shl(3, 4) -> 3 * pow2(4) -> 3 * 16 -> 48!
-    let c3: u32 = |ece|::eval_lit_slice(@mutable h, @mutable terms[..], 3i64);
-    let c4: u32 = |ece|::eval_lit_slice(@mutable h, @mutable terms[..], 4i64);
-    let shl: u32 = |ece|::eval_intern_slice(@mutable h, @mutable terms[..], |ece|::EvalTerm { kind: |ece|::TK_EXACT_SHL, a: c3, b: c4, c: 0u32, val: 0i64 });
-    let shl_norm: |ece|::NormalizeSliceResult = norm_with_scratch(@mutable h, @mutable terms[..], shl);
-    let c48: u32 = |ece|::eval_lit_slice(@mutable h, @mutable terms[..], 48i64);
+    let c3: u32 = |ece|::eval_lit_slice(@mutable handle, @mutable terms[..], 3i64);
+    let c4: u32 = |ece|::eval_lit_slice(@mutable handle, @mutable terms[..], 4i64);
+    let shl: u32 = |ece|::eval_intern_slice(
+        @mutable handle,
+        @mutable terms[..],
+        |ece|::EvalTerm { kind: |ece|::TK_EXACT_SHL, a: c3, b: c4, c: 0u32, val: 0i64 }
+    );
+    let shl_norm: |ece|::NormalizeSliceResult = norm_with_scratch(@mutable handle, @mutable terms[..], shl);
+    let c48: u32 = |ece|::eval_lit_slice(@mutable handle, @mutable terms[..], 48i64);
     require_true(shl_norm.term_id == c48);
     require_true(shl_norm.rewrite_steps == 3u32);
 }
@@ -76,18 +104,18 @@ public machine test_add_reassociation_cancellation_and_exact_shl()
 public machine test_clamp_wrap_div_floor_and_ieee_orientation()
     satisfies EqualityClosedEvalTests::run
     crashes? Trap {
-    mutable h: |ece|::EvalArenaHeader;
+    mutable handle: |ece|::EvalArenaHeader;
     mutable terms: [|ece|::EvalTerm; 128];
-    require_true(|ece|::eval_arena_header_init(@mutable h, @mutable terms[..]));
+    require_true(|ece|::eval_arena_header_init(@mutable handle, @mutable terms[..]));
 
     // clamp_range(-10, 10, wrap_range(0, 16, 29)) -> wrap(29) = 13 -> clamp(13) = 10
-    let neg10: u32 = |ece|::eval_lit_slice(@mutable h, @mutable terms[..], -10i64);
-    let pos10: u32 = |ece|::eval_lit_slice(@mutable h, @mutable terms[..], 10i64);
-    let zero: u32 = |ece|::eval_lit_slice(@mutable h, @mutable terms[..], 0i64);
-    let m16: u32 = |ece|::eval_lit_slice(@mutable h, @mutable terms[..], 16i64);
-    let v29: u32 = |ece|::eval_lit_slice(@mutable h, @mutable terms[..], 29i64);
+    let neg10: u32 = |ece|::eval_lit_slice(@mutable handle, @mutable terms[..], -10i64);
+    let pos10: u32 = |ece|::eval_lit_slice(@mutable handle, @mutable terms[..], 10i64);
+    let zero: u32 = |ece|::eval_lit_slice(@mutable handle, @mutable terms[..], 0i64);
+    let m16: u32 = |ece|::eval_lit_slice(@mutable handle, @mutable terms[..], 16i64);
+    let v29: u32 = |ece|::eval_lit_slice(@mutable handle, @mutable terms[..], 29i64);
     let wrapped: u32 = |ece|::eval_intern_slice(
-        @mutable h,
+        @mutable handle,
         @mutable terms[..],
         |ece|::EvalTerm {
             kind: |ece|::TK_WRAP_RANGE,
@@ -98,7 +126,7 @@ public machine test_clamp_wrap_div_floor_and_ieee_orientation()
         }
     );
     let clamped: u32 = |ece|::eval_intern_slice(
-        @mutable h,
+        @mutable handle,
         @mutable terms[..],
         |ece|::EvalTerm {
             kind: |ece|::TK_CLAMP_RANGE,
@@ -108,24 +136,42 @@ public machine test_clamp_wrap_div_floor_and_ieee_orientation()
             val: 0i64
         }
     );
-    let out1: |ece|::NormalizeSliceResult = norm_with_scratch(@mutable h, @mutable terms[..], clamped);
+    let out1: |ece|::NormalizeSliceResult = norm_with_scratch(@mutable handle, @mutable terms[..], clamped);
     require_true(out1.term_id == pos10);
 
     // floor_div(-7, 2) == -4 vs quot(-7, 2) == -3
-    let neg7: u32 = |ece|::eval_lit_slice(@mutable h, @mutable terms[..], -7i64);
-    let two: u32 = |ece|::eval_lit_slice(@mutable h, @mutable terms[..], 2i64);
-    let fd: u32 = |ece|::eval_intern_slice(@mutable h, @mutable terms[..], |ece|::EvalTerm { kind: |ece|::TK_FLOOR_DIV, a: neg7, b: two, c: 0u32, val: 0i64 });
-    let qt: u32 = |ece|::eval_intern_slice(@mutable h, @mutable terms[..], |ece|::EvalTerm { kind: |ece|::TK_QUOT, a: neg7, b: two, c: 0u32, val: 0i64 });
-    let fd_res: u32 = norm_with_scratch(@mutable h, @mutable terms[..], fd).term_id;
-    let qt_res: u32 = norm_with_scratch(@mutable h, @mutable terms[..], qt).term_id;
-    require_true(fd_res == |ece|::eval_lit_slice(@mutable h, @mutable terms[..], -4i64));
-    require_true(qt_res == |ece|::eval_lit_slice(@mutable h, @mutable terms[..], -3i64));
+    let neg7: u32 = |ece|::eval_lit_slice(@mutable handle, @mutable terms[..], -7i64);
+    let two: u32 = |ece|::eval_lit_slice(@mutable handle, @mutable terms[..], 2i64);
+    let fd: u32 = |ece|::eval_intern_slice(
+        @mutable handle,
+        @mutable terms[..],
+        |ece|::EvalTerm {
+            kind: |ece|::TK_FLOOR_DIV,
+            a: neg7,
+            b: two,
+            c: 0u32,
+            val: 0i64
+        }
+    );
+    let qt: u32 = |ece|::eval_intern_slice(@mutable handle, @mutable terms[..], |ece|::EvalTerm { kind: |ece|::TK_QUOT, a: neg7, b: two, c: 0u32, val: 0i64 });
+    let fd_res: u32 = norm_with_scratch(@mutable handle, @mutable terms[..], fd).term_id;
+    let qt_res: u32 = norm_with_scratch(@mutable handle, @mutable terms[..], qt).term_id;
+    require_true(fd_res == |ece|::eval_lit_slice(@mutable handle, @mutable terms[..], -4i64));
+    require_true(qt_res == |ece|::eval_lit_slice(@mutable handle, @mutable terms[..], -3i64));
 
     // IEEE equality canonical orientation: eq(hi_id, lo_id) -> eq(lo_id, hi_id)
-    let lo_atom: u32 = |ece|::eval_intern_slice(@mutable h, @mutable terms[..], |ece|::EvalTerm { kind: |ece|::TK_ATOM, a: 10u32, b: 0u32, c: 0u32, val: 0i64 });
-    let hi_atom: u32 = |ece|::eval_intern_slice(@mutable h, @mutable terms[..], |ece|::EvalTerm { kind: |ece|::TK_ATOM, a: 20u32, b: 0u32, c: 0u32, val: 0i64 });
+    let lo_atom: u32 = |ece|::eval_intern_slice(
+        @mutable handle,
+        @mutable terms[..],
+        |ece|::EvalTerm { kind: |ece|::TK_ATOM, a: 10u32, b: 0u32, c: 0u32, val: 0i64 }
+    );
+    let hi_atom: u32 = |ece|::eval_intern_slice(
+        @mutable handle,
+        @mutable terms[..],
+        |ece|::EvalTerm { kind: |ece|::TK_ATOM, a: 20u32, b: 0u32, c: 0u32, val: 0i64 }
+    );
     let eq_rev: u32 = |ece|::eval_intern_slice(
-        @mutable h,
+        @mutable handle,
         @mutable terms[..],
         |ece|::EvalTerm {
             kind: |ece|::TK_IEEE_EQ,
@@ -136,7 +182,7 @@ public machine test_clamp_wrap_div_floor_and_ieee_orientation()
         }
     );
     let eq_canon: u32 = |ece|::eval_intern_slice(
-        @mutable h,
+        @mutable handle,
         @mutable terms[..],
         |ece|::EvalTerm {
             kind: |ece|::TK_IEEE_EQ,
@@ -146,7 +192,7 @@ public machine test_clamp_wrap_div_floor_and_ieee_orientation()
             val: 0i64
         }
     );
-    require_true(norm_with_scratch(@mutable h, @mutable terms[..], eq_rev).term_id == eq_canon);
+    require_true(norm_with_scratch(@mutable handle, @mutable terms[..], eq_rev).term_id == eq_canon);
 }
 
 public machine test_zero_alloc_bitwise_eval_and_mask_bounds()
@@ -161,31 +207,59 @@ public machine test_zero_alloc_bitwise_eval_and_mask_bounds()
     let s_or: |ece|::BitwiseStepSummary = |ece|::summarize_closed_nonneg_bitwise(false, 173u64, 90u64);
     require_true(s_or.result == (173u64 | 90u64));
 
-    mutable h: |ece|::EvalArenaHeader;
+    mutable handle: |ece|::EvalArenaHeader;
     mutable terms: [|ece|::EvalTerm; 128];
-    require_true(|ece|::eval_arena_header_init(@mutable h, @mutable terms[..]));
+    require_true(|ece|::eval_arena_header_init(@mutable handle, @mutable terms[..]));
 
     // Closed bitwise rewrite inside normalize_transport_term_slice + closed comparison!
-    let c173: u32 = |ece|::eval_lit_slice(@mutable h, @mutable terms[..], 173i64);
-    let c90: u32 = |ece|::eval_lit_slice(@mutable h, @mutable terms[..], 90i64);
-    let c8: u32 = |ece|::eval_lit_slice(@mutable h, @mutable terms[..], 8i64);
-    let and_t: u32 = |ece|::eval_intern_slice(@mutable h, @mutable terms[..], |ece|::EvalTerm { kind: |ece|::TK_AND, a: c173, b: c90, c: 0u32, val: 0i64 });
-    let cmp_t: u32 = |ece|::eval_intern_slice(@mutable h, @mutable terms[..], |ece|::EvalTerm { kind: |ece|::TK_CMP_EQ, a: and_t, b: c8, c: 0u32, val: 0i64 });
-    let norm: |ece|::NormalizeSliceResult = norm_with_scratch(@mutable h, @mutable terms[..], cmp_t);
-    require_true(norm.term_id == h.two_one);
+    let c173: u32 = |ece|::eval_lit_slice(@mutable handle, @mutable terms[..], 173i64);
+    let c90: u32 = |ece|::eval_lit_slice(@mutable handle, @mutable terms[..], 90i64);
+    let c8: u32 = |ece|::eval_lit_slice(@mutable handle, @mutable terms[..], 8i64);
+    let and_t: u32 = |ece|::eval_intern_slice(@mutable handle, @mutable terms[..], |ece|::EvalTerm { kind: |ece|::TK_AND, a: c173, b: c90, c: 0u32, val: 0i64 });
+    let cmp_t: u32 = |ece|::eval_intern_slice(
+        @mutable handle,
+        @mutable terms[..],
+        |ece|::EvalTerm { kind: |ece|::TK_CMP_EQ, a: and_t, b: c8, c: 0u32, val: 0i64 }
+    );
+    let norm: |ece|::NormalizeSliceResult = norm_with_scratch(@mutable handle, @mutable terms[..], cmp_t);
+    require_true(norm.term_id == handle.two_one);
 
     // Mask bound classification: int_and(x, 15) <= 20 (direct) and -1 < int_and(15, x) (commuted)
-    let x: u32 = |ece|::eval_intern_slice(@mutable h, @mutable terms[..], |ece|::EvalTerm { kind: |ece|::TK_ATOM, a: 77u32, b: 0u32, c: 0u32, val: 0i64 });
-    let m15: u32 = |ece|::eval_lit_slice(@mutable h, @mutable terms[..], 15i64);
-    let c20: u32 = |ece|::eval_lit_slice(@mutable h, @mutable terms[..], 20i64);
-    let neg1: u32 = |ece|::eval_lit_slice(@mutable h, @mutable terms[..], -1i64);
-    let and_xm: u32 = |ece|::eval_intern_slice(@mutable h, @mutable terms[..], |ece|::EvalTerm { kind: |ece|::TK_AND, a: x, b: m15, c: 0u32, val: 0i64 });
-    let and_mx: u32 = |ece|::eval_intern_slice(@mutable h, @mutable terms[..], |ece|::EvalTerm { kind: |ece|::TK_AND, a: m15, b: x, c: 0u32, val: 0i64 });
+    let first_value: u32 = |ece|::eval_intern_slice(
+        @mutable handle,
+        @mutable terms[..],
+        |ece|::EvalTerm { kind: |ece|::TK_ATOM, a: 77u32, b: 0u32, c: 0u32, val: 0i64 }
+    );
+    let m15: u32 = |ece|::eval_lit_slice(@mutable handle, @mutable terms[..], 15i64);
+    let c20: u32 = |ece|::eval_lit_slice(@mutable handle, @mutable terms[..], 20i64);
+    let neg1: u32 = |ece|::eval_lit_slice(@mutable handle, @mutable terms[..], -1i64);
+    let and_xm: u32 = |ece|::eval_intern_slice(
+        @mutable handle,
+        @mutable terms[..],
+        |ece|::EvalTerm {
+            kind: |ece|::TK_AND,
+            a: first_value,
+            b: m15,
+            c: 0u32,
+            val: 0i64
+        }
+    );
+    let and_mx: u32 = |ece|::eval_intern_slice(
+        @mutable handle,
+        @mutable terms[..],
+        |ece|::EvalTerm {
+            kind: |ece|::TK_AND,
+            a: m15,
+            b: first_value,
+            c: 0u32,
+            val: 0i64
+        }
+    );
 
-    require_true(|ece|::classify_bitwise_and_closed_bound_slice(@h, @terms[..], false, and_xm, c20) == |ece|::BW_BOUND_UPPER_DIRECT);
-    require_true(|ece|::classify_bitwise_and_closed_bound_slice(@h, @terms[..], true, and_mx, c20) == |ece|::BW_BOUND_UPPER_COMMUTED);
-    require_true(|ece|::classify_bitwise_and_closed_bound_slice(@h, @terms[..], true, neg1, and_mx) == |ece|::BW_BOUND_LOWER_COMMUTED);
-    require_true(|ece|::classify_bitwise_and_closed_bound_slice(@h, @terms[..], true, neg1, and_xm) == |ece|::BW_BOUND_LOWER_DIRECT);
+    require_true(|ece|::classify_bitwise_and_closed_bound_slice(@handle, @terms[..], false, and_xm, c20) == |ece|::BW_BOUND_UPPER_DIRECT);
+    require_true(|ece|::classify_bitwise_and_closed_bound_slice(@handle, @terms[..], true, and_mx, c20) == |ece|::BW_BOUND_UPPER_COMMUTED);
+    require_true(|ece|::classify_bitwise_and_closed_bound_slice(@handle, @terms[..], true, neg1, and_mx) == |ece|::BW_BOUND_LOWER_COMMUTED);
+    require_true(|ece|::classify_bitwise_and_closed_bound_slice(@handle, @terms[..], true, neg1, and_xm) == |ece|::BW_BOUND_LOWER_DIRECT);
 
     // Negative twin: overflowing mathematical integer add/sub/mul/wrap_range refuse to fold instead of wrapping.
     mutable ov_h: |ece|::EvalArenaHeader;
@@ -257,52 +331,52 @@ public machine test_zero_alloc_bitwise_eval_and_mask_bounds()
 }
 
 machine intern_dummy_atoms_loop(
-    h: @mutable |ece|::EvalArenaHeader,
+    handle: @mutable |ece|::EvalArenaHeader,
     terms: @mutable [|ece|::EvalTerm],
-    idx: u32,
+    index: u32,
     count: u32
 )
-    requires idx <= count
-    terminates by count - idx {
-    match idx >= count {
+    requires index <= count
+    terminates by count - index {
+    match index >= count {
         true -> {},
         false -> {
-            let _id: u32 = |ece|::eval_intern_slice(h, terms, |ece|::EvalTerm { kind: |ece|::TK_ATOM, a: idx, b: 0u32, c: 0u32, val: 0i64 });
-            intern_dummy_atoms_loop(h, terms, idx + 1u32, count)
+            let _id: u32 = |ece|::eval_intern_slice(handle, terms, |ece|::EvalTerm { kind: |ece|::TK_ATOM, a: index, b: 0u32, c: 0u32, val: 0i64 });
+            intern_dummy_atoms_loop(handle, terms, index + 1u32, count)
         }
     }
 }
 
 machine build_left_clamp_chain_loop(
-    h: @mutable |ece|::EvalArenaHeader,
+    handle: @mutable |ece|::EvalArenaHeader,
     terms: @mutable [|ece|::EvalTerm],
-    cur: u32,
+    current: u32,
     hi_id: u32,
     x_id: u32,
-    rem: u32
+    remaining: u32
 ) -> u32
-    terminates by rem {
-    match rem == 0u32 {
-        true -> cur,
+    terminates by remaining {
+    match remaining == 0u32 {
+        true -> current,
         false -> {
-            let next: u32 = |ece|::eval_intern_slice(h, terms, |ece|::EvalTerm { kind: |ece|::TK_CLAMP_RANGE, a: cur, b: hi_id, c: x_id, val: 0i64 });
-            build_left_clamp_chain_loop(h, terms, next, hi_id, x_id, rem - 1u32)
+            let next: u32 = |ece|::eval_intern_slice(handle, terms, |ece|::EvalTerm { kind: |ece|::TK_CLAMP_RANGE, a: current, b: hi_id, c: x_id, val: 0i64 });
+            build_left_clamp_chain_loop(handle, terms, next, hi_id, x_id, remaining - 1u32)
         }
     }
 }
 
 machine dirty_u64_loop(
-    arr: @mutable [u64],
-    val: u64,
-    idx: u64
+    array: @mutable [u64],
+    value: u64,
+    index: u64
 )
-    requires idx <= arr.length
-    terminates by arr.length - idx {
-    match idx >= arr.length {
+    requires index <= array.length
+    terminates by array.length - index {
+    match index >= array.length {
         true -> {},
         false -> {
-            arr[idx] = val;
-            dirty_u64_loop(arr, val, idx + 1u64)
+            array[index] = value;
+            dirty_u64_loop(array, value, index + 1u64)
         }
     }
 }
@@ -316,20 +390,20 @@ public machine test_equality_closed_eval_unbounded_slices()
     require_true(!|ece|::eval_arena_header_init(@mutable tiny_h, @mutable tiny_terms[..]));
 
     // 2. Unbounded >128-term arena (1024 slots), >2-word bitsets (16 words), >64 stacks (128/96), >32 steps (35).
-    mutable h: |ece|::EvalArenaHeader;
+    mutable handle: |ece|::EvalArenaHeader;
     mutable terms: [|ece|::EvalTerm; 1024];
-    require_true(|ece|::eval_arena_header_init(@mutable h, @mutable terms[..]));
-    intern_dummy_atoms_loop(@mutable h, @mutable terms[..], 0u32, 140u32);
-    require_true(h.count == 142u32);
+    require_true(|ece|::eval_arena_header_init(@mutable handle, @mutable terms[..]));
+    intern_dummy_atoms_loop(@mutable handle, @mutable terms[..], 0u32, 140u32);
+    require_true(handle.count == 142u32);
 
     // 35-deep left-nested clamp_range(..., 100, 42): pushes 106 FindFrame entries (> 64),
     // 71 reach_stack entries (> 64), lives at term IDs > 128, and takes 35 rewrite steps (> 32).
-    let c0: u32 = |ece|::eval_lit_slice(@mutable h, @mutable terms[..], 0i64);
-    let c42: u32 = |ece|::eval_lit_slice(@mutable h, @mutable terms[..], 42i64);
-    let c100: u32 = |ece|::eval_lit_slice(@mutable h, @mutable terms[..], 100i64);
-    let deep_clamp: u32 = build_left_clamp_chain_loop(@mutable h, @mutable terms[..], c0, c100, c42, 35u32);
+    let c0: u32 = |ece|::eval_lit_slice(@mutable handle, @mutable terms[..], 0i64);
+    let c42: u32 = |ece|::eval_lit_slice(@mutable handle, @mutable terms[..], 42i64);
+    let c100: u32 = |ece|::eval_lit_slice(@mutable handle, @mutable terms[..], 100i64);
+    let deep_clamp: u32 = build_left_clamp_chain_loop(@mutable handle, @mutable terms[..], c0, c100, c42, 35u32);
     require_true(deep_clamp != |ece|::INVALID_U32);
-    require_true(h.count > 170u32);
+    require_true(handle.count > 170u32);
 
     mutable visited: [u64; 16];
     mutable find_work: [|ece|::FindFrame; 128];
@@ -341,7 +415,7 @@ public machine test_equality_closed_eval_unbounded_slices()
 
     // Fail-closed checks for undersized visited, find_work, reach, reach_stack, and mapped slices.
     let fail_vis: |ece|::NormalizeSliceResult = |ece|::normalize_transport_term_slice(
-        @mutable h,
+        @mutable handle,
         @mutable terms[..],
         deep_clamp,
         64u32,
@@ -354,7 +428,7 @@ public machine test_equality_closed_eval_unbounded_slices()
     require_true(!fail_vis.ok);
 
     let fail_fw: |ece|::NormalizeSliceResult = |ece|::normalize_transport_term_slice(
-        @mutable h,
+        @mutable handle,
         @mutable terms[..],
         deep_clamp,
         64u32,
@@ -367,7 +441,7 @@ public machine test_equality_closed_eval_unbounded_slices()
     require_true(!fail_fw.ok);
 
     let fail_reach: |ece|::NormalizeSliceResult = |ece|::normalize_transport_term_slice(
-        @mutable h,
+        @mutable handle,
         @mutable terms[..],
         deep_clamp,
         64u32,
@@ -380,7 +454,7 @@ public machine test_equality_closed_eval_unbounded_slices()
     require_true(!fail_reach.ok);
 
     let fail_rs: |ece|::NormalizeSliceResult = |ece|::normalize_transport_term_slice(
-        @mutable h,
+        @mutable handle,
         @mutable terms[..],
         deep_clamp,
         64u32,
@@ -393,7 +467,7 @@ public machine test_equality_closed_eval_unbounded_slices()
     require_true(!fail_rs.ok);
 
     let fail_map: |ece|::NormalizeSliceResult = |ece|::normalize_transport_term_slice(
-        @mutable h,
+        @mutable handle,
         @mutable terms[..],
         deep_clamp,
         64u32,
@@ -407,7 +481,7 @@ public machine test_equality_closed_eval_unbounded_slices()
 
     // Full unbounded normalization succeeds across all 35 steps and folds to 42.
     let ok_res: |ece|::NormalizeSliceResult = |ece|::normalize_transport_term_slice(
-        @mutable h,
+        @mutable handle,
         @mutable terms[..],
         deep_clamp,
         64u32,
@@ -423,12 +497,20 @@ public machine test_equality_closed_eval_unbounded_slices()
     require_true(ok_res.term_id == c42);
 
     // 3. Bitwise-and bound classification on term IDs > 128.
-    let x_hi: u32 = |ece|::eval_intern_slice(@mutable h, @mutable terms[..], |ece|::EvalTerm { kind: |ece|::TK_ATOM, a: 999u32, b: 0u32, c: 0u32, val: 0i64 });
-    let mask_hi: u32 = |ece|::eval_lit_slice(@mutable h, @mutable terms[..], 31i64);
-    let bound_hi: u32 = |ece|::eval_lit_slice(@mutable h, @mutable terms[..], 32i64);
-    let and_hi: u32 = |ece|::eval_intern_slice(@mutable h, @mutable terms[..], |ece|::EvalTerm { kind: |ece|::TK_AND, a: mask_hi, b: x_hi, c: 0u32, val: 0i64 });
+    let x_hi: u32 = |ece|::eval_intern_slice(
+        @mutable handle,
+        @mutable terms[..],
+        |ece|::EvalTerm { kind: |ece|::TK_ATOM, a: 999u32, b: 0u32, c: 0u32, val: 0i64 }
+    );
+    let mask_hi: u32 = |ece|::eval_lit_slice(@mutable handle, @mutable terms[..], 31i64);
+    let bound_hi: u32 = |ece|::eval_lit_slice(@mutable handle, @mutable terms[..], 32i64);
+    let and_hi: u32 = |ece|::eval_intern_slice(
+        @mutable handle,
+        @mutable terms[..],
+        |ece|::EvalTerm { kind: |ece|::TK_AND, a: mask_hi, b: x_hi, c: 0u32, val: 0i64 }
+    );
     require_true(and_hi > 128u32);
-    require_true(|ece|::classify_bitwise_and_closed_bound_slice(@h, @terms[..], true, and_hi, bound_hi) == |ece|::BW_BOUND_UPPER_COMMUTED);
+    require_true(|ece|::classify_bitwise_and_closed_bound_slice(@handle, @terms[..], true, and_hi, bound_hi) == |ece|::BW_BOUND_UPPER_COMMUTED);
 }
 
 machine verify_ece_bit_length_loop(

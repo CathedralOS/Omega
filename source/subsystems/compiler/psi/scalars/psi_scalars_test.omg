@@ -57,8 +57,8 @@ public machine test_scalar_applications_and_range_step_validation(
     satisfies PsiScalarsTests::run
     crashes? Trap {
     // Sentinel insertion rejected
-    let r0: |sa|::InsertAppResult = |sa|::insert_scalar_application(@mutable bufs.decls[..], 0u64, |sa|::missing_application());
-    require_true(r0.err == |sa|::ERR_APP_SENTINEL && r0.new_len == 0u64);
+    let first_value: |sa|::InsertAppResult = |sa|::insert_scalar_application(@mutable bufs.decls[..], 0u64, |sa|::missing_application());
+    require_true(first_value.err == |sa|::ERR_APP_SENTINEL && first_value.new_len == 0u64);
 
     // Valid LayoutObservation insertion gets 1-based id = 1
     let app1: |sa|::ScalarApplication = |sa|::ScalarApplication {
@@ -69,8 +69,8 @@ public machine test_scalar_applications_and_range_step_validation(
         entry_callable: 0u64,
         scalar_type: |sa|::ST_INT
     };
-    let r1: |sa|::InsertAppResult = |sa|::insert_scalar_application(@mutable bufs.decls[..], 0u64, app1);
-    require_true(r1.err == |sa|::ERR_OK && r1.app_id == 1u64 && r1.new_len == 1u64);
+    let second_value: |sa|::InsertAppResult = |sa|::insert_scalar_application(@mutable bufs.decls[..], 0u64, app1);
+    require_true(second_value.err == |sa|::ERR_OK && second_value.app_id == 1u64 && second_value.new_len == 1u64);
     let lk1: |sa|::LookupAppResult = |sa|::lookup_scalar_application(@bufs.decls[..], 1u64, 1u64);
     require_true(lk1.found && lk1.app.subject_type_id == 7u64 && |sa|::scalar_application_type(lk1.app) == |sa|::ST_INT);
     let lk0: |sa|::LookupAppResult = |sa|::lookup_scalar_application(@bufs.decls[..], 1u64, 0u64);

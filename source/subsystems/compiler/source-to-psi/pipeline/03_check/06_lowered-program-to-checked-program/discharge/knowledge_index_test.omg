@@ -315,7 +315,7 @@ public machine test_stamped_bfs_narrowed_and_cone()
 
     // Query 1 at (block 1, pos 3) with goal {v0}, total_dominating = 4 (rows 0, 1, 3, 4):
     // Keeps {0, 1, 4} -> NARROW_NARROWED (excludes disconnected row 3 and sibling row 2!).
-    let r1: |ki|::NarrowResult = |ki|::narrowed_bfs(
+    let second_value: |ki|::NarrowResult = |ki|::narrowed_bfs(
         3u64,
         5u64,
         @goal_v0[..],
@@ -341,9 +341,9 @@ public machine test_stamped_bfs_narrowed_and_cone()
         @mutable queue[..],
         @mutable kept[..]
     );
-    assert_eq_u8(r1.status, |ki|::NARROW_NARROWED);
-    assert_eq_u64(r1.kept_count, 3u64);
-    assert_eq_u32(r1.next_stamp, 2u32);
+    assert_eq_u8(second_value.status, |ki|::NARROW_NARROWED);
+    assert_eq_u64(second_value.kept_count, 3u64);
+    assert_eq_u32(second_value.next_stamp, 2u32);
     assert_eq_u32(kept[0u64], 0u32);
     assert_eq_u32(kept[1u64], 1u32);
     assert_eq_u32(kept[2u64], 4u32);
@@ -570,43 +570,43 @@ machine fill_reverse_kept_rows_step(
     locs: @mutable [|ki|::RowLocation],
     always_kept: @mutable [u32],
     row_val_offsets: @mutable [u64],
-    idx: u64
+    index: u64
 )
-    requires idx <= 24u64
+    requires index <= 24u64
     requires locs.length == 24u64
     requires always_kept.length == 24u64
     requires row_val_offsets.length == 25u64
-    terminates by 24u64 - idx {
-    transition idx < 24u64 {
+    terminates by 24u64 - index {
+    transition index < 24u64 {
         false -> {},
         true -> {
-            locs[idx] = |ki|::RowLocation {
+            locs[index] = |ki|::RowLocation {
                 kind: |ki|::LOC_BLOCK,
                 block_slot: 0u64,
-                pos: idx,
+                pos: index,
                 edge_id: 0u64,
                 cleanup_ordinal: 0u64
             };
-            always_kept[idx] = (23u64 - idx) as u32;
-            row_val_offsets[idx] = 0u64;
-            fill_reverse_kept_rows_step(locs, always_kept, row_val_offsets, idx + 1u64)
+            always_kept[index] = (23u64 - index) as u32;
+            row_val_offsets[index] = 0u64;
+            fill_reverse_kept_rows_step(locs, always_kept, row_val_offsets, index + 1u64)
         }
     }
 }
 
 machine verify_sorted_u32_rows_step(
     kept: @[u32],
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx <= 24u64
+    requires index <= 24u64
     requires kept.length == 24u64
-    terminates by 24u64 - idx {
-    transition idx < 24u64 {
+    terminates by 24u64 - index {
+    transition index < 24u64 {
         false -> true,
         true ->
-            match kept[idx] == (idx as u32) {
+            match kept[index] == (index as u32) {
                 false -> false,
-                true -> verify_sorted_u32_rows_step(kept, idx + 1u64)
+                true -> verify_sorted_u32_rows_step(kept, index + 1u64)
             }
     }
 }
@@ -632,7 +632,7 @@ public machine test_narrowed_bfs_reverse_kept_rows_heapsort()
     mutable kept: [u32; 24];
 
     // 24 always-kept rows in reverse order (23..0) -> heapsort produces 0..23 ascending.
-    let r: |ki|::NarrowResult = |ki|::narrowed_bfs(
+    let row: |ki|::NarrowResult = |ki|::narrowed_bfs(
         1u64,
         24u64,
         @goals[..],
@@ -658,7 +658,7 @@ public machine test_narrowed_bfs_reverse_kept_rows_heapsort()
         @mutable queue[..],
         @mutable kept[..]
     );
-    assert_eq_u8(r.status, |ki|::NARROW_NARROWED);
-    assert_eq_u64(r.kept_count, 24u64);
+    assert_eq_u8(row.status, |ki|::NARROW_NARROWED);
+    assert_eq_u64(row.kept_count, 24u64);
     assert_true(verify_sorted_u32_rows_step(@kept[..], 0u64));
 }

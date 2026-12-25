@@ -12,10 +12,10 @@ machine write_first(
     }
 
     machine set(
-        s: @mutable [u32]
+        slice: @mutable [u32]
     )
-        requires s.length >= 1 {
-        s[0] = 42u32;
+        requires slice.length >= 1 {
+        slice[0] = 42u32;
     }
 
     machine bad()

@@ -14,8 +14,8 @@ machine compute_local(
     scale: i64
 ) -> i32
     requires factor >= 10 && factor <= 16 && scale >= 4 && scale <= 6 {
-    let p: i64 = factor * scale;
-    let product: i64 = p;
+    let position: i64 = factor * scale;
+    let product: i64 = position;
     verify_product(product)
 }
 

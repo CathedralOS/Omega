@@ -34,8 +34,8 @@ public machine test_nested_binders_and_closure_storage()
     require_true(peeled.valid && peeled.binder_count == 300u64 && peeled.conclusion_term == two);
 
     // One Pi and 150 applications require 152 pending occurrences.
-    let v0: u32 = |builder|::variable(@mutable arena, @mutable terms[..], 0u32);
-    let deep_apply_v0: u32 = push_apply_chain(@mutable arena, @mutable terms[..], two, v0, 150u64);
+    let first_value: u32 = |builder|::variable(@mutable arena, @mutable terms[..], 0u32);
+    let deep_apply_v0: u32 = push_apply_chain(@mutable arena, @mutable terms[..], two, first_value, 150u64);
     let closed_root: u32 = |builder|::pi(@mutable arena, @mutable terms[..], type0, deep_apply_v0);
 
     require_true(|prefix|::verify_term_closed_before(@terms[..], arena.term_count, closed_root, 0, @mutable work[..152], 303) == |tw|::KERNEL_OK);
@@ -51,15 +51,15 @@ public machine test_nested_binders_and_closure_storage()
         arena: @mutable |builder|::State,
         terms: @mutable [|tw|::TermNode],
         dom: u32,
-        cur: u32,
-        rem: u64
+        current: u32,
+        remaining: u64
     ) -> u32
-        terminates by rem {
-        transition rem == 0u64 {
-            true -> cur,
+        terminates by remaining {
+        transition remaining == 0u64 {
+            true -> current,
             false -> {
-                let next: u32 = |builder|::pi(arena, terms, dom, cur);
-                push_pi_chain(arena, terms, dom, next, rem - 1u64)
+                let next: u32 = |builder|::pi(arena, terms, dom, current);
+                push_pi_chain(arena, terms, dom, next, remaining - 1u64)
             }
         }
     }
@@ -68,15 +68,15 @@ public machine test_nested_binders_and_closure_storage()
         arena: @mutable |builder|::State,
         terms: @mutable [|tw|::TermNode],
         fn_term: u32,
-        cur: u32,
-        rem: u64
+        current: u32,
+        remaining: u64
     ) -> u32
-        terminates by rem {
-        transition rem == 0u64 {
-            true -> cur,
+        terminates by remaining {
+        transition remaining == 0u64 {
+            true -> current,
             false -> {
-                let next: u32 = |builder|::apply(arena, terms, fn_term, cur);
-                push_apply_chain(arena, terms, fn_term, next, rem - 1u64)
+                let next: u32 = |builder|::apply(arena, terms, fn_term, current);
+                push_apply_chain(arena, terms, fn_term, next, remaining - 1u64)
             }
         }
     }

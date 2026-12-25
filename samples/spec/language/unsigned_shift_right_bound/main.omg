@@ -2,19 +2,19 @@
 // Expected exit: 0
 
 machine shift_right(
-    val: u64,
+    value: u64,
     shift: u64
 ) -> u64
-    requires val >= 400 && val <= 400 && shift >= 2 && shift <= 2
+    requires value >= 400 && value <= 400 && shift >= 2 && shift <= 2
     ensures result == 0 {
-    let shifted: u64 = val >> shift;
+    let shifted: u64 = value >> shift;
     shifted - 100
 }
 
 machine main()
     crashes? Trap {
-    let res: u64 = shift_right(400, 2);
-    transition res == 0 {
+    let outcome: u64 = shift_right(400, 2);
+    transition outcome == 0 {
         true -> done(),
         _ -> bad()
     }

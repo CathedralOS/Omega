@@ -8,9 +8,9 @@ data Holder {
 }
 
 machine consume(
-    t: Token
+    token: Token
 ) -> u32 {
-    t.id
+    token.id
 }
 
 machine main()
@@ -18,10 +18,10 @@ machine main()
     mutable holder: Holder = Holder { slot: Token { id: 10 } };
     let first: Token = holder.slot;
     holder.slot = Token { id: 32 };
-    let a: u32 = consume(first);
+    let left: u32 = consume(first);
     let second: Token = holder.slot;
-    let b: u32 = consume(second);
-    transition a == 10 && b == 32 {
+    let right: u32 = consume(second);
+    transition left == 10 && right == 32 {
         true -> done(),
         false -> bad()
     }

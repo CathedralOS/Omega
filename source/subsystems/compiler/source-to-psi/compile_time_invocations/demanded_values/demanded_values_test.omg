@@ -20,9 +20,9 @@ machine require_true(
 }
 
 machine sym(
-    idx: u32
+    index: u32
 ) -> |order|::SymbolKey {
-    |order|::SymbolKey { arena_index: idx, generation: 1u32 }
+    |order|::SymbolKey { arena_index: index, generation: 1u32 }
 }
 
 public machine test_computation_reach_executed_before_described_and_refusal_redirect()
@@ -905,15 +905,15 @@ public machine test_four_families_settle_in_one_round()
 
     machine init_rows(
         rows: @mutable [|dv|::SymbolDependencyRow],
-        idx: u64
+        index: u64
     )
-        requires rows.length == 80u64 && idx <= 80u64
-        terminates by 80u64 - idx {
-        transition idx < 80u64 {
+        requires rows.length == 80u64 && index <= 80u64
+        terminates by 80u64 - index {
+        transition index < 80u64 {
             false -> {},
             true -> {
-                rows[idx] = |dv|::SymbolDependencyRow { valid: true, refusal_target: sym(idx as u32), .. };
-                init_rows(rows, idx + 1u64)
+                rows[index] = |dv|::SymbolDependencyRow { valid: true, refusal_target: sym(index as u32), .. };
+                init_rows(rows, index + 1u64)
             }
         }
     }

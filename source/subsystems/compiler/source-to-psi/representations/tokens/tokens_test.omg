@@ -72,34 +72,34 @@ public machine test_keywords_and_punctuation_longest_match(
     |tokens|::stream_init(@mutable bufs.stream_a, 0u32);
 
     machine check_all_keywords(
-        i: u8
+        index: u8
     )
-        requires i <= |kw|::KW_COUNT
+        requires index <= |kw|::KW_COUNT
         crashes? Trap
-        terminates by |kw|::KW_COUNT - i {
-        transition i < |kw|::KW_COUNT {
+        terminates by |kw|::KW_COUNT - index {
+        transition index < |kw|::KW_COUNT {
             true -> {
-                let lex: @[u8] = |kw|::keyword_lexeme(i);
+                let lex: @[u8] = |kw|::keyword_lexeme(index);
                 let hit: |kw|::KeywordMatch = |kw|::keyword_from_lexeme(lex);
-                require_true(hit.found && hit.kind == i);
-                check_all_keywords(i + 1u8)
+                require_true(hit.found && hit.kind == index);
+                check_all_keywords(index + 1u8)
             },
             _ -> {}
         }
     }
 
     machine check_all_punct(
-        i: u8
+        index: u8
     )
-        requires i <= |punct|::PUNCT_COUNT
+        requires index <= |punct|::PUNCT_COUNT
         crashes? Trap
-        terminates by |punct|::PUNCT_COUNT - i {
-        transition i < |punct|::PUNCT_COUNT {
+        terminates by |punct|::PUNCT_COUNT - index {
+        transition index < |punct|::PUNCT_COUNT {
             true -> {
-                let lex: @[u8] = |punct|::punctuation_lexeme(i);
+                let lex: @[u8] = |punct|::punctuation_lexeme(index);
                 let hit: |punct|::PunctuationMatch = |punct|::punctuation_matching_prefix(lex);
-                require_true(hit.found && hit.kind == i && hit.len == lex.length);
-                check_all_punct(i + 1u8)
+                require_true(hit.found && hit.kind == index && hit.len == lex.length);
+                check_all_punct(index + 1u8)
             },
             _ -> {}
         }

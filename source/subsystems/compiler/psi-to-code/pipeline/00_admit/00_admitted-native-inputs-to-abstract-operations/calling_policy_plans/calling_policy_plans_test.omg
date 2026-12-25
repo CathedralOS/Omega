@@ -1250,38 +1250,7 @@ public machine test_policy_signature_native_only_callback_and_dispatch_only()
 
     // Agreement through the penultimate slot does not identify the same field.
     mutable field_slots: [u64; 32] = [
-        1,
-        2,
-        3,
-        4,
-        5,
-        6,
-        7,
-        8,
-        9,
-        10,
-        11,
-        12,
-        13,
-        14,
-        15,
-        16,
-        1,
-        2,
-        3,
-        4,
-        5,
-        6,
-        7,
-        8,
-        9,
-        10,
-        11,
-        12,
-        13,
-        14,
-        15,
-        16
+        1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16
     ];
     let decoded: |btd|::DecodedCallbackTarget = |btd|::decode_callback_materialization_target(11, |btd|::TARGET_KIND_FIELD, 14, 9, 16, 16, @field_slots[..]);
     require_ok(decoded.status == |btd|::DECODE_OK);
@@ -2200,15 +2169,15 @@ public machine test_indexed_private_slots_sweep_and_sorted_policy_cache_scaling(
 
     machine dirty_fill_u64(
         table: @mutable [u64],
-        idx: u64
+        index: u64
     )
-        requires idx <= table.length
-        terminates by table.length - idx {
-        transition idx < table.length {
+        requires index <= table.length
+        terminates by table.length - index {
+        transition index < table.length {
             false -> {},
             true -> {
-                table[idx] = 88888u64;
-                dirty_fill_u64(table, idx + 1u64)
+                table[index] = 88888u64;
+                dirty_fill_u64(table, index + 1u64)
             }
         }
     }
@@ -2216,61 +2185,61 @@ public machine test_indexed_private_slots_sweep_and_sorted_policy_cache_scaling(
     machine fill_disjoint_layout(
         fields: @mutable [|cp|::ByteInterval],
         slots: @mutable [|cp|::PrivateSlotDesc],
-        idx: u64
+        index: u64
     )
-        requires fields.length == 61u64 && slots.length == 61u64 && idx <= 61u64
-        terminates by 61u64 - idx {
-        transition idx < 61u64 {
+        requires fields.length == 61u64 && slots.length == 61u64 && index <= 61u64
+        terminates by 61u64 - index {
+        transition index < 61u64 {
             false -> {},
             true -> {
-                let rev: u64 = 60u64 - idx;
+                let rev: u64 = 60u64 - index;
                 let base: u64 = rev * 16u64;
-                fields[idx] = |cp|::ByteInterval { start: base, end: base + 8u64 };
-                let req_group: u64 = idx / 2u64;
-                slots[idx] = |cp|::PrivateSlotDesc {
+                fields[index] = |cp|::ByteInterval { start: base, end: base + 8u64 };
+                let req_group: u64 = index / 2u64;
+                slots[index] = |cp|::PrivateSlotDesc {
                     start: base + 8u64,
                     end: base + 16u64,
-                    slot_id: 1000u64 + idx,
+                    slot_id: 1000u64 + index,
                     requirement_id: 500u64 + req_group,
                     requirement_text_hash: 9000u64 + req_group
                 };
-                fill_disjoint_layout(fields, slots, idx + 1u64)
+                fill_disjoint_layout(fields, slots, index + 1u64)
             }
         }
     }
 
     machine fill_unsorted_cache(
         rows: @mutable [|cp|::PolicyCacheRow],
-        idx: u64
+        index: u64
     )
-        requires rows.length == 128u64 && idx <= 64u64
-        terminates by 64u64 - idx {
-        transition idx < 64u64 {
+        requires rows.length == 128u64 && index <= 64u64
+        terminates by 64u64 - index {
+        transition index < 64u64 {
             false -> {},
             true -> {
-                let k: u64 = 63u64 - idx;
-                let val: u32 = 1000u32 + (k as u32);
-                rows[idx] = |cp|::PolicyCacheRow { key_hi: 1u64, key_lo: k, value_index: val };
-                rows[idx + 64u64] = |cp|::PolicyCacheRow { key_hi: 1u64, key_lo: k, value_index: val };
-                fill_unsorted_cache(rows, idx + 1u64)
+                let key: u64 = 63u64 - index;
+                let value: u32 = 1000u32 + (key as u32);
+                rows[index] = |cp|::PolicyCacheRow { key_hi: 1u64, key_lo: key, value_index: value };
+                rows[index + 64u64] = |cp|::PolicyCacheRow { key_hi: 1u64, key_lo: key, value_index: value };
+                fill_unsorted_cache(rows, index + 1u64)
             }
         }
     }
 
     machine verify_sorted_cache_lookups(
         rows: @[|cp|::PolicyCacheRow],
-        len: u64,
-        idx: u64
+        byte_length: u64,
+        index: u64
     )
         crashes? Trap
-        requires len == 64u64 && len <= rows.length && idx <= 64u64
-        terminates by 64u64 - idx {
-        transition idx < 64u64 {
+        requires byte_length == 64u64 && byte_length <= rows.length && index <= 64u64
+        terminates by 64u64 - index {
+        transition index < 64u64 {
             false -> {},
             true -> {
-                let expected: u32 = 1000u32 + (idx as u32);
-                require_ok(|cp|::cache_lookup_sorted(rows, len, 1u64, idx) == expected);
-                verify_sorted_cache_lookups(rows, len, idx + 1u64)
+                let expected: u32 = 1000u32 + (index as u32);
+                require_ok(|cp|::cache_lookup_sorted(rows, byte_length, 1u64, index) == expected);
+                verify_sorted_cache_lookups(rows, byte_length, index + 1u64)
             }
         }
     }

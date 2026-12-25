@@ -28,7 +28,7 @@ machine make_node(
     kind: u64,
     src0: u64,
     src1: u64,
-    dst: u64,
+    destination: u64,
     imm: u64,
     inst_origin: bool8
 ) -> |bbf|::InstNode {
@@ -36,7 +36,7 @@ machine make_node(
         kind: kind,
         src0: src0,
         src1: src1,
-        dst: dst,
+        dst: destination,
         imm_value: imm,
         has_fixed_or_tied: false,
         has_obligations: false,
@@ -85,7 +85,7 @@ public machine test_fuse_materialized_boolean_branches_and_polarity()
         make_node(|bbf|::OP_COPY_I64, 1u64, 0u64, 2u64, 0u64, true),
         make_node(|bbf|::OP_COMPARE_I64_ZERO, 2u64, 0u64, 0u64, 0u64, false)
     ];
-    let r1: |bbf|::FuseResult = |bbf|::fuse_materialized_boolean_branch(
+    let second_value: |bbf|::FuseResult = |bbf|::fuse_materialized_boolean_branch(
         @mutable b1[..],
         3u64,
         @uses_dead[..],
@@ -95,8 +95,8 @@ public machine test_fuse_materialized_boolean_branches_and_polarity()
         20u64,
         |bbf|::NO_INDEX
     );
-    assert_true(r1.fused && r1.new_len == 0u64 && r1.new_term_kind == |bbf|::TERM_COND_NONZERO);
-    assert_true(r1.taken_target == 20u64 && r1.fallthrough_target == 10u64);
+    assert_true(second_value.fused && second_value.new_len == 0u64 && second_value.new_term_kind == |bbf|::TERM_COND_NONZERO);
+    assert_true(second_value.taken_target == 20u64 && second_value.fallthrough_target == 10u64);
 
     // 2. CompareI64(a=0, b=3) + MaterializeBooleanU64LessOrEqual -> swaps cmp operands + U64GreaterOrEqual!
     mutable b2: [|bbf|::InstNode; 3] = [

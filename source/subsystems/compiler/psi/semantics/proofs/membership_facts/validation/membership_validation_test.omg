@@ -87,8 +87,17 @@ public machine test_roster_and_scalar_binding_transport()
             source_id: 7u64
         }
     ];
-    let z: |mv|::ScalarFactRow = |mv|::ScalarFactRow { value_id: 0u64, domain_kind: 0u8, domain_id: 0u64 };
-    mutable out: [|mv|::ScalarFactRow; 8] = [z, z, z, z, z, z, z, z];
+    let third_value: |mv|::ScalarFactRow = |mv|::ScalarFactRow { value_id: 0u64, domain_kind: 0u8, domain_id: 0u64 };
+    mutable out: [|mv|::ScalarFactRow; 8] = [
+        third_value,
+        third_value,
+        third_value,
+        third_value,
+        third_value,
+        third_value,
+        third_value,
+        third_value
+    ];
     let written: u64 = |mv|::transport_scalar_bindings(@facts[..], @bindings[..], @mutable out[..]);
     require_true(written == 3u64);
     require_true(out[0u64].value_id == 100u64 && out[0u64].domain_id == 10u64);
@@ -114,17 +123,7 @@ public machine test_strip_carrier_qualified_identity_and_domain_lookup()
 
     // Leading-zero family length "03:Dom@2:Ty" -> unmatched.
     let leading_zero: [u8; 11] = [
-        48u8,
-        51u8,
-        58u8,
-        68u8,
-        111u8,
-        109u8,
-        64u8,
-        50u8,
-        58u8,
-        84u8,
-        121u8
+        48u8, 51u8, 58u8, 68u8, 111u8, 109u8, 64u8, 50u8, 58u8, 84u8, 121u8
     ];
     require_true(!|mv|::strip_carrier_qualified_identity(@leading_zero[..], @carrier[..]).matched);
 

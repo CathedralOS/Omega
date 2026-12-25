@@ -172,14 +172,14 @@ public machine test_call_restorations_flat_table()
 public machine test_wired_all_payload_history_entrypoints()
     satisfies PsiSemanticsPayloadHistoryTests::run
     crashes? Trap {
-    let q: |cut|::CallEffectQuery = |cut|::CallEffectQuery {
+    let quotient: |cut|::CallEffectQuery = |cut|::CallEffectQuery {
         has_exact_writes: true,
         typed_memory: true,
         is_direct_machine_call: true,
         is_read_only_boundary_call: false,
         all_providers_effectless: false
     };
-    assert_true(|cut|::classify_call_write_effect(q) == |cut|::EFFECT_EXACT_WRITES);
+    assert_true(|cut|::classify_call_write_effect(quotient) == |cut|::EFFECT_EXACT_WRITES);
     assert_true(!|cut|::should_skip_derivation(false, false, false));
 
     let slot: |hist|::ContractSlot = |hist|::empty_slot();

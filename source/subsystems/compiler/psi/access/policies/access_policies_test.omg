@@ -96,14 +96,14 @@ public machine test_observation_demand_canonical_order()
 public machine test_boundary_reach_and_resource_capabilities()
     satisfies PsiAccessPoliciesTests::run
     crashes? Trap {
-    mutable a: [u64; 3];
-    a[0] = 2u64;
-    a[1] = 5u64;
-    a[2] = 9u64;
-    mutable b: [u64; 3];
-    b[0] = 1u64;
-    b[1] = 5u64;
-    b[2] = 9u64;
+    mutable left_slice: [u64; 3];
+    left_slice[0] = 2u64;
+    left_slice[1] = 5u64;
+    left_slice[2] = 9u64;
+    mutable bytes: [u64; 3];
+    bytes[0] = 1u64;
+    bytes[1] = 5u64;
+    bytes[2] = 9u64;
     mutable req: [u64; 2];
     req[0] = 2u64;
     req[1] = 9u64;
@@ -117,21 +117,18 @@ public machine test_boundary_reach_and_resource_capabilities()
     disjoint[0] = 20u64;
     disjoint[1] = 30u64;
 
-    let inter_len: u64 = |res|::reach_intersect(@a[..], @b[..], @mutable out[..]);
+    let inter_len: u64 = |res|::reach_intersect(@left_slice[..], @bytes[..], @mutable out[..]);
     let inter_ok: bool8 = inter_len == 2u64 && out[0] == 5u64 && out[1] == 9u64;
-    let disjoint_len: u64 = |res|::reach_intersect(@a[..], @disjoint[..], @mutable out[..]);
+    let disjoint_len: u64 = |res|::reach_intersect(@left_slice[..], @disjoint[..], @mutable out[..]);
 
     require_true(!|res|::boundary_service_reach_id_new(0u64).valid && |res|::boundary_service_reach_id_new(7u64).valid && !|res|::resource_profile_receipt_id_new(0u64).valid
-        && |res|::reach_contains(@a[..], 2u64) && |res|::reach_contains(@a[..], 5u64) && |res|::reach_contains(@a[..], 9u64) && !|res|::reach_contains(
-        @a[..],
-        1u64
-    ) && !|res|::reach_contains(@a[..], 4u64) && !|res|::reach_contains(@a[..], 10u64) && !|res|::reach_contains(@a[0..0], 2u64) && |res|::reach_contains(
-        @dense[..],
-        1u64
-    ) && |res|::reach_contains(@dense[..], 3u64) && !|res|::reach_contains(@dense[..], 4u64) && |res|::reach_contains_all(@a[..], @a[0..0]) && |res|::reach_contains_all(
-        @a[..],
+        && |res|::reach_contains(@left_slice[..], 2u64) && |res|::reach_contains(@left_slice[..], 5u64) && |res|::reach_contains(@left_slice[..], 9u64)
+        && !|res|::reach_contains(@left_slice[..], 1u64) && !|res|::reach_contains(@left_slice[..], 4u64) && !|res|::reach_contains(@left_slice[..], 10u64)
+        && !|res|::reach_contains(@left_slice[0..0], 2u64) && |res|::reach_contains(@dense[..], 1u64) && |res|::reach_contains(@dense[..], 3u64)
+        && !|res|::reach_contains(@dense[..], 4u64) && |res|::reach_contains_all(@left_slice[..], @left_slice[0..0]) && |res|::reach_contains_all(
+        @left_slice[..],
         @req[..]
-    ) && !|res|::reach_contains_all(@b[..], @req[..]) && !|res|::reach_contains_all(@a[..], @disjoint[..]) && inter_ok && disjoint_len == 0u64
+    ) && !|res|::reach_contains_all(@bytes[..], @req[..]) && !|res|::reach_contains_all(@left_slice[..], @disjoint[..]) && inter_ok && disjoint_len == 0u64
         && |res|::stable_cap_permits(|res|::STABLE_CAP_READ_WRITE, true, true) && |res|::stable_cap_permits(|res|::STABLE_CAP_READ, true, false)
         && !|res|::stable_cap_permits(|res|::STABLE_CAP_READ, true, true) && !|res|::stable_cap_any(|res|::STABLE_CAP_NONE) && |res|::stable_cap_any(|res|::STABLE_CAP_WRITE));
 }
@@ -140,8 +137,8 @@ public machine test_atomic_and_stable_defaults()
     satisfies PsiAccessPoliciesTests::run
     crashes? Trap {
     // 1. access_operations.omg
-    let op: |ao|::AtomicAccessOperation = |ao|::atomic_op_single(|ao|::ATOMIC_OP_LOAD, |ao|::MEM_RECEIVE);
-    require_true(op.kind == |ao|::ATOMIC_OP_LOAD && op.success == |ao|::MEM_RECEIVE);
+    let operation: |ao|::AtomicAccessOperation = |ao|::atomic_op_single(|ao|::ATOMIC_OP_LOAD, |ao|::MEM_RECEIVE);
+    require_true(operation.kind == |ao|::ATOMIC_OP_LOAD && operation.success == |ao|::MEM_RECEIVE);
 
     // 2. fields.omg
     let perms: |fld|::AtomicPermissions = |fld|::atomic_perms_empty();

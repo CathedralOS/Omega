@@ -2094,21 +2094,21 @@ public machine test_interrupt_settlement_reaches_builtin_admission(
 
     machine fill(
         ops: @mutable [|si|::PlanOperation],
-        i: u64
+        index: u64
     )
-        requires ops.length == 6 && i <= ops.length
-        terminates by ops.length - i {
-        transition i < ops.length {
+        requires ops.length == 6 && index <= ops.length
+        terminates by ops.length - index {
+        transition index < ops.length {
             false -> {},
             true -> {
-                let key: u64 = ops.length - i;
-                ops[i] = |si|::PlanOperation {
+                let key: u64 = ops.length - index;
+                ops[index] = |si|::PlanOperation {
                     machine_id: 1,
                     psi_operation: key,
                     kind: |si|::OP_KIND_BOUNDARY_CALL,
                     boundary_id: key
                 };
-                fill(ops, i + 1)
+                fill(ops, index + 1)
             }
         }
     }

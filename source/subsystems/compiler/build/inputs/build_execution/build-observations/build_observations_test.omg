@@ -29,25 +29,25 @@ machine require_true(
 }
 
 machine bytes_eq(
-    a: @[u8],
-    b: @[u8]
+    left_slice: @[u8],
+    bytes: @[u8]
 ) -> bool8 {
-    transition a.length != b.length {
+    transition left_slice.length != bytes.length {
         true -> false,
-        _ -> walk(a, b, 0u64)
+        _ -> walk(left_slice, bytes, 0u64)
     }
 
     machine walk(
-        x: @[u8],
-        y: @[u8],
-        idx: u64
+        first_value: @[u8],
+        second_value: @[u8],
+        index: u64
     ) -> bool8
-        requires x.length == y.length && idx <= x.length
-        terminates by x.length - idx {
-        transition idx < x.length {
+        requires first_value.length == second_value.length && index <= first_value.length
+        terminates by first_value.length - index {
+        transition index < first_value.length {
             true ->
-                match x[idx] == y[idx] {
-                    true -> walk(x, y, idx + 1u64),
+                match first_value[index] == second_value[index] {
+                    true -> walk(first_value, second_value, index + 1u64),
                     _ -> false
                 },
             _ -> true
@@ -88,7 +88,7 @@ public machine test_observation_identity_deterministic_and_sensitive()
     let refusals: [|obs|::GrantRefusalRow; 1] = [|obs|::GrantRefusalRow { operand_ordinal: 2u8, access: |obs|::FS_GRANT_ACCESS_WRITE, reason: |obs|::FS_REFUSAL_OUTSIDE_GRANTED_ROOTS }];
     let attempts: [|obs|::FilesystemOperationAttemptRow; 1] = [|obs|::FilesystemOperationAttemptRow { operation_tag: 7u16, provider: |obs|::FS_PROVIDER_REAL_SCOPED, result_kind: |obs|::FS_OP_RESULT_LOGICAL_HANDLE, result_scalar: 0i64, result_handle: 11u64, post_error: -2i32, auth_start: 0u64, auth_len: 1u64, handle_in_start: 0u64, handle_in_len: 1u64, handle_output: |obs|::LogicalHandleOutputRow { present: true, kind: |obs|::FS_HANDLE_KIND_DESCRIPTOR, identity: 11u64, source_kind: |obs|::FS_HANDLE_SRC_DUPLICATED, source_identity: 9u64 }, retired_start: 0u64, retired_len: 1u64, refusal_start: 0u64, refusal_len: 1u64 }];
 
-    let r1: |obs|::ObservationIdentityResult = |obs|::compute_build_observation_identity(
+    let second_value: |obs|::ObservationIdentityResult = |obs|::compute_build_observation_identity(
         @mutable enc,
         hdr,
         pool,
@@ -114,8 +114,8 @@ public machine test_observation_identity_deterministic_and_sensitive()
         @retired[..],
         @refusals[..]
     );
-    require_true(r1.ok && r2.ok);
-    require_true(bytes_eq(@r1.digest[..], @r2.digest[..]));
+    require_true(second_value.ok && r2.ok);
+    require_true(bytes_eq(@second_value.digest[..], @r2.digest[..]));
 
     // Changing any observed field changes the digest.
     let r3: |obs|::ObservationIdentityResult = |obs|::compute_build_observation_identity(
@@ -131,10 +131,10 @@ public machine test_observation_identity_deterministic_and_sensitive()
         @retired[..],
         @refusals[..]
     );
-    require_true(r3.ok && !bytes_eq(@r1.digest[..], @r3.digest[..]));
+    require_true(r3.ok && !bytes_eq(@second_value.digest[..], @r3.digest[..]));
 
     // Out-of-bounds span fails closed.
-    let bad_gen: [|obs|::GeneratedSourceRow; 1] = [|obs|::GeneratedSourceRow { rel_start: 100u64, rel_len: 5u64, byte_len: 1u64, digest: r1.digest }];
+    let bad_gen: [|obs|::GeneratedSourceRow; 1] = [|obs|::GeneratedSourceRow { rel_start: 100u64, rel_len: 5u64, byte_len: 1u64, digest: second_value.digest }];
     let r_bad: |obs|::ObservationIdentityResult = |obs|::compute_build_observation_identity(
         @mutable enc,
         hdr,
@@ -353,17 +353,17 @@ public machine test_completed_outputs_manifest_encoding()
     let tree_id: [u8; 32] = |dde|::content_identity("tree");
     let pool: @[u8] = "a.binhello";
     let files: [|co|::CompletedOutputFileRow; 1] = [|co|::CompletedOutputFileRow { rel_start: 0u64, rel_len: 5u64, bytes_start: 5u64, bytes_len: 5u64 }];
-    mutable buf: [u8; 256];
-    let res: |co|::CompletedManifestResult = |co|::encode_completed_outputs_manifest(obs_id, tree_id, pool, @files[..], @mutable buf[..]);
+    mutable buffer: [u8; 256];
+    let outcome: |co|::CompletedManifestResult = |co|::encode_completed_outputs_manifest(obs_id, tree_id, pool, @files[..], @mutable buffer[..]);
     // 33 (header) + 32 (obs) + 32 (tree) + 8 (count) + 8 (path len) + 5 ("a.bin") + 8 (file len) + 32 (file digest) = 158
-    require_true(res.status == |co|::COMPLETED_STATUS_OK);
-    require_true(res.manifest_len == 158u64);
-    require_true(buf[0u64] == 79u8 && buf[32u64] == 0u8);
-    let expected_id: [u8; 32] = |dde|::content_identity(@buf[0u64..158u64]);
-    require_true(bytes_eq(@res.identity[..], @expected_id[..]));
+    require_true(outcome.status == |co|::COMPLETED_STATUS_OK);
+    require_true(outcome.manifest_len == 158u64);
+    require_true(buffer[0u64] == 79u8 && buffer[32u64] == 0u8);
+    let expected_id: [u8; 32] = |dde|::content_identity(@buffer[0u64..158u64]);
+    require_true(bytes_eq(@outcome.identity[..], @expected_id[..]));
 
     // Empty file set returns COMPLETED_STATUS_EMPTY.
-    let empty_res: |co|::CompletedManifestResult = |co|::encode_completed_outputs_manifest(obs_id, tree_id, pool, @files[0u64..0u64], @mutable buf[..]);
+    let empty_res: |co|::CompletedManifestResult = |co|::encode_completed_outputs_manifest(obs_id, tree_id, pool, @files[0u64..0u64], @mutable buffer[..]);
     require_true(empty_res.status == |co|::COMPLETED_STATUS_EMPTY);
 
     // Undersized buffer fails closed.

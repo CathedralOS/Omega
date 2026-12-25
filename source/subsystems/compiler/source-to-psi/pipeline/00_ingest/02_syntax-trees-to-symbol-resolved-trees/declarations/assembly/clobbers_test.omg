@@ -364,84 +364,88 @@ public machine test_wired_all_assembly_entrypoints(
 
 machine fill_reg_pool_loop(
     pool: @mutable [u8],
-    idx: u64,
+    index: u64,
     count: u64
 )
-    requires pool.length == 320u64 && count <= 80u64 && idx <= count
-    terminates by count - idx {
-    transition idx < count {
+    requires pool.length == 320u64 && count <= 80u64 && index <= count
+    terminates by count - index {
+    transition index < count {
         true -> {
-            let base: u64 = idx * 4u64;
-            let tens: u8 = (idx / 10u64) as u8;
-            let ones: u8 = (idx % 10u64) as u8;
+            let base: u64 = index * 4u64;
+            let tens: u8 = (index / 10u64) as u8;
+            let ones: u8 = (index % 10u64) as u8;
             pool[base] = 114u8;
             pool[base + 1u64] = 48u8;
             pool[base + 2u64] = 48u8 + tens;
             pool[base + 3u64] = 48u8 + ones;
-            fill_reg_pool_loop(pool, idx + 1u64, count)
+            fill_reg_pool_loop(pool, index + 1u64, count)
         },
         false -> {}
     }
 }
 
 machine insert_reverse_regs_loop(
-    regs: @mutable [|cs|::RegSlice],
+    registers: @mutable [|cs|::RegSlice],
     pool: @[u8],
-    len: u64,
+    byte_length: u64,
     remaining: u64
 ) -> u64
-    requires len <= regs.length && remaining <= 80u64
-    ensures result <= regs.length
+    requires byte_length <=
+    registers.length && remaining <= 80u64
+    ensures result <=
+    registers.length
     terminates by remaining {
     transition remaining > 0u64 {
         true -> {
             let reg_idx: u64 = remaining - 1u64;
-            let reg: |cs|::RegSlice = |cs|::RegSlice { start: (reg_idx * 4u64) as u32, len: 4u32 };
-            let res: |cs|::ClobberInsertResult = |ae|::asm_clobber_insert_slice(regs, len, pool, reg);
-            match res.inserted && !res.full {
-                true -> insert_reverse_regs_loop(regs, pool, res.new_len, remaining - 1u64),
+            let register: |cs|::RegSlice = |cs|::RegSlice { start: (reg_idx * 4u64) as u32, len: 4u32 };
+            let outcome: |cs|::ClobberInsertResult = |ae|::asm_clobber_insert_slice(registers, byte_length, pool, register);
+            match outcome.inserted && !outcome.full {
+                true -> insert_reverse_regs_loop(registers, pool, outcome.new_len, remaining - 1u64),
                 false -> 0u64
             }
         },
-        false -> len
+        false -> byte_length
     }
 }
 
 machine insert_ascending_regs_loop(
-    regs: @mutable [|cs|::RegSlice],
+    registers: @mutable [|cs|::RegSlice],
     pool: @[u8],
-    len: u64,
+    byte_length: u64,
     reg_idx: u64,
     end_idx: u64
 ) -> u64
-    requires len <= regs.length && reg_idx <= end_idx && end_idx <= 80u64
-    ensures result <= regs.length
+    requires byte_length <=
+    registers.length && reg_idx <= end_idx && end_idx <= 80u64
+    ensures result <=
+    registers.length
     terminates by end_idx - reg_idx {
     transition reg_idx < end_idx {
         true -> {
-            let reg: |cs|::RegSlice = |cs|::RegSlice { start: (reg_idx * 4u64) as u32, len: 4u32 };
-            let res: |cs|::ClobberInsertResult = |ae|::asm_clobber_insert_slice(regs, len, pool, reg);
-            match res.inserted && !res.full {
-                true -> insert_ascending_regs_loop(regs, pool, res.new_len, reg_idx + 1u64, end_idx),
+            let register: |cs|::RegSlice = |cs|::RegSlice { start: (reg_idx * 4u64) as u32, len: 4u32 };
+            let outcome: |cs|::ClobberInsertResult = |ae|::asm_clobber_insert_slice(registers, byte_length, pool, register);
+            match outcome.inserted && !outcome.full {
+                true -> insert_ascending_regs_loop(registers, pool, outcome.new_len, reg_idx + 1u64, end_idx),
                 false -> 0u64
             }
         },
-        false -> len
+        false -> byte_length
     }
 }
 
 machine verify_merged_regs_loop(
     merged: @[|cs|::RegSlice],
-    idx: u64,
+    index: u64,
     count: u64
 ) -> bool8
-    requires count <= merged.length && count <= 80u64 && idx <= count
-    terminates by count - idx {
-    transition idx < count {
+    requires count <= merged.length && count <= 80u64 && index <= count
+    terminates by count - index {
+    transition index < count {
         true -> {
-            let expected_start: u32 = (idx * 4u64) as u32;
-            match merged[idx].start == expected_start && merged[idx].len == 4u32 {
-                true -> verify_merged_regs_loop(merged, idx + 1u64, count),
+            let expected_start: u32 = (index * 4u64) as u32;
+            match merged[index].start == expected_start && merged[index].len == 4u32 {
+                true -> verify_merged_regs_loop(merged, index + 1u64, count),
                 false -> false
             }
         },
@@ -451,14 +455,14 @@ machine verify_merged_regs_loop(
 
 machine fill_dirty_u64_slots(
     slots: @mutable [u64],
-    idx: u64
+    index: u64
 )
-    requires idx <= slots.length
-    terminates by slots.length - idx {
-    transition idx < slots.length {
+    requires index <= slots.length
+    terminates by slots.length - index {
+    transition index < slots.length {
         true -> {
-            slots[idx] = 7777u64 + ((idx % 17u64) * 13u64);
-            fill_dirty_u64_slots(slots, idx + 1u64)
+            slots[index] = 7777u64 + ((index % 17u64) * 13u64);
+            fill_dirty_u64_slots(slots, index + 1u64)
         },
         false -> {}
     }
@@ -466,24 +470,24 @@ machine fill_dirty_u64_slots(
 
 machine build_cfg_blocks_loop(
     blocks: @mutable [|cf|::AsmBlockSummary],
-    idx: u64
+    index: u64
 )
     requires
-    blocks.length == 120u64 && idx <= 120u64
-    terminates by 120u64 - idx {
-    transition idx < 120u64 {
+    blocks.length == 120u64 && index <= 120u64
+    terminates by 120u64 - index {
+    transition index < 120u64 {
         true -> {
-            let local_id: u32 = (100u64 + (idx % 60u64)) as u32;
-            let parent: u32 = match idx < 60u64 {
+            let local_id: u32 = (100u64 + (index % 60u64)) as u32;
+            let parent: u32 = match index < 60u64 {
                 true -> |cf|::ASM_PARENT_NONE,
                 false -> 0u32
             };
-            let exit_kind: u8 = match (idx % 2u64) == 0u64 {
+            let exit_kind: u8 = match (index % 2u64) == 0u64 {
                 true -> |cf|::ASM_EXIT_JUMP,
                 false -> |cf|::ASM_EXIT_ZERO_FLAG
             };
-            let target_id: u32 = (100u64 + ((idx + 37u64) % 60u64)) as u32;
-            blocks[idx] = |cf|::AsmBlockSummary {
+            let target_id: u32 = (100u64 + ((index + 37u64) % 60u64)) as u32;
+            blocks[index] = |cf|::AsmBlockSummary {
                 label_id: local_id,
                 parent_index: parent,
                 exit_kind: exit_kind,
@@ -491,7 +495,7 @@ machine build_cfg_blocks_loop(
                 has_no_local_post_state: false,
                 has_ensures: false
             };
-            build_cfg_blocks_loop(blocks, idx + 1u64)
+            build_cfg_blocks_loop(blocks, index + 1u64)
         },
         false -> {}
     }

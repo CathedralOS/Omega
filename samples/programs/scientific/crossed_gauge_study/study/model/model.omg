@@ -29,35 +29,35 @@ public machine nonnegative(
 public machine analyze(
     study: @mutable Study
 ) -> i32 {
-    let a: i32 in |numeric_policy|::Wrapping = study.present[0] + study.present[1];
-    let b: i32 in |numeric_policy|::Wrapping = study.present[2] + study.present[3];
-    let c: i32 in |numeric_policy|::Wrapping = study.present[4] + study.present[5];
-    let d: i32 in |numeric_policy|::Wrapping = study.present[6] + study.present[7];
-    transition a == 0 || b == 0 || c == 0 || d == 0 {
+    let left: i32 in |numeric_policy|::Wrapping = study.present[0] + study.present[1];
+    let right: i32 in |numeric_policy|::Wrapping = study.present[2] + study.present[3];
+    let count: i32 in |numeric_policy|::Wrapping = study.present[4] + study.present[5];
+    let depth: i32 in |numeric_policy|::Wrapping = study.present[6] + study.present[7];
+    transition left == 0 || right == 0 || count == 0 || depth == 0 {
         true -> 3,
-        _ -> replication(study, a, b, c, d)
+        _ -> replication(study, left, right, count, depth)
     }
 
     machine replication(
         study: @mutable Study,
-        a: i32 in |numeric_policy|::Wrapping,
-        b: i32 in |numeric_policy|::Wrapping,
-        c: i32 in |numeric_policy|::Wrapping,
-        d: i32 in |numeric_policy|::Wrapping
+        left: i32 in |numeric_policy|::Wrapping,
+        right: i32 in |numeric_policy|::Wrapping,
+        count: i32 in |numeric_policy|::Wrapping,
+        depth: i32 in |numeric_policy|::Wrapping
     ) -> i32 {
-        transition a == 2 && b == 2 && c == 2 && d == 2 {
+        transition left == 2 && right == 2 && count == 2 && depth == 2 {
             true -> calculate(study),
-            _ -> single_repeat(a, b, c, d)
+            _ -> single_repeat(left, right, count, depth)
         }
     }
 
     machine single_repeat(
-        a: i32 in |numeric_policy|::Wrapping,
-        b: i32 in |numeric_policy|::Wrapping,
-        c: i32 in |numeric_policy|::Wrapping,
-        d: i32 in |numeric_policy|::Wrapping
+        left: i32 in |numeric_policy|::Wrapping,
+        right: i32 in |numeric_policy|::Wrapping,
+        count: i32 in |numeric_policy|::Wrapping,
+        depth: i32 in |numeric_policy|::Wrapping
     ) -> i32 {
-        transition a == 1 && b == 1 && c == 1 && d == 1 {
+        transition left == 1 && right == 1 && count == 1 && depth == 1 {
             true -> 5,
             _ -> 4
         }
@@ -66,13 +66,13 @@ public machine analyze(
     machine calculate(
         study: @mutable Study
     ) -> i32 {
-        let a: i32 in |numeric_policy|::Wrapping = study.values[0] + study.values[1];
-        let b: i32 in |numeric_policy|::Wrapping = study.values[2] + study.values[3];
-        let c: i32 in |numeric_policy|::Wrapping = study.values[4] + study.values[5];
-        let d: i32 in |numeric_policy|::Wrapping = study.values[6] + study.values[7];
-        let part: i32 in |numeric_policy|::Wrapping = a + b - c - d;
-        let operator_effect: i32 in |numeric_policy|::Wrapping = a + c - b - d;
-        let interaction: i32 in |numeric_policy|::Wrapping = a - b - c + d;
+        let left: i32 in |numeric_policy|::Wrapping = study.values[0] + study.values[1];
+        let right: i32 in |numeric_policy|::Wrapping = study.values[2] + study.values[3];
+        let count: i32 in |numeric_policy|::Wrapping = study.values[4] + study.values[5];
+        let depth: i32 in |numeric_policy|::Wrapping = study.values[6] + study.values[7];
+        let part: i32 in |numeric_policy|::Wrapping = left + right - count - depth;
+        let operator_effect: i32 in |numeric_policy|::Wrapping = left + count - right - depth;
+        let interaction: i32 in |numeric_policy|::Wrapping = left - right - count + depth;
         let e0: i32 in |numeric_policy|::Wrapping = study.values[0] - study.values[1];
         let e1: i32 in |numeric_policy|::Wrapping = study.values[2] - study.values[3];
         let e2: i32 in |numeric_policy|::Wrapping = study.values[4] - study.values[5];

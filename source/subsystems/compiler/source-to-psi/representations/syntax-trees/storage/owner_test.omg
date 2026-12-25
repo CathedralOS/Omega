@@ -80,12 +80,12 @@ public machine test_retain_lookup_merge_and_generation_validation(
 
     // Lookup: last-entry fast path (12), binary search (1, 6, 8), miss (7), wrong arena (0)
     let r12: |own|::RetainedSourceEntry = |own|::owner_lookup(@bufs.merged, h12);
-    let r1: |own|::RetainedSourceEntry = |own|::owner_lookup(@bufs.merged, h1);
+    let second_value: |own|::RetainedSourceEntry = |own|::owner_lookup(@bufs.merged, h1);
     let r6: |own|::RetainedSourceEntry = |own|::owner_lookup(@bufs.merged, h6_l);
     let r_miss: |own|::RetainedSourceEntry = |own|::owner_lookup(@bufs.merged, |own|::RetainedSourceHandle { arena_index: 1u32, generation: 7u32 });
     let r_bad_arena: |own|::RetainedSourceEntry = |own|::owner_lookup(@bufs.merged, |own|::RetainedSourceHandle { arena_index: 2u32, generation: 12u32 });
     require_true(r12.generation != 0 && r12.text_offset == 120u32);
-    require_true(r1.generation != 0 && r1.text_offset == 10u32);
+    require_true(second_value.generation != 0 && second_value.text_offset == 10u32);
     require_true(r6.generation != 0 && r6.text_offset == 60u32);
     require_true(r_miss.generation == 0 && r_bad_arena.generation == 0);
 

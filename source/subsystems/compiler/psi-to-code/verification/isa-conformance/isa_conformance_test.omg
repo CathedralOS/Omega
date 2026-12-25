@@ -453,15 +453,15 @@ public machine test_narrow_load_unbounded_slices()
 
 machine fill_general_effect_rows(
     rows: @mutable [|syscall|::MachineEffectDeclaration],
-    i: u64
+    index: u64
 )
-    requires rows.length == 24u64 && i <= 24u64
-    terminates by 24u64 - i {
-    transition i < 24u64 {
+    requires rows.length == 24u64 && index <= 24u64
+    terminates by 24u64 - index {
+    transition index < 24u64 {
         true -> {
-            rows[i].constraint_family = |harness|::CONSTRAINT_FAMILY_GENERAL;
-            rows[i].constraint_variant = i as u16;
-            fill_general_effect_rows(rows, i + 1u64)
+            rows[index].constraint_family = |harness|::CONSTRAINT_FAMILY_GENERAL;
+            rows[index].constraint_variant = index as u16;
+            fill_general_effect_rows(rows, index + 1u64)
         },
         _ -> {}
     }
@@ -469,14 +469,14 @@ machine fill_general_effect_rows(
 
 machine fill_general_foreign_families(
     families: @mutable [u8],
-    i: u64
+    index: u64
 )
-    requires families.length == 24u64 && i <= 24u64
-    terminates by 24u64 - i {
-    transition i < 24u64 {
+    requires families.length == 24u64 && index <= 24u64
+    terminates by 24u64 - index {
+    transition index < 24u64 {
         true -> {
-            families[i] = |harness|::CONSTRAINT_FAMILY_GENERAL;
-            fill_general_foreign_families(families, i + 1u64)
+            families[index] = |harness|::CONSTRAINT_FAMILY_GENERAL;
+            fill_general_foreign_families(families, index + 1u64)
         },
         _ -> {}
     }

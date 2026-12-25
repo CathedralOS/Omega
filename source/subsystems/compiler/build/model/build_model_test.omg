@@ -54,23 +54,23 @@ machine require_true(
 }
 
 machine make_fill32(
-    b: u8
+    byte: u8
 ) -> [u8; 32] {
     mutable out: [u8; 32];
-    fill(@mutable out[..], b, 0u64);
+    fill(@mutable out[..], byte, 0u64);
     out
 
     machine fill(
         out: @mutable [u8],
-        b: u8,
+        byte: u8,
         byte_index: u64
     )
         requires out.length == 32u64 && byte_index <= 32u64
         terminates by 32u64 - byte_index {
         match byte_index < 32u64 {
             true -> {
-                out[byte_index] = b;
-                fill(out, b, byte_index + 1u64)
+                out[byte_index] = byte;
+                fill(out, byte, byte_index + 1u64)
             },
             _ -> {}
         }
@@ -85,20 +85,20 @@ machine make_limits(
     result_cells: u64,
     result_bytes: u64
 ) -> |c|::BuildEvaluationSponsorLimits {
-    let lim: |c|::OptSponsorLimits = |c|::sponsor_limits_new(work, log, 8u64, 8u64, cells, bytes, result_cells, result_bytes);
-    lim.limits
+    let limit: |c|::OptSponsorLimits = |c|::sponsor_limits_new(work, log, 8u64, 8u64, cells, bytes, result_cells, result_bytes);
+    limit.limits
 }
 
 machine measured_usage(
     bufs: @mutable BuildModelTestBufs
 ) -> |c|::BuildEvaluationUsage
     crashes? Trap {
-    let lim: |c|::BuildEvaluationSponsorLimits = make_limits(100u64, 100u64, 100u64, 100u64, 100u64, 100u64);
-    require_true(|acc|::sponsor_new(1u64, lim, |c|::measurement_current(), @mutable bufs.sponsor_a) == |c|::ACC_OK);
+    let limit: |c|::BuildEvaluationSponsorLimits = make_limits(100u64, 100u64, 100u64, 100u64, 100u64, 100u64);
+    require_true(|acc|::sponsor_new(1u64, limit, |c|::measurement_current(), @mutable bufs.sponsor_a) == |c|::ACC_OK);
     require_true(|acc|::sponsor_begin_invocation(@bufs.sponsor_a, 1u64, |c|::measurement_current(), 100u64, @mutable bufs.inv_a) == |c|::ACC_OK);
     mutable lease: |acc|::EvaluationStorageLease = |acc|::EvaluationStorageLease { .. };
-    let r1: |acc|::AccountingResult = |acc|::invocation_reserve_site(@mutable bufs.sponsor_a, @mutable bufs.inv_a, 7u64, 3u64, 6u64, @mutable lease);
-    require_true(r1.error == |c|::ACC_OK);
+    let second_value: |acc|::AccountingResult = |acc|::invocation_reserve_site(@mutable bufs.sponsor_a, @mutable bufs.inv_a, 7u64, 3u64, 6u64, @mutable lease);
+    require_true(second_value.error == |c|::ACC_OK);
     let r2: |acc|::AccountingResult = |acc|::invocation_charge_build_log_bytes(@mutable bufs.sponsor_a, @mutable bufs.inv_a, 2u64);
     require_true(r2.error == |c|::ACC_OK);
     let r3: |acc|::AccountingResult = |acc|::invocation_charge_result_custody(@mutable bufs.sponsor_a, @mutable bufs.inv_a, 2u64, 4u64);
@@ -112,10 +112,10 @@ public machine test_non_current_measurement_and_atomic_combined_site(
 )
     satisfies BuildModelTests::run
     crashes? Trap {
-    let lim: |c|::BuildEvaluationSponsorLimits = make_limits(10u64, 8u64, 4u64, 8u64, 4u64, 8u64);
+    let limit: |c|::BuildEvaluationSponsorLimits = make_limits(10u64, 8u64, 4u64, 8u64, 4u64, 8u64);
     let other_sched: |c|::EvaluationMeasurementIdentity = |c|::EvaluationMeasurementIdentity { work_schedule: 1u32, storage_schedule: 2u32 };
-    require_true(|acc|::sponsor_new(1u64, lim, other_sched, @mutable bufs.sponsor_a) == |c|::ACC_ERR_UNSUPPORTED_MEASUREMENT);
-    require_true(|acc|::sponsor_new(1u64, lim, |c|::measurement_current(), @mutable bufs.sponsor_a) == |c|::ACC_OK);
+    require_true(|acc|::sponsor_new(1u64, limit, other_sched, @mutable bufs.sponsor_a) == |c|::ACC_ERR_UNSUPPORTED_MEASUREMENT);
+    require_true(|acc|::sponsor_new(1u64, limit, |c|::measurement_current(), @mutable bufs.sponsor_a) == |c|::ACC_OK);
     require_true(|acc|::sponsor_begin_invocation(@bufs.sponsor_a, 1u64, other_sched, 10u64, @mutable bufs.inv_a) == |c|::ACC_ERR_UNSUPPORTED_MEASUREMENT);
     require_true(|acc|::sponsor_begin_invocation(@bufs.sponsor_a, 1u64, |c|::measurement_current(), 5u64, @mutable bufs.inv_a) == |c|::ACC_OK);
 
@@ -140,8 +140,8 @@ public machine test_lease_grow_shrink_absorb_truncate_and_sibling_mismatch(
 )
     satisfies BuildModelTests::run
     crashes? Trap {
-    let lim: |c|::BuildEvaluationSponsorLimits = make_limits(10u64, 8u64, 4u64, 8u64, 4u64, 8u64);
-    require_true(|acc|::sponsor_new(1u64, lim, |c|::measurement_current(), @mutable bufs.sponsor_a) == |c|::ACC_OK);
+    let limit: |c|::BuildEvaluationSponsorLimits = make_limits(10u64, 8u64, 4u64, 8u64, 4u64, 8u64);
+    require_true(|acc|::sponsor_new(1u64, limit, |c|::measurement_current(), @mutable bufs.sponsor_a) == |c|::ACC_OK);
     require_true(|acc|::sponsor_begin_invocation(@bufs.sponsor_a, 10u64, |c|::measurement_current(), 10u64, @mutable bufs.inv_a) == |c|::ACC_OK);
     require_true(|acc|::sponsor_begin_invocation(@bufs.sponsor_a, 20u64, |c|::measurement_current(), 10u64, @mutable bufs.inv_b) == |c|::ACC_OK);
 
@@ -175,7 +175,7 @@ public machine test_lease_grow_shrink_absorb_truncate_and_sibling_mismatch(
     require_true(sib.cells == 1u64 && bufs.inv_b.live_storage_cells == 1u64);
 
     // Cross-sponsor invocation charges are rejected fail-closed.
-    require_true(|acc|::sponsor_new(99u64, lim, |c|::measurement_current(), @mutable bufs.sponsor_b) == |c|::ACC_OK);
+    require_true(|acc|::sponsor_new(99u64, limit, |c|::measurement_current(), @mutable bufs.sponsor_b) == |c|::ACC_OK);
     require_true(|acc|::invocation_charge_work(@mutable bufs.sponsor_b, @mutable bufs.inv_a, 1u64).error == |c|::ACC_ERR_LEASE_ACCOUNT_MISMATCH);
     require_true(|acc|::invocation_charge_build_log_bytes(@mutable bufs.sponsor_b, @mutable bufs.inv_a, 1u64).error == |c|::ACC_ERR_LEASE_ACCOUNT_MISMATCH);
     require_true(|acc|::invocation_charge_fs_attempt(@mutable bufs.sponsor_b, @mutable bufs.inv_a).error == |c|::ACC_ERR_LEASE_ACCOUNT_MISMATCH);
@@ -194,8 +194,8 @@ public machine test_cached_pure_usage_charge_peaks_refusal_and_overflow(
     let usage: |c|::BuildEvaluationUsage = measured_usage(bufs);
     require_true(|c|::usage_validate(@usage) == |c|::USAGE_OK);
 
-    let lim: |c|::BuildEvaluationSponsorLimits = make_limits(100u64, 100u64, 100u64, 100u64, 100u64, 100u64);
-    require_true(|acc|::sponsor_new(2u64, lim, |c|::measurement_current(), @mutable bufs.sponsor_b) == |c|::ACC_OK);
+    let limit: |c|::BuildEvaluationSponsorLimits = make_limits(100u64, 100u64, 100u64, 100u64, 100u64, 100u64);
+    require_true(|acc|::sponsor_new(2u64, limit, |c|::measurement_current(), @mutable bufs.sponsor_b) == |c|::ACC_OK);
     require_true(|acc|::sponsor_begin_invocation(@bufs.sponsor_b, 2u64, |c|::measurement_current(), 100u64, @mutable bufs.inv_b) == |c|::ACC_OK);
     mutable existing: |acc|::EvaluationStorageLease = |acc|::EvaluationStorageLease { .. };
     require_true(|acc|::invocation_reserve_storage(@mutable bufs.sponsor_b, @mutable bufs.inv_b, 0u64, 11u64, @mutable existing).error == |c|::ACC_OK);
@@ -231,9 +231,9 @@ public machine test_native_receipt_matches_terminal_psi_identity(
 )
     satisfies BuildModelTests::run
     crashes? Trap {
-    let lim: |c|::BuildEvaluationSponsorLimits = make_limits(100u64, 100u64, 100u64, 100u64, 100u64, 100u64);
+    let limit: |c|::BuildEvaluationSponsorLimits = make_limits(100u64, 100u64, 100u64, 100u64, 100u64, 100u64);
     let measurement: |c|::EvaluationMeasurementIdentity = |c|::measurement_current();
-    require_true(|acc|::sponsor_new(1u64, lim, measurement, @mutable bufs.sponsor_a) == |c|::ACC_OK);
+    require_true(|acc|::sponsor_new(1u64, limit, measurement, @mutable bufs.sponsor_a) == |c|::ACC_OK);
     require_true(|acc|::sponsor_begin_invocation(@bufs.sponsor_a, 1u64, measurement, 100u64, @mutable bufs.inv_a) == |c|::ACC_OK);
     let header: |rec|::NativeBuildEvaluationHeader = |rec|::NativeBuildEvaluationHeader {
         vocabulary_marker: 143u16,
@@ -662,8 +662,8 @@ public machine test_sponsored_and_unsponsored_work_meters(
 )
     satisfies BuildModelTests::run
     crashes? Trap {
-    let lim: |c|::BuildEvaluationSponsorLimits = make_limits(20u64, 64u64, 64u64, 64u64, 64u64, 64u64);
-    require_true(|acc|::sponsor_new(10u64, lim, |c|::measurement_current(), @mutable bufs.sponsor_a) == |c|::ACC_OK);
+    let limit: |c|::BuildEvaluationSponsorLimits = make_limits(20u64, 64u64, 64u64, 64u64, 64u64, 64u64);
+    require_true(|acc|::sponsor_new(10u64, limit, |c|::measurement_current(), @mutable bufs.sponsor_a) == |c|::ACC_OK);
     require_true(|acc|::sponsor_begin_invocation(@bufs.sponsor_a, 11u64, |c|::measurement_current(), 12u64, @mutable bufs.inv_a) == |c|::ACC_OK);
 
     // Mismatched work schedule is refused before binding a meter.
@@ -701,7 +701,7 @@ public machine test_sponsored_and_unsponsored_work_meters(
     require_true(|acc|::sponsor_begin_invocation(@bufs.sponsor_a, 22u64, |c|::measurement_current(), 12u64, @mutable bufs.inv_b) == |c|::ACC_OK);
     require_true(|wk|::meter_charge_sponsored(@mutable meter, @mutable bufs.sponsor_a, @mutable bufs.inv_b, 1u64) == |wk|::WORK_METER_ERR_ACCOUNT_MISMATCH);
     require_true(|wk|::meter_flush_sponsored(@mutable meter, @mutable bufs.sponsor_a, @mutable bufs.inv_b) == |wk|::WORK_METER_ERR_ACCOUNT_MISMATCH);
-    require_true(|acc|::sponsor_new(77u64, lim, |c|::measurement_current(), @mutable bufs.sponsor_b) == |c|::ACC_OK);
+    require_true(|acc|::sponsor_new(77u64, limit, |c|::measurement_current(), @mutable bufs.sponsor_b) == |c|::ACC_OK);
     require_true(|wk|::meter_charge_sponsored(@mutable meter, @mutable bufs.sponsor_b, @mutable bufs.inv_a, 1u64) == |wk|::WORK_METER_ERR_ACCOUNT_MISMATCH);
     require_true(|wk|::meter_flush_sponsored(@mutable meter, @mutable bufs.sponsor_b, @mutable bufs.inv_a) == |wk|::WORK_METER_ERR_ACCOUNT_MISMATCH);
     require_true(bufs.inv_b.work_units == 0u64 && bufs.sponsor_b.work_units == 0u64 && meter.total_units == 9u64);
@@ -713,7 +713,7 @@ public machine test_wired_all_build_model_entrypoints(
     satisfies BuildModelTests::run
     crashes? Trap {
     let meas: |c|::EvaluationMeasurementIdentity = |bm_ep|::bm_measurement_current();
-    let lim: |c|::BuildEvaluationSponsorLimits = |c|::BuildEvaluationSponsorLimits {
+    let limit: |c|::BuildEvaluationSponsorLimits = |c|::BuildEvaluationSponsorLimits {
         work_budget: 100u64,
         maximum_build_log_bytes: 1024u64,
         maximum_filesystem_operation_attempts: 16u64,
@@ -723,7 +723,7 @@ public machine test_wired_all_build_model_entrypoints(
         maximum_result_storage_cells: 32u64,
         maximum_result_payload_bytes: 2048u64
     };
-    require_true(|bm_ep|::bm_sponsor_new(1u64, lim, meas, @mutable bufs.sponsor_a) == |c|::ACC_OK);
+    require_true(|bm_ep|::bm_sponsor_new(1u64, limit, meas, @mutable bufs.sponsor_a) == |c|::ACC_OK);
     let rcpt: |adm|::AdmittedEvaluationReceipt = |adm|::AdmittedEvaluationReceipt {
         artifact_id: 10u64,
         has_target: true,
@@ -757,33 +757,33 @@ public machine test_wired_all_build_model_entrypoints(
         span_len: 0u32
     });
     require_true(!pub_bad.ok);
-    let m: |wk|::EvaluationWorkMeter = |bm_ep|::bm_unsponsored_meter(false, 0u64);
-    require_true(!|wk|::meter_is_sponsored(@m));
+    let mask: |wk|::EvaluationWorkMeter = |bm_ep|::bm_unsponsored_meter(false, 0u64);
+    require_true(!|wk|::meter_is_sponsored(@mask));
 }
 
 machine fill_unbounded_preparations(
-    dst: @mutable [|rec|::DependencyPreparation],
-    idx: u64
+    destination: @mutable [|rec|::DependencyPreparation],
+    index: u64
 )
-    requires idx <= dst.length && dst.length <= 64u64
-    terminates by dst.length - idx {
-    transition idx < dst.length {
+    requires index <= destination.length && destination.length <= 64u64
+    terminates by destination.length - index {
+    transition index < destination.length {
         true -> {
-            let scope: u8 = match idx % 2u64 == 0u64 {
+            let scope: u8 = match index % 2u64 == 0u64 {
                 true -> |rec|::DEP_SCOPE_PRODUCT,
                 _ -> |rec|::DEP_SCOPE_BUILD
             };
-            dst[idx] = |rec|::DependencyPreparation {
+            destination[index] = |rec|::DependencyPreparation {
                 purpose: scope,
-                request_ordinal: idx,
-                package_digest: make_fill32((idx + 1u64) as u8),
-                inputs: make_fill32((idx + 50u64) as u8),
-                has_child_build_source: idx % 2u64 == 0u64,
-                child_build_source: make_fill32((idx + 100u64) as u8),
-                has_handoff: idx % 3u64 == 0u64,
-                handoff: make_fill32((idx + 150u64) as u8)
+                request_ordinal: index,
+                package_digest: make_fill32((index + 1u64) as u8),
+                inputs: make_fill32((index + 50u64) as u8),
+                has_child_build_source: index % 2u64 == 0u64,
+                child_build_source: make_fill32((index + 100u64) as u8),
+                has_handoff: index % 3u64 == 0u64,
+                handoff: make_fill32((index + 150u64) as u8)
             };
-            fill_unbounded_preparations(dst, idx + 1u64)
+            fill_unbounded_preparations(destination, index + 1u64)
         },
         _ -> {}
     }
@@ -792,15 +792,15 @@ machine fill_unbounded_preparations(
 machine fill_unbounded_value_tree(
     nodes: @mutable [|val|::BuildTimeValueNode],
     children: @mutable [u32],
-    idx: u64
+    index: u64
 )
-    requires nodes.length == 80u64 && children.length == 79u64 && idx >= 1u64 && idx <= 80u64
-    terminates by 80u64 - idx {
-    transition idx < 80u64 {
+    requires nodes.length == 80u64 && children.length == 79u64 && index >= 1u64 && index <= 80u64
+    terminates by 80u64 - index {
+    transition index < 80u64 {
         true -> {
-            children[idx - 1u64] = idx as u32;
-            let rem: u64 = idx % 3u64;
-            nodes[idx] = match rem {
+            children[index - 1u64] = index as u32;
+            let remaining: u64 = index % 3u64;
+            nodes[index] = match remaining {
                 0u64 ->
                     |val|::BuildTimeValueNode {
                         kind: |val|::VAL_TEXT,
@@ -828,7 +828,7 @@ machine fill_unbounded_value_tree(
                         child_len: 0u32
                     }
             };
-            fill_unbounded_value_tree(nodes, children, idx + 1u64)
+            fill_unbounded_value_tree(nodes, children, index + 1u64)
         },
         _ -> {}
     }
@@ -913,17 +913,17 @@ public machine test_unbounded_receipts_and_value_tree_slices(
 }
 
 machine fill_identity_bytes(
-    buf: @mutable [u8],
+    buffer: @mutable [u8],
     start: u64,
     count: u64,
-    idx: u64
+    index: u64
 )
-    requires start <= buf.length && count <= buf.length - start && idx <= count
-    terminates by count - idx {
-    transition idx < count {
+    requires start <= buffer.length && count <= buffer.length - start && index <= count
+    terminates by count - index {
+    transition index < count {
         true -> {
-            buf[start + idx] = (65u64 + (idx % 26u64)) as u8;
-            fill_identity_bytes(buf, start, count, idx + 1u64)
+            buffer[start + index] = (65u64 + (index % 26u64)) as u8;
+            fill_identity_bytes(buffer, start, count, index + 1u64)
         },
         false -> {}
     }

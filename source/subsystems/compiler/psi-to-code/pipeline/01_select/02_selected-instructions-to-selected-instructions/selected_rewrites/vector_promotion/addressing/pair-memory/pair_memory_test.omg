@@ -60,21 +60,21 @@ machine all_caps(
 machine mk_load64(
     id: u32,
     base: u32,
-    dst: u32,
-    off: u32
+    destination: u32,
+    offset: u32
 ) -> |pm|::InstRec {
     |pm|::InstRec {
         id: id,
         kind: |pm|::IK_LOAD64,
         op0: base,
-        op1: dst,
+        op1: destination,
         op2: |pm|::NONE_U32,
         op_count: 2u8,
         op0_reads: 1u8,
         op0_writes: 0u8,
         op1_reads: 0u8,
         op1_writes: 1u8,
-        byte_offset: off,
+        byte_offset: offset,
         access_width: 8u32,
         slot_kind: |pm|::SLOT_NONE,
         slot_id: 0u32,
@@ -86,21 +86,21 @@ machine mk_load64(
 machine mk_store64(
     id: u32,
     base: u32,
-    val: u32,
-    off: u32
+    value: u32,
+    offset: u32
 ) -> |pm|::InstRec {
     |pm|::InstRec {
         id: id,
         kind: |pm|::IK_STORE64,
         op0: base,
-        op1: val,
+        op1: value,
         op2: |pm|::NONE_U32,
         op_count: 2u8,
         op0_reads: 1u8,
         op0_writes: 0u8,
         op1_reads: 1u8,
         op1_writes: 0u8,
-        byte_offset: off,
+        byte_offset: offset,
         access_width: 8u32,
         slot_kind: |pm|::SLOT_NONE,
         slot_id: 0u32,
@@ -112,21 +112,21 @@ machine mk_store64(
 machine mk_vec_store128(
     id: u32,
     base: u32,
-    val: u32,
-    off: u32
+    value: u32,
+    offset: u32
 ) -> |pm|::InstRec {
     |pm|::InstRec {
         id: id,
         kind: |pm|::IK_PACKED_STORE128,
         op0: base,
-        op1: val,
+        op1: value,
         op2: |pm|::NONE_U32,
         op_count: 2u8,
         op0_reads: 1u8,
         op0_writes: 0u8,
         op1_reads: 1u8,
         op1_writes: 0u8,
-        byte_offset: off,
+        byte_offset: offset,
         access_width: 16u32,
         slot_kind: |pm|::SLOT_NONE,
         slot_id: 0u32,
@@ -137,14 +137,14 @@ machine mk_vec_store128(
 
 machine mk_alu_def(
     id: u32,
-    src: u32,
-    dst: u32
+    source: u32,
+    destination: u32
 ) -> |pm|::InstRec {
     |pm|::InstRec {
         id: id,
         kind: |pm|::IK_OTHER,
-        op0: src,
-        op1: dst,
+        op0: source,
+        op1: destination,
         op2: |pm|::NONE_U32,
         op_count: 2u8,
         op0_reads: 1u8,
@@ -162,15 +162,15 @@ machine mk_alu_def(
 
 machine mk_frame_addr(
     id: u32,
-    dst: u32,
+    destination: u32,
     slot_kind: u8,
     slot_id: u32,
-    off: u32
+    offset: u32
 ) -> |pm|::InstRec {
     |pm|::InstRec {
         id: id,
         kind: |pm|::IK_FRAME_ADDRESS,
-        op0: dst,
+        op0: destination,
         op1: |pm|::NONE_U32,
         op2: |pm|::NONE_U32,
         op_count: 1u8,
@@ -178,7 +178,7 @@ machine mk_frame_addr(
         op0_writes: 1u8,
         op1_reads: 0u8,
         op1_writes: 0u8,
-        byte_offset: off,
+        byte_offset: offset,
         access_width: 0u32,
         slot_kind: slot_kind,
         slot_id: slot_id,
@@ -191,7 +191,7 @@ machine mk_direct_frame_store(
     id: u32,
     slot_kind: u8,
     slot_id: u32,
-    off: u32,
+    offset: u32,
     width: u32
 ) -> |pm|::InstRec {
     |pm|::InstRec {
@@ -205,7 +205,7 @@ machine mk_direct_frame_store(
         op0_writes: 0u8,
         op1_reads: 0u8,
         op1_writes: 0u8,
-        byte_offset: off,
+        byte_offset: offset,
         access_width: width,
         slot_kind: slot_kind,
         slot_id: slot_id,
@@ -218,7 +218,7 @@ machine mk_direct_frame_load(
     id: u32,
     slot_kind: u8,
     slot_id: u32,
-    off: u32,
+    offset: u32,
     width: u32
 ) -> |pm|::InstRec {
     |pm|::InstRec {
@@ -232,7 +232,7 @@ machine mk_direct_frame_load(
         op0_writes: 0u8,
         op1_reads: 0u8,
         op1_writes: 0u8,
-        byte_offset: off,
+        byte_offset: offset,
         access_width: width,
         slot_kind: slot_kind,
         slot_id: slot_id,
@@ -266,31 +266,31 @@ machine mk_call_escape(
 }
 
 machine clear_u8_slice(
-    buf: @mutable [u8],
+    buffer: @mutable [u8],
     elem_index: u64
 ) -> u64
-    requires elem_index <= buf.length
-    terminates by buf.length - elem_index {
-    transition elem_index >= buf.length {
+    requires elem_index <= buffer.length
+    terminates by buffer.length - elem_index {
+    transition elem_index >= buffer.length {
         true -> 0u64,
         false -> {
-            buf[elem_index] = 0u8;
-            clear_u8_slice(buf, elem_index + 1u64)
+            buffer[elem_index] = 0u8;
+            clear_u8_slice(buffer, elem_index + 1u64)
         }
     }
 }
 
 machine clear_u32_slice(
-    buf: @mutable [u32],
+    buffer: @mutable [u32],
     elem_index: u64
 ) -> u64
-    requires elem_index <= buf.length
-    terminates by buf.length - elem_index {
-    transition elem_index >= buf.length {
+    requires elem_index <= buffer.length
+    terminates by buffer.length - elem_index {
+    transition elem_index >= buffer.length {
         true -> 0u64,
         false -> {
-            buf[elem_index] = 0u32;
-            clear_u32_slice(buf, elem_index + 1u64)
+            buffer[elem_index] = 0u32;
+            clear_u32_slice(buffer, elem_index + 1u64)
         }
     }
 }
@@ -319,7 +319,7 @@ public machine test_pair_ascending_and_descending_with_remaps(
     bufs.insts[4u64] = mk_alu_def(21u32, 2u32, 6u32);
     bufs.insts[5u64] = mk_vec_store128(22u32, 4u32, 6u32, 0u32);
 
-    let res: |pp|::PairResult = |pp|::pair_block_loads_and_stores(
+    let outcome: |pp|::PairResult = |pp|::pair_block_loads_and_stores(
         @mutable bufs.insts[..],
         6u64,
         all_caps(),
@@ -337,10 +337,10 @@ public machine test_pair_ascending_and_descending_with_remaps(
         @mutable bufs.mem_remaps[..]
     );
 
-    require_true(res.changed == 1u8);
-    require_true(res.new_inst_count == 4u64);
-    require_true(res.origin_remap_count == 2u64);
-    require_true(res.mem_remap_count == 2u64);
+    require_true(outcome.changed == 1u8);
+    require_true(outcome.new_inst_count == 4u64);
+    require_true(outcome.origin_remap_count == 2u64);
+    require_true(outcome.mem_remap_count == 2u64);
 
     // [0] Load64Pair(id=10, base=1, rt1=2, rt2=3, off=0)
     require_true(bufs.insts[0u64].kind == |pm|::IK_LOAD64_PAIR);
@@ -398,7 +398,7 @@ public machine test_pair_across_disjoint_local_and_outgoing_slots(
     bufs.insts[8u64] = mk_store64(36u32, 3u32, 5u32, 8u32);
     bufs.insts[9u64] = mk_call_escape(37u32, 3u32);
 
-    let res: |pp|::PairResult = |pp|::pair_block_loads_and_stores(
+    let outcome: |pp|::PairResult = |pp|::pair_block_loads_and_stores(
         @mutable bufs.insts[..],
         10u64,
         all_caps(),
@@ -416,8 +416,8 @@ public machine test_pair_across_disjoint_local_and_outgoing_slots(
         @mutable bufs.mem_remaps[..]
     );
 
-    require_true(res.changed == 1u8);
-    require_true(res.new_inst_count == 8u64);
+    require_true(outcome.changed == 1u8);
+    require_true(outcome.new_inst_count == 8u64);
     require_true(bufs.insts[2u64].kind == |pm|::IK_LOAD64_PAIR);
     require_true(bufs.insts[2u64].op1 == 4u32);
     require_true(bufs.insts[2u64].op2 == 5u32);
@@ -443,7 +443,7 @@ public machine test_pair_safety_guards_reject_hazards(
     bufs.insts[7u64] = mk_store64(47u32, 11u32, 12u32, 0u32);
     bufs.insts[8u64] = mk_load64(48u32, 8u32, 10u32, 8u32);
 
-    let res: |pp|::PairResult = |pp|::pair_block_loads_and_stores(
+    let outcome: |pp|::PairResult = |pp|::pair_block_loads_and_stores(
         @mutable bufs.insts[..],
         9u64,
         all_caps(),
@@ -461,10 +461,10 @@ public machine test_pair_safety_guards_reject_hazards(
         @mutable bufs.mem_remaps[..]
     );
 
-    require_true(res.changed == 0u8);
-    require_true(res.new_inst_count == 9u64);
-    require_true(res.origin_remap_count == 0u64);
-    require_true(res.mem_remap_count == 0u64);
+    require_true(outcome.changed == 0u8);
+    require_true(outcome.new_inst_count == 9u64);
+    require_true(outcome.origin_remap_count == 0u64);
+    require_true(outcome.mem_remap_count == 0u64);
 }
 
 // Test 4: Global non-escaping local pointer BFS propagates deep reverse-ordered chains and rejects overflow/multi-def.
@@ -770,20 +770,20 @@ public machine test_global_local_ptr_with_scratch_above_64_dirty_scratch_and_fai
     require_true(global_kind[0u64] == |pm|::SLOT_NONE && global_kind[69u64] == |pm|::SLOT_NONE);
 
     machine fill_reverse_local_insts(
-        buf: @mutable [|pm|::InstRec],
-        i: u64
+        buffer: @mutable [|pm|::InstRec],
+        index: u64
     )
-        requires buf.length == 70u64 && i <= 69u64
-        terminates by 69u64 - i {
-        transition i < 69u64 {
+        requires buffer.length == 70u64 && index <= 69u64
+        terminates by 69u64 - index {
+        transition index < 69u64 {
             false -> {},
             true -> {
-                let src: u64 = 68u64 - i;
-                buf[i] = |pm|::InstRec {
-                    id: (i + 1u64) as u32,
+                let source: u64 = 68u64 - index;
+                buffer[index] = |pm|::InstRec {
+                    id: (index + 1u64) as u32,
                     kind: |pm|::IK_ADDRESS_OFFSET,
-                    op0: src as u32,
-                    op1: (src + 1u64) as u32,
+                    op0: source as u32,
+                    op1: (source + 1u64) as u32,
                     op2: |pm|::NONE_U32,
                     op_count: 2u8,
                     op0_reads: 1u8,
@@ -797,7 +797,7 @@ public machine test_global_local_ptr_with_scratch_above_64_dirty_scratch_and_fai
                     is_protected: 0u8,
                     has_disqualifying_attr: 0u8
                 };
-                fill_reverse_local_insts(buf, i + 1u64)
+                fill_reverse_local_insts(buffer, index + 1u64)
             }
         }
     }
@@ -975,7 +975,7 @@ public machine test_pair_memory_op2_writes_outgoing_escapes_and_remap_capacity(
         has_vec_store_pair: 1u8
     };
     mutable empty_orig: [|pm|::OriginRemap; 0];
-    let res: |pp|::PairResult = |pp|::pair_block_loads_and_stores(
+    let outcome: |pp|::PairResult = |pp|::pair_block_loads_and_stores(
         @mutable bufs.insts[..],
         2u64,
         caps,
@@ -992,7 +992,7 @@ public machine test_pair_memory_op2_writes_outgoing_escapes_and_remap_capacity(
         @mutable empty_orig[..],
         @mutable bufs.mem_remaps[..]
     );
-    require_true(res.changed == 0u8 && res.new_inst_count == 2u64 && res.origin_remap_count == 0u64 && res.mem_remap_count == 0u64);
+    require_true(outcome.changed == 0u8 && outcome.new_inst_count == 2u64 && outcome.origin_remap_count == 0u64 && outcome.mem_remap_count == 0u64);
     require_true(bufs.insts[0u64].kind == |pm|::IK_LOAD64 && bufs.insts[1u64].kind == |pm|::IK_LOAD64);
 }
 
@@ -1067,7 +1067,7 @@ public machine test_pair_block_loads_and_stores_settlement_guard(
     require_true(neg.changed == 0u8 && neg.new_inst_count == 2u64);
     require_true(bufs.insts[0u64].kind == |pm|::IK_LOAD64 && bufs.insts[1u64].kind == |pm|::IK_LOAD64);
 
-    let pos: |pp|::PairResult = |pp|::pair_block_loads_and_stores_guarded(
+    let position: |pp|::PairResult = |pp|::pair_block_loads_and_stores_guarded(
         @mutable bufs.insts[..],
         2u64,
         caps,
@@ -1085,7 +1085,7 @@ public machine test_pair_block_loads_and_stores_settlement_guard(
         @mutable bufs.origin_remaps[..],
         @mutable bufs.mem_remaps[..]
     );
-    require_true(pos.changed == 1u8 && pos.new_inst_count == 1u64 && bufs.insts[0u64].kind == |pm|::IK_LOAD64_PAIR);
+    require_true(position.changed == 1u8 && position.new_inst_count == 1u64 && bufs.insts[0u64].kind == |pm|::IK_LOAD64_PAIR);
 }
 
 // Mirrors Rust `#19027` (`pair_memory.rs`): deep (>4-hop) reverse-ordered

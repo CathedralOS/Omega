@@ -442,8 +442,8 @@ public machine test_candidate_semantic_binding_inputs_root_product_policy(
         settled_permission_hash: 0u64
     };
 
-    let res: |sb|::CandidateInputsResult = |sb|::candidate_semantic_binding_inputs_slice(@bufs.reviews[..], 3u64, 10u32, @mutable bufs.derived[..]);
-    assert_true(res.status == |sb|::BIND_OK && res.count == 4u64);
+    let outcome: |sb|::CandidateInputsResult = |sb|::candidate_semantic_binding_inputs_slice(@bufs.reviews[..], 3u64, 10u32, @mutable bufs.derived[..]);
+    assert_true(outcome.status == |sb|::BIND_OK && outcome.count == 4u64);
     assert_true(bufs.derived[0u64].binding.permission_count == 3u32 && bufs.derived[0u64].binding.permission_hash == 999u64);
     assert_true(bufs.derived[1u64].binding.permission_count == 2u32 && bufs.derived[1u64].binding.permission_hash == 222u64);
     assert_true(bufs.derived[2u64].binding.permission_count == 0u32 && bufs.derived[2u64].binding.permission_hash == 0u64);
@@ -653,11 +653,11 @@ public machine test_bundled_review_store_envelope_matching_and_retained_table(
     bad_digest[0u64] = 100u8;
     let meta: @[u8] = "meta-bytes";
     let policy: @[u8] = "policy-canonical";
-    mutable env: [u8; 128];
-    let written: u64 = |occ|::encode_bundled_review_envelope(@key, @digest, meta, policy, @mutable env[..]);
+    mutable environment: [u8; 128];
+    let written: u64 = |occ|::encode_bundled_review_envelope(@key, @digest, meta, policy, @mutable environment[..]);
     assert_true(written == 72u64 + 8u64 + 10u64 + 8u64 + 16u64);
 
-    let dec_ok: |occ|::BundledReviewEnvelopeSlices = |occ|::decode_bundled_review_envelope(@key, @digest, @env[0u64..written]);
+    let dec_ok: |occ|::BundledReviewEnvelopeSlices = |occ|::decode_bundled_review_envelope(@key, @digest, @environment[0u64..written]);
     let is_dec_ok: bool8 = match dec_ok.verdict {
         |occ|::BundledReviewEnvelopeVerdict::Ok -> true,
         _ -> false
@@ -665,14 +665,14 @@ public machine test_bundled_review_store_envelope_matching_and_retained_table(
     assert_true(is_dec_ok && dec_ok.meta_offset == 80u64 && dec_ok.meta_len == 10u64 && dec_ok.policy_offset == 98u64 && dec_ok.policy_len == 16u64);
 
     // Key mismatch, payload digest mismatch, trailing byte, and corrupted magic all fail closed.
-    let dec_key: |occ|::BundledReviewEnvelopeSlices = |occ|::decode_bundled_review_envelope(@other_key, @digest, @env[0u64..written]);
+    let dec_key: |occ|::BundledReviewEnvelopeSlices = |occ|::decode_bundled_review_envelope(@other_key, @digest, @environment[0u64..written]);
     let is_key_err: bool8 = match dec_key.verdict {
         |occ|::BundledReviewEnvelopeVerdict::KeyMismatch -> true,
         _ -> false
     };
     assert_true(is_key_err);
 
-    let dec_dig: |occ|::BundledReviewEnvelopeSlices = |occ|::decode_bundled_review_envelope(@key, @bad_digest, @env[0u64..written]);
+    let dec_dig: |occ|::BundledReviewEnvelopeSlices = |occ|::decode_bundled_review_envelope(@key, @bad_digest, @environment[0u64..written]);
     let is_dig_err: bool8 = match dec_dig.verdict {
         |occ|::BundledReviewEnvelopeVerdict::PayloadDigestMismatch -> true,
         _ -> false
@@ -680,16 +680,16 @@ public machine test_bundled_review_store_envelope_matching_and_retained_table(
     assert_true(is_dig_err);
 
     assert_true(written == 114u64);
-    env[114u64] = 1u8;
-    let dec_trail: |occ|::BundledReviewEnvelopeSlices = |occ|::decode_bundled_review_envelope(@key, @digest, @env[0u64..115u64]);
+    environment[114u64] = 1u8;
+    let dec_trail: |occ|::BundledReviewEnvelopeSlices = |occ|::decode_bundled_review_envelope(@key, @digest, @environment[0u64..115u64]);
     let is_trail_err: bool8 = match dec_trail.verdict {
         |occ|::BundledReviewEnvelopeVerdict::PolicyOutOfBoundsOrTrailing -> true,
         _ -> false
     };
     assert_true(is_trail_err);
 
-    env[0u64] = 88u8;
-    let dec_hdr: |occ|::BundledReviewEnvelopeSlices = |occ|::decode_bundled_review_envelope(@key, @digest, @env[0u64..written]);
+    environment[0u64] = 88u8;
+    let dec_hdr: |occ|::BundledReviewEnvelopeSlices = |occ|::decode_bundled_review_envelope(@key, @digest, @environment[0u64..written]);
     let is_hdr_err: bool8 = match dec_hdr.verdict {
         |occ|::BundledReviewEnvelopeVerdict::InvalidHeader -> true,
         _ -> false
@@ -737,32 +737,32 @@ machine cand_make_digest32(
     seed: u8
 ) -> [u8; 32]
     reaches none {
-    mutable d: [u8; 32];
-    d[0u64] = seed;
-    d[31u64] = seed;
-    d
+    mutable depth: [u8; 32];
+    depth[0u64] = seed;
+    depth[31u64] = seed;
+    depth
 }
 
 machine cand_digest32_eq(
-    a: @[u8; 32],
-    b: @[u8; 32]
+    left_slice: @[u8; 32],
+    bytes: @[u8; 32]
 ) -> bool8
     reaches none {
-    scan(a, b, 0u64)
+    scan(left_slice, bytes, 0u64)
 
     machine scan(
         lhs: @[u8; 32],
         rhs: @[u8; 32],
-        idx: u64
+        index: u64
     ) -> bool8
-        requires idx <= 32u64
+        requires index <= 32u64
         reaches none
-        terminates by 32u64 - idx {
-        transition idx < 32u64 {
+        terminates by 32u64 - index {
+        transition index < 32u64 {
             true ->
-                match lhs[idx] != rhs[idx] {
+                match lhs[index] != rhs[index] {
                     true -> false,
-                    false -> scan(lhs, rhs, idx + 1u64)
+                    false -> scan(lhs, rhs, index + 1u64)
                 },
             false -> true
         }
@@ -1663,24 +1663,24 @@ machine fill_unbounded_candidate_fixtures(
     scope: @mutable [u32],
     roster: @mutable [|sb|::OccurrenceRosterEntry],
     reviews: @mutable [|rs|::CompilerIssuedPackageReview],
-    idx: u64,
+    index: u64,
     count: u64
 )
-    requires count <= entries.length && count <= scope.length && count <= roster.length && count <= reviews.length && count <= 100u64 && idx <= count
-    terminates by count - idx {
-    transition idx < count {
+    requires count <= entries.length && count <= scope.length && count <= roster.length && count <= reviews.length && count <= 100u64 && index <= count
+    terminates by count - index {
+    transition index < count {
         false -> {},
         true -> {
             // Descending package ids 40..1 so consumer binary-search insertion shifting is exercised.
-            let pkg_id: u32 = (count - idx) as u32;
-            entries[idx] = |rs|::SourceCustodyEntry {
+            let pkg_id: u32 = (count - index) as u32;
+            entries[index] = |rs|::SourceCustodyEntry {
                 package_id: pkg_id,
                 has_captured_source: false,
                 snapshot_valid: true,
                 selection_evidence_valid: true
             };
-            scope[idx] = pkg_id;
-            roster[idx] = |sb|::OccurrenceRosterEntry { package_id: pkg_id, purpose: |rs|::PURPOSE_PRODUCT };
+            scope[index] = pkg_id;
+            roster[index] = |sb|::OccurrenceRosterEntry { package_id: pkg_id, purpose: |rs|::PURPOSE_PRODUCT };
             mutable rev: |rs|::CompilerIssuedPackageReview = |rs|::CompilerIssuedPackageReview {
                 package_id: pkg_id,
                 context: |rs|::PackageCheckedContext {
@@ -1689,7 +1689,7 @@ machine fill_unbounded_candidate_fixtures(
                     has_build_execution_profile: false,
                     build_execution_profile_id: 0u32
                 },
-                policy_commitment: cand_make_digest32((idx + 1u64) as u8),
+                policy_commitment: cand_make_digest32((index + 1u64) as u8),
                 candidate_count: 1u64,
                 ..
             };
@@ -1704,8 +1704,8 @@ machine fill_unbounded_candidate_fixtures(
                 settled_permission_count: 0u32,
                 settled_permission_hash: 0u64
             };
-            reviews[idx] = rev;
-            fill_unbounded_candidate_fixtures(entries, scope, roster, reviews, idx + 1u64, count)
+            reviews[index] = rev;
+            fill_unbounded_candidate_fixtures(entries, scope, roster, reviews, index + 1u64, count)
         }
     }
 }
@@ -1722,7 +1722,7 @@ machine insert_descending_retained_slots(
         false -> |brs|::RetainedInsertResult { status: |brs|::REVIEW_STORE_OK, count: cur_count },
         true -> {
             let tag: u8 = (total - step) as u8;
-            let res: |brs|::RetainedInsertResult = |cand|::cand_retained_review_insert_slice(
+            let outcome: |brs|::RetainedInsertResult = |cand|::cand_retained_review_insert_slice(
                 slots,
                 cur_count,
                 |brs|::RetainedReviewSlot {
@@ -1732,9 +1732,9 @@ machine insert_descending_retained_slots(
                     policy_commitment: cand_make_digest32(tag)
                 }
             );
-            transition res.status == |brs|::REVIEW_STORE_OK && res.count <= total {
-                true -> insert_descending_retained_slots(slots, res.count, step + 1u64, total),
-                false -> res
+            transition outcome.status == |brs|::REVIEW_STORE_OK && outcome.count <= total {
+                true -> insert_descending_retained_slots(slots, outcome.count, step + 1u64, total),
+                false -> outcome
             }
         }
     }
@@ -2169,48 +2169,48 @@ public machine test_retained_review_store_heapsort_build_and_merge(
     assert_true(exact_dst[0u64].key[0u64] == 1u8 && exact_dst[39u64].key[0u64] == 40u8);
 
     machine seed_rev_dup_80(
-        dst: @mutable [|brs|::RetainedReviewSlot],
-        i: u64,
-        n: u64
+        destination: @mutable [|brs|::RetainedReviewSlot],
+        index: u64,
+        count: u64
     )
-        requires n <= 40u64 && i <= n && dst.length >= 80u64
-        terminates by n - i {
-        transition i < n {
+        requires count <= 40u64 && index <= count && destination.length >= 80u64
+        terminates by count - index {
+        transition index < count {
             false -> {},
             true -> {
-                let tag: u8 = (40u64 - i) as u8;
-                dst[i * 2u64] = |brs|::RetainedReviewSlot {
+                let tag: u8 = (40u64 - index) as u8;
+                destination[index * 2u64] = |brs|::RetainedReviewSlot {
                     key: cand_make_digest32(tag),
                     record_handle: 1000u64 + (tag as u64),
                     policy_bytes: 64u64,
                     policy_commitment: cand_make_digest32(tag)
                 };
-                dst[i * 2u64 + 1u64] = |brs|::RetainedReviewSlot {
+                destination[index * 2u64 + 1u64] = |brs|::RetainedReviewSlot {
                     key: cand_make_digest32(tag),
                     record_handle: 2000u64 + (tag as u64),
                     policy_bytes: 64u64,
                     policy_commitment: cand_make_digest32(tag)
                 };
-                seed_rev_dup_80(dst, i + 1u64, n)
+                seed_rev_dup_80(destination, index + 1u64, count)
             }
         }
     }
 
     machine verify_40_sorted(
-        arr: @[|brs|::RetainedReviewSlot],
-        i: u64,
-        n: u64,
+        array: @[|brs|::RetainedReviewSlot],
+        index: u64,
+        count: u64,
         base_handle: u64
     )
-        requires n <= 40u64 && i <= n && arr.length >= 40u64 && base_handle <= 10000u64
+        requires count <= 40u64 && index <= count && array.length >= 40u64 && base_handle <= 10000u64
         crashes? Trap
-        terminates by n - i {
-        transition i < n {
+        terminates by count - index {
+        transition index < count {
             false -> {},
             true -> {
-                let expected_tag: u64 = i + 1u64;
-                assert_true(arr[i].key[0u64] == (expected_tag as u8) && arr[i].record_handle == base_handle + expected_tag);
-                verify_40_sorted(arr, i + 1u64, n, base_handle)
+                let expected_tag: u64 = index + 1u64;
+                assert_true(array[index].key[0u64] == (expected_tag as u8) && array[index].record_handle == base_handle + expected_tag);
+                verify_40_sorted(array, index + 1u64, count, base_handle)
             }
         }
     }

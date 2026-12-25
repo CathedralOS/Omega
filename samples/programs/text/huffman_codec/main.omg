@@ -75,11 +75,11 @@ machine lookup_symbol(
     machine check(
         alphabet: @[u8; 5],
         target: u8 in HuffmanSymbol,
-        idx: u64
+        index: u64
     ) -> u64
-        terminates by idx -> Nat::IncreasingTo(5) {
-        transition idx < 5 {
-            true -> compare(alphabet, target, idx),
+        terminates by index -> Nat::IncreasingTo(5) {
+        transition index < 5 {
+            true -> compare(alphabet, target, index),
             _ -> 5
         }
     }
@@ -87,13 +87,13 @@ machine lookup_symbol(
     machine compare(
         alphabet: @[u8; 5],
         target: u8 in HuffmanSymbol,
-        idx: u64
+        index: u64
     ) -> u64
-        requires idx < 5
-        terminates by idx -> Nat::IncreasingTo(5) {
-        transition alphabet[idx] == (target as - HuffmanSymbol) {
-            true -> idx,
-            _ -> check(alphabet, target, idx + 1)
+        requires index < 5
+        terminates by index -> Nat::IncreasingTo(5) {
+        transition alphabet[index] == (target as - HuffmanSymbol) {
+            true -> index,
+            _ -> check(alphabet, target, index + 1)
         }
     }
 }
@@ -383,22 +383,22 @@ machine main(
         blocks?
         terminates? {
         let active: bool8 = main.nodes[main.scan].active;
-        let w: u32 in |numeric_policy|::Wrapping = main.nodes[main.scan].weight;
-        transition active && w < main.best_weight {
-            true -> blocks? take_first_candidate(main, w),
+        let width: u32 in |numeric_policy|::Wrapping = main.nodes[main.scan].weight;
+        transition active && width < main.best_weight {
+            true -> blocks? take_first_candidate(main, width),
             _ -> blocks? next_first_candidate(main)
         }
     }
 
     machine take_first_candidate(
         main: @mutable Main,
-        w: u32 in |numeric_policy|::Wrapping
+        width: u32 in |numeric_policy|::Wrapping
     )
         requires main.scan < 9
         blocks?
         terminates? {
         main.first_min = main.scan;
-        main.best_weight = w;
+        main.best_weight = width;
         main.scan = main.scan + 1;
         transition {
             _ -> blocks? find_first_loop(main)
@@ -462,22 +462,22 @@ machine main(
         blocks?
         terminates? {
         let active: bool8 = main.nodes[main.scan].active;
-        let w: u32 in |numeric_policy|::Wrapping = main.nodes[main.scan].weight;
-        transition active && w < main.best_weight {
-            true -> blocks? take_second_candidate(main, w),
+        let width: u32 in |numeric_policy|::Wrapping = main.nodes[main.scan].weight;
+        transition active && width < main.best_weight {
+            true -> blocks? take_second_candidate(main, width),
             _ -> blocks? next_second_candidate(main)
         }
     }
 
     machine take_second_candidate(
         main: @mutable Main,
-        w: u32 in |numeric_policy|::Wrapping
+        width: u32 in |numeric_policy|::Wrapping
     )
         requires main.scan < 9
         blocks?
         terminates? {
         main.second_min = main.scan;
-        main.best_weight = w;
+        main.best_weight = width;
         main.scan = main.scan + 1;
         transition {
             _ -> blocks? find_second_loop(main)
@@ -624,8 +624,8 @@ machine main(
         requires main.walk_node < 8 && main.walk_depth < 8
         blocks?
         terminates? {
-        let p: u64 in |numeric_policy|::Wrapping = main.nodes[main.walk_node].parent;
-        main.walk_node = p as - |numeric_policy|::Wrapping;
+        let position: u64 in |numeric_policy|::Wrapping = main.nodes[main.walk_node].parent;
+        main.walk_node = position as - |numeric_policy|::Wrapping;
         main.walk_depth = main.walk_depth + 1;
         transition {
             _ -> blocks? walk_depth_loop(main)
@@ -690,10 +690,10 @@ machine main(
         requires main.cursor < 5 && table_idx < 40 && main.walk_node < 8 && main.rev_index > 0
         blocks?
         terminates? {
-        let b: u8 in |numeric_policy|::Wrapping = main.nodes[main.walk_node].parent_bit;
-        main.code_bits[table_idx] = b as - |numeric_policy|::Wrapping;
-        let p: u64 in |numeric_policy|::Wrapping = main.nodes[main.walk_node].parent;
-        main.walk_node = p as - |numeric_policy|::Wrapping;
+        let byte: u8 in |numeric_policy|::Wrapping = main.nodes[main.walk_node].parent_bit;
+        main.code_bits[table_idx] = byte as - |numeric_policy|::Wrapping;
+        let position: u64 in |numeric_policy|::Wrapping = main.nodes[main.walk_node].parent;
+        main.walk_node = position as - |numeric_policy|::Wrapping;
         main.rev_index = main.rev_index - 1;
         transition {
             _ -> blocks? fill_symbol_bits_loop(main)
@@ -797,8 +797,8 @@ machine main(
         requires main.step < 5
         blocks?
         terminates? {
-        let len: u64 = main.code_lengths[main.step];
-        transition main.step < 5 && main.scan < 8 && main.scan < len {
+        let length: u64 = main.code_lengths[main.step];
+        transition main.step < 5 && main.scan < 8 && main.scan < length {
             true -> blocks? emit_one_bit(main),
             _ -> blocks? next_encode_byte(main)
         }

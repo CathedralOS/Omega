@@ -39,8 +39,8 @@ public machine test_boolean_value_signedness_imm_and_mixed_int()
     assert_true(i_lt.ok && i_lt.signed);
 
     // Immediate LE->LT rewrite when prefer_less_than_flags && imm < 4095.
-    let p1: |bvc|::ImmediateComparePlan = |bvc|::plan_immediate_compare(|bvc|::PRED_LESS_OR_EQUAL, true, false, true, 41u64, true, true);
-    assert_true(p1.cmp_kind == |bvc|::CMP_IMM && p1.effective_imm == 42u64 && p1.materialize_kind == |bvc|::MAT_U64_LT);
+    let second_param: |bvc|::ImmediateComparePlan = |bvc|::plan_immediate_compare(|bvc|::PRED_LESS_OR_EQUAL, true, false, true, 41u64, true, true);
+    assert_true(second_param.cmp_kind == |bvc|::CMP_IMM && second_param.effective_imm == 42u64 && second_param.materialize_kind == |bvc|::MAT_U64_LT);
 
     // Immediate == 0 without rewrite -> CMP_ZERO.
     let p2: |bvc|::ImmediateComparePlan = |bvc|::plan_immediate_compare(|bvc|::PRED_EQUAL, true, true, true, 0u64, true, true);
@@ -559,7 +559,7 @@ public machine test_wired_all_boolean_value_and_conversion_entrypoints()
     let sg: |bvc|::SignednessResult = |bvc|::comparison_signedness(|bvc|::SCALAR_BOOL, false, true, |bvc|::PRED_EQUAL);
     assert_true(sg.ok && !sg.signed);
 
-    mutable op: |ir|::AbstractOperationEntry;
+    mutable operation: |ir|::AbstractOperationEntry;
     mutable prog: |selected|::SelectedInstructionProgram;
     mutable si_f: [|selected|::SelectedFunctionEntry; |selected|::MAX_SELECTED_FUNCTIONS];
     mutable si_b: [|selected|::SelectedBlockEntry; |selected|::MAX_SELECTED_BLOCKS];
@@ -569,7 +569,7 @@ public machine test_wired_all_boolean_value_and_conversion_entrypoints()
     mutable si_av: [u64; |selected|::MAX_SELECTED_INSTRUCTIONS];
     mutable si_ap: [u16; |selected|::MAX_SELECTED_INSTRUCTIONS];
     assert_true(|cmp|::select_comparison(
-        @op,
+        @operation,
         1u64,
         @mutable prog,
         @mutable si_f[..],

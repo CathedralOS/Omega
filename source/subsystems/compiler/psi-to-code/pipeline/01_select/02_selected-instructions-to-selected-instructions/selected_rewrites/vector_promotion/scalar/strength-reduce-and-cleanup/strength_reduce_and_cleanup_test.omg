@@ -468,18 +468,18 @@ public machine test_packed_reg_fusion_and_compare_zero_branch_fusion()
 
 machine bitop(
     kind: u8,
-    a: u32,
-    b: u32,
-    dst: u32,
+    left: u32,
+    right: u32,
+    destination: u32,
     unique: bool8,
     multi_def: bool8
 ) -> |cp|::PackedInstRow {
     |cp|::PackedInstRow {
         kind: kind,
-        op0: a,
-        op1: b,
+        op0: left,
+        op1: right,
         op2: 0u32,
-        dst: dst,
+        dst: destination,
         shift_count: 0u8,
         has_edges: false,
         single_use_dst: unique,

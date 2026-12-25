@@ -6,16 +6,16 @@ use {omega}/language/core/math/math.omg;
 // strict replacement preserves pair order for equal times. Tangencies record
 // zero impulse once; their subsequent radial speed is zero and is skipped.
 public machine contact(
-    a: |model|::Disk,
-    b: |model|::Disk
+    left: |model|::Disk,
+    right: |model|::Disk
 ) -> f64 {
-    let dx: f64 = b.x - a.x;
-    let dy: f64 = b.y - a.y;
-    let vx: f64 = b.vx - a.vx;
-    let vy: f64 = b.vy - a.vy;
+    let dx: f64 = right.x - left.x;
+    let dy: f64 = right.y - left.y;
+    let vx: f64 = right.vx - left.vx;
+    let vy: f64 = right.vy - left.vy;
     let speed: f64 = vx * vx + vy * vy;
     let radial: f64 = dx * vx + dy * vy;
-    let radius: f64 = a.radius + b.radius;
+    let radius: f64 = left.radius + right.radius;
     let gap: f64 = dx * dx + dy * dy - radius * radius;
     let discriminant: f64 = radial * radial - speed * gap;
     transition speed > 0.000000000001 && radial < -0.000000000001 && discriminant >= 0.0 {
@@ -191,22 +191,22 @@ public machine resolve(
         lab: @mutable |model|::Lab
     )
         requires lab.first < 4 && lab.second < 4 {
-        let a: |model|::Disk = lab.disks[lab.first];
-        let b: |model|::Disk = lab.disks[lab.second];
-        let dx: f64 = b.x - a.x;
-        let dy: f64 = b.y - a.y;
+        let left: |model|::Disk = lab.disks[lab.first];
+        let right: |model|::Disk = lab.disks[lab.second];
+        let dx: f64 = right.x - left.x;
+        let dy: f64 = right.y - left.y;
         let distance: f64 = |float_operations|::F64::square_root(dx * dx + dy * dy);
         lab.normal_x = dx / distance;
         lab.normal_y = dy / distance;
-        lab.contact_error = distance - a.radius - b.radius;
-        let radial: f64 = (b.vx - a.vx) * lab.normal_x + (b.vy - a.vy) * lab.normal_y;
-        let inverse: f64 = 1.0 / a.mass + 1.0 / b.mass;
+        lab.contact_error = distance - left.radius - right.radius;
+        let radial: f64 = (right.vx - left.vx) * lab.normal_x + (right.vy - left.vy) * lab.normal_y;
+        let inverse: f64 = 1.0 / left.mass + 1.0 / right.mass;
         lab.impulse = (0.0 - (1.0 + lab.restitution) * radial) / inverse;
         lab.loss = lab.loss + 0.5 * (1.0 - lab.restitution * lab.restitution) * radial * radial / inverse;
-        lab.disks[lab.first].vx = a.vx - lab.impulse * lab.normal_x / a.mass;
-        lab.disks[lab.first].vy = a.vy - lab.impulse * lab.normal_y / a.mass;
-        lab.disks[lab.second].vx = b.vx + lab.impulse * lab.normal_x / b.mass;
-        lab.disks[lab.second].vy = b.vy + lab.impulse * lab.normal_y / b.mass;
+        lab.disks[lab.first].vx = left.vx - lab.impulse * lab.normal_x / left.mass;
+        lab.disks[lab.first].vy = left.vy - lab.impulse * lab.normal_y / left.mass;
+        lab.disks[lab.second].vx = right.vx + lab.impulse * lab.normal_x / right.mass;
+        lab.disks[lab.second].vy = right.vy + lab.impulse * lab.normal_y / right.mass;
         transition lab.events < 8 {
             true -> count(lab),
             _ -> done()

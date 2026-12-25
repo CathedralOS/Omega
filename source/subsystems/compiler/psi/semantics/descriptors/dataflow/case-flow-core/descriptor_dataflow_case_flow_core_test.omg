@@ -58,10 +58,10 @@ public machine test_survival_feasibility_and_join_unowned()
     assert_true(!|cs|::survival_keeps_subject(2u64, false, false));
     assert_true(!|cs|::survival_keeps_subject(2u64, true, true));
 
-    let s: [u64; 1] = [3u64];
-    assert_true(|cs|::membership_feasibility_slice(false, @s[..], 1u64, 3u64) == 0u64);
-    assert_true(|cs|::membership_feasibility_slice(true, @s[..], 1u64, 3u64) == 1u64);
-    assert_true(|cs|::membership_feasibility_slice(true, @s[..], 1u64, 7u64) == 2u64);
+    let slice: [u64; 1] = [3u64];
+    assert_true(|cs|::membership_feasibility_slice(false, @slice[..], 1u64, 3u64) == 0u64);
+    assert_true(|cs|::membership_feasibility_slice(true, @slice[..], 1u64, 3u64) == 1u64);
+    assert_true(|cs|::membership_feasibility_slice(true, @slice[..], 1u64, 7u64) == 2u64);
 
     assert_true(!|cs|::join_may_have_unowned(true, false, false, false));
     assert_true(|cs|::join_may_have_unowned(true, true, false, false));
@@ -88,7 +88,7 @@ public machine test_destination_overlap_index_rules()
         |doi|::seg_runtime_index(1u64),
         |doi|::seg_field(0u64)
     ];
-    let p0: |doi|::DerivationSpan = |doi|::DerivationSpan {
+    let first_param: |doi|::DerivationSpan = |doi|::DerivationSpan {
         source_root: 1u64,
         source_start: 0u64,
         source_len: 0u64,
@@ -96,7 +96,7 @@ public machine test_destination_overlap_index_rules()
         dest_start: 0u64,
         dest_len: 1u64
     };
-    let p1: |doi|::DerivationSpan = |doi|::DerivationSpan {
+    let second_param: |doi|::DerivationSpan = |doi|::DerivationSpan {
         source_root: 1u64,
         source_start: 0u64,
         source_len: 0u64,
@@ -152,7 +152,7 @@ public machine test_destination_overlap_index_rules()
         dest_start: 8u64,
         dest_len: 1u64
     };
-    let batch: [|doi|::DerivationSpan; 8] = [p0, p1, p2, p3, p4, p5, p6, p7];
+    let batch: [|doi|::DerivationSpan; 8] = [first_param, second_param, p2, p3, p4, p5, p6, p7];
 
     // Exact duplicate (p0, p1) is disjoint
     assert_true(|doi|::derivation_is_disjoint_csr(@batch[..], 8u64, @segs[..], 0u64));
@@ -266,33 +266,33 @@ public machine test_unbounded_case_set_and_destination_overlap_csr()
     machine fill_sorted_cases(
         left: @mutable [u64],
         right: @mutable [u64],
-        idx: u64
+        index: u64
     )
-        requires left.length == 12u64 && right.length == 12u64 && idx <= 12u64
-        terminates by 12u64 - idx {
-        transition idx < 12u64 {
+        requires left.length == 12u64 && right.length == 12u64 && index <= 12u64
+        terminates by 12u64 - index {
+        transition index < 12u64 {
             false -> {},
             true -> {
                 // left = {0, 2, 4, ..., 22}; right = {16, 18, 20, 22, 24, ..., 38} -> 4 overlapping, 20 unique.
-                left[idx] = idx * 2u64;
-                right[idx] = 16u64 + idx * 2u64;
-                fill_sorted_cases(left, right, idx + 1u64)
+                left[index] = index * 2u64;
+                right[index] = 16u64 + index * 2u64;
+                fill_sorted_cases(left, right, index + 1u64)
             }
         }
     }
 
     machine fill_deep_path(
         segs: @mutable [|doi|::PathSeg],
-        idx: u64,
+        index: u64,
         limit: u64
     )
-        requires limit <= segs.length && limit <= 64u64 && idx <= limit
-        terminates by limit - idx {
-        transition idx < limit {
+        requires limit <= segs.length && limit <= 64u64 && index <= limit
+        terminates by limit - index {
+        transition index < limit {
             false -> {},
             true -> {
-                segs[idx] = |doi|::seg_field(10u64 + idx);
-                fill_deep_path(segs, idx + 1u64, limit)
+                segs[index] = |doi|::seg_field(10u64 + index);
+                fill_deep_path(segs, index + 1u64, limit)
             }
         }
     }
@@ -320,28 +320,28 @@ public machine test_unbounded_case_set_and_destination_overlap_csr()
     machine fill_csr_derivations(
         pool: @mutable [|doi|::PathSeg],
         spans: @mutable [|doi|::DerivationSpan],
-        idx: u64
+        index: u64
     )
-        requires pool.length == 120u64 && spans.length == 20u64 && idx <= 20u64
-        terminates by 20u64 - idx {
-        transition idx < 20u64 {
+        requires pool.length == 120u64 && spans.length == 20u64 && index <= 20u64
+        terminates by 20u64 - index {
+        transition index < 20u64 {
             false -> {},
             true -> {
-                let base: u64 = idx * 6u64;
-                let leaf_id: u64 = match idx == 18u64 {
+                let base: u64 = index * 6u64;
+                let leaf_id: u64 = match index == 18u64 {
                     true -> 100u64,
                     false ->
-                        match idx == 19u64 {
+                        match index == 19u64 {
                             true -> 117u64,
-                            false -> 100u64 + idx
+                            false -> 100u64 + index
                         }
                 };
-                let src_root: u64 = match idx == 18u64 {
+                let src_root: u64 = match index == 18u64 {
                     true -> 1u64,
-                    false -> idx + 1u64
+                    false -> index + 1u64
                 };
                 fill_six_segs(pool, base, leaf_id, 0u64);
-                spans[idx] = |doi|::DerivationSpan {
+                spans[index] = |doi|::DerivationSpan {
                     source_root: src_root,
                     source_start: 0u64,
                     source_len: 0u64,
@@ -349,7 +349,7 @@ public machine test_unbounded_case_set_and_destination_overlap_csr()
                     dest_start: base,
                     dest_len: 6u64
                 };
-                fill_csr_derivations(pool, spans, idx + 1u64)
+                fill_csr_derivations(pool, spans, index + 1u64)
             }
         }
     }

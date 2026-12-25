@@ -46,7 +46,7 @@ public machine test_internal_call_rejoin_and_claim_transfers()
     };
     let one_origin: [|ifc|::CallOriginRecord; 1] = [origin];
     let dup_origin: [|ifc|::CallOriginRecord; 2] = [origin, origin];
-    let res: |ifc|::PlacedInternalResolution = |ifc|::PlacedInternalResolution {
+    let outcome: |ifc|::PlacedInternalResolution = |ifc|::PlacedInternalResolution {
         caller: 1u64,
         owner_kind: |ifc|::SITE_OPERATION,
         owner_id: 10u64,
@@ -55,7 +55,7 @@ public machine test_internal_call_rejoin_and_claim_transfers()
         callee: 2u64,
         field_section_offset: 64u64
     };
-    let one_res: [|ifc|::PlacedInternalResolution; 1] = [res];
+    let one_res: [|ifc|::PlacedInternalResolution; 1] = [outcome];
 
     assert_true(|ifc|::rejoin_call_custody(1u64, |ifc|::SITE_OPERATION, 10u64, 2u64, 64u64, @one_origin[..], @one_res[..]));
     assert_true(!|ifc|::rejoin_call_custody(1u64, |ifc|::SITE_OPERATION, 10u64, 2u64, 68u64, @one_origin[..], @one_res[..]));

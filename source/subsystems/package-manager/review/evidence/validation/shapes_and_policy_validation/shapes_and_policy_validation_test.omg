@@ -227,13 +227,13 @@ public machine test_wired_shapes_and_policy_validation_entrypoints()
 machine init_300_shapes_and_299_reverse_fields(
     shapes: @mutable [|bsg|::BoundaryShape],
     fields: @mutable [|bsg|::BoundaryField],
-    idx: u64
+    index: u64
 )
     requires shapes.length == 300u64
     requires fields.length == 299u64
-    requires idx <= 299u64
-    terminates by 299u64 - idx {
-    match idx >= 299u64 {
+    requires index <= 299u64
+    terminates by 299u64 - index {
+    match index >= 299u64 {
         true -> {
             shapes[299u64] = |bsg|::BoundaryShape {
                 class_tag: 4u8,
@@ -244,16 +244,16 @@ machine init_300_shapes_and_299_reverse_fields(
             };
         },
         false -> {
-            shapes[idx] = |bsg|::BoundaryShape {
+            shapes[index] = |bsg|::BoundaryShape {
                 class_tag: 0u8,
                 byte_size: 4u32,
                 alignment: 4u32,
                 elem_or_first_field: 0u64,
                 len_or_field_count: 0u64
             };
-            let rev_slot: u64 = 298u64 - idx;
-            fields[idx] = |bsg|::BoundaryField { shape_idx: idx, byte_offset: (rev_slot * 4u64) as u32 };
-            init_300_shapes_and_299_reverse_fields(shapes, fields, idx + 1u64)
+            let rev_slot: u64 = 298u64 - index;
+            fields[index] = |bsg|::BoundaryField { shape_idx: index, byte_offset: (rev_slot * 4u64) as u32 };
+            init_300_shapes_and_299_reverse_fields(shapes, fields, index + 1u64)
         }
     }
 }

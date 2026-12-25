@@ -600,8 +600,8 @@ public machine test_byte_views_read_write_length_predicate_and_equal()
         obligation: 202u64,
         accepted_fact: 203u64
     };
-    let r1: |bev|::BevVregResult = |bev|::emit_byte_sequence_read(@mutable st, @mutable insts[..], @mutable fps[..], rs1, @no_roots[..]);
-    assert_true(r1.status == |bev|::BEV_OK && r1.zero_offset_folded);
+    let second_register: |bev|::BevVregResult = |bev|::emit_byte_sequence_read(@mutable st, @mutable insts[..], @mutable fps[..], rs1, @no_roots[..]);
+    assert_true(second_register.status == |bev|::BEV_OK && second_register.zero_offset_folded);
     assert_true(st.inst_len == 4u64 && insts[3u64].kind == |bev|::BIK_LOAD8_INDEXED && insts[3u64].op1 == 11u32);
     assert_true(st.fp_len == 2u64 && fps[1u64].role == |bev|::BFP_READ_BYTE_SEQUENCE && fps[1u64].byte_offset == 8u32 && fps[1u64].inst_index == 3u64);
 

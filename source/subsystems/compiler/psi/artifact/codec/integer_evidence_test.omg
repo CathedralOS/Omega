@@ -25,17 +25,17 @@ machine require_ok(
 }
 
 machine contract_bytes_eq(
-    a: @[u8],
-    b: @[u8],
-    idx: u64
+    left_slice: @[u8],
+    right_slice: @[u8],
+    index: u64
 ) -> bool8
-    requires a.length == b.length && idx <= a.length
-    terminates by a.length - idx {
-    transition idx < a.length {
+    requires left_slice.length == right_slice.length && index <= left_slice.length
+    terminates by left_slice.length - index {
+    transition index < left_slice.length {
         false -> true,
         true ->
-            match a[idx] == b[idx] {
-                true -> contract_bytes_eq(a, b, idx + 1u64),
+            match left_slice[index] == right_slice[index] {
+                true -> contract_bytes_eq(left_slice, right_slice, index + 1u64),
                 false -> false
             }
     }
@@ -44,18 +44,18 @@ machine contract_bytes_eq(
 machine fill_contract_props_48(
     out: @mutable [|evidence|::ScalarContractProp],
     reverse: bool8,
-    idx: u64
+    index: u64
 )
-    requires out.length == 48u64 && idx <= 48u64
-    terminates by 48u64 - idx {
-    transition idx < 48u64 {
+    requires out.length == 48u64 && index <= 48u64
+    terminates by 48u64 - index {
+    transition index < 48u64 {
         false -> {},
         true -> {
             let val_id: u64 = match reverse {
-                true -> 48u64 - idx,
-                false -> idx + 1u64
+                true -> 48u64 - index,
+                false -> index + 1u64
             };
-            out[idx] = |evidence|::ScalarContractProp {
+            out[index] = |evidence|::ScalarContractProp {
                 relation_tag: |evidence|::SCALAR_PROP_LESS_OR_EQUAL,
                 left_value_id: val_id,
                 right_value_id: 0u64,
@@ -63,7 +63,7 @@ machine fill_contract_props_48(
                 right_literal: 100i128,
                 carrier: |scalar|::unsigned_type(64)
             };
-            fill_contract_props_48(out, reverse, idx + 1u64)
+            fill_contract_props_48(out, reverse, index + 1u64)
         }
     }
 }

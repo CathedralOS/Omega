@@ -589,17 +589,17 @@ public machine test_borrowed_storage_and_private_entries_unbounded_slices_heapso
     machine fill_borrowed_140(
         out_types: @mutable [|bs|::StructuralTypeEntry],
         out_bounds: @mutable [|bs|::PlanBoundaryEntry],
-        i: u64
+        index: u64
     )
-        requires out_types.length == 140u64 && out_bounds.length == 80u64 && i <= 140u64
-        terminates by 140u64 - i {
-        transition i < 140u64 {
+        requires out_types.length == 140u64 && out_bounds.length == 80u64 && index <= 140u64
+        terminates by 140u64 - index {
+        transition index < 140u64 {
             false -> {},
             true -> {
-                let id: u64 = i + 1u64;
-                match i < 60u64 {
+                let id: u64 = index + 1u64;
+                match index < 60u64 {
                     true -> {
-                        out_types[i] = |bs|::StructuralTypeEntry {
+                        out_types[index] = |bs|::StructuralTypeEntry {
                             id: id,
                             shape_kind: |bs|::SHAPE_NON_REF,
                             referent_type_id: 0u64,
@@ -608,8 +608,8 @@ public machine test_borrowed_storage_and_private_entries_unbounded_slices_heapso
                         };
                     },
                     false -> {
-                        let ref_idx: u64 = i - 60u64;
-                        out_types[i] = |bs|::StructuralTypeEntry {
+                        let ref_idx: u64 = index - 60u64;
+                        out_types[index] = |bs|::StructuralTypeEntry {
                             id: id,
                             shape_kind: |bs|::SHAPE_REFERENCE,
                             referent_type_id: (ref_idx % 60u64) + 1u64,
@@ -624,7 +624,7 @@ public machine test_borrowed_storage_and_private_entries_unbounded_slices_heapso
                         };
                     }
                 };
-                fill_borrowed_140(out_types, out_bounds, i + 1u64)
+                fill_borrowed_140(out_types, out_bounds, index + 1u64)
             }
         }
     }
@@ -634,60 +634,60 @@ public machine test_borrowed_storage_and_private_entries_unbounded_slices_heapso
         out_bc: @mutable [|pe|::BoundaryCallOpSpec],
         out_req: @mutable [u64],
         out_w: @mutable [|pe|::PreparedWorkerSpec],
-        i: u64
+        index: u64
     )
-        requires out_m.length == 80u64 && out_bc.length == 80u64 && out_req.length == 80u64 && out_w.length == 80u64 && i <= 80u64
-        terminates by 80u64 - i {
-        transition i < 80u64 {
+        requires out_m.length == 80u64 && out_bc.length == 80u64 && out_req.length == 80u64 && out_w.length == 80u64 && index <= 80u64
+        terminates by 80u64 - index {
+        transition index < 80u64 {
             false -> {},
             true -> {
                 // Reverse machine ordering in `machines` so `out_roots` arrives unsorted!
-                let mid: u64 = 80u64 - i;
-                out_m[i] = |pe|::ModuleMachineEntry {
+                let mid: u64 = 80u64 - index;
+                out_m[index] = |pe|::ModuleMachineEntry {
                     machine_id: mid,
-                    boundary_calls_start: i,
+                    boundary_calls_start: index,
                     boundary_calls_len: 1u64
                 };
-                out_bc[i] = |pe|::BoundaryCallOpSpec { operation_id: mid * 10u64, boundary_id: 1000u64 + mid };
-                out_req[i] = i + 1u64;
-                out_w[i] = |pe|::PreparedWorkerSpec { boundary_id: 1000u64 + mid, entry_machine_id: 2000u64 + mid };
-                fill_private_80(out_m, out_bc, out_req, out_w, i + 1u64)
+                out_bc[index] = |pe|::BoundaryCallOpSpec { operation_id: mid * 10u64, boundary_id: 1000u64 + mid };
+                out_req[index] = index + 1u64;
+                out_w[index] = |pe|::PreparedWorkerSpec { boundary_id: 1000u64 + mid, entry_machine_id: 2000u64 + mid };
+                fill_private_80(out_m, out_bc, out_req, out_w, index + 1u64)
             }
         }
     }
 
     machine fill_callbacks_72(
         out_cb: @mutable [|pe|::AdmittedCallbackEntrySpec],
-        i: u64
+        index: u64
     )
-        requires out_cb.length == 72u64 && i <= 72u64
-        terminates by 72u64 - i {
-        transition i < 72u64 {
+        requires out_cb.length == 72u64 && index <= 72u64
+        terminates by 72u64 - index {
+        transition index < 72u64 {
             false -> {},
             true -> {
-                out_cb[i] = |pe|::AdmittedCallbackEntrySpec {
+                out_cb[index] = |pe|::AdmittedCallbackEntrySpec {
                     registrar_machine_id: 1u64,
                     terminal_operation_id: 10u64,
-                    entry_machine_id: 5000u64 + (71u64 - i)
+                    entry_machine_id: 5000u64 + (71u64 - index)
                 };
-                fill_callbacks_72(out_cb, i + 1u64)
+                fill_callbacks_72(out_cb, index + 1u64)
             }
         }
     }
 
     machine verify_sorted_roots(
         roots: @[|pe|::CallableInvocationRootSlice],
-        i: u64
+        index: u64
     )
-        requires roots.length == 80u64 && i <= 80u64
-        terminates by 80u64 - i
+        requires roots.length == 80u64 && index <= 80u64
+        terminates by 80u64 - index
         crashes? Trap {
-        transition i < 80u64 {
+        transition index < 80u64 {
             false -> {},
             true -> {
-                let expected_mid: u64 = i + 1u64;
-                require_true(roots[i].caller_machine_id == expected_mid && roots[i].operation_id == expected_mid * 10u64);
-                verify_sorted_roots(roots, i + 1u64)
+                let expected_mid: u64 = index + 1u64;
+                require_true(roots[index].caller_machine_id == expected_mid && roots[index].operation_id == expected_mid * 10u64);
+                verify_sorted_roots(roots, index + 1u64)
             }
         }
     }

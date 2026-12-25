@@ -56,28 +56,28 @@ machine verify_all_atomic_forms(
         true -> {
             let opt: |at|::OptionalAtomicForm = |at|::atomic_form_from_ordinal(ord);
             require_true(opt.present);
-            let f: |at|::AtomicForm = opt.form;
-            require_true(|at|::atomic_form_ordinal(f) == ord);
-            let pay: |at|::OptionalU8 = |at|::atomic_form_machine_payload(f);
+            let field_value: |at|::AtomicForm = opt.form;
+            require_true(|at|::atomic_form_ordinal(field_value) == ord);
+            let pay: |at|::OptionalU8 = |at|::atomic_form_machine_payload(field_value);
             match pay.present {
                 true -> {
                     let rt: |at|::OptionalAtomicForm = |at|::atomic_form_from_once_payload(pay.value);
-                    require_true(rt.present && rt.form.operation == f.operation && rt.form.width == f.width);
-                    require_true(|at|::atomic_form_machine_tag(f) == |at|::ATOMIC_ONCE_FAMILY_TAG);
-                    let outc: |at|::OptionalU16 = |at|::atomic_form_outcome_operand(f);
+                    require_true(rt.present && rt.form.operation == field_value.operation && rt.form.width == field_value.width);
+                    require_true(|at|::atomic_form_machine_tag(field_value) == |at|::ATOMIC_ONCE_FAMILY_TAG);
+                    let outc: |at|::OptionalU16 = |at|::atomic_form_outcome_operand(field_value);
                     require_true(outc.present && outc.value == 4u16);
                 },
                 _ -> {
-                    let tag: u8 = |at|::atomic_form_machine_tag(f);
+                    let tag: u8 = |at|::atomic_form_machine_tag(field_value);
                     let rt: |at|::OptionalAtomicForm = |at|::atomic_form_from_machine_tag(tag);
-                    require_true(rt.present && rt.form.operation == f.operation && rt.form.width == f.width);
-                    require_true(!|at|::atomic_form_outcome_operand(f).present);
+                    require_true(rt.present && rt.form.operation == field_value.operation && rt.form.width == field_value.width);
+                    require_true(!|at|::atomic_form_outcome_operand(field_value).present);
                 }
             };
-            let expected_ops: u16 = match |at|::atomic_form_is_wide_cmpxchg(f) {
+            let expected_ops: u16 = match |at|::atomic_form_is_wide_cmpxchg(field_value) {
                 true -> 7u16,
                 _ ->
-                    match f.operation {
+                    match field_value.operation {
                         0u8 -> 2u16,
                         1u8 -> 2u16,
                         8u8 -> 4u16,
@@ -85,8 +85,8 @@ machine verify_all_atomic_forms(
                         _ -> 3u16
                     }
             };
-            require_true(|at|::atomic_form_operand_count(f) == expected_ops);
-            require_true(|at|::atomic_form_observed_operand(f).present == (f.operation != |at|::ATOMIC_OP_STORE));
+            require_true(|at|::atomic_form_operand_count(field_value) == expected_ops);
+            require_true(|at|::atomic_form_observed_operand(field_value).present == (field_value.operation != |at|::ATOMIC_OP_STORE));
             verify_all_atomic_forms(ord + 1u8)
         },
         _ -> {}
@@ -201,25 +201,25 @@ public machine test_instruction_forms_and_origin_encoding(
     let e_owner: |vals|::EncodedOriginBytes = |vals|::origin_encode_identity(owner);
     require_true(e_owner.len == 1u64 && e_owner.bytes[0] == 10u8);
 
-    let blk: |vals|::VirtualRegisterOrigin = |vals|::VirtualRegisterOrigin {
+    let block: |vals|::VirtualRegisterOrigin = |vals|::VirtualRegisterOrigin {
         tag: |vals|::ORIGIN_BLOCK_PARAMETER,
         inst_or_block: 2u32,
         id_u64: 1u64,
         extra_u64: 3u64
     };
-    require_true(!|vals|::origin_is_entry_defined(blk));
-    require_true(|vals|::origin_block(blk).present && |vals|::origin_block(blk).value == 2u32);
-    let e_blk: |vals|::EncodedOriginBytes = |vals|::origin_encode_identity(blk);
+    require_true(!|vals|::origin_is_entry_defined(block));
+    require_true(|vals|::origin_block(block).present && |vals|::origin_block(block).value == 2u32);
+    let e_blk: |vals|::EncodedOriginBytes = |vals|::origin_encode_identity(block);
     require_true(e_blk.len == 21u64 && e_blk.bytes[0] == 3u8 && e_blk.bytes[1] == 1u8 && e_blk.bytes[9] == 2u8 && e_blk.bytes[13] == 3u8);
 
-    let res: |vals|::VirtualRegisterOrigin = |vals|::VirtualRegisterOrigin {
+    let outcome: |vals|::VirtualRegisterOrigin = |vals|::VirtualRegisterOrigin {
         tag: |vals|::ORIGIN_INSTRUCTION_RESULT,
         inst_or_block: 258u32,
         id_u64: 5u64,
         extra_u64: 0u64
     };
-    require_true(|vals|::origin_instruction(res).present && |vals|::origin_instruction(res).value == 258u32);
-    let e_res: |vals|::EncodedOriginBytes = |vals|::origin_encode_identity(res);
+    require_true(|vals|::origin_instruction(outcome).present && |vals|::origin_instruction(outcome).value == 258u32);
+    let e_res: |vals|::EncodedOriginBytes = |vals|::origin_encode_identity(outcome);
     require_true(e_res.len == 13u64 && e_res.bytes[0] == 1u8 && e_res.bytes[1] == 2u8 && e_res.bytes[2] == 1u8 && e_res.bytes[5] == 5u8);
 }
 
@@ -257,13 +257,13 @@ public machine test_wired_all_selected_operations_entrypoints(
     require_true(!|ops_ep|::ops_float_policy_from_payload(255u8).present);
 
     // 6. values
-    let res: |vals|::VirtualRegisterOrigin = |vals|::VirtualRegisterOrigin {
+    let outcome: |vals|::VirtualRegisterOrigin = |vals|::VirtualRegisterOrigin {
         tag: |vals|::ORIGIN_INSTRUCTION_RESULT,
         inst_or_block: 42u32,
         id_u64: 1u64,
         extra_u64: 0u64
     };
-    let hit: |vals|::OptionalU32 = |ops_ep|::ops_origin_instruction(res);
+    let hit: |vals|::OptionalU32 = |ops_ep|::ops_origin_instruction(outcome);
     require_true(hit.present && hit.value == 42u32);
 
     // 7. call_helpers

@@ -66,19 +66,19 @@ public machine test_remap_memo_uses_every_slot_for_shared_scopes()
     machine fill(
         rows: @mutable [|remap|::RemapSlot],
         count: @mutable u64,
-        i: u32
+        entry_index: u32
     )
-        requires i <= 120
-        terminates by 120u32 - i
+        requires entry_index <= 120
+        terminates by 120u32 - entry_index
         crashes? Trap {
-        transition i < 120 {
+        transition entry_index < 120 {
             false -> {},
             true -> {
-                let key: |handles|::GenHandle = |handles|::GenHandle { index: 4000 + (i % 80), generation: 1 };
-                let scope: |remap|::Scope = |remap|::Scope { depth: i / 80, lift: 0 };
-                let mapped: |handles|::GenHandle = |handles|::GenHandle { index: i, generation: 2 };
+                let key: |handles|::GenHandle = |handles|::GenHandle { index: 4000 + (entry_index % 80), generation: 1 };
+                let scope: |remap|::Scope = |remap|::Scope { depth: entry_index / 80, lift: 0 };
+                let mapped: |handles|::GenHandle = |handles|::GenHandle { index: entry_index, generation: 2 };
                 assert_check(|remap|::rm_put(count, rows, key, scope, mapped) == |remap|::RM_OK);
-                fill(rows, count, i + 1)
+                fill(rows, count, entry_index + 1)
             }
         }
     }
@@ -86,19 +86,19 @@ public machine test_remap_memo_uses_every_slot_for_shared_scopes()
     machine verify(
         rows: @[|remap|::RemapSlot],
         count: u64,
-        i: u32
+        entry_index: u32
     )
-        requires i <= 120
-        terminates by 120u32 - i
+        requires entry_index <= 120
+        terminates by 120u32 - entry_index
         crashes? Trap {
-        transition i < 120 {
+        transition entry_index < 120 {
             false -> {},
             true -> {
-                let key: |handles|::GenHandle = |handles|::GenHandle { index: 4000 + (i % 80), generation: 1 };
-                let scope: |remap|::Scope = |remap|::Scope { depth: i / 80, lift: 0 };
+                let key: |handles|::GenHandle = |handles|::GenHandle { index: 4000 + (entry_index % 80), generation: 1 };
+                let scope: |remap|::Scope = |remap|::Scope { depth: entry_index / 80, lift: 0 };
                 let hit: |remap|::RemapLookup = |remap|::rm_get(count, rows, key, scope);
-                assert_check(hit.found && hit.result.index == i && hit.result.generation == 2);
-                verify(rows, count, i + 1)
+                assert_check(hit.found && hit.result.index == entry_index && hit.result.generation == 2);
+                verify(rows, count, entry_index + 1)
             }
         }
     }
@@ -110,26 +110,26 @@ public machine test_syntax_collision_and_storage_reuse()
     mutable slots: [|syntax|::Slot; 2];
     mutable nodes: [|tw|::TermNode; 3];
     mutable live: u64 = 0;
-    let x: |tw|::TermNode = |tw|::TermNode { tag: |tw|::TERM_VARIABLE, payload: 0, .. };
-    let y: |tw|::TermNode = |tw|::TermNode { tag: |tw|::TERM_VARIABLE, payload: 1, .. };
-    let z: |tw|::TermNode = |tw|::TermNode { tag: |tw|::TERM_VARIABLE, payload: 2, .. };
+    let first_value: |tw|::TermNode = |tw|::TermNode { tag: |tw|::TERM_VARIABLE, payload: 0, .. };
+    let second_value: |tw|::TermNode = |tw|::TermNode { tag: |tw|::TERM_VARIABLE, payload: 1, .. };
+    let third_value: |tw|::TermNode = |tw|::TermNode { tag: |tw|::TERM_VARIABLE, payload: 2, .. };
     // Both variables land in the same bucket. Revisit the older one
     // after the slot array is full and the term arena still has room.
-    let a: |tw|::TermOpResult = |syntax|::intern(@mutable slots[..], @mutable live, @mutable nodes[..], 0, x);
-    let b: |tw|::TermOpResult = |syntax|::intern(@mutable slots[..], @mutable live, @mutable nodes[..], a.next_len, y);
-    let c: |tw|::TermOpResult = |syntax|::intern(@mutable slots[..], @mutable live, @mutable nodes[..], b.next_len, x);
-    assert_check(a.handle == 0 && b.handle == 1 && c.handle == 0 && live == 2 && c.next_len == 2);
-    let overflow: |tw|::TermOpResult = |syntax|::intern(@mutable slots[..], @mutable live, @mutable nodes[..], 2, z);
+    let left: |tw|::TermOpResult = |syntax|::intern(@mutable slots[..], @mutable live, @mutable nodes[..], 0, first_value);
+    let right: |tw|::TermOpResult = |syntax|::intern(@mutable slots[..], @mutable live, @mutable nodes[..], left.next_len, second_value);
+    let count: |tw|::TermOpResult = |syntax|::intern(@mutable slots[..], @mutable live, @mutable nodes[..], right.next_len, first_value);
+    assert_check(left.handle == 0 && right.handle == 1 && count.handle == 0 && live == 2 && count.next_len == 2);
+    let overflow: |tw|::TermOpResult = |syntax|::intern(@mutable slots[..], @mutable live, @mutable nodes[..], 2, third_value);
     assert_check(overflow.status == |tw|::KERNEL_OK && overflow.handle == 2 && live == 2);
-    let full: |tw|::TermOpResult = |syntax|::intern(@mutable slots[..], @mutable live, @mutable nodes[..], 3, z);
+    let full: |tw|::TermOpResult = |syntax|::intern(@mutable slots[..], @mutable live, @mutable nodes[..], 3, third_value);
     assert_check(full.status == |tw|::KERNEL_ERR_ARENA_FULL && full.next_len == 3);
-    let hit: |tw|::TermOpResult = |syntax|::intern(@mutable slots[..], @mutable live, @mutable nodes[..], 3, y);
+    let hit: |tw|::TermOpResult = |syntax|::intern(@mutable slots[..], @mutable live, @mutable nodes[..], 3, second_value);
     assert_check(hit.status == |tw|::KERNEL_OK && hit.handle == 1 && hit.next_len == 3);
 
     live = 0;
-    let fresh: |tw|::TermOpResult = |syntax|::intern(@mutable slots[..], @mutable live, @mutable nodes[..], 1, x);
+    let fresh: |tw|::TermOpResult = |syntax|::intern(@mutable slots[..], @mutable live, @mutable nodes[..], 1, first_value);
     assert_check(fresh.handle == 1 && fresh.next_len == 2 && live == 1);
-    let stale: |tw|::TermOpResult = |syntax|::intern(@mutable slots[..], @mutable live, @mutable nodes[..], 1, y);
+    let stale: |tw|::TermOpResult = |syntax|::intern(@mutable slots[..], @mutable live, @mutable nodes[..], 1, second_value);
     assert_check(stale.handle == 1 && stale.next_len == 2 && live == 2);
     let dummy: |tw|::TermOpResult = |syntax|::intern(@mutable slots[..], @mutable live, @mutable nodes[..], 2, |tw|::term_node_dummy());
     let unknown: |tw|::TermOpResult = |syntax|::intern(@mutable slots[..], @mutable live, @mutable nodes[..], 2, |tw|::TermNode { tag: 255,.. });
@@ -159,19 +159,19 @@ public machine test_syntax_prime_capacity_and_empty_index()
         slots: @mutable [|syntax|::Slot],
         live: @mutable u64,
         nodes: @mutable [|tw|::TermNode],
-        i: u32,
-        len: u32
+        index: u32,
+        length: u32
     )
         crashes? Trap
-        requires i <= 131
-        terminates by 131u32 - i {
-        transition i == 131 {
+        requires index <= 131
+        terminates by 131u32 - index {
+        transition index == 131 {
             true -> {},
             false -> {
-                let node: |tw|::TermNode = |tw|::TermNode { tag: |tw|::TERM_VARIABLE, payload: i, .. };
-                let r: |tw|::TermOpResult = |syntax|::intern(slots, live, nodes, len, node);
-                assert_check(r.status == |tw|::KERNEL_OK && r.handle == i);
-                walk(slots, live, nodes, i + 1, r.next_len)
+                let node: |tw|::TermNode = |tw|::TermNode { tag: |tw|::TERM_VARIABLE, payload: index, .. };
+                let range_value: |tw|::TermOpResult = |syntax|::intern(slots, live, nodes, length, node);
+                assert_check(range_value.status == |tw|::KERNEL_OK && range_value.handle == index);
+                walk(slots, live, nodes, index + 1, range_value.next_len)
             }
         }
     }

@@ -258,25 +258,25 @@ public machine test_sorted_retained_source_table_fast_path_and_custody()
     };
 
     // Ascending inserts hit O(1) tail fast path.
-    let r0: |bsa|::RetainedInsertOutcome = |bsa|::retain_source(@mutable entries[..], count, s_1_0);
-    match r0.status {
+    let first_value: |bsa|::RetainedInsertOutcome = |bsa|::retain_source(@mutable entries[..], count, s_1_0);
+    match first_value.status {
         |bsa|::RetentionStatus::RetainedNew -> {},
         _ -> {
             crash Trap;
         }
     };
-    assert_true(r0.slot_index == 0u64);
-    count = r0.new_count;
+    assert_true(first_value.slot_index == 0u64);
+    count = first_value.new_count;
 
-    let r1: |bsa|::RetainedInsertOutcome = |bsa|::retain_source(@mutable entries[..], count, s_2_1);
-    match r1.status {
+    let second_value: |bsa|::RetainedInsertOutcome = |bsa|::retain_source(@mutable entries[..], count, s_2_1);
+    match second_value.status {
         |bsa|::RetentionStatus::RetainedNew -> {},
         _ -> {
             crash Trap;
         }
     };
-    assert_true(r1.slot_index == 1u64);
-    count = r1.new_count;
+    assert_true(second_value.slot_index == 1u64);
+    count = second_value.new_count;
 
     // Out-of-order insert (lineage=2, nav=0) shifts (2, 1) right and lands at slot 1.
     let r2: |bsa|::RetainedInsertOutcome = |bsa|::retain_source(@mutable entries[..], count, s_2_0);
@@ -362,7 +362,7 @@ public machine test_retained_source_table_crosses_old_closure_limit()
 public machine test_fail_closed_unsorted_table_and_resolution_drift()
     satisfies BuildSourceAcquisitionTests::run
     crashes? Trap {
-    let a: |bsa|::SourceCoordinate = |bsa|::SourceCoordinate {
+    let left: |bsa|::SourceCoordinate = |bsa|::SourceCoordinate {
         lineage_id: 1u64,
         navigation_id: 0u64,
         resolution_id: 10u64,
@@ -374,13 +374,13 @@ public machine test_fail_closed_unsorted_table_and_resolution_drift()
         resolution_id: 11u64,
         capture_id: 100u64
     };
-    let b: |bsa|::SourceCoordinate = |bsa|::SourceCoordinate {
+    let right: |bsa|::SourceCoordinate = |bsa|::SourceCoordinate {
         lineage_id: 2u64,
         navigation_id: 0u64,
         resolution_id: 20u64,
         capture_id: 200u64
     };
-    let c: |bsa|::SourceCoordinate = |bsa|::SourceCoordinate {
+    let count: |bsa|::SourceCoordinate = |bsa|::SourceCoordinate {
         lineage_id: 3u64,
         navigation_id: 0u64,
         resolution_id: 30u64,
@@ -388,24 +388,24 @@ public machine test_fail_closed_unsorted_table_and_resolution_drift()
     };
 
     // Resolution drift with identical capture_id must be rejected as CaptureChanged.
-    assert_true(|bsa|::verify_reused_capture(a, a_new_resolution) in |bsa|::ReusedCaptureStatus::CaptureChanged);
+    assert_true(|bsa|::verify_reused_capture(left, a_new_resolution) in |bsa|::ReusedCaptureStatus::CaptureChanged);
 
     // Unsorted retained tables must fail closed on lookup, custody, issued requests, and retain_source without mutating entries.
-    mutable unsorted: [|bsa|::SourceCoordinate; 3] = [b, a, c];
-    let lookup_unsorted: |bsa|::RetainedSourceLookup = |bsa|::lookup_source(@unsorted[..], 2u64, a);
+    mutable unsorted: [|bsa|::SourceCoordinate; 3] = [right, left, count];
+    let lookup_unsorted: |bsa|::RetainedSourceLookup = |bsa|::lookup_source(@unsorted[..], 2u64, left);
     assert_true(!lookup_unsorted.found && lookup_unsorted.slot_index == 2u64);
-    assert_true(!|bsa|::has_exact_custody(@unsorted[..], 2u64, a));
-    assert_true(|bsa|::evaluate_issued_request(false, @unsorted[..2], a, 1u64, 1u64, 0u64) in |bsa|::IssuedRequestStatus::RequesterLacksCustody);
+    assert_true(!|bsa|::has_exact_custody(@unsorted[..], 2u64, left));
+    assert_true(|bsa|::evaluate_issued_request(false, @unsorted[..2], left, 1u64, 1u64, 0u64) in |bsa|::IssuedRequestStatus::RequesterLacksCustody);
 
-    let insert_unsorted: |bsa|::RetainedInsertOutcome = |bsa|::retain_source(@mutable unsorted[..], 2u64, c);
+    let insert_unsorted: |bsa|::RetainedInsertOutcome = |bsa|::retain_source(@mutable unsorted[..], 2u64, count);
     assert_true(insert_unsorted.status in |bsa|::RetentionStatus::ConflictingContent);
     assert_true(insert_unsorted.new_count == 2u64 && insert_unsorted.slot_index == 2u64);
-    assert_true(|bsa|::exact_custody_match(unsorted[0u64], b) && |bsa|::exact_custody_match(unsorted[1u64], a));
+    assert_true(|bsa|::exact_custody_match(unsorted[0u64], right) && |bsa|::exact_custody_match(unsorted[1u64], left));
 
     // Duplicate source keys violate strict ordering and must fail closed too.
-    mutable duplicate: [|bsa|::SourceCoordinate; 3] = [a, a, c];
-    assert_true(!|bsa|::has_exact_custody(@duplicate[..], 2u64, a));
-    let insert_dup: |bsa|::RetainedInsertOutcome = |bsa|::retain_source(@mutable duplicate[..], 2u64, c);
+    mutable duplicate: [|bsa|::SourceCoordinate; 3] = [left, left, count];
+    assert_true(!|bsa|::has_exact_custody(@duplicate[..], 2u64, left));
+    let insert_dup: |bsa|::RetainedInsertOutcome = |bsa|::retain_source(@mutable duplicate[..], 2u64, count);
     assert_true(insert_dup.status in |bsa|::RetentionStatus::ConflictingContent && insert_dup.new_count == 2u64);
 }
 

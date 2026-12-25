@@ -204,7 +204,7 @@ public machine test_records_hfa_arrays_and_opaque_remapping(
             ));
 
             // FixedArray and thin/fat references.
-            let arr: |bv|::ValueTypeResult = |bv|::layout_value_type_slice(
+            let array: |bv|::ValueTypeResult = |bv|::layout_value_type_slice(
                 @mutable hdr_a,
                 @mutable bufs.shapes_a[..],
                 @mutable bufs.fields_a[..],
@@ -215,7 +215,7 @@ public machine test_records_hfa_arrays_and_opaque_remapping(
                 4u16,
                 0u8
             );
-            assert_true(arr.error == |bv|::BV_OK && arr.shape.byte_size == 6u32 && arr.shape.alignment == 2u16);
+            assert_true(array.error == |bv|::BV_OK && array.shape.byte_size == 6u32 && array.shape.alignment == 2u16);
             let ref_thin: |bv|::ValueTypeResult = |bv|::layout_value_type_slice(
                 @mutable hdr_a,
                 @mutable bufs.shapes_a[..],
@@ -521,7 +521,7 @@ public machine test_boundary_values_unbounded_slices(
     mutable opaques: [|bv|::BoundaryOpaqueOccurrence; 80];
     mutable scratch: [|bv|::BoundaryValueField; 300];
 
-    let res: |bv|::ValueTypeResult = |bv|::layout_value_type_slice(
+    let outcome: |bv|::ValueTypeResult = |bv|::layout_value_type_slice(
         @mutable hdr,
         @mutable shapes[..],
         @mutable fields[..],
@@ -532,8 +532,8 @@ public machine test_boundary_values_unbounded_slices(
         81u16,
         0u8
     );
-    assert_true(res.error == |bv|::BV_OK && res.shape.byte_size == 2400u32 && res.shape.alignment == 8u16);
-    assert_true(hdr.shape_len == 301u64 && hdr.field_len == 300u64 && hdr.opaque_len == 80u64 && res.root == 300u16);
+    assert_true(outcome.error == |bv|::BV_OK && outcome.shape.byte_size == 2400u32 && outcome.shape.alignment == 8u16);
+    assert_true(hdr.shape_len == 301u64 && hdr.field_len == 300u64 && hdr.opaque_len == 80u64 && outcome.root == 300u16);
 
     // Match the 301-shape / 300-field / 80-opaque graph against itself using caller-owned worklist (> 256).
     mutable work: [|bv|::MatchPair; 320];
@@ -542,10 +542,10 @@ public machine test_boundary_values_unbounded_slices(
         @shapes[..],
         @fields[..],
         @opaques[..],
-        res.root,
+        outcome.root,
         @shapes[..],
         @fields[..],
-        res.root,
+        outcome.root,
         @mutable work[..],
         @mutable matched_opaques[..],
         0u64
@@ -554,8 +554,8 @@ public machine test_boundary_values_unbounded_slices(
     assert_true(matched_opaques[0u64].selection_ordinal == 100u64 && matched_opaques[79u64].selection_ordinal == 179u64);
 
     // Direct value-only slice match + fail-closed undersized worklist twin through entrypoint facade.
-    assert_true(|bv|::matches_value_slice(@shapes[..], @fields[..], res.root, @shapes[..], @fields[..], res.root, @mutable work[..]));
-    assert_true(!|bv|::matches_value_slice(@shapes[..], @fields[..], res.root, @shapes[..], @fields[..], res.root, @mutable work[0u64..299u64]));
+    assert_true(|bv|::matches_value_slice(@shapes[..], @fields[..], outcome.root, @shapes[..], @fields[..], outcome.root, @mutable work[..]));
+    assert_true(!|bv|::matches_value_slice(@shapes[..], @fields[..], outcome.root, @shapes[..], @fields[..], outcome.root, @mutable work[0u64..299u64]));
 
     // Direct append_boundary_value_shape_slice positive + full-slice capacity refusal twin through entrypoint facade.
     mutable single_shape: [|bv|::BoundaryValueShape; 1];
@@ -665,38 +665,38 @@ public machine test_boundary_values_unbounded_slices(
 
     machine fill_80_opaques(
         out_recipes: @mutable [|bv|::BoundaryValueRecipe],
-        k: u64
+        key: u64
     )
-        requires out_recipes.length == 82u64 && k <= 80u64
-        terminates by 80u64 - k {
-        transition k < 80u64 {
+        requires out_recipes.length == 82u64 && key <= 80u64
+        terminates by 80u64 - key {
+        transition key < 80u64 {
             false -> {},
             true -> {
-                out_recipes[1u64 + k] = |bv|::recipe_opaque(100u64 + k, 0u16);
-                fill_80_opaques(out_recipes, k + 1u64)
+                out_recipes[1u64 + key] = |bv|::recipe_opaque(100u64 + key, 0u16);
+                fill_80_opaques(out_recipes, key + 1u64)
             }
         }
     }
 
     machine fill_300_fields(
         out_fields: @mutable [|bv|::BoundaryFieldRecipe],
-        i: u64
+        index: u64
     )
-        requires out_fields.length == 300u64 && i <= 300u64
-        terminates by 300u64 - i {
-        transition i < 300u64 {
+        requires out_fields.length == 300u64 && index <= 300u64
+        terminates by 300u64 - index {
+        transition index < 300u64 {
             false -> {},
             true -> {
-                let target_recipe: u16 = match i < 80u64 {
-                    true -> (1u64 + i) as u16,
+                let target_recipe: u16 = match index < 80u64 {
+                    true -> (1u64 + index) as u16,
                     false -> 0u16
                 };
-                out_fields[i] = |bv|::BoundaryFieldRecipe {
+                out_fields[index] = |bv|::BoundaryFieldRecipe {
                     value: target_recipe,
                     has_byte_offset: false,
                     byte_offset: 0u64
                 };
-                fill_300_fields(out_fields, i + 1u64)
+                fill_300_fields(out_fields, index + 1u64)
             }
         }
     }

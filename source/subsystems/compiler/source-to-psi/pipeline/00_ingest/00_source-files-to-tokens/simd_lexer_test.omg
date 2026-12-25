@@ -64,74 +64,74 @@ machine require_true(
 // Verify `lex_slice`, `cursor_next`, `cursor_drain_count`, and `lex_compact_soa`
 // produce the exact same token count and (kind, start, len) sequence on `src`.
 machine assert_all_four_agree(
-    src: @[u8],
+    source: @[u8],
     ts: @mutable |bounded|::TokenStream,
     kinds: @mutable [u8; 512],
     starts: @mutable [u32; 512],
     lens: @mutable [u32; 512]
 ) -> bool8 {
-    let ok_oracle: bool8 = |bounded|::lex_slice(src, ts);
-    let drained: |ing|::TokenCursor = |cur00|::cursor_drain_count(src, 0u64, src.length);
-    let soa: |cur00|::CompactLexResult = |cur00|::lex_compact_soa(src, 0u64, src.length, @mutable kinds[..], @mutable starts[..], @mutable lens[..]);
-    let n: u64 = ts.count;
-    transition ok_oracle && !drained.err && soa.ok && (drained.tokens_yielded as u64) == n && soa.count == n && n <= 512u64 {
-        true -> check_each(src, ts, kinds, starts, lens, n),
+    let ok_oracle: bool8 = |bounded|::lex_slice(source, ts);
+    let drained: |ing|::TokenCursor = |cur00|::cursor_drain_count(source, 0u64, source.length);
+    let soa: |cur00|::CompactLexResult = |cur00|::lex_compact_soa(source, 0u64, source.length, @mutable kinds[..], @mutable starts[..], @mutable lens[..]);
+    let total_count: u64 = ts.count;
+    transition ok_oracle && !drained.err && soa.ok && (drained.tokens_yielded as u64) == total_count && soa.count == total_count && total_count <= 512u64 {
+        true -> check_each(source, ts, kinds, starts, lens, total_count),
         _ -> false
     }
 
     machine check_each(
-        src: @[u8],
+        source: @[u8],
         ts: @mutable |bounded|::TokenStream,
         kinds: @mutable [u8; 512],
         starts: @mutable [u32; 512],
         lens: @mutable [u32; 512],
-        n: u64
+        count: u64
     ) -> bool8
-        requires n <= 512u64 && n < 4096u64 {
-        mutable cur: |ing|::TokenCursor = |cur00|::cursor_init(src);
-        walk(src, @mutable cur, ts, kinds, starts, lens, 0u64, n)
+        requires count <= 512u64 && count < 4096u64 {
+        mutable current: |ing|::TokenCursor = |cur00|::cursor_init(source);
+        walk(source, @mutable current, ts, kinds, starts, lens, 0u64, count)
     }
 
     machine walk(
-        src: @[u8],
-        cur: @mutable |ing|::TokenCursor,
+        source: @[u8],
+        current: @mutable |ing|::TokenCursor,
         ts: @mutable |bounded|::TokenStream,
         kinds: @mutable [u8; 512],
         starts: @mutable [u32; 512],
         lens: @mutable [u32; 512],
-        i: u64,
-        n: u64
+        index: u64,
+        count: u64
     ) -> bool8
-        requires i <= n && n <= 512u64 && n < 4096u64
-        terminates by n - i {
-        match i < n {
+        requires index <= count && count <= 512u64 && count < 4096u64
+        terminates by count - index {
+        match index < count {
             true -> {
-                let before: u32 = cur.tokens_yielded;
-                let peeked: |lex|::Token = |cur00|::cursor_peek(src, cur);
-                let again: |lex|::Token = |cur00|::cursor_peek(src, cur);
-                let stable: bool8 = before == cur.tokens_yielded && peeked.kind == again.kind && peeked.start == again.start && peeked.len == again.len;
-                let ctok: |lex|::Token = |cur00|::cursor_next(src, cur);
-                let otok: |lex|::Token = ts.tokens[i + 1u64];
-                let k_ok: bool8 = stable && !cur.err && peeked.kind == ctok.kind && peeked.start == ctok.start && peeked.len == ctok.len && (cur.tokens_yielded as u64) == i + 1u64
-                    && ctok.kind == otok.kind && ctok.start == otok.start && ctok.len == otok.len && (kinds[i] as u16) == otok.kind && (starts[i] as u64) == otok.start
-                    && (lens[i] as u64) == otok.len;
+                let before: u32 = current.tokens_yielded;
+                let peeked: |lex|::Token = |cur00|::cursor_peek(source, current);
+                let again: |lex|::Token = |cur00|::cursor_peek(source, current);
+                let stable: bool8 = before == current.tokens_yielded && peeked.kind == again.kind && peeked.start == again.start && peeked.len == again.len;
+                let ctok: |lex|::Token = |cur00|::cursor_next(source, current);
+                let otok: |lex|::Token = ts.tokens[index + 1u64];
+                let k_ok: bool8 = stable && !current.err && peeked.kind == ctok.kind && peeked.start == ctok.start && peeked.len == ctok.len && (current.tokens_yielded as u64) == index + 1u64
+                    && ctok.kind == otok.kind && ctok.start == otok.start && ctok.len == otok.len && (kinds[index] as u16) == otok.kind && (starts[index] as u64) == otok.start
+                    && (lens[index] as u64) == otok.len;
                 transition k_ok {
-                    true -> walk(src, cur, ts, kinds, starts, lens, i + 1u64, n),
+                    true -> walk(source, current, ts, kinds, starts, lens, index + 1u64, count),
                     _ -> false
                 }
             },
-            _ -> check_eof(src, cur)
+            _ -> check_eof(source, current)
         }
     }
 
     machine check_eof(
-        src: @[u8],
-        cur: @mutable |ing|::TokenCursor
+        source: @[u8],
+        current: @mutable |ing|::TokenCursor
     ) -> bool8 {
-        let before: u32 = cur.tokens_yielded;
-        let peeked: |lex|::Token = |cur00|::cursor_peek(src, cur);
-        let eof: |lex|::Token = |cur00|::cursor_next(src, cur);
-        !cur.err && before == cur.tokens_yielded && peeked.kind == |lex|::TOK_EOF && eof.kind == |lex|::TOK_EOF
+        let before: u32 = current.tokens_yielded;
+        let peeked: |lex|::Token = |cur00|::cursor_peek(source, current);
+        let eof: |lex|::Token = |cur00|::cursor_next(source, current);
+        !current.err && before == current.tokens_yielded && peeked.kind == |lex|::TOK_EOF && eof.kind == |lex|::TOK_EOF
     }
 }
 
@@ -142,8 +142,8 @@ machine test_keywords_and_near_matches(
     lens: @mutable [u32; 512]
 ) -> bool8 {
     // All 34 keywords + near-miss identifiers across multiple 64-byte SIMD chunks.
-    let src: [u8; 330] = "as in asm let use data true case move some false trait const crash match write block public blocks domain machine mutable ensures reaches crashes invokes suspend clobbers requires boundary suspends satisfies transition terminates transitions terminating as_ lett satisfie machine_x let1 const0 public2 true_ false_ domain_id x y z";
-    assert_all_four_agree(@src[..], ts, kinds, starts, lens)
+    let source: [u8; 330] = "as in asm let use data true case move some false trait const crash match write block public blocks domain machine mutable ensures reaches crashes invokes suspend clobbers requires boundary suspends satisfies transition terminates transitions terminating as_ lett satisfie machine_x let1 const0 public2 true_ false_ domain_id x y z";
+    assert_all_four_agree(@source[..], ts, kinds, starts, lens)
 }
 
 machine test_ops_literals_and_comments(
@@ -153,8 +153,8 @@ machine test_ops_literals_and_comments(
     lens: @mutable [u32; 512]
 ) -> bool8 {
     // Punctuation, floats, strings, tick identifiers, and nested comments.
-    let src: [u8; 303] = "a::b:::c && d&&&e || f == g != h <= i >= j -> k +% -% *% /% %% +| -| *| /| %| +! -! *! /! %! <<    <<% <<| <<!             .. ..= . { } ( ) [ ] ; , @ ~ ^ $ # ? 0 42u64 1.5 123.45 'a 'input \"hello\\nworld\" // line comment with :: and \"quotes\"\n/* outer /* nested */ comment */ let done: u64 = 99u64;       ";
-    assert_all_four_agree(@src[..], ts, kinds, starts, lens)
+    let source: [u8; 303] = "a::b:::c && d&&&e || f == g != h <= i >= j -> k +% -% *% /% %% +| -| *| /| %| +! -! *! /! %! <<    <<% <<| <<!             .. ..= . { } ( ) [ ] ; , @ ~ ^ $ # ? 0 42u64 1.5 123.45 'a 'input \"hello\\nworld\" // line comment with :: and \"quotes\"\n/* outer /* nested */ comment */ let done: u64 = 99u64;       ";
+    assert_all_four_agree(@source[..], ts, kinds, starts, lens)
 }
 
 machine test_chunk_boundary_alignments(
@@ -163,29 +163,29 @@ machine test_chunk_boundary_alignments(
     starts: @mutable [u32; 512],
     lens: @mutable [u32; 512]
 ) -> bool8 {
-    let src: [u8; 199] = "public machine foo<'a>(x: u64, y: u64) -> u64 requires x <= y && y != 0u64 terminates? { let z: u64 = (x +% y) <<% 2u64; /* nested /* cmt */ end */ let s: @[u8] = \"ok\"; // tail\n transition z == 1.5 }";
-    sweep(@src[..], ts, kinds, starts, lens, 0u64)
+    let source: [u8; 199] = "public machine foo<'a>(x: u64, y: u64) -> u64 requires x <= y && y != 0u64 terminates? { let z: u64 = (x +% y) <<% 2u64; /* nested /* cmt */ end */ let s: @[u8] = \"ok\"; // tail\n transition z == 1.5 }";
+    sweep(@source[..], ts, kinds, starts, lens, 0u64)
 
     machine sweep(
-        src: @[u8],
+        source: @[u8],
         ts: @mutable |bounded|::TokenStream,
         kinds: @mutable [u8; 512],
         starts: @mutable [u32; 512],
         lens: @mutable [u32; 512],
-        off: u64
+        offset: u64
     ) -> bool8
-        requires src.length == 199u64 && off <= 65u64
-        terminates by 65u64 - off {
-        match off < 65u64 {
+        requires source.length == 199u64 && offset <= 65u64
+        terminates by 65u64 - offset {
+        match offset < 65u64 {
             true -> {
-                let b: u8 = src[off];
-                let is_safe_start: bool8 = b == 32u8 || off == 0u64;
+                let byte: u8 = source[offset];
+                let is_safe_start: bool8 = byte == 32u8 || offset == 0u64;
                 let ok: bool8 = match is_safe_start {
-                    true -> assert_all_four_agree(@src[off..199u64], ts, kinds, starts, lens),
+                    true -> assert_all_four_agree(@source[offset..199u64], ts, kinds, starts, lens),
                     _ -> true
                 };
                 transition ok {
-                    true -> sweep(src, ts, kinds, starts, lens, off + 1u64),
+                    true -> sweep(source, ts, kinds, starts, lens, offset + 1u64),
                     _ -> false
                 }
             },
@@ -202,7 +202,7 @@ machine test_negative_twins(
     // 1. Unterminated string across 64-byte SIMD chunk.
     let s1: [u8; 92] = "let a: u64 = 1u64; let b: u64 = 2u64; let c: u64 = 3u64; let d: u64 = 4u64; \"unterminated\n  ";
     let d1: |ing|::TokenCursor = |cur00|::cursor_drain_count(@s1[..], 0u64, 92u64);
-    let r1: |cur00|::CompactLexResult = |cur00|::lex_compact_soa(@s1[..], 0u64, 92u64, @mutable kinds[..], @mutable starts[..], @mutable lens[..]);
+    let second_value: |cur00|::CompactLexResult = |cur00|::lex_compact_soa(@s1[..], 0u64, 92u64, @mutable kinds[..], @mutable starts[..], @mutable lens[..]);
 
     mutable spans: [u8; 4096];
     let packed: |cur00|::CompactLexResult = |cur00|::lex_compact_soa_packed(@s1[..], 0u64, 92u64, @mutable kinds[..], @mutable spans[..]);
@@ -221,8 +221,9 @@ machine test_negative_twins(
     let s4: [u8; 80] = "let a: u64 = 1u64; let b: u64 = 2u64; let c: u64 = 3u64; let d: u64 = 4u64;     ";
     let r4: |cur00|::CompactLexResult = |cur00|::lex_compact_soa(@s4[..], 0u64, 80u64, @mutable kinds[0..4], @mutable starts[0..4], @mutable lens[0..4]);
 
-    d1.err && !r1.ok && !packed.ok && !packed.overflow && packed.err_pos == r1.err_pos && d1.err_pos == 76u64 && r1.err_pos == 76u64 && d2.err
-        && !r2.ok && d2.err_pos == 76u64 && r2.err_pos == 76u64 && d3.err && !r3.ok && d3.err_pos == 70u64 && r3.err_pos == 70u64 && !r4.ok && r4.overflow
+    d1.err && !second_value.ok && !packed.ok && !packed.overflow && packed.err_pos == second_value.err_pos && d1.err_pos == 76u64 && second_value.err_pos == 76u64
+        && d2.err && !r2.ok && d2.err_pos == 76u64 && r2.err_pos == 76u64 && d3.err && !r3.ok && d3.err_pos == 70u64 && r3.err_pos == 70u64 && !r4.ok
+        && r4.overflow
 }
 
 machine simd_lexer_operator_lookahead_across_vectors(
@@ -315,15 +316,15 @@ machine simd_lexer_numeric_boundaries(
 )
     satisfies SimdLexerTests::run
     crashes? Trap {
-    let src: @[u8] = "0b102 0O179 1. .25e+1f32 0xFE.5 0xDEADi32 1.foo 1.5f64.xyz 1..2 1..=2 0o78.5 1.0.0 1e+1_2f64";
-    require_true(assert_all_four_agree(src, ts, kinds, starts, lens));
+    let source: @[u8] = "0b102 0O179 1. .25e+1f32 0xFE.5 0xDEADi32 1.foo 1.5f64.xyz 1..2 1..=2 0o78.5 1.0.0 1e+1_2f64";
+    require_true(assert_all_four_agree(source, ts, kinds, starts, lens));
 
     // Stop after the exponent sign even though a digit and suffix follow in the file.
     let input: @[u8] = "x 1e+2f32";
-    mutable cur: |ing|::TokenCursor = |cur00|::cursor_init_range(2, 5);
-    let token: |lex|::Token = |cur00|::cursor_next(input, @mutable cur);
-    let eof: |lex|::Token = |cur00|::cursor_next(input, @mutable cur);
-    require_true(!cur.err && token.kind == |lex|::TOK_FLOAT && token.start == 2 && token.len == 3 && eof.kind == |lex|::TOK_EOF);
+    mutable current: |ing|::TokenCursor = |cur00|::cursor_init_range(2, 5);
+    let token: |lex|::Token = |cur00|::cursor_next(input, @mutable current);
+    let eof: |lex|::Token = |cur00|::cursor_next(input, @mutable current);
+    require_true(!current.err && token.kind == |lex|::TOK_FLOAT && token.start == 2 && token.len == 3 && eof.kind == |lex|::TOK_EOF);
     let complete: |numbers|::NumericSpan = |numbers|::scan_number(input, 2);
     require_true(!complete.empty_exponent && complete.suffix_start == 6 && complete.end_offset == 9);
 }
@@ -357,19 +358,19 @@ machine test_packed_soa_and_fnv1a(
     starts: @mutable [u32; 512],
     lens: @mutable [u32; 512]
 ) -> bool8 {
-    let src: [u8; 199] = "public machine foo<'a>(x: u64, y: u64) -> u64 requires x <= y && y != 0u64 terminates? { let z: u64 = (x +% y) <<% 2u64; /* nested /* cmt */ end */ let s: @[u8] = \"ok\"; // tail\n transition z == 1.5 }";
+    let source: [u8; 199] = "public machine foo<'a>(x: u64, y: u64) -> u64 requires x <= y && y != 0u64 terminates? { let z: u64 = (x +% y) <<% 2u64; /* nested /* cmt */ end */ let s: @[u8] = \"ok\"; // tail\n transition z == 1.5 }";
     mutable copy_buf: [u8; 199];
-    |par00|::copy_bytes_simd(@mutable copy_buf[..], 0u64, @src[..], 0u64, 199u64);
-    let copy_ok: bool8 = bytes_eq(@src[..], @copy_buf[..], 0u64, 199u64);
+    |par00|::copy_bytes_simd(@mutable copy_buf[..], 0u64, @source[..], 0u64, 199u64);
+    let copy_ok: bool8 = bytes_eq(@source[..], @copy_buf[..], 0u64, 199u64);
 
     let r_soa: |cur00|::CompactLexResult = |cur00|::lex_compact_soa(@copy_buf[..], 0u64, 199u64, @mutable kinds[..], @mutable starts[..], @mutable lens[..]);
     mutable p_kinds: [u8; 512];
     mutable p_spans: [u8; 4096];
     let r_pk: |cur00|::CompactLexResult = |cur00|::lex_compact_soa_packed(@copy_buf[..], 0u64, 199u64, @mutable p_kinds[..], @mutable p_spans[..]);
     let r_ovf: |cur00|::CompactLexResult = |cur00|::lex_compact_soa_packed(@copy_buf[..], 0u64, 199u64, @mutable p_kinds[0..4], @mutable p_spans[0..32]);
-    let n: u64 = r_soa.count;
-    let h_soa: u64 = match r_soa.ok && n <= 512u64 {
-        true -> |par00|::fnv1a_soa_range(@kinds[..], @starts[..], @lens[..], 0u64, n, |par00|::FNV1A_OFFSET_BASIS),
+    let total_count: u64 = r_soa.count;
+    let h_soa: u64 = match r_soa.ok && total_count <= 512u64 {
+        true -> |par00|::fnv1a_soa_range(@kinds[..], @starts[..], @lens[..], 0u64, total_count, |par00|::FNV1A_OFFSET_BASIS),
         _ -> 0u64
     };
     let h_pk: u64 = match r_pk.ok && r_pk.count <= 512u64 {
@@ -379,18 +380,18 @@ machine test_packed_soa_and_fnv1a(
     copy_ok && r_soa.ok && r_pk.ok && r_soa.count == r_pk.count && h_soa == h_pk && h_soa != |par00|::FNV1A_OFFSET_BASIS && !r_ovf.ok && r_ovf.overflow
 
     machine bytes_eq(
-        a: @[u8],
-        b: @[u8],
-        i: u64,
-        n: u64
+        left_slice: @[u8],
+        right_slice: @[u8],
+        index: u64,
+        count: u64
     ) -> bool8
-        requires n <= a.length, n <= b.length, i <= n
+        requires count <= left_slice.length, count <= right_slice.length, index <= count
         reaches none
-        terminates by n - i {
-        transition i < n {
+        terminates by count - index {
+        transition index < count {
             true ->
-                match a[i] == b[i] {
-                    true -> bytes_eq(a, b, i + 1u64, n),
+                match left_slice[index] == right_slice[index] {
+                    true -> bytes_eq(left_slice, right_slice, index + 1u64, count),
                     _ -> false
                 },
             _ -> true
@@ -519,15 +520,15 @@ machine check_token_lanes(
     let end: u64 = offset + spelling.length + 72u64;
     mutable input: [u8; 281] = "                                                                                                                                                                                                                                                                                         ";
     |par00|::copy_bytes_simd(@mutable input[..], offset, spelling, 0u64, spelling.length);
-    let src: @[u8] = @input[0u64..end];
-    let count: |ing|::TokenCursor = |cur00|::cursor_drain_count(src, 0u64, src.length);
-    let result: |cur00|::CompactLexResult = |cur00|::lex_compact_soa(src, 0u64, src.length, @mutable kinds[..], @mutable starts[..], @mutable lens[..]);
+    let source: @[u8] = @input[0u64..end];
+    let count: |ing|::TokenCursor = |cur00|::cursor_drain_count(source, 0u64, source.length);
+    let result: |cur00|::CompactLexResult = |cur00|::lex_compact_soa(source, 0u64, source.length, @mutable kinds[..], @mutable starts[..], @mutable lens[..]);
     mutable packed_kinds: [u8; 512];
     mutable packed_spans: [u8; 4096];
-    let packed: |cur00|::CompactLexResult = |cur00|::lex_compact_soa_packed(src, 0u64, src.length, @mutable packed_kinds[..], @mutable packed_spans[..]);
-    mutable cursor: |ing|::TokenCursor = |cur00|::cursor_init(src);
+    let packed: |cur00|::CompactLexResult = |cur00|::lex_compact_soa_packed(source, 0u64, source.length, @mutable packed_kinds[..], @mutable packed_spans[..]);
+    mutable cursor: |ing|::TokenCursor = |cur00|::cursor_init(source);
     let good: bool8 = !count.err && result.ok && packed.ok && (count.tokens_yielded as u64) == expected.length && result.count == expected.length
-        && packed.count == expected.length && check_tokens(src, @mutable cursor, expected, offset, 0u64, kinds, starts, lens, @packed_kinds, @packed_spans);
+        && packed.count == expected.length && check_tokens(source, @mutable cursor, expected, offset, 0u64, kinds, starts, lens, @packed_kinds, @packed_spans);
     transition {
         !good -> false,
         lane_index < 12u64 -> check_token_lanes(spelling, expected, lane_index + 1u64, kinds, starts, lens),
@@ -535,42 +536,42 @@ machine check_token_lanes(
     }
 
     machine check_tokens(
-        src: @[u8],
+        source: @[u8],
         cursor: @mutable |ing|::TokenCursor,
         expected: @[|lex|::Token],
         offset: u64,
-        i: u64,
+        index: u64,
         kinds: @[u8; 512],
         starts: @[u32; 512],
         lens: @[u32; 512],
         packed_kinds: @[u8; 512],
         packed_spans: @[u8; 4096]
     ) -> bool8
-        requires i <= expected.length && expected.length <= 512u64
-        terminates by expected.length - i {
-        match i < expected.length {
+        requires index <= expected.length && expected.length <= 512u64
+        terminates by expected.length - index {
+        match index < expected.length {
             true -> {
-                let want: |lex|::Token = expected[i];
+                let want: |lex|::Token = expected[index];
                 let start: u64 = offset +% want.start;
-                let token: |lex|::Token = |cur00|::cursor_next(src, cursor);
-                let packed: u64 = |bytes|::load_u64_le(@packed_spans[..], i * 8u64);
+                let token: |lex|::Token = |cur00|::cursor_next(source, cursor);
+                let packed: u64 = |bytes|::load_u64_le(@packed_spans[..], index * 8u64);
                 let want_packed: u64 = start | (want.len <<% 32u64);
-                let same: bool8 = token.kind == want.kind && token.start == start && token.len == want.len && (kinds[i] as u16) == want.kind && (starts[i] as u64) == start
-                    && (lens[i] as u64) == want.len && (packed_kinds[i] as u16) == want.kind && packed == want_packed;
+                let same: bool8 = token.kind == want.kind && token.start == start && token.len == want.len && (kinds[index] as u16) == want.kind
+                    && (starts[index] as u64) == start && (lens[index] as u64) == want.len && (packed_kinds[index] as u16) == want.kind && packed == want_packed;
                 transition same {
-                    true -> check_tokens(src, cursor, expected, offset, i + 1u64, kinds, starts, lens, packed_kinds, packed_spans),
+                    true -> check_tokens(source, cursor, expected, offset, index + 1u64, kinds, starts, lens, packed_kinds, packed_spans),
                     _ -> false
                 }
             },
-            _ -> check_eof(src, cursor)
+            _ -> check_eof(source, cursor)
         }
     }
 
     machine check_eof(
-        src: @[u8],
+        source: @[u8],
         cursor: @mutable |ing|::TokenCursor
     ) -> bool8 {
-        let eof: |lex|::Token = |cur00|::cursor_next(src, cursor);
+        let eof: |lex|::Token = |cur00|::cursor_next(source, cursor);
         eof.kind == |lex|::TOK_EOF && !cursor.err
     }
 }
@@ -601,44 +602,44 @@ public machine test_wired_simd_string_masks_and_bitmask_index_twins(
     //   64:    '"' (escaped by carry from byte 63!)
     //   65..67: "hi\"" -> unescaped closing quote at 67
     //   70..73: "end"
-    mutable buf: [u8; 144] = "                                                                                                                                                ";
+    mutable buffer: [u8; 144] = "                                                                                                                                                ";
     // "let s "
-    buf[0u64] = 108u8;
-    buf[1u64] = 101u8;
-    buf[2u64] = 116u8;
-    buf[4u64] = 115u8;
+    buffer[0u64] = 108u8;
+    buffer[1u64] = 101u8;
+    buffer[2u64] = 116u8;
+    buffer[4u64] = 115u8;
     // "\"a \\\"b\\\\\"" at offsets 6..15
-    buf[6u64] = 34u8;
-    buf[7u64] = 97u8;
-    buf[8u64] = 32u8;
-    buf[9u64] = 92u8;
-    buf[10u64] = 34u8;
-    buf[11u64] = 98u8;
-    buf[12u64] = 92u8;
-    buf[13u64] = 92u8;
-    buf[14u64] = 34u8;
+    buffer[6u64] = 34u8;
+    buffer[7u64] = 97u8;
+    buffer[8u64] = 32u8;
+    buffer[9u64] = 92u8;
+    buffer[10u64] = 34u8;
+    buffer[11u64] = 98u8;
+    buffer[12u64] = 92u8;
+    buffer[13u64] = 92u8;
+    buffer[14u64] = 34u8;
     // "/* skip */" at offsets 20..30
-    buf[20u64] = 47u8;
-    buf[21u64] = 42u8;
-    buf[23u64] = 115u8;
-    buf[28u64] = 42u8;
-    buf[29u64] = 47u8;
+    buffer[20u64] = 47u8;
+    buffer[21u64] = 42u8;
+    buffer[23u64] = 115u8;
+    buffer[28u64] = 42u8;
+    buffer[29u64] = 47u8;
     // "ok" at 32..34
-    buf[32u64] = 111u8;
-    buf[33u64] = 107u8;
+    buffer[32u64] = 111u8;
+    buffer[33u64] = 107u8;
     // Cross-boundary string starting at 62 with trailing escape at 63
-    buf[62u64] = 34u8;
-    buf[63u64] = 92u8;
+    buffer[62u64] = 34u8;
+    buffer[63u64] = 92u8;
     // Chunk 1: escaped quote at 64, "hi" at 65..67, closing quote at 67, "end" at 70..73
-    buf[64u64] = 34u8;
-    buf[65u64] = 104u8;
-    buf[66u64] = 105u8;
-    buf[67u64] = 34u8;
-    buf[70u64] = 101u8;
-    buf[71u64] = 110u8;
-    buf[72u64] = 100u8;
+    buffer[64u64] = 34u8;
+    buffer[65u64] = 104u8;
+    buffer[66u64] = 105u8;
+    buffer[67u64] = 34u8;
+    buffer[70u64] = 101u8;
+    buffer[71u64] = 110u8;
+    buffer[72u64] = 100u8;
 
-    let step0: |scan_db|::ChunkBitmaskStep = |scan_db|::index_chunk_token_starts(@buf[..], 0u64, 0u64, 0u64, 20u64, 30u64, 0u64);
+    let step0: |scan_db|::ChunkBitmaskStep = |scan_db|::index_chunk_token_starts(@buffer[..], 0u64, 0u64, 0u64, 20u64, 30u64, 0u64);
     // Chunk 0 carries both `next_prev_escaped == 1` (backslash at 63) and `next_prev_in_string != 0` (open quote at 62).
     require_true(step0.string_masks.next_prev_escaped == 1u64);
     require_true(step0.string_masks.next_prev_in_string != 0u64);
@@ -658,7 +659,7 @@ public machine test_wired_simd_string_masks_and_bitmask_index_twins(
     require_true((step0.starts_mask & (1u64 << 62u64)) != 0u64);
 
     let step1: |scan_db|::ChunkBitmaskStep = |scan_db|::index_chunk_token_starts(
-        @buf[..],
+        @buffer[..],
         64u64,
         step0.string_masks.next_prev_escaped,
         step0.string_masks.next_prev_in_string,
@@ -755,40 +756,40 @@ machine simd_lexer_fast_path_and_dirty_count_twins(
 
 // Independent scalar reference for `find_nl_simd`, `find_str_stop_simd`, `find_blk_cmt_stop_simd`.
 machine scalar_find_byte1(
-    src: @[u8],
-    pos: u64,
+    source: @[u8],
+    position: u64,
     end: u64,
     b0: u8
 ) -> u64
-    requires pos <= end && end <= src.length
-    ensures result >= pos && result <= end
-    terminates by end - pos {
-    match pos < end {
+    requires position <= end && end <= source.length
+    ensures result >= position && result <= end
+    terminates by end - position {
+    match position < end {
         true ->
-            match src[pos] == b0 {
-                true -> pos,
-                false -> scalar_find_byte1(src, pos + 1u64, end, b0)
+            match source[position] == b0 {
+                true -> position,
+                false -> scalar_find_byte1(source, position + 1u64, end, b0)
             },
         false -> end
     }
 }
 
 machine scalar_find_byte2(
-    src: @[u8],
-    pos: u64,
+    source: @[u8],
+    position: u64,
     end: u64,
     b0: u8,
     b1: u8
 ) -> u64
-    requires pos <= end && end <= src.length
-    ensures result >= pos && result <= end
-    terminates by end - pos {
-    match pos < end {
+    requires position <= end && end <= source.length
+    ensures result >= position && result <= end
+    terminates by end - position {
+    match position < end {
         true -> {
-            let cur: u8 = src[pos];
-            transition cur == b0 || cur == b1 {
-                true -> pos,
-                false -> scalar_find_byte2(src, pos + 1u64, end, b0, b1)
+            let current: u8 = source[position];
+            transition current == b0 || current == b1 {
+                true -> position,
+                false -> scalar_find_byte2(source, position + 1u64, end, b0, b1)
             }
         },
         false -> end
@@ -796,22 +797,22 @@ machine scalar_find_byte2(
 }
 
 machine scalar_find_byte3(
-    src: @[u8],
-    pos: u64,
+    source: @[u8],
+    position: u64,
     end: u64,
     b0: u8,
     b1: u8,
     b2: u8
 ) -> u64
-    requires pos <= end && end <= src.length
-    ensures result >= pos && result <= end
-    terminates by end - pos {
-    match pos < end {
+    requires position <= end && end <= source.length
+    ensures result >= position && result <= end
+    terminates by end - position {
+    match position < end {
         true -> {
-            let cur: u8 = src[pos];
-            transition cur == b0 || cur == b1 || cur == b2 {
-                true -> pos,
-                false -> scalar_find_byte3(src, pos + 1u64, end, b0, b1, b2)
+            let current: u8 = source[position];
+            transition current == b0 || current == b1 || current == b2 {
+                true -> position,
+                false -> scalar_find_byte3(source, position + 1u64, end, b0, b1, b2)
             }
         },
         false -> end
@@ -827,8 +828,8 @@ machine is_ws_scalar(
 
 // Independent scalar 64-byte string + whitespace bitmask-index reference.
 machine scalar_token_index_64b(
-    src: @[u8],
-    pos: u64,
+    source: @[u8],
+    position: u64,
     prev_escaped: u64,
     prev_in_string: u64,
     prev_non_ws: u64,
@@ -836,11 +837,11 @@ machine scalar_token_index_64b(
     out_next_in: @mutable u64,
     out_next_nws: @mutable u64
 ) -> u64
-    requires src.length >= 64u64 && pos <= src.length - 64u64 && prev_escaped <= 1u64 && prev_non_ws <= 1u64
+    requires source.length >= 64u64 && position <= source.length - 64u64 && prev_escaped <= 1u64 && prev_non_ws <= 1u64
     ensures result == result {
-    let quote_mask: u64 = scan_eq_mask(src, pos, 34u8, 0u64, 0u64);
-    let bs_mask: u64 = scan_eq_mask(src, pos, 92u8, 0u64, 0u64);
-    let non_ws: u64 = scan_non_ws_mask(src, pos, 0u64, 0u64);
+    let quote_mask: u64 = scan_eq_mask(source, position, 34u8, 0u64, 0u64);
+    let bs_mask: u64 = scan_eq_mask(source, position, 92u8, 0u64, 0u64);
+    let non_ws: u64 = scan_non_ws_mask(source, position, 0u64, 0u64);
     let str_masks: |simd_masks|::StringChunkMasks = |simd_masks|::classify_string_chunk(quote_mask, bs_mask, prev_escaped, prev_in_string);
     let run_starts: u64 = non_ws & (~((non_ws <<% 1u64) | prev_non_ws));
     $out_next_esc = str_masks.next_prev_escaped & 1u64;
@@ -849,42 +850,42 @@ machine scalar_token_index_64b(
     |scan_db|::mask_token_starts_in_register(run_starts, str_masks.string_interior, str_masks.string_starts)
 
     machine scan_eq_mask(
-        src: @[u8],
-        pos: u64,
+        source: @[u8],
+        position: u64,
         needle: u8,
         lane: u64,
-        acc: u64
+        accumulator: u64
     ) -> u64
-        requires src.length >= 64u64 && pos <= src.length - 64u64 && lane <= 64u64 && pos + 64u64 <= src.length
+        requires source.length >= 64u64 && position <= source.length - 64u64 && lane <= 64u64 && position + 64u64 <= source.length
         terminates by 64u64 - lane {
         match lane < 64u64 {
-            false -> acc,
+            false -> accumulator,
             true -> {
-                let bit: u64 = match pos + lane < src.length && src[pos + lane] == needle {
+                let bit: u64 = match position + lane < source.length && source[position + lane] == needle {
                     true -> 1u64 <<% lane,
                     false -> 0u64
                 };
-                scan_eq_mask(src, pos, needle, lane + 1u64, acc | bit)
+                scan_eq_mask(source, position, needle, lane + 1u64, accumulator | bit)
             }
         }
     }
 
     machine scan_non_ws_mask(
-        src: @[u8],
-        pos: u64,
+        source: @[u8],
+        position: u64,
         lane: u64,
-        acc: u64
+        accumulator: u64
     ) -> u64
-        requires src.length >= 64u64 && pos <= src.length - 64u64 && lane <= 64u64 && pos + 64u64 <= src.length
+        requires source.length >= 64u64 && position <= source.length - 64u64 && lane <= 64u64 && position + 64u64 <= source.length
         terminates by 64u64 - lane {
         match lane < 64u64 {
-            false -> acc,
+            false -> accumulator,
             true -> {
-                let bit: u64 = match pos + lane < src.length && is_ws_scalar(src[pos + lane]) {
+                let bit: u64 = match position + lane < source.length && is_ws_scalar(source[position + lane]) {
                     true -> 0u64,
                     false -> 1u64 <<% lane
                 };
-                scan_non_ws_mask(src, pos, lane + 1u64, acc | bit)
+                scan_non_ws_mask(source, position, lane + 1u64, accumulator | bit)
             }
         }
     }
@@ -1032,64 +1033,64 @@ machine simd_lexer_avx2_u8x32_torture_twins(
             require_true(|scan_tm|::run_ends_avx2(@tort[..], 0u64) == |scan_tm|::run_ends_with_tables(@tort[..], 0u64, @run_tables));
             require_true(|scan_tm|::run_ends_avx2(@tort[..], 64u64) == |scan_tm|::run_ends_with_tables(@tort[..], 64u64, @run_tables));
             require_true(|scan_tm|::run_ends_avx2(@tort[..], 128u64) == |scan_tm|::run_ends_with_tables(@tort[..], 128u64, @run_tables));
-            mutable a1: u64 = 0u64;
-            mutable r1: bool8 = false;
+            mutable second_arg: u64 = 0u64;
+            mutable second_value: bool8 = false;
             mutable a2: u64 = 0u64;
             mutable r2: bool8 = false;
-            let p1: u64 = |scan_cc|::count_fast_run_avx2(@tort[..], 0u64, 200u64, @mutable a1, @mutable r1);
+            let second_param: u64 = |scan_cc|::count_fast_run_avx2(@tort[..], 0u64, 200u64, @mutable second_arg, @mutable second_value);
             let p2: u64 = |scan_cc|::count_fast_run(@tort[..], 0u64, 200u64, @mutable a2, @mutable r2);
-            require_true(p1 == p2 && a1 == a2 && r1 == r2);
+            require_true(second_param == p2 && second_arg == a2 && second_value == r2);
         }
     }
 
     machine fill_spaces(
-        buf: @mutable [u8],
-        idx: u64
+        buffer: @mutable [u8],
+        index: u64
     )
-        requires idx <= buf.length
-        terminates by buf.length - idx {
-        match idx < buf.length {
+        requires index <= buffer.length
+        terminates by buffer.length - index {
+        match index < buffer.length {
             true -> {
-                buf[idx] = 32u8;
-                fill_spaces(buf, idx + 1u64)
+                buffer[index] = 32u8;
+                fill_spaces(buffer, index + 1u64)
             },
             false -> {}
         }
     }
 
     machine check_delims(
-        buf: @mutable [u8; 160],
+        buffer: @mutable [u8; 160],
         positions: @[u64; 12],
-        idx: u64
+        index: u64
     )
-        requires idx <= 12u64
+        requires index <= 12u64
         crashes? Trap
-        terminates by 12u64 - idx {
-        match idx < 12u64 {
+        terminates by 12u64 - index {
+        match index < 12u64 {
             true -> {
-                let p: u64 = positions[idx];
-                transition p < 160u64 {
+                let position: u64 = positions[index];
+                transition position < 160u64 {
                     true -> {
-                        buf[p] = 10u8;
-                        require_true(|scan_db|::find_nl_simd(@buf[..], 0u64, 160u64) == scalar_find_byte1(@buf[..], 0u64, 160u64, 10u8));
-                        buf[p] = 34u8;
-                        require_true(|scan_db|::find_str_stop_simd(@buf[..], 0u64, 160u64) == scalar_find_byte3(@buf[..], 0u64, 160u64, 34u8, 92u8, 10u8));
-                        buf[p] = 92u8;
-                        require_true(|scan_db|::find_str_stop_simd(@buf[..], 0u64, 160u64) == scalar_find_byte3(@buf[..], 0u64, 160u64, 34u8, 92u8, 10u8));
-                        buf[p] = 47u8;
-                        require_true(|scan_db|::find_blk_cmt_stop_simd(@buf[..], 0u64, 160u64) == scalar_find_byte2(@buf[..], 0u64, 160u64, 47u8, 42u8));
-                        buf[p] = 42u8;
-                        require_true(|scan_db|::find_blk_cmt_stop_simd(@buf[..], 0u64, 160u64) == scalar_find_byte2(@buf[..], 0u64, 160u64, 47u8, 42u8));
-                        buf[p] = 32u8;
-                        check_delims(buf, positions, idx + 1u64)
+                        buffer[position] = 10u8;
+                        require_true(|scan_db|::find_nl_simd(@buffer[..], 0u64, 160u64) == scalar_find_byte1(@buffer[..], 0u64, 160u64, 10u8));
+                        buffer[position] = 34u8;
+                        require_true(|scan_db|::find_str_stop_simd(@buffer[..], 0u64, 160u64) == scalar_find_byte3(@buffer[..], 0u64, 160u64, 34u8, 92u8, 10u8));
+                        buffer[position] = 92u8;
+                        require_true(|scan_db|::find_str_stop_simd(@buffer[..], 0u64, 160u64) == scalar_find_byte3(@buffer[..], 0u64, 160u64, 34u8, 92u8, 10u8));
+                        buffer[position] = 47u8;
+                        require_true(|scan_db|::find_blk_cmt_stop_simd(@buffer[..], 0u64, 160u64) == scalar_find_byte2(@buffer[..], 0u64, 160u64, 47u8, 42u8));
+                        buffer[position] = 42u8;
+                        require_true(|scan_db|::find_blk_cmt_stop_simd(@buffer[..], 0u64, 160u64) == scalar_find_byte2(@buffer[..], 0u64, 160u64, 47u8, 42u8));
+                        buffer[position] = 32u8;
+                        check_delims(buffer, positions, index + 1u64)
                     },
                     false -> require_true(false)
                 }
             },
             false -> {
-                require_true(|scan_db|::find_nl_simd(@buf[..], 0u64, 160u64) == 160u64);
-                require_true(|scan_db|::find_str_stop_simd(@buf[..], 0u64, 160u64) == 160u64);
-                require_true(|scan_db|::find_blk_cmt_stop_simd(@buf[..], 0u64, 160u64) == 160u64);
+                require_true(|scan_db|::find_nl_simd(@buffer[..], 0u64, 160u64) == 160u64);
+                require_true(|scan_db|::find_str_stop_simd(@buffer[..], 0u64, 160u64) == 160u64);
+                require_true(|scan_db|::find_blk_cmt_stop_simd(@buffer[..], 0u64, 160u64) == 160u64);
             }
         }
     }

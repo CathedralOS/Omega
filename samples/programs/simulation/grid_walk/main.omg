@@ -32,9 +32,9 @@ data Main {
 
 // Dispatch on the direction, returning the unit step as a struct literal per arm.
 machine delta(
-    d: Dir
+    depth: Dir
 ) -> Vec2 {
-    transition d {
+    transition depth {
         Dir::N -> Vec2 {
                 dx: 0 as + |numeric_policy|::Saturating,
                 dy: (0 - 1) as + |numeric_policy|::Saturating
@@ -57,11 +57,11 @@ machine delta(
 // Apply one move: read the step vector into a local, fold it into the position.
 machine step(
     main: @mutable Main,
-    d: Dir
+    depth: Dir
 ) {
-    let v: Vec2 = delta(d);
-    main.px = main.px + v.dx;
-    main.py = main.py + v.dy;
+    let value: Vec2 = delta(depth);
+    main.px = main.px + value.dx;
+    main.py = main.py + value.dy;
 }
 
 machine main(

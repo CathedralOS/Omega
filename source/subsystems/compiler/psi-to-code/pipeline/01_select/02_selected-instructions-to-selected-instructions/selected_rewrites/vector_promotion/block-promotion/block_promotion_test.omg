@@ -308,8 +308,17 @@ public machine test_unknown_xor_and_malformed_symbolic_consumers()
     satisfies BlockPromotionTests::run
     crashes? Trap {
     // 1. UNKNOWN ^ UNKNOWN must NOT collapse to zero (must produce symbolic dst_vreg lanes).
-    let u: |sym|::SymByte = |sym|::sym_unknown();
-    let unk_word: |sym|::SymWord8 = |sym|::SymWord8 { b0: u, b1: u, b2: u, b3: u, b4: u, b5: u, b6: u, b7: u };
+    let unit_value: |sym|::SymByte = |sym|::sym_unknown();
+    let unk_word: |sym|::SymWord8 = |sym|::SymWord8 {
+        b0: unit_value,
+        b1: unit_value,
+        b2: unit_value,
+        b3: unit_value,
+        b4: unit_value,
+        b5: unit_value,
+        b6: unit_value,
+        b7: unit_value
+    };
     let unk_xor: |sym|::SymWord8 = |sym|::bitwise_xor_bytes(unk_word, unk_word, 42u32);
     require_true(!|sym|::word_is_all_zero(unk_xor, 8u8));
     require_true(|sym|::sym_byte_equal(unk_xor.b0, |sym|::sym_gpr_byte(42u32, 0u8)));

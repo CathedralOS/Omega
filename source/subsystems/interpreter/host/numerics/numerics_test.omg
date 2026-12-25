@@ -28,103 +28,13 @@ public machine test_affine_transform_admission_and_effect_dispatch()
     satisfies InterpreterHostNumericsTests::run
     crashes? Trap {
     let cg_install: [u8; 73] = [
-        47u8,
-        83u8,
-        121u8,
-        115u8,
-        116u8,
-        101u8,
-        109u8,
-        47u8,
-        76u8,
-        105u8,
-        98u8,
-        114u8,
-        97u8,
-        114u8,
-        121u8,
-        47u8,
-        70u8,
-        114u8,
-        97u8,
-        109u8,
-        101u8,
-        119u8,
-        111u8,
-        114u8,
-        107u8,
-        115u8,
-        47u8,
-        67u8,
-        111u8,
-        114u8,
-        101u8,
-        71u8,
-        114u8,
-        97u8,
-        112u8,
-        104u8,
-        105u8,
-        99u8,
-        115u8,
-        46u8,
-        102u8,
-        114u8,
-        97u8,
-        109u8,
-        101u8,
-        119u8,
-        111u8,
-        114u8,
-        107u8,
-        47u8,
-        86u8,
-        101u8,
-        114u8,
-        115u8,
-        105u8,
-        111u8,
-        110u8,
-        115u8,
-        47u8,
-        65u8,
-        47u8,
-        67u8,
-        111u8,
-        114u8,
-        101u8,
-        71u8,
-        114u8,
-        97u8,
-        112u8,
-        104u8,
-        105u8,
-        99u8,
-        115u8
+        47u8, 83u8, 121u8, 115u8, 116u8, 101u8, 109u8, 47u8, 76u8, 105u8, 98u8, 114u8, 97u8, 114u8, 121u8, 47u8, 70u8, 114u8, 97u8, 109u8, 101u8, 119u8, 111u8,
+        114u8, 107u8, 115u8, 47u8, 67u8, 111u8, 114u8, 101u8, 71u8, 114u8, 97u8, 112u8, 104u8, 105u8, 99u8, 115u8, 46u8, 102u8, 114u8, 97u8, 109u8, 101u8,
+        119u8, 111u8, 114u8, 107u8, 47u8, 86u8, 101u8, 114u8, 115u8, 105u8, 111u8, 110u8, 115u8, 47u8, 65u8, 47u8, 67u8, 111u8, 114u8, 101u8, 71u8, 114u8, 97u8,
+        112u8, 104u8, 105u8, 99u8, 115u8
     ];
     let cg_symbol: [u8; 22] = [
-        95u8,
-        67u8,
-        71u8,
-        65u8,
-        102u8,
-        102u8,
-        105u8,
-        110u8,
-        101u8,
-        84u8,
-        114u8,
-        97u8,
-        110u8,
-        115u8,
-        102u8,
-        111u8,
-        114u8,
-        109u8,
-        77u8,
-        97u8,
-        107u8,
-        101u8
+        95u8, 67u8, 71u8, 65u8, 102u8, 102u8, 105u8, 110u8, 101u8, 84u8, 114u8, 97u8, 110u8, 115u8, 102u8, 111u8, 114u8, 109u8, 77u8, 97u8, 107u8, 101u8
     ];
     let wrong_symbol: [u8; 4] = [95u8, 102u8, 111u8, 111u8];
 
@@ -226,30 +136,10 @@ public machine test_c_integer_word_locators_evaluation_and_envelope_dispatch()
     satisfies InterpreterHostNumericsTests::run
     crashes? Trap {
     let lib_msvcrt: [u8; 10] = [
-        109u8,
-        115u8,
-        118u8,
-        99u8,
-        114u8,
-        116u8,
-        46u8,
-        100u8,
-        108u8,
-        108u8
+        109u8, 115u8, 118u8, 99u8, 114u8, 116u8, 46u8, 100u8, 108u8, 108u8
     ];
     let lib_kernel32: [u8; 12] = [
-        107u8,
-        101u8,
-        114u8,
-        110u8,
-        101u8,
-        108u8,
-        51u8,
-        50u8,
-        46u8,
-        100u8,
-        108u8,
-        108u8
+        107u8, 101u8, 114u8, 110u8, 101u8, 108u8, 51u8, 50u8, 46u8, 100u8, 108u8, 108u8
     ];
     let sym_abs: [u8; 3] = [97u8, 98u8, 115u8];
     let sym_toupper: [u8; 7] = [116u8, 111u8, 117u8, 112u8, 112u8, 101u8, 114u8];
@@ -392,39 +282,8 @@ public machine test_integer_division_lldiv_admission_and_semantics()
     satisfies InterpreterHostNumericsTests::run
     crashes? Trap {
     let lib_win_crt: [u8; 33] = [
-        97u8,
-        112u8,
-        105u8,
-        45u8,
-        109u8,
-        115u8,
-        45u8,
-        119u8,
-        105u8,
-        110u8,
-        45u8,
-        99u8,
-        114u8,
-        116u8,
-        45u8,
-        117u8,
-        116u8,
-        105u8,
-        108u8,
-        105u8,
-        116u8,
-        121u8,
-        45u8,
-        108u8,
-        49u8,
-        45u8,
-        49u8,
-        45u8,
-        48u8,
-        46u8,
-        100u8,
-        108u8,
-        108u8
+        97u8, 112u8, 105u8, 45u8, 109u8, 115u8, 45u8, 119u8, 105u8, 110u8, 45u8, 99u8, 114u8, 116u8, 45u8, 117u8, 116u8, 105u8, 108u8, 105u8, 116u8, 121u8,
+        45u8, 108u8, 49u8, 45u8, 49u8, 45u8, 48u8, 46u8, 100u8, 108u8, 108u8
     ];
     let sym_lldiv: [u8; 5] = [108u8, 108u8, 100u8, 105u8, 118u8];
     let sym_div: [u8; 3] = [100u8, 105u8, 118u8];
@@ -920,49 +779,14 @@ public machine test_c_string_length_admission_original_storage_and_effect_dispat
     let strlen_sym: [u8; 6] = [115u8, 116u8, 114u8, 108u8, 101u8, 110u8];
     let u_strlen: [u8; 7] = [95u8, 115u8, 116u8, 114u8, 108u8, 101u8, 110u8];
     let glibc_225: [u8; 11] = [
-        71u8,
-        76u8,
-        73u8,
-        66u8,
-        67u8,
-        95u8,
-        50u8,
-        46u8,
-        50u8,
-        46u8,
-        53u8
+        71u8, 76u8, 73u8, 66u8, 67u8, 95u8, 50u8, 46u8, 50u8, 46u8, 53u8
     ];
     let glibc_217: [u8; 10] = [71u8, 76u8, 73u8, 66u8, 67u8, 95u8, 50u8, 46u8, 49u8, 55u8];
     let darwin_short: [u8; 17] = [
-        108u8,
-        105u8,
-        98u8,
-        83u8,
-        121u8,
-        115u8,
-        116u8,
-        101u8,
-        109u8,
-        46u8,
-        66u8,
-        46u8,
-        100u8,
-        121u8,
-        108u8,
-        105u8,
-        98u8
+        108u8, 105u8, 98u8, 83u8, 121u8, 115u8, 116u8, 101u8, 109u8, 46u8, 66u8, 46u8, 100u8, 121u8, 108u8, 105u8, 98u8
     ];
     let msvcrt: [u8; 10] = [
-        109u8,
-        115u8,
-        118u8,
-        99u8,
-        114u8,
-        116u8,
-        46u8,
-        100u8,
-        108u8,
-        108u8
+        109u8, 115u8, 118u8, 99u8, 114u8, 116u8, 46u8, 100u8, 108u8, 108u8
     ];
     let empty: [u8; 0] = [];
     require_true(|cstr|::matches_c_string_length_locator(|cstr|::TARGET_LINUX_X64, |cstr|::LOCATOR_ELF_VERSIONED, @libc[..], @strlen_sym[..], @glibc_225[..]));
@@ -1163,64 +987,14 @@ public machine test_integer_parsing_strtol_locator_admission_and_effect_dispatch
     let strtol_sym: [u8; 6] = [115u8, 116u8, 114u8, 116u8, 111u8, 108u8];
     let u_strtol: [u8; 7] = [95u8, 115u8, 116u8, 114u8, 116u8, 111u8, 108u8];
     let glibc_225: [u8; 11] = [
-        71u8,
-        76u8,
-        73u8,
-        66u8,
-        67u8,
-        95u8,
-        50u8,
-        46u8,
-        50u8,
-        46u8,
-        53u8
+        71u8, 76u8, 73u8, 66u8, 67u8, 95u8, 50u8, 46u8, 50u8, 46u8, 53u8
     ];
     let darwin_full: [u8; 26] = [
-        47u8,
-        117u8,
-        115u8,
-        114u8,
-        47u8,
-        108u8,
-        105u8,
-        98u8,
-        47u8,
-        108u8,
-        105u8,
-        98u8,
-        83u8,
-        121u8,
-        115u8,
-        116u8,
-        101u8,
-        109u8,
-        46u8,
-        66u8,
-        46u8,
-        100u8,
-        121u8,
-        108u8,
-        105u8,
-        98u8
+        47u8, 117u8, 115u8, 114u8, 47u8, 108u8, 105u8, 98u8, 47u8, 108u8, 105u8, 98u8, 83u8, 121u8, 115u8, 116u8, 101u8, 109u8, 46u8, 66u8, 46u8, 100u8, 121u8,
+        108u8, 105u8, 98u8
     ];
     let darwin_short: [u8; 17] = [
-        108u8,
-        105u8,
-        98u8,
-        83u8,
-        121u8,
-        115u8,
-        116u8,
-        101u8,
-        109u8,
-        46u8,
-        66u8,
-        46u8,
-        100u8,
-        121u8,
-        108u8,
-        105u8,
-        98u8
+        108u8, 105u8, 98u8, 83u8, 121u8, 115u8, 116u8, 101u8, 109u8, 46u8, 66u8, 46u8, 100u8, 121u8, 108u8, 105u8, 98u8
     ];
     let empty: [u8; 0] = [];
     require_true(|cstr|::matches_integer_parsing_locator(
@@ -1325,15 +1099,15 @@ public machine test_integer_parsing_strtol_locator_admission_and_effect_dispatch
         output_buffer_structural_type_id: 20u64,
         output_plan_valid: true
     };
-    let cap: [u8; 5] = [45u8, 52u8, 50u8, 120u8, 0u8];
-    let ok_res: |cstr|::IntegerParsingEffectOutcome = |cstr|::handle_integer_parsing_effect(adm.admitted, eff, @cap[..], 5u64, true, -42i64, 3u64);
+    let capacity: [u8; 5] = [45u8, 52u8, 50u8, 120u8, 0u8];
+    let ok_res: |cstr|::IntegerParsingEffectOutcome = |cstr|::handle_integer_parsing_effect(adm.admitted, eff, @capacity[..], 5u64, true, -42i64, 3u64);
     require_true(ok_res.status == |cstr|::STRTOL_STATUS_OK && ok_res.parsed_value == -42i64 && ok_res.endpoint_byte_offset == 3u64 && ok_res.output_access == |cstr|::ACCESS_SHARED_BORROW);
     // Offset past NUL is rejected.
-    require_true(|cstr|::handle_integer_parsing_effect(adm.admitted, eff, @cap[..], 5u64, true, -42i64, 5u64).status == |cstr|::STRTOL_ERR_INVALID_ENDPOINT);
+    require_true(|cstr|::handle_integer_parsing_effect(adm.admitted, eff, @capacity[..], 5u64, true, -42i64, 5u64).status == |cstr|::STRTOL_ERR_INVALID_ENDPOINT);
     // Out-of-i32 base rejected.
     mutable bad_base: |cstr|::IntegerParsingEffectInput = eff;
     bad_base.base_value = 3000000000i64;
-    require_true(|cstr|::handle_integer_parsing_effect(adm.admitted, bad_base, @cap[..], 5u64, true, 0i64, 0u64).status == |cstr|::STRTOL_ERR_INVALID_EFFECT_OPERANDS);
+    require_true(|cstr|::handle_integer_parsing_effect(adm.admitted, bad_base, @capacity[..], 5u64, true, 0i64, 0u64).status == |cstr|::STRTOL_ERR_INVALID_EFFECT_OPERANDS);
 }
 
 public machine test_scalar_record_c_word_class_storage_and_full_admission()
@@ -1713,28 +1487,28 @@ machine fill_rev_cstr_cells_loop(
     segs: @mutable [|cstr|::PathSegment],
     cells: @mutable [|cstr|::OriginalScalarCell],
     count: u64,
-    idx: u64
+    index: u64
 )
-    requires idx <= count && count <= 64u64 && segs.length >= 128u64 && count <= cells.length
-    terminates by count - idx {
-    match idx < count {
+    requires index <= count && count <= 64u64 && segs.length >= 128u64 && count <= cells.length
+    terminates by count - index {
+    match index < count {
         false -> {},
         true -> {
-            let rev: u64 = count - 1u64 - idx;
-            let seg_pos: u64 = idx * 2u64;
+            let rev: u64 = count - 1u64 - index;
+            let seg_pos: u64 = index * 2u64;
             segs[seg_pos] = |cstr|::PathSegment { kind: |cstr|::PATH_SEGMENT_FIELD, value: 1u64 };
             segs[seg_pos + 1u64] = |cstr|::PathSegment { kind: |cstr|::PATH_SEGMENT_FIXED_INDEX, value: rev };
             let byte_val: u8 = match rev == 63u64 {
                 true -> 0u8,
                 false -> 65u8
             };
-            cells[idx] = |cstr|::OriginalScalarCell {
+            cells[index] = |cstr|::OriginalScalarCell {
                 path_start: seg_pos,
                 path_len: 2u64,
                 is_unsigned_8bit: true,
                 byte_value: byte_val
             };
-            fill_rev_cstr_cells_loop(segs, cells, count, idx + 1u64)
+            fill_rev_cstr_cells_loop(segs, cells, count, index + 1u64)
         }
     }
 }

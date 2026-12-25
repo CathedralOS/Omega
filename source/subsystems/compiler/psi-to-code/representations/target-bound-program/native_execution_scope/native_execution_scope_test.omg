@@ -59,14 +59,14 @@ machine require_true(
 machine make_program_root(
 ) -> |nes|::NativeRoot
     reaches none {
-    mutable r: |nes|::NativeRoot;
-    r.kind = |nes|::ROOT_PROGRAM;
-    r.target_profile = 1;
-    r.entry_machine = 10;
-    r.program_artifact_id = 777;
-    r.has_physical_adapter = true;
-    r.physical_adapter_selection_digest = selection(1);
-    r
+    mutable range_value: |nes|::NativeRoot;
+    range_value.kind = |nes|::ROOT_PROGRAM;
+    range_value.target_profile = 1;
+    range_value.entry_machine = 10;
+    range_value.program_artifact_id = 777;
+    range_value.has_physical_adapter = true;
+    range_value.physical_adapter_selection_digest = selection(1);
+    range_value
 }
 
 public machine test_admit_and_cohort_roots()
@@ -77,8 +77,8 @@ public machine test_admit_and_cohort_roots()
     let root: |nes|::NativeRoot = make_program_root();
 
     // 1. Valid Program admission
-    let src: |nes|::NativeScopeSource = |nes|::admit_scope_source(777, 888, @root, selection(1), adapters(1), bindings(), @rows[..], @rows[..]);
-    require_true(src.status == |nes|::NES_OK && src.artifact_id == 777);
+    let source: |nes|::NativeScopeSource = |nes|::admit_scope_source(777, 888, @root, selection(1), adapters(1), bindings(), @rows[..], @rows[..]);
+    require_true(source.status == |nes|::NES_OK && source.artifact_id == 777);
 
     // 2. Adapter selection mismatch, artifact mismatch, physical adapter mismatch, and plan alignment
     require_true(|nes|::admit_scope_source(777, 888, @root, selection(1), adapters(2), bindings(), @rows[..], @rows[..]).status == |nes|::NES_ERR_ADAPTER_SELECTION_MISMATCH);
@@ -118,14 +118,14 @@ public machine test_admit_and_cohort_roots()
     mutable extra_out: [u64; 1];
     extra[0] = 20;
 
-    let src_cohort: |nes|::NativeScopeSource = |nes|::with_cohort_extra_roots(@src, 777, @extra[..1], @machines[..2], @mutable extra_out[..]);
+    let src_cohort: |nes|::NativeScopeSource = |nes|::with_cohort_extra_roots(@source, 777, @extra[..1], @machines[..2], @mutable extra_out[..]);
     require_true(src_cohort.status == |nes|::NES_OK && src_cohort.cohort_extra_count == 1 && extra_out[0] == 20);
 
     extra[0] = 21;
-    require_true(|nes|::with_cohort_extra_roots(@src, 777, @extra[..1], @machines[..2], @mutable extra_out[..]).status == |nes|::NES_ERR_COHORT_NOT_FREE_UNIT);
+    require_true(|nes|::with_cohort_extra_roots(@source, 777, @extra[..1], @machines[..2], @mutable extra_out[..]).status == |nes|::NES_ERR_COHORT_NOT_FREE_UNIT);
 
     extra[0] = 99;
-    require_true(|nes|::with_cohort_extra_roots(@src, 777, @extra[..1], @machines[..2], @mutable extra_out[..]).status == |nes|::NES_ERR_COHORT_MACHINE_ABSENT);
+    require_true(|nes|::with_cohort_extra_roots(@source, 777, @extra[..1], @machines[..2], @mutable extra_out[..]).status == |nes|::NES_ERR_COHORT_MACHINE_ABSENT);
 
     // Duplicate machine_id in module signatures fails closed rather than picking the first row.
     machines[2] = |nes|::ModuleMachineSig {
@@ -135,11 +135,11 @@ public machine test_admit_and_cohort_roots()
         is_unit_result: false
     };
     extra[0] = 20;
-    require_true(|nes|::with_cohort_extra_roots(@src, 777, @extra[..1], @machines[..3], @mutable extra_out[..]).status == |nes|::NES_ERR_COHORT_MACHINE_ABSENT);
+    require_true(|nes|::with_cohort_extra_roots(@source, 777, @extra[..1], @machines[..3], @mutable extra_out[..]).status == |nes|::NES_ERR_COHORT_MACHINE_ABSENT);
 
     let component: |nes|::NativeScopeSource = |nes|::admit_scope_source(777, 888, @comp, selection(1), adapters(1), bindings(), @rows[..], @rows[..]);
     require_true(component.status == |nes|::NES_ERR_COMPONENT_SUPPLIER_MISMATCH);
-    require_true(|nes|::with_cohort_extra_roots(@src, 778, @extra[..1], @machines[..2], @mutable extra_out[..]).status == |nes|::NES_ERR_COHORT_REQUIRES_FREE_PROGRAM);
+    require_true(|nes|::with_cohort_extra_roots(@source, 778, @extra[..1], @machines[..2], @mutable extra_out[..]).status == |nes|::NES_ERR_COHORT_REQUIRES_FREE_PROGRAM);
 
     // 5. Shared library root admitted; unknown roots, short output and failed sources rejected
     mutable shlib: |nes|::NativeRoot;
@@ -151,7 +151,7 @@ public machine test_admit_and_cohort_roots()
     let bad_src: |nes|::NativeScopeSource = |nes|::admit_scope_source(777, 888, @bad_root, selection(1), adapters(1), bindings(), @rows[..], @rows[..]);
     require_true(bad_src.status == |nes|::NES_ERR_UNKNOWN_ROOT_KIND);
     require_true(|nes|::with_cohort_extra_roots(@bad_src, 777, @extra[..0], @machines[..2], @mutable extra_out[..]).status == |nes|::NES_ERR_UNKNOWN_ROOT_KIND);
-    require_true(|nes|::with_cohort_extra_roots(@src, 777, @extra[..], @machines[..2], @mutable extra_out[..0]).status == |nes|::NES_ERR_CAPACITY_EXCEEDED);
+    require_true(|nes|::with_cohort_extra_roots(@source, 777, @extra[..], @machines[..2], @mutable extra_out[..0]).status == |nes|::NES_ERR_CAPACITY_EXCEEDED);
 }
 
 data ReachFixture [copy] {
@@ -176,7 +176,7 @@ data ScopeRows {
 }
 
 machine bind(
-    src: @|nes|::NativeScopeSource,
+    source: @|nes|::NativeScopeSource,
     inp: @ReachFixture,
     out: @mutable ScopeRows
 ) -> |nes|::NativeExecutionScope {
@@ -194,7 +194,7 @@ machine bind(
     let callbacks: [|er|::ReachedCallback; 0] = [];
     mutable positions: [u64; 1] = [inp.candidate];
     |nes|::bind_target_reach(
-        src,
+        source,
         @header,
         @inp.emitted_machines[..],
         @inp.emitted_boundaries[..],
@@ -217,8 +217,8 @@ public machine test_bind_target_reach_and_queries()
     reaches none {
     let rows: [u64; 2] = [2u64, 3u64];
     let root: |nes|::NativeRoot = make_program_root();
-    let src: |nes|::NativeScopeSource = |nes|::admit_scope_source(777, 888, @root, selection(1), adapters(1), bindings(), @rows[..], @rows[..]);
-    require_true(src.status == |nes|::NES_OK);
+    let source_value: |nes|::NativeScopeSource = |nes|::admit_scope_source(777, 888, @root, selection(1), adapters(1), bindings(), @rows[..], @rows[..]);
+    require_true(source_value.status == |nes|::NES_OK);
 
     mutable out: ScopeRows;
     mutable inp: ReachFixture;
@@ -252,7 +252,7 @@ public machine test_bind_target_reach_and_queries()
     };
 
     // 1. Valid bind + sorted binary search lookups
-    let scope: |nes|::NativeExecutionScope = bind(@src, @inp, @mutable out);
+    let scope: |nes|::NativeExecutionScope = bind(@source_value, @inp, @mutable out);
     require_true(scope.status == |nes|::NES_OK && scope.program_entry && |pi|::same_selection(scope.selected_provider_closure, selection(1)));
     require_true(|nes|::permits_extended_arguments(@scope, @out.direct_only[..], 20));
     require_true(!|nes|::permits_extended_arguments(@scope, @out.direct_only[..], 10));
@@ -282,52 +282,52 @@ public machine test_bind_target_reach_and_queries()
     // 3. Prepared worker refusals: wrong artifact, cross-artifact input forgery, unreached boundary, unreached machine, duplicate preparation
     require_true(child_scope.reach.layouts_digest[31] == 42);
     child_inp.parent.reach.target_profile = 2;
-    require_true(bind(@src, @child_inp, @mutable out).status == |nes|::NES_ERR_PARENT_TARGET_MISMATCH);
+    require_true(bind(@source_value, @child_inp, @mutable out).status == |nes|::NES_ERR_PARENT_TARGET_MISMATCH);
     mutable absent: ReachFixture = inp;
     absent.entry_machine = 11;
-    require_true(bind(@src, @absent, @mutable out).status == |nes|::NES_ERR_OMITTED_ENTRY);
+    require_true(bind(@source_value, @absent, @mutable out).status == |nes|::NES_ERR_OMITTED_ENTRY);
     absent = inp;
     absent.candidate = 2;
-    require_true(bind(@src, @absent, @mutable out).status == |nes|::NES_ERR_CANDIDATE_OUT_OF_RANGE);
+    require_true(bind(@source_value, @absent, @mutable out).status == |nes|::NES_ERR_CANDIDATE_OUT_OF_RANGE);
     mutable bad_art: ReachFixture = inp;
     bad_art.workers[0].artifact_id = 111;
-    require_true(bind(@src, @bad_art, @mutable out).status == |nes|::NES_ERR_PREPARED_WORKER_INVALID);
+    require_true(bind(@source_value, @bad_art, @mutable out).status == |nes|::NES_ERR_PREPARED_WORKER_INVALID);
 
     mutable forged_art: ReachFixture = inp;
     forged_art.artifact_id = 111;
     forged_art.workers[0].artifact_id = 111;
     forged_art.workers[1].artifact_id = 111;
-    require_true(bind(@src, @forged_art, @mutable out).status == |nes|::NES_ERR_ARTIFACT_MISMATCH);
+    require_true(bind(@source_value, @forged_art, @mutable out).status == |nes|::NES_ERR_ARTIFACT_MISMATCH);
 
     mutable bad_b: ReachFixture = inp;
     bad_b.workers[0].preparation_boundary = 999;
-    require_true(bind(@src, @bad_b, @mutable out).status == |nes|::NES_ERR_PREPARED_WORKER_INVALID);
+    require_true(bind(@source_value, @bad_b, @mutable out).status == |nes|::NES_ERR_PREPARED_WORKER_INVALID);
 
     mutable bad_m: ReachFixture = inp;
     bad_m.workers[0].entry_machine = 999;
-    require_true(bind(@src, @bad_m, @mutable out).status == |nes|::NES_ERR_PREPARED_WORKER_INVALID);
+    require_true(bind(@source_value, @bad_m, @mutable out).status == |nes|::NES_ERR_PREPARED_WORKER_INVALID);
 
     mutable dup_w: ReachFixture = inp;
     dup_w.workers[1].preparation_boundary = 200;
-    require_true(bind(@src, @dup_w, @mutable out).status == |nes|::NES_ERR_PREPARED_WORKER_INVALID);
+    require_true(bind(@source_value, @dup_w, @mutable out).status == |nes|::NES_ERR_PREPARED_WORKER_INVALID);
 
     // 4. Invalid source, oversized counts, unsorted/duplicate binary-search tables, and duplicate assembly plans fail closed
-    mutable failed_src: |nes|::NativeScopeSource = src;
+    mutable failed_src: |nes|::NativeScopeSource = source_value;
     failed_src.status = |nes|::NES_ERR_ARTIFACT_MISMATCH;
     require_true(bind(@failed_src, @inp, @mutable out).status == |nes|::NES_ERR_INVALID_SOURCE);
 
     mutable unsorted_inp: ReachFixture = inp;
     unsorted_inp.emitted_machines[0] = 30;
     unsorted_inp.emitted_machines[2] = 10;
-    require_true(bind(@src, @unsorted_inp, @mutable out).status == |nes|::NES_ERR_UNSORTED_INPUT);
+    require_true(bind(@source_value, @unsorted_inp, @mutable out).status == |nes|::NES_ERR_UNSORTED_INPUT);
 
     mutable dup_em_inp: ReachFixture = inp;
     dup_em_inp.emitted_machines[1] = 10;
-    require_true(bind(@src, @dup_em_inp, @mutable out).status == |nes|::NES_ERR_UNSORTED_INPUT);
+    require_true(bind(@source_value, @dup_em_inp, @mutable out).status == |nes|::NES_ERR_UNSORTED_INPUT);
 
     mutable dup_ret_inp: ReachFixture = inp;
     dup_ret_inp.asm_returns[1].machine_id = 30;
-    require_true(bind(@src, @dup_ret_inp, @mutable out).status == |nes|::NES_ERR_DUPLICATE_PLAN);
+    require_true(bind(@source_value, @dup_ret_inp, @mutable out).status == |nes|::NES_ERR_DUPLICATE_PLAN);
 
     // 5. require_source_input & require_source checks (including non-OK scope/source refusal)
     mutable retained: [|pi|::SelectedProviderAdapter; 2];
@@ -342,21 +342,21 @@ public machine test_bind_target_reach_and_queries()
     require_true(|nes|::require_source_input(@scope, 777, 10, 1, selection(1), @retained[..], @changed_adapter[..]) == |nes|::NES_ERR_SOURCE_INPUT_DRIFT);
     require_true(|nes|::require_source_input(@scope, 777, 10, 1, selection(1), @retained[..1], @retained[1..]) == |nes|::NES_ERR_SOURCE_INPUT_DRIFT);
     require_true(|nes|::require_source_input(@scope, 777, 10, 1, selection(2), @retained[..], @retained[1..]) == |nes|::NES_ERR_SOURCE_INPUT_DRIFT);
-    require_true(|nes|::require_source(@scope, @src) == |nes|::NES_OK);
+    require_true(|nes|::require_source(@scope, @source_value) == |nes|::NES_OK);
 
     mutable err_scope: |nes|::NativeExecutionScope;
     err_scope.status = |nes|::NES_ERR_INVALID_SOURCE;
     require_true(|nes|::require_source_input(@err_scope, 0, 0, 0, selection(0), @retained[..], @retained[1..]) == |nes|::NES_ERR_INVALID_SOURCE);
-    require_true(|nes|::require_source(@err_scope, @src) == |nes|::NES_ERR_INVALID_SOURCE);
+    require_true(|nes|::require_source(@err_scope, @source_value) == |nes|::NES_ERR_INVALID_SOURCE);
     require_true(|nes|::require_source(@scope, @failed_src) == |nes|::NES_ERR_INVALID_SOURCE);
 
-    mutable other_src: |nes|::NativeScopeSource = src;
+    mutable other_src: |nes|::NativeScopeSource = source_value;
     other_src.root.target_profile = 2;
     require_true(|nes|::require_source(@scope, @other_src) == |nes|::NES_ERR_TARGET_MISMATCH);
     other_src.root.target_profile = 1;
     other_src.native_bindings_digest[31] = 4;
     require_true(|nes|::require_source(@scope, @other_src) == |nes|::NES_ERR_SOURCE_CONTEXT_MISMATCH);
-    other_src = src;
+    other_src = source_value;
     other_src.adapters.start = 0;
     require_true(|nes|::require_source(@scope, @other_src) == |nes|::NES_ERR_SOURCE_CONTEXT_MISMATCH);
 
@@ -522,26 +522,26 @@ public machine test_large_native_execution_scope()
     machine fill_cohort_and_sigs(
         cohort: @mutable [u64],
         sigs: @mutable [|nes|::ModuleMachineSig],
-        idx: u64
+        index: u64
     )
-        requires cohort.length == 20u64 && sigs.length == 40u64 && idx <= 40u64
-        terminates by 40u64 - idx {
-        transition idx < 40u64 {
+        requires cohort.length == 20u64 && sigs.length == 40u64 && index <= 40u64
+        terminates by 40u64 - index {
+        transition index < 40u64 {
             false -> {},
             true -> {
-                sigs[idx] = |nes|::ModuleMachineSig {
-                    machine_id: 100u64 + idx,
+                sigs[index] = |nes|::ModuleMachineSig {
+                    machine_id: 100u64 + index,
                     scalar_param_count: 0u64,
                     structural_param_count: 0u64,
                     is_unit_result: true
                 };
-                match idx < 20u64 {
+                match index < 20u64 {
                     true -> {
-                        cohort[idx] = 100u64 + idx;
+                        cohort[index] = 100u64 + index;
                     },
                     false -> {}
                 };
-                fill_cohort_and_sigs(cohort, sigs, idx + 1u64)
+                fill_cohort_and_sigs(cohort, sigs, index + 1u64)
             }
         }
     }
@@ -553,7 +553,7 @@ public machine test_large_native_execution_scope()
         ret_in: @mutable [|nes|::AssemblyCallingPlan],
         hw_in: @mutable [|nes|::AssemblyHardwareEntryPlan],
         wk_in: @mutable [|nes|::PreparedWorkerRow],
-        idx: u64
+        index: u64
     )
         requires em_m.length == 40u64
             && em_b.length == 20u64
@@ -561,20 +561,20 @@ public machine test_large_native_execution_scope()
             && ret_in.length == 20u64
             && hw_in.length == 20u64
             && wk_in.length == 20u64
-            && idx <= 40u64
-        terminates by 40u64 - idx {
-        transition idx < 40u64 {
+            && index <= 40u64
+        terminates by 40u64 - index {
+        transition index < 40u64 {
             false -> {},
             true -> {
-                em_m[idx] = 100u64 + idx;
-                match idx < 20u64 {
+                em_m[index] = 100u64 + index;
+                match index < 20u64 {
                     true -> {
-                        let rev: u64 = 19u64 - idx;
-                        em_b[idx] = 200u64 + idx;
-                        dir_in[idx] = 100u64 + idx;
-                        ret_in[idx] = |nes|::AssemblyCallingPlan { machine_id: 100u64 + rev, call_plan_id: 5000u64 + rev };
-                        hw_in[idx] = |nes|::AssemblyHardwareEntryPlan { machine_id: 100u64 + rev, entry_kind: 6000u64 + rev };
-                        wk_in[idx] = |nes|::PreparedWorkerRow {
+                        let rev: u64 = 19u64 - index;
+                        em_b[index] = 200u64 + index;
+                        dir_in[index] = 100u64 + index;
+                        ret_in[index] = |nes|::AssemblyCallingPlan { machine_id: 100u64 + rev, call_plan_id: 5000u64 + rev };
+                        hw_in[index] = |nes|::AssemblyHardwareEntryPlan { machine_id: 100u64 + rev, entry_kind: 6000u64 + rev };
+                        wk_in[index] = |nes|::PreparedWorkerRow {
                             artifact_id: 9001u64,
                             preparation_boundary: 200u64 + rev,
                             entry_machine: 100u64 + rev,
@@ -583,7 +583,7 @@ public machine test_large_native_execution_scope()
                     },
                     false -> {}
                 };
-                fill_reach_tables(em_m, em_b, dir_in, ret_in, hw_in, wk_in, idx + 1u64)
+                fill_reach_tables(em_m, em_b, dir_in, ret_in, hw_in, wk_in, index + 1u64)
             }
         }
     }

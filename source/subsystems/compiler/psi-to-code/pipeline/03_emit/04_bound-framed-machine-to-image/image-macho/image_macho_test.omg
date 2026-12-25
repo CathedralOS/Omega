@@ -81,67 +81,67 @@ machine assert_true(
 }
 
 machine bytes_eq(
-    a: @[u8],
-    b: @[u8]
+    left_slice: @[u8],
+    bytes: @[u8]
 ) -> bool8
     reaches none {
-    match a.length == b.length {
-        true -> cmp(a, b, 0u64),
+    match left_slice.length == bytes.length {
+        true -> cmp(left_slice, bytes, 0u64),
         false -> false
     }
 
     machine cmp(
-        a: @[u8],
-        b: @[u8],
-        i: u64
+        left_slice: @[u8],
+        bytes: @[u8],
+        index: u64
     ) -> bool8
-        requires a.length == b.length && i <= a.length
+        requires left_slice.length == bytes.length && index <= left_slice.length
         reaches none
-        terminates by a.length - i {
+        terminates by left_slice.length - index {
         transition {
-            i >= a.length -> true,
-            a[i] != b[i] -> false,
-            _ -> cmp(a, b, i + 1u64)
+            index >= left_slice.length -> true,
+            left_slice[index] != bytes[index] -> false,
+            _ -> cmp(left_slice, bytes, index + 1u64)
         }
     }
 }
 
 machine write_le_u32(
-    dst: @mutable [u8],
-    off: u64,
-    v: u32
+    destination: @mutable [u8],
+    offset: u64,
+    value: u32
 )
-    requires dst.length >= 4u64 && off <= dst.length - 4u64
+    requires destination.length >= 4u64 && offset <= destination.length - 4u64
     reaches none {
-    let b: [u8; 4] = |cb|::u32_to_le_bytes(v);
-    dst[off] = b[0];
-    dst[off + 1u64] = b[1];
-    dst[off + 2u64] = b[2];
-    dst[off + 3u64] = b[3];
+    let bytes: [u8; 4] = |cb|::u32_to_le_bytes(value);
+    destination[offset] = bytes[0];
+    destination[offset + 1u64] = bytes[1];
+    destination[offset + 2u64] = bytes[2];
+    destination[offset + 3u64] = bytes[3];
 }
 
 machine copy_slice(
-    src: @[u8],
-    dst: @mutable [u8],
-    off: u64
+    source: @[u8],
+    destination: @mutable [u8],
+    offset: u64
 )
-    requires src.length <= dst.length && off <= dst.length - src.length
+    requires source.length <= destination.length && offset <= destination.length - source.length
     reaches none {
-    loop (src, dst, off, 0u64)
+    loop (source, destination, offset, 0u64)
 
     machine loop(
-        src: @[u8],
-        dst: @mutable [u8],
+        source: @[u8],
+        destination: @mutable [u8],
         dst_pos: u64,
-        i: u64
+        index: u64
     )
-        requires i <= src.length && dst_pos <= dst.length
+        requires index <= source.length && dst_pos <= destination.length
         reaches none
-        terminates by src.length - i {
-        transition i < src.length && dst_pos < dst.length {
+        terminates by source.length - index {
+        transition index < source.length && dst_pos < destination.length {
             true -> {
-                dst[dst_pos] = src[i];
-                loop (src, dst, dst_pos + 1u64, i + 1u64)
+                destination[dst_pos] = source[index];
+                loop (source, destination, dst_pos + 1u64, index + 1u64)
             },
             _ -> {}
         }
@@ -190,18 +190,18 @@ public machine test_macho_isa_and_container_plan(
         symtab_size: 0u64,
         strtab_size: 0u64
     };
-    let p1: |mplan|::MachOImagePlan = |mplan|::plan_macho_container(inp1);
-    assert_true(p1.ok && p1.has_dyld_info && p1.has_data_segment && p1.has_data_segment_index && p1.data_segment_index == 2u8);
-    assert_true(p1.command_count == 13u64);
-    assert_true(p1.text_offset < page && p1.data_offset == page);
-    assert_true(p1.text_address == |mplan|::MACHO_EXECUTABLE_BASE + p1.text_offset);
-    assert_true(p1.data_address == |mplan|::MACHO_EXECUTABLE_BASE + page);
-    assert_true(p1.bss_address == |mplan|::MACHO_EXECUTABLE_BASE + page + 8u64);
-    assert_true(p1.data_vm_size == page);
-    assert_true(p1.bind_offset == page * 2u64);
-    assert_true(p1.code_signature_offset == page * 2u64 + 16u64);
-    assert_true(p1.linkedit_vmaddr == |mplan|::MACHO_EXECUTABLE_BASE + page * 2u64);
-    assert_true(p1.linkedit_filesize >= p1.code_signature_size);
+    let second_param: |mplan|::MachOImagePlan = |mplan|::plan_macho_container(inp1);
+    assert_true(second_param.ok && second_param.has_dyld_info && second_param.has_data_segment && second_param.has_data_segment_index && second_param.data_segment_index == 2u8);
+    assert_true(second_param.command_count == 13u64);
+    assert_true(second_param.text_offset < page && second_param.data_offset == page);
+    assert_true(second_param.text_address == |mplan|::MACHO_EXECUTABLE_BASE + second_param.text_offset);
+    assert_true(second_param.data_address == |mplan|::MACHO_EXECUTABLE_BASE + page);
+    assert_true(second_param.bss_address == |mplan|::MACHO_EXECUTABLE_BASE + page + 8u64);
+    assert_true(second_param.data_vm_size == page);
+    assert_true(second_param.bind_offset == page * 2u64);
+    assert_true(second_param.code_signature_offset == page * 2u64 + 16u64);
+    assert_true(second_param.linkedit_vmaddr == |mplan|::MACHO_EXECUTABLE_BASE + page * 2u64);
+    assert_true(second_param.linkedit_filesize >= second_param.code_signature_size);
 
     // Mirrors Rust `rebase_only_image_keeps_distinct_linkedit_offsets`.
     let inp2: |mplan|::MachOPlanInputs = |mplan|::MachOPlanInputs {
@@ -379,14 +379,14 @@ public machine test_macho_rebase_encoding_and_pointer_validation(
         symbol_offset: 4u64,
         addend: 0i64
     };
-    let r1: |mreb|::MachoRebaseResult = |mreb|::build_macho_rebase_info(
+    let second_value: |mreb|::MachoRebaseResult = |mreb|::build_macho_rebase_info(
         @bufs.relocs[0..2],
         0x98u64,
         2u8,
         @mutable bufs.sites[..],
         @mutable bufs.rebase_bytes[..]
     );
-    assert_true(r1.status == |mreb|::REBASE_OK && r1.site_count == 2u64 && r1.byte_len == 9u64);
+    assert_true(second_value.status == |mreb|::REBASE_OK && second_value.site_count == 2u64 && second_value.byte_len == 9u64);
     let golden: [u8; 9] = [
         0x11u8, 0x22u8, 0x08u8, 0x51u8, 0x22u8, 0x90u8, 0x01u8, 0x51u8, 0x00u8
     ];
@@ -456,11 +456,11 @@ public machine test_macho_rebase_encoding_and_pointer_validation(
 
 machine read_le_u32_test(
     bytes: @[u8],
-    off: u64
+    offset: u64
 ) -> u32
-    requires bytes.length >= 4u64 && off <= bytes.length - 4u64
+    requires bytes.length >= 4u64 && offset <= bytes.length - 4u64
     reaches none {
-    |cb|::u32_from_le_bytes(bytes[off], bytes[off + 1u64], bytes[off + 2u64], bytes[off + 3u64])
+    |cb|::u32_from_le_bytes(bytes[offset], bytes[offset + 1u64], bytes[offset + 2u64], bytes[offset + 3u64])
 }
 
 public machine test_macho_load_commands(
@@ -489,9 +489,9 @@ public machine test_macho_load_commands(
     assert_true(read_le_u32_test(@bufs.cmd_buf[..], 20u64) == 0u32);
 
     // Emit full Mach-O header + segments + dynamic + LINKEDIT sequence cleanly.
-    let p0: u64 = |mlc|::write_macho_executable_header(@mutable bufs.cmd_buf[..], 0u64, 10u32, 600u32, |misa|::MACHO_ISA_AARCH64);
-    let p1: u64 = |mlc|::write_macho_pagezero_segment(@mutable bufs.cmd_buf[..], p0);
-    let p2: u64 = |mlc|::write_macho_executable_text_segment(@mutable bufs.cmd_buf[..], p1, 0x400u64, 0x100u64, 0x4000u64, 0x4000u64);
+    let first_param: u64 = |mlc|::write_macho_executable_header(@mutable bufs.cmd_buf[..], 0u64, 10u32, 600u32, |misa|::MACHO_ISA_AARCH64);
+    let second_param: u64 = |mlc|::write_macho_pagezero_segment(@mutable bufs.cmd_buf[..], first_param);
+    let p2: u64 = |mlc|::write_macho_executable_text_segment(@mutable bufs.cmd_buf[..], second_param, 0x400u64, 0x100u64, 0x4000u64, 0x4000u64);
     let p3: u64 = |mlc|::write_macho_executable_data_segment(@mutable bufs.cmd_buf[..], p2, 0x4000u64, 16u64, 0x100004010u64, 8u64, 0x4000u64, 8u64);
     assert_true(p3 == 488u64);
     let p4: u64 = |mlc|::write_macho_linkedit_segment(@mutable bufs.cmd_buf[..], p3, 0x100008000u64, 0x8000u64, 0x4000u64, 0x4000u64);
@@ -535,14 +535,14 @@ public machine test_macho_export_trie_encode_and_validate(
     );
     assert_true(enc.status == |mexp|::EXPORT_OK && enc.bytes_written > 0u64 && enc.bytes_written < 512u64);
 
-    let val: |mexp|::ExportValidateResult = |mexp|::validate_export_trie_structure(
+    let value: |mexp|::ExportValidateResult = |mexp|::validate_export_trie_structure(
         @bufs.trie_buf[0..enc.bytes_written],
         @mutable bufs.trie.visited[..],
         @mutable bufs.trie.stack[..],
         @mutable bufs.trie.extents[..],
         @mutable bufs.trie.first_bytes[..]
     );
-    assert_true(val.status == |mexp|::EXPORT_OK && val.terminal_count == 3u64);
+    assert_true(value.status == |mexp|::EXPORT_OK && value.terminal_count == 3u64);
 
     // Trailing unreachable byte must be rejected.
     bufs.trie_buf[enc.bytes_written] = 0u8;
@@ -704,9 +704,9 @@ public machine test_macho_loader_fixups_validation(
     let sig_off: u32 = 700u32;
     let sizeofcmds: u32 = 72u32 + 152u32 + 152u32 + 72u32 + 56u32 + 48u32 + 16u32;
 
-    let p0: u64 = |mlc|::write_macho_executable_header(@mutable bufs.fixup_img[..], 0u64, 7u32, sizeofcmds, |misa|::MACHO_ISA_AARCH64);
-    let p1: u64 = |mlc|::write_macho_pagezero_segment(@mutable bufs.fixup_img[..], p0);
-    let p2: u64 = |mlc|::write_macho_executable_text_segment(@mutable bufs.fixup_img[..], p1, 0x260u64, 16u64, 0x4000u64, 0x4000u64);
+    let first_param: u64 = |mlc|::write_macho_executable_header(@mutable bufs.fixup_img[..], 0u64, 7u32, sizeofcmds, |misa|::MACHO_ISA_AARCH64);
+    let second_param: u64 = |mlc|::write_macho_pagezero_segment(@mutable bufs.fixup_img[..], first_param);
+    let p2: u64 = |mlc|::write_macho_executable_text_segment(@mutable bufs.fixup_img[..], second_param, 0x260u64, 16u64, 0x4000u64, 0x4000u64);
     let p3: u64 = |mlc|::write_macho_executable_data_segment(@mutable bufs.fixup_img[..], p2, 0x4000u64, 16u64, 0u64, 0u64, 0x4000u64, 8u64);
     let p4: u64 = |mlc|::write_macho_linkedit_segment(@mutable bufs.fixup_img[..], p3, 0x100008000u64, reb_off as u64, 256u64, 0x4000u64);
     let meta: |mlc|::MachoDylibMeta = |mlc|::macho_dylib_meta_for_install_name(|runtime_imports|::darwin_runtime(), libsys);
@@ -1470,15 +1470,15 @@ public machine test_arm64_16k_code_signature_and_emission(
     assert_true(bytes_eq(@bufs.arm64_out[dy_id.start..dy_id_end], dylib_ident));
 
     machine zero_slice(
-        dst: @mutable [u8],
-        i: u64
+        destination: @mutable [u8],
+        index: u64
     )
-        requires i <= dst.length
-        terminates by dst.length - i {
-        transition i < dst.length {
+        requires index <= destination.length
+        terminates by destination.length - index {
+        transition index < destination.length {
             true -> {
-                dst[i] = 0u8;
-                zero_slice(dst, i + 1u64)
+                destination[index] = 0u8;
+                zero_slice(destination, index + 1u64)
             },
             _ -> {}
         }
@@ -1508,14 +1508,14 @@ public machine test_macho_export_trie_exact_buffer_sizes(
     );
     assert_true(enc.status == |mexp|::EXPORT_OK && enc.bytes_written > 512u64 && enc.bytes_written <= 4096u64);
 
-    let val: |mexp|::ExportValidateResult = |mexp|::validate_export_trie_structure(
+    let value: |mexp|::ExportValidateResult = |mexp|::validate_export_trie_structure(
         @big_trie[0..enc.bytes_written],
         @mutable bufs.trie.visited[..],
         @mutable bufs.trie.stack[..],
         @mutable bufs.trie.extents[..],
         @mutable bufs.trie.first_bytes[..]
     );
-    assert_true(val.status == |mexp|::EXPORT_OK && val.terminal_count == 24u64);
+    assert_true(value.status == |mexp|::EXPORT_OK && value.terminal_count == 24u64);
 
     // Exact-fit output buffer must succeed and pass structure validation without sentinel collision.
     let exact_len: u64 = enc.bytes_written;
@@ -1566,24 +1566,24 @@ public machine test_macho_export_trie_exact_buffer_sizes(
     machine fill_entries(
         pool: @mutable [u8],
         entries: @mutable [|mexp|::ExportEntry],
-        idx: u64
+        index: u64
     )
-        requires pool.length == 384u64 && entries.length == 24u64 && idx <= 24u64
-        terminates by 24u64 - idx {
-        transition idx < 24u64 {
+        requires pool.length == 384u64 && entries.length == 24u64 && index <= 24u64
+        terminates by 24u64 - index {
+        transition index < 24u64 {
             true -> {
-                let base: u64 = idx * 16u64;
+                let base: u64 = index * 16u64;
                 copy_slice("_sym_00_export", pool, base);
-                let hi: u8 = (65u64 + (idx / 10u64)) as u8;
-                let lo: u8 = (48u64 + (idx % 10u64)) as u8;
+                let hi: u8 = (65u64 + (index / 10u64)) as u8;
+                let lo: u8 = (48u64 + (index % 10u64)) as u8;
                 pool[base + 5u64] = hi;
                 pool[base + 6u64] = lo;
-                entries[idx] = |mexp|::ExportEntry {
+                entries[index] = |mexp|::ExportEntry {
                     name_start: base,
                     name_len: 14u64,
-                    address: 0x4000u64 + idx * 16u64
+                    address: 0x4000u64 + index * 16u64
                 };
-                fill_entries(pool, entries, idx + 1u64)
+                fill_entries(pool, entries, index + 1u64)
             },
             _ -> {}
         }
@@ -2381,15 +2381,15 @@ public machine test_macho_large_rebase_and_export_heapsorts(
     assert_true(val48.status == |mexp|::EXPORT_OK && val48.terminal_count == 48u64);
 
     machine fill_rev_relocs(
-        dst: @mutable [|mreb|::RelocationInput],
-        idx: u64
+        destination: @mutable [|mreb|::RelocationInput],
+        index: u64
     )
-        requires dst.length == 48u64 && idx <= 48u64
-        terminates by 48u64 - idx {
-        match idx < 48u64 {
+        requires destination.length == 48u64 && index <= 48u64
+        terminates by 48u64 - index {
+        match index < 48u64 {
             true -> {
-                let rev: u64 = 47u64 - idx;
-                dst[idx] = |mreb|::RelocationInput {
+                let rev: u64 = 47u64 - index;
+                destination[index] = |mreb|::RelocationInput {
                     kind: |mreb|::RELOC_ABSOLUTE64,
                     section: |mreb|::SECTION_DATA,
                     offset: rev * 8u64,
@@ -2399,23 +2399,23 @@ public machine test_macho_large_rebase_and_export_heapsorts(
                     symbol_offset: 4u64,
                     addend: 0i64
                 };
-                fill_rev_relocs(dst, idx + 1u64)
+                fill_rev_relocs(destination, index + 1u64)
             },
             false -> {}
         }
     }
 
     machine verify_sorted_sites(
-        src: @[|mreb|::MachoRebaseSite],
-        idx: u64
+        source: @[|mreb|::MachoRebaseSite],
+        index: u64
     )
-        requires src.length == 48u64 && idx <= 48u64
-        terminates by 48u64 - idx
+        requires source.length == 48u64 && index <= 48u64
+        terminates by 48u64 - index
         crashes? Trap {
-        match idx < 48u64 {
+        match index < 48u64 {
             true -> {
-                assert_true(src[idx].offset == idx * 8u64);
-                verify_sorted_sites(src, idx + 1u64)
+                assert_true(source[index].offset == index * 8u64);
+                verify_sorted_sites(source, index + 1u64)
             },
             false -> {}
         }
@@ -2423,21 +2423,21 @@ public machine test_macho_large_rebase_and_export_heapsorts(
 
     machine fill_rev_exports(
         pool: @mutable [u8],
-        dst: @mutable [|mexp|::ExportEntry],
-        idx: u64
+        destination: @mutable [|mexp|::ExportEntry],
+        index: u64
     )
-        requires pool.length == 64u64 && dst.length == 48u64 && idx <= 48u64
-        terminates by 48u64 - idx {
-        match idx < 48u64 {
+        requires pool.length == 64u64 && destination.length == 48u64 && index <= 48u64
+        terminates by 48u64 - index {
+        match index < 48u64 {
             true -> {
-                let rev: u64 = 47u64 - idx;
-                pool[idx] = (65u64 + rev) as u8;
-                dst[idx] = |mexp|::ExportEntry {
-                    name_start: idx,
+                let rev: u64 = 47u64 - index;
+                pool[index] = (65u64 + rev) as u8;
+                destination[index] = |mexp|::ExportEntry {
+                    name_start: index,
                     name_len: 1u64,
                     address: 0x1000u64 + rev * 8u64
                 };
-                fill_rev_exports(pool, dst, idx + 1u64)
+                fill_rev_exports(pool, destination, index + 1u64)
             },
             false -> {}
         }
@@ -2608,28 +2608,28 @@ public machine test_macho_export_trie_shared_prefixes_and_storage(
 
     machine fill_220_exports(
         pool: @mutable [u8],
-        dst: @mutable [|mexp|::ExportEntry],
-        idx: u64
+        destination: @mutable [|mexp|::ExportEntry],
+        index: u64
     )
-        requires pool.length == 1320u64 && dst.length == 220u64 && idx <= 220u64
-        terminates by 220u64 - idx {
-        match idx < 220u64 {
+        requires pool.length == 1320u64 && destination.length == 220u64 && index <= 220u64
+        terminates by 220u64 - index {
+        match index < 220u64 {
             true -> {
                 // Reverse order to exercise edge & extent heapsorts.
-                let rev: u64 = 219u64 - idx;
-                let base: u64 = idx * 6u64;
+                let rev: u64 = 219u64 - index;
+                let base: u64 = index * 6u64;
                 pool[base] = (65u64 + (rev / 26u64)) as u8;
                 pool[base + 1u64] = (65u64 + (rev % 26u64)) as u8;
                 pool[base + 2u64] = 48u8;
                 pool[base + 3u64] = 49u8;
                 pool[base + 4u64] = 50u8;
                 pool[base + 5u64] = 51u8;
-                dst[idx] = |mexp|::ExportEntry {
+                destination[index] = |mexp|::ExportEntry {
                     name_start: base,
                     name_len: 6u64,
                     address: 0x1000u64 + rev * 16u64
                 };
-                fill_220_exports(pool, dst, idx + 1u64)
+                fill_220_exports(pool, destination, index + 1u64)
             },
             false -> {}
         }
@@ -2782,19 +2782,19 @@ public machine test_macho_lifted_4096_path_install_and_ident_caps(
     ) == |mmap|::MAP_ERR_INVALID);
 
     machine fill_ascii_path(
-        dst: @mutable [u8],
-        idx: u64
+        destination: @mutable [u8],
+        index: u64
     )
-        requires dst.length == 4200u64 && idx <= 4200u64
-        terminates by 4200u64 - idx {
-        transition idx < 4200u64 {
+        requires destination.length == 4200u64 && index <= 4200u64
+        terminates by 4200u64 - index {
+        transition index < 4200u64 {
             false -> {},
             true -> {
-                dst[idx] = match idx == 0u64 {
+                destination[index] = match index == 0u64 {
                     true -> 47u8,
                     false -> 97u8
                 };
-                fill_ascii_path(dst, idx + 1u64)
+                fill_ascii_path(destination, index + 1u64)
             }
         }
     }

@@ -46,20 +46,20 @@ machine test_const(
     arena: @mutable |se|::ExprArena,
     value: u64
 ) -> |se|::ExprRef {
-    mutable cnt: u64 = arena.count;
-    let res: |se|::ExprRef = |se|::expr_constant_slice(@mutable arena.nodes[..], @mutable cnt, value);
-    arena.count = cnt;
-    res
+    mutable item_count: u64 = arena.count;
+    let outcome: |se|::ExprRef = |se|::expr_constant_slice(@mutable arena.nodes[..], @mutable item_count, value);
+    arena.count = item_count;
+    outcome
 }
 
 machine test_param(
     arena: @mutable |se|::ExprArena,
     place_id: u64
 ) -> |se|::ExprRef {
-    mutable cnt: u64 = arena.count;
-    let res: |se|::ExprRef = |se|::expr_parameter_slice(@mutable arena.nodes[..], @mutable cnt, place_id);
-    arena.count = cnt;
-    res
+    mutable item_count: u64 = arena.count;
+    let outcome: |se|::ExprRef = |se|::expr_parameter_slice(@mutable arena.nodes[..], @mutable item_count, place_id);
+    arena.count = item_count;
+    outcome
 }
 
 machine test_root(
@@ -67,10 +67,10 @@ machine test_root(
     boundary_kind: u64,
     provenance_instr: u64
 ) -> |se|::ExprRef {
-    mutable cnt: u64 = arena.count;
-    let res: |se|::ExprRef = |se|::expr_root_boundary_slice(@mutable arena.nodes[..], @mutable cnt, boundary_kind, provenance_instr);
-    arena.count = cnt;
-    res
+    mutable item_count: u64 = arena.count;
+    let outcome: |se|::ExprRef = |se|::expr_root_boundary_slice(@mutable arena.nodes[..], @mutable item_count, boundary_kind, provenance_instr);
+    arena.count = item_count;
+    outcome
 }
 
 machine test_load(
@@ -79,22 +79,22 @@ machine test_load(
     bytes: u64,
     provenance_instr: u64
 ) -> |se|::ExprRef {
-    mutable cnt: u64 = arena.count;
-    let res: |se|::ExprRef = |se|::expr_load_slice(@mutable arena.nodes[..], @mutable cnt, address_id, bytes, provenance_instr);
-    arena.count = cnt;
-    res
+    mutable item_count: u64 = arena.count;
+    let outcome: |se|::ExprRef = |se|::expr_load_slice(@mutable arena.nodes[..], @mutable item_count, address_id, bytes, provenance_instr);
+    arena.count = item_count;
+    outcome
 }
 
 machine test_bin(
     arena: @mutable |se|::ExprArena,
-    op: u64,
+    operation: u64,
     left_id: u64,
     right_id: u64
 ) -> |se|::ExprRef {
-    mutable cnt: u64 = arena.count;
-    let res: |se|::ExprRef = |se|::expr_binary_slice(@mutable arena.nodes[..], @mutable cnt, op, left_id, right_id);
-    arena.count = cnt;
-    res
+    mutable item_count: u64 = arena.count;
+    let outcome: |se|::ExprRef = |se|::expr_binary_slice(@mutable arena.nodes[..], @mutable item_count, operation, left_id, right_id);
+    arena.count = item_count;
+    outcome
 }
 
 machine test_offset(
@@ -102,10 +102,10 @@ machine test_offset(
     base_id: u64,
     offset: u64
 ) -> |se|::ExprRef {
-    mutable cnt: u64 = arena.count;
-    let res: |se|::ExprRef = |se|::expr_offset_slice(@mutable arena.nodes[..], @mutable cnt, base_id, offset);
-    arena.count = cnt;
-    res
+    mutable item_count: u64 = arena.count;
+    let outcome: |se|::ExprRef = |se|::expr_offset_slice(@mutable arena.nodes[..], @mutable item_count, base_id, offset);
+    arena.count = item_count;
+    outcome
 }
 
 machine test_eq(
@@ -136,11 +136,11 @@ public machine test_expression_folding_canonicalization_and_identities()
     require_true(sum_node.imm_or_id == 42);
 
     // Commutative canonicalization & associative folding: (8 + param(1)) + 16 == param(1) + 24.
-    let p1: |se|::ExprRef = test_param(@mutable arena, 1);
+    let second_param: |se|::ExprRef = test_param(@mutable arena, 1);
     let c8: |se|::ExprRef = test_const(@mutable arena, 8);
-    let lhs: |se|::ExprRef = test_bin(@mutable arena, |se|::BIN_ADD, c8.node_id, p1.node_id);
+    let lhs: |se|::ExprRef = test_bin(@mutable arena, |se|::BIN_ADD, c8.node_id, second_param.node_id);
     let full: |se|::ExprRef = test_offset(@mutable arena, lhs.node_id, 16);
-    let direct: |se|::ExprRef = test_offset(@mutable arena, p1.node_id, 24);
+    let direct: |se|::ExprRef = test_offset(@mutable arena, second_param.node_id, 24);
     require_true(full.status == |se|::EXPR_OK && direct.status == |se|::EXPR_OK);
     require_true(test_eq(@arena, full.node_id, direct.node_id, |se|::MAX_EQ_DEPTH));
 
@@ -148,12 +148,12 @@ public machine test_expression_folding_canonicalization_and_identities()
     let c0: |se|::ExprRef = test_const(@mutable arena, 0);
     let c1: |se|::ExprRef = test_const(@mutable arena, 1);
     let cmax: |se|::ExprRef = test_const(@mutable arena, |se|::U64_MAX_VAL);
-    require_true(test_bin(@mutable arena, |se|::BIN_ADD, p1.node_id, c0.node_id).node_id == p1.node_id);
-    require_true(test_bin(@mutable arena, |se|::BIN_MUL, p1.node_id, c1.node_id).node_id == p1.node_id);
-    require_true(test_bin(@mutable arena, |se|::BIN_AND, p1.node_id, cmax.node_id).node_id == p1.node_id);
+    require_true(test_bin(@mutable arena, |se|::BIN_ADD, second_param.node_id, c0.node_id).node_id == second_param.node_id);
+    require_true(test_bin(@mutable arena, |se|::BIN_MUL, second_param.node_id, c1.node_id).node_id == second_param.node_id);
+    require_true(test_bin(@mutable arena, |se|::BIN_AND, second_param.node_id, cmax.node_id).node_id == second_param.node_id);
 
     // Multiply by power-of-two (8) rewrites to left shift by 3.
-    let shl_mul: |se|::ExprRef = test_bin(@mutable arena, |se|::BIN_MUL, p1.node_id, c8.node_id);
+    let shl_mul: |se|::ExprRef = test_bin(@mutable arena, |se|::BIN_MUL, second_param.node_id, c8.node_id);
     require_true(shl_mul.status == |se|::EXPR_OK);
     let snode: |se|::ExprNode = test_get_node(@arena, shl_mul.node_id);
     require_true(snode.kind == |se|::WORD_BINARY && snode.op == |se|::BIN_LEFT);
@@ -168,14 +168,14 @@ public machine test_provenance_insensitive_eq_and_unique_operand()
     mutable arena: |se|::ExprArena;
 
     // Two RootBoundary nodes with different instruction provenance compare equal.
-    let r1: |se|::ExprRef = test_root(@mutable arena, |se|::ROOT_ACTIVATION_BASE, 100);
+    let second_value: |se|::ExprRef = test_root(@mutable arena, |se|::ROOT_ACTIVATION_BASE, 100);
     let r2: |se|::ExprRef = test_root(@mutable arena, |se|::ROOT_ACTIVATION_BASE, 200);
     let r3: |se|::ExprRef = test_root(@mutable arena, |se|::ROOT_RETAINED_START, 100);
-    require_true(test_eq(@arena, r1.node_id, r2.node_id, |se|::MAX_EQ_DEPTH));
-    require_true(!test_eq(@arena, r1.node_id, r3.node_id, |se|::MAX_EQ_DEPTH));
+    require_true(test_eq(@arena, second_value.node_id, r2.node_id, |se|::MAX_EQ_DEPTH));
+    require_true(!test_eq(@arena, second_value.node_id, r3.node_id, |se|::MAX_EQ_DEPTH));
 
     // Loads with same address & width but different instruction provenance compare equal; width mismatch compares false.
-    let l1: |se|::ExprRef = test_load(@mutable arena, r1.node_id, 8, 501);
+    let l1: |se|::ExprRef = test_load(@mutable arena, second_value.node_id, 8, 501);
     let l2: |se|::ExprRef = test_load(@mutable arena, r2.node_id, 8, 502);
     let l3: |se|::ExprRef = test_load(@mutable arena, r2.node_id, 4, 502);
     require_true(test_eq(@arena, l1.node_id, l2.node_id, |se|::MAX_EQ_DEPTH));
@@ -255,14 +255,14 @@ machine build_load_chain_slice(
 
 machine init_unbounded_operands(
     ops: @mutable [|se|::InstrOperand],
-    i: u64
+    index: u64
 )
-    requires ops.length == 20u64 && i <= 20u64
-    terminates by 20u64 - i {
-    transition i < 20u64 {
+    requires ops.length == 20u64 && index <= 20u64
+    terminates by 20u64 - index {
+    transition index < 20u64 {
         true -> {
-            ops[i] = |se|::InstrOperand { operand_index: i, virtual_register: 100u64 + i };
-            init_unbounded_operands(ops, i + 1u64)
+            ops[index] = |se|::InstrOperand { operand_index: index, virtual_register: 100u64 + index };
+            init_unbounded_operands(ops, index + 1u64)
         },
         _ -> {}
     }
@@ -276,12 +276,12 @@ public machine test_unbounded_selected_expressions_slices()
     mutable nodes: [|se|::ExprNode; 96];
     mutable count: u64 = 0u64;
 
-    let r1: |se|::ExprRef = |se|::expr_root_boundary_slice(@mutable nodes[..], @mutable count, |se|::ROOT_ACTIVATION_BASE, 10u64);
+    let second_value: |se|::ExprRef = |se|::expr_root_boundary_slice(@mutable nodes[..], @mutable count, |se|::ROOT_ACTIVATION_BASE, 10u64);
     let r2: |se|::ExprRef = |se|::expr_root_boundary_slice(@mutable nodes[..], @mutable count, |se|::ROOT_ACTIVATION_BASE, 20u64);
     let r3: |se|::ExprRef = |se|::expr_root_boundary_slice(@mutable nodes[..], @mutable count, |se|::ROOT_RETAINED_START, 30u64);
-    require_true(r1.status == |se|::EXPR_OK && r2.status == |se|::EXPR_OK && r3.status == |se|::EXPR_OK);
+    require_true(second_value.status == |se|::EXPR_OK && r2.status == |se|::EXPR_OK && r3.status == |se|::EXPR_OK);
 
-    let chain_a: |se|::ExprRef = build_load_chain_slice(@mutable nodes[..], @mutable count, r1.node_id, 24u64, 100u64);
+    let chain_a: |se|::ExprRef = build_load_chain_slice(@mutable nodes[..], @mutable count, second_value.node_id, 24u64, 100u64);
     let chain_b: |se|::ExprRef = build_load_chain_slice(@mutable nodes[..], @mutable count, r2.node_id, 24u64, 200u64);
     let chain_c: |se|::ExprRef = build_load_chain_slice(@mutable nodes[..], @mutable count, r3.node_id, 24u64, 300u64);
     require_true(chain_a.status == |se|::EXPR_OK && chain_b.status == |se|::EXPR_OK && chain_c.status == |se|::EXPR_OK);
@@ -339,10 +339,10 @@ public machine test_unbounded_selected_expressions_slices()
     ));
 
     // Associative folding and offset builders operating above node index 75 (> MAX_NODES=32).
-    let p: |se|::ExprRef = |se|::expr_parameter_slice(@mutable nodes[..], @mutable count, 7u64);
-    let o1: |se|::ExprRef = |se|::expr_offset_slice(@mutable nodes[..], @mutable count, p.node_id, 10u64);
+    let position: |se|::ExprRef = |se|::expr_parameter_slice(@mutable nodes[..], @mutable count, 7u64);
+    let o1: |se|::ExprRef = |se|::expr_offset_slice(@mutable nodes[..], @mutable count, position.node_id, 10u64);
     let o2: |se|::ExprRef = |se|::expr_offset_slice(@mutable nodes[..], @mutable count, o1.node_id, 20u64);
-    let direct: |se|::ExprRef = |se|::expr_offset_slice(@mutable nodes[..], @mutable count, p.node_id, 30u64);
+    let direct: |se|::ExprRef = |se|::expr_offset_slice(@mutable nodes[..], @mutable count, position.node_id, 30u64);
     require_true(o2.status == |se|::EXPR_OK && direct.status == |se|::EXPR_OK);
     require_true(|se|::expr_eq_slice(
         @nodes[..],
@@ -358,7 +358,7 @@ public machine test_unbounded_selected_expressions_slices()
 
     // Atomic rollback when only 1 slot remains in caller slice.
     mutable tight_count: u64 = 95u64;
-    let r_full: |se|::ExprRef = |se|::expr_offset_slice(@mutable nodes[..], @mutable tight_count, p.node_id, 5u64);
+    let r_full: |se|::ExprRef = |se|::expr_offset_slice(@mutable nodes[..], @mutable tight_count, position.node_id, 5u64);
     require_true(r_full.status == |se|::ERR_ARENA_FULL && tight_count == 95u64);
 
     // Unbounded lookup_unique_operand_slice over 20 operands (> MAX_OPERANDS=8).
@@ -382,9 +382,9 @@ machine verify_pow2_mul_shifts_loop(
         false -> {},
         true -> {
             mutable arena: |se|::ExprArena;
-            let p0: |se|::ExprRef = test_param(@mutable arena, 0u64);
-            let k: |se|::ExprRef = test_const(@mutable arena, 1u64 << shift);
-            let mul_ref: |se|::ExprRef = test_bin(@mutable arena, |se|::BIN_MUL, p0.node_id, k.node_id);
+            let first_param: |se|::ExprRef = test_param(@mutable arena, 0u64);
+            let key: |se|::ExprRef = test_const(@mutable arena, 1u64 << shift);
+            let mul_ref: |se|::ExprRef = test_bin(@mutable arena, |se|::BIN_MUL, first_param.node_id, key.node_id);
             require_true(mul_ref.status == |se|::EXPR_OK);
             let node: |se|::ExprNode = test_get_node(@arena, mul_ref.node_id);
             let shift_node: |se|::ExprNode = test_get_node(@arena, node.right);
@@ -427,10 +427,10 @@ public machine test_selected_expressions_depth16_modular_folding_and_zero_leak()
     reaches none {
     // 1. Depth-16 right-leaning binary tree requires worklist stack height 17 (`MAX_EQ_DEPTH + 1`).
     mutable depth_arena: |se|::ExprArena;
-    let p0: |se|::ExprRef = test_param(@mutable depth_arena, 0u64);
-    let p1: |se|::ExprRef = test_param(@mutable depth_arena, 1u64);
-    require_true(p0.status == |se|::EXPR_OK && p1.status == |se|::EXPR_OK);
-    let deep_a: |se|::ExprRef = build_binary_right_spine(@mutable depth_arena, p0.node_id, p0.node_id, 16u64);
+    let first_param: |se|::ExprRef = test_param(@mutable depth_arena, 0u64);
+    let second_param: |se|::ExprRef = test_param(@mutable depth_arena, 1u64);
+    require_true(first_param.status == |se|::EXPR_OK && second_param.status == |se|::EXPR_OK);
+    let deep_a: |se|::ExprRef = build_binary_right_spine(@mutable depth_arena, first_param.node_id, first_param.node_id, 16u64);
     require_true(deep_a.status == |se|::EXPR_OK);
     require_true(test_eq(@depth_arena, deep_a.node_id, deep_a.node_id, |se|::MAX_EQ_DEPTH));
     // Negative twin: depth budget 15 cannot traverse a depth-16 binary spine.

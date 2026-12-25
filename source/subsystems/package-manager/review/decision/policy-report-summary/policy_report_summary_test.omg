@@ -246,16 +246,16 @@ public machine test_unsafe_edges_and_target_selection(
 machine init_256_targets_loop(
     requested: @mutable [u64],
     accepted: @mutable [u64],
-    idx: u64
+    index: u64
 )
-    requires requested.length == 256u64 && accepted.length == 256u64 && idx <= 256u64
-    terminates by 256u64 - idx {
-    transition idx < 256u64 {
+    requires requested.length == 256u64 && accepted.length == 256u64 && index <= 256u64
+    terminates by 256u64 - index {
+    transition index < 256u64 {
         false -> {},
         true -> {
-            accepted[idx] = idx * 4u64 + 10u64;
-            requested[idx] = (255u64 - idx) * 4u64 + 10u64;
-            init_256_targets_loop(requested, accepted, idx + 1u64)
+            accepted[index] = index * 4u64 + 10u64;
+            requested[index] = (255u64 - index) * 4u64 + 10u64;
+            init_256_targets_loop(requested, accepted, index + 1u64)
         }
     }
 }

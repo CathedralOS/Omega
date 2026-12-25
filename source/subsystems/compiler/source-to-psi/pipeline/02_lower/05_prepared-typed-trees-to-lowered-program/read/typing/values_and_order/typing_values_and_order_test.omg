@@ -365,8 +365,8 @@ public machine test_scalar_type_and_type_qualification()
     ];
     let open_widths: [|vt|::OpenWidthEntry; 1] = [|vt|::OpenWidthEntry { identity: 77u64, owner: 8u64, value: 24u64 }];
 
-    let r1: |vt|::ScalarResult = |vt|::scalar_type(@refs[..], @arg_pool[..], @symbols[..], @const_scope[..], @open_widths[..], 1u64);
-    assert_true(r1.status == |vt|::STATUS_OK_VALUE && r1.is_signed && r1.owner == 5u64 && r1.value == 16u64);
+    let second_value: |vt|::ScalarResult = |vt|::scalar_type(@refs[..], @arg_pool[..], @symbols[..], @const_scope[..], @open_widths[..], 1u64);
+    assert_true(second_value.status == |vt|::STATUS_OK_VALUE && second_value.is_signed && second_value.owner == 5u64 && second_value.value == 16u64);
     let r2: |vt|::ScalarResult = |vt|::scalar_type(@refs[..], @arg_pool[..], @symbols[..], @const_scope[..], @open_widths[..], 3u64);
     assert_true(r2.status == |vt|::STATUS_OK_VALUE && r2.owner == 8u64 && r2.value == 24u64);
     let r3: |vt|::ScalarResult = |vt|::scalar_type(@refs[..], @arg_pool[..], @symbols[..], @const_scope[..], @open_widths[..], 4u64);
@@ -750,19 +750,19 @@ public machine test_storage_carrier_into_beyond_16_hops()
     assert_true(cyc_res.status == |vt|::STATUS_FOREIGN_IDENTITY);
 
     machine fill_constrained_chain(
-        buf: @mutable [|vt|::TypeRefRow],
-        idx: u64,
+        buffer: @mutable [|vt|::TypeRefRow],
+        index: u64,
         count: u64
     )
-        requires idx >= 1u64 && idx <= count && count <= buf.length
-        terminates by count - idx {
-        transition idx == count {
+        requires index >= 1u64 && index <= count && count <= buffer.length
+        terminates by count - index {
+        transition index == count {
             true -> {},
             false -> {
-                buf[idx] = |vt|::TypeRefRow {
+                buffer[index] = |vt|::TypeRefRow {
                     kind: |vt|::REF_CONSTRAINED,
                     symbol: 0u64,
-                    base_type: idx - 1u64,
+                    base_type: index - 1u64,
                     lifetime_arg_count: 0u64,
                     arg_start: 0u64,
                     arg_len: 0u64,
@@ -772,23 +772,23 @@ public machine test_storage_carrier_into_beyond_16_hops()
                     contract_prepared: false,
                     const_identity: 0u64
                 };
-                fill_constrained_chain(buf, idx + 1u64, count)
+                fill_constrained_chain(buffer, index + 1u64, count)
             }
         }
     }
 
     machine fill_bool_true_vt(
-        buf: @mutable [bool8],
-        idx: u64,
+        buffer: @mutable [bool8],
+        index: u64,
         count: u64
     )
-        requires idx <= count && count <= buf.length
-        terminates by count - idx {
-        transition idx == count {
+        requires index <= count && count <= buffer.length
+        terminates by count - index {
+        transition index == count {
             true -> {},
             false -> {
-                buf[idx] = true;
-                fill_bool_true_vt(buf, idx + 1u64, count)
+                buffer[index] = true;
+                fill_bool_true_vt(buffer, index + 1u64, count)
             }
         }
     }

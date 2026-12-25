@@ -309,8 +309,8 @@ public machine test_fnv1a_vectors_and_framing(
     mutable h_emp: |fnv|::Fnv1a = |fnv|::fnv1a_new();
     |fnv|::fnv1a_bytes(@mutable h_emp, @empty_buf[0..0]);
     require_true(|fnv|::fnv1a_finish(h_emp) == |fnv|::FNV1A_OFFSET_BASIS);
-    let r: |cb|::WriteResult = |cb|::write_u64(@mutable bufs.buf[..], 0, |fnv|::fnv1a_finish(h_foo));
-    require_true(r.ok);
+    let range_value: |cb|::WriteResult = |cb|::write_u64(@mutable bufs.buf[..], 0, |fnv|::fnv1a_finish(h_foo));
+    require_true(range_value.ok);
 }
 
 public machine test_domain_digest_encoder_blake3_and_framing(
@@ -369,9 +369,9 @@ public machine test_sha1_checked_fips_vectors_and_shambles_collision(
     let empty_buf: [u8; 1] = [0u8];
     |sha1|::sha1_init(@mutable bufs.sha);
     |sha1|::sha1_update(@mutable bufs.sha, @empty_buf[0..0]);
-    let r0: |sha1|::Sha1Result = |sha1|::sha1_try_finalize(@mutable bufs.sha);
-    require_true(!r0.has_collision);
-    let h0: |dde|::HexEncodeResult = |dde|::hex_encode(@r0.digest[..], @mutable bufs.hex_out[..]);
+    let first_value: |sha1|::Sha1Result = |sha1|::sha1_try_finalize(@mutable bufs.sha);
+    require_true(!first_value.has_collision);
+    let h0: |dde|::HexEncodeResult = |dde|::hex_encode(@first_value.digest[..], @mutable bufs.hex_out[..]);
     let exp0: [u8; 40] = "da39a3ee5e6b4b0d3255bfef95601890afd80709";
     require_true(h0.ok && bytes_eq(@bufs.hex_out[..], h0.out_len, @exp0[..]));
 
@@ -379,17 +379,17 @@ public machine test_sha1_checked_fips_vectors_and_shambles_collision(
     let abc: [u8; 3] = "abc";
     |sha1|::sha1_init(@mutable bufs.sha);
     |sha1|::sha1_update(@mutable bufs.sha, @abc[..]);
-    let r1: |sha1|::Sha1Result = |sha1|::sha1_try_finalize(@mutable bufs.sha);
-    require_true(!r1.has_collision);
-    let h1: |dde|::HexEncodeResult = |dde|::hex_encode(@r1.digest[..], @mutable bufs.hex_out[..]);
+    let second_value: |sha1|::Sha1Result = |sha1|::sha1_try_finalize(@mutable bufs.sha);
+    require_true(!second_value.has_collision);
+    let h1: |dde|::HexEncodeResult = |dde|::hex_encode(@second_value.digest[..], @mutable bufs.hex_out[..]);
     let exp1: [u8; 40] = "a9993e364706816aba3e25717850c26c9cd0d89d";
     require_true(h1.ok && bytes_eq(@bufs.hex_out[..], h1.out_len, @exp1[..]));
 
     // "hello world" streamed in two chunks -> 2aae6c35c94fcfb415dbe95f408b9ce91ee846ed
-    let p1: [u8; 6] = "hello ";
+    let second_param: [u8; 6] = "hello ";
     let p2: [u8; 5] = "world";
     |sha1|::sha1_init(@mutable bufs.sha);
-    |sha1|::sha1_update(@mutable bufs.sha, @p1[..]);
+    |sha1|::sha1_update(@mutable bufs.sha, @second_param[..]);
     |sha1|::sha1_update(@mutable bufs.sha, @p2[..]);
     let r2: |sha1|::Sha1Result = |sha1|::sha1_try_finalize(@mutable bufs.sha);
     require_true(!r2.has_collision);
@@ -1081,9 +1081,9 @@ public machine test_wired_all_wire_entrypoints(
     require_true(|we|::wire_u16_from_le_bytes(2u8, 1u8) == 258u16);
 
     // 3. cursor.omg
-    let c: |cur|::Cursor = |we|::wire_cursor_new();
+    let cursor: |cur|::Cursor = |we|::wire_cursor_new();
     let sample: [u8; 4] = [1u8, 2u8, 3u8, 4u8];
-    require_true(|we|::wire_cursor_remaining(@sample[..], @c) == 4u64);
+    require_true(|we|::wire_cursor_remaining(@sample[..], @cursor) == 4u64);
 
     // 4. error_display.omg
     require_true(|we|::wire_fixed_error_formatted_length(5u64) >= 5u64);
@@ -1093,28 +1093,13 @@ public machine test_wired_all_wire_entrypoints(
     require_true(!|we|::wire_accessor_kind_is_valid(255u8));
 
     // 6. tagged_vocabulary.omg
-    let v: |tv|::TaggedVariant = |we|::wire_tagged_variant_unnamed(7u8, 3u16);
-    require_true(v.wire_tag == 7u8 && v.ordinal == 3u16 && v.name_length == 0u64);
+    let value: |tv|::TaggedVariant = |we|::wire_tagged_variant_unnamed(7u8, 3u16);
+    require_true(value.wire_tag == 7u8 && value.ordinal == 3u16 && value.name_length == 0u64);
 
     // 7. hashes/blake3.omg
     let cv_zero: [u32; 8] = [0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32];
     let blk_zero: [u32; 16] = [
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32
+        0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32
     ];
     let b3_out: [u32; 8] = |we|::wire_blake3_compress(@cv_zero, @blk_zero, 0u64, 0u32, 0u32);
     require_true(b3_out[0u64] != 0u32 || b3_out[1u64] != 0u32);
@@ -1125,8 +1110,8 @@ public machine test_wired_all_wire_entrypoints(
     require_true(dde_out[0u64] != 0u8 || dde_out[1u64] != 0u8);
 
     // 9. hashes/fnv1a.omg
-    let f: |fnv|::Fnv1a = |we|::wire_fnv1a_new();
-    require_true(f.state != 0u64);
+    let field_value: |fnv|::Fnv1a = |we|::wire_fnv1a_new();
+    require_true(field_value.state != 0u64);
 
     // 10. hashes/sha1_checked.omg & 11. hashes/sha256.omg
     |we|::wire_sha1_init(@mutable bufs.sha);
@@ -1154,12 +1139,12 @@ public machine test_i128_fnv1a_usize_and_dde_strings(
     require_true(at1.some && at1.lo == 42u64 && at1.hi == -9223372036854775807i64 - 1i64);
     require_true(!|cb|::i128_at(@encoded[..], 17u64).some);
 
-    mutable cur: |cur|::Cursor = |cur|::cursor_new();
-    let r0: |cur|::ReadI128Result = |cur|::cursor_i128(@encoded[..], @mutable cur);
-    let r1: |cur|::ReadI128Result = |cur|::cursor_i128(@encoded[..], @mutable cur);
-    require_true(r0.ok && r0.lo == 18446744073709551615u64 && r0.hi == -1i64);
-    require_true(r1.ok && r1.lo == 42u64 && r1.hi == -9223372036854775807i64 - 1i64);
-    require_true(cur.offset == 32u64);
+    mutable current: |cur|::Cursor = |cur|::cursor_new();
+    let first_value: |cur|::ReadI128Result = |cur|::cursor_i128(@encoded[..], @mutable current);
+    let second_value: |cur|::ReadI128Result = |cur|::cursor_i128(@encoded[..], @mutable current);
+    require_true(first_value.ok && first_value.lo == 18446744073709551615u64 && first_value.hi == -1i64);
+    require_true(second_value.ok && second_value.lo == 42u64 && second_value.hi == -9223372036854775807i64 - 1i64);
+    require_true(current.offset == 32u64);
 
     // Negative twin: truncated 15-byte slice does not advance cursor.
     mutable short_cur: |cur|::Cursor = |cur|::cursor_new();

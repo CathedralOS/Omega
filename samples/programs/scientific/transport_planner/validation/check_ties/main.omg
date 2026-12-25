@@ -52,175 +52,175 @@ data SearchState [copy] {
 }
 
 machine bytes_eq(
-    a: @[u8],
-    b: @[u8]
+    left_slice: @[u8],
+    bytes: @[u8]
 ) -> bool8
     reaches none
     terminates? {
-    transition a.length == b.length {
-        true -> walk(a, b, 0),
+    transition left_slice.length == bytes.length {
+        true -> walk(left_slice, bytes, 0),
         _ -> false
     }
 
     machine walk(
-        a: @[u8],
-        b: @[u8],
-        i: u64
+        left_slice: @[u8],
+        bytes: @[u8],
+        index: u64
     ) -> bool8
-        requires a.length == b.length
+        requires left_slice.length == bytes.length
         terminates? {
-        transition i < a.length {
-            true -> step(a, b, i),
+        transition index < left_slice.length {
+            true -> step(left_slice, bytes, index),
             _ -> true
         }
     }
 
     machine step(
-        a: @[u8],
-        b: @[u8],
-        i: u64
+        left_slice: @[u8],
+        bytes: @[u8],
+        index: u64
     ) -> bool8
-        requires a.length == b.length && i < a.length
+        requires left_slice.length == bytes.length && index < left_slice.length
         terminates? {
-        transition a[i] == b[i] {
-            true -> walk(a, b, i + 1),
+        transition left_slice[index] == bytes[index] {
+            true -> walk(left_slice, bytes, index + 1),
             _ -> false
         }
     }
 }
 
 machine is_ws(
-    c: u8
+    byte: u8
 ) -> bool8
     reaches none {
-    c == 32 || c == 9 || c == 10 || c == 13
+    byte == 32 || byte == 9 || byte == 10 || byte == 13
 }
 
 machine parse_next_i64(
-    s: @[u8],
-    pos: u64
+    slice: @[u8],
+    position: u64
 ) -> ParseIntRes
-    requires pos <= s.length
-    ensures result.next <= s.length
+    requires position <= slice.length
+    ensures result.next <= slice.length
     reaches none
     terminates? {
-    let p0: u64 = skip_ws(s, pos);
-    transition p0 < s.length {
-        true -> check_sign(s, p0),
-        _ -> (ParseIntRes { ok: false, val: 0, next: p0 })
+    let first_param: u64 = skip_ws(slice, position);
+    transition first_param < slice.length {
+        true -> check_sign(slice, first_param),
+        _ -> (ParseIntRes { ok: false, val: 0, next: first_param })
     }
 
     machine skip_ws(
-        s: @[u8],
-        i: u64
+        slice: @[u8],
+        index: u64
     ) -> u64
-        requires i <= s.length
-        ensures result <= s.length && result >= i
+        requires index <= slice.length
+        ensures result <= slice.length && result >= index
         terminates? {
-        transition i < s.length {
-            true -> chk(s, i),
-            _ -> i
+        transition index < slice.length {
+            true -> chk(slice, index),
+            _ -> index
         }
 
         machine chk(
-            s: @[u8],
-            i: u64
+            slice: @[u8],
+            index: u64
         ) -> u64
-            requires i < s.length
-            ensures result <= s.length && result >= i
+            requires index < slice.length
+            ensures result <= slice.length && result >= index
             terminates? {
-            transition is_ws(s[i]) {
-                true -> skip_ws(s, i + 1),
-                _ -> i
+            transition is_ws(slice[index]) {
+                true -> skip_ws(slice, index + 1),
+                _ -> index
             }
         }
     }
 
     machine check_sign(
-        s: @[u8],
-        p: u64
+        slice: @[u8],
+        position: u64
     ) -> ParseIntRes
-        requires p < s.length
-        ensures result.next <= s.length
+        requires position < slice.length
+        ensures result.next <= slice.length
         terminates? {
-        let c: u8 = s[p];
-        transition c == 45 {
-            true -> digits(s, p + 1, true, 0, false),
-            _ -> check_plus(s, p, c)
+        let byte: u8 = slice[position];
+        transition byte == 45 {
+            true -> digits(slice, position + 1, true, 0, false),
+            _ -> check_plus(slice, position, byte)
         }
     }
 
     machine check_plus(
-        s: @[u8],
-        p: u64,
-        c: u8
+        slice: @[u8],
+        position: u64,
+        byte: u8
     ) -> ParseIntRes
-        requires p < s.length
-        ensures result.next <= s.length
+        requires position < slice.length
+        ensures result.next <= slice.length
         terminates? {
-        transition c == 43 {
-            true -> digits(s, p + 1, false, 0, false),
-            _ -> digits(s, p, false, 0, false)
+        transition byte == 43 {
+            true -> digits(slice, position + 1, false, 0, false),
+            _ -> digits(slice, position, false, 0, false)
         }
     }
 
     machine digits(
-        s: @[u8],
-        i: u64,
+        slice: @[u8],
+        index: u64,
         neg: bool8,
-        acc: i64,
+        accumulator: i64,
         any: bool8
     ) -> ParseIntRes
-        requires i <= s.length && acc >= 0 && acc <= 1000000000
-        ensures result.next <= s.length
+        requires index <= slice.length && accumulator >= 0 && accumulator <= 1000000000
+        ensures result.next <= slice.length
         terminates? {
-        transition i < s.length {
-            true -> step(s, i, neg, acc, any),
-            _ -> finish(i, neg, acc, any)
+        transition index < slice.length {
+            true -> step(slice, index, neg, accumulator, any),
+            _ -> finish(index, neg, accumulator, any)
         }
     }
 
     machine step(
-        s: @[u8],
-        i: u64,
+        slice: @[u8],
+        index: u64,
         neg: bool8,
-        acc: i64,
+        accumulator: i64,
         any: bool8
     ) -> ParseIntRes
-        requires i < s.length && acc >= 0 && acc <= 1000000000
-        ensures result.next <= s.length
+        requires index < slice.length && accumulator >= 0 && accumulator <= 1000000000
+        ensures result.next <= slice.length
         terminates? {
-        let c: u8 = s[i];
-        transition c >= 48 && c <= 57 && acc <= 10000000 {
-            true -> digits(s, i + 1, neg, acc * 10 + ((c - 48) as i64), true),
-            _ -> finish(i, neg, acc, any)
+        let byte: u8 = slice[index];
+        transition byte >= 48 && byte <= 57 && accumulator <= 10000000 {
+            true -> digits(slice, index + 1, neg, accumulator * 10 + ((byte - 48) as i64), true),
+            _ -> finish(index, neg, accumulator, any)
         }
     }
 
     machine finish(
-        i: u64,
+        index: u64,
         neg: bool8,
-        acc: i64,
+        accumulator: i64,
         any: bool8
     ) -> ParseIntRes
-        requires acc >= 0 && acc <= 1000000000
-        ensures result.next == i
+        requires accumulator >= 0 && accumulator <= 1000000000
+        ensures result.next == index
         reaches none {
-        let v: i64 = match neg {
-            true -> (0 - acc),
-            _ -> acc
+        let value: i64 = match neg {
+            true -> (0 - accumulator),
+            _ -> accumulator
         };
-        ParseIntRes { ok: any, val: v, next: i }
+        ParseIntRes { ok: any, val: value, next: index }
     }
 }
 
 machine parse_problem(
-    src: @[u8]
+    source: @[u8]
 ) -> Problem
     reaches none
     terminates? {
     mutable vals: [i64; 15];
-    let ok: bool8 = read_n(src, 0, 0, @mutable vals);
+    let ok: bool8 = read_n(source, 0, 0, @mutable vals);
     let bounds_ok: bool8 = ok && vals[0] >= 0 && vals[0] <= 20 && vals[1] >= 0 && vals[1] <= 20 && vals[2] >= 0 && vals[2] <= 20;
     let costs: [i64; 9] = [
         vals[6],
@@ -245,217 +245,251 @@ machine parse_problem(
     }
 
     machine read_n(
-        src: @[u8],
-        pos: u64,
-        idx: u64,
-        dst: @mutable [i64; 15]
+        source: @[u8],
+        position: u64,
+        index: u64,
+        destination: @mutable [i64; 15]
     ) -> bool8
-        requires pos <= src.length && idx <= 15
+        requires position <= source.length && index <= 15
         terminates? {
-        transition idx < 15 {
-            true -> step(src, pos, idx, dst),
+        transition index < 15 {
+            true -> step(source, position, index, destination),
             _ -> true
         }
     }
 
     machine step(
-        src: @[u8],
-        pos: u64,
-        idx: u64,
-        dst: @mutable [i64; 15]
+        source: @[u8],
+        position: u64,
+        index: u64,
+        destination: @mutable [i64; 15]
     ) -> bool8
-        requires pos <= src.length && idx < 15
+        requires position <= source.length && index < 15
         terminates? {
-        let r: ParseIntRes = parse_next_i64(src, pos);
-        transition r.ok && r.val >= -1000000 && r.val <= 1000000 {
-            true -> store_next(src, r.next, idx, r.val, dst),
+        let range_value: ParseIntRes = parse_next_i64(source, position);
+        transition range_value.ok && range_value.val >= -1000000 && range_value.val <= 1000000 {
+            true -> store_next(source, range_value.next, index, range_value.val, destination),
             _ -> false
         }
     }
 
     machine store_next(
-        src: @[u8],
+        source: @[u8],
         next_pos: u64,
-        idx: u64,
-        v: i64,
-        dst: @mutable [i64; 15]
+        index: u64,
+        value: i64,
+        destination: @mutable [i64; 15]
     ) -> bool8
-        requires next_pos <= src.length && idx < 15
+        requires next_pos <= source.length && index < 15
         terminates? {
-        dst[idx] = v;
-        read_n(src, next_pos, idx + 1, dst)
+        destination[index] = value;
+        read_n(source, next_pos, index + 1, destination)
     }
 }
 
 // Enumerate all 3x3 row-conserving tables in Python `itertools.product`
 // lexicographical order so the first table attaining `min_cost` is exact.
 machine enumerate(
-    p: @Problem,
+    position: @Problem,
     st: @mutable SearchState
 )
-    requires p.s0 >= 0 && p.s0 <= 20 && p.s1 >= 0 && p.s1 <= 20 && p.s2 >= 0 && p.s2 <= 20
+    requires position.s0 >= 0 && position.s0 <= 20 && position.s1 >= 0 && position.s1 <= 20 && position.s2 >= 0 && position.s2 <= 20
     reaches none
     terminates? {
     st.feasible = 0;
     st.ties = 0;
     st.has_best = false;
     st.min_cost = 0;
-    loop_r0a(p, 0, st)
+    loop_r0a(position, 0, st)
 
     machine loop_r0a(
-        p: @Problem,
-        a0: i64,
+        position: @Problem,
+        first_arg: i64,
         st: @mutable SearchState
     )
-        requires p.s0 >= 0 && p.s0 <= 20 && p.s1 >= 0 && p.s1 <= 20 && p.s2 >= 0 && p.s2 <= 20 && a0 >= 0
+        requires position.s0 >= 0 && position.s0 <= 20 && position.s1 >= 0 && position.s1 <= 20 && position.s2 >= 0 && position.s2 <= 20 && first_arg >= 0
         terminates? {
-        transition a0 <= p.s0 {
-            true -> step_r0a(p, a0, st),
+        transition first_arg <= position.s0 {
+            true -> step_r0a(position, first_arg, st),
             _ -> {}
         }
 
         machine step_r0a(
-            p: @Problem,
-            a0: i64,
+            position: @Problem,
+            first_arg: i64,
             st: @mutable SearchState
         )
-            requires p.s0 >= 0 && p.s0 <= 20 && p.s1 >= 0 && p.s1 <= 20 && p.s2 >= 0 && p.s2 <= 20 && a0 >= 0 && a0 <= p.s0
+            requires position.s0 >= 0
+                && position.s0 <= 20
+                && position.s1 >= 0
+                && position.s1 <= 20
+                && position.s2 >= 0
+                && position.s2 <= 20
+                && first_arg >= 0
+                && first_arg <= position.s0
             terminates? {
-            loop_r0b(p, a0, 0, st);
-            loop_r0a(p, a0 + 1, st)
+            loop_r0b(position, first_arg, 0, st);
+            loop_r0a(position, first_arg + 1, st)
         }
     }
 
     machine loop_r0b(
-        p: @Problem,
-        a0: i64,
-        a1: i64,
+        position: @Problem,
+        first_arg: i64,
+        second_arg: i64,
         st: @mutable SearchState
     )
-        requires p.s0 >= 0 && p.s0 <= 20 && p.s1 >= 0 && p.s1 <= 20 && p.s2 >= 0 && p.s2 <= 20 && a0 >= 0 && a0 <= p.s0 && a1 >= 0
+        requires position.s0 >= 0
+            && position.s0 <= 20
+            && position.s1 >= 0
+            && position.s1 <= 20
+            && position.s2 >= 0
+            && position.s2 <= 20
+            && first_arg >= 0
+            && first_arg <= position.s0
+            && second_arg >= 0
         terminates? {
-        transition a1 <= p.s0 - a0 {
-            true -> step_r0b(p, a0, a1, st),
+        transition second_arg <= position.s0 - first_arg {
+            true -> step_r0b(position, first_arg, second_arg, st),
             _ -> {}
         }
 
         machine step_r0b(
-            p: @Problem,
-            a0: i64,
-            a1: i64,
+            position: @Problem,
+            first_arg: i64,
+            second_arg: i64,
             st: @mutable SearchState
         )
-            requires p.s0 >= 0 && p.s0 <= 20 && p.s1 >= 0 && p.s1 <= 20 && p.s2 >= 0 && p.s2 <= 20 && a0 >= 0 && a0 <= p.s0 && a1 >= 0 && a1 <= p.s0 - a0
+            requires position.s0 >= 0
+                && position.s0 <= 20
+                && position.s1 >= 0
+                && position.s1 <= 20
+                && position.s2 >= 0
+                && position.s2 <= 20
+                && first_arg >= 0
+                && first_arg <= position.s0
+                && second_arg >= 0
+                && second_arg <= position.s0 - first_arg
             terminates? {
-            let a2: i64 = (p.s0 - a0) - a1;
-            loop_r1a(p, a0, a1, a2, 0, st);
-            loop_r0b(p, a0, a1 + 1, st)
+            let a2: i64 = (position.s0 - first_arg) - second_arg;
+            loop_r1a(position, first_arg, second_arg, a2, 0, st);
+            loop_r0b(position, first_arg, second_arg + 1, st)
         }
     }
 
     machine loop_r1a(
-        p: @Problem,
-        a0: i64,
-        a1: i64,
+        position: @Problem,
+        first_arg: i64,
+        second_arg: i64,
         a2: i64,
         b0: i64,
         st: @mutable SearchState
     )
-        requires p.s1 >= 0 && p.s1 <= 20 && p.s2 >= 0 && p.s2 <= 20 && a0 >= 0 && a0 <= 20 && a1 >= 0 && a1 <= 20 && a2 >= 0 && a2 <= 20 && b0 >= 0
+        requires position.s1 >= 0
+            && position.s1 <= 20
+            && position.s2 >= 0
+            && position.s2 <= 20
+            && first_arg >= 0
+            && first_arg <= 20
+            && second_arg >= 0
+            && second_arg <= 20
+            && a2 >= 0
+            && a2 <= 20
+            && b0 >= 0
         terminates? {
-        transition b0 <= p.s1 {
-            true -> step_r1a(p, a0, a1, a2, b0, st),
+        transition b0 <= position.s1 {
+            true -> step_r1a(position, first_arg, second_arg, a2, b0, st),
             _ -> {}
         }
 
         machine step_r1a(
-            p: @Problem,
-            a0: i64,
-            a1: i64,
+            position: @Problem,
+            first_arg: i64,
+            second_arg: i64,
             a2: i64,
             b0: i64,
             st: @mutable SearchState
         )
-            requires p.s1 >= 0
-                && p.s1 <= 20
-                && p.s2 >= 0
-                && p.s2 <= 20
-                && a0 >= 0
-                && a0 <= 20
-                && a1 >= 0
-                && a1 <= 20
+            requires position.s1 >= 0
+                && position.s1 <= 20
+                && position.s2 >= 0
+                && position.s2 <= 20
+                && first_arg >= 0
+                && first_arg <= 20
+                && second_arg >= 0
+                && second_arg <= 20
                 && a2 >= 0
                 && a2 <= 20
                 && b0 >= 0
-                && b0 <= p.s1
+                && b0 <= position.s1
             terminates? {
-            loop_r1b(p, a0, a1, a2, b0, 0, st);
-            loop_r1a(p, a0, a1, a2, b0 + 1, st)
+            loop_r1b(position, first_arg, second_arg, a2, b0, 0, st);
+            loop_r1a(position, first_arg, second_arg, a2, b0 + 1, st)
         }
     }
 
     machine loop_r1b(
-        p: @Problem,
-        a0: i64,
-        a1: i64,
+        position: @Problem,
+        first_arg: i64,
+        second_arg: i64,
         a2: i64,
         b0: i64,
         b1: i64,
         st: @mutable SearchState
     )
-        requires p.s1 >= 0
-            && p.s1 <= 20
-            && p.s2 >= 0
-            && p.s2 <= 20
-            && a0 >= 0
-            && a0 <= 20
-            && a1 >= 0
-            && a1 <= 20
+        requires position.s1 >= 0
+            && position.s1 <= 20
+            && position.s2 >= 0
+            && position.s2 <= 20
+            && first_arg >= 0
+            && first_arg <= 20
+            && second_arg >= 0
+            && second_arg <= 20
             && a2 >= 0
             && a2 <= 20
             && b0 >= 0
-            && b0 <= p.s1
+            && b0 <= position.s1
             && b1 >= 0
         terminates? {
-        transition b1 <= p.s1 - b0 {
-            true -> step_r1b(p, a0, a1, a2, b0, b1, st),
+        transition b1 <= position.s1 - b0 {
+            true -> step_r1b(position, first_arg, second_arg, a2, b0, b1, st),
             _ -> {}
         }
 
         machine step_r1b(
-            p: @Problem,
-            a0: i64,
-            a1: i64,
+            position: @Problem,
+            first_arg: i64,
+            second_arg: i64,
             a2: i64,
             b0: i64,
             b1: i64,
             st: @mutable SearchState
         )
-            requires p.s1 >= 0
-                && p.s1 <= 20
-                && p.s2 >= 0
-                && p.s2 <= 20
-                && a0 >= 0
-                && a0 <= 20
-                && a1 >= 0
-                && a1 <= 20
+            requires position.s1 >= 0
+                && position.s1 <= 20
+                && position.s2 >= 0
+                && position.s2 <= 20
+                && first_arg >= 0
+                && first_arg <= 20
+                && second_arg >= 0
+                && second_arg <= 20
                 && a2 >= 0
                 && a2 <= 20
                 && b0 >= 0
-                && b0 <= p.s1
+                && b0 <= position.s1
                 && b1 >= 0
-                && b1 <= p.s1 - b0
+                && b1 <= position.s1 - b0
             terminates? {
-            let b2: i64 = (p.s1 - b0) - b1;
-            loop_r2a(p, a0, a1, a2, b0, b1, b2, 0, st);
-            loop_r1b(p, a0, a1, a2, b0, b1 + 1, st)
+            let b2: i64 = (position.s1 - b0) - b1;
+            loop_r2a(position, first_arg, second_arg, a2, b0, b1, b2, 0, st);
+            loop_r1b(position, first_arg, second_arg, a2, b0, b1 + 1, st)
         }
     }
 
     machine loop_r2a(
-        p: @Problem,
-        a0: i64,
-        a1: i64,
+        position: @Problem,
+        first_arg: i64,
+        second_arg: i64,
         a2: i64,
         b0: i64,
         b1: i64,
@@ -463,12 +497,12 @@ machine enumerate(
         c0: i64,
         st: @mutable SearchState
     )
-        requires p.s2 >= 0
-            && p.s2 <= 20
-            && a0 >= 0
-            && a0 <= 20
-            && a1 >= 0
-            && a1 <= 20
+        requires position.s2 >= 0
+            && position.s2 <= 20
+            && first_arg >= 0
+            && first_arg <= 20
+            && second_arg >= 0
+            && second_arg <= 20
             && a2 >= 0
             && a2 <= 20
             && b0 >= 0
@@ -479,15 +513,15 @@ machine enumerate(
             && b2 <= 20
             && c0 >= 0
         terminates? {
-        transition c0 <= p.s2 {
-            true -> step_r2a(p, a0, a1, a2, b0, b1, b2, c0, st),
+        transition c0 <= position.s2 {
+            true -> step_r2a(position, first_arg, second_arg, a2, b0, b1, b2, c0, st),
             _ -> {}
         }
 
         machine step_r2a(
-            p: @Problem,
-            a0: i64,
-            a1: i64,
+            position: @Problem,
+            first_arg: i64,
+            second_arg: i64,
             a2: i64,
             b0: i64,
             b1: i64,
@@ -495,12 +529,12 @@ machine enumerate(
             c0: i64,
             st: @mutable SearchState
         )
-            requires p.s2 >= 0
-                && p.s2 <= 20
-                && a0 >= 0
-                && a0 <= 20
-                && a1 >= 0
-                && a1 <= 20
+            requires position.s2 >= 0
+                && position.s2 <= 20
+                && first_arg >= 0
+                && first_arg <= 20
+                && second_arg >= 0
+                && second_arg <= 20
                 && a2 >= 0
                 && a2 <= 20
                 && b0 >= 0
@@ -510,17 +544,17 @@ machine enumerate(
                 && b2 >= 0
                 && b2 <= 20
                 && c0 >= 0
-                && c0 <= p.s2
+                && c0 <= position.s2
             terminates? {
-            loop_r2b(p, a0, a1, a2, b0, b1, b2, c0, 0, st);
-            loop_r2a(p, a0, a1, a2, b0, b1, b2, c0 + 1, st)
+            loop_r2b(position, first_arg, second_arg, a2, b0, b1, b2, c0, 0, st);
+            loop_r2a(position, first_arg, second_arg, a2, b0, b1, b2, c0 + 1, st)
         }
     }
 
     machine loop_r2b(
-        p: @Problem,
-        a0: i64,
-        a1: i64,
+        position: @Problem,
+        first_arg: i64,
+        second_arg: i64,
         a2: i64,
         b0: i64,
         b1: i64,
@@ -529,12 +563,12 @@ machine enumerate(
         c1: i64,
         st: @mutable SearchState
     )
-        requires p.s2 >= 0
-            && p.s2 <= 20
-            && a0 >= 0
-            && a0 <= 20
-            && a1 >= 0
-            && a1 <= 20
+        requires position.s2 >= 0
+            && position.s2 <= 20
+            && first_arg >= 0
+            && first_arg <= 20
+            && second_arg >= 0
+            && second_arg <= 20
             && a2 >= 0
             && a2 <= 20
             && b0 >= 0
@@ -544,18 +578,18 @@ machine enumerate(
             && b2 >= 0
             && b2 <= 20
             && c0 >= 0
-            && c0 <= p.s2
+            && c0 <= position.s2
             && c1 >= 0
         terminates? {
-        transition c1 <= p.s2 - c0 {
-            true -> step_r2b(p, a0, a1, a2, b0, b1, b2, c0, c1, st),
+        transition c1 <= position.s2 - c0 {
+            true -> step_r2b(position, first_arg, second_arg, a2, b0, b1, b2, c0, c1, st),
             _ -> {}
         }
 
         machine step_r2b(
-            p: @Problem,
-            a0: i64,
-            a1: i64,
+            position: @Problem,
+            first_arg: i64,
+            second_arg: i64,
             a2: i64,
             b0: i64,
             b1: i64,
@@ -564,12 +598,12 @@ machine enumerate(
             c1: i64,
             st: @mutable SearchState
         )
-            requires p.s2 >= 0
-                && p.s2 <= 20
-                && a0 >= 0
-                && a0 <= 20
-                && a1 >= 0
-                && a1 <= 20
+            requires position.s2 >= 0
+                && position.s2 <= 20
+                && first_arg >= 0
+                && first_arg <= 20
+                && second_arg >= 0
+                && second_arg <= 20
                 && a2 >= 0
                 && a2 <= 20
                 && b0 >= 0
@@ -579,35 +613,35 @@ machine enumerate(
                 && b2 >= 0
                 && b2 <= 20
                 && c0 >= 0
-                && c0 <= p.s2
+                && c0 <= position.s2
                 && c1 >= 0
-                && c1 <= p.s2 - c0
+                && c1 <= position.s2 - c0
             terminates? {
-            let c2: i64 = (p.s2 - c0) - c1;
-            let ok_cols: bool8 = (a0 + b0 + c0 == p.d0) && (a1 + b1 + c1 == p.d1) && (a2 + b2 + c2 == p.d2);
+            let c2: i64 = (position.s2 - c0) - c1;
+            let ok_cols: bool8 = (first_arg + b0 + c0 == position.d0) && (second_arg + b1 + c1 == position.d1) && (a2 + b2 + c2 == position.d2);
             match ok_cols {
-                true -> consider(p, a0, a1, a2, b0, b1, b2, c0, c1, c2, st),
+                true -> consider(position, first_arg, second_arg, a2, b0, b1, b2, c0, c1, c2, st),
                 _ -> {}
             };
-            loop_r2b(p, a0, a1, a2, b0, b1, b2, c0, c1 + 1, st)
+            loop_r2b(position, first_arg, second_arg, a2, b0, b1, b2, c0, c1 + 1, st)
         }
     }
 
     machine safe_mul(
-        x: i64,
-        y: i64
+        first_value: i64,
+        second_value: i64
     ) -> i64
         reaches none {
-        transition x >= 0 && x <= 20 && y >= -1000000 && y <= 1000000 {
-            true -> (x * y),
+        transition first_value >= 0 && first_value <= 20 && second_value >= -1000000 && second_value <= 1000000 {
+            true -> (first_value * second_value),
             _ -> 0
         }
     }
 
     machine consider(
-        p: @Problem,
-        a0: i64,
-        a1: i64,
+        position: @Problem,
+        first_arg: i64,
+        second_arg: i64,
         a2: i64,
         b0: i64,
         b1: i64,
@@ -622,18 +656,18 @@ machine enumerate(
             true -> st.feasible + 1,
             _ -> st.feasible
         };
-        let t0: i64 = safe_mul(a0, p.c[0]);
-        let t1: i64 = safe_mul(a1, p.c[1]);
-        let t2: i64 = safe_mul(a2, p.c[2]);
-        let t3: i64 = safe_mul(b0, p.c[3]);
-        let t4: i64 = safe_mul(b1, p.c[4]);
-        let t5: i64 = safe_mul(b2, p.c[5]);
-        let t6: i64 = safe_mul(c0, p.c[6]);
-        let t7: i64 = safe_mul(c1, p.c[7]);
-        let t8: i64 = safe_mul(c2, p.c[8]);
+        let t0: i64 = safe_mul(first_arg, position.c[0]);
+        let t1: i64 = safe_mul(second_arg, position.c[1]);
+        let t2: i64 = safe_mul(a2, position.c[2]);
+        let t3: i64 = safe_mul(b0, position.c[3]);
+        let t4: i64 = safe_mul(b1, position.c[4]);
+        let t5: i64 = safe_mul(b2, position.c[5]);
+        let t6: i64 = safe_mul(c0, position.c[6]);
+        let t7: i64 = safe_mul(c1, position.c[7]);
+        let t8: i64 = safe_mul(c2, position.c[8]);
         let cost: i64 = bounded_sum(t0, t1, t2, t3, t4, t5, t6, t7, t8);
         transition !st.has_best || cost < st.min_cost {
-            true -> set_best(cost, a0, a1, a2, b0, b1, b2, c0, c1, c2, st),
+            true -> set_best(cost, first_arg, second_arg, a2, b0, b1, b2, c0, c1, c2, st),
             _ -> maybe_tie(cost, st)
         }
     }
@@ -661,8 +695,8 @@ machine enumerate(
 
     machine set_best(
         cost: i64,
-        a0: i64,
-        a1: i64,
+        first_arg: i64,
+        second_arg: i64,
         a2: i64,
         b0: i64,
         b1: i64,
@@ -676,7 +710,7 @@ machine enumerate(
         st.has_best = true;
         st.min_cost = cost;
         st.ties = 1;
-        st.best = [a0, a1, a2, b0, b1, b2, c0, c1, c2];
+        st.best = [first_arg, second_arg, a2, b0, b1, b2, c0, c1, c2];
     }
 
     machine maybe_tie(
@@ -694,282 +728,282 @@ machine enumerate(
 }
 
 machine push_byte(
-    dst: @mutable OutBuf,
-    b: u8
+    destination: @mutable OutBuf,
+    byte: u8
 )
     reaches none {
-    let idx: u64 = dst.len;
-    transition idx < 512 {
-        true -> put(dst, idx, b),
+    let index: u64 = destination.len;
+    transition index < 512 {
+        true -> put(destination, index, byte),
         _ -> {}
     }
 
     machine put(
-        dst: @mutable OutBuf,
-        idx: u64,
-        b: u8
+        destination: @mutable OutBuf,
+        index: u64,
+        byte: u8
     )
-        requires idx < 512
+        requires index < 512
         reaches none {
-        dst.bytes[idx] = b;
-        dst.len = idx + 1;
+        destination.bytes[index] = byte;
+        destination.len = index + 1;
     }
 }
 
 machine push_str(
-    dst: @mutable OutBuf,
-    s: @[u8]
+    destination: @mutable OutBuf,
+    slice: @[u8]
 )
     reaches none
     terminates? {
-    walk(dst, s, 0)
+    walk(destination, slice, 0)
 
     machine walk(
-        dst: @mutable OutBuf,
-        s: @[u8],
-        i: u64
+        destination: @mutable OutBuf,
+        slice: @[u8],
+        index: u64
     )
-        requires i <= s.length
+        requires index <= slice.length
         terminates? {
-        transition i < s.length {
-            true -> step(dst, s, i),
+        transition index < slice.length {
+            true -> step(destination, slice, index),
             _ -> {}
         }
     }
 
     machine step(
-        dst: @mutable OutBuf,
-        s: @[u8],
-        i: u64
+        destination: @mutable OutBuf,
+        slice: @[u8],
+        index: u64
     )
-        requires i < s.length
+        requires index < slice.length
         terminates? {
-        push_byte(dst, s[i]);
-        walk(dst, s, i + 1)
+        push_byte(destination, slice[index]);
+        walk(destination, slice, index + 1)
     }
 }
 
 machine push_u64(
-    dst: @mutable OutBuf,
-    v: u64
+    destination: @mutable OutBuf,
+    value: u64
 )
     reaches none
     terminates? {
-    transition v == 0 {
-        true -> push_byte(dst, 48),
-        _ -> digits(dst, v)
+    transition value == 0 {
+        true -> push_byte(destination, 48),
+        _ -> digits(destination, value)
     }
 
     machine digits(
-        dst: @mutable OutBuf,
-        v: u64
+        destination: @mutable OutBuf,
+        value: u64
     )
         terminates? {
         mutable rev: [u8; 24];
-        let count: u64 = fill(v, @mutable rev[..], 0);
-        emit(dst, @rev[..], count, 0)
+        let count: u64 = fill(value, @mutable rev[..], 0);
+        emit(destination, @rev[..], count, 0)
     }
 
     machine fill(
-        v: u64,
+        value: u64,
         rev: @mutable [u8],
-        i: u64
+        index: u64
     ) -> u64
-        requires rev.length >= 24 && i <= 20
+        requires rev.length >= 24 && index <= 20
         ensures result <= 20
         terminates? {
-        transition v > 0 && i < 20 {
-            true -> step(v, rev, i),
-            _ -> i
+        transition value > 0 && index < 20 {
+            true -> step(value, rev, index),
+            _ -> index
         }
 
         machine step(
-            v: u64,
+            value: u64,
             rev: @mutable [u8],
-            i: u64
+            index: u64
         ) -> u64
-            requires rev.length >= 24 && i < 20
+            requires rev.length >= 24 && index < 20
             ensures result <= 20
             terminates? {
-            rev[i] = 48 + ((v % 10) as u8);
-            fill(v / 10, rev, i + 1)
+            rev[index] = 48 + ((value % 10) as u8);
+            fill(value / 10, rev, index + 1)
         }
     }
 
     machine emit(
-        dst: @mutable OutBuf,
+        destination: @mutable OutBuf,
         rev: @[u8],
         count: u64,
-        i: u64
+        index: u64
     )
-        requires rev.length >= 24 && count <= 20 && i <= count
+        requires rev.length >= 24 && count <= 20 && index <= count
         terminates? {
-        transition i < count {
-            true -> step(dst, rev, count, i),
+        transition index < count {
+            true -> step(destination, rev, count, index),
             _ -> {}
         }
 
         machine step(
-            dst: @mutable OutBuf,
+            destination: @mutable OutBuf,
             rev: @[u8],
             count: u64,
-            i: u64
+            index: u64
         )
-            requires rev.length >= 24 && count <= 20 && i < count
+            requires rev.length >= 24 && count <= 20 && index < count
             terminates? {
-            push_byte(dst, rev[count - 1 - i]);
-            emit(dst, rev, count, i + 1)
+            push_byte(destination, rev[count - 1 - index]);
+            emit(destination, rev, count, index + 1)
         }
     }
 }
 
 machine push_signed_4(
-    dst: @mutable OutBuf,
-    v: i64
+    destination: @mutable OutBuf,
+    value: i64
 )
     reaches none
     terminates? {
-    let neg: bool8 = v < 0;
-    let mag: u64 = match neg && v > - 1000000000 {
-        true -> (0 - v) as u64,
+    let neg: bool8 = value < 0;
+    let mag: u64 = match neg && value > - 1000000000 {
+        true -> (0 - value) as u64,
         _ ->
             match !neg {
-                true -> v as u64,
+                true -> value as u64,
                 _ -> 0
             }
     };
     push_byte(
-        dst,
+        destination,
         match neg {
             true -> 45,
             _ -> 43
         }
     );
     match mag < 1000 {
-        true -> push_byte(dst, 48),
+        true -> push_byte(destination, 48),
         _ -> {}
     };
     match mag < 100 {
-        true -> push_byte(dst, 48),
+        true -> push_byte(destination, 48),
         _ -> {}
     };
     match mag < 10 {
-        true -> push_byte(dst, 48),
+        true -> push_byte(destination, 48),
         _ -> {}
     };
-    push_u64(dst, mag)
+    push_u64(destination, mag)
 }
 
 machine format_report(
     st: @SearchState,
-    dst: @mutable OutBuf
+    destination: @mutable OutBuf
 )
     reaches none
     terminates? {
-    dst.len = 0;
-    push_str(dst, "OPTIMAL: shipments\n");
-    emit_row(dst, st.best[0], st.best[1], st.best[2]);
-    emit_row(dst, st.best[3], st.best[4], st.best[5]);
-    emit_row(dst, st.best[6], st.best[7], st.best[8]);
-    push_str(dst, "total_cost ");
-    push_signed_4(dst, st.min_cost);
-    push_byte(dst, 10);
+    destination.len = 0;
+    push_str(destination, "OPTIMAL: shipments\n");
+    emit_row(destination, st.best[0], st.best[1], st.best[2]);
+    emit_row(destination, st.best[3], st.best[4], st.best[5]);
+    emit_row(destination, st.best[6], st.best[7], st.best[8]);
+    push_str(destination, "total_cost ");
+    push_signed_4(destination, st.min_cost);
+    push_byte(destination, 10);
 
     machine emit_row(
-        dst: @mutable OutBuf,
+        destination: @mutable OutBuf,
         x0: i64,
         x1: i64,
         x2: i64
     )
         terminates? {
         push_u64(
-            dst,
+            destination,
             match x0 >= 0 {
                 true -> x0 as u64,
                 _ -> 0
             }
         );
-        push_byte(dst, 32);
+        push_byte(destination, 32);
         push_u64(
-            dst,
+            destination,
             match x1 >= 0 {
                 true -> x1 as u64,
                 _ -> 0
             }
         );
-        push_byte(dst, 32);
+        push_byte(destination, 32);
         push_u64(
-            dst,
+            destination,
             match x2 >= 0 {
                 true -> x2 as u64,
                 _ -> 0
             }
         );
-        push_byte(dst, 10);
+        push_byte(destination, 10);
     }
 }
 
 machine read_file_all(
     path: @[u8],
-    buf: @mutable [u8; 4096]
+    buffer: @mutable [u8; 4096]
 ) -> ReadRes
     blocks?
     terminates?
     reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemNamespaceMutation {
     transition |byte_obs|::no_nul(path) {
-        true -> blocks? do_open(path, buf),
+        true -> blocks? do_open(path, buffer),
         _ -> (ReadRes { ok: false, len: 0 })
     }
 
     machine do_open(
-        p: @[u8],
-        buf: @mutable [u8; 4096]
+        position: @[u8],
+        buffer: @mutable [u8; 4096]
     ) -> ReadRes
-        requires |byte_obs|::no_nul(p)
+        requires |byte_obs|::no_nul(position)
         blocks?
         terminates?
         reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemNamespaceMutation {
-        let mr: |fs|::MetadataResult = blocks? |fs|::Filesystem::metadata_path(p as + |paths|::Path);
+        let mr: |fs|::MetadataResult = blocks? |fs|::Filesystem::metadata_path(position as + |paths|::Path);
         transition mr {
-            |fs|::MetadataResult::Ok { meta } -> blocks? check_size(p, meta.length, buf),
+            |fs|::MetadataResult::Ok { meta } -> blocks? check_size(position, meta.length, buffer),
             _ -> (ReadRes { ok: false, len: 0 })
         }
     }
 
     machine check_size(
-        p: @[u8],
+        position: @[u8],
         flen_i: i64,
-        buf: @mutable [u8; 4096]
+        buffer: @mutable [u8; 4096]
     ) -> ReadRes
-        requires |byte_obs|::no_nul(p)
+        requires |byte_obs|::no_nul(position)
         blocks?
         terminates?
         reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemNamespaceMutation {
         transition flen_i >= 0 && (flen_i as u64) <= FILE_CAP {
-            true -> blocks? open_and_read(p, flen_i as u64, buf),
+            true -> blocks? open_and_read(position, flen_i as u64, buffer),
             _ -> (ReadRes { ok: false, len: 0 })
         }
     }
 
     machine open_and_read(
-        p: @[u8],
+        position: @[u8],
         flen: u64,
-        buf: @mutable [u8; 4096]
+        buffer: @mutable [u8; 4096]
     ) -> ReadRes
-        requires |byte_obs|::no_nul(p) && flen <= FILE_CAP
+        requires |byte_obs|::no_nul(position) && flen <= FILE_CAP
         blocks?
         terminates?
         reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemNamespaceMutation {
-        let op: |fs|::OpenResult = blocks? |fs|::Filesystem::open(p as + |paths|::Path);
-        transition op {
-            |fs|::OpenResult::Ok { file } -> blocks? read_loop(file, buf, 0, flen),
+        let operation: |fs|::OpenResult = blocks? |fs|::Filesystem::open(position as + |paths|::Path);
+        transition operation {
+            |fs|::OpenResult::Ok { file } -> blocks? read_loop(file, buffer, 0, flen),
             _ -> (ReadRes { ok: false, len: 0 })
         }
     }
 
     machine read_loop(
         file: |fs|::File,
-        buf: @mutable [u8; 4096],
+        buffer: @mutable [u8; 4096],
         got: u64,
         want: u64
     ) -> ReadRes
@@ -978,14 +1012,14 @@ machine read_file_all(
         terminates?
         reaches |fs_auth|::FilesystemContentRead {
         transition got < want {
-            true -> blocks? read_chunk(file, buf, got, want),
+            true -> blocks? read_chunk(file, buffer, got, want),
             _ -> blocks? close_ok(file, got)
         }
     }
 
     machine read_chunk(
         file: |fs|::File,
-        buf: @mutable [u8; 4096],
+        buffer: @mutable [u8; 4096],
         got: u64,
         want: u64
     ) -> ReadRes
@@ -993,15 +1027,15 @@ machine read_file_all(
         blocks?
         terminates?
         reaches |fs_auth|::FilesystemContentRead {
-        let rem: u64 = want - got;
-        let rr: |fs|::IoResult = blocks? |fs|::Filesystem::read(file, @mutable buf[got..got + rem], rem);
+        let remaining: u64 = want - got;
+        let rr: |fs|::IoResult = blocks? |fs|::Filesystem::read(file, @mutable buffer[got..got + remaining], remaining);
         transition rr {
             |fs|::IoResult::Ok { count } ->
                 match count == 0 {
                     true -> blocks? close_ok(file, got),
                     _ ->
-                        match count <= rem {
-                            true -> blocks? read_loop(file, buf, got + count, want),
+                        match count <= remaining {
+                            true -> blocks? read_loop(file, buffer, got + count, want),
                             _ -> blocks? close_fail(file)
                         }
                 },
@@ -1043,36 +1077,36 @@ public machine main()
         blocks?
         terminates?
         reaches |proc_auth|::StandardOutput + |proc_auth|::StandardError + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemNamespaceMutation {
-        mutable buf: FileBuf;
-        let r_in: ReadRes = blocks? read_file_all("/samples/programs/scientific/transport_planner/data/ties.txt", @mutable buf.bytes);
+        mutable buffer: FileBuf;
+        let r_in: ReadRes = blocks? read_file_all("/samples/programs/scientific/transport_planner/data/ties.txt", @mutable buffer.bytes);
         transition r_in.ok && r_in.len <= FILE_CAP {
-            true -> blocks? solve_and_verify(@buf.bytes[0..r_in.len]),
+            true -> blocks? solve_and_verify(@buffer.bytes[0..r_in.len]),
             _ -> fail("failed to read ties.txt")
         }
     }
 
     machine solve_and_verify(
-        src: @[u8]
+        source: @[u8]
     ) -> bool8
         blocks?
         terminates?
         reaches |proc_auth|::StandardOutput + |proc_auth|::StandardError + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemNamespaceMutation {
-        let p: Problem = parse_problem(src);
-        transition p.ok && p.s0 >= 0 && p.s0 <= 20 && p.s1 >= 0 && p.s1 <= 20 && p.s2 >= 0 && p.s2 <= 20 {
-            true -> blocks? check_solved(@p),
+        let position: Problem = parse_problem(source);
+        transition position.ok && position.s0 >= 0 && position.s0 <= 20 && position.s1 >= 0 && position.s1 <= 20 && position.s2 >= 0 && position.s2 <= 20 {
+            true -> blocks? check_solved(@position),
             _ -> fail("invalid ties.txt problem")
         }
     }
 
     machine check_solved(
-        p: @Problem
+        position: @Problem
     ) -> bool8
-        requires p.s0 >= 0 && p.s0 <= 20 && p.s1 >= 0 && p.s1 <= 20 && p.s2 >= 0 && p.s2 <= 20
+        requires position.s0 >= 0 && position.s0 <= 20 && position.s1 >= 0 && position.s1 <= 20 && position.s2 >= 0 && position.s2 <= 20
         blocks?
         terminates?
         reaches |proc_auth|::StandardOutput + |proc_auth|::StandardError + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemNamespaceMutation {
         mutable st: SearchState;
-        enumerate(p, @mutable st);
+        enumerate(position, @mutable st);
         transition st.has_best && st.ties >= 2 {
             true -> blocks? compare_expected(@st),
             _ -> fail("fixture must exercise tie selection")
@@ -1180,19 +1214,19 @@ public machine main()
             }
         );
         push_str(@mutable line, "))");
-        let n: u64 = line.len;
-        match n <= 512 {
-            true -> |console|::Console::write_line(@line.bytes[0..n]),
+        let count: u64 = line.len;
+        match count <= 512 {
+            true -> |console|::Console::write_line(@line.bytes[0..count]),
             _ -> {}
         };
         true
     }
 
     machine fail(
-        msg: @[u8]
+        message: @[u8]
     ) -> bool8
         reaches |proc_auth|::StandardError {
-        |stderr|::ErrorConsole::write_line(msg);
+        |stderr|::ErrorConsole::write_line(message);
         false
     }
 }

@@ -60,16 +60,16 @@ machine make_digest(
     out
 
     machine fill(
-        dst: @mutable [u8],
+        destination: @mutable [u8],
         seed: u8,
-        i: u64
+        index: u64
     )
-        requires dst.length == 32u64 && seed <= 200u8 && i <= 32u64
-        terminates by 32u64 - i {
-        match i < 32u64 {
+        requires destination.length == 32u64 && seed <= 200u8 && index <= 32u64
+        terminates by 32u64 - index {
+        match index < 32u64 {
             true -> {
-                dst[i] = seed + (i as u8);
-                fill(dst, seed, i + 1u64)
+                destination[index] = seed + (index as u8);
+                fill(destination, seed, index + 1u64)
             },
             _ -> {}
         }

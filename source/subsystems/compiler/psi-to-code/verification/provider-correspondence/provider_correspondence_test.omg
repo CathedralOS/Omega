@@ -553,30 +553,30 @@ public machine test_wired_all_provider_correspondence_entrypoints(
 
 machine fill_plans_48(
     plans: @mutable [|pg|::SelectedPlanKey],
-    i: u64,
+    index: u64,
     reversed: bool8
 )
-    requires i <= plans.length && plans.length == 48u64
-    terminates by plans.length - i {
-    transition i < 48u64 {
+    requires index <= plans.length && plans.length == 48u64
+    terminates by plans.length - index {
+    transition index < 48u64 {
         true -> {
-            let k: u32 = match reversed {
-                true -> (47u64 - i) as u32,
-                _ -> i as u32
+            let key: u32 = match reversed {
+                true -> (47u64 - index) as u32,
+                _ -> index as u32
             };
-            let tid: u32 = match k == 17u32 {
-                true -> 1000u32 + k,
-                _ -> 100u32 + k
+            let tid: u32 = match key == 17u32 {
+                true -> 1000u32 + key,
+                _ -> 100u32 + key
             };
-            let aid: u32 = 1000u32 + k;
-            plans[i] = |pg|::SelectedPlanKey {
-                original_index: i,
+            let aid: u32 = 1000u32 + key;
+            plans[index] = |pg|::SelectedPlanKey {
+                original_index: index,
                 provider_type_id: tid,
                 application_id: aid,
                 has_package: true,
                 package_id: 55u32
             };
-            fill_plans_48(plans, i + 1u64, reversed)
+            fill_plans_48(plans, index + 1u64, reversed)
         },
         _ -> {}
     }
@@ -603,7 +603,7 @@ public machine test_provider_grants_48_unsorted_and_range_lookup(
     mutable sorted_plans: [|pg|::SelectedPlanKey; 48];
     fill_plans_48(@mutable sorted_plans[..], 0u64, false);
     sorted_plans[17u64].provider_type_id = 117u32;
-    let r: |pg|::PlanRange = |pg|::lookup_plan_range(@sorted_plans[..], 130u32, 1030u32);
-    require_true(r.start == 30u64 && r.end == 31u64);
+    let range_value: |pg|::PlanRange = |pg|::lookup_plan_range(@sorted_plans[..], 130u32, 1030u32);
+    require_true(range_value.start == 30u64 && range_value.end == 31u64);
     let _touch: u64 = bufs.in_deps.length;
 }

@@ -212,7 +212,7 @@ public machine test_specialized_scope_entry_and_capture_propagation()
     let cap_insts: [u32; 3] = [11u32, 22u32, 33u32];
     mutable scope_entries: [u32; 8] = [10u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32];
 
-    let r0: |cs|::ScopePropOutcome = |cs|::propagate_specialized_scope_entries(
+    let first_value: |cs|::ScopePropOutcome = |cs|::propagate_specialized_scope_entries(
         @entries[..],
         @providers[..],
         @captures[..],
@@ -220,16 +220,16 @@ public machine test_specialized_scope_entry_and_capture_propagation()
         @mutable scope_entries[..],
         1u64
     );
-    assert_eq_u8(r0.status, |cs|::SCOPE_OK);
+    assert_eq_u8(first_value.status, |cs|::SCOPE_OK);
     // 10 (initial) + 11 (specialized) + 22 (captured; 11 deduplicated; 33 wrong encoding).
-    assert_eq_u64(r0.entry_count, 3u64);
+    assert_eq_u64(first_value.entry_count, 3u64);
     assert_eq_u32(scope_entries[0u64], 10u32);
     assert_eq_u32(scope_entries[1u64], 11u32);
     assert_eq_u32(scope_entries[2u64], 22u32);
 
     // Foreign entry refused.
     let foreign_entries: [|cs|::SpecializedEntryDesc; 1] = [|cs|::SpecializedEntryDesc { in_source: false, template_symbol: 10u32, closed_symbol: 12u32 }];
-    let r1: |cs|::ScopePropOutcome = |cs|::propagate_specialized_scope_entries(
+    let second_value: |cs|::ScopePropOutcome = |cs|::propagate_specialized_scope_entries(
         @foreign_entries[..],
         @providers[..],
         @captures[..],
@@ -237,62 +237,62 @@ public machine test_specialized_scope_entry_and_capture_propagation()
         @mutable scope_entries[..],
         1u64
     );
-    assert_eq_u8(r1.status, |cs|::SCOPE_ERR_FOREIGN_ENTRY);
+    assert_eq_u8(second_value.status, |cs|::SCOPE_ERR_FOREIGN_ENTRY);
 }
 
 machine fill_constrained_chain_loop(
     nodes: @mutable [|cs|::TypeRefDesc],
-    idx: u64,
+    index: u64,
     hops: u64
 )
-    requires hops < nodes.length && idx <= hops && hops <= 256u64
-    terminates by hops - idx {
-    transition idx < hops {
+    requires hops < nodes.length && index <= hops && hops <= 256u64
+    terminates by hops - index {
+    transition index < hops {
         false -> {},
         true -> {
-            let next_ref: u32 = (idx + 1u64) as u32;
-            nodes[idx] = |cs|::TypeRefDesc {
+            let next_ref: u32 = (index + 1u64) as u32;
+            nodes[index] = |cs|::TypeRefDesc {
                 kind: |cs|::TREF_CONSTRAINED,
                 inner_ref: next_ref,
                 symbol: 0u32,
                 lifetime_arg_count: 0u32
             };
-            fill_constrained_chain_loop(nodes, idx + 1u64, hops)
+            fill_constrained_chain_loop(nodes, index + 1u64, hops)
         }
     }
 }
 
 machine dirty_bool_slice_loop(
     flags: @mutable [bool8],
-    idx: u64
+    index: u64
 )
-    requires idx <= flags.length
-    terminates by flags.length - idx {
-    transition idx < flags.length {
+    requires index <= flags.length
+    terminates by flags.length - index {
+    transition index < flags.length {
         false -> {},
         true -> {
-            flags[idx] = true;
-            dirty_bool_slice_loop(flags, idx + 1u64)
+            flags[index] = true;
+            dirty_bool_slice_loop(flags, index + 1u64)
         }
     }
 }
 
 machine fill_specialized_chain_loop(
     entries: @mutable [|cs|::SpecializedEntryDesc],
-    idx: u64
+    index: u64
 )
-    requires entries.length <= 200u64 && idx <= entries.length
-    terminates by entries.length - idx {
-    transition idx < entries.length {
+    requires entries.length <= 200u64 && index <= entries.length
+    terminates by entries.length - index {
+    transition index < entries.length {
         false -> {},
         true -> {
-            let base: u32 = (10u64 + idx) as u32;
-            entries[idx] = |cs|::SpecializedEntryDesc {
+            let base: u32 = (10u64 + index) as u32;
+            entries[index] = |cs|::SpecializedEntryDesc {
                 in_source: true,
                 template_symbol: base,
                 closed_symbol: base + 1u32
             };
-            fill_specialized_chain_loop(entries, idx + 1u64)
+            fill_specialized_chain_loop(entries, index + 1u64)
         }
     }
 }

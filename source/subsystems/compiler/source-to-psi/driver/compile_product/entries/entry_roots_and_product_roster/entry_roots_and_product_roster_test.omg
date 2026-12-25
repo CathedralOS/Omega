@@ -452,34 +452,34 @@ public machine test_entry_roots_and_product_roster_into_exceed_legacy_caps()
     require_true(frontier_short.status == |roster_mod|::ROSTER_POLICY_CAPACITY_EXCEEDED && frontier_short.count == 20u64);
 
     machine fill_direct_bindings(
-        dst: @mutable [|roots_mod|::EntryRootBinding],
-        idx: u64
+        destination: @mutable [|roots_mod|::EntryRootBinding],
+        index: u64
     )
         reaches none
-        requires idx <= dst.length
-        requires dst.length <= 12u64
-        terminates by dst.length - idx {
-        match idx == dst.length {
+        requires index <= destination.length
+        requires destination.length <= 12u64
+        terminates by destination.length - index {
+        match index == destination.length {
             true -> {},
             false -> {
-                dst[idx] = make_binding(1u64 + idx, 50u64 + idx, 1u64);
-                fill_direct_bindings(dst, idx + 1u64)
+                destination[index] = make_binding(1u64 + index, 50u64 + index, 1u64);
+                fill_direct_bindings(destination, index + 1u64)
             }
         }
     }
 
     machine fill_cohort_slots(
-        dst: @mutable [|roots_mod|::CohortSlotRecord],
-        idx: u64
+        destination: @mutable [|roots_mod|::CohortSlotRecord],
+        index: u64
     )
         reaches none
-        requires idx <= dst.length
-        requires dst.length <= 12u64
-        terminates by dst.length - idx {
-        match idx == dst.length {
+        requires index <= destination.length
+        requires destination.length <= 12u64
+        terminates by destination.length - index {
+        match index == destination.length {
             true -> {},
             false -> {
-                dst[idx] = match idx == 0u64 {
+                destination[index] = match index == 0u64 {
                     true ->
                         |roots_mod|::CohortSlotRecord {
                             is_applied: false,
@@ -489,69 +489,69 @@ public machine test_entry_roots_and_product_roster_into_exceed_legacy_caps()
                     false ->
                         |roots_mod|::CohortSlotRecord {
                             is_applied: true,
-                            binding: make_binding(1u64 + idx, 100u64 + idx, 1u64),
-                            application: make_application(400u64 + idx, true, 800u64 + idx, true, 600u64 + idx)
+                            binding: make_binding(1u64 + index, 100u64 + index, 1u64),
+                            application: make_application(400u64 + index, true, 800u64 + index, true, 600u64 + index)
                         }
                 };
-                fill_cohort_slots(dst, idx + 1u64)
+                fill_cohort_slots(destination, index + 1u64)
             }
         }
     }
 
     machine fill_unsorted_bindings(
-        dst: @mutable [|roots_mod|::EntryRootBinding],
-        idx: u64
+        destination: @mutable [|roots_mod|::EntryRootBinding],
+        index: u64
     )
         reaches none
-        requires idx <= 12u64
-        requires dst.length == 14u64
-        terminates by 12u64 - idx {
-        match idx == 12u64 {
+        requires index <= 12u64
+        requires destination.length == 14u64
+        terminates by 12u64 - index {
+        match index == 12u64 {
             true -> {},
             false -> {
-                dst[idx] = make_binding(1u64 + idx, 61u64 - idx, 1u64);
-                fill_unsorted_bindings(dst, idx + 1u64)
+                destination[index] = make_binding(1u64 + index, 61u64 - index, 1u64);
+                fill_unsorted_bindings(destination, index + 1u64)
             }
         }
     }
 
     machine fill_policy_profiles(
-        dst: @mutable [|roster_mod|::TargetPolicyProfile],
-        idx: u64
+        destination: @mutable [|roster_mod|::TargetPolicyProfile],
+        index: u64
     )
         reaches none
-        requires idx <= dst.length
-        requires dst.length <= 12u64
-        terminates by dst.length - idx {
-        match idx == dst.length {
+        requires index <= destination.length
+        requires destination.length <= 12u64
+        terminates by destination.length - index {
+        match index == destination.length {
             true -> {},
             false -> {
-                dst[idx] = |roster_mod|::TargetPolicyProfile {
-                    target_id: 1u64 + idx,
-                    cpu_feature_policy_id: 300u64 + idx,
+                destination[index] = |roster_mod|::TargetPolicyProfile {
+                    target_id: 1u64 + index,
+                    cpu_feature_policy_id: 300u64 + index,
                     has_address_model: true,
                     address_bits: 64u64
                 };
-                fill_policy_profiles(dst, idx + 1u64)
+                fill_policy_profiles(destination, index + 1u64)
             }
         }
     }
 
     machine fill_frontier_symbols(
-        dst: @mutable [|roots_mod|::EntrySymbolKey],
-        idx: u64,
+        destination: @mutable [|roots_mod|::EntrySymbolKey],
+        index: u64,
         base_arena: u64
     )
         reaches none
-        requires idx <= dst.length
-        requires dst.length <= 12u64
+        requires index <= destination.length
+        requires destination.length <= 12u64
         requires base_arena <= 2000u64
-        terminates by dst.length - idx {
-        match idx == dst.length {
+        terminates by destination.length - index {
+        match index == destination.length {
             true -> {},
             false -> {
-                dst[idx] = make_symbol(base_arena + idx, 1u64);
-                fill_frontier_symbols(dst, idx + 1u64, base_arena)
+                destination[index] = make_symbol(base_arena + index, 1u64);
+                fill_frontier_symbols(destination, index + 1u64, base_arena)
             }
         }
     }

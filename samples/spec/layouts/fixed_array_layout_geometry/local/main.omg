@@ -4,10 +4,10 @@
 
 machine main()
     crashes? Trap {
-    let s: u64 = size_of::<[u64; 4]>();
-    let a: u64 = align_of::<[u64; 4]>();
-    let local_size: u64 = s;
-    let local_align: u64 = a;
+    let slice: u64 = size_of::<[u64; 4]>();
+    let left: u64 = align_of::<[u64; 4]>();
+    let local_size: u64 = slice;
+    let local_align: u64 = left;
     let diff: u64 = local_size - (local_align * 4u64);
     transition diff == 0 {
         true -> done(),

@@ -234,7 +234,7 @@ public machine test_vex128_and_vex256_round_trips()
 }
 
 machine check_crypto_exact_6(
-    op: u8,
+    operation: u8,
     b0: u8,
     b1: u8,
     b2: u8,
@@ -243,7 +243,7 @@ machine check_crypto_exact_6(
     b5: u8
 )
     crashes? Trap {
-    let insn: |pt|::PackedInstruction = |pt|::insn_crypto(op, 9u8, 11u8);
+    let insn: |pt|::PackedInstruction = |pt|::insn_crypto(operation, 9u8, 11u8);
     let enc: |pt|::EncodedInsn = |pi|::encode_instruction(insn);
     assert_true(enc.ok);
     assert_true(enc.len == 6u8);
@@ -257,7 +257,7 @@ machine check_crypto_exact_6(
 }
 
 machine check_crypto_exact_5(
-    op: u8,
+    operation: u8,
     b0: u8,
     b1: u8,
     b2: u8,
@@ -265,7 +265,7 @@ machine check_crypto_exact_5(
     b4: u8
 )
     crashes? Trap {
-    let insn: |pt|::PackedInstruction = |pt|::insn_crypto(op, 9u8, 11u8);
+    let insn: |pt|::PackedInstruction = |pt|::insn_crypto(operation, 9u8, 11u8);
     let enc: |pt|::EncodedInsn = |pi|::encode_instruction(insn);
     assert_true(enc.ok);
     assert_true(enc.len == 5u8);

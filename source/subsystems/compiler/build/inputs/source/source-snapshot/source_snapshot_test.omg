@@ -31,19 +31,19 @@ machine require_true(
 
 machine copy_literal(
     pool: @mutable [u8],
-    dst: u64,
-    src: @[u8],
-    idx: u64
+    destination: u64,
+    source: @[u8],
+    index: u64
 )
-    requires dst <= pool.length
-    requires src.length <= pool.length - dst
-    requires idx <= src.length
-    terminates by src.length - idx {
-    transition idx == src.length {
+    requires destination <= pool.length
+    requires source.length <= pool.length - destination
+    requires index <= source.length
+    terminates by source.length - index {
+    transition index == source.length {
         true -> {},
         false -> {
-            pool[dst + idx] = src[idx];
-            copy_literal(pool, dst, src, idx + 1u64)
+            pool[destination + index] = source[index];
+            copy_literal(pool, destination, source, index + 1u64)
         }
     }
 }
@@ -69,41 +69,41 @@ machine append_literal(
 }
 
 machine digests_equal_step(
-    a: @[u8; 32],
-    b: @[u8; 32],
-    idx: u64
+    left_slice: @[u8; 32],
+    bytes: @[u8; 32],
+    index: u64
 ) -> bool8
-    requires idx <= 32u64
-    terminates by 32u64 - idx {
-    transition idx == 32u64 {
+    requires index <= 32u64
+    terminates by 32u64 - index {
+    transition index == 32u64 {
         true -> true,
         false -> {
-            transition a[idx] != b[idx] {
+            transition left_slice[index] != bytes[index] {
                 true -> false,
-                false -> digests_equal_step(a, b, idx + 1u64)
+                false -> digests_equal_step(left_slice, bytes, index + 1u64)
             }
         }
     }
 }
 
 machine digests_equal(
-    a: [u8; 32],
-    b: [u8; 32]
+    left_slice: [u8; 32],
+    bytes: [u8; 32]
 ) -> bool8 {
-    digests_equal_step(@a, @b, 0u64)
+    digests_equal_step(@left_slice, @bytes, 0u64)
 }
 
 machine make_dir_row(
     name: |ss|::NameSpan
 ) -> |ss|::CapturedMetadataRow {
-    mutable d: [u8; 32];
+    mutable depth: [u8; 32];
     |ss|::CapturedMetadataRow {
         name: name,
         kind: |ss|::ROW_KIND_DIRECTORY,
         executable: false,
         logical_byte_length: 0u64,
         has_digest: false,
-        content_digest: d
+        content_digest: depth
     }
 }
 

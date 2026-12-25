@@ -463,14 +463,14 @@ machine write_ticket_graph(
     destination: |places|::ScalarTypeWire,
     qualifications: u64
 ) -> u64 {
-    mutable w: |wire|::WireWriter = |wire|::WireWriter { role: |wire|::ROLE_CLOSED_PUBLICATION, .. };
-    _ = |wire|::write_u32(@mutable w, @mutable bufs.semantic[..], 0);
-    let first: u64 = w.offset;
-    _ = |wire|::write_u8(@mutable w, @mutable bufs.semantic[..], |tags|::CALL_RESULT_SCALAR);
-    _ = |places|::encode_scalar_type_wire(@mutable w, @mutable bufs.semantic[..], declared);
-    _ = |wire|::write_u64(@mutable w, @mutable bufs.semantic[..], qualifications);
-    let second: u64 = w.offset;
-    _ = |wire|::write_u8(@mutable w, @mutable bufs.semantic[..], |tags|::CALL_RESULT_UNIT);
+    mutable writer: |wire|::WireWriter = |wire|::WireWriter { role: |wire|::ROLE_CLOSED_PUBLICATION, .. };
+    _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 0);
+    let first: u64 = writer.offset;
+    _ = |wire|::write_u8(@mutable writer, @mutable bufs.semantic[..], |tags|::CALL_RESULT_SCALAR);
+    _ = |places|::encode_scalar_type_wire(@mutable writer, @mutable bufs.semantic[..], declared);
+    _ = |wire|::write_u64(@mutable writer, @mutable bufs.semantic[..], qualifications);
+    let second: u64 = writer.offset;
+    _ = |wire|::write_u8(@mutable writer, @mutable bufs.semantic[..], |tags|::CALL_RESULT_UNIT);
     bufs.tables.boundary_machines[0] = |calling|::BoundaryMachineRow {
         start: first,
         result_start: first,
@@ -489,39 +489,39 @@ machine write_ticket_graph(
     mutable unit: |calling|::BoundaryMachineRow = bufs.tables.boundary_machines[0];
     unit.start = second;
     unit.result_start = second;
-    unit.end = w.offset;
+    unit.end = writer.offset;
     unit.boundary_id = 14;
     unit.structural_parameter_count = 0;
     unit.scalar_parameter_count = 1;
     unit.result_tag = |tags|::CALL_RESULT_UNIT;
     bufs.tables.boundary_machines[1] = unit;
-    let start: u64 = w.offset;
-    machine_header(@mutable w, bufs);
-    let blocks: u64 = w.offset;
-    |fixtures|::write_block_prefix(@mutable w, @mutable bufs.semantic[..], 10, 3);
-    |fixtures|::write_bool_const_op(@mutable w, @mutable bufs.semantic[..], 201, 1, true);
-    |fixtures|::write_op_header_scalar(@mutable w, @mutable bufs.semantic[..], 202, 9, destination);
-    _ = |wire|::write_u8(@mutable w, @mutable bufs.semantic[..], 35);
-    _ = |wire|::write_id(@mutable w, @mutable bufs.semantic[..], 13);
-    _ = |wire|::write_u32(@mutable w, @mutable bufs.semantic[..], 0);
-    _ = |wire|::write_u32(@mutable w, @mutable bufs.semantic[..], 1);
-    |fixtures|::write_whole_struct_arg(@mutable w, @mutable bufs.semantic[..], 8, |tags|::ACCESS_SHARED_BORROW);
-    _ = |wire|::write_u32(@mutable w, @mutable bufs.semantic[..], 0);
-    _ = |wire|::write_u32(@mutable w, @mutable bufs.semantic[..], 0);
-    |fixtures|::write_op_trailer(@mutable w, @mutable bufs.semantic[..]);
-    |fixtures|::write_op_header_unit(@mutable w, @mutable bufs.semantic[..], 203);
-    _ = |wire|::write_u8(@mutable w, @mutable bufs.semantic[..], 35);
-    _ = |wire|::write_id(@mutable w, @mutable bufs.semantic[..], 14);
-    _ = |wire|::write_u32(@mutable w, @mutable bufs.semantic[..], 1);
-    _ = |wire|::write_id(@mutable w, @mutable bufs.semantic[..], 9);
-    _ = |wire|::write_u32(@mutable w, @mutable bufs.semantic[..], 0);
-    _ = |wire|::write_u32(@mutable w, @mutable bufs.semantic[..], 0);
-    _ = |wire|::write_u32(@mutable w, @mutable bufs.semantic[..], 0);
-    |fixtures|::write_op_trailer(@mutable w, @mutable bufs.semantic[..]);
-    |fixtures|::write_return_unit_terminator(@mutable w, @mutable bufs.semantic[..], 902);
-    |fixtures|::register_entry_machine(bufs, 0, blocks, w.offset);
+    let start: u64 = writer.offset;
+    machine_header(@mutable writer, bufs);
+    let blocks: u64 = writer.offset;
+    |fixtures|::write_block_prefix(@mutable writer, @mutable bufs.semantic[..], 10, 3);
+    |fixtures|::write_bool_const_op(@mutable writer, @mutable bufs.semantic[..], 201, 1, true);
+    |fixtures|::write_op_header_scalar(@mutable writer, @mutable bufs.semantic[..], 202, 9, destination);
+    _ = |wire|::write_u8(@mutable writer, @mutable bufs.semantic[..], 35);
+    _ = |wire|::write_id(@mutable writer, @mutable bufs.semantic[..], 13);
+    _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 0);
+    _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 1);
+    |fixtures|::write_whole_struct_arg(@mutable writer, @mutable bufs.semantic[..], 8, |tags|::ACCESS_SHARED_BORROW);
+    _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 0);
+    _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 0);
+    |fixtures|::write_op_trailer(@mutable writer, @mutable bufs.semantic[..]);
+    |fixtures|::write_op_header_unit(@mutable writer, @mutable bufs.semantic[..], 203);
+    _ = |wire|::write_u8(@mutable writer, @mutable bufs.semantic[..], 35);
+    _ = |wire|::write_id(@mutable writer, @mutable bufs.semantic[..], 14);
+    _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 1);
+    _ = |wire|::write_id(@mutable writer, @mutable bufs.semantic[..], 9);
+    _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 0);
+    _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 0);
+    _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 0);
+    |fixtures|::write_op_trailer(@mutable writer, @mutable bufs.semantic[..]);
+    |fixtures|::write_return_unit_terminator(@mutable writer, @mutable bufs.semantic[..], 902);
+    |fixtures|::register_entry_machine(bufs, 0, blocks, writer.offset);
     bufs.tables.machines[0].body.start = start;
-    w.offset
+    writer.offset
 }
 
 machine ticket_sites(

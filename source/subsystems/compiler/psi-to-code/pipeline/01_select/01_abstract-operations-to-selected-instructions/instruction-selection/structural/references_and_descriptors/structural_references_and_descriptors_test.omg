@@ -655,6 +655,6 @@ public machine test_wired_references_and_descriptors_entrypoints()
     st.offset_cache_len = 2u64;
     mutable insts: [|rdl|::RdEmittedInst; 1];
     mutable cache: [|rdl|::RdOffsetCacheEntry; 1];
-    let res: |rdl|::RdDisplacedResult = |rdl|::emit_displaced_pointer(@mutable st, @mutable insts[..], @mutable cache[..], 1u32, 0u32, 8u32, true);
-    assert_true(res.status == |rdl|::RD_ERR_CAPACITY);
+    let outcome: |rdl|::RdDisplacedResult = |rdl|::emit_displaced_pointer(@mutable st, @mutable insts[..], @mutable cache[..], 1u32, 0u32, 8u32, true);
+    assert_true(outcome.status == |rdl|::RD_ERR_CAPACITY);
 }

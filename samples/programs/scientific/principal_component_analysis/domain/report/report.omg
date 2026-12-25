@@ -121,7 +121,7 @@ machine unsigned(
 }
 
 public machine report(
-    a: @|model|::Analysis
+    left: @|model|::Analysis
 )
     invokes |console|::Console
     reaches |process_authority|::StandardOutput
@@ -129,129 +129,129 @@ public machine report(
     |console|::Console::write_line("principal_component_analysis");
     |console|::Console::write("means");
     transition {
-        _ -> vector(a, 0 as + |numeric_policy|::Wrapping, 0 as + |numeric_policy|::Wrapping)
+        _ -> vector(left, 0 as + |numeric_policy|::Wrapping, 0 as + |numeric_policy|::Wrapping)
     }
 
     machine vector(
-        a: @|model|::Analysis,
+        left: @|model|::Analysis,
         kind: u64 in |numeric_policy|::Wrapping,
         index: u64 in |numeric_policy|::Wrapping
     )
         terminates? {
-        transition index < a.features && index < 4 {
-            true -> vector_element(a, kind, index),
-            false -> next_vector(a, kind)
+        transition index < left.features && index < 4 {
+            true -> vector_element(left, kind, index),
+            false -> next_vector(left, kind)
         }
     }
 
     machine vector_element(
-        a: @|model|::Analysis,
+        left: @|model|::Analysis,
         kind: u64 in |numeric_policy|::Wrapping,
         index: u64 in |numeric_policy|::Wrapping
     )
         terminates? {
         |console|::Console::write(" ");
         transition kind {
-            0 -> means(a, index),
-            1 -> eigenvalues(a, index),
-            _ -> explained(a, index)
+            0 -> means(left, index),
+            1 -> eigenvalues(left, index),
+            _ -> explained(left, index)
         }
     }
 
     machine means(
-        a: @|model|::Analysis,
+        left: @|model|::Analysis,
         index: u64 in |numeric_policy|::Wrapping
     )
         terminates? {
-        number(a.means[(index % 4) as - |numeric_policy|::Wrapping]);
+        number(left.means[(index % 4) as - |numeric_policy|::Wrapping]);
         transition {
-            _ -> vector(a, 0 as + |numeric_policy|::Wrapping, index + 1)
+            _ -> vector(left, 0 as + |numeric_policy|::Wrapping, index + 1)
         }
     }
 
     machine eigenvalues(
-        a: @|model|::Analysis,
+        left: @|model|::Analysis,
         index: u64 in |numeric_policy|::Wrapping
     )
         terminates? {
-        number(a.eigenvalues[(index % 4) as - |numeric_policy|::Wrapping]);
+        number(left.eigenvalues[(index % 4) as - |numeric_policy|::Wrapping]);
         transition {
-            _ -> vector(a, 1 as + |numeric_policy|::Wrapping, index + 1)
+            _ -> vector(left, 1 as + |numeric_policy|::Wrapping, index + 1)
         }
     }
 
     machine explained(
-        a: @|model|::Analysis,
+        left: @|model|::Analysis,
         index: u64 in |numeric_policy|::Wrapping
     )
         terminates? {
-        number(a.explained[(index % 4) as - |numeric_policy|::Wrapping]);
+        number(left.explained[(index % 4) as - |numeric_policy|::Wrapping]);
         transition {
-            _ -> vector(a, 2 as + |numeric_policy|::Wrapping, index + 1)
+            _ -> vector(left, 2 as + |numeric_policy|::Wrapping, index + 1)
         }
     }
 
     machine next_vector(
-        a: @|model|::Analysis,
+        left: @|model|::Analysis,
         kind: u64 in |numeric_policy|::Wrapping
     )
         terminates? {
         |console|::Console::write_line("");
         transition kind {
-            0 -> eigenvalue_label(a),
-            1 -> explained_label(a),
-            _ -> covariance_label(a)
+            0 -> eigenvalue_label(left),
+            1 -> explained_label(left),
+            _ -> covariance_label(left)
         }
     }
 
     machine eigenvalue_label(
-        a: @|model|::Analysis
+        left: @|model|::Analysis
     )
         terminates? {
         |console|::Console::write("eigenvalues");
         transition {
-            _ -> vector(a, 1 as + |numeric_policy|::Wrapping, 0 as + |numeric_policy|::Wrapping)
+            _ -> vector(left, 1 as + |numeric_policy|::Wrapping, 0 as + |numeric_policy|::Wrapping)
         }
     }
 
     machine explained_label(
-        a: @|model|::Analysis
+        left: @|model|::Analysis
     )
         terminates? {
         |console|::Console::write("explained");
         transition {
-            _ -> vector(a, 2 as + |numeric_policy|::Wrapping, 0 as + |numeric_policy|::Wrapping)
+            _ -> vector(left, 2 as + |numeric_policy|::Wrapping, 0 as + |numeric_policy|::Wrapping)
         }
     }
 
     machine covariance_label(
-        a: @|model|::Analysis
+        left: @|model|::Analysis
     )
         terminates? {
         |console|::Console::write("covariance");
         transition {
-            _ -> matrix(a, 0 as + |numeric_policy|::Wrapping, 0 as + |numeric_policy|::Wrapping, 0 as + |numeric_policy|::Wrapping)
+            _ -> matrix(left, 0 as + |numeric_policy|::Wrapping, 0 as + |numeric_policy|::Wrapping, 0 as + |numeric_policy|::Wrapping)
         }
     }
 
     machine matrix(
-        a: @|model|::Analysis,
+        left: @|model|::Analysis,
         kind: u64 in |numeric_policy|::Wrapping,
         row: u64 in |numeric_policy|::Wrapping,
         column: u64 in |numeric_policy|::Wrapping
     )
         terminates? {
         transition {
-            column >= a.features || column >= 4 -> matrix(a, kind, row + 1, 0 as + |numeric_policy|::Wrapping),
-            kind == 3 && row >= a.rows -> next_matrix(a, kind),
-            kind != 3 && row >= a.features -> next_matrix(a, kind),
-            row < 16 -> element(a, kind, row, column),
-            _ -> next_matrix(a, kind)
+            column >= left.features || column >= 4 -> matrix(left, kind, row + 1, 0 as + |numeric_policy|::Wrapping),
+            kind == 3 && row >= left.rows -> next_matrix(left, kind),
+            kind != 3 && row >= left.features -> next_matrix(left, kind),
+            row < 16 -> element(left, kind, row, column),
+            _ -> next_matrix(left, kind)
         }
     }
 
     machine element(
-        a: @|model|::Analysis,
+        left: @|model|::Analysis,
         kind: u64 in |numeric_policy|::Wrapping,
         row: u64 in |numeric_policy|::Wrapping,
         column: u64 in |numeric_policy|::Wrapping
@@ -259,117 +259,117 @@ public machine report(
         terminates? {
         |console|::Console::write(" ");
         transition kind {
-            0 -> covariance(a, row, column),
-            1 -> analysis_matrix(a, row, column),
-            2 -> vectors(a, row, column),
-            _ -> scores(a, row, column)
+            0 -> covariance(left, row, column),
+            1 -> analysis_matrix(left, row, column),
+            2 -> vectors(left, row, column),
+            _ -> scores(left, row, column)
         }
     }
 
     machine covariance(
-        a: @|model|::Analysis,
+        left: @|model|::Analysis,
         row: u64 in |numeric_policy|::Wrapping,
         column: u64 in |numeric_policy|::Wrapping
     )
         terminates? {
-        number(a.covariance[((row * 4 + column) % 16) as - |numeric_policy|::Wrapping]);
+        number(left.covariance[((row * 4 + column) % 16) as - |numeric_policy|::Wrapping]);
         transition {
-            _ -> matrix(a, 0 as + |numeric_policy|::Wrapping, row, column + 1)
+            _ -> matrix(left, 0 as + |numeric_policy|::Wrapping, row, column + 1)
         }
     }
 
     machine analysis_matrix(
-        a: @|model|::Analysis,
+        left: @|model|::Analysis,
         row: u64 in |numeric_policy|::Wrapping,
         column: u64 in |numeric_policy|::Wrapping
     )
         terminates? {
-        number(a.matrix[((row * 4 + column) % 16) as - |numeric_policy|::Wrapping]);
+        number(left.matrix[((row * 4 + column) % 16) as - |numeric_policy|::Wrapping]);
         transition {
-            _ -> matrix(a, 1 as + |numeric_policy|::Wrapping, row, column + 1)
+            _ -> matrix(left, 1 as + |numeric_policy|::Wrapping, row, column + 1)
         }
     }
 
     machine vectors(
-        a: @|model|::Analysis,
+        left: @|model|::Analysis,
         row: u64 in |numeric_policy|::Wrapping,
         column: u64 in |numeric_policy|::Wrapping
     )
         terminates? {
-        number(a.vectors[((row * 4 + column) % 16) as - |numeric_policy|::Wrapping]);
+        number(left.vectors[((row * 4 + column) % 16) as - |numeric_policy|::Wrapping]);
         transition {
-            _ -> matrix(a, 2 as + |numeric_policy|::Wrapping, row, column + 1)
+            _ -> matrix(left, 2 as + |numeric_policy|::Wrapping, row, column + 1)
         }
     }
 
     machine scores(
-        a: @|model|::Analysis,
+        left: @|model|::Analysis,
         row: u64 in |numeric_policy|::Wrapping,
         column: u64 in |numeric_policy|::Wrapping
     )
         terminates? {
-        number(a.scores[((row * 4 + column) % 64) as - |numeric_policy|::Wrapping]);
+        number(left.scores[((row * 4 + column) % 64) as - |numeric_policy|::Wrapping]);
         transition {
-            _ -> matrix(a, 3 as + |numeric_policy|::Wrapping, row, column + 1)
+            _ -> matrix(left, 3 as + |numeric_policy|::Wrapping, row, column + 1)
         }
     }
 
     machine next_matrix(
-        a: @|model|::Analysis,
+        left: @|model|::Analysis,
         kind: u64 in |numeric_policy|::Wrapping
     )
         terminates? {
         |console|::Console::write_line("");
         transition kind {
-            0 -> matrix_label(a),
-            1 -> vectors_label(a),
-            2 -> scores_label(a),
-            _ -> errors(a)
+            0 -> matrix_label(left),
+            1 -> vectors_label(left),
+            2 -> scores_label(left),
+            _ -> errors(left)
         }
     }
 
     machine matrix_label(
-        a: @|model|::Analysis
+        left: @|model|::Analysis
     )
         terminates? {
         |console|::Console::write("matrix");
         transition {
-            _ -> matrix(a, 1 as + |numeric_policy|::Wrapping, 0 as + |numeric_policy|::Wrapping, 0 as + |numeric_policy|::Wrapping)
+            _ -> matrix(left, 1 as + |numeric_policy|::Wrapping, 0 as + |numeric_policy|::Wrapping, 0 as + |numeric_policy|::Wrapping)
         }
     }
 
     machine vectors_label(
-        a: @|model|::Analysis
+        left: @|model|::Analysis
     )
         terminates? {
         |console|::Console::write("vectors");
         transition {
-            _ -> matrix(a, 2 as + |numeric_policy|::Wrapping, 0 as + |numeric_policy|::Wrapping, 0 as + |numeric_policy|::Wrapping)
+            _ -> matrix(left, 2 as + |numeric_policy|::Wrapping, 0 as + |numeric_policy|::Wrapping, 0 as + |numeric_policy|::Wrapping)
         }
     }
 
     machine scores_label(
-        a: @|model|::Analysis
+        left: @|model|::Analysis
     )
         terminates? {
         |console|::Console::write("scores");
         transition {
-            _ -> matrix(a, 3 as + |numeric_policy|::Wrapping, 0 as + |numeric_policy|::Wrapping, 0 as + |numeric_policy|::Wrapping)
+            _ -> matrix(left, 3 as + |numeric_policy|::Wrapping, 0 as + |numeric_policy|::Wrapping, 0 as + |numeric_policy|::Wrapping)
         }
     }
 
     machine errors(
-        a: @|model|::Analysis
+        left: @|model|::Analysis
     )
         terminates? {
         |console|::Console::write("reconstruction_error ");
-        number(a.error);
+        number(left.error);
         |console|::Console::write_line("");
         |console|::Console::write("residual ");
-        number(a.residual);
+        number(left.residual);
         |console|::Console::write_line("");
         |console|::Console::write("orthogonality ");
-        number(a.orthogonality);
+        number(left.orthogonality);
         |console|::Console::write_line("");
     }
 }

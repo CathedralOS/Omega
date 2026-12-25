@@ -192,35 +192,35 @@ public machine test_reference_returns_match_exact_rows()
         rows: @mutable [|rr|::BackingRowSpan],
         items: @mutable [|rr|::ReferenceBackingEntry],
         lens: @mutable [u64],
-        i: u64
+        index: u64
     )
         requires steps.length == 16 && leaves.length == 16 && residents.length == 16
-        requires rows.length == 16 && items.length == 16 && lens.length == 16 && i <= 16
-        terminates by 16 - i {
-        transition i == 16 {
+        requires rows.length == 16 && items.length == 16 && lens.length == 16 && index <= 16
+        terminates by 16 - index {
+        transition index == 16 {
             true -> {},
             false -> {
-                steps[i] = |cap|::PathSegmentEntry { kind: |cap|::PATH_SEGMENT_FIELD, value: i + 1, detail: 0 };
-                let path: |cap|::PathSpan = |cap|::PathSpan { start: 0, end: i + 1 };
+                steps[index] = |cap|::PathSegmentEntry { kind: |cap|::PATH_SEGMENT_FIELD, value: index + 1, detail: 0 };
+                let path: |cap|::PathSpan = |cap|::PathSpan { start: 0, end: index + 1 };
                 let key: |rr|::ReferentKey = |rr|::ReferentKey {
                     opaque_identity: 40,
-                    path: |cap|::PathSpan { start: i, end: i + 1 }
+                    path: |cap|::PathSpan { start: index, end: index + 1 }
                 };
-                leaves[i] = |rr|::ReturnLeaf {
+                leaves[index] = |rr|::ReturnLeaf {
                     path: key.path,
                     referent_type: 31,
                     access: |ob|::ACCESS_SHARED_BORROW
                 };
-                items[i] = |rr|::ReferenceBackingEntry {
+                items[index] = |rr|::ReferenceBackingEntry {
                     opaque_identity: 71,
                     path: path,
                     structural_type: 31,
                     access: |ob|::ACCESS_MUTABLE_BORROW
                 };
-                residents[i] = |rr|::ResidentReference { descriptor: key, backing: items[i] };
-                rows[i] = |rr|::BackingRowSpan { start: i, len: 1 };
-                lens[i] = 2;
-                populate_returns(steps, leaves, residents, rows, items, lens, i + 1)
+                residents[index] = |rr|::ResidentReference { descriptor: key, backing: items[index] };
+                rows[index] = |rr|::BackingRowSpan { start: index, len: 1 };
+                lens[index] = 2;
+                populate_returns(steps, leaves, residents, rows, items, lens, index + 1)
             }
         }
     }
@@ -385,17 +385,17 @@ machine fill_capture_slice_fixtures_loop(
     domains: @mutable [|cap|::StructuralDomainRecord],
     frontier: @mutable [|cap|::FrontierEntryRecord],
     claims: @mutable [|cap|::LiveClaimRecord],
-    idx: u64
+    index: u64
 )
     requires quals.length == 24u64 && carriers.length == 24u64 && domains.length == 24u64
-    requires frontier.length == 24u64 && claims.length == 24u64 && idx <= 24u64
-    terminates by 24u64 - idx {
-    transition idx >= 24u64 {
+    requires frontier.length == 24u64 && claims.length == 24u64 && index <= 24u64
+    terminates by 24u64 - index {
+    transition index >= 24u64 {
         true -> {},
         false -> {
-            let did: u64 = idx + 1u64;
-            quals[idx] = |cap|::PathQualificationRow { domain_id: did, path: |cap|::PathSpan { start: 0, end: 1 } };
-            carriers[idx] = 100;
+            let did: u64 = index + 1u64;
+            quals[index] = |cap|::PathQualificationRow { domain_id: did, path: |cap|::PathSpan { start: 0, end: 1 } };
+            carriers[index] = 100;
             mutable domain: |cap|::StructuralDomainRecord = zero_value::<|cap|::StructuralDomainRecord>();
             domain.id = did;
             domain.carrier = 100;
@@ -403,19 +403,19 @@ machine fill_capture_slice_fixtures_loop(
             domain.has_required_memberships = true;
             domain.has_predicate = true;
             domain.predicate_is_closed = true;
-            domains[idx] = domain;
-            frontier[idx] = |cap|::FrontierEntryRecord {
-                place_id: 200u64 + idx,
+            domains[index] = domain;
+            frontier[index] = |cap|::FrontierEntryRecord {
+                place_id: 200u64 + index,
                 structural_type: 500u64,
                 path: |cap|::PathSpan { start: 0, end: 9 }
             };
-            claims[idx] = |cap|::LiveClaimRecord {
-                place_id: 300u64 + idx,
+            claims[index] = |cap|::LiveClaimRecord {
+                place_id: 300u64 + index,
                 path: |cap|::PathSpan { start: 0, end: 9 },
                 has_place: true,
                 multiplicity: |cap|::MULTIPLICITY_LINEAR
             };
-            fill_capture_slice_fixtures_loop(quals, carriers, domains, frontier, claims, idx + 1u64)
+            fill_capture_slice_fixtures_loop(quals, carriers, domains, frontier, claims, index + 1u64)
         }
     }
 }
@@ -423,27 +423,27 @@ machine fill_capture_slice_fixtures_loop(
 machine fill_path_12_loop(
     path: @mutable [|cap|::PathSegmentEntry],
     elem_flags: @mutable [bool8],
-    idx: u64
+    index: u64
 )
-    requires path.length == 12u64 && elem_flags.length == 12u64 && idx <= 12u64
-    terminates by 12u64 - idx {
-    transition idx >= 12u64 {
+    requires path.length == 12u64 && elem_flags.length == 12u64 && index <= 12u64
+    terminates by 12u64 - index {
+    transition index >= 12u64 {
         true -> {},
         false -> {
-            let kind: u8 = match idx == 9u64 {
+            let kind: u8 = match index == 9u64 {
                 true -> |cap|::PATH_SEGMENT_REFERENT,
                 false -> |cap|::PATH_SEGMENT_FIELD
             };
-            path[idx] = |cap|::PathSegmentEntry {
+            path[index] = |cap|::PathSegmentEntry {
                 kind: kind,
                 value: match kind == |cap|::PATH_SEGMENT_REFERENT {
                     true -> 0u64,
-                    false -> idx + 1u64
+                    false -> index + 1u64
                 },
                 detail: 0u64
             };
-            elem_flags[idx] = false;
-            fill_path_12_loop(path, elem_flags, idx + 1u64)
+            elem_flags[index] = false;
+            fill_path_12_loop(path, elem_flags, index + 1u64)
         }
     }
 }
@@ -454,63 +454,63 @@ machine fill_placed_slice_fixtures_loop(
     slots: @mutable [|pl|::AccessViewPlanSlot],
     ram_fields: @mutable [|pl|::AccessRamFieldRow],
     owners: @mutable [|proj|::CapturedByteOwnerRow],
-    idx: u64
+    index: u64
 )
     requires priv_entries.length == 16u64 && scalar_fields.length == 16u64
-    requires slots.length == 24u64 && ram_fields.length == 24u64 && owners.length == 24u64 && idx <= 24u64
-    terminates by 24u64 - idx {
-    transition idx >= 24u64 {
+    requires slots.length == 24u64 && ram_fields.length == 24u64 && owners.length == 24u64 && index <= 24u64
+    terminates by 24u64 - index {
+    transition index >= 24u64 {
         true -> {},
         false -> {
-            slots[idx] = |pl|::AccessViewPlanSlot {
+            slots[index] = |pl|::AccessViewPlanSlot {
                 carrier: 700u64,
-                view_field: 1000u64 + idx,
-                schema_field: 2000u64 + idx,
+                view_field: 1000u64 + index,
+                schema_field: 2000u64 + index,
                 accessor_type: 10u64,
-                boundary_id: 5000u64 + idx,
-                field_byte_offset: idx * 4u64,
+                boundary_id: 5000u64 + index,
+                field_byte_offset: index * 4u64,
                 region_byte_offset: 0u64,
                 region_byte_length: 4u64,
                 region_byte_alignment: 4u64,
-                access_slot: idx as u32,
+                access_slot: index as u32,
                 expected_width_bits: 32u16,
                 accessor_kind: |pl|::ACCESSOR_READ,
                 observation: |pl|::OBSERVATION_STABLE,
                 has_field_region: true
             };
-            ram_fields[idx] = |pl|::AccessRamFieldRow {
-                source_field: 2000u64 + idx,
-                byte_offset: idx * 4u64,
+            ram_fields[index] = |pl|::AccessRamFieldRow {
+                source_field: 2000u64 + index,
+                byte_offset: index * 4u64,
                 logical_scalar: 0u64,
                 stored_scalar: 0u64,
-                structural_value_type: 9000u64 + idx,
-                access_slot: idx as u32,
+                structural_value_type: 9000u64 + index,
+                access_slot: index as u32,
                 transfer_width_bits: 32u16,
-                codec_is_structural: idx == 20u64
+                codec_is_structural: index == 20u64
             };
-            owners[idx] = |proj|::CapturedByteOwnerRow {
-                opaque_identity: 800u64 + idx,
+            owners[index] = |proj|::CapturedByteOwnerRow {
+                opaque_identity: 800u64 + index,
                 structural_type: 900u64,
                 path: |cap|::PathSpan { start: 0, end: 12 },
                 has_byte_owner: true,
-                byte_owner_binding_id: 4000u64 + idx
+                byte_owner_binding_id: 4000u64 + index
             };
-            transition idx < 16u64 {
+            transition index < 16u64 {
                 true -> {
-                    priv_entries[idx] = |pl|::PrivateEntryRecord {
-                        recipe_id: 600u64 + idx,
-                        allocation_identity: 7000u64 + idx,
-                        input_position: idx as u32,
+                    priv_entries[index] = |pl|::PrivateEntryRecord {
+                        recipe_id: 600u64 + index,
+                        allocation_identity: 7000u64 + index,
+                        input_position: index as u32,
                         contents_byte_length: 64u64
                     };
-                    scalar_fields[idx] = |observation|::PrivateEntryScalarField {
-                        byte_offset: idx * 4u64,
+                    scalar_fields[index] = |observation|::PrivateEntryScalarField {
+                        byte_offset: index * 4u64,
                         byte_width: 4u64,
-                        raw_bits: (0x04030200u64 + idx) as u128
+                        raw_bits: (0x04030200u64 + index) as u128
                     };
-                    fill_placed_slice_fixtures_loop(priv_entries, scalar_fields, slots, ram_fields, owners, idx + 1u64)
+                    fill_placed_slice_fixtures_loop(priv_entries, scalar_fields, slots, ram_fields, owners, index + 1u64)
                 },
-                false -> fill_placed_slice_fixtures_loop(priv_entries, scalar_fields, slots, ram_fields, owners, idx + 1u64)
+                false -> fill_placed_slice_fixtures_loop(priv_entries, scalar_fields, slots, ram_fields, owners, index + 1u64)
             }
         }
     }
@@ -837,31 +837,31 @@ public machine test_reference_backing_rows_csr_builder_lookup_and_retention_swee
     assert_true(!full_push.ok);
 
     machine populate_eleven_rows(
-        cur: |rr|::BackingRowsState,
+        current: |rr|::BackingRowsState,
         sp: @mutable [|rr|::BackingRowSpan],
         it: @mutable [|rr|::ReferenceBackingEntry],
-        idx: u64
+        index: u64
     ) -> |rr|::BackingRowsState
-        requires idx <= 11u64
-        terminates by 11u64 - idx
+        requires index <= 11u64
+        terminates by 11u64 - index
         crashes? Trap {
-        transition idx < 11u64 {
-            false -> cur,
+        transition index < 11u64 {
+            false -> current,
             true -> {
-                let row_start: u64 = |rr|::backing_rows_begin_row(cur);
-                let p1: |rr|::BackingRowMutationResult = |rr|::backing_rows_push_item(
-                    cur,
+                let row_start: u64 = |rr|::backing_rows_begin_row(current);
+                let second_param: |rr|::BackingRowMutationResult = |rr|::backing_rows_push_item(
+                    current,
                     it,
                     |rr|::ReferenceBackingEntry {
-                        opaque_identity: 500u64 + idx,
+                        opaque_identity: 500u64 + index,
                         path: |cap|::PathSpan { start: 0, end: 0 },
-                        structural_type: 700u64 + idx,
+                        structural_type: 700u64 + index,
                         access: |ob|::ACCESS_SHARED_BORROW
                     }
                 );
-                assert_true(p1.ok);
+                assert_true(second_param.ok);
                 let p2: |rr|::BackingRowMutationResult = |rr|::backing_rows_push_item(
-                    p1.state,
+                    second_param.state,
                     it,
                     |rr|::ReferenceBackingEntry {
                         opaque_identity: 999u64,
@@ -873,7 +873,7 @@ public machine test_reference_backing_rows_csr_builder_lookup_and_retention_swee
                 assert_true(p2.ok);
                 let fin: |rr|::BackingRowMutationResult = |rr|::backing_rows_finish_row(p2.state, sp, row_start);
                 assert_true(fin.ok);
-                populate_eleven_rows(fin.state, sp, it, idx + 1u64)
+                populate_eleven_rows(fin.state, sp, it, index + 1u64)
             }
         }
     }

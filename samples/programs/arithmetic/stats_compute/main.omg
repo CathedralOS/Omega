@@ -41,10 +41,10 @@ data Main {
 // Add one value to the running sum.
 machine add(
     main: @mutable Main,
-    x: f64
+    first_value: f64
 )
     terminates? {
-    main.s.sum = main.s.sum + x;
+    main.s.sum = main.s.sum + first_value;
     main.s.count = (main.s.count + 1) % 101;
 }
 
@@ -81,11 +81,11 @@ machine finalize_variance(
 // Add one weighted value to weighted_sum.
 machine add_weighted(
     main: @mutable Main,
-    x: f64,
-    w: f64
+    first_value: f64,
+    width: f64
 )
     terminates? {
-    main.s.weighted_sum = main.s.weighted_sum + x * w;
+    main.s.weighted_sum = main.s.weighted_sum + first_value * width;
 }
 
 machine main(

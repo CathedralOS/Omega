@@ -63,20 +63,20 @@ data Main {
 machine cmp_swap_01(
     main: @mutable Main
 ) {
-    let a: i32 = main.s.arr[0];
-    let b: i32 = main.s.arr[1];
-    transition a > b {
-        true -> do_swap_01(main, a, b),
+    let left: i32 = main.s.arr[0];
+    let right: i32 = main.s.arr[1];
+    transition left > right {
+        true -> do_swap_01(main, left, right),
         _ -> done_01()
     }
 
     machine do_swap_01(
         main: @mutable Main,
-        a: i32,
-        b: i32
+        left: i32,
+        right: i32
     ) {
-        main.s.arr[0] = b;
-        main.s.arr[1] = a;
+        main.s.arr[0] = right;
+        main.s.arr[1] = left;
     }
 
     machine done_01() {
@@ -86,20 +86,20 @@ machine cmp_swap_01(
 machine cmp_swap_12(
     main: @mutable Main
 ) {
-    let a: i32 = main.s.arr[1];
-    let b: i32 = main.s.arr[2];
-    transition a > b {
-        true -> do_swap_12(main, a, b),
+    let left: i32 = main.s.arr[1];
+    let right: i32 = main.s.arr[2];
+    transition left > right {
+        true -> do_swap_12(main, left, right),
         _ -> done_12()
     }
 
     machine do_swap_12(
         main: @mutable Main,
-        a: i32,
-        b: i32
+        left: i32,
+        right: i32
     ) {
-        main.s.arr[1] = b;
-        main.s.arr[2] = a;
+        main.s.arr[1] = right;
+        main.s.arr[2] = left;
     }
 
     machine done_12() {
@@ -109,20 +109,20 @@ machine cmp_swap_12(
 machine cmp_swap_23(
     main: @mutable Main
 ) {
-    let a: i32 = main.s.arr[2];
-    let b: i32 = main.s.arr[3];
-    transition a > b {
-        true -> do_swap_23(main, a, b),
+    let left: i32 = main.s.arr[2];
+    let right: i32 = main.s.arr[3];
+    transition left > right {
+        true -> do_swap_23(main, left, right),
         _ -> done_23()
     }
 
     machine do_swap_23(
         main: @mutable Main,
-        a: i32,
-        b: i32
+        left: i32,
+        right: i32
     ) {
-        main.s.arr[2] = b;
-        main.s.arr[3] = a;
+        main.s.arr[2] = right;
+        main.s.arr[3] = left;
     }
 
     machine done_23() {
@@ -132,20 +132,20 @@ machine cmp_swap_23(
 machine cmp_swap_34(
     main: @mutable Main
 ) {
-    let a: i32 = main.s.arr[3];
-    let b: i32 = main.s.arr[4];
-    transition a > b {
-        true -> do_swap_34(main, a, b),
+    let left: i32 = main.s.arr[3];
+    let right: i32 = main.s.arr[4];
+    transition left > right {
+        true -> do_swap_34(main, left, right),
         _ -> done_34()
     }
 
     machine do_swap_34(
         main: @mutable Main,
-        a: i32,
-        b: i32
+        left: i32,
+        right: i32
     ) {
-        main.s.arr[3] = b;
-        main.s.arr[4] = a;
+        main.s.arr[3] = right;
+        main.s.arr[4] = left;
     }
 
     machine done_34() {
@@ -155,20 +155,20 @@ machine cmp_swap_34(
 machine cmp_swap_45(
     main: @mutable Main
 ) {
-    let a: i32 = main.s.arr[4];
-    let b: i32 = main.s.arr[5];
-    transition a > b {
-        true -> do_swap_45(main, a, b),
+    let left: i32 = main.s.arr[4];
+    let right: i32 = main.s.arr[5];
+    transition left > right {
+        true -> do_swap_45(main, left, right),
         _ -> done_45()
     }
 
     machine do_swap_45(
         main: @mutable Main,
-        a: i32,
-        b: i32
+        left: i32,
+        right: i32
     ) {
-        main.s.arr[4] = b;
-        main.s.arr[5] = a;
+        main.s.arr[4] = right;
+        main.s.arr[5] = left;
     }
 
     machine done_45() {
@@ -244,8 +244,8 @@ machine main(
     pass5(main);
 
     // Verify sorted order: [1, 2, 3, 5, 7, 8].
-    let v0: i32 = main.s.arr[0];
-    transition v0 == 1 {
+    let first_value: i32 = main.s.arr[0];
+    transition first_value == 1 {
         true -> blocks? check1(main),
         _ -> blocks? bad0(main)
     }
@@ -266,8 +266,8 @@ machine main(
     )
         terminates?
         blocks? {
-        let v1: i32 = main.s.arr[1];
-        transition v1 == 2 {
+        let second_value: i32 = main.s.arr[1];
+        transition second_value == 2 {
             true -> blocks? check2(main),
             _ -> blocks? bad1(main)
         }
@@ -289,8 +289,8 @@ machine main(
     )
         terminates?
         blocks? {
-        let v2: i32 = main.s.arr[2];
-        transition v2 == 3 {
+        let third_value: i32 = main.s.arr[2];
+        transition third_value == 3 {
             true -> blocks? check3(main),
             _ -> blocks? bad2(main)
         }

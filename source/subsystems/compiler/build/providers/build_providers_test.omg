@@ -71,23 +71,23 @@ machine require_true(
 }
 
 machine fill32(
-    b: u8
+    byte: u8
 ) -> [u8; 32] {
     mutable out: [u8; 32];
-    loop_f(@mutable out[..], b, 0u64);
+    loop_f(@mutable out[..], byte, 0u64);
     out
 
     machine loop_f(
         out: @mutable [u8],
-        b: u8,
+        byte: u8,
         byte_index: u64
     )
         requires out.length == 32u64 && byte_index <= 32u64
         terminates by 32u64 - byte_index {
         match byte_index < 32u64 {
             true -> {
-                out[byte_index] = b;
-                loop_f(out, b, byte_index + 1u64)
+                out[byte_index] = byte;
+                loop_f(out, byte, byte_index + 1u64)
             },
             _ -> {}
         }
@@ -109,18 +109,18 @@ public machine test_reviewed_binding_roles_keep_persisted_tags(
         terminates by 256u64 - tag {
         match tag < 256u64 {
             true -> {
-                let t: u8 = tag as u8;
-                let expected: u8 = match t {
+                let target: u8 = tag as u8;
+                let expected: u8 = match target {
                     1u8 -> |acc|::ROLE_PROCESS_EXIT,
                     2u8 -> |acc|::ROLE_FILESYSTEM_HOST,
                     3u8 -> |acc|::ROLE_TIME_HOST,
                     10u8 -> |acc|::ROLE_CONSOLE_IO,
                     _ -> |acc|::ROLE_INVALID
                 };
-                let got: u8 = |acc|::role_from_canonical_tag(t);
+                let got: u8 = |acc|::role_from_canonical_tag(target);
                 require_true(got == expected);
                 match got != |acc|::ROLE_INVALID {
-                    true -> require_true(|acc|::role_canonical_tag(got) == t),
+                    true -> require_true(|acc|::role_canonical_tag(got) == target),
                     _ -> {}
                 };
                 sweep(tag + 1u64)
@@ -259,7 +259,7 @@ public machine test_console_io_permission_cannot_grant_process_exit_and_dedups(
         input: @[u8],
         input_spans: @[|acc|::TextSpan],
         work: @mutable [|acc|::ServiceTerminalAuthorityPermission],
-        dst: @mutable [|acc|::ServiceTerminalAuthorityPermission],
+        destination: @mutable [|acc|::ServiceTerminalAuthorityPermission],
         names: @mutable [u8],
         spans: @mutable [|acc|::TextSpan]
     ) -> u8 {
@@ -272,22 +272,22 @@ public machine test_console_io_permission_cannot_grant_process_exit_and_dedups(
             input_spans,
             input_spans.length,
             work,
-            dst,
+            destination,
             names,
             spans
         ).status
     }
 
     machine fill_ascii(
-        dst: @mutable [u8],
-        i: u64
+        destination: @mutable [u8],
+        index: u64
     )
-        requires i <= dst.length
-        terminates by dst.length - i {
-        transition i < dst.length {
+        requires index <= destination.length
+        terminates by destination.length - index {
+        transition index < destination.length {
             true -> {
-                dst[i] = 120u8;
-                fill_ascii(dst, i + 1u64)
+                destination[index] = 120u8;
+                fill_ascii(destination, index + 1u64)
             },
             _ -> {}
         }
@@ -1359,16 +1359,16 @@ public machine test_provider_plan_soundness_rejections_and_function_field_finger
     machine check_bad_kinds(
         methods: @[|sel|::SchemaMethodSummary],
         kinds: @[u8],
-        i: u64
+        index: u64
     )
-        requires i <= kinds.length
+        requires index <= kinds.length
         crashes? Trap
-        terminates by kinds.length - i {
-        match i < kinds.length {
+        terminates by kinds.length - index {
+        match index < kinds.length {
             true -> {
-                let row: [|sel|::PlanRowSummary; 1] = [|sel|::PlanRowSummary { requirement_id: 100u64, declared_requirement_id: 100u64, binding_kind: kinds[i], has_calling_signature: true, numeric_arg: 0i64, machine_id: 0u64, machine_pkg_id: 0u64 }];
+                let row: [|sel|::PlanRowSummary; 1] = [|sel|::PlanRowSummary { requirement_id: 100u64, declared_requirement_id: 100u64, binding_kind: kinds[index], has_calling_signature: true, numeric_arg: 0i64, machine_id: 0u64, machine_pkg_id: 0u64 }];
                 require_true(|sel|::validate_provider_plan_rows(1u64, 10u64, 7u64, true, methods, @row[..]) == |sel|::PLAN_ERR_INVALID_BINDING);
-                check_bad_kinds(methods, kinds, i + 1u64)
+                check_bad_kinds(methods, kinds, index + 1u64)
             },
             _ -> {}
         }
@@ -1440,31 +1440,31 @@ machine fill_unbounded_calling_apps(
     methods: @mutable [u32],
     apps_fwd: @mutable [|ss|::ServiceCallingApplication],
     apps_rev: @mutable [|ss|::ServiceCallingApplication],
-    idx: u64
+    index: u64
 )
-    requires methods.length == 48u64 && apps_fwd.length == 48u64 && apps_rev.length == 48u64 && idx <= 48u64
-    terminates by 48u64 - idx {
-    transition idx < 48u64 {
+    requires methods.length == 48u64 && apps_fwd.length == 48u64 && apps_rev.length == 48u64 && index <= 48u64
+    terminates by 48u64 - index {
+    transition index < 48u64 {
         true -> {
-            let req: u32 = (100u64 + idx) as u32;
-            methods[idx] = req;
+            let req: u32 = (100u64 + index) as u32;
+            methods[index] = req;
             mutable commit: [u8; 32];
             mutable prom: [u8; 32];
-            commit[0u64] = (idx + 1u64) as u8;
-            prom[0u64] = (idx + 101u64) as u8;
+            commit[0u64] = (index + 1u64) as u8;
+            prom[0u64] = (index + 101u64) as u8;
             let app: |ss|::ServiceCallingApplication = |ss|::ServiceCallingApplication {
                 requirement: req,
                 abi_requirement: req,
-                abi_key_hash: 5000u64 + idx,
+                abi_key_hash: 5000u64 + index,
                 plan: |ss|::ServiceCallingPlan {
-                    report_fingerprint: 900u64 + idx,
+                    report_fingerprint: 900u64 + index,
                     commitment: commit,
                     promise: prom
                 }
             };
-            apps_fwd[idx] = app;
-            apps_rev[47u64 - idx] = app;
-            fill_unbounded_calling_apps(methods, apps_fwd, apps_rev, idx + 1u64)
+            apps_fwd[index] = app;
+            apps_rev[47u64 - index] = app;
+            fill_unbounded_calling_apps(methods, apps_fwd, apps_rev, index + 1u64)
         },
         _ -> {}
     }
@@ -1473,23 +1473,23 @@ machine fill_unbounded_calling_apps(
 machine fill_unbounded_plan_rows(
     rows_fwd: @mutable [|pl|::ProviderPlanRowRecord],
     rows_rev: @mutable [|pl|::ProviderPlanRowRecord],
-    idx: u64
+    index: u64
 )
-    requires rows_fwd.length == 24u64 && rows_rev.length == 24u64 && idx <= 24u64
-    terminates by 24u64 - idx {
-    transition idx < 24u64 {
+    requires rows_fwd.length == 24u64 && rows_rev.length == 24u64 && index <= 24u64
+    terminates by 24u64 - index {
+    transition index < 24u64 {
         true -> {
             mutable method_st: |pl|::ShortText = |pl|::empty_short_text();
             method_st.bytes[0u64] = 109u8; // 'm'
-            method_st.bytes[1u64] = (65u64 + idx) as u8;
+            method_st.bytes[1u64] = (65u64 + index) as u8;
             method_st.len = 2u64;
             mutable req_st: |pl|::ShortText = |pl|::empty_short_text();
             req_st.bytes[0u64] = 114u8; // 'r'
-            req_st.bytes[1u64] = (65u64 + idx) as u8;
+            req_st.bytes[1u64] = (65u64 + index) as u8;
             req_st.len = 2u64;
             let binding: |pl|::ProviderBindingRecord = |pl|::ProviderBindingRecord {
                 kind: |ss|::BIND_SYSCALL,
-                number_or_slot: (1000u64 + idx) as i64,
+                number_or_slot: (1000u64 + index) as i64,
                 ..
             };
             mutable lp: [u32; 8];
@@ -1505,9 +1505,9 @@ machine fill_unbounded_plan_rows(
                 binding_target: |pl|::empty_short_text(),
                 binding: binding
             };
-            rows_fwd[idx] = row;
-            rows_rev[23u64 - idx] = row;
-            fill_unbounded_plan_rows(rows_fwd, rows_rev, idx + 1u64)
+            rows_fwd[index] = row;
+            rows_rev[23u64 - index] = row;
+            fill_unbounded_plan_rows(rows_fwd, rows_rev, index + 1u64)
         },
         _ -> {}
     }
@@ -1587,18 +1587,18 @@ machine fill_unbounded_acceptance_inputs(
     perms: @mutable [|acc|::ServiceTerminalAuthorityPermission],
     src_bytes: @mutable [u8],
     src_spans: @mutable [|acc|::TextSpan],
-    idx: u64,
+    index: u64,
     byte_len: u64,
     span_count: u64
 ) -> |acc|::IdentitySliceInternResult
-    requires perms.length == 48u64 && src_bytes.length == 1152u64 && src_spans.length == 48u64 && idx <= 48u64
+    requires perms.length == 48u64 && src_bytes.length == 1152u64 && src_spans.length == 48u64 && index <= 48u64
     requires byte_len <= 1152u64 && span_count <= 48u64
-    terminates by 48u64 - idx {
-    transition idx < 48u64 {
+    terminates by 48u64 - index {
+    transition index < 48u64 {
         true -> {
             // 24-byte requirement identity in descending order ("req_id_padding_00000_047" down to "..._000")
             // so the full set occupies 1152 bytes.
-            let rev: u64 = 47u64 - idx;
+            let rev: u64 = 47u64 - index;
             let tens: u8 = (48u64 + (rev / 10u64)) as u8;
             let ones: u8 = (48u64 + (rev % 10u64)) as u8;
             let name: [u8; 24] = [
@@ -1631,12 +1631,12 @@ machine fill_unbounded_acceptance_inputs(
             transition ins.ok {
                 false -> ins,
                 true -> {
-                    perms[idx] = |acc|::ServiceTerminalAuthorityPermission {
+                    perms[index] = |acc|::ServiceTerminalAuthorityPermission {
                         service_schema: schema_digest,
                         requirement_identity: ins.id,
                         permitted_mask: |acc|::AUTH_PROCESS_OUTPUT
                     };
-                    fill_unbounded_acceptance_inputs(schema_digest, perms, src_bytes, src_spans, idx + 1u64, ins.new_byte_len, ins.new_count)
+                    fill_unbounded_acceptance_inputs(schema_digest, perms, src_bytes, src_spans, index + 1u64, ins.new_byte_len, ins.new_count)
                 }
             }
         },
@@ -1654,25 +1654,25 @@ machine verify_sorted_reinterned_perms(
     out_bytes: @[u8],
     out_spans: @[|acc|::TextSpan],
     ident_count: u64,
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx <= out_perms.length
-    terminates by out_perms.length - idx {
-    transition idx < out_perms.length {
+    requires index <= out_perms.length
+    terminates by out_perms.length - index {
+    transition index < out_perms.length {
         true -> {
-            let id_ok: bool8 = (out_perms[idx].requirement_identity as u64) == idx + 1 && |acc|::id_slice_text_valid(
+            let id_ok: bool8 = (out_perms[index].requirement_identity as u64) == index + 1 && |acc|::id_slice_text_valid(
                 out_bytes,
                 out_spans,
                 ident_count,
-                out_perms[idx].requirement_identity
+                out_perms[index].requirement_identity
             ) && !|acc|::id_slice_text_valid(out_bytes, out_spans, ident_count, 4294967295u32);
-            let order_ok: bool8 = match idx > 0u64 {
+            let order_ok: bool8 = match index > 0u64 {
                 true ->
-                    |acc|::id_slice_cmp(out_bytes, out_spans, ident_count, out_perms[idx - 1u64].requirement_identity, out_perms[idx].requirement_identity) == -1i8,
+                    |acc|::id_slice_cmp(out_bytes, out_spans, ident_count, out_perms[index - 1u64].requirement_identity, out_perms[index].requirement_identity) == -1i8,
                 false -> true
             };
             match id_ok && order_ok {
-                true -> verify_sorted_reinterned_perms(out_perms, out_bytes, out_spans, ident_count, idx + 1u64),
+                true -> verify_sorted_reinterned_perms(out_perms, out_bytes, out_spans, ident_count, index + 1u64),
                 false -> false
             }
         },
@@ -1681,17 +1681,17 @@ machine verify_sorted_reinterned_perms(
 }
 
 machine fill_u64_stride_prov(
-    dst: @mutable [u64],
+    destination: @mutable [u64],
     base: u64,
     step: u64,
-    idx: u64
+    index: u64
 )
-    requires idx <= dst.length && dst.length <= 1024u64 && base <= 1000000u64 && step <= 1000u64
-    terminates by dst.length - idx {
-    transition idx < dst.length {
+    requires index <= destination.length && destination.length <= 1024u64 && base <= 1000000u64 && step <= 1000u64
+    terminates by destination.length - index {
+    transition index < destination.length {
         true -> {
-            dst[idx] = base + idx * step;
-            fill_u64_stride_prov(dst, base, step, idx + 1u64)
+            destination[index] = base + index * step;
+            fill_u64_stride_prov(destination, base, step, index + 1u64)
         },
         false -> {}
     }
@@ -1700,15 +1700,15 @@ machine fill_u64_stride_prov(
 machine fill_unbounded_closure_rows(
     ext_apps: @mutable [|cr|::ExternalApplicationCheck],
     specs: @mutable [|cr|::SpecializationFilterRow],
-    idx: u64
+    index: u64
 )
-    requires ext_apps.length == 24u64 && specs.length == 24u64 && idx <= 24u64
-    terminates by 24u64 - idx {
-    transition idx < 24u64 {
+    requires ext_apps.length == 24u64 && specs.length == 24u64 && index <= 24u64
+    terminates by 24u64 - index {
+    transition index < 24u64 {
         true -> {
-            ext_apps[idx] = |cr|::ExternalApplicationCheck {
-                requirement_identity: 100u64 + idx,
-                selected_requirement_identity: 500u64 + idx,
+            ext_apps[index] = |cr|::ExternalApplicationCheck {
+                requirement_identity: 100u64 + index,
+                selected_requirement_identity: 500u64 + index,
                 provider_plan_fingerprint: 7777u64,
                 expected_plan_digest: 8888u64,
                 actual_plan_digest: 8888u64,
@@ -1717,11 +1717,11 @@ machine fill_unbounded_closure_rows(
                 matched_binding_kind: |cr|::BINDING_KIND_IMPORT,
                 conflicts_with_specialization_or_plan_row: false
             };
-            specs[idx] = |cr|::SpecializationFilterRow {
-                requirement_identity: 1u64 + idx,
-                is_checked_adapter_binding: (idx % 4u64) == 0u64
+            specs[index] = |cr|::SpecializationFilterRow {
+                requirement_identity: 1u64 + index,
+                is_checked_adapter_binding: (index % 4u64) == 0u64
             };
-            fill_unbounded_closure_rows(ext_apps, specs, idx + 1u64)
+            fill_unbounded_closure_rows(ext_apps, specs, index + 1u64)
         },
         false -> {}
     }
@@ -1891,17 +1891,17 @@ public machine test_receipts_reuse_producer_names_and_fail_without_partial_write
         bytes: @mutable [u8],
         identities: @mutable [|acc|::TextSpan],
         bufs: @mutable BuildProvidersTestBufs,
-        idx: u64
+        index: u64
     )
-        requires idx <= 70
+        requires index <= 70
         crashes? Trap
-        terminates by 70 - idx {
-        transition idx < 70 {
+        terminates by 70 - index {
+        transition index < 70 {
             false -> {},
             true -> {
                 mutable name: [u8; 20] = "provider::bind_fn_00";
-                name[18] = (48u64 + (idx / 10u64)) as u8;
-                name[19] = (48u64 + (idx % 10u64)) as u8;
+                name[18] = (48u64 + (index / 10u64)) as u8;
+                name[19] = (48u64 + (index % 10u64)) as u8;
                 require_true(|eb|::evaluated_binding_receipt_from_evaluation(
                     receipt_inputs(),
                     @name[..],
@@ -1911,8 +1911,8 @@ public machine test_receipts_reuse_producer_names_and_fail_without_partial_write
                     @mutable bufs.enc,
                     @mutable bufs.receipt_a
                 ) == |eb|::EVAL_BIND_OK);
-                require_true((bufs.receipt_a.producer_callable_identity as u64) == idx + 1);
-                fill_receipts(table, bytes, identities, bufs, idx + 1)
+                require_true((bufs.receipt_a.producer_callable_identity as u64) == index + 1);
+                fill_receipts(table, bytes, identities, bufs, index + 1)
             }
         }
     }
@@ -2032,16 +2032,16 @@ public machine test_resolve_root_service_reach_large_reverse_heapsort(
 }
 
 machine poison_u64_bp(
-    buf: @mutable [u64],
-    val: u64,
-    idx: u64
+    buffer: @mutable [u64],
+    value: u64,
+    index: u64
 )
-    requires idx <= buf.length
-    terminates by buf.length - idx {
-    transition idx < buf.length {
+    requires index <= buffer.length
+    terminates by buffer.length - index {
+    transition index < buffer.length {
         true -> {
-            buf[idx] = val;
-            poison_u64_bp(buf, val, idx + 1u64)
+            buffer[index] = value;
+            poison_u64_bp(buffer, value, index + 1u64)
         },
         false -> {}
     }
@@ -2049,69 +2049,69 @@ machine poison_u64_bp(
 
 machine fill_methods_96(
     methods: @mutable [u32],
-    idx: u64
+    index: u64
 )
-    requires idx <= 96u64 && methods.length >= 96u64
-    terminates by 96u64 - idx {
-    transition idx == 96u64 {
+    requires index <= 96u64 && methods.length >= 96u64
+    terminates by 96u64 - index {
+    transition index == 96u64 {
         true -> {},
         false -> {
-            methods[idx] = (500u64 + (95u64 - idx)) as u32;
-            fill_methods_96(methods, idx + 1u64)
+            methods[index] = (500u64 + (95u64 - index)) as u32;
+            fill_methods_96(methods, index + 1u64)
         }
     }
 }
 
 machine fill_calling_apps_96(
     apps: @mutable [|ss|::ServiceCallingApplication],
-    idx: u64,
+    index: u64,
     reverse_order: bool8,
     single_req: bool8,
     req_override: u32
 )
-    requires idx <= 96u64 && apps.length >= 96u64
-    terminates by 96u64 - idx {
-    transition idx == 96u64 {
+    requires index <= 96u64 && apps.length >= 96u64
+    terminates by 96u64 - index {
+    transition index == 96u64 {
         true -> {},
         false -> {
-            let k: u64 = match reverse_order {
-                true -> 95u64 - idx,
-                false -> idx
+            let key: u64 = match reverse_order {
+                true -> 95u64 - index,
+                false -> index
             };
             let req: u32 = match single_req {
                 true -> req_override,
-                false -> (500u64 + k) as u32
+                false -> (500u64 + key) as u32
             };
             mutable commit: [u8; 32];
             mutable prom: [u8; 32];
-            commit[0u64] = ((k % 250u64) + 1u64) as u8;
-            prom[0u64] = ((k % 250u64) + 2u64) as u8;
-            apps[idx] = |ss|::ServiceCallingApplication {
+            commit[0u64] = ((key % 250u64) + 1u64) as u8;
+            prom[0u64] = ((key % 250u64) + 2u64) as u8;
+            apps[index] = |ss|::ServiceCallingApplication {
                 requirement: req,
                 abi_requirement: req,
-                abi_key_hash: 100000u64 + k * 131u64,
+                abi_key_hash: 100000u64 + key * 131u64,
                 plan: |ss|::ServiceCallingPlan {
-                    report_fingerprint: 1u64 + k,
+                    report_fingerprint: 1u64 + key,
                     commitment: commit,
                     promise: prom
                 }
             };
-            fill_calling_apps_96(apps, idx + 1u64, reverse_order, single_req, req_override)
+            fill_calling_apps_96(apps, index + 1u64, reverse_order, single_req, req_override)
         }
     }
 }
 
 machine fill_long_text_96(
-    buf: @mutable [u8],
-    idx: u64
+    buffer: @mutable [u8],
+    index: u64
 )
-    requires idx <= 96u64 && buf.length >= 96u64
-    terminates by 96u64 - idx {
-    transition idx == 96u64 {
+    requires index <= 96u64 && buffer.length >= 96u64
+    terminates by 96u64 - index {
+    transition index == 96u64 {
         true -> {},
         false -> {
-            buf[idx] = (65u64 + (idx % 26u64)) as u8;
-            fill_long_text_96(buf, idx + 1u64)
+            buffer[index] = (65u64 + (index % 26u64)) as u8;
+            fill_long_text_96(buffer, index + 1u64)
         }
     }
 }

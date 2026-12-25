@@ -214,35 +214,35 @@ public machine test_payload_union_dedup_and_entry_cap()
 
 machine init_catalog_kinds_48_loop(
     kinds: @mutable [u64],
-    idx: u64
+    index: u64
 )
-    requires kinds.length >= 48u64 && idx <= 48u64
-    terminates by 48u64 - idx {
-    transition (idx < 48u64) {
+    requires kinds.length >= 48u64 && index <= 48u64
+    terminates by 48u64 - index {
+    transition (index < 48u64) {
         false -> {},
         true -> {
-            kinds[idx] = match (idx % 4u64) == 0u64 {
+            kinds[index] = match (index % 4u64) == 0u64 {
                 true -> |gopr|::KIND_GITLINK,
                 false -> |gopr|::KIND_FILE
             };
-            init_catalog_kinds_48_loop(kinds, idx + 1u64)
+            init_catalog_kinds_48_loop(kinds, index + 1u64)
         }
     }
 }
 
 machine init_graph_rows_64_loop(
     rows: @mutable [|gopr|::GraphRow],
-    idx: u64
+    index: u64
 )
-    requires rows.length >= 64u64 && idx <= 64u64
-    terminates by 64u64 - idx {
-    transition (idx < 64u64) {
+    requires rows.length >= 64u64 && index <= 64u64
+    terminates by 64u64 - index {
+    transition (index < 64u64) {
         false -> {},
         true -> {
-            let prefix: u64 = match idx < 12u64 {
+            let prefix: u64 = match index < 12u64 {
                 true -> 1u64,
                 false ->
-                    match idx < 52u64 {
+                    match index < 52u64 {
                         true -> 2u64,
                         false -> 3u64
                     }
@@ -250,49 +250,49 @@ machine init_graph_rows_64_loop(
             let kind: u64 = match prefix == 3u64 {
                 true -> |gopr|::KIND_GITLINK,
                 false ->
-                    match (idx % 4u64) == 0u64 {
+                    match (index % 4u64) == 0u64 {
                         true -> |gopr|::KIND_TREE,
                         false -> |gopr|::KIND_FILE
                     }
             };
-            rows[idx] = |gopr|::GraphRow {
+            rows[index] = |gopr|::GraphRow {
                 prefix_id: prefix,
                 kind: kind,
                 path_len: 12u64,
                 has_gitmodules: false,
                 projected_depth: 2u64
             };
-            init_graph_rows_64_loop(rows, idx + 1u64)
+            init_graph_rows_64_loop(rows, index + 1u64)
         }
     }
 }
 
 machine init_decls_32_loop(
     decls: @mutable [u64],
-    idx: u64
+    index: u64
 )
-    requires decls.length >= 32u64 && idx <= 32u64
-    terminates by 32u64 - idx {
-    transition (idx < 32u64) {
+    requires decls.length >= 32u64 && index <= 32u64
+    terminates by 32u64 - index {
+    transition (index < 32u64) {
         false -> {},
         true -> {
-            decls[idx] = (idx + 1u64) * 2u64; // 2, 4, ..., 64
-            init_decls_32_loop(decls, idx + 1u64)
+            decls[index] = (index + 1u64) * 2u64; // 2, 4, ..., 64
+            init_decls_32_loop(decls, index + 1u64)
         }
     }
 }
 
 machine init_blobs_48_loop(
     blobs: @mutable [u64],
-    idx: u64
+    index: u64
 )
-    requires blobs.length >= 48u64 && idx <= 48u64
-    terminates by 48u64 - idx {
-    transition (idx < 48u64) {
+    requires blobs.length >= 48u64 && index <= 48u64
+    terminates by 48u64 - index {
+    transition (index < 48u64) {
         false -> {},
         true -> {
-            blobs[idx] = (idx + 1u64) * 3u64; // 3, 6, ..., 144 (overlaps decls at multiples of 6 <= 64 -> 10 overlaps)
-            init_blobs_48_loop(blobs, idx + 1u64)
+            blobs[index] = (index + 1u64) * 3u64; // 3, 6, ..., 144 (overlaps decls at multiples of 6 <= 64 -> 10 overlaps)
+            init_blobs_48_loop(blobs, index + 1u64)
         }
     }
 }
@@ -300,34 +300,34 @@ machine init_blobs_48_loop(
 machine init_hydrate_40_loop(
     member_ids: @mutable [u64],
     member_kinds: @mutable [u64],
-    idx: u64
+    index: u64
 )
-    requires member_ids.length >= 40u64 && member_kinds.length >= 40u64 && idx <= 40u64
-    terminates by 40u64 - idx {
-    transition (idx < 40u64) {
+    requires member_ids.length >= 40u64 && member_kinds.length >= 40u64 && index <= 40u64
+    terminates by 40u64 - index {
+    transition (index < 40u64) {
         false -> {},
         true -> {
-            member_ids[idx] = (idx + 1u64) * 10u64;
-            member_kinds[idx] = match (idx % 4u64) == 0u64 {
+            member_ids[index] = (index + 1u64) * 10u64;
+            member_kinds[index] = match (index % 4u64) == 0u64 {
                 true -> |gopr|::KIND_TREE,
                 false -> |gopr|::KIND_FILE
             };
-            init_hydrate_40_loop(member_ids, member_kinds, idx + 1u64)
+            init_hydrate_40_loop(member_ids, member_kinds, index + 1u64)
         }
     }
 }
 
 machine init_opened_60_loop(
     opened: @mutable [u64],
-    idx: u64
+    index: u64
 )
-    requires opened.length >= 60u64 && idx <= 60u64
-    terminates by 60u64 - idx {
-    transition (idx < 60u64) {
+    requires opened.length >= 60u64 && index <= 60u64
+    terminates by 60u64 - index {
+    transition (index < 60u64) {
         false -> {},
         true -> {
-            opened[idx] = (idx + 1u64) * 10u64; // superset of member_ids
-            init_opened_60_loop(opened, idx + 1u64)
+            opened[index] = (index + 1u64) * 10u64; // superset of member_ids
+            init_opened_60_loop(opened, index + 1u64)
         }
     }
 }

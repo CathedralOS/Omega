@@ -105,46 +105,46 @@ machine main(
 
     machine search(
         problem: @|model|::Problem,
-        x: i32 in |numeric_policy|::Wrapping,
-        y: i32 in |numeric_policy|::Wrapping,
+        first_value: i32 in |numeric_policy|::Wrapping,
+        second_value: i32 in |numeric_policy|::Wrapping,
         count: i32 in |numeric_policy|::Wrapping
     )
         terminates? {
-        transition |model|::feasible(problem, x, y) {
-            true -> candidate(problem, x, y, count),
-            false -> advance(problem, x, y, count)
+        transition |model|::feasible(problem, first_value, second_value) {
+            true -> candidate(problem, first_value, second_value, count),
+            false -> advance(problem, first_value, second_value, count)
         }
     }
 
     machine candidate(
         problem: @|model|::Problem,
-        x: i32 in |numeric_policy|::Wrapping,
-        y: i32 in |numeric_policy|::Wrapping,
+        first_value: i32 in |numeric_policy|::Wrapping,
+        second_value: i32 in |numeric_policy|::Wrapping,
         count: i32 in |numeric_policy|::Wrapping
     )
         terminates? {
         |console|::Console::write("candidate ");
-        |report|::number(x);
+        |report|::number(first_value);
         |console|::Console::write(" ");
-        |report|::number(y);
+        |report|::number(second_value);
         |console|::Console::write(" residual2");
-        residuals(problem, x, y, 0);
+        residuals(problem, first_value, second_value, 0);
         |console|::Console::write_line("");
         transition {
-            _ -> advance(problem, x, y, count + 1)
+            _ -> advance(problem, first_value, second_value, count + 1)
         }
     }
 
     machine advance(
         problem: @|model|::Problem,
-        x: i32 in |numeric_policy|::Wrapping,
-        y: i32 in |numeric_policy|::Wrapping,
+        first_value: i32 in |numeric_policy|::Wrapping,
+        second_value: i32 in |numeric_policy|::Wrapping,
         count: i32 in |numeric_policy|::Wrapping
     )
         terminates? {
         transition {
-            x < problem.values[1] -> search(problem, x + 1, y, count),
-            y < problem.values[3] -> search(problem, problem.values[0], y + 1, count),
+            first_value < problem.values[1] -> search(problem, first_value + 1, second_value, count),
+            second_value < problem.values[3] -> search(problem, problem.values[0], second_value + 1, count),
             _ -> summary(problem, count)
         }
     }
@@ -198,33 +198,38 @@ machine main(
 
 machine residuals(
     problem: @|model|::Problem,
-    x: i32 in |numeric_policy|::Wrapping,
-    y: i32 in |numeric_policy|::Wrapping,
+    first_value: i32 in |numeric_policy|::Wrapping,
+    second_value: i32 in |numeric_policy|::Wrapping,
     index: u64
 )
     terminates?
     reaches |process_authority|::StandardOutput {
     transition index < 3 {
-        true -> emit(problem, x, y, index),
+        true -> emit(problem, first_value, second_value, index),
         false -> done()
     }
 
     machine emit(
         problem: @|model|::Problem,
-        x: i32 in |numeric_policy|::Wrapping,
-        y: i32 in |numeric_policy|::Wrapping,
+        first_value: i32 in |numeric_policy|::Wrapping,
+        second_value: i32 in |numeric_policy|::Wrapping,
         index: u64
     )
         requires index < 3
         terminates? {
         let offset: u64 = 5 + index * 4;
         let lower: i32 in |numeric_policy|::Wrapping = problem.values[offset + 2];
-        let squared: i32 in |numeric_policy|::Wrapping = |model|::distance_squared(x, y, problem.values[offset], problem.values[offset + 1]);
+        let squared: i32 in |numeric_policy|::Wrapping = |model|::distance_squared(
+            first_value,
+            second_value,
+            problem.values[offset],
+            problem.values[offset + 1]
+        );
         let residual: i32 in |numeric_policy|::Wrapping = squared - lower * lower;
         |console|::Console::write(" ");
         |report|::number(residual);
         transition {
-            _ -> residuals(problem, x, y, index + 1)
+            _ -> residuals(problem, first_value, second_value, index + 1)
         }
     }
 

@@ -238,18 +238,18 @@ public machine test_demanded_initializers_deferral_and_outcome_folding()
 machine fill_csr_scopes_loop(
     scopes: @mutable [|init|::LayoutScopeCsrRow],
     reached: @mutable [u64],
-    idx: u64,
+    index: u64,
     count: u64
 )
     requires count <= 68u64 && count <= scopes.length && count + 1u64 <= reached.length
-    requires idx <= count
-    terminates by count - idx {
-    transition idx < count {
+    requires index <= count
+    terminates by count - index {
+    transition index < count {
         false -> {},
         true -> {
-            let tid: u64 = 1000u64 - idx;
+            let tid: u64 = 1000u64 - index;
             let fhash: u64 = 5000u64 + tid;
-            match idx == 0u64 {
+            match index == 0u64 {
                 true -> {
                     reached[0u64] = 0u64;
                     reached[1u64] = 75u64;
@@ -262,17 +262,17 @@ machine fill_csr_scopes_loop(
                     };
                 },
                 false -> {
-                    reached[idx + 1u64] = idx;
-                    scopes[idx] = |init|::LayoutScopeCsrRow {
+                    reached[index + 1u64] = index;
+                    scopes[index] = |init|::LayoutScopeCsrRow {
                         target_id: tid,
                         facts_hash: fhash,
                         has_entries_or_providers: true,
-                        reached_start: idx + 1u64,
+                        reached_start: index + 1u64,
                         reached_count: 1u64
                     };
                 }
             };
-            fill_csr_scopes_loop(scopes, reached, idx + 1u64, count)
+            fill_csr_scopes_loop(scopes, reached, index + 1u64, count)
         }
     }
 }
@@ -281,55 +281,55 @@ machine dirty_last_scratch_loop(
     last_has: @mutable [bool8],
     last_target: @mutable [u64],
     last_facts: @mutable [u64],
-    idx: u64
+    index: u64
 )
-    requires idx <= last_has.length && last_has.length == last_target.length && last_has.length == last_facts.length
-    terminates by last_has.length - idx {
-    transition idx < last_has.length {
+    requires index <= last_has.length && last_has.length == last_target.length && last_has.length == last_facts.length
+    terminates by last_has.length - index {
+    transition index < last_has.length {
         false -> {},
         true -> {
-            last_has[idx] = true;
-            last_target[idx] = 1000u64;
-            last_facts[idx] = 999999u64;
-            dirty_last_scratch_loop(last_has, last_target, last_facts, idx + 1u64)
+            last_has[index] = true;
+            last_target[index] = 1000u64;
+            last_facts[index] = 999999u64;
+            dirty_last_scratch_loop(last_has, last_target, last_facts, index + 1u64)
         }
     }
 }
 
 machine verify_csr_assignments_loop(
     assigns: @[|init|::ConstantTargetAssignment],
-    idx: u64,
+    index: u64,
     count: u64
 )
-    requires count <= assigns.length && idx <= count
+    requires count <= assigns.length && index <= count
     crashes? Trap
-    terminates by count - idx {
-    transition idx < count {
+    terminates by count - index {
+    transition index < count {
         false -> {},
         true -> {
-            match idx > 0u64 {
+            match index > 0u64 {
                 true -> {
-                    require_true(assigns[idx - 1u64].target_id <= assigns[idx].target_id);
+                    require_true(assigns[index - 1u64].target_id <= assigns[index].target_id);
                 },
                 false -> {}
             };
-            verify_csr_assignments_loop(assigns, idx + 1u64, count)
+            verify_csr_assignments_loop(assigns, index + 1u64, count)
         }
     }
 }
 
 machine fill_reversed_decls_loop(
     decls: @mutable [|init|::ConstDeclRow],
-    idx: u64
+    index: u64
 )
-    requires decls.length <= 128u64 && idx <= decls.length
-    terminates by decls.length - idx {
-    transition idx < decls.length {
+    requires decls.length <= 128u64 && index <= decls.length
+    terminates by decls.length - index {
+    transition index < decls.length {
         false -> {},
         true -> {
-            let rev_rank: u64 = decls.length - idx;
-            let evaluated: bool8 = (idx % 2u64) == 0u64;
-            decls[idx] = |init|::ConstDeclRow {
+            let rev_rank: u64 = decls.length - index;
+            let evaluated: bool8 = (index % 2u64) == 0u64;
+            decls[index] = |init|::ConstDeclRow {
                 handle_id: 100u64 + rev_rank,
                 symbol_key: rev_rank * 10u64,
                 has_evaluated_value: evaluated,
@@ -339,24 +339,24 @@ machine fill_reversed_decls_loop(
                 pending_target_observation: false,
                 selected: true
             };
-            fill_reversed_decls_loop(decls, idx + 1u64)
+            fill_reversed_decls_loop(decls, index + 1u64)
         }
     }
 }
 
 machine verify_sorted_values_loop(
     vals: @[|init|::ValueInputsRow],
-    idx: u64,
+    index: u64,
     count: u64
 )
-    requires count <= 128u64 && count <= vals.length && idx <= count
+    requires count <= 128u64 && count <= vals.length && index <= count
     crashes? Trap
-    terminates by count - idx {
-    transition idx < count {
+    terminates by count - index {
+    transition index < count {
         false -> {},
         true -> {
-            require_true(vals[idx].symbol_key == (idx + 1u64) * 10u64);
-            verify_sorted_values_loop(vals, idx + 1u64, count)
+            require_true(vals[index].symbol_key == (index + 1u64) * 10u64);
+            verify_sorted_values_loop(vals, index + 1u64, count)
         }
     }
 }

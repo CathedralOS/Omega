@@ -50,7 +50,7 @@ machine storage_reachable_from_for_test(
     requires num_types <= 64u64 && num_types <= row_ids.length && num_types < child_offsets.length && child_ids.length <= 18446744073709551615u64 - num_types {
     mutable visits: [|tg|::TypeVisit; 64];
     mutable out_bits: [u64; 1];
-    let res: |tg|::GraphCheckResult = |tg|::storage_reachable_from_with_scratch(
+    let outcome: |tg|::GraphCheckResult = |tg|::storage_reachable_from_with_scratch(
         row_ids,
         num_types,
         child_offsets,
@@ -59,15 +59,15 @@ machine storage_reachable_from_for_test(
         @mutable visits[..],
         @mutable out_bits[..]
     );
-    match res.status == |tg|::GRAPH_OK {
+    match outcome.status == |tg|::GRAPH_OK {
         true -> TestReachResult {
                 status: |tg|::GRAPH_OK,
                 offending_id: 0u64,
                 mask: out_bits[0u64]
             },
         false -> TestReachResult {
-                status: res.status,
-                offending_id: res.offending_id,
+                status: outcome.status,
+                offending_id: outcome.offending_id,
                 mask: 0u64
             }
     }
@@ -251,26 +251,26 @@ machine fill_sparse_chain_graph(
     ids: @mutable [u64],
     offsets: @mutable [u64],
     children: @mutable [u64],
-    idx: u64
+    index: u64
 )
-    requires ids.length == 80u64 && offsets.length == 81u64 && children.length >= 79u64 && idx <= 80u64
-    terminates by 80u64 - idx {
-    transition idx < 80u64 {
+    requires ids.length == 80u64 && offsets.length == 81u64 && children.length >= 79u64 && index <= 80u64
+    terminates by 80u64 - index {
+    transition index < 80u64 {
         false -> {
             offsets[80u64] = 79u64;
         },
         true -> {
-            ids[idx] = (idx + 1u64) * 10u64;
-            match idx < 79u64 {
+            ids[index] = (index + 1u64) * 10u64;
+            match index < 79u64 {
                 true -> {
-                    offsets[idx] = idx;
-                    children[idx] = (idx + 2u64) * 10u64;
+                    offsets[index] = index;
+                    children[index] = (index + 2u64) * 10u64;
                 },
                 false -> {
-                    offsets[idx] = 79u64;
+                    offsets[index] = 79u64;
                 }
             };
-            fill_sparse_chain_graph(ids, offsets, children, idx + 1u64)
+            fill_sparse_chain_graph(ids, offsets, children, index + 1u64)
         }
     }
 }

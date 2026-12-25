@@ -674,16 +674,7 @@ public machine test_frame_addr_worklist_deep_chain_cycle_and_overflow()
     ];
     let non_escaping: [bool8; 4] = [false, false, false, true];
     let multi_def: [bool8; 10] = [
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false
+        false, false, false, false, false, false, false, false, false, false
     ];
     mutable addrs: [|sfp|::FrameAddrEntry; 10];
     mutable work: [|sfp|::FrameWork; 10];
@@ -779,23 +770,23 @@ public machine test_frame_addr_with_scratch_above_64_and_dirty_scratch()
     require_true(!addrs[0u64].known && !addrs[69u64].known);
 
     machine fill_reverse_insts(
-        buf: @mutable [|sfp|::FrameAddrInst],
-        i: u64
+        buffer: @mutable [|sfp|::FrameAddrInst],
+        index: u64
     )
-        requires buf.length == 70u64 && i <= 69u64
-        terminates by 69u64 - i {
-        transition i < 69u64 {
+        requires buffer.length == 70u64 && index <= 69u64
+        terminates by 69u64 - index {
+        transition index < 69u64 {
             false -> {},
             true -> {
-                let src: u64 = 68u64 - i;
-                buf[i] = |sfp|::FrameAddrInst {
+                let source: u64 = 68u64 - index;
+                buffer[index] = |sfp|::FrameAddrInst {
                     kind: |sfp|::FRAME_INST_ADDRESS_OFFSET,
                     slot: 0u32,
                     byte_offset: 4u32,
-                    src_vreg: src as u32,
-                    dst_vreg: (src + 1u64) as u32
+                    src_vreg: source as u32,
+                    dst_vreg: (source + 1u64) as u32
                 };
-                fill_reverse_insts(buf, i + 1u64)
+                fill_reverse_insts(buffer, index + 1u64)
             }
         }
     }

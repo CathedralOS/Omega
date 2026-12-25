@@ -182,12 +182,12 @@ public machine test_sorted_union_count_and_package_change_assembly()
     assert_true(empty_u.shared_count == 0u64 && empty_u.union_count == 3u64 && empty_u.comparisons == 0u64);
 
     // {10, 20, 30} U {20, 30, 40}: shared = 2, union = 4.
-    let u: |pca|::UnionCountOutcome = |pca|::count_shared_sorted_packages_in_slice(@old_pkgs[..], 3u64, @new_pkgs[..], 3u64);
-    assert_true(u.shared_count == 2u64 && u.union_count == 4u64);
+    let unit_value: |pca|::UnionCountOutcome = |pca|::count_shared_sorted_packages_in_slice(@old_pkgs[..], 3u64, @new_pkgs[..], 3u64);
+    assert_true(unit_value.shared_count == 2u64 && unit_value.union_count == 4u64);
 
     mutable out: [|pca|::PackageChangeSummary; 4];
-    let n: u64 = |pca|::assemble_package_changes_into(@old_pkgs[..], 3u64, @new_pkgs[..], 3u64, true, @mutable out[..]);
-    assert_true(n == 4u64);
+    let count: u64 = |pca|::assemble_package_changes_into(@old_pkgs[..], 3u64, @new_pkgs[..], 3u64, true, @mutable out[..]);
+    assert_true(count == 4u64);
     // 10 removed, 20 unchanged, 30 source_changed, 40 added.
     assert_true(out[0].key_id == 10u64 && out[0].in_baseline && !out[0].in_candidate && out[0].audit_recommended);
     assert_true(out[1].key_id == 20u64 && !out[1].source_changed && !out[1].audit_recommended);
@@ -359,20 +359,20 @@ machine init_rev_cust_reverse(
     reviews: @mutable [|cp|::CandidateReviewRow],
     custodies: @mutable [|cp|::CustodyRow],
     count: u64,
-    idx: u64
+    index: u64
 )
-    requires count <= 100u64 && count <= custodies.length && count * 2u64 <= reviews.length && idx <= count
-    terminates by count - idx {
-    transition idx < count {
+    requires count <= 100u64 && count <= custodies.length && count * 2u64 <= reviews.length && index <= count
+    terminates by count - index {
+    transition index < count {
         false -> {},
         true -> {
-            let key: u64 = 1000u64 + (count - idx);
-            custodies[idx] = |cp|::CustodyRow { key_id: key, resolution_id: key * 3u64 };
+            let key: u64 = 1000u64 + (count - index);
+            custodies[index] = |cp|::CustodyRow { key_id: key, resolution_id: key * 3u64 };
             // Insert BUILD before PRODUCT in descending key order to exercise heapsort across both key and purpose.
-            let pos: u64 = idx * 2u64;
-            match pos < reviews.length && pos + 1u64 < reviews.length {
+            let position: u64 = index * 2u64;
+            match position < reviews.length && position + 1u64 < reviews.length {
                 true -> {
-                    reviews[pos] = |cp|::CandidateReviewRow {
+                    reviews[position] = |cp|::CandidateReviewRow {
                         key_id: key,
                         purpose: |cp|::PURPOSE_BUILD,
                         policy_owner_id: key,
@@ -383,7 +383,7 @@ machine init_rev_cust_reverse(
                         resolution_id: key * 3u64,
                         in_roster: true
                     };
-                    reviews[pos + 1u64] = |cp|::CandidateReviewRow {
+                    reviews[position + 1u64] = |cp|::CandidateReviewRow {
                         key_id: key,
                         purpose: |cp|::PURPOSE_PRODUCT,
                         policy_owner_id: key,
@@ -397,7 +397,7 @@ machine init_rev_cust_reverse(
                 },
                 false -> {}
             };
-            init_rev_cust_reverse(reviews, custodies, count, idx + 1u64)
+            init_rev_cust_reverse(reviews, custodies, count, index + 1u64)
         }
     }
 }
@@ -407,25 +407,25 @@ machine init_snaps_step(
     start_key: u64,
     step: u64,
     count: u64,
-    idx: u64
+    index: u64
 )
-    requires count <= 100u64 && start_key <= 10000u64 && step <= 10u64 && count <= snaps.length && idx <= count
-    terminates by count - idx {
-    transition idx < count {
+    requires count <= 100u64 && start_key <= 10000u64 && step <= 10u64 && count <= snaps.length && index <= count
+    terminates by count - index {
+    transition index < count {
         false -> {},
         true -> {
-            let k: u64 = start_key + (idx * step);
-            snaps[idx] = |pca|::PackageSnapshotRow {
-                key_id: k,
-                resolution_id: k * 2u64,
-                path_hash: k,
-                nav_hash: k,
-                dep_proj_hash: k,
-                occ_context_hash: k,
+            let key: u64 = start_key + (index * step);
+            snaps[index] = |pca|::PackageSnapshotRow {
+                key_id: key,
+                resolution_id: key * 2u64,
+                path_hash: key,
+                nav_hash: key,
+                dep_proj_hash: key,
+                occ_context_hash: key,
                 audit_present: false,
                 row_audit_changed: false
             };
-            init_snaps_step(snaps, start_key, step, count, idx + 1u64)
+            init_snaps_step(snaps, start_key, step, count, index + 1u64)
         }
     }
 }

@@ -435,19 +435,19 @@ public machine test_deployment_binds_the_received_choice_range_before_review()
 }
 
 machine fill_unbounded_assumptions(
-    idx: u64,
+    index: u64,
     count: u64,
     installations: @mutable [u64],
     rows: @mutable [|inputs_mod|::InstallationAssumptionRow]
 )
-    requires idx <= count && count <= installations.length && count <= rows.length && count <= 1000u64
-    terminates by count - idx {
-    match idx < count {
+    requires index <= count && count <= installations.length && count <= rows.length && count <= 1000u64
+    terminates by count - index {
+    match index < count {
         false -> {},
         true -> {
-            let op_id: u64 = 500u64 + idx;
-            installations[idx] = op_id;
-            rows[idx] = |inputs_mod|::InstallationAssumptionRow {
+            let op_id: u64 = 500u64 + index;
+            installations[index] = op_id;
+            rows[index] = |inputs_mod|::InstallationAssumptionRow {
                 description_valid: true,
                 psi_id: 11u64,
                 profile_id: 5u64,
@@ -455,24 +455,24 @@ machine fill_unbounded_assumptions(
                 installation_operation_id: op_id,
                 assumption_kind: |inputs_mod|::ASSUMPTION_KIND_BOOTSTRAP
             };
-            fill_unbounded_assumptions(idx + 1u64, count, installations, rows)
+            fill_unbounded_assumptions(index + 1u64, count, installations, rows)
         }
     }
 }
 
 machine fill_csr_supplier_chain(
-    idx: u64,
+    index: u64,
     count: u64,
     catalog: @mutable [|inputs_mod|::SupplierNode],
     dep_targets: @mutable [u32]
 )
-    requires idx <= count && count <= catalog.length && count <= dep_targets.length && count >= 1u64 && count <= 1000u64
-    terminates by count - idx {
-    match idx < count {
+    requires index <= count && count <= catalog.length && count <= dep_targets.length && count >= 1u64 && count <= 1000u64
+    terminates by count - index {
+    match index < count {
         false -> {},
         true -> {
-            let pkg_id: u32 = (1000u64 + idx) as u32;
-            match idx == 0u64 {
+            let pkg_id: u32 = (1000u64 + index) as u32;
+            match index == 0u64 {
                 true -> {
                     catalog[0u64] = |inputs_mod|::SupplierNode {
                         package_id: pkg_id,
@@ -482,38 +482,38 @@ machine fill_csr_supplier_chain(
                     };
                 },
                 false -> {
-                    dep_targets[idx - 1u64] = (1000u64 + (idx - 1u64)) as u32;
-                    catalog[idx] = |inputs_mod|::SupplierNode {
+                    dep_targets[index - 1u64] = (1000u64 + (index - 1u64)) as u32;
+                    catalog[index] = |inputs_mod|::SupplierNode {
                         package_id: pkg_id,
                         published_owner_id: pkg_id,
-                        dep_start: idx - 1u64,
+                        dep_start: index - 1u64,
                         dep_count: 1u64
                     };
                 }
             };
-            fill_csr_supplier_chain(idx + 1u64, count, catalog, dep_targets)
+            fill_csr_supplier_chain(index + 1u64, count, catalog, dep_targets)
         }
     }
 }
 
 machine fill_source_providers(
-    idx: u64,
+    index: u64,
     count: u64,
     rows: @mutable [|pd|::SelectedProviderChoice]
 )
-    requires idx <= count && count <= rows.length && count <= 48u64
-    terminates by count - idx {
-    match idx < count {
+    requires index <= count && count <= rows.length && count <= 48u64
+    terminates by count - index {
+    match index < count {
         false -> {},
         true -> {
             // Descending package IDs with duplicates to exercise heapsort + dedup above 16 entries.
-            let pkg_id: u32 = (200u64 + ((count - 1u64 - idx) / 2u64)) as u32;
-            rows[idx] = |pd|::SelectedProviderChoice {
+            let pkg_id: u32 = (200u64 + ((count - 1u64 - index) / 2u64)) as u32;
+            rows[index] = |pd|::SelectedProviderChoice {
                 composition_mode: |pd|::COMPOSITION_INDEPENDENT,
                 has_provider_package: true,
                 provider_package_id: pkg_id
             };
-            fill_source_providers(idx + 1u64, count, rows)
+            fill_source_providers(index + 1u64, count, rows)
         }
     }
 }

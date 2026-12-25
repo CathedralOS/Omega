@@ -41,17 +41,17 @@ machine make_masked_edge(
 machine check_sound_v_loop(
     eff: |sm|::WriteEffectRow,
     pred: |sm|::ValuePredicateRow,
-    v: u64
+    entry_value: u64
 ) -> bool8
-    requires v <= 16u64
-    terminates by 16u64 - v {
-    match v < 16u64 {
+    requires entry_value <= 16u64
+    terminates by 16u64 - entry_value {
+    match entry_value < 16u64 {
         false -> true,
         true -> {
             let post: u64 = match eff.kind {
                 0u64 -> eff.value,
-                1u64 -> v | eff.value,
-                2u64 -> v & eff.value,
+                1u64 -> entry_value | eff.value,
+                2u64 -> entry_value & eff.value,
                 _ -> 0u64
             };
             let holds: bool8 = match pred.kind {
@@ -63,7 +63,7 @@ machine check_sound_v_loop(
             };
             match holds {
                 false -> false,
-                true -> check_sound_v_loop(eff, pred, v + 1u64)
+                true -> check_sound_v_loop(eff, pred, entry_value + 1u64)
             }
         }
     }
@@ -73,21 +73,21 @@ machine check_sound_val_loop(
     eff: |sm|::WriteEffectRow,
     p_kind: u64,
     mask: u64,
-    val: u64
+    item_value: u64
 ) -> bool8
-    requires val <= 4u64
-    terminates by 4u64 - val {
-    match val < 4u64 {
+    requires item_value <= 4u64
+    terminates by 4u64 - item_value {
+    match item_value < 4u64 {
         false -> true,
         true -> {
-            let pred: |sm|::ValuePredicateRow = |sm|::ValuePredicateRow { kind: p_kind, mask: mask, value: val };
+            let pred: |sm|::ValuePredicateRow = |sm|::ValuePredicateRow { kind: p_kind, mask: mask, value: item_value };
             let ok: bool8 = match |sm|::write_effect_implies(eff, pred) {
                 false -> true,
                 true -> check_sound_v_loop(eff, pred, 0u64)
             };
             match ok {
                 false -> false,
-                true -> check_sound_val_loop(eff, p_kind, mask, val + 1u64)
+                true -> check_sound_val_loop(eff, p_kind, mask, item_value + 1u64)
             }
         }
     }
@@ -824,7 +824,7 @@ public machine test_enabled_signal_bitset_tiers()
     require_true(meta.sparse_count == 3u64);
 
     machine insert_samples(
-        m: @mutable |sm|::EnabledSignalSliceMeta,
+        mask: @mutable |sm|::EnabledSignalSliceMeta,
         ew: @mutable [u64],
         ss: @mutable [u64],
         so: @mutable [bool8],
@@ -838,16 +838,16 @@ public machine test_enabled_signal_bitset_tiers()
             false -> {},
             true -> {
                 let signal_id: u64 = ids[entry_index];
-                require_true(!|sm|::enabled_signals_contains_slices(m, @ew[..], @ss[..], @so[..], signal_id));
-                require_true(|sm|::enabled_signals_insert_slices(m, ew, ss, so, signal_id));
-                require_true(|sm|::enabled_signals_insert_slices(m, ew, ss, so, signal_id));
-                insert_samples(m, ew, ss, so, ids, entry_index + 1u64)
+                require_true(!|sm|::enabled_signals_contains_slices(mask, @ew[..], @ss[..], @so[..], signal_id));
+                require_true(|sm|::enabled_signals_insert_slices(mask, ew, ss, so, signal_id));
+                require_true(|sm|::enabled_signals_insert_slices(mask, ew, ss, so, signal_id));
+                insert_samples(mask, ew, ss, so, ids, entry_index + 1u64)
             }
         }
     }
 
     machine verify_samples(
-        m: @|sm|::EnabledSignalSliceMeta,
+        mask: @|sm|::EnabledSignalSliceMeta,
         ew: @[u64],
         ss: @[u64],
         so: @[bool8],
@@ -860,8 +860,8 @@ public machine test_enabled_signal_bitset_tiers()
         match entry_index < ids.length {
             false -> {},
             true -> {
-                require_true(|sm|::enabled_signals_contains_slices(m, ew, ss, so, ids[entry_index]));
-                verify_samples(m, ew, ss, so, ids, entry_index + 1u64)
+                require_true(|sm|::enabled_signals_contains_slices(mask, ew, ss, so, ids[entry_index]));
+                verify_samples(mask, ew, ss, so, ids, entry_index + 1u64)
             }
         }
     }
@@ -938,49 +938,49 @@ public machine test_enabled_signal_slices_extended_dense_prime_sparse_and_fail_c
     ));
 
     machine insert_dense(
-        m: @mutable |sm|::EnabledSignalSliceMeta,
+        mask: @mutable |sm|::EnabledSignalSliceMeta,
         ew: @mutable [u64],
         ss: @mutable [u64],
         so: @mutable [bool8],
         ids: @[u64],
-        idx: u64
+        index: u64
     )
-        requires idx <= ids.length
-        terminates by ids.length - idx
+        requires index <= ids.length
+        terminates by ids.length - index
         crashes? Trap {
-        match idx < ids.length {
+        match index < ids.length {
             false -> {},
             true -> {
-                let sid: u64 = ids[idx];
-                require_true(!|sm|::enabled_signals_contains_slices(m, @ew[..], @ss[..], @so[..], sid));
-                require_true(|sm|::enabled_signals_insert_slices(m, ew, ss, so, sid));
-                insert_dense(m, ew, ss, so, ids, idx + 1u64)
+                let sid: u64 = ids[index];
+                require_true(!|sm|::enabled_signals_contains_slices(mask, @ew[..], @ss[..], @so[..], sid));
+                require_true(|sm|::enabled_signals_insert_slices(mask, ew, ss, so, sid));
+                insert_dense(mask, ew, ss, so, ids, index + 1u64)
             }
         }
     }
 
     machine verify_dense(
-        m: @|sm|::EnabledSignalSliceMeta,
+        mask: @|sm|::EnabledSignalSliceMeta,
         ew: @[u64],
         ss: @[u64],
         so: @[bool8],
         ids: @[u64],
-        idx: u64
+        index: u64
     )
-        requires idx <= ids.length
-        terminates by ids.length - idx
+        requires index <= ids.length
+        terminates by ids.length - index
         crashes? Trap {
-        match idx < ids.length {
+        match index < ids.length {
             false -> {},
             true -> {
-                require_true(|sm|::enabled_signals_contains_slices(m, ew, ss, so, ids[idx]));
-                verify_dense(m, ew, ss, so, ids, idx + 1u64)
+                require_true(|sm|::enabled_signals_contains_slices(mask, ew, ss, so, ids[index]));
+                verify_dense(mask, ew, ss, so, ids, index + 1u64)
             }
         }
     }
 
     machine insert_sparse_range(
-        m: @mutable |sm|::EnabledSignalSliceMeta,
+        mask: @mutable |sm|::EnabledSignalSliceMeta,
         ew: @mutable [u64],
         ss: @mutable [u64],
         so: @mutable [bool8],
@@ -994,15 +994,15 @@ public machine test_enabled_signal_slices_extended_dense_prime_sparse_and_fail_c
             false -> {},
             true -> {
                 let sid: u64 = 1088u64 + step * 17u64;
-                require_true(|sm|::enabled_signals_insert_slices(m, ew, ss, so, sid));
-                require_true(|sm|::enabled_signals_insert_slices(m, ew, ss, so, sid));
-                insert_sparse_range(m, ew, ss, so, step + 1u64, limit)
+                require_true(|sm|::enabled_signals_insert_slices(mask, ew, ss, so, sid));
+                require_true(|sm|::enabled_signals_insert_slices(mask, ew, ss, so, sid));
+                insert_sparse_range(mask, ew, ss, so, step + 1u64, limit)
             }
         }
     }
 
     machine verify_sparse_range(
-        m: @|sm|::EnabledSignalSliceMeta,
+        mask: @|sm|::EnabledSignalSliceMeta,
         ew: @[u64],
         ss: @[u64],
         so: @[bool8],
@@ -1016,8 +1016,8 @@ public machine test_enabled_signal_slices_extended_dense_prime_sparse_and_fail_c
             false -> {},
             true -> {
                 let sid: u64 = 1088u64 + step * 17u64;
-                require_true(|sm|::enabled_signals_contains_slices(m, ew, ss, so, sid));
-                verify_sparse_range(m, ew, ss, so, step + 1u64, limit)
+                require_true(|sm|::enabled_signals_contains_slices(mask, ew, ss, so, sid));
+                verify_sparse_range(mask, ew, ss, so, step + 1u64, limit)
             }
         }
     }

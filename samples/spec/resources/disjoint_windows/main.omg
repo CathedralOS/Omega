@@ -18,11 +18,11 @@ machine exercise(
     main.hits = (0i32) as + |numeric_policy|::Wrapping;
     main.entries = [10, 20, 30, 40];
     let items: @mutable [i32] = @mutable main.entries[..];
-    let a: @mutable [i32] = @mutable items[0..2];
-    let b: @mutable [i32] = @mutable items[2..4];
-    a[0] = 11;
-    b[1] = 41;
-    transition a.length == 2 && b.length == 2 && main.entries[0] == 11 && main.entries[3] == 41 {
+    let left_slice: @mutable [i32] = @mutable items[0..2];
+    let bytes: @mutable [i32] = @mutable items[2..4];
+    left_slice[0] = 11;
+    bytes[1] = 41;
+    transition left_slice.length == 2 && bytes.length == 2 && main.entries[0] == 11 && main.entries[3] == 41 {
         true -> pass(main),
         _ -> fail(main)
     }

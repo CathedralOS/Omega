@@ -19,9 +19,9 @@ machine mutate_local(
     view: @mutable [u64]
 ) -> u64
     requires view.length >= 2 {
-    let v: @mutable [u64] = view;
-    v[2] = 45u64;
-    let diff: u64 = v.length - 2u64;
+    let value: @mutable [u64] = view;
+    value[2] = 45u64;
+    let diff: u64 = value.length - 2u64;
     diff
 }
 

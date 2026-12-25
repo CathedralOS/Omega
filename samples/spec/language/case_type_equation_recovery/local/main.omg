@@ -7,9 +7,9 @@ data Value<T> [copy]
 }
 
 machine extract<T>(
-    v: Value<T>
+    entry_value: Value<T>
 ) -> T {
-    match v {
+    match entry_value {
         Value::Integer { value } -> value,
         Value::Boolean { value } -> value
     }

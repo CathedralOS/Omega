@@ -342,32 +342,40 @@ public machine test_write_only_loans_allow_replacement_without_read_access()
     locals.slots[1] = |homes|::Place { live: true, referent: 1, access: write, count: 1, .. };
     mutable layout: |body|::FieldLayout;
     layout.fields[0] = |body|::unsigned_type(32);
-    mutable pos: |cursor|::Cursor;
-    mutable op: |body|::ScalarOperation;
-    op.kind = |structural|::OP_PRIMITIVE_SCALAR_READ_PROJECTED;
-    op.result.scalar_type = layout.fields[0];
-    |fixtures|::require_true(!|body|::read_scalar_projection(@wire[..13], @mutable pos, @mutable op, @locals, @layout, true, @mutable rt_pool));
-    pos.offset = 0;
-    op.kind = |structural|::OP_WRITE_ONLY_PRIMITIVE_STORE_PROJECTED;
+    mutable cursor_position: |cursor|::Cursor;
+    mutable operation: |body|::ScalarOperation;
+    operation.kind = |structural|::OP_PRIMITIVE_SCALAR_READ_PROJECTED;
+    operation.result.scalar_type = layout.fields[0];
+    |fixtures|::require_true(!|body|::read_scalar_projection(
+        @wire[..13],
+        @mutable cursor_position,
+        @mutable operation,
+        @locals,
+        @layout,
+        true,
+        @mutable rt_pool
+    ));
+    cursor_position.offset = 0;
+    operation.kind = |structural|::OP_WRITE_ONLY_PRIMITIVE_STORE_PROJECTED;
     locals.slots[1].access = shared;
-    |fixtures|::require_true(!|body|::read_scalar_projection(@wire[..], @mutable pos, @mutable op, @locals, @layout, true, @mutable rt_pool));
-    pos.offset = 0;
-    op.kind = |structural|::OP_WRITE_ONLY_PRIMITIVE_STORE_PROJECTED;
+    |fixtures|::require_true(!|body|::read_scalar_projection(@wire[..], @mutable cursor_position, @mutable operation, @locals, @layout, true, @mutable rt_pool));
+    cursor_position.offset = 0;
+    operation.kind = |structural|::OP_WRITE_ONLY_PRIMITIVE_STORE_PROJECTED;
     locals.slots[1].access = write;
-    |fixtures|::require_true(|body|::read_scalar_projection(@wire[..], @mutable pos, @mutable op, @locals, @layout, true, @mutable rt_pool));
-    |fixtures|::require_true(op.kind == |structural|::OP_STRUCTURAL_SCALAR_FIELD_STORE && op.left == 2 && op.right == 9 && pos.offset == wire.length);
+    |fixtures|::require_true(|body|::read_scalar_projection(@wire[..], @mutable cursor_position, @mutable operation, @locals, @layout, true, @mutable rt_pool));
+    |fixtures|::require_true(operation.kind == |structural|::OP_STRUCTURAL_SCALAR_FIELD_STORE && operation.left == 2 && operation.right == 9 && cursor_position.offset == wire.length);
     // A write-only record reference can be reborrowed at a call,
     // but a scalar store must not reinterpret its first field.
     locals.slots[1].record_loan = true;
     locals.slots[1].origin = 1;
-    pos.offset = 0;
-    op.kind = |structural|::OP_WRITE_ONLY_PRIMITIVE_STORE_PROJECTED;
-    |fixtures|::require_true(!|body|::read_scalar_projection(@wire[..], @mutable pos, @mutable op, @locals, @layout, true, @mutable rt_pool));
+    cursor_position.offset = 0;
+    operation.kind = |structural|::OP_WRITE_ONLY_PRIMITIVE_STORE_PROJECTED;
+    |fixtures|::require_true(!|body|::read_scalar_projection(@wire[..], @mutable cursor_position, @mutable operation, @locals, @layout, true, @mutable rt_pool));
     |fixtures|::require_true(!|homes|::finish_reference(@mutable locals, 2, true));
     |fixtures|::require_true(|homes|::finish_reference(@mutable locals, 2, false));
-    pos.offset = 0;
-    op.kind = |structural|::OP_WRITE_ONLY_PRIMITIVE_STORE_PROJECTED;
-    |fixtures|::require_true(!|body|::read_scalar_projection(@wire[..], @mutable pos, @mutable op, @locals, @layout, true, @mutable rt_pool));
+    cursor_position.offset = 0;
+    operation.kind = |structural|::OP_WRITE_ONLY_PRIMITIVE_STORE_PROJECTED;
+    |fixtures|::require_true(!|body|::read_scalar_projection(@wire[..], @mutable cursor_position, @mutable operation, @locals, @layout, true, @mutable rt_pool));
 }
 
 public machine test_returned_reference_checks_the_exact_borrow_and_ends_once()
@@ -427,19 +435,19 @@ public machine test_returned_reference_checks_the_exact_borrow_and_ends_once()
         0,
         0
     ];
-    mutable pos: |cursor|::Cursor;
-    |fixtures|::require_true(|body|::result_origins(@wire[..], @mutable pos, @locals, true, @mutable result) && pos.offset == wire.length);
-    pos.offset = 0;
+    mutable cursor_position: |cursor|::Cursor;
+    |fixtures|::require_true(|body|::result_origins(@wire[..], @mutable cursor_position, @locals, true, @mutable result) && cursor_position.offset == wire.length);
+    cursor_position.offset = 0;
     wire[13] = 7;
-    |fixtures|::require_true(!|body|::result_origins(@wire[..], @mutable pos, @locals, true, @mutable result));
-    pos.offset = 0;
+    |fixtures|::require_true(!|body|::result_origins(@wire[..], @mutable cursor_position, @locals, true, @mutable result));
+    cursor_position.offset = 0;
     wire[13] = 8;
     wire[21] = |tags|::ACCESS_MUTABLE_BORROW;
-    |fixtures|::require_true(!|body|::result_origins(@wire[..], @mutable pos, @locals, true, @mutable result));
-    pos.offset = 0;
+    |fixtures|::require_true(!|body|::result_origins(@wire[..], @mutable cursor_position, @locals, true, @mutable result));
+    cursor_position.offset = 0;
     wire[21] = |tags|::ACCESS_SHARED_BORROW;
     wire[23] = 1;
-    |fixtures|::require_true(!|body|::result_origins(@wire[..], @mutable pos, @locals, true, @mutable result));
+    |fixtures|::require_true(!|body|::result_origins(@wire[..], @mutable cursor_position, @locals, true, @mutable result));
 }
 
 public machine test_call_compares_all_structural_result_fields_in_declaration_order()
@@ -537,9 +545,9 @@ public machine test_call_uses_only_the_guard_proved_on_this_path()
         ..
     };
     mutable locals: |homes|::Locals;
-    mutable pos: |cursor|::Cursor;
-    callee.requirements.rows[0] = |conditions|::read(@requirements[..], @locals, 0, @mutable pos);
-    callee.requirements.rows[1] = |conditions|::read(@requirements[..], @locals, 0, @mutable pos);
+    mutable cursor_position: |cursor|::Cursor;
+    callee.requirements.rows[0] = |conditions|::read(@requirements[..], @locals, 0, @mutable cursor_position);
+    callee.requirements.rows[1] = |conditions|::read(@requirements[..], @locals, 0, @mutable cursor_position);
     callee.result.scalar_type = |body|::unit_result_type();
     mutable ops: [|body|::ScalarOperation; 5];
     ops[0] = |body|::ScalarOperation {
@@ -788,7 +796,7 @@ public machine test_closed_machine_application_checks_both_sides_of_the_call()
     ) -> |callbacks|::Selection {
         mutable types: [u32; 1];
         let header: |decl|::DecodeMachineDeclResult = |decl|::decode_machine_declaration(input, 0, @mutable types[..]);
-        mutable pos: |cursor|::Cursor = |cursor|::Cursor { offset: header.next_offset, .. };
+        mutable cursor_position: |cursor|::Cursor = |cursor|::Cursor { offset: header.next_offset, .. };
         mutable ops: [|body|::ScalarOperation; 1];
         ops[0] = |body|::ScalarOperation {
             id: 1,
@@ -804,9 +812,9 @@ public machine test_closed_machine_application_checks_both_sides_of_the_call()
         mutable effects: |callbacks|::Effects;
         transition {
             header.status != |decl|::CALLABLE_OK || header.next_offset != 112 -> |callbacks|::Selection { .. },
-            !|callbacks|::read(input, @mutable pos, @header.declaration, @mutable ops[..], @body, @records, @mutable selections, @mutable effects) ->
+            !|callbacks|::read(input, @mutable cursor_position, @header.declaration, @mutable ops[..], @body, @records, @mutable selections, @mutable effects) ->
                 |callbacks|::Selection { .. },
-            pos.offset != input.length || !effects.terminates || effects.crashes != 0 -> |callbacks|::Selection { .. },
+            cursor_position.offset != input.length || !effects.terminates || effects.crashes != 0 -> |callbacks|::Selection { .. },
             _ -> |callbacks|::get_selection(@selections, ops[0].selection_slot)
         }
     }
@@ -859,7 +867,7 @@ public machine test_closed_callbacks_project_the_selected_formal_through_each_ca
     ) -> |callbacks|::Selection {
         mutable types: [u32; 1];
         let header: |decl|::DecodeMachineDeclResult = |decl|::decode_machine_declaration(input, 1, @mutable types[..]);
-        mutable pos: |cursor|::Cursor = |cursor|::Cursor { offset: header.next_offset, .. };
+        mutable cursor_position: |cursor|::Cursor = |cursor|::Cursor { offset: header.next_offset, .. };
         mutable records: |inputs|::Table;
         records.count = 2;
         records.rows[0] = |inputs|::Input { place: 1, count: 1, access: |tags|::ACCESS_MUTABLE_BORROW, .. };
@@ -885,10 +893,10 @@ public machine test_closed_callbacks_project_the_selected_formal_through_each_ca
         mutable selections: |callbacks|::SelectionPool;
         mutable effects: |callbacks|::Effects;
         transition {
-            header.status != |decl|::CALLABLE_OK || pos.offset != 113 -> |callbacks|::Selection { .. },
-            !|callbacks|::read(input, @mutable pos, @header.declaration, @mutable ops[..], @body, @records, @mutable selections, @mutable effects) ->
+            header.status != |decl|::CALLABLE_OK || cursor_position.offset != 113 -> |callbacks|::Selection { .. },
+            !|callbacks|::read(input, @mutable cursor_position, @header.declaration, @mutable ops[..], @body, @records, @mutable selections, @mutable effects) ->
                 |callbacks|::Selection { .. },
-            pos.offset != input.length || !effects.terminates || effects.crashes != 0 || effects.writes != 1 -> |callbacks|::Selection { .. },
+            cursor_position.offset != input.length || !effects.terminates || effects.crashes != 0 || effects.writes != 1 -> |callbacks|::Selection { .. },
             _ -> |callbacks|::get_selection(@selections, ops[1].selection_slot)
         }
     }
@@ -899,18 +907,18 @@ public machine test_closed_requirement_keeps_the_call_obligation()
     crashes? Trap {
     // Fixed-width query after specialization. False implies false.
     mutable wire: [u8; 15] = [3, 0, 0, 0, 2, 2, 8, 0, 0, 0, 0, 1, 0, 0, 0];
-    mutable pos: |cursor|::Cursor;
+    mutable cursor_position: |cursor|::Cursor;
     mutable locals: |homes|::Locals;
     mutable caller: |conditions|::Conditions;
-    let goal: |conditions|::Comparison = |conditions|::read_entry(@wire[..], @mutable locals, 0, @mutable pos);
-    |fixtures|::require_true(pos.offset == wire.length && |conditions|::proved(@caller, goal));
+    let goal: |conditions|::Comparison = |conditions|::read_entry(@wire[..], @mutable locals, 0, @mutable cursor_position);
+    |fixtures|::require_true(cursor_position.offset == wire.length && |conditions|::proved(@caller, goal));
     wire[4] = 1;
-    pos.offset = 0;
-    |fixtures|::require_true(|conditions|::read_entry(@wire[..], @mutable locals, 0, @mutable pos).relation == 0);
+    cursor_position.offset = 0;
+    |fixtures|::require_true(|conditions|::read_entry(@wire[..], @mutable locals, 0, @mutable cursor_position).relation == 0);
     wire[4] = 2;
     wire[11] = 0;
-    pos.offset = 0;
-    |fixtures|::require_true(|conditions|::read_entry(@wire[..], @mutable locals, 0, @mutable pos).relation == 0);
+    cursor_position.offset = 0;
+    |fixtures|::require_true(|conditions|::read_entry(@wire[..], @mutable locals, 0, @mutable cursor_position).relation == 0);
 }
 
 public machine test_safety_id_between_calls_has_its_own_site()

@@ -55,14 +55,14 @@ public machine test_foreign_argument_register_ordering()
             register_count: 1u64
         }
     ];
-    let regs: [u32; 6] = [100u32, 99u32, 1u32, 2u32, 101u32, 3u32];
+    let registers: [u32; 6] = [100u32, 99u32, 1u32, 2u32, 101u32, 3u32];
     mutable out: [|args|::ForeignArgReg; 5];
     out[0u64].register_id = 42u32;
-    let short: |args|::RegisterOrder = |args|::collect_foreign_argument_registers(@ops[..], @regs[..], @mutable out[0u64..4u64]);
+    let short: |args|::RegisterOrder = |args|::collect_foreign_argument_registers(@ops[..], @registers[..], @mutable out[0u64..4u64]);
     require_ok(!short.ok && short.count == 0u64 && out[0u64].register_id == 42u32);
-    require_ok(!|args|::collect_foreign_argument_registers(@ops[..], @regs[0u64..5u64], @mutable out[..]).ok);
-    require_ok(!|args|::collect_foreign_argument_registers(@ops[0u64..5u64], @regs[..], @mutable out[..]).ok);
-    let ordered: |args|::RegisterOrder = |args|::collect_foreign_argument_registers(@ops[..], @regs[..], @mutable out[..]);
+    require_ok(!|args|::collect_foreign_argument_registers(@ops[..], @registers[0u64..5u64], @mutable out[..]).ok);
+    require_ok(!|args|::collect_foreign_argument_registers(@ops[0u64..5u64], @registers[..], @mutable out[..]).ok);
+    let ordered: |args|::RegisterOrder = |args|::collect_foreign_argument_registers(@ops[..], @registers[..], @mutable out[..]);
     require_ok(ordered.ok && ordered.count == 5u64);
     require_ok(out[0u64].operand_position == 2u64 && out[0u64].register_id == 1u32);
     require_ok(out[1u64].operand_position == 2u64 && out[1u64].register_id == 2u32);

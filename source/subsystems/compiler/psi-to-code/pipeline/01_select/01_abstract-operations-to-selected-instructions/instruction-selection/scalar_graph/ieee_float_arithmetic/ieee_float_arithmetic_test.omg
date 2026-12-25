@@ -381,7 +381,7 @@ public machine test_ieee_float_arithmetic_fail_closed_boundaries()
         0u64
     );
     require_true(zero_cap_n == 0u64);
-    let a1: u64 = |ifa|::insert_live_float_with_shadow_cap(
+    let second_arg: u64 = |ifa|::insert_live_float_with_shadow_cap(
         @mutable live[..],
         0u64,
         |ifa|::LiveFloatEntry { value_id: 1u32, register_id: 1u32, vec_only: false },
@@ -389,7 +389,7 @@ public machine test_ieee_float_arithmetic_fail_closed_boundaries()
     );
     let a2: u64 = |ifa|::insert_live_float_with_shadow_cap(
         @mutable live[..],
-        a1,
+        second_arg,
         |ifa|::LiveFloatEntry { value_id: 2u32, register_id: 2u32, vec_only: false },
         3u64
     );
@@ -493,23 +493,23 @@ public machine test_barrier_and_fp64_uses_above_256_with_dirty_scratch()
     machine fill_barrier_chain(
         bs: @mutable [|ifa|::CfgBlockSuccessors],
         pool: @mutable [u64],
-        i: u64
+        index: u64
     )
-        requires bs.length == 260u64 && pool.length == 259u64 && i <= bs.length
-        terminates by bs.length - i {
-        transition i < bs.length {
+        requires bs.length == 260u64 && pool.length == 259u64 && index <= bs.length
+        terminates by bs.length - index {
+        transition index < bs.length {
             false -> {},
             true -> {
-                match i < pool.length {
+                match index < pool.length {
                     true -> {
-                        bs[i] = |ifa|::CfgBlockSuccessors { succ_start: i, succ_count: 1u64 };
-                        pool[i] = i + 1u64;
+                        bs[index] = |ifa|::CfgBlockSuccessors { succ_start: index, succ_count: 1u64 };
+                        pool[index] = index + 1u64;
                     },
                     false -> {
-                        bs[i] = |ifa|::CfgBlockSuccessors { succ_start: 259u64, succ_count: 0u64 };
+                        bs[index] = |ifa|::CfgBlockSuccessors { succ_start: 259u64, succ_count: 0u64 };
                     }
                 };
-                fill_barrier_chain(bs, pool, i + 1u64)
+                fill_barrier_chain(bs, pool, index + 1u64)
             }
         }
     }
@@ -517,15 +517,15 @@ public machine test_barrier_and_fp64_uses_above_256_with_dirty_scratch()
     machine fill_fp64_chain(
         cs: @mutable [|ifa|::Float64CandidateRow],
         es: @mutable [|ifa|::Float64BindingEdge],
-        i: u64
+        index: u64
     )
-        requires cs.length == 260u64 && es.length == 259u64 && i <= cs.length
-        terminates by cs.length - i {
-        transition i < cs.length {
+        requires cs.length == 260u64 && es.length == 259u64 && index <= cs.length
+        terminates by cs.length - index {
+        transition index < cs.length {
             false -> {},
             true -> {
-                cs[i] = |ifa|::Float64CandidateRow {
-                    value_id: i as u32,
+                cs[index] = |ifa|::Float64CandidateRow {
+                    value_id: index as u32,
                     origin_kind: |ifa|::ORIGIN_BLOCK_PARAM,
                     block_index: 0u32,
                     def_index: 0u32,
@@ -534,22 +534,22 @@ public machine test_barrier_and_fp64_uses_above_256_with_dirty_scratch()
                     has_fp_use: false,
                     unsupported: false
                 };
-                match i < es.length {
+                match index < es.length {
                     true -> {
-                        es[i] = |ifa|::Float64BindingEdge { arg_slot: i as u32, param_slot: (i + 1u64) as u32 };
+                        es[index] = |ifa|::Float64BindingEdge { arg_slot: index as u32, param_slot: (index + 1u64) as u32 };
                     },
                     false -> {}
                 };
-                fill_fp64_chain(cs, es, i + 1u64)
+                fill_fp64_chain(cs, es, index + 1u64)
             }
         }
     }
 }
 
 machine float_inst_tag(
-    k: |ifl|::FloatInstKind
+    key: |ifl|::FloatInstKind
 ) -> u64 {
-    match k {
+    match key {
         |ifl|::FloatInstKind::ScalarFloatBinaryReg -> 1u64,
         |ifl|::FloatInstKind::ScalarFloatUnaryReg -> 2u64,
         |ifl|::FloatInstKind::ScalarFloatCompareReg -> 3u64,
@@ -901,21 +901,21 @@ public machine test_wired_ieee_float_arithmetic_entrypoints()
 
 machine fill_80_float_intervals(
     intervals: @mutable [|ifa|::IntraBlockFloatInterval],
-    i: u64
+    index: u64
 )
-    requires intervals.length == 80u64 && i <= 78u64
-    terminates by 78u64 - i {
-    match i == 78u64 {
+    requires intervals.length == 80u64 && index <= 78u64
+    terminates by 78u64 - index {
+    match index == 78u64 {
         true -> {},
         false -> {
-            let start_u32: u32 = (3u64 * i) as u32;
-            intervals[i] = |ifa|::IntraBlockFloatInterval {
-                value_id: (100u64 + i) as u32,
+            let start_u32: u32 = (3u64 * index) as u32;
+            intervals[index] = |ifa|::IntraBlockFloatInterval {
+                value_id: (100u64 + index) as u32,
                 def_index: start_u32,
                 last_use_index: start_u32 + 2u32,
                 eligible: true
             };
-            fill_80_float_intervals(intervals, i + 1u64)
+            fill_80_float_intervals(intervals, index + 1u64)
         }
     }
 }
@@ -979,24 +979,24 @@ public machine test_pack_intra_block_float_candidates_with_scratch_above_64_and_
 
 machine fill_80_unsorted_float_intervals(
     intervals: @mutable [|ifa|::IntraBlockFloatInterval],
-    i: u64
+    index: u64
 )
-    requires intervals.length == 80u64 && i <= 80u64
-    terminates by 80u64 - i {
-    transition (i < 80u64) {
+    requires intervals.length == 80u64 && index <= 80u64
+    terminates by 80u64 - index {
+    transition (index < 80u64) {
         false -> {},
         true -> {
             // Scramble def_index with deterministic ties (4 intervals per bucket) and
             // overlapping 20-inst spans, plus ineligible entries every 10th slot.
-            let bucket: u64 = ((79u64 - i) * 7u64) % 20u64;
+            let bucket: u64 = ((79u64 - index) * 7u64) % 20u64;
             let start_u32: u32 = (bucket * 12u64) as u32;
-            intervals[i] = |ifa|::IntraBlockFloatInterval {
-                value_id: (500u64 + i) as u32,
+            intervals[index] = |ifa|::IntraBlockFloatInterval {
+                value_id: (500u64 + index) as u32,
                 def_index: start_u32,
                 last_use_index: start_u32 + 20u32,
-                eligible: (i % 10u64) != 9u64
+                eligible: (index % 10u64) != 9u64
             };
-            fill_80_unsorted_float_intervals(intervals, i + 1u64)
+            fill_80_unsorted_float_intervals(intervals, index + 1u64)
         }
     }
 }
@@ -1005,17 +1005,17 @@ machine verify_selected_order_and_eligibility(
     intervals: @[|ifa|::IntraBlockFloatInterval],
     selected: @[u32],
     count: u64,
-    idx: u64,
+    index: u64,
     has_prev: bool8,
     prev_def: u32,
     prev_slot: u64
 ) -> bool8
-    requires intervals.length == 80u64 && count <= selected.length && idx <= count
-    terminates by count - idx {
-    transition (idx < count) {
+    requires intervals.length == 80u64 && count <= selected.length && index <= count
+    terminates by count - index {
+    transition (index < count) {
         false -> true,
         true -> {
-            let vid: u32 = selected[idx];
+            let vid: u32 = selected[index];
             match vid >= 500u32 && (vid - 500u32) < 80u32 {
                 false -> false,
                 true -> {
@@ -1024,7 +1024,7 @@ machine verify_selected_order_and_eligibility(
                     let order_ok: bool8 = !has_prev || row.def_index > prev_def || (row.def_index == prev_def && slot > prev_slot);
                     match row.eligible && order_ok {
                         false -> false,
-                        true -> verify_selected_order_and_eligibility(intervals, selected, count, idx + 1u64, true, row.def_index, slot)
+                        true -> verify_selected_order_and_eligibility(intervals, selected, count, index + 1u64, true, row.def_index, slot)
                     }
                 }
             }
@@ -1034,17 +1034,17 @@ machine verify_selected_order_and_eligibility(
 
 machine max_pressure_within_cap(
     pressure: @[u64],
-    cap: u64,
-    idx: u64
+    capacity: u64,
+    index: u64
 ) -> bool8
-    requires idx <= pressure.length
-    terminates by pressure.length - idx {
-    transition (idx < pressure.length) {
+    requires index <= pressure.length
+    terminates by pressure.length - index {
+    transition (index < pressure.length) {
         false -> true,
         true ->
-            match pressure[idx] <= cap {
+            match pressure[index] <= capacity {
                 false -> false,
-                true -> max_pressure_within_cap(pressure, cap, idx + 1u64)
+                true -> max_pressure_within_cap(pressure, capacity, index + 1u64)
             }
     }
 }
