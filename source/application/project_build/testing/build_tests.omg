@@ -81,6 +81,7 @@ data StreamBuffers {
     psi_stderr: [u8; |limits|::INSTALLED_STDERR_LIMIT_BYTES];
     native_stdout: [u8; |limits|::INSTALLED_STDOUT_LIMIT_BYTES];
     native_stderr: [u8; |limits|::INSTALLED_STDERR_LIMIT_BYTES];
+    dec_scratch: [u8; 1048576];
 }
 
 machine allocate_and_run<'a>(
@@ -210,7 +211,8 @@ machine run_roster<'a>(
                                 @mutable slots[0].psi_stdout[..],
                                 @mutable slots[0].psi_stderr[..],
                                 @mutable slots[0].native_stdout[..],
-                                @mutable slots[0].native_stderr[..]
+                                @mutable slots[0].native_stderr[..],
+                                @mutable slots[0].dec_scratch[..]
                             )
                     };
                     transition |outcomes|::append(report, after.registration, symbol, verdict) {
@@ -249,7 +251,8 @@ machine run_psi_capture(
     work_budget: u64,
     execution: @mutable |activation|::InterpreterWorkspace,
     psi_stdout: @mutable [u8],
-    psi_stderr: @mutable [u8]
+    psi_stderr: @mutable [u8],
+    dec_scratch: @mutable [u8]
 ) -> |results|::Psi
     reaches |vm|::OsPageMemory
     terminates?
@@ -266,7 +269,7 @@ machine run_psi_capture(
                 target_name,
                 work_budget,
                 @mutable execution.identities[..],
-                @mutable execution.dec_scratch[..],
+                dec_scratch,
                 @mutable execution.metadata,
                 @mutable execution.tables,
                 @mutable vm,
@@ -300,7 +303,8 @@ machine run_single_entry<'a>(
     psi_stdout: @mutable [u8],
     psi_stderr: @mutable [u8],
     native_stdout: @mutable [u8],
-    native_stderr: @mutable [u8]
+    native_stderr: @mutable [u8],
+    dec_scratch: @mutable [u8]
 ) -> |
     outcomes|::Verdict
     reaches |process|::ProcessArguments + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
@@ -336,7 +340,8 @@ machine run_single_entry<'a>(
                         work_budget,
                         execution,
                         psi_stdout,
-                        psi_stderr
+                        psi_stderr,
+                        dec_scratch
                     )
             };
             let native: |results|::Native = match {
@@ -351,7 +356,7 @@ machine run_single_entry<'a>(
                         published,
                         @emission.publication,
                         @mutable execution.identities[..],
-                        @mutable execution.dec_scratch[..],
+                        dec_scratch,
                         @mutable execution.metadata,
                         @mutable execution.tables
                     );

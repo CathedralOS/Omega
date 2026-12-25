@@ -43,7 +43,6 @@ public data Workspace {
     diagnostic: u64;
     capture_failed: bool8;
     frozen: bool8;
-    pool: [u8; 8388608];
     checked: |frontend|::Stage06Workspace;
     name: |custody|::TextSpan;
     slot: |targets|::EntrySlotInfo;
@@ -80,13 +79,14 @@ public machine begin(
 }
 
 public machine name(
-    workspace: @Workspace
+    workspace: @Workspace,
+    bound_pool: @[u8]
 ) -> @[u8] {
     let offset: u64 = workspace.name.start;
     let length: u64 = workspace.name.len;
     transition {
-        workspace.machine_id == 0 || offset > workspace.pool.length || length > workspace.pool.length - offset -> "",
-        _ -> @workspace.pool[offset..offset + length]
+        workspace.machine_id == 0 || offset > bound_pool.length || length > bound_pool.length - offset -> "",
+        _ -> @bound_pool[offset..offset + length]
     }
 }
 
@@ -295,7 +295,8 @@ public machine capture_entry(
     roots: @|parser|::ParsedRootItems,
     inventory: @|capture|::Inventory,
     prefix: @[u8],
-    workspace: @mutable Workspace
+    workspace: @mutable Workspace,
+    bound_pool: @mutable [u8]
 ) -> Member
     reaches |auth|::FilesystemMetadataQuery + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |vm|::OsPageMemory
     blocks?
@@ -307,9 +308,9 @@ public machine capture_entry(
         Imports::Selected { primary, size } -> {
             transition {
                 workspace.capture_failed -> Member::Failed { reason: Preparation::ReadFailed },
-                workspace.files.used != 0 && (workspace.frozen != frozen || workspace.file_count != size || !same_members(workspace, 0)) ->
+                workspace.files.used != 0 && (workspace.frozen != frozen || workspace.file_count != size || !same_members(workspace, bound_pool, 0)) ->
                     Member::Failed { reason: Preparation::PathChanged },
-                workspace.files.used == 0 && !blocks? |build|::read(|build|::Origin::Bound { inputs: inputs, inputs_pool: inputs_pool, inputs_successor_pool: inputs_successor_pool, entries: |build|::Entries::Empty, author: inputs.files[0], frozen: frozen, access: |build|::Access::Local }, @inputs.packages, @workspace.imports, inventory, prefix, @mutable workspace.pool[..], @mutable workspace.files, 0) -> {
+                workspace.files.used == 0 && !blocks? |build|::read(|build|::Origin::Bound { inputs: inputs, inputs_pool: inputs_pool, inputs_successor_pool: inputs_successor_pool, entries: |build|::Entries::Empty, author: inputs.files[0], frozen: frozen, access: |build|::Access::Local }, @inputs.packages, @workspace.imports, inventory, prefix, bound_pool, @mutable workspace.files, 0) -> {
                     workspace.capture_failed = true;
                     Member::Failed { reason: Preparation::ReadFailed }
                 },
@@ -328,7 +329,8 @@ public machine capture_snapshot(
     roots: @|parser|::ParsedRootItems,
     bytes: @[u8],
     entries: @[|member|::Entry],
-    workspace: @mutable Workspace
+    workspace: @mutable Workspace,
+    bound_pool: @mutable [u8]
 ) -> Member {
     begin(workspace);
     transition select_imports(inputs, inputs_pool, roots, workspace) {
@@ -340,7 +342,7 @@ public machine capture_snapshot(
                     inputs_successor_pool,
                     @inputs.packages,
                     |build|::Retained::Bundled { bytes: bytes, entries: entries },
-                    @mutable workspace.pool[..],
+                    bound_pool,
                     @mutable workspace.files,
                     0
                 ) {
@@ -370,6 +372,7 @@ machine capture_slot(
 
 machine same_members(
     workspace: @Workspace,
+    bound_pool: @[u8],
     i: u64
 ) -> bool8
     requires i <= workspace.file_count
@@ -377,10 +380,10 @@ machine same_members(
     transition {
         i == workspace.file_count -> true,
         i >= workspace.files.files.length || i >= workspace.imports.local_paths.length -> false,
-        workspace.files.used > workspace.pool.length || workspace.imports.used > workspace.imports.paths.length -> false,
-        !|custody|::text_span_eq(workspace.imports.local_paths[i], @workspace.imports.paths[..workspace.imports.used], workspace.files.files[i].path, @workspace.pool[..workspace.files.used]) ->
+        workspace.files.used > bound_pool.length || workspace.imports.used > workspace.imports.paths.length -> false,
+        !|custody|::text_span_eq(workspace.imports.local_paths[i], @workspace.imports.paths[..workspace.imports.used], workspace.files.files[i].path, @bound_pool[..workspace.files.used]) ->
             false,
-        _ -> same_members(workspace, i + 1)
+        _ -> same_members(workspace, bound_pool, i + 1)
     }
 }
 
@@ -485,7 +488,8 @@ public machine select_entry(
     pages: @|build|::Workspace,
     page_slabs: @mutable |page_slabs|::PageSlabs,
     target: u8,
-    workspace: @mutable Workspace
+    workspace: @mutable Workspace,
+    bound_pool: @[u8]
 ) -> Preparation
     crashes? Trap {
     mutable parameters: [|product|::Parameters; |product|::ENTRY_CAPACITY];
@@ -498,14 +502,14 @@ public machine select_entry(
     let length: u64 = member.source.len;
     let used: u64 = workspace.files.used;
     transition {
-        used > workspace.pool.length || start > used || length == 0 || length > used - start -> Preparation::InvalidSource,
+        used > bound_pool.length || start > used || length == 0 || length > used - start -> Preparation::InvalidSource,
         inputs.source_length > inputs_pool.length || pages.retained == 0 || pages.retained - 1 > |packed|::length(@page_slabs.additional[..]) ->
             Preparation::InvalidSources,
         workspace.imports.count != workspace.selected.count || workspace.imports.count > rows.length -> Preparation::InvalidBinding,
         !binding_pages(@workspace.imports, roots, workspace.primary, pages, page_slabs, @mutable parameters[..], @mutable rows[..], 0) ->
             Preparation::InvalidImport,
         _ -> {
-            let source: @[u8] = @workspace.pool[start..start + length];
+            let source: @[u8] = @bound_pool[start..start + length];
             transition {
                 !workspace.checked.verdict.admitted -> Preparation::InvalidSource,
                 !capture_modes(@workspace.checked.parsed.roots, @mutable parameters[0]) -> Preparation::InvalidParameters,

@@ -215,7 +215,8 @@ machine report(
 
 public machine warn(
     prefix: @[u8],
-    product: @|bound|::Workspace
+    product: @|bound|::Workspace,
+    bound_pool: @[u8]
 )
     reaches |process|::StandardError {
     let captured: |custody|::SourceFile = |bound|::captured_file(product, product.primary);
@@ -227,18 +228,18 @@ public machine warn(
     let id: u64 = product.machine_id;
     mutable graph: Usage;
     transition {
-        used > product.pool.length || first >= used || captured.source.len == 0 || captured.source.len > used - first -> {},
+        used > bound_pool.length || first >= used || captured.source.len == 0 || captured.source.len > used - first -> {},
         path > first || length == 0 || length > first - path -> {},
         !product.checked.verdict.admitted || !|ir|::is_ok(@product.checked.lowered) || product.checked.parsed.roots.import_count != 0 -> {},
         product.checked.verdict.checked_machine_count != product.checked.lowered.machine_count || limit != product.checked.lowered.machine_count as u64 -> {},
         id == 0 || id > limit || id > product.checked.lowered.machines.length || limit > graph.rows.length -> {},
         _ -> {
-            let source: @[u8] = @product.pool[first..first + captured.source.len];
+            let source: @[u8] = @bound_pool[first..first + captured.source.len];
             let selected: u32 = product.checked.lowered.machines[id - 1].sym_id;
             transition {
                 !collect(@product.checked, source, selected, @mutable graph, 0, 0, limit) -> {},
                 !visit(@product.checked, @mutable graph, 0, limit) -> {},
-                _ -> report(prefix, @product.pool[path..path + length], source, @graph.rows[..limit], 0)
+                _ -> report(prefix, @bound_pool[path..path + length], source, @graph.rows[..limit], 0)
             }
         }
     }

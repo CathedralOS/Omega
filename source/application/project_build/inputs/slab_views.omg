@@ -17,6 +17,10 @@ public const PRODUCT_POOL_BYTES: u64 = 134217728u64;
 public const SUCCESSOR_POOL_BYTES: u64 = 8388608u64;
 // Preserve the root input before the first handoff reuses its storage.
 public const ORIGINAL_POOL_BYTES: u64 = 8388608u64;
+// Bound Product source pool backed by OS pages in hosted builds.
+public const BOUND_POOL_BYTES: u64 = 8388608u64;
+// Interpreter decode scratch backed by OS pages in hosted builds.
+public const DEC_SCRATCH_BYTES: u64 = 1048576u64;
 
 // Work pages shared by every batch over one set of slabs. A single file or
 // saved snapshot occupies each at a time. No result survives here: parsing
@@ -41,6 +45,8 @@ public data PageSlabs<'pages> {
     product_pool: @'pages mutable [u8];
     successor_pool: @'pages mutable [u8];
     original_pool: @'pages mutable [u8];
+    bound_pool: @'pages mutable [u8];
+    dec_scratch: @'pages mutable [u8];
 }
 
 public data ProjectSlabs<'pages> {

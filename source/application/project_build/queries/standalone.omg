@@ -115,6 +115,8 @@ machine with_publication(
     mutable product_pool: [u8; |page_slabs|::PRODUCT_POOL_BYTES];
     mutable successor_pool: [u8; |page_slabs|::SUCCESSOR_POOL_BYTES];
     mutable original_pool: [u8; |page_slabs|::ORIGINAL_POOL_BYTES];
+    mutable bound_pool: [u8; |page_slabs|::BOUND_POOL_BYTES];
+    mutable dec_scratch: [u8; |page_slabs|::DEC_SCRATCH_BYTES];
     mutable slabs: |page_slabs|::PageSlabs = |page_slabs|::PageSlabs {
         additional: additional,
         additional_bindings: additional_bindings,
@@ -123,7 +125,9 @@ machine with_publication(
         scratch: @mutable scratch[..],
         product_pool: @mutable product_pool[..],
         successor_pool: @mutable successor_pool[..],
-        original_pool: @mutable original_pool[..]
+        original_pool: @mutable original_pool[..],
+        bound_pool: @mutable bound_pool[..],
+        dec_scratch: @mutable dec_scratch[..]
     };
     evaluate(bytes, subject, sources, order, @mutable inputs, @mutable slabs, @mutable publication, @mutable execution, output, application)
 }
@@ -180,7 +184,7 @@ machine evaluate(
                     let published: |frontend|::ApplicationPublication = publish_bound_application(
                         @application.checked,
                         application.slot,
-                        |bound|::name(application),
+                        |bound|::name(application, @slabs.bound_pool[..]),
                         application.machine_id,
                         publication,
                         output
@@ -584,6 +588,8 @@ machine resume_supplier(
                     mutable product_pool: [u8; |page_slabs|::PRODUCT_POOL_BYTES];
                     mutable successor_pool: [u8; 0];
                     mutable original_pool: [u8; 0];
+                    mutable bound_pool: [u8; 0];
+                    mutable dec_scratch: [u8; 0];
                     mutable pages: |page_slabs|::PageSlabs = |page_slabs|::PageSlabs {
                         additional: @mutable additional[..],
                         additional_bindings: @mutable bindings[..],
@@ -592,7 +598,9 @@ machine resume_supplier(
                         scratch: @mutable scratch[..],
                         product_pool: @mutable product_pool[..],
                         successor_pool: @mutable successor_pool[..],
-                        original_pool: @mutable original_pool[..]
+                        original_pool: @mutable original_pool[..],
+                        bound_pool: @mutable bound_pool[..],
+                        dec_scratch: @mutable dec_scratch[..]
                     };
                     |queries|::answer_captured(
                         paused,
@@ -780,7 +788,16 @@ machine plan(
                 owner.first >= owner.end || owner.end > inventory.length -> Selection::Incomplete,
                 _ -> {
                     let root: @[|member|::Entry] = @inventory[owner.first..owner.end];
-                    match |bound|::capture_snapshot(inputs, @slabs.product_pool[..], @slabs.successor_pool[..], @checked.parsed.roots, bytes, root, application) {
+                    match |bound|::capture_snapshot(
+                            inputs,
+                            @slabs.product_pool[..],
+                            @slabs.successor_pool[..],
+                            @checked.parsed.roots,
+                            bytes,
+                            root,
+                            application,
+                            @mutable slabs.bound_pool[..]
+                        ) {
                         |bound|::Member::Captured -> {
                             mutable product_additional: [|batch|::ParsedSource; SYNTAX_BLOCKS];
                             mutable product_bindings: [|resolver|::ResolvedPage; FILES];
@@ -790,6 +807,8 @@ machine plan(
                             mutable product_pool: [u8; |page_slabs|::PRODUCT_POOL_BYTES];
                             mutable product_successor_pool: [u8; |page_slabs|::SUCCESSOR_POOL_BYTES];
                             mutable product_original_pool: [u8; |page_slabs|::ORIGINAL_POOL_BYTES];
+                            mutable product_bound_pool: [u8; 0];
+                            mutable product_dec_scratch: [u8; 0];
                             mutable product_slabs: |page_slabs|::PageSlabs = |page_slabs|::PageSlabs {
                                 additional: @mutable product_additional[..],
                                 additional_bindings: @mutable product_bindings[..],
@@ -798,7 +817,9 @@ machine plan(
                                 scratch: @mutable product_scratch[..],
                                 product_pool: @mutable product_pool[..],
                                 successor_pool: @mutable product_successor_pool[..],
-                                original_pool: @mutable product_original_pool[..]
+                                original_pool: @mutable product_original_pool[..],
+                                bound_pool: @mutable product_bound_pool[..],
+                                dec_scratch: @mutable product_dec_scratch[..]
                             };
                             match |project|::check_snapshot(
                                     inputs,
@@ -812,7 +833,8 @@ machine plan(
                                     @mutable product_slabs,
                                     pages,
                                     selections,
-                                    application
+                                    application,
+                                    @slabs.bound_pool[..]
                                 ) {
                                 |bound|::Preparation::Ready -> Selection::Checked,
                                 _ -> Selection::Incomplete

@@ -25,7 +25,6 @@ public data InterpreterWorkspace {
     identities: [|prefix|::IdentitySlot; 16384];
     metadata: |inspection|::EntryMetadataBuffer;
     tables: |catalog|::ModuleCatalogTables;
-    dec_scratch: [u8; 1048576];
     product_text: [u8; 4096];
     test_catalog: |group_catalog|::Catalog;
 }
@@ -39,6 +38,7 @@ public machine start(
     nested: bool8,
     arguments: @|capture|::BuildArguments,
     workspace: @mutable InterpreterWorkspace,
+    dec_scratch: @mutable [u8],
     vm: @mutable |storage|::InterpreterState
 ) -> |receiver|::Invocation
     terminates? {
@@ -80,7 +80,7 @@ public machine start(
                 @arguments.bytes[..used],
                 INVOCATION_WORK,
                 @mutable workspace.identities[..],
-                @mutable workspace.dec_scratch[..],
+                dec_scratch,
                 @mutable workspace.metadata,
                 @mutable workspace.tables,
                 vm,
