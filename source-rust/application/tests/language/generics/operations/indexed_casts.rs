@@ -7,7 +7,7 @@ const ISSUER: &str = r#"
 use {omega}/language/core/memory/layout.omg;
 use {omega}/language/core/types/reflect.omg as reflect;
 data Tag {}
-data Other {}
+public data Other {}
 data Cell { value: u32; }
 domain<I> Cell::Marked<I> access |layout|::IssuedBy<|reflect|::callable(mark)>;
 machine mark<I>(cell: Cell) -> Cell in Cell::Marked<I> { cell as +Cell::Marked<I> }

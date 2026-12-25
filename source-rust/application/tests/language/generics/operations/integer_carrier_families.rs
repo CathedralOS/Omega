@@ -240,8 +240,8 @@ domain<T> T::NonZero requires |integer|::is_integer::<T>() && self != 0;
 
 machine keep_u32(x: u32 in NonZero) -> u32 in NonZero { x }
 machine keep_i13(x: i13 in NonZero) -> i13 in NonZero { x }
-machine keep_u(x: u in NonZero) -> u in NonZero { x }
-machine keep_i(x: i in NonZero) -> i in NonZero { x }
+public machine keep_u(x: u in NonZero) -> u in NonZero { x }
+public machine keep_i(x: i in NonZero) -> i in NonZero { x }
 
 machine id<T>(x: T in NonZero) -> T in NonZero
 requires |integer|::is_integer::<T>() {

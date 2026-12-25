@@ -7,7 +7,7 @@ LeftHandler satisfies Handler {
 RightHandler satisfies Handler {
     machine enter(value: u64) -> u64 { 8u64 }
 }
-machine same_shape(value: u64) -> u64 { 8u64 }
+public machine same_shape(value: u64) -> u64 { 8u64 }
 
 machine invoke<const Left: Handler::enter, const Right: Handler::enter>(value: u64) -> u64 {
     Left(Right(value))
