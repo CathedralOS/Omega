@@ -11364,8 +11364,10 @@ fn packed_float_binary_and_ternary_execute_bit_exact_on_alpha_vm() {
     };
     let unpack_f32 = |bytes: &[u8]| -> Vec<u32> {
         bytes
-            .chunks_exact(4)
-            .map(|c| u32::from_le_bytes(c.try_into().unwrap()))
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .map(|&chunk| u32::from_le_bytes(chunk))
             .collect()
     };
     let pack_f64 = |vals: &[f64]| -> Vec<u8> {
@@ -11375,8 +11377,10 @@ fn packed_float_binary_and_ternary_execute_bit_exact_on_alpha_vm() {
     };
     let unpack_f64 = |bytes: &[u8]| -> Vec<u64> {
         bytes
-            .chunks_exact(8)
-            .map(|c| u64::from_le_bytes(c.try_into().unwrap()))
+            .as_chunks::<8>()
+            .0
+            .iter()
+            .map(|&chunk| u64::from_le_bytes(chunk))
             .collect()
     };
 
@@ -11679,8 +11683,10 @@ fn packed_float_unary_all_30_ops_execute_bit_exact_on_alpha_vm() {
     };
     let unpack_u32 = |bytes: &[u8]| -> Vec<u32> {
         bytes
-            .chunks_exact(4)
-            .map(|c| u32::from_le_bytes(c.try_into().unwrap()))
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .map(|&chunk| u32::from_le_bytes(chunk))
             .collect()
     };
     let pack_f64 = |vals: &[f64]| -> Vec<u8> {
@@ -11690,8 +11696,10 @@ fn packed_float_unary_all_30_ops_execute_bit_exact_on_alpha_vm() {
     };
     let unpack_u64 = |bytes: &[u8]| -> Vec<u64> {
         bytes
-            .chunks_exact(8)
-            .map(|c| u64::from_le_bytes(c.try_into().unwrap()))
+            .as_chunks::<8>()
+            .0
+            .iter()
+            .map(|&chunk| u64::from_le_bytes(chunk))
             .collect()
     };
 
@@ -11873,8 +11881,10 @@ fn packed_float_unary_all_30_ops_execute_bit_exact_on_alpha_vm() {
     let f8_from_h = run_un(UnOp::ConvertF16x8ToF32x8, &h8_b, 32);
     let roundtrip_h8 = run_un(UnOp::ConvertF32x8ToF16x8, &f8_from_h, 16);
     let roundtrip_u16: Vec<u16> = roundtrip_h8
-        .chunks_exact(2)
-        .map(|c| u16::from_le_bytes([c[0], c[1]]))
+        .as_chunks::<2>()
+        .0
+        .iter()
+        .map(|&chunk| u16::from_le_bytes(chunk))
         .collect();
     assert_eq!(
         roundtrip_u16,
@@ -11887,8 +11897,10 @@ fn packed_float_unary_all_30_ops_execute_bit_exact_on_alpha_vm() {
     let boundary_b: Vec<u8> = boundary_f32.iter().flat_map(|x| x.to_le_bytes()).collect();
     let boundary_h4 = run_un(UnOp::ConvertF32x4ToF16x4, &boundary_b, 8);
     let boundary_u16: Vec<u16> = boundary_h4
-        .chunks_exact(2)
-        .map(|c| u16::from_le_bytes([c[0], c[1]]))
+        .as_chunks::<2>()
+        .0
+        .iter()
+        .map(|&chunk| u16::from_le_bytes(chunk))
         .collect();
     assert_eq!(boundary_u16, vec![0x0000, 0x0001, 0x3c00, 0x3c02]);
 }

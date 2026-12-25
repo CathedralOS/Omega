@@ -1310,6 +1310,25 @@ impl<'a> TypeChecker<'a, '_> {
         }
         Ok(MemArg { align, offset })
     }
+
+    fn read_atomic_memarg(
+        &self,
+        bytes: &[u8],
+        pos: &mut usize,
+        exact_align_pow2: u32,
+    ) -> Result<MemArg, ValidationError> {
+        let memarg = self.read_memarg(bytes, pos, exact_align_pow2)?;
+        if memarg.align != exact_align_pow2 {
+            return Err(ValidationError::new(
+                self.base_off + *pos,
+                format!(
+                    "atomic instruction alignment {} must equal natural alignment {exact_align_pow2}",
+                    memarg.align
+                ),
+            ));
+        }
+        Ok(memarg)
+    }
 }
 
 fn decode_and_validate_code_section(
@@ -2253,14 +2272,14 @@ fn validate_function_body<'a>(
                 match sub {
                     // memory.atomic.notify
                     0x00 => {
-                        let _ = tc.read_memarg(body, &mut pos, 2)?;
+                        let _ = tc.read_atomic_memarg(body, &mut pos, 2)?;
                         tc.pop_expect(ValType::I32, op_off)?;
                         tc.pop_expect(tc.addr_type, op_off)?;
                         tc.push_val(ValType::I32);
                     }
                     // memory.atomic.wait32
                     0x01 => {
-                        let _ = tc.read_memarg(body, &mut pos, 2)?;
+                        let _ = tc.read_atomic_memarg(body, &mut pos, 2)?;
                         tc.pop_expect(ValType::I64, op_off)?;
                         tc.pop_expect(ValType::I32, op_off)?;
                         tc.pop_expect(tc.addr_type, op_off)?;
@@ -2268,7 +2287,7 @@ fn validate_function_body<'a>(
                     }
                     // memory.atomic.wait64
                     0x02 => {
-                        let _ = tc.read_memarg(body, &mut pos, 3)?;
+                        let _ = tc.read_atomic_memarg(body, &mut pos, 3)?;
                         tc.pop_expect(ValType::I64, op_off)?;
                         tc.pop_expect(ValType::I64, op_off)?;
                         tc.pop_expect(tc.addr_type, op_off)?;
@@ -2289,21 +2308,21 @@ fn validate_function_body<'a>(
                     // Atomic loads
                     0x10..=0x16 => {
                         let (max_align, ty) = atomic_mem_info(sub - 0x10);
-                        let _ = tc.read_memarg(body, &mut pos, max_align)?;
+                        let _ = tc.read_atomic_memarg(body, &mut pos, max_align)?;
                         tc.pop_expect(tc.addr_type, op_off)?;
                         tc.push_val(ty);
                     }
                     // Atomic stores
                     0x17..=0x1D => {
                         let (max_align, ty) = atomic_mem_info(sub - 0x17);
-                        let _ = tc.read_memarg(body, &mut pos, max_align)?;
+                        let _ = tc.read_atomic_memarg(body, &mut pos, max_align)?;
                         tc.pop_expect(ty, op_off)?;
                         tc.pop_expect(tc.addr_type, op_off)?;
                     }
                     // Atomic RMW (add, sub, and, or, xor, xchg)
                     0x1E..=0x47 => {
                         let (max_align, ty) = atomic_mem_info((sub - 0x1E) % 7);
-                        let _ = tc.read_memarg(body, &mut pos, max_align)?;
+                        let _ = tc.read_atomic_memarg(body, &mut pos, max_align)?;
                         tc.pop_expect(ty, op_off)?;
                         tc.pop_expect(tc.addr_type, op_off)?;
                         tc.push_val(ty);
@@ -2311,7 +2330,7 @@ fn validate_function_body<'a>(
                     // Atomic cmpxchg
                     0x48..=0x4E => {
                         let (max_align, ty) = atomic_mem_info(sub - 0x48);
-                        let _ = tc.read_memarg(body, &mut pos, max_align)?;
+                        let _ = tc.read_atomic_memarg(body, &mut pos, max_align)?;
                         tc.pop_expect(ty, op_off)?;
                         tc.pop_expect(ty, op_off)?;
                         tc.pop_expect(tc.addr_type, op_off)?;
@@ -2618,5 +2637,146 @@ mod tests {
         let err3 = validate_wasm_binary(&bad_rci, &contract)
             .expect_err("return_call_indirect on externref table must fail");
         assert!(err3.message.contains("funcref"));
+    }
+
+    #[test]
+    fn validator_requires_exact_natural_alignment_for_atomic_ops() {
+        use crate::wasm::atomics::{
+            SUBOP_I32_ATOMIC_LOAD, SUBOP_I64_ATOMIC_RMW_CMPXCHG, SUBOP_MEMORY_ATOMIC_NOTIFY,
+            SUBOP_MEMORY_ATOMIC_WAIT32, SUBOP_MEMORY_ATOMIC_WAIT64, atomic_instruction,
+        };
+        use crate::wasm::codec::module::{Limits, MemoryType};
+
+        for is_memory64 in [false, true] {
+            let addr_zero = if is_memory64 {
+                Instruction::I64Const(0)
+            } else {
+                Instruction::I32Const(0)
+            };
+            let mut module = WasmModule::default();
+            let func_type = module.intern_type(FuncType {
+                params: Vec::new(),
+                results: Vec::new(),
+            });
+            module.memories.push(MemoryType {
+                limits: Limits {
+                    min: 1,
+                    max: Some(4),
+                    is_memory64,
+                    is_shared: true,
+                },
+            });
+            module.functions.push(DefinedFunction {
+                type_idx: func_type,
+                name: None,
+                locals: Vec::new(),
+                body: vec![
+                    addr_zero.clone(),
+                    Instruction::I32Const(1),
+                    atomic_instruction(SUBOP_MEMORY_ATOMIC_NOTIFY, Some(MemArg::new(4, 0))),
+                    Instruction::Drop,
+                    addr_zero.clone(),
+                    Instruction::I32Const(0),
+                    Instruction::I64Const(0),
+                    atomic_instruction(SUBOP_MEMORY_ATOMIC_WAIT32, Some(MemArg::new(4, 0))),
+                    Instruction::Drop,
+                    addr_zero.clone(),
+                    Instruction::I64Const(0),
+                    Instruction::I64Const(0),
+                    atomic_instruction(SUBOP_MEMORY_ATOMIC_WAIT64, Some(MemArg::new(8, 0))),
+                    Instruction::Drop,
+                    addr_zero.clone(),
+                    atomic_instruction(SUBOP_I32_ATOMIC_LOAD, Some(MemArg::new(4, 0))),
+                    Instruction::Drop,
+                    addr_zero,
+                    Instruction::I64Const(0),
+                    Instruction::I64Const(1),
+                    atomic_instruction(SUBOP_I64_ATOMIC_RMW_CMPXCHG, Some(MemArg::new(8, 0))),
+                    Instruction::Drop,
+                ],
+            });
+            let contract = ValidationContract {
+                expect_memory64: is_memory64,
+                expected_imports: Vec::new(),
+            };
+            validate_wasm_binary(&module.encode(), &contract)
+                .expect("naturally aligned atomic ops must validate on wasm32 and wasm64");
+        }
+
+        // Negative cases: under-aligned i32.atomic.load (align=0, align=1),
+        // under-aligned memory.atomic.wait64 (align=2), and over-aligned i32.atomic.load (align=3).
+        for (label, body, expected_substring) in [
+            (
+                "i32.atomic.load align=0",
+                vec![
+                    Instruction::I32Const(0),
+                    atomic_instruction(SUBOP_I32_ATOMIC_LOAD, Some(MemArg::new(1, 0))),
+                    Instruction::Drop,
+                ],
+                "must equal natural alignment 2",
+            ),
+            (
+                "i32.atomic.load align=1",
+                vec![
+                    Instruction::I32Const(0),
+                    atomic_instruction(SUBOP_I32_ATOMIC_LOAD, Some(MemArg::new(2, 0))),
+                    Instruction::Drop,
+                ],
+                "must equal natural alignment 2",
+            ),
+            (
+                "memory.atomic.wait64 align=2",
+                vec![
+                    Instruction::I32Const(0),
+                    Instruction::I64Const(0),
+                    Instruction::I64Const(0),
+                    atomic_instruction(SUBOP_MEMORY_ATOMIC_WAIT64, Some(MemArg::new(4, 0))),
+                    Instruction::Drop,
+                ],
+                "must equal natural alignment 3",
+            ),
+            (
+                "i32.atomic.load align=3",
+                vec![
+                    Instruction::I32Const(0),
+                    atomic_instruction(SUBOP_I32_ATOMIC_LOAD, Some(MemArg::new(8, 0))),
+                    Instruction::Drop,
+                ],
+                "exceeds natural alignment 2",
+            ),
+        ] {
+            let mut invalid_module = WasmModule::default();
+            let func_type = invalid_module.intern_type(FuncType {
+                params: Vec::new(),
+                results: Vec::new(),
+            });
+            invalid_module.memories.push(MemoryType {
+                limits: Limits {
+                    min: 1,
+                    max: Some(4),
+                    is_memory64: false,
+                    is_shared: true,
+                },
+            });
+            invalid_module.functions.push(DefinedFunction {
+                type_idx: func_type,
+                name: None,
+                locals: Vec::new(),
+                body,
+            });
+            let error = validate_wasm_binary(
+                &invalid_module.encode(),
+                &ValidationContract {
+                    expect_memory64: false,
+                    expected_imports: Vec::new(),
+                },
+            )
+            .expect_err(label);
+            assert!(
+                error.message.contains(expected_substring),
+                "{label}: expected `{expected_substring}`, got `{}`",
+                error.message
+            );
+        }
     }
 }

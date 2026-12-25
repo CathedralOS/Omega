@@ -17,6 +17,10 @@ use image::{
 use native_object::SymbolKind;
 use target::{ForeignLocatorCandidate, NormalizedImportLocator};
 
+const BIND_OPCODE_SET_DYLIB_ORDINAL_IMM: u8 = 0x10;
+const BIND_OPCODE_SET_DYLIB_ORDINAL_ULEB: u8 = 0x20;
+const MAX_IMMEDIATE_DYLIB_ORDINAL: u32 = 0x0f;
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct MachoImportThunk {
     pub(crate) symbol: Arc<str>, // Diagnostic/inventory symbol name from `FinalImage`.
@@ -24,7 +28,7 @@ pub(crate) struct MachoImportThunk {
     pub(crate) text_offset: usize, // Offset of the installed thunk inside `.text`.
     pub(crate) data_offset: usize, // 8-byte-aligned offset of the pointer slot inside `.data`.
     pub(crate) library: Vec<u8>, // Exact `LC_LOAD_DYLIB` install-name bytes.
-    pub(crate) dylib_ordinal: u8, // 1-based ordinal in `1..=15` (`libSystem.B.dylib` is always 1).
+    pub(crate) dylib_ordinal: u32, // 1-based ordinal in `1..=u32::MAX` (`libSystem.B.dylib` is always 1).
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -48,8 +52,8 @@ fn ensure_dylib(dylibs: &mut Vec<MachoDylib>, path: &[u8]) {
 }
 
 // Anchors `libSystem.B.dylib` at ordinal 1 and appends each distinct referenced
-// install name; capped at 15 because `BIND_OPCODE_SET_DYLIB_ORDINAL_IMM` (`0x10`)
-// carries a 4-bit immediate (`1..=15`).
+// install name. Ordinals `1..=15` encode via `BIND_OPCODE_SET_DYLIB_ORDINAL_IMM`,
+// and ordinals `>= 16` encode canonically via `BIND_OPCODE_SET_DYLIB_ORDINAL_ULEB`.
 fn plan_dylibs(imports: &[PreparedMachoImport]) -> Result<Vec<MachoDylib>, Diagnostic> {
     let mut dylibs = vec![MachoDylib::LIBSYSTEM];
     for import in imports {
@@ -62,11 +66,12 @@ fn plan_dylibs(imports: &[PreparedMachoImport]) -> Result<Vec<MachoDylib>, Diagn
         }
         ensure_dylib(&mut dylibs, &import.library);
     }
-    if dylibs.len() > 15 {
+    if u32::try_from(dylibs.len()).is_err() {
         return Err(Diagnostic::error(format!(
-            "Mach-O image requires {} dylib ordinals, but the current canonical bind encoding supports at most 15",
+            "Mach-O image requires {} dylib ordinals, exceeding u32::MAX",
             dylibs.len(),
-        )).with_refusal_kind(diagnostics::NativeRefusalKind::MachoImageEmissionFailed));
+        ))
+        .with_refusal_kind(diagnostics::NativeRefusalKind::MachoImageEmissionFailed));
     }
     Ok(dylibs)
 }
@@ -278,7 +283,7 @@ pub(crate) fn install_import_thunks(
             found
         };
         let dylib_ordinal =
-            u8::try_from(dylib_index + 1).expect("preflighted Mach-O dylib ordinal");
+            u32::try_from(dylib_index + 1).expect("preflighted Mach-O dylib ordinal");
         thunks.push(MachoImportThunk {
             symbol,
             bind_symbol: prepared_import.bind_symbol,
@@ -350,11 +355,24 @@ pub(crate) fn validate_import_thunk_footprints_in_bytes(
     Ok(())
 }
 
+fn bind_ordinal_byte_len(dylib_ordinal: u32) -> usize {
+    if dylib_ordinal <= MAX_IMMEDIATE_DYLIB_ORDINAL {
+        1
+    } else {
+        1 + super::uleb128_len(u64::from(dylib_ordinal))
+    }
+}
+
 pub(crate) fn bind_info_size(thunks: &[MachoImportThunk]) -> usize {
-    // Six fixed bytes per bind, the symbol, the offset and one final DONE.
+    // Five fixed bytes per bind (symbol flags, NUL, type, segment, do-bind),
+    // the ordinal opcode (+ optional ULEB128), symbol, offset, and one final DONE.
     thunks
         .iter()
-        .map(|thunk| 6 + thunk.bind_symbol.len() + super::uleb128_len(thunk.data_offset as u64))
+        .map(|thunk| {
+            5 + bind_ordinal_byte_len(thunk.dylib_ordinal)
+                + thunk.bind_symbol.len()
+                + super::uleb128_len(thunk.data_offset as u64)
+        })
         .sum::<usize>()
         + usize::from(!thunks.is_empty())
 }
@@ -372,10 +390,10 @@ pub(crate) fn write_macho_bind_info_for_segment(
     }
 
     for thunk in thunks {
-        if thunk.dylib_ordinal == 0 || thunk.dylib_ordinal > 0xf {
+        if thunk.dylib_ordinal == 0 {
             return Err(Diagnostic::error(format!(
-                "Mach-O import `{}` has invalid dylib ordinal {}; expected 1..=15",
-                thunk.symbol, thunk.dylib_ordinal,
+                "Mach-O import `{}` has invalid dylib ordinal 0; expected >= 1",
+                thunk.symbol,
             ))
             .with_refusal_kind(diagnostics::NativeRefusalKind::MachoImageEmissionFailed));
         }
@@ -386,7 +404,12 @@ pub(crate) fn write_macho_bind_info_for_segment(
             ))
             .with_refusal_kind(diagnostics::NativeRefusalKind::MachoImageEmissionFailed));
         }
-        bytes.push(0x10 | thunk.dylib_ordinal); // BIND_OPCODE_SET_DYLIB_ORDINAL_IMM
+        if thunk.dylib_ordinal <= MAX_IMMEDIATE_DYLIB_ORDINAL {
+            bytes.push(BIND_OPCODE_SET_DYLIB_ORDINAL_IMM | (thunk.dylib_ordinal as u8));
+        } else {
+            bytes.push(BIND_OPCODE_SET_DYLIB_ORDINAL_ULEB);
+            write_uleb128(bytes, u64::from(thunk.dylib_ordinal));
+        }
         bytes.push(0x40); // SET_SYMBOL_TRAILING_FLAGS_IMM | 0
         bytes.extend(&thunk.bind_symbol);
         bytes.push(0);

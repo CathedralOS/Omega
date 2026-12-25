@@ -1350,7 +1350,7 @@ fn physical_child_identity_binds_every_retained_field() {
             operation,
             BoundaryOperatorRequirement::new(
                 NominalDeclarationIdentity::new(terminal_psi::TerminalIdentityIndex(13)),
-                "operator::call()->u64".to_owned(),
+                std::sync::Arc::from("operator::call()->u64"),
                 None,
             )
             .unwrap(),
