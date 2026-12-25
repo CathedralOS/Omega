@@ -664,3 +664,264 @@ machine build(builder: @mutable BuildPlan) {
         );
     }
 }
+
+#[test]
+fn runtime_scalar_splats_emit_aarch64_dup_with_zero_narrow_stack_stores() {
+    let source = r#"use {omega}/language/core/process/process_exit.omg;
+use {hardware}/simd/simd.omg;
+use {hardware}/simd/u8x16.omg;
+use {hardware}/simd/i8x16.omg;
+use {hardware}/simd/u16x8.omg;
+use {hardware}/simd/i16x8.omg;
+use {hardware}/simd/u32x4.omg;
+use {hardware}/simd/i32x4.omg;
+use {hardware}/simd/u64x2.omg;
+use {hardware}/simd/f32x4.omg;
+use {hardware}/simd/f64x2.omg;
+
+machine noninlined_vector_sink(
+    destination: @mutable [u8; 16],
+    first_u8: |simd|::Lanes<u8, 16>,
+    second_u8: |simd|::Lanes<u8, 16>,
+    wide_u16: |simd|::Lanes<u16, 8>,
+    wide_u32: |simd|::Lanes<u32, 4>,
+    wide_f32: |simd|::Lanes<f32, 4>,
+    depth: u64
+)
+    terminates?
+{
+    let next_first: |simd|::Lanes<u8, 16> = |u8x16|::wrapping_add(@first_u8, @second_u8);
+    let next_u16: |simd|::Lanes<u16, 8> = |u16x8|::wrapping_add(@wide_u16, @wide_u16);
+    let next_u32: |simd|::Lanes<u32, 4> = |u32x4|::wrapping_add(@wide_u32, @wide_u32);
+    let next_f32: |simd|::Lanes<f32, 4> = |f32x4|::add(@wide_f32, @wide_f32);
+    transition depth == 0u64 {
+        true -> finish(destination, next_first, second_u8, next_u16, next_u32, next_f32),
+        false -> noninlined_vector_sink(
+            destination,
+            next_first,
+            second_u8,
+            next_u16,
+            next_u32,
+            next_f32,
+            depth - 1u64
+        )
+    }
+
+    machine finish(
+        destination: @mutable [u8; 16],
+        first_u8: |simd|::Lanes<u8, 16>,
+        second_u8: |simd|::Lanes<u8, 16>,
+        wide_u16: |simd|::Lanes<u16, 8>,
+        wide_u32: |simd|::Lanes<u32, 4>,
+        wide_f32: |simd|::Lanes<f32, 4>
+    ) {
+        let bytes_u16: |simd|::Lanes<u8, 16> = |u16x8|::to_le_bytes(@wide_u16);
+        let bytes_u32: |simd|::Lanes<u8, 16> = |u32x4|::to_le_bytes(@wide_u32);
+        let bytes_f32: |simd|::Lanes<u8, 16> = |f32x4|::to_le_bytes(@wide_f32);
+        let sum_a: |simd|::Lanes<u8, 16> = |u8x16|::wrapping_add(@first_u8, @second_u8);
+        let sum_b: |simd|::Lanes<u8, 16> = |u8x16|::wrapping_add(@bytes_u16, @bytes_u32);
+        let sum_c: |simd|::Lanes<u8, 16> = |u8x16|::wrapping_add(@sum_a, @sum_b);
+        let total: |simd|::Lanes<u8, 16> = |u8x16|::wrapping_add(@sum_c, @bytes_f32);
+        |u8x16|::store(destination, @total);
+    }
+}
+
+machine noninlined_borrowed_sink(
+    destination: @mutable [u8; 16],
+    borrowed: @|simd|::Lanes<u8, 16>,
+    depth: u64
+)
+    terminates?
+{
+    let loaded: |simd|::Lanes<u8, 16> = |u8x16|::load(destination);
+    let summed: |simd|::Lanes<u8, 16> = |u8x16|::wrapping_add(@loaded, borrowed);
+    |u8x16|::store(destination, @summed);
+    transition depth == 0u64 {
+        true -> {},
+        false -> noninlined_borrowed_sink(destination, borrowed, depth - 1u64)
+    }
+}
+
+machine dispatch_runtime_splats(
+    destination: @mutable [u8; 16],
+    borrowed_out: @mutable [u8; 16],
+    first_byte: u8,
+    second_byte: u8,
+    word_value: u16,
+    dword_value: u32,
+    float_value: f32,
+    depth: u64
+)
+    terminates?
+{
+    let splat_a: |simd|::Lanes<u8, 16> = |u8x16|::splat(first_byte);
+    let splat_b: |simd|::Lanes<u8, 16> = |u8x16|::splat(second_byte);
+    let splat_c: |simd|::Lanes<u16, 8> = |u16x8|::splat(word_value);
+    let splat_d: |simd|::Lanes<u32, 4> = |u32x4|::splat(dword_value);
+    let splat_e: |simd|::Lanes<f32, 4> = |f32x4|::splat(float_value);
+    noninlined_vector_sink(destination, splat_a, splat_b, splat_c, splat_d, splat_e, depth);
+    noninlined_borrowed_sink(borrowed_out, @splat_a, depth);
+    transition depth == 9999u64 {
+        true -> dispatch_runtime_splats(
+            destination,
+            borrowed_out,
+            first_byte,
+            second_byte,
+            word_value,
+            dword_value,
+            float_value,
+            depth - 1u64
+        ),
+        false -> {}
+    }
+}
+
+public machine main()
+    terminates?
+    reaches |process_exit|::ProcessExit
+{
+    mutable out_buf: [u8; 16] = [
+        0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8
+    ];
+    mutable borrowed_buf: [u8; 16] = [
+        0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8
+    ];
+    dispatch_runtime_splats(
+        @mutable out_buf,
+        @mutable borrowed_buf,
+        3u8,
+        5u8,
+        0x0102u16,
+        0x0304_0506u32,
+        1.0f32,
+        1u64
+    );
+    let signed_bytes: |simd|::Lanes<i8, 16> = |i8x16|::splat(-7i8);
+    let signed_words: |simd|::Lanes<i16, 8> = |i16x8|::splat(-19i16);
+    let signed_dwords: |simd|::Lanes<i32, 4> = |i32x4|::splat(-1234i32);
+    let quad_words: |simd|::Lanes<u64, 2> = |u64x2|::splat(0x0123_4567_89ab_cdefu64);
+    let doubles: |simd|::Lanes<f64, 2> = |f64x2|::splat(2.5f64);
+    let ok_signed: bool8 = signed_bytes.values[0] == -7i8
+        && signed_bytes.values[15] == -7i8
+        && signed_words.values[0] == -19i16
+        && signed_words.values[7] == -19i16
+        && signed_dwords.values[0] == -1234i32
+        && signed_dwords.values[3] == -1234i32
+        && quad_words.values[0] == 0x0123_4567_89ab_cdefu64
+        && quad_words.values[1] == 0x0123_4567_89ab_cdefu64
+        && doubles.values[0] == 2.5f64
+        && doubles.values[1] == 2.5f64;
+    let ok_borrowed: bool8 = borrowed_buf[0] == 6u8 && borrowed_buf[15] == 6u8;
+    let ok_sink: bool8 = out_buf[0] == 50u8
+        && out_buf[3] == 98u8
+        && out_buf[12] == 50u8
+        && out_buf[15] == 98u8;
+    transition ok_signed && ok_borrowed && ok_sink {
+        true -> |process_exit|::ProcessExit::exit_process(0),
+        false -> |process_exit|::ProcessExit::exit_process(1)
+    }
+}
+"#;
+    let build = r#"use {omega}/build/dependency.omg;
+use {omega}/language/core/process/process_exit.omg;
+use {omega}/language/core/authority/process_authority.omg;
+use main.omg as app;
+
+machine build(builder: @mutable BuildPlan) {
+    builder.product = BuildProduct::Application { name: "runtime_scalar_splats" };
+    _ = |dependency|::add(builder, |dependency|::from_source(Source::Bundled { name: "hardware" }));
+    let sys: DependencyDescription = |dependency|::from_source(Source::Bundled { name: "system" });
+    let services: [BoundaryServiceReference; 3] = [
+        Build::service::<|process_authority|::StandardInput>(builder),
+        Build::service::<|process_authority|::StandardOutput>(builder),
+        Build::service::<|process_exit|::ProcessExit>(builder)
+    ];
+    _ = |dependency|::add(builder, sys, @services[..]);
+    Optimizations::enable(@mutable builder.optimizations, Optimization::ControlFlowCleanup);
+    Optimizations::enable(@mutable builder.optimizations, Optimization::SparseConditionalConstantPropagation);
+    Optimizations::enable(@mutable builder.optimizations, Optimization::CopyPropagation);
+    Optimizations::enable(@mutable builder.optimizations, Optimization::DeadPureScalarElimination);
+    Optimizations::enable(@mutable builder.optimizations, Optimization::ProofCheckElision);
+    Optimizations::enable(@mutable builder.optimizations, Optimization::SelectedAcyclicCallInlining);
+    Optimizations::enable(@mutable builder.optimizations, Optimization::SelectedPackedVectorPromotion);
+    Optimizations::enable(@mutable builder.optimizations, Optimization::TargetScalarCleanup);
+    Build::bind(builder, linux_x86_64::ProgramEntry, |app|::main);
+    Build::bind(builder, linux_arm64::ProgramEntry, |app|::main);
+    Build::bind(builder, macos_arm64::ProgramEntry, |app|::main);
+    Build::bind(builder, macos_x86_64::ProgramEntry, |app|::main);
+    Build::bind(builder, windows_x86_64::ProgramEntry, |app|::main);
+    Build::bind(builder, windows_arm64::ProgramEntry, |app|::main);
+}
+"#;
+    let scratch = project::stage(
+        "runtime-scalar-splats",
+        &[("build.omg", build), ("main.omg", source)],
+    );
+
+    let psi = project::omega(scratch.path(), &["run", "build.omg"]);
+    let (psi_ok, psi_report) = project::status(&psi);
+    assert!(psi_ok, "Psi run failed:\n{psi_report}");
+
+    for (target, out_dir) in [
+        ("macos_arm64", "out-macos-arm64"),
+        ("linux_x86_64", "out-linux-x86_64"),
+        ("windows_x86_64", "out-windows-x86_64"),
+    ] {
+        let output = project::omega(
+            scratch.path(),
+            &[
+                "build",
+                "--every-validator",
+                "--target",
+                target,
+                "--build-dir",
+                out_dir,
+                "build.omg",
+            ],
+        );
+        let (ok, report) = project::status(&output);
+        assert!(ok, "build for {target} failed:\n{report}");
+    }
+
+    if cfg!(all(target_os = "macos", target_arch = "aarch64")) {
+        let bin = scratch.path().join("out-macos-arm64/omega-program");
+        let run = std::process::Command::new(&bin).output().unwrap();
+        assert_eq!(
+            run.status.code(),
+            Some(0),
+            "macos_arm64 run failed: {run:?}"
+        );
+
+        let disasm = std::process::Command::new("otool")
+            .args(["-tV"])
+            .arg(&bin)
+            .output()
+            .unwrap();
+        assert!(disasm.status.success());
+        let text = String::from_utf8_lossy(&disasm.stdout);
+        let mut found_dispatch_dup = false;
+        for section in text.split("_omega_terminal_machine_").skip(1) {
+            if section.matches("dup.16b").count() >= 2
+                && section.contains("dup.8h")
+                && section.matches("dup.4s").count() >= 2
+                && !section.contains("strb")
+                && !section.contains("strh")
+            {
+                found_dispatch_dup = true;
+                break;
+            }
+        }
+        assert!(
+            found_dispatch_dup,
+            "expected dispatch_runtime_splats to emit dup.16b + dup.8h + dup.4s with 0 strb and 0 strh:\n{text}"
+        );
+    } else if cfg!(all(target_os = "linux", target_arch = "x86_64")) {
+        let bin = scratch.path().join("out-linux-x86_64/omega-program");
+        let run = std::process::Command::new(&bin).output().unwrap();
+        assert_eq!(
+            run.status.code(),
+            Some(0),
+            "linux_x86_64 run failed: {run:?}"
+        );
+    }
+}

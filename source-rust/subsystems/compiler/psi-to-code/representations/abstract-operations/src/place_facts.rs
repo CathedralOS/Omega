@@ -242,6 +242,7 @@ pub fn compute_function_place_facts(
     }
 
     let mut escaped_places: Vec<PlaceId> = Vec::new();
+    let mut owned_call_arguments: Vec<PlaceId> = Vec::new();
     let mut shared_ref_sources: Vec<(PlaceId, PlaceId)> = Vec::new();
     for block in &function.blocks {
         for operation in &block.operations {
@@ -388,7 +389,11 @@ pub fn compute_function_place_facts(
                     }
                     let _ = callee;
                     for argument in structural_arguments {
-                        escaped_places.push(argument.place);
+                        if argument.access == StructuralAccess::Owned {
+                            owned_call_arguments.push(argument.place);
+                        } else {
+                            escaped_places.push(argument.place);
+                        }
                     }
                 }
                 AbstractOperation::BoundaryCall {
@@ -529,6 +534,22 @@ pub fn compute_function_place_facts(
     if facts.len() > 1 {
         facts.sort_unstable_by_key(|entry| entry.place);
     }
+    for argument_place in owned_call_arguments {
+        let is_direct_vector = facts
+            .binary_search_by_key(&argument_place, |entry| entry.place)
+            .ok()
+            .is_some_and(|index| {
+                matches!(
+                    facts[index].reg_class,
+                    PlaceRegisterClass::Vector128
+                        | PlaceRegisterClass::Vector256
+                        | PlaceRegisterClass::Vector512
+                )
+            });
+        if !is_direct_vector {
+            escaped_places.push(argument_place);
+        }
+    }
     if !shared_ref_sources.is_empty() {
         loop {
             escaped_places.sort_unstable();
@@ -553,4 +574,194 @@ pub fn compute_function_place_facts(
         }
     }
     facts
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        AbstractBlock, AbstractCallTarget, AbstractFunction, AbstractFunctionResult,
+        AbstractOperation, AbstractStructuralCallResult,
+    };
+    use semantic_vocabulary::{
+        BlockId, EdgeId, IntegerSign, IntegerType, MachineId, OperationId, PlaceId, ScalarType,
+        StructuralTypeId,
+    };
+    use terminal_psi::{
+        ArrayExtent, StructuralArgument, StructuralMultiplicity, StructuralOperationResult,
+        StructuralTypeDeclaration, StructuralTypeShape, TerminalIdentityTableBuilder,
+    };
+
+    fn vector128_types() -> (
+        Vec<StructuralTypeDeclaration>,
+        StructuralTypeId,
+        StructuralTypeId,
+    ) {
+        let mut names = TerminalIdentityTableBuilder::default();
+        let byte_type = StructuralTypeId::new(1).unwrap();
+        let vector_type = StructuralTypeId::new(2).unwrap();
+        let ref_type = StructuralTypeId::new(3).unwrap();
+        let byte_scalar = ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 8).unwrap());
+        let types = vec![
+            StructuralTypeDeclaration {
+                declaration_identity: Default::default(),
+                quotient_carrier: None,
+                id: byte_type,
+                identity: names.intern("u8"),
+                owns_linear_claim: false,
+                multiplicity: StructuralMultiplicity::Unrestricted,
+                no_code_affine_cleanup: true,
+                descriptor_cleanup: false,
+                has_erased_lifetimes: false,
+                nominal_cleanup: None,
+                shape: StructuralTypeShape::PrimitiveScalar(byte_scalar),
+                scalar_restriction: None,
+                requires: Vec::new(),
+            },
+            StructuralTypeDeclaration {
+                declaration_identity: Default::default(),
+                quotient_carrier: None,
+                id: vector_type,
+                identity: names.intern("[u8; 16]"),
+                owns_linear_claim: false,
+                multiplicity: StructuralMultiplicity::Unrestricted,
+                no_code_affine_cleanup: true,
+                descriptor_cleanup: false,
+                has_erased_lifetimes: false,
+                nominal_cleanup: None,
+                shape: StructuralTypeShape::FixedArray {
+                    element: byte_type,
+                    length: ArrayExtent::Literal(16),
+                },
+                scalar_restriction: None,
+                requires: Vec::new(),
+            },
+            StructuralTypeDeclaration {
+                declaration_identity: Default::default(),
+                quotient_carrier: None,
+                id: ref_type,
+                identity: names.intern("@[u8; 16]"),
+                owns_linear_claim: false,
+                multiplicity: StructuralMultiplicity::Unrestricted,
+                no_code_affine_cleanup: true,
+                descriptor_cleanup: false,
+                has_erased_lifetimes: false,
+                nominal_cleanup: None,
+                shape: StructuralTypeShape::Reference {
+                    referent: vector_type,
+                    access: StructuralAccess::SharedBorrow,
+                },
+                scalar_restriction: None,
+                requires: Vec::new(),
+            },
+        ];
+        (types, vector_type, ref_type)
+    }
+
+    fn structural_result(
+        place: PlaceId,
+        structural_type: StructuralTypeId,
+    ) -> StructuralOperationResult {
+        StructuralOperationResult {
+            place,
+            structural_type,
+            multiplicity: StructuralMultiplicity::Unrestricted,
+            qualifications: Vec::new(),
+            projected_qualifications: Vec::new(),
+            additional_input_qualifications: Vec::new(),
+            qualification_establishments: Vec::new(),
+            claims: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn owned_vector_call_argument_does_not_escape_while_borrowed_reference_does() {
+        let (types, vector_type, ref_type) = vector128_types();
+        let owned_place = PlaceId::new(10).unwrap();
+        let borrowed_place = PlaceId::new(11).unwrap();
+        let ref_place = PlaceId::new(12).unwrap();
+        let entry_block = BlockId::new(1).unwrap();
+        let function = AbstractFunction {
+            machine: MachineId::new(1).unwrap(),
+            attachment: None,
+            entry: entry_block,
+            parameters: Vec::new(),
+            structural_parameters: Vec::new(),
+            result: AbstractFunctionResult::Unit,
+            entry_claims: Vec::new(),
+            block_entry_claims: Vec::new(),
+            published_service_ceiling: Vec::new(),
+            place_facts: Vec::new(),
+            inlined_origins: Default::default(),
+            blocks: vec![AbstractBlock {
+                block: entry_block,
+                parameters: Vec::new(),
+                structural_parameters: Vec::new(),
+                operations: vec![
+                    AbstractOperation::EstablishZeroedStructural {
+                        psi_operation: OperationId::new(1).unwrap(),
+                        result: structural_result(owned_place, vector_type),
+                    },
+                    AbstractOperation::EstablishZeroedStructural {
+                        psi_operation: OperationId::new(2).unwrap(),
+                        result: structural_result(borrowed_place, vector_type),
+                    },
+                    AbstractOperation::EstablishReference {
+                        psi_operation: OperationId::new(3).unwrap(),
+                        result: structural_result(ref_place, ref_type),
+                        source: StructuralArgument {
+                            place: borrowed_place,
+                            path: Vec::new(),
+                            access: StructuralAccess::SharedBorrow,
+                        },
+                        storage: None,
+                    },
+                    AbstractOperation::CallStructural {
+                        psi_operation: OperationId::new(4).unwrap(),
+                        callee: AbstractCallTarget::Machine(MachineId::new(2).unwrap()),
+                        opening: None,
+                        arguments: Vec::new(),
+                        structural_arguments: vec![
+                            StructuralArgument {
+                                place: owned_place,
+                                path: Vec::new(),
+                                access: StructuralAccess::Owned,
+                            },
+                            StructuralArgument {
+                                place: ref_place,
+                                path: Vec::new(),
+                                access: StructuralAccess::Owned,
+                            },
+                        ],
+                        result: AbstractStructuralCallResult::Unit,
+                        claim_transfers: Vec::new(),
+                        requirement_obligations: Vec::new(),
+                        crash_continuations: Vec::new(),
+                        suspension_crossing: None,
+                    },
+                    AbstractOperation::ReturnUnit {
+                        psi_edge: EdgeId::new(1).unwrap(),
+                        cleanup_actions: Vec::new(),
+                    },
+                ],
+            }],
+        };
+
+        let facts = compute_function_place_facts(&function, &types);
+        let owned_fact = facts.iter().find(|fact| fact.place == owned_place).unwrap();
+        let borrowed_fact = facts
+            .iter()
+            .find(|fact| fact.place == borrowed_place)
+            .unwrap();
+        assert_eq!(owned_fact.reg_class, PlaceRegisterClass::Vector128);
+        assert!(
+            !owned_fact.escapes_address,
+            "owned direct Vector128 call argument must not be marked address-escaped"
+        );
+        assert_eq!(borrowed_fact.reg_class, PlaceRegisterClass::Vector128);
+        assert!(
+            borrowed_fact.escapes_address,
+            "Vector128 place shared-borrowed into a call via reference must escape"
+        );
+    }
 }

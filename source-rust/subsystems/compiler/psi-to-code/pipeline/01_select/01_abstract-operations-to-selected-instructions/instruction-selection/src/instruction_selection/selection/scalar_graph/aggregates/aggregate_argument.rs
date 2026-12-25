@@ -61,7 +61,8 @@ pub(crate) fn argument(
                     .transport
                     .fragments
                     .iter()
-                    .any(|fragment| fragment.place == place))
+                    .any(|fragment| fragment.place == place)
+                && !builder.transport.has_packed_vector(place))
     });
     let block = crate::instruction_selection::selection::scalar_call_abi::input_site::use_cut(
         source,
@@ -563,6 +564,11 @@ pub(crate) fn transport(
                         && builder.registers[fragment.register.0 as usize].class != builder.class
                 })
                 .map(|fragment| fragment.register)
+                .or_else(|| {
+                    builder
+                        .transport
+                        .packed_vector_chunk(place, source_offset, 16)
+                })
                 .ok_or_else(|| SelectedInstructionError::custody())?;
             let copy_key = builder
                 .constraints
