@@ -29,8 +29,9 @@ public machine emit_write_byte(
     }
 }
 
-// Copies `count_reg` bytes from `src_reg` into `dst_reg`, advancing `dst_reg`
-// and `src_reg` by `count_reg` and clobbering `R3`, `R4`, `R5`.
+// Copies `count_reg` bytes from `src_reg` into `dst_reg` using an 8-byte word
+// loop followed by a 1-byte tail loop, advancing `dst_reg` and `src_reg` by
+// `count_reg` and clobbering `R3`, `R4`, `R5`.
 machine emit_byte_copy_regs(
     t: @mutable |tape|::Tape,
     out: @mutable [u8],
@@ -39,6 +40,19 @@ machine emit_byte_copy_regs(
     count_reg: u8
 ) {
     |tape|::pair(t, out, |tape|::MOV, 5u8, count_reg);
+    |tape|::immediate(t, out, 4u8, 8u64);
+    let word_head: u64 = t.length;
+    |tape|::pair(t, out, |tape|::JLT, 5u8, 4u8);
+    let tail_patch: u64 = |tape|::forward(t, out);
+    |tape|::pair(t, out, |tape|::LOAD, 3u8, src_reg);
+    |tape|::pair(t, out, |tape|::STORE, dst_reg, 3u8);
+    |tape|::pair(t, out, |tape|::ADD, dst_reg, 4u8);
+    |tape|::pair(t, out, |tape|::ADD, src_reg, 4u8);
+    |tape|::pair(t, out, |tape|::SUB, 5u8, 4u8);
+    |tape|::byte(t, out, |tape|::JMP);
+    |tape|::word(t, out, word_head);
+
+    |tape|::resolve(t, out, tail_patch);
     |tape|::immediate(t, out, 4u8, 1u64);
     let loop_head: u64 = t.length;
     |tape|::byte(t, out, |tape|::JZ);

@@ -612,9 +612,53 @@ machine div_rem(
 }
 
 // 64-bit wrapping shifts from R5 (value, copied in R7) and R6 (count) into R7.
+// Emits one binary-exponentiation shift step (`step` in {32, 16, 8, 4, 2, 1}):
+// if `R8 >= step`, subtracts `step` from `R8` and shifts `R7` left (`is_right == false`)
+// or right non-negative (`is_right == true`) by `step`. Clobbers `R3` and `R4`.
+machine emit_shift_64_binary_step(
+    t: @mutable |tape|::Tape,
+    out: @mutable [u8],
+    step: u64,
+    is_right: bool8
+)
+    requires step >= 1u64 && step <= 32u64 {
+    |tape|::immediate(t, out, 3u8, step);
+    |tape|::pair(t, out, |tape|::JLT, 8u8, 3u8);
+    let skip: u64 = |tape|::forward(t, out);
+    |tape|::pair(t, out, |tape|::SUB, 8u8, 3u8);
+    match is_right {
+        true -> {
+            |tape|::immediate(t, out, 4u8, 1u64 <<% step);
+            |tape|::pair(t, out, |tape|::DIV, 7u8, 4u8);
+        },
+        false ->
+            match step == 1u64 {
+                true -> |tape|::pair(t, out, |tape|::ADD, 7u8, 7u8),
+                false -> {
+                    |tape|::immediate(t, out, 4u8, 1u64 <<% step);
+                    |tape|::pair(t, out, |tape|::MUL, 7u8, 4u8);
+                }
+            }
+    };
+    |tape|::resolve(t, out, skip);
+}
+
+machine emit_shift_64_binary(
+    t: @mutable |tape|::Tape,
+    out: @mutable [u8],
+    is_right: bool8
+) {
+    emit_shift_64_binary_step(t, out, 32u64, is_right);
+    emit_shift_64_binary_step(t, out, 16u64, is_right);
+    emit_shift_64_binary_step(t, out, 8u64, is_right);
+    emit_shift_64_binary_step(t, out, 4u64, is_right);
+    emit_shift_64_binary_step(t, out, 2u64, is_right);
+    emit_shift_64_binary_step(t, out, 1u64, is_right);
+}
+
 // Kind: 0 = SHL, 1 = SHR_U, 2 = SHR_S. Reduces count modulo 64 into `[0, 63]`
-// using non-negative `MOD 64`; `SHR_U` peels bit 63 on step 1; `SHR_S` uses
-// `x >>_s c == (-1) -% (((-1) -% x) >>_u c)` for negative `x`.
+// using non-negative `MOD 64`, then shifts in O(log n) via 6 binary steps;
+// `SHR_U` peels bit 63 on step 1; `SHR_S` uses `x >>_s c == ~((~x) >>_u c)`.
 machine shift_64(
     t: @mutable |tape|::Tape,
     out: @mutable [u8],
@@ -636,15 +680,7 @@ machine shift_64(
     |tape|::byte(t, out, 8);
     let done_zero: u64 = |tape|::forward(t, out);
     match kind {
-        0u8 -> {
-            |tape|::immediate(t, out, 3, 1);
-            let loop_shl: u64 = t.length;
-            |tape|::pair(t, out, |tape|::ADD, 7, 7);
-            |tape|::pair(t, out, |tape|::SUB, 8, 3);
-            |tape|::byte(t, out, |tape|::JNZ);
-            |tape|::byte(t, out, 8);
-            |tape|::word(t, out, loop_shl);
-        },
+        0u8 -> emit_shift_64_binary(t, out, false),
         1u8 -> {
             |tape|::immediate(t, out, 3, 0);
             |tape|::immediate(t, out, 4, 2);
@@ -665,12 +701,7 @@ machine shift_64(
             |tape|::byte(t, out, |tape|::JZ);
             |tape|::byte(t, out, 8);
             let shru_done: u64 = |tape|::forward(t, out);
-            let loop_shru: u64 = t.length;
-            |tape|::pair(t, out, |tape|::DIV, 7, 4);
-            |tape|::pair(t, out, |tape|::SUB, 8, 3);
-            |tape|::byte(t, out, |tape|::JNZ);
-            |tape|::byte(t, out, 8);
-            |tape|::word(t, out, loop_shru);
+            emit_shift_64_binary(t, out, true);
             |tape|::resolve(t, out, shru_done);
         },
         _ -> {
@@ -686,14 +717,7 @@ machine shift_64(
             |tape|::pair(t, out, |tape|::SUB, 3, 7);
             |tape|::pair(t, out, |tape|::MOV, 7, 3);
             |tape|::resolve(t, out, shrs_loop_init);
-            |tape|::immediate(t, out, 3, 1);
-            |tape|::immediate(t, out, 4, 2);
-            let loop_shrs: u64 = t.length;
-            |tape|::pair(t, out, |tape|::DIV, 7, 4);
-            |tape|::pair(t, out, |tape|::SUB, 8, 3);
-            |tape|::byte(t, out, |tape|::JNZ);
-            |tape|::byte(t, out, 8);
-            |tape|::word(t, out, loop_shrs);
+            emit_shift_64_binary(t, out, true);
             |tape|::byte(t, out, |tape|::JZ);
             |tape|::byte(t, out, 9);
             let shrs_done: u64 = |tape|::forward(t, out);
