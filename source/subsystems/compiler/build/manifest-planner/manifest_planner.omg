@@ -44,14 +44,10 @@ use {build_time_evaluation}/scalars.omg as build_scalars;
 use {system}/virtual_memory/dynamic_buffer.omg;
 use {system}/virtual_memory/virtual_memory.omg as vm;
 
-// The compiler's semantics package alone registers over 200 sources.
-// Normalization retains the full project-relative locator and its alias.
+// Legacy sizing constants still referenced by caller scratch slices.
+// `manifest_planner` itself grows all manifest, plan, alias-table, and path buffers dynamically.
 public const MAX_MANIFEST_TEXT_BYTES: u64 = 32768u64;
 public const MAX_MANIFEST_DEPS: u64 = 256u64;
-public const MAX_MANIFEST_SERVICES: u64 = 1024u64;
-const MAX_DIRECT_PACKAGES: u64 = MAX_MANIFEST_DEPS + 1u64;
-public const MAX_DIRECT_OFFSETS: u64 = MAX_DIRECT_PACKAGES + 1u64;
-public const MAX_AUTHORED_BINDINGS: u64 = 128u64;
 
 // Product declaration tags parsed from `builder.product = BuildProduct::...`.
 public const PRODUCT_KIND_NONE: u8 = 0u8;
@@ -1446,30 +1442,28 @@ machine derive_package_identity(
 // The requester owns a separate alias scope for each purpose. The graph
 // coalesces package nodes below, keeping one edge per Product alias.
 // A bucket hit is only a reason to compare the full spelling and purpose.
-// Keep this scratch local to one manifest so a reused plan starts clean.
-const ALIAS_TABLE_SLOTS: u64 = 512u64;
-const ALIAS_TABLE_MASK: u64 = 511u64;
-
-data AliasBuckets {
-    // Open-addressing slots storing `dependency_index + 1` (0 = empty).
-    // Load factor <= 0.50 for MAX_MANIFEST_DEPS = 256 (1 KB vs previous 4 KB suffix buckets).
-    slots: [u16; ALIAS_TABLE_SLOTS];
-}
+// Small/medium manifests use zero-syscall stack hash tables; larger manifests
+// use a demand-zeroed growable `DynamicBuffer<u32>` with load factor <= 0.50.
+const ALIAS_SMALL_DEPS: u64 = 32u64;
+const ALIAS_SMALL_SLOTS: u64 = 64u64;
+const ALIAS_MEDIUM_DEPS: u64 = 256u64;
+const ALIAS_MEDIUM_SLOTS: u64 = 512u64;
 
 machine alias_bucket_hash_loop(
     purpose: u8,
     alias: @[u8],
     index: u64,
-    accumulator: u64
+    accumulator: u64,
+    table_len: u64
 ) -> u64
-    requires index <= alias.length && accumulator < 65536u64
-    ensures result < ALIAS_TABLE_SLOTS
+    requires index <= alias.length && accumulator < 65536u64 && table_len > 0u64
+    ensures result < table_len
     terminates by alias.length - index {
     transition index >= alias.length {
-        true -> (accumulator + (purpose as u64) * 193u64) & ALIAS_TABLE_MASK,
+        true -> (accumulator + (purpose as u64) * 193u64) % table_len,
         false -> {
             let next_acc: u64 = (((accumulator & 4095u64) * 131u64) + (alias[index] as u64)) & 65535u64;
-            alias_bucket_hash_loop(purpose, alias, index + 1u64, next_acc)
+            alias_bucket_hash_loop(purpose, alias, index + 1u64, next_acc, table_len)
         }
     }
 }
@@ -1487,7 +1481,7 @@ machine alias_span_equals(
 }
 
 machine alias_slot_has_duplicate(
-    buckets: @AliasBuckets,
+    slots: @[u32],
     resolved: @[ResolvedDependencyPlan],
     normalized_pool: @[u8],
     count: u64,
@@ -1496,28 +1490,24 @@ machine alias_slot_has_duplicate(
     slot: u64,
     steps_left: u64
 ) -> bool8
-    requires count <= resolved.length && slot < ALIAS_TABLE_SLOTS
+    requires count <= resolved.length && slots.length > 0u64 && slot < slots.length
     terminates by steps_left {
+    let table_len: u64 = slots.length;
     transition steps_left == 0u64 {
         true -> duplicate_alias(resolved, normalized_pool, count, candidate_purpose, candidate_alias, 0u64),
         false -> {
-            let entry: u16 = buckets.slots[slot];
-            match entry == 0u16 {
+            let entry: u32 = slots[slot];
+            let next_slot: u64 = match slot + 1u64 < table_len {
+                true -> slot + 1u64,
+                false -> 0u64
+            };
+            match entry == 0u32 {
                 true -> false,
                 false -> {
-                    let prior_index: u64 = (entry - 1u16) as u64;
+                    let prior_index: u64 = (entry - 1u32) as u64;
                     match prior_index < count {
                         false ->
-                            alias_slot_has_duplicate(
-                                buckets,
-                                resolved,
-                                normalized_pool,
-                                count,
-                                candidate_purpose,
-                                candidate_alias,
-                                (slot + 1u64) & ALIAS_TABLE_MASK,
-                                steps_left - 1u64
-                            ),
+                            alias_slot_has_duplicate(slots, resolved, normalized_pool, count, candidate_purpose, candidate_alias, next_slot, steps_left - 1u64),
                         true -> {
                             let existing: ResolvedDependencyPlan = resolved[prior_index];
                             let same_alias: bool8 = match existing.purpose == candidate_purpose {
@@ -1528,13 +1518,13 @@ machine alias_slot_has_duplicate(
                                 true -> true,
                                 false ->
                                     alias_slot_has_duplicate(
-                                        buckets,
+                                        slots,
                                         resolved,
                                         normalized_pool,
                                         count,
                                         candidate_purpose,
                                         candidate_alias,
-                                        (slot + 1u64) & ALIAS_TABLE_MASK,
+                                        next_slot,
                                         steps_left - 1u64
                                     )
                             }
@@ -1547,22 +1537,29 @@ machine alias_slot_has_duplicate(
 }
 
 machine alias_slot_insert(
-    buckets: @mutable AliasBuckets,
+    slots: @mutable [u32],
     dependency_index: u64,
     slot: u64,
     steps_left: u64
 )
-    requires dependency_index < 65534u64 && slot < ALIAS_TABLE_SLOTS
+    requires dependency_index < 4294967294u64 && slots.length > 0u64 && slot < slots.length
     terminates by steps_left {
+    let table_len: u64 = slots.length;
     transition steps_left == 0u64 {
         true -> {},
         false -> {
-            match buckets.slots[slot] == 0u16 {
+            match slots[slot] == 0u32 {
                 true -> {
                     let stored: u64 = dependency_index + 1u64;
-                    buckets.slots[slot] = stored as u16;
+                    slots[slot] = stored as u32;
                 },
-                false -> alias_slot_insert(buckets, dependency_index, (slot + 1u64) & ALIAS_TABLE_MASK, steps_left - 1u64)
+                false -> {
+                    let next_slot: u64 = match slot + 1u64 < table_len {
+                        true -> slot + 1u64,
+                        false -> 0u64
+                    };
+                    alias_slot_insert(slots, dependency_index, next_slot, steps_left - 1u64)
+                }
             }
         }
     }
@@ -1602,7 +1599,7 @@ machine resolve_manifest_dependencies(
     plan: @mutable ValidatedBuildPlan,
     plan_buffers: @mutable DynamicPlanBuffers,
     dependency_index: u64,
-    buckets: @mutable AliasBuckets,
+    alias_slots: @mutable [u32],
     first_service: u64
 ) -> u8
     requires manifest.text_len <= 0x7FFF_FFFF_FFFF_FFFFu64
@@ -1633,7 +1630,7 @@ machine resolve_manifest_dependencies(
                         false -> locator
                     };
                     let status: u8 = resolve_source(
-                        buckets,
+                        alias_slots,
                         plan,
                         plan_buffers,
                         row,
@@ -1655,13 +1652,126 @@ machine resolve_manifest_dependencies(
                                 plan,
                                 plan_buffers,
                                 dependency_index + 1,
-                                buckets,
+                                alias_slots,
                                 end
                             )
                     }
                 }
             }
         }
+    }
+}
+
+machine resolve_manifest_dependencies_small(
+    manifest: @ParsedBuildManifest,
+    manifest_buffers: @DynamicManifestBuffers,
+    base_dir: @[u8],
+    extra_base_depth: u64,
+    plan: @mutable ValidatedBuildPlan,
+    plan_buffers: @mutable DynamicPlanBuffers
+) -> u8
+    requires manifest.text_len <= 0x7FFF_FFFF_FFFF_FFFFu64
+    reaches |vm|::OsPageMemory {
+    mutable alias_slots: [u32; ALIAS_SMALL_SLOTS];
+    resolve_manifest_dependencies(manifest, manifest_buffers, base_dir, extra_base_depth, plan, plan_buffers, 0u64, @mutable alias_slots[..], 0u64)
+}
+
+machine resolve_manifest_dependencies_medium(
+    manifest: @ParsedBuildManifest,
+    manifest_buffers: @DynamicManifestBuffers,
+    base_dir: @[u8],
+    extra_base_depth: u64,
+    plan: @mutable ValidatedBuildPlan,
+    plan_buffers: @mutable DynamicPlanBuffers
+) -> u8
+    requires manifest.text_len <= 0x7FFF_FFFF_FFFF_FFFFu64
+    reaches |vm|::OsPageMemory {
+    mutable alias_slots: [u32; ALIAS_MEDIUM_SLOTS];
+    resolve_manifest_dependencies(manifest, manifest_buffers, base_dir, extra_base_depth, plan, plan_buffers, 0u64, @mutable alias_slots[..], 0u64)
+}
+
+machine resolve_manifest_dependencies_dynamic(
+    manifest: @ParsedBuildManifest,
+    manifest_buffers: @DynamicManifestBuffers,
+    base_dir: @[u8],
+    extra_base_depth: u64,
+    plan: @mutable ValidatedBuildPlan,
+    plan_buffers: @mutable DynamicPlanBuffers
+) -> u8
+    requires manifest.text_len <= 0x7FFF_FFFF_FFFF_FFFFu64
+    reaches |vm|::OsPageMemory {
+    let slot_count: u64 = alias_dynamic_slot_count(manifest.dependency_count);
+    transition slot_count == 0u64 {
+        true -> PLAN_ERR_CAPACITY_EXCEEDED,
+        false ->
+            match |dynamic_buffer|::allocate_zeroed::<u32>(slot_count) {
+                |dynamic_buffer|::CreateOutcome::Failed -> PLAN_ERR_CAPACITY_EXCEEDED,
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as owned_slots } -> {
+                    mutable slots_buf: |dynamic_buffer|::DynamicBuffer<u32> = move owned_slots;
+                    let slots_mut: @mutable [u32] = |dynamic_buffer|::as_mut_slice::<u32>(@mutable slots_buf);
+                    let status: u8 = resolve_manifest_dependencies(
+                        manifest,
+                        manifest_buffers,
+                        base_dir,
+                        extra_base_depth,
+                        plan,
+                        plan_buffers,
+                        0u64,
+                        slots_mut,
+                        0u64
+                    );
+                    |dynamic_buffer|::release::<u32>(move slots_buf);
+                    status
+                }
+            }
+    }
+
+    machine alias_dynamic_slot_count(
+        dep_count: u64
+    ) -> u64 {
+        transition dep_count > 536870912u64 {
+            true -> 0u64,
+            false -> grow_pow2(ALIAS_MEDIUM_SLOTS, dep_count * 2u64, 32u64)
+        }
+    }
+
+    machine grow_pow2(
+        size: u64,
+        needed: u64,
+        steps: u64
+    ) -> u64
+        terminates by steps {
+        transition {
+            size > needed -> size,
+            steps == 0u64 || size > 1073741824u64 -> 0u64,
+            _ -> grow_pow2(size * 2u64, needed, steps - 1u64)
+        }
+    }
+}
+
+machine resolve_all_manifest_dependencies(
+    manifest: @ParsedBuildManifest,
+    manifest_buffers: @DynamicManifestBuffers,
+    base_dir: @[u8],
+    extra_base_depth: u64,
+    plan: @mutable ValidatedBuildPlan,
+    plan_buffers: @mutable DynamicPlanBuffers
+) -> u8
+    requires manifest.text_len <= 0x7FFF_FFFF_FFFF_FFFFu64
+    reaches |vm|::OsPageMemory {
+    let dep_count: u64 = manifest.dependency_count;
+    transition {
+        dep_count == 0u64 -> {
+            let manifest_services: @[|reach|::ServiceByteSpan] = |dynamic_buffer|::as_slice::<|reach|::ServiceByteSpan>(@manifest_buffers.services);
+            let manifest_text: @[u8] = |dynamic_buffer|::as_slice::<u8>(@manifest_buffers.text_pool);
+            transition manifest.service_count != 0u64 || manifest.service_count > manifest_services.length || manifest.text_len > manifest_text.length {
+                true -> PLAN_ERR_INVALID_DEPENDENCY_SOURCE,
+                false -> PLAN_OK
+            }
+        },
+        dep_count <= ALIAS_SMALL_DEPS -> resolve_manifest_dependencies_small(manifest, manifest_buffers, base_dir, extra_base_depth, plan, plan_buffers),
+        dep_count <= ALIAS_MEDIUM_DEPS -> resolve_manifest_dependencies_medium(manifest, manifest_buffers, base_dir, extra_base_depth, plan, plan_buffers),
+        _ -> resolve_manifest_dependencies_dynamic(manifest, manifest_buffers, base_dir, extra_base_depth, plan, plan_buffers)
     }
 }
 
@@ -1722,8 +1832,82 @@ machine derive_dependency_identities(
     }
 }
 
+machine resolve_path_into_buf(
+    alias_slots: @mutable [u32],
+    plan: @mutable ValidatedBuildPlan,
+    plan_buffers: @mutable DynamicPlanBuffers,
+    row: ManifestDependencyRow,
+    base_dir: @[u8],
+    extra_base_depth: u64,
+    locator: @[u8],
+    alias: @[u8],
+    pool: @[u8],
+    services: @[|reach|::ServiceByteSpan],
+    path_buf: @mutable [u8]
+) -> u8
+    reaches |vm|::OsPageMemory {
+    let normalized: NormalizePathOutcome = normalize_relative_dependency_path(base_dir, extra_base_depth, locator, path_buf);
+    transition {
+        normalized.status != PLAN_OK -> normalized.status,
+        normalized.is_self_directory -> PLAN_ERR_SELF_DEPENDENCY,
+        normalized.normalized_len > path_buf.length -> PLAN_ERR_CAPACITY_EXCEEDED,
+        _ -> {
+            let source: @[u8] = @path_buf[..normalized.normalized_len];
+            mutable fallback: [u8; 256];
+            transition {
+                row.has_explicit_alias && alias.length > fallback.length -> PLAN_ERR_CLOSURE_INVALID,
+                row.has_explicit_alias -> store_dependency(alias_slots, plan, plan_buffers, row, source, alias, pool, services),
+                _ -> {
+                    let size: u64 = sanitize_default_alias(source, @mutable fallback[..]);
+                    transition size <= fallback.length {
+                        false -> PLAN_ERR_CLOSURE_INVALID,
+                        true -> store_dependency(alias_slots, plan, plan_buffers, row, source, @fallback[..size], pool, services)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine resolve_path_dynamic(
+    alias_slots: @mutable [u32],
+    plan: @mutable ValidatedBuildPlan,
+    plan_buffers: @mutable DynamicPlanBuffers,
+    row: ManifestDependencyRow,
+    base_dir: @[u8],
+    extra_base_depth: u64,
+    locator: @[u8],
+    alias: @[u8],
+    pool: @[u8],
+    services: @[|reach|::ServiceByteSpan],
+    needed: u64
+) -> u8
+    reaches |vm|::OsPageMemory {
+    transition |dynamic_buffer|::allocate_zeroed::<u8>(needed) {
+        |dynamic_buffer|::CreateOutcome::Failed -> PLAN_ERR_CAPACITY_EXCEEDED,
+        |dynamic_buffer|::CreateOutcome::Ok { buffer as owned_path } -> {
+            mutable path_buf: |dynamic_buffer|::DynamicBuffer<u8> = move owned_path;
+            let status: u8 = resolve_path_into_buf(
+                alias_slots,
+                plan,
+                plan_buffers,
+                row,
+                base_dir,
+                extra_base_depth,
+                locator,
+                alias,
+                pool,
+                services,
+                |dynamic_buffer|::as_mut_slice::<u8>(@mutable path_buf)
+            );
+            |dynamic_buffer|::release::<u8>(move path_buf);
+            status
+        }
+    }
+}
+
 machine resolve_source(
-    buckets: @mutable AliasBuckets,
+    alias_slots: @mutable [u32],
     plan: @mutable ValidatedBuildPlan,
     plan_buffers: @mutable DynamicPlanBuffers,
     row: ManifestDependencyRow,
@@ -1739,39 +1923,25 @@ machine resolve_source(
         row.source_kind == DEP_SOURCE_BUNDLED -> {
             transition |build_decls|::project_name_is_valid(locator) {
                 false -> PLAN_ERR_INVALID_BUNDLED_NAME,
-                true -> store_dependency(buckets, plan, plan_buffers, row, locator, alias, pool, services)
+                true -> store_dependency(alias_slots, plan, plan_buffers, row, locator, alias, pool, services)
             }
         },
         row.source_kind != DEP_SOURCE_PATH -> PLAN_ERR_INVALID_DEPENDENCY_SOURCE,
         _ -> {
-            mutable path: [u8; 512];
-            let normalized: NormalizePathOutcome = normalize_relative_dependency_path(base_dir, extra_base_depth, locator, @mutable path[..]);
-            transition {
-                normalized.status != PLAN_OK -> normalized.status,
-                normalized.is_self_directory -> PLAN_ERR_SELF_DEPENDENCY,
-                normalized.normalized_len > path.length -> PLAN_ERR_CAPACITY_EXCEEDED,
-                _ -> {
-                    let source: @[u8] = @path[..normalized.normalized_len];
-                    mutable fallback: [u8; 256];
-                    transition {
-                        row.has_explicit_alias && alias.length > fallback.length -> PLAN_ERR_CLOSURE_INVALID,
-                        row.has_explicit_alias -> store_dependency(buckets, plan, plan_buffers, row, source, alias, pool, services),
-                        _ -> {
-                            let size: u64 = sanitize_default_alias(source, @mutable fallback[..]);
-                            transition size <= fallback.length {
-                                false -> PLAN_ERR_CLOSURE_INVALID,
-                                true -> store_dependency(buckets, plan, plan_buffers, row, source, @fallback[..size], pool, services)
-                            }
-                        }
-                    }
-                }
+            let needed: u64 = base_dir.length +| locator.length +| 2u64;
+            transition needed <= 512u64 {
+                true -> {
+                    mutable path: [u8; 512];
+                    resolve_path_into_buf(alias_slots, plan, plan_buffers, row, base_dir, extra_base_depth, locator, alias, pool, services, @mutable path[..])
+                },
+                false -> resolve_path_dynamic(alias_slots, plan, plan_buffers, row, base_dir, extra_base_depth, locator, alias, pool, services, needed)
             }
         }
     }
 }
 
 machine store_dependency(
-    buckets: @mutable AliasBuckets,
+    alias_slots: @mutable [u32],
     plan: @mutable ValidatedBuildPlan,
     plan_buffers: @mutable DynamicPlanBuffers,
     row: ManifestDependencyRow,
@@ -1783,24 +1953,26 @@ machine store_dependency(
     reaches |vm|::OsPageMemory {
     let index: u64 = plan.dependency_count;
     let start: u64 = plan.service_count;
-    let bucket: u64 = alias_bucket_hash_loop(row.purpose, alias, 0u64, 0u64);
+    let table_len: u64 = alias_slots.length;
     let resolved_view: @[ResolvedDependencyPlan] = |dynamic_buffer|::as_slice::<ResolvedDependencyPlan>(@plan_buffers.resolved_dependencies);
     let pool_view: @[u8] = |dynamic_buffer|::as_slice::<u8>(@plan_buffers.normalized_pool);
     let has_dup: bool8 = match plan.normalized_pool_len <= pool_view.length && index <= resolved_view.length {
         false -> true,
         true ->
-            match index < ALIAS_TABLE_SLOTS - 1u64 {
-                true ->
+            match table_len > 0u64 && index < table_len - 1u64 {
+                true -> {
+                    let bucket: u64 = alias_bucket_hash_loop(row.purpose, alias, 0u64, 0u64, table_len);
                     alias_slot_has_duplicate(
-                        buckets,
+                        @alias_slots[..],
                         resolved_view,
                         @pool_view[..plan.normalized_pool_len],
                         index,
                         row.purpose,
                         alias,
                         bucket,
-                        ALIAS_TABLE_SLOTS
-                    ),
+                        table_len
+                    )
+                },
                 false -> duplicate_alias(resolved_view, @pool_view[..plan.normalized_pool_len], index, row.purpose, alias, 0u64)
             }
     };
@@ -1810,9 +1982,10 @@ machine store_dependency(
             PLAN_ERR_CAPACITY_EXCEEDED,
         has_dup -> PLAN_ERR_DUPLICATE_DEPENDENCY,
         _ -> {
-            match index < ALIAS_TABLE_SLOTS - 1u64 {
+            match table_len > 0u64 && index < table_len - 1u64 && index < 4294967294u64 {
                 true -> {
-                    alias_slot_insert(buckets, index, bucket, ALIAS_TABLE_SLOTS);
+                    let bucket: u64 = alias_bucket_hash_loop(row.purpose, alias, 0u64, 0u64, table_len);
+                    alias_slot_insert(alias_slots, index, bucket, table_len);
                 },
                 false -> {}
             };
@@ -3505,18 +3678,7 @@ public machine plan_build_manifest(
         // 6. Derive root identity & anonymous owner digest, normalize dependencies, and check closure.
         let base_dir: @[u8] = manifest_directory_slice(manifest_relative_path);
         out_plan.root_package_digest = derive_package_identity("OMEGA-ROOT-PACKAGE-V1\0", manifest_relative_path);
-        mutable buckets: AliasBuckets;
-        let dep_status: u8 = resolve_manifest_dependencies(
-            manifest,
-            manifest_buffers,
-            base_dir,
-            request.base_directory_depth,
-            out_plan,
-            plan_buffers,
-            0,
-            @mutable buckets,
-            0
-        );
+        let dep_status: u8 = resolve_all_manifest_dependencies(manifest, manifest_buffers, base_dir, request.base_directory_depth, out_plan, plan_buffers);
         transition dep_status != PLAN_OK {
             true -> fail_plan(out_plan, dep_status),
             false -> {

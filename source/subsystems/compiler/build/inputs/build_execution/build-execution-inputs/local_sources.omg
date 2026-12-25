@@ -10,6 +10,8 @@ use prelude_sources.omg as prelude;
 use {source_admission}/custody.omg;
 use {compiler_foundation}/source-provenance/source_provenance.omg as provenance;
 use {compiler_facade_build_inputs}/selection.omg as sources;
+use {system}/virtual_memory/dynamic_buffer.omg;
+use {system}/virtual_memory/virtual_memory.omg as vm;
 
 // Register the entry before discovering imports. Its path participates
 // in lookup without taking a slot in the queue of additional files.
@@ -743,37 +745,49 @@ machine collect_large_edges(
     used: u64,
     output: @mutable |prelude|::PreparedSources,
     preserve_implementations: bool8
-) -> bool8 {
-    mutable selection_active: [bool8; |authored|::CATALOG_FILE_COUNT];
-    mutable selection_edges: [|authored|::Occurrence; |authored|::IMPORT_CAPACITY];
-    mutable expanded: [bool8; |authored|::CATALOG_FILE_COUNT];
-    collect_core_into(
-        owner,
-        packages,
-        private_count,
-        header_of_imports(requests),
-        @requests.edges[..],
-        @requests.local_paths[..],
-        @requests.owners[..],
-        @requests.paths[..],
-        requests.packages.length,
-        files,
-        count,
-        bytes,
-        used,
-        @mutable selection_active[..],
-        @mutable selection_edges[..],
-        @mutable expanded[..],
-        @mutable output.imports[..],
-        @mutable output.units,
-        @mutable output.roots,
-        @mutable output.file_count,
-        @mutable output.byte_count,
-        @mutable output.import_count,
-        preserve_implementations,
-        |sources|::SRC_MAX_FILES,
-        |authored|::IMPORT_CAPACITY
-    )
+) -> bool8
+    reaches |vm|::OsPageMemory {
+    let edge_capacity: u64 = match requests.count > |authored|::IMPORT_CAPACITY {
+        true -> requests.count,
+        false -> |authored|::IMPORT_CAPACITY
+    };
+    match |dynamic_buffer|::allocate_zeroed::<|authored|::Occurrence>(edge_capacity) {
+        |dynamic_buffer|::CreateOutcome::Failed -> false,
+        |dynamic_buffer|::CreateOutcome::Ok { buffer as edges_init } -> {
+            mutable selection_edges: |dynamic_buffer|::DynamicBuffer<|authored|::Occurrence> = move edges_init;
+            mutable selection_active: [bool8; |authored|::CATALOG_FILE_COUNT];
+            mutable expanded: [bool8; |authored|::CATALOG_FILE_COUNT];
+            let ok: bool8 = collect_core_into(
+                owner,
+                packages,
+                private_count,
+                header_of_imports(requests),
+                @requests.edges[..],
+                @requests.local_paths[..],
+                @requests.owners[..],
+                @requests.paths[..],
+                requests.packages.length,
+                files,
+                count,
+                bytes,
+                used,
+                @mutable selection_active[..],
+                |dynamic_buffer|::as_mut_slice::<|authored|::Occurrence>(@mutable selection_edges),
+                @mutable expanded[..],
+                @mutable output.imports[..],
+                @mutable output.units,
+                @mutable output.roots,
+                @mutable output.file_count,
+                @mutable output.byte_count,
+                @mutable output.import_count,
+                preserve_implementations,
+                |sources|::SRC_MAX_FILES,
+                edge_capacity
+            );
+            |dynamic_buffer|::release::<|authored|::Occurrence>(move selection_edges);
+            ok
+        }
+    }
 }
 
 machine collect(

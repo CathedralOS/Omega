@@ -128,17 +128,18 @@ public machine select(
 ) -> Selection
     reaches none {
     let index: u64 = requester as u64;
+    let owners: @[|entry|::BuildRange] = |entry|::owners_slice(sources);
     transition {
-        index >= sources.owners.length || locator.length == 0 -> Selection::Missing,
+        index >= owners.length || locator.length == 0 -> Selection::Missing,
         _ -> {
-            let issuer: |entry|::BuildRange = sources.owners[index];
+            let issuer: |entry|::BuildRange = owners[index];
             let range: |entry|::EdgeRange = match scope {
                 Scope::Build -> issuer.build,
                 Scope::Product -> issuer.product
             };
             let edges: @[|compiler|::ProductEdge] = match scope {
-                Scope::Build -> @sources.build_edges[..],
-                Scope::Product -> @sources.product_edges[..]
+                Scope::Build -> |entry|::build_edges_slice(sources),
+                Scope::Product -> |entry|::product_edges_slice(sources)
             };
             transition range.first < range.end && range.end <= edges.length {
                 true -> find(bytes, sources, requester, issuer, @edges[..range.end], source, locator, alias, range.first),
@@ -204,10 +205,11 @@ machine candidate(
     end: u64
 ) -> Selection
     reaches none {
+    let owners: @[|entry|::BuildRange] = |entry|::owners_slice(sources);
     transition {
-        (target as u64) >= sources.owners.length || first >= end || end > bytes.length -> Selection::Missing,
+        (target as u64) >= owners.length || first >= end || end > bytes.length -> Selection::Missing,
         _ -> {
-            let supplier: |entry|::BuildRange = sources.owners[target as u64];
+            let supplier: |entry|::BuildRange = owners[target as u64];
             let authored: @[u8] = @bytes[first..end];
             let matches: bool8 = match alias.length == 0 {
                 true -> |entry|::matches_supplier(bytes, supplier, authored),

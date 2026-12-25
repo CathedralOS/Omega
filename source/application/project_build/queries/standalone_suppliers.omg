@@ -8,15 +8,46 @@ use {build_entry}/activation/receiver_inputs.omg as receiver;
 use {build_entry}/host/dependencies/dependency_requests.omg as dependencies;
 use {build_entry}/host/dependencies/path_requests.omg as paths;
 use {build_entry}/host/dependencies/staged_children.omg as children;
-use {compiler_build_manifest_planner}/manifest_planner.omg as planner;
+use {system}/virtual_memory/dynamic_buffer.omg as dyn;
+use {system}/virtual_memory/virtual_memory.omg as vm;
 
 public data Completed [copy] {
     case Pending;
     case Package(invocation: |receiver|::Invocation, member: |children|::Member);
 }
 
-public data Returns {
-    owners: [Completed; |request|::ALPHA_MAX_OWNERS];
+public data Returns [linear] {
+    owners: |dyn|::DynamicBuffer<Completed>;
+}
+
+public data ReturnsOutcome {
+    case Ok(returns: Returns);
+    case Failed;
+}
+
+public machine allocate_returns(
+    owner_count: u64
+) -> ReturnsOutcome
+    reaches |vm|::OsPageMemory {
+    transition |dyn|::allocate_zeroed::<Completed>(owner_count) {
+        |dyn|::CreateOutcome::Failed -> ReturnsOutcome::Failed,
+        |dyn|::CreateOutcome::Ok { buffer } -> ReturnsOutcome::Ok { returns: Returns { owners: move buffer } }
+    }
+}
+
+public machine release_returns(
+    returns: Returns
+)
+    reaches |vm|::OsPageMemory {
+    let { owners } = move returns;
+    |dyn|::release::<Completed>(move owners);
+}
+
+public machine returns_len(
+    returns: @Returns
+) -> u64
+    reaches none {
+    |dyn|::len::<Completed>(@returns.owners)
 }
 
 public machine record(
@@ -25,11 +56,12 @@ public machine record(
     member: |children|::Member,
     returns: @mutable Returns
 ) -> bool8 {
+    let owners_mut: @mutable [Completed] = |dyn|::as_mut_slice::<Completed>(@mutable returns.owners);
     transition {
-        slot >= returns.owners.length || !(member in |children|::Member::Snapshot) -> false,
-        !(returns.owners[slot] in Completed::Pending) -> false,
+        slot >= owners_mut.length || !(member in |children|::Member::Snapshot) -> false,
+        !(owners_mut[slot] in Completed::Pending) -> false,
         _ -> {
-            returns.owners[slot] = Completed::Package { invocation: invocation, member: member };
+            owners_mut[slot] = Completed::Package { invocation: invocation, member: member };
             true
         }
     }
@@ -111,10 +143,19 @@ machine stage_path_large(
     returns: @Returns,
     host: @|dependencies|::Host,
     work: @mutable |children|::Workspace,
+    bound: u64,
     count: u64
-) -> bool8 {
-    mutable normalized: [u8; |planner|::MAX_MANIFEST_TEXT_BYTES];
-    issue(bytes, sources, owner, scope, returns, host, work, @mutable normalized[..], 0, count)
+) -> bool8
+    reaches |vm|::OsPageMemory {
+    match |dyn|::allocate_zeroed::<u8>(bound) {
+        |dyn|::CreateOutcome::Failed -> false,
+        |dyn|::CreateOutcome::Ok { buffer as owned } -> {
+            mutable normalized_buf: |dyn|::DynamicBuffer<u8> = move owned;
+            let ok: bool8 = issue(bytes, sources, owner, scope, returns, host, work, |dyn|::as_mut_slice::<u8>(@mutable normalized_buf), 0, count);
+            |dyn|::release::<u8>(move normalized_buf);
+            ok
+        }
+    }
 }
 
 public machine stage(
@@ -125,29 +166,32 @@ public machine stage(
     returns: @Returns,
     host: @|dependencies|::Host,
     work: @mutable |children|::Workspace
-) -> bool8 {
+) -> bool8
+    reaches |vm|::OsPageMemory {
     |children|::reset(work);
     let index: u64 = owner as u64;
     let count: u64 = host.registrations.count;
+    let owners: @[|request|::BuildRange] = |request|::owners_slice(sources);
     transition {
-        index >= sources.owners.length || host.used > host.text.length -> false,
+        index >= owners.length || host.used > host.text.length -> false,
         host.registrations.awaiting.found || host.registrations.product_count != count || count > host.dependencies.length || count > host.issued.length ->
             false,
         _ -> {
+            let owner_range: |request|::BuildRange = owners[index];
             let range: |request|::EdgeRange = match scope {
-                |suppliers|::Scope::Build -> sources.owners[index].build,
-                |suppliers|::Scope::Product -> sources.owners[index].product
+                |suppliers|::Scope::Build -> owner_range.build,
+                |suppliers|::Scope::Product -> owner_range.product
             };
             transition {
                 range.first > range.end || range.end - range.first != count -> false,
                 count == 0 -> true,
                 !has_path_dependency(@host.dependencies[..count], 0) -> stage_bundled_only(bytes, sources, owner, scope, returns, host, work, count),
                 _ -> {
-                    let bound: u64 = owner_base_length(bytes, sources.owners[index]) +| host.used +| 2u64;
+                    let bound: u64 = owner_base_length(bytes, owner_range) +| host.used +| 2u64;
                     transition {
                         bound <= SUPPLIER_PATH_SMALL -> stage_path_small(bytes, sources, owner, scope, returns, host, work, count),
                         bound <= SUPPLIER_PATH_MEDIUM -> stage_path_medium(bytes, sources, owner, scope, returns, host, work, count),
-                        _ -> stage_path_large(bytes, sources, owner, scope, returns, host, work, count)
+                        _ -> stage_path_large(bytes, sources, owner, scope, returns, host, work, bound, count)
                     }
                 }
             }
@@ -169,9 +213,10 @@ machine issue(
 ) -> bool8
     requires slot <= count
     terminates by count - slot {
+    let owners: @[|request|::BuildRange] = |request|::owners_slice(sources);
     transition {
         slot == count -> true,
-        slot >= host.dependencies.length || slot >= host.issued.length || (owner as u64) >= sources.owners.length -> false,
+        slot >= host.dependencies.length || slot >= host.issued.length || (owner as u64) >= owners.length -> false,
         _ -> {
             let row: |dependencies|::Dependency = host.dependencies[slot];
             let start: u64 = row.alias.offset;
@@ -186,7 +231,7 @@ machine issue(
                         |dependencies|::Source::Bundled ->
                             retain(bytes, sources, owner, scope, returns, host, work, slot, |suppliers|::Source::Bundled, alias, @host.text[middle..end], ""),
                         |dependencies|::Source::Path ->
-                            match |suppliers|::directory(bytes, sources.owners[owner as u64]) {
+                            match |suppliers|::directory(bytes, owners[owner as u64]) {
                                 |suppliers|::Directory::Workspace { path, end as limit,.. } ->
                                     match path <= limit && limit <= bytes.length {
                                         false -> false,
@@ -250,11 +295,13 @@ machine retain(
     transition |suppliers|::select(bytes, sources, owner, scope, source, locator, alias) {
         |suppliers|::Selection::Selected { supplier, name, name_end,.. } -> {
             let index: u64 = supplier as u64;
+            let return_owners: @[Completed] = |dyn|::as_slice::<Completed>(@returns.owners);
+            let source_owners: @[|request|::BuildRange] = |request|::owners_slice(sources);
             transition {
-                slot >= host.issued.length || slot >= host.dependencies.length || index >= returns.owners.length || index >= sources.owners.length || name >= name_end || name_end > bytes.length ->
+                slot >= host.issued.length || slot >= host.dependencies.length || index >= return_owners.length || index >= source_owners.length || name >= name_end || name_end > bytes.length ->
                     false,
                 _ ->
-                    match returns.owners[index] {
+                    match return_owners[index] {
                         Completed::Pending -> false,
                         Completed::Package { invocation as child, member } -> {
                             let declared: @[u8] = @bytes[name..name_end];
