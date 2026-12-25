@@ -4368,10 +4368,7 @@ public machine init_for_symbols(
     typed.empty_data_count = 0u64;
     typed.erased_data_count = 0u64;
     typed.selection_count = 0;
-    typed.selection_names.count = 0;
-    typed.selection_names.byte_len = 0;
-    typed.selection_names.indexed_count = 0;
-    typed.selection_names.indexed_byte_len = 0;
+    |symbols|::reset_name_pool(@mutable typed.selection_names);
     typed.boundary_count = 0;
     bump_boundary_epoch(typed);
     typed.boundary_indexed_count = 0u64;
