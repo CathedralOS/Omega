@@ -1269,7 +1269,7 @@ machine encode_aarch64_instruction(
                         encoded_count: cursor.encoded_count
                     },
                 false -> {
-                    let restored: u64 = |frames|::arm64_adjust_sp(text_store, true, inst.outgoing_bytes, after_call);
+                    let restored: u64 = |frames|::arm64_adjust_sp(text_store, true, inst.outgoing_bytes as u64, after_call);
                     let next_len: u64 = match {
                         // AAPCS64 does not return the hidden pointer in X0. Re-form the
                         // address of the result slot after restoring this frame's SP.
