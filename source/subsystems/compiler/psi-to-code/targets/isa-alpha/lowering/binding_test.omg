@@ -648,6 +648,219 @@ machine test_alpha_link_symbol_order()
     require_true(bytes[0] == 89 && bytes[8] == 62 && bytes[16] == 41);
 }
 
+machine test_alpha_tape_budget_and_compaction()
+    crashes? Trap {
+    // 1. 128 MiB tape budget (`0ee328bc`).
+    require_true(|tape|::MAX_BYTES == 134217728u64);
+
+    let r1: |ab|::AlphaReg = |ab|::reg_fixed(1u8);
+    let r2: |ab|::AlphaReg = |ab|::reg_fixed(2u8);
+    let r3: |ab|::AlphaReg = |ab|::reg_fixed(3u8);
+    let r4: |ab|::AlphaReg = |ab|::reg_fixed(4u8);
+    let r8: |ab|::AlphaReg = |ab|::reg_fixed(8u8);
+    let r16: |ab|::AlphaReg = |ab|::reg_fixed(16u8);
+    let r17: |ab|::AlphaReg = |ab|::reg_fixed(17u8);
+    let r32: |ab|::AlphaReg = |ab|::reg_fixed(32u8);
+    let empty_tail: [|ab|::AlphaInst; 0] = [];
+
+    // 2. Self-operand ALU forwarding (`0ee328bc`): when op_src == scratch and target != left,
+    // preserve `Mov(target, left); Op(target, target)` instead of dropping the copy.
+    let self_add_diff: |enc|::ForwardAluResult = |enc|::try_forward_dead_scratch_alu(
+        |ab|::inst_reg2(|ab|::INST_MOV, r3, r16),
+        |ab|::inst_reg2(|ab|::INST_ADD, r3, r3),
+        |ab|::inst_reg2(|ab|::INST_MOV, r17, r3),
+        @empty_tail[..],
+        0u64,
+        false
+    );
+    // empty_tail makes deadness false; supply a redefining tail so scratch `r3` is dead.
+    let kill_r3: [|ab|::AlphaInst; 1] = [|ab|::inst_reg_imm(|ab|::INST_IMM, r3, 0u64)];
+    require_true(!self_add_diff.matched);
+    let self_add_ok: |enc|::ForwardAluResult = |enc|::try_forward_dead_scratch_alu(
+        |ab|::inst_reg2(|ab|::INST_MOV, r3, r16),
+        |ab|::inst_reg2(|ab|::INST_ADD, r3, r3),
+        |ab|::inst_reg2(|ab|::INST_MOV, r17, r3),
+        @kill_r3[..],
+        0u64,
+        false
+    );
+    require_true(self_add_ok.matched && self_add_ok.has_second);
+    require_true(self_add_ok.first_out.kind == |ab|::INST_MOV && self_add_ok.first_out.dst.reg_num == 17u8 && self_add_ok.first_out.src.reg_num == 16u8);
+    require_true(self_add_ok.second_out.kind == |ab|::INST_ADD && self_add_ok.second_out.dst.reg_num == 17u8 && self_add_ok.second_out.src.reg_num == 17u8);
+
+    // Same for Mul and Sub with target != left.
+    let self_mul_ok: |enc|::ForwardAluResult = |enc|::try_forward_dead_scratch_alu(
+        |ab|::inst_reg2(|ab|::INST_MOV, r3, r16),
+        |ab|::inst_reg2(|ab|::INST_MUL, r3, r3),
+        |ab|::inst_reg2(|ab|::INST_MOV, r17, r3),
+        @kill_r3[..],
+        0u64,
+        false
+    );
+    require_true(self_mul_ok.matched && self_mul_ok.has_second && self_mul_ok.second_out.kind == |ab|::INST_MUL);
+    let self_sub_ok: |enc|::ForwardAluResult = |enc|::try_forward_dead_scratch_alu(
+        |ab|::inst_reg2(|ab|::INST_MOV, r3, r16),
+        |ab|::inst_reg2(|ab|::INST_SUB, r3, r3),
+        |ab|::inst_reg2(|ab|::INST_MOV, r17, r3),
+        @kill_r3[..],
+        0u64,
+        false
+    );
+    require_true(self_sub_ok.matched && self_sub_ok.has_second && self_sub_ok.second_out.kind == |ab|::INST_SUB);
+
+    // When target == left, emit single `Op(target, target)`.
+    let self_add_same: |enc|::ForwardAluResult = |enc|::try_forward_dead_scratch_alu(
+        |ab|::inst_reg2(|ab|::INST_MOV, r3, r16),
+        |ab|::inst_reg2(|ab|::INST_ADD, r3, r3),
+        |ab|::inst_reg2(|ab|::INST_MOV, r16, r3),
+        @kill_r3[..],
+        0u64,
+        false
+    );
+    require_true(self_add_same.matched && !self_add_same.has_second);
+    require_true(self_add_same.first_out.kind == |ab|::INST_ADD && self_add_same.first_out.dst.reg_num == 16u8 && self_add_same.first_out.src.reg_num == 16u8);
+
+    // Negative: live scratch or reserved target (`r1`/`r2`) refuses forwarding.
+    let use_r3: [|ab|::AlphaInst; 1] = [|ab|::inst_reg2(|ab|::INST_ADD, r16, r3)];
+    require_true(!|enc|::try_forward_dead_scratch_alu(
+        |ab|::inst_reg2(|ab|::INST_MOV, r3, r16),
+        |ab|::inst_reg2(|ab|::INST_ADD, r3, r3),
+        |ab|::inst_reg2(|ab|::INST_MOV, r17, r3),
+        @use_r3[..],
+        0u64,
+        false
+    ).matched);
+    require_true(!|enc|::try_forward_dead_scratch_alu(
+        |ab|::inst_reg2(|ab|::INST_MOV, r3, r16),
+        |ab|::inst_reg2(|ab|::INST_ADD, r3, r3),
+        |ab|::inst_reg2(|ab|::INST_MOV, r1, r3),
+        @kill_r3[..],
+        0u64,
+        false
+    ).matched);
+
+    // 3. Dead-scratch identity folding (positive and negative).
+    let id_add0: |enc|::FoldIdentityResult = |enc|::try_fold_dead_scratch_identity(r3, 0u64, |ab|::inst_reg2(|ab|::INST_ADD, r16, r3));
+    require_true(id_add0.matched && !id_add0.emits);
+    let id_mul0: |enc|::FoldIdentityResult = |enc|::try_fold_dead_scratch_identity(r3, 0u64, |ab|::inst_reg2(|ab|::INST_MUL, r16, r3));
+    require_true(id_mul0.matched && id_mul0.emits && id_mul0.inst.kind == |ab|::INST_IMM && id_mul0.inst.imm == 0u64);
+    let id_mod1: |enc|::FoldIdentityResult = |enc|::try_fold_dead_scratch_identity(r3, 1u64, |ab|::inst_reg2(|ab|::INST_MOD, r16, r3));
+    require_true(id_mod1.matched && id_mod1.emits && id_mod1.inst.kind == |ab|::INST_IMM && id_mod1.inst.imm == 0u64);
+    require_true(!|enc|::try_fold_dead_scratch_identity(r3, 5u64, |ab|::inst_reg2(|ab|::INST_ADD, r16, r3)).matched);
+    require_true(!|enc|::try_fold_dead_scratch_identity(r3, 0u64, |ab|::inst_reg2(|ab|::INST_ADD, r3, r3)).matched);
+    require_true(!|enc|::try_fold_dead_scratch_identity(r3, 0u64, |ab|::inst_reg2(|ab|::INST_MUL, r2, r3)).matched);
+
+    // 4. Constant operand folding (positive and negative).
+    let fold_add: |enc|::OptAlphaInst = |enc|::fold_constant_operand(|ab|::inst_reg2(|ab|::INST_ADD, r16, r3), r3, r32);
+    require_true(fold_add.has && fold_add.inst.kind == |ab|::INST_ADD && fold_add.inst.dst.reg_num == 16u8 && fold_add.inst.src.reg_num == 32u8);
+    let fold_halt: |enc|::OptAlphaInst = |enc|::fold_constant_operand(|ab|::inst_reg1(|ab|::INST_HALT, r3), r3, r32);
+    require_true(fold_halt.has && fold_halt.inst.kind == |ab|::INST_HALT && fold_halt.inst.dst.reg_num == 32u8);
+    require_true(!|enc|::fold_constant_operand(|ab|::inst_reg2(|ab|::INST_ADD, r3, r3), r3, r32).has);
+
+    // 5. Fallthrough jump detection & frame-address cache invalidation.
+    let fallthrough_code: [|ab|::AlphaInst; 3] = [
+        |ab|::AlphaInst {
+            kind: |ab|::INST_LABEL,
+            label_kind: |ab|::LABEL_BLOCK,
+            dst: |ab|::reg_fixed(0u8),
+            src: |ab|::reg_fixed(0u8),
+            imm: 1u64
+        },
+        |ab|::AlphaInst {
+            kind: |ab|::INST_LABEL,
+            label_kind: |ab|::LABEL_BLOCK,
+            dst: |ab|::reg_fixed(0u8),
+            src: |ab|::reg_fixed(0u8),
+            imm: 2u64
+        },
+        |ab|::inst_reg_imm(|ab|::INST_IMM, r4, 9u64)
+    ];
+    require_true(|enc|::is_fallthrough_jump(|ab|::LABEL_BLOCK, 2u64, @fallthrough_code[..], 0u64));
+    require_true(!|enc|::is_fallthrough_jump(|ab|::LABEL_BLOCK, 9u64, @fallthrough_code[..], 0u64));
+    require_true(!|enc|::is_fallthrough_jump(|ab|::LABEL_BLOCK, 2u64, @fallthrough_code[..], 2u64));
+
+    mutable cache: |enc|::AlphaFrameCache = |enc|::AlphaFrameCache { has_r3: true, r3_disp: 8u64, has_r8: true, r8_disp: 16u64 };
+    |enc|::update_frame_address_cache(|ab|::inst_reg2(|ab|::INST_STORE, r16, r17), @mutable cache);
+    require_true(cache.has_r3 && cache.has_r8);
+    |enc|::update_frame_address_cache(|ab|::inst_reg_imm(|ab|::INST_IMM, r3, 0u64), @mutable cache);
+    require_true(!cache.has_r3 && cache.has_r8);
+    |enc|::update_frame_address_cache(|ab|::inst_reg_imm(|ab|::INST_IMM, r1, 0u64), @mutable cache);
+    require_true(!cache.has_r3 && !cache.has_r8);
+
+    // 6. Full `compact_code`: constant pooling for repeated 42, fallthrough elision, and zero-offset frame addr.
+    let raw: [|ab|::AlphaInst; 8] = [
+        |ab|::AlphaInst {
+            kind: |ab|::INST_JUMP,
+            label_kind: |ab|::LABEL_BLOCK,
+            dst: |ab|::reg_fixed(0u8),
+            src: |ab|::reg_fixed(0u8),
+            imm: 10u64
+        },
+        |ab|::AlphaInst {
+            kind: |ab|::INST_LABEL,
+            label_kind: |ab|::LABEL_BLOCK,
+            dst: |ab|::reg_fixed(0u8),
+            src: |ab|::reg_fixed(0u8),
+            imm: 10u64
+        },
+        |ab|::inst_reg_imm(|ab|::INST_IMM, r8, 0u64),
+        |ab|::inst_reg2(|ab|::INST_ADD, r8, r1),
+        |ab|::inst_reg_imm(|ab|::INST_IMM, r3, 42u64),
+        |ab|::inst_reg2(|ab|::INST_ADD, r16, r3),
+        |ab|::inst_reg_imm(|ab|::INST_IMM, r3, 42u64),
+        |ab|::inst_reg1(|ab|::INST_HALT, r3)
+    ];
+    mutable pass1: [|ab|::AlphaInst; 16];
+    mutable const_vals: [u64; 16];
+    mutable pool_vals: [u64; 16];
+    mutable pool_regs: [u8; 16];
+    mutable startup: [|ab|::AlphaInst; 16];
+    mutable compacted: [|ab|::AlphaInst; 16];
+    let compact: |enc|::AlphaCompactResult = |iae|::alpha_compact_code(
+        @raw[..],
+        @mutable pass1[..],
+        @mutable const_vals[..],
+        @mutable pool_vals[..],
+        @mutable pool_regs[..],
+        @mutable startup[..],
+        @mutable compacted[..]
+    );
+    require_true(compact.ok && compact.startup_len == 1u64 && startup[0u64].kind == |ab|::INST_IMM && startup[0u64].imm == 42u64 && startup[0u64].dst.reg_num == 32u8);
+    // Label(10), Mov(r8, r1), Add(r16, r32), Halt(r32).
+    require_true(compact.code_len == 4u64);
+    require_true(compacted[0u64].kind == |ab|::INST_LABEL && compacted[0u64].imm == 10u64);
+    require_true(compacted[1u64].kind == |ab|::INST_MOV && compacted[1u64].dst.reg_num == 8u8 && compacted[1u64].src.reg_num == 1u8);
+    require_true(compacted[2u64].kind == |ab|::INST_ADD && compacted[2u64].dst.reg_num == 16u8 && compacted[2u64].src.reg_num == 32u8);
+    require_true(compacted[3u64].kind == |ab|::INST_HALT && compacted[3u64].dst.reg_num == 32u8);
+
+    // Negative: undersized pass1 buffer fails closed with `ok == false`.
+    mutable tiny_pass1: [|ab|::AlphaInst; 1];
+    let overflow: |enc|::AlphaCompactResult = |iae|::alpha_compact_code(
+        @raw[..],
+        @mutable tiny_pass1[..],
+        @mutable const_vals[..],
+        @mutable pool_vals[..],
+        @mutable pool_regs[..],
+        @mutable startup[..],
+        @mutable compacted[..]
+    );
+    require_true(!overflow.ok);
+
+    // Negative: zero-length pool buffers degrade safely without out-of-bounds panic.
+    mutable empty_pool_vals: [u64; 0];
+    mutable empty_pool_regs: [u8; 0];
+    let no_pool: |enc|::AlphaCompactResult = |iae|::alpha_compact_code(
+        @raw[..],
+        @mutable pass1[..],
+        @mutable const_vals[..],
+        @mutable empty_pool_vals[..],
+        @mutable empty_pool_regs[..],
+        @mutable startup[..],
+        @mutable compacted[..]
+    );
+    require_true(no_pool.ok && no_pool.startup_len == 0u64);
+}
+
 // Compile the group once. Each case still starts with fresh local storage.
 public machine test_alpha_binding_cases()
     satisfies AlphaBindingTests::run
@@ -657,4 +870,5 @@ public machine test_alpha_binding_cases()
     test_wired_all_isa_alpha_entrypoints();
     test_alpha_link_bounds();
     test_alpha_link_symbol_order();
+    test_alpha_tape_budget_and_compaction();
 }

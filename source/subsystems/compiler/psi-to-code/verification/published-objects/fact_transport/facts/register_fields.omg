@@ -1,0 +1,674 @@
+// Verifies immutable 8-byte GPR ABI parameter fragment copies (`CopyI64` -> `AbiTransport`)
+// so exact arithmetic operands resolve fail-closed.
+// Mirrors `source-rust/subsystems/compiler/psi-to-code/verification/published-objects/src/fact_transport/facts/register_fields.rs`.
+
+public const ACCESS_OWNED: u8 = 0u8;
+public const ACCESS_SHARED_BORROW: u8 = 1u8;
+public const ACCESS_MUTABLE_BORROW: u8 = 2u8;
+
+public const REG_CLASS_GPR: u8 = 0u8;
+public const REG_CLASS_AARCH64_VECTOR: u8 = 1u8;
+public const REG_CLASS_X86_XMM: u8 = 2u8;
+
+public const VREG_ORIGIN_OTHER: u8 = 0u8;
+public const VREG_ORIGIN_STRUCTURAL_PARAMETER: u8 = 1u8;
+public const VREG_ORIGIN_ABI_TRANSPORT: u8 = 2u8;
+
+public const LEGAL_INST_PURE_SCALAR: u8 = 0u8;
+public const LEGAL_INST_STRUCTURAL_SCALAR_FIELD_READ: u8 = 1u8;
+public const LEGAL_INST_PRIMITIVE_SCALAR_READ: u8 = 2u8;
+public const LEGAL_INST_STRUCTURAL_CASE_MEMBERSHIP: u8 = 3u8;
+public const LEGAL_INST_BYTE_OR_VIEW_READ: u8 = 4u8;
+public const LEGAL_INST_FIELD_OR_LOCAL_STORE: u8 = 5u8;
+public const LEGAL_INST_STORE_STRUCTURAL_FIELD: u8 = 6u8;
+public const LEGAL_INST_ESTABLISH_OTHER: u8 = 7u8;
+public const LEGAL_INST_ESTABLISH_RECORD_OR_ARRAY: u8 = 8u8;
+public const LEGAL_INST_CALL: u8 = 9u8;
+public const LEGAL_INST_UNVERIFIED_OR_EFFECTFUL: u8 = 10u8;
+
+public const TERM_PURE: u8 = 0u8;
+public const TERM_RETURN_CLEANUP: u8 = 1u8;
+public const TERM_ELIMINATE_EMPTY: u8 = 2u8;
+public const TERM_EXTERNAL_COMPLETION: u8 = 3u8;
+public const TERM_BRANCH_WITH_BINDINGS: u8 = 4u8;
+public const TERM_INVOKE_NO_NORMAL: u8 = 5u8;
+
+public data SelectedCopyInst [copy] {
+    inst_id: u64;
+    is_copy_i64: bool8;
+    use_count: u8;
+    use0: u64;
+    def_count: u8;
+    def0: u64;
+    operand1_is_def: bool8;
+}
+
+public data RegisterFieldVreg [copy] {
+    vreg_id: u64;
+    origin_kind: u8;
+    origin_place: u64;
+    origin_param_index: u64;
+    origin_inst: u64;
+    origin_byte_offset: u32;
+    is_integer: bool8;
+    bit_width: u16;
+    is_address: bool8;
+}
+
+public data ParameterLocationRow [copy] {
+    parameter_index: u64;
+    register_class: u8;
+    value_byte_offset: u32;
+    byte_size: u32;
+}
+
+public data StructuralParameterInfo [copy] {
+    place: u64;
+    decl_is_parameter: bool8;
+    decl_position: u64;
+    semantic_position: u64;
+    semantic_structural_type: u64;
+    semantic_access: u8;
+    target_place: u64;
+    target_structural_type: u64;
+    module_type_matches_contract: bool8;
+}
+
+public data ParameterFragmentCopyResult [copy] {
+    valid: bool8;
+    place: u64;
+    parameter_index: u64;
+    byte_offset: u32;
+    register_id: u64;
+}
+
+public data LegalPlaceUsageInst [copy] {
+    kind: u8;
+    source_place: u64;
+    dest_place: u64;
+    path_len: u64;
+    indices_len: u64;
+    ownership_len: u64;
+    value_place: u64;
+    args_start: u64;
+    args_len: u64;
+    call_result_place: u64;
+    has_call_result: bool8;
+    has_result_value: bool8;
+    result_value_id: u64;
+    result_is_integer: bool8;
+    result_bits: u16;
+    result_is_address: bool8;
+    has_case: bool8;
+    storage_matches_scalar: bool8;
+    geometry_ok: bool8;
+    geometry_byte_offset: u32;
+    geometry_byte_size: u32;
+}
+
+public data StructuralPlaceArg [copy] {
+    place: u64;
+    target_place: u64;
+    access: u8;
+    target_access: u8;
+    is_structural: bool8;
+}
+
+public data LegalPlaceTerminator [copy] {
+    kind: u8;
+    source_place: u64;
+    ownership_len: u64;
+    bindings_start: u64;
+    bindings_len: u64;
+    cleanups_start: u64;
+    cleanups_len: u64;
+}
+
+public data HoistedRegisterField [copy] {
+    machine_id: u64;
+    register_id: u64;
+    first_value_id: u64;
+}
+
+public data ForwardedRegisterField [copy] {
+    machine_id: u64;
+    value_id: u64;
+    first_value_id: u64;
+}
+
+public data CollectRegisterFieldsResult [copy] {
+    hoisted_count: u64;
+    forwarded_count: u64;
+}
+
+machine find_unique_vreg_index(
+    vregs: @[RegisterFieldVreg],
+    vreg_id: u64,
+    index: u64,
+    matches: u64,
+    found_index: u64
+) -> u64
+    requires index <= vregs.length && (matches == 0u64 || found_index < vregs.length)
+    ensures result <= vregs.length
+    terminates by vregs.length - index {
+    transition index >= vregs.length {
+        true ->
+            match matches == 1u64 {
+                true -> found_index,
+                false -> vregs.length
+            },
+        false ->
+            match vregs[index].vreg_id == vreg_id {
+                true ->
+                    match matches == 0u64 {
+                        true -> find_unique_vreg_index(vregs, vreg_id, index + 1u64, 1u64, index),
+                        false -> vregs.length
+                    },
+                false -> find_unique_vreg_index(vregs, vreg_id, index + 1u64, matches, found_index)
+            }
+    }
+}
+
+machine has_unique_gpr_fragment_location(
+    locations: @[ParameterLocationRow],
+    parameter_index: u64,
+    byte_offset: u32,
+    index: u64,
+    matches: u64
+) -> bool8
+    requires index <= locations.length
+    terminates by locations.length - index {
+    transition index >= locations.length {
+        true -> matches == 1u64,
+        false -> {
+            let loc: ParameterLocationRow = locations[index];
+            let matched: bool8 = loc.parameter_index == parameter_index && loc.value_byte_offset == byte_offset && loc.byte_size == 8u32 && loc.register_class == REG_CLASS_GPR;
+            match matched {
+                true ->
+                    match matches == 0u64 {
+                        true -> has_unique_gpr_fragment_location(locations, parameter_index, byte_offset, index + 1u64, 1u64),
+                        false -> false
+                    },
+                false -> has_unique_gpr_fragment_location(locations, parameter_index, byte_offset, index + 1u64, matches)
+            }
+        }
+    }
+}
+
+machine used_before_index(
+    entry_insts: @[SelectedCopyInst],
+    limit: u64,
+    vreg_id: u64,
+    index: u64
+) -> bool8
+    requires limit <= entry_insts.length && index <= limit
+    terminates by limit - index {
+    transition index >= limit {
+        true -> false,
+        false -> {
+            let row: SelectedCopyInst = entry_insts[index];
+            match row.use_count >= 1u8 && row.use0 == vreg_id {
+                true -> true,
+                false -> used_before_index(entry_insts, limit, vreg_id, index + 1u64)
+            }
+        }
+    }
+}
+
+machine redefined_elsewhere(
+    all_insts_and_terms: @[SelectedCopyInst],
+    copy_inst_id: u64,
+    input_vreg: u64,
+    output_vreg: u64,
+    index: u64
+) -> bool8
+    requires index <= all_insts_and_terms.length
+    terminates by all_insts_and_terms.length - index {
+    transition index >= all_insts_and_terms.length {
+        true -> false,
+        false -> {
+            let row: SelectedCopyInst = all_insts_and_terms[index];
+            let conflicts: bool8 = row.inst_id != copy_inst_id && row.def_count >= 1u8 && (row.def0 == input_vreg || row.def0 == output_vreg);
+            match conflicts {
+                true -> true,
+                false -> redefined_elsewhere(all_insts_and_terms, copy_inst_id, input_vreg, output_vreg, index + 1u64)
+            }
+        }
+    }
+}
+
+// Mirrors `register_fields.rs::verified_parameter_fragment_copy`.
+public machine verified_parameter_fragment_copy(
+    entry_insts: @[SelectedCopyInst],
+    at: u64,
+    all_insts_and_terms: @[SelectedCopyInst],
+    vregs: @[RegisterFieldVreg],
+    parameters: @[StructuralParameterInfo],
+    locations: @[ParameterLocationRow]
+) -> ParameterFragmentCopyResult
+    requires at < entry_insts.length {
+    let invalid: ParameterFragmentCopyResult = ParameterFragmentCopyResult {
+        valid: false,
+        place: 0u64,
+        parameter_index: 0u64,
+        byte_offset: 0u32,
+        register_id: 0u64
+    };
+    let copy: SelectedCopyInst = entry_insts[at];
+    transition !copy.is_copy_i64 || copy.use_count != 1u8 || copy.def_count != 1u8 || copy.use0 == copy.def0 || !copy.operand1_is_def {
+        true -> invalid,
+        false -> {
+            let input_index: u64 = find_unique_vreg_index(vregs, copy.use0, 0u64, 0u64, 0u64);
+            let output_index: u64 = find_unique_vreg_index(vregs, copy.def0, 0u64, 0u64, 0u64);
+            transition input_index >= vregs.length || output_index >= vregs.length {
+                true -> invalid,
+                false -> {
+                    let input_reg: RegisterFieldVreg = vregs[input_index];
+                    let output_reg: RegisterFieldVreg = vregs[output_index];
+                    let place: u64 = input_reg.origin_place;
+                    let param_index: u64 = input_reg.origin_param_index;
+                    let byte_offset: u32 = output_reg.origin_byte_offset;
+                    let origins_ok: bool8 = input_reg.origin_kind == VREG_ORIGIN_STRUCTURAL_PARAMETER && output_reg.origin_kind == VREG_ORIGIN_ABI_TRANSPORT
+                        && output_reg.origin_inst == copy.inst_id && output_reg.origin_place == place && output_reg.is_integer && output_reg.bit_width == 64u16
+                        && !output_reg.is_address && param_index < parameters.length;
+                    transition !origins_ok {
+                        true -> invalid,
+                        false -> {
+                            let param: StructuralParameterInfo = parameters[param_index];
+                            let param_ok: bool8 = param.decl_is_parameter && param.place == place && param.semantic_position == param.decl_position
+                                && param.semantic_access == ACCESS_OWNED && param.target_place == place && param.target_structural_type == param.semantic_structural_type;
+                            let loc_ok: bool8 = has_unique_gpr_fragment_location(locations, param_index, byte_offset, 0u64, 0u64);
+                            let prior_use: bool8 = used_before_index(entry_insts, at, copy.def0, 0u64);
+                            let redef: bool8 = redefined_elsewhere(all_insts_and_terms, copy.inst_id, copy.use0, copy.def0, 0u64);
+                            match param_ok && loc_ok && !prior_use && !redef {
+                                true ->
+                                    ParameterFragmentCopyResult {
+                                        valid: true,
+                                        place: place,
+                                        parameter_index: param_index,
+                                        byte_offset: byte_offset,
+                                        register_id: copy.def0
+                                    },
+                                false -> invalid
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine args_preserve_place(
+    args: @[StructuralPlaceArg],
+    start: u64,
+    len: u64,
+    ownership_len: u64,
+    place: u64,
+    require_target_match: bool8
+) -> bool8 {
+    transition start > args.length || len > args.length - start {
+        true -> false,
+        false -> scan_args(args, start, start + len, ownership_len, place, require_target_match)
+    }
+
+    machine scan_args(
+        rows: @[StructuralPlaceArg],
+        cursor: u64,
+        end: u64,
+        own_len: u64,
+        target_id: u64,
+        check_target: bool8
+    ) -> bool8
+        requires end <= rows.length && cursor <= end
+        terminates by end - cursor {
+        transition cursor >= end {
+            true -> true,
+            false -> {
+                let arg: StructuralPlaceArg = rows[cursor];
+                let ok: bool8 = match !arg.is_structural {
+                    true -> true,
+                    false ->
+                        match check_target {
+                            true ->
+                                (arg.place != target_id && arg.target_place != target_id) || (arg.access == ACCESS_SHARED_BORROW && arg.target_access == ACCESS_SHARED_BORROW
+                                    && own_len == 0u64),
+                            false -> arg.place != target_id || (arg.access == ACCESS_SHARED_BORROW && own_len == 0u64)
+                        }
+                };
+                match ok {
+                    true -> scan_args(rows, cursor + 1u64, end, own_len, target_id, check_target),
+                    false -> false
+                }
+            }
+        }
+    }
+}
+
+machine instruction_preserves_place(
+    inst: LegalPlaceUsageInst,
+    args: @[StructuralPlaceArg],
+    place: u64
+) -> bool8 {
+    transition {
+        inst.kind == LEGAL_INST_PURE_SCALAR -> true,
+        inst.kind == LEGAL_INST_STRUCTURAL_SCALAR_FIELD_READ -> inst.source_place != place || (inst.path_len == 0u64 && inst.ownership_len == 0u64),
+        inst.kind == LEGAL_INST_PRIMITIVE_SCALAR_READ -> inst.source_place != place || (inst.indices_len == 0u64 && inst.ownership_len == 0u64),
+        inst.kind == LEGAL_INST_STRUCTURAL_CASE_MEMBERSHIP -> inst.source_place != place || inst.ownership_len == 0u64,
+        inst.kind == LEGAL_INST_BYTE_OR_VIEW_READ -> inst.source_place != place || inst.ownership_len == 0u64,
+        inst.kind == LEGAL_INST_FIELD_OR_LOCAL_STORE -> inst.dest_place != place,
+        inst.kind == LEGAL_INST_STORE_STRUCTURAL_FIELD -> inst.dest_place != place && (inst.value_place != place || inst.ownership_len == 0u64),
+        inst.kind == LEGAL_INST_ESTABLISH_OTHER -> inst.dest_place != place,
+        inst.kind == LEGAL_INST_ESTABLISH_RECORD_OR_ARRAY ->
+            inst.dest_place != place && args_preserve_place(args, inst.args_start, inst.args_len, inst.ownership_len, place, false),
+        inst.kind == LEGAL_INST_CALL ->
+            (!inst.has_call_result || inst.call_result_place != place) && args_preserve_place(
+                args,
+                inst.args_start,
+                inst.args_len,
+                inst.ownership_len,
+                place,
+                true
+            ),
+        _ -> false
+    }
+}
+
+machine terminator_preserves_place(
+    term: LegalPlaceTerminator,
+    args: @[StructuralPlaceArg],
+    place: u64
+) -> bool8 {
+    transition {
+        term.kind == TERM_PURE -> true,
+        term.kind == TERM_RETURN_CLEANUP -> args_preserve_place(args, term.cleanups_start, term.cleanups_len, 0u64, place, true),
+        term.kind == TERM_ELIMINATE_EMPTY -> term.source_place != place || term.ownership_len == 0u64,
+        term.kind == TERM_EXTERNAL_COMPLETION -> args_preserve_place(args, term.bindings_start, term.bindings_len, term.ownership_len, place, false),
+        term.kind == TERM_BRANCH_WITH_BINDINGS ->
+            (term.source_place == 0u64 || term.source_place != place || term.ownership_len == 0u64) && args_preserve_place(
+                args,
+                term.bindings_start,
+                term.bindings_len,
+                term.ownership_len,
+                place,
+                false
+            ) && args_preserve_place(args, term.cleanups_start, term.cleanups_len, term.ownership_len, place, true),
+        _ -> false
+    }
+}
+
+// Mirrors `register_fields.rs::place_is_immutable`.
+public machine place_is_immutable(
+    insts: @[LegalPlaceUsageInst],
+    terminators: @[LegalPlaceTerminator],
+    args: @[StructuralPlaceArg],
+    place: u64
+) -> bool8 {
+    check_insts(insts, args, place, 0u64) && check_terms(terminators, args, place, 0u64)
+
+    machine check_insts(
+        rows: @[LegalPlaceUsageInst],
+        arg_pool: @[StructuralPlaceArg],
+        target_place: u64,
+        index: u64
+    ) -> bool8
+        requires index <= rows.length
+        terminates by rows.length - index {
+        transition index >= rows.length {
+            true -> true,
+            false ->
+                match instruction_preserves_place(rows[index], arg_pool, target_place) {
+                    true -> check_insts(rows, arg_pool, target_place, index + 1u64),
+                    false -> false
+                }
+        }
+    }
+
+    machine check_terms(
+        rows: @[LegalPlaceTerminator],
+        arg_pool: @[StructuralPlaceArg],
+        target_place: u64,
+        index: u64
+    ) -> bool8
+        requires index <= rows.length
+        terminates by rows.length - index {
+        transition index >= rows.length {
+            true -> true,
+            false ->
+                match terminator_preserves_place(rows[index], arg_pool, target_place) {
+                    true -> check_terms(rows, arg_pool, target_place, index + 1u64),
+                    false -> false
+                }
+        }
+    }
+}
+
+machine matching_full_word_field_read(
+    inst: LegalPlaceUsageInst,
+    place: u64,
+    byte_offset: u32
+) -> bool8 {
+    let header_ok: bool8 = inst.ownership_len == 0u64 && inst.has_result_value && inst.result_is_integer && inst.result_bits == 64u16 && !inst.result_is_address
+        && inst.source_place == place && inst.geometry_ok && inst.geometry_byte_offset == byte_offset && inst.geometry_byte_size == 8u32;
+    transition !header_ok {
+        true -> false,
+        false ->
+            match {
+                inst.kind == LEGAL_INST_STRUCTURAL_SCALAR_FIELD_READ -> !inst.has_case && inst.path_len == 0u64,
+                inst.kind == LEGAL_INST_PRIMITIVE_SCALAR_READ -> inst.indices_len == 0u64 && inst.path_len > 0u64 && inst.storage_matches_scalar,
+                _ -> false
+            }
+    }
+}
+
+// Mirrors `register_fields.rs::collect_register_fields`.
+public machine collect_register_fields(
+    machine_id: u64,
+    entry_matches_source: bool8,
+    entry_insts: @[SelectedCopyInst],
+    all_insts_and_terms: @[SelectedCopyInst],
+    vregs: @[RegisterFieldVreg],
+    parameters: @[StructuralParameterInfo],
+    locations: @[ParameterLocationRow],
+    legal_insts: @[LegalPlaceUsageInst],
+    legal_terms: @[LegalPlaceTerminator],
+    args: @[StructuralPlaceArg],
+    hoisted_out: @mutable [HoistedRegisterField],
+    forwarded_out: @mutable [ForwardedRegisterField]
+) -> CollectRegisterFieldsResult
+    ensures result.hoisted_count <= hoisted_out.length
+    ensures result.forwarded_count <= forwarded_out.length {
+    transition !entry_matches_source {
+        true -> CollectRegisterFieldsResult { hoisted_count: 0u64, forwarded_count: 0u64 },
+        false ->
+            scan_entry(
+                machine_id,
+                entry_insts,
+                all_insts_and_terms,
+                vregs,
+                parameters,
+                locations,
+                legal_insts,
+                legal_terms,
+                args,
+                0u64,
+                hoisted_out,
+                0u64,
+                forwarded_out,
+                0u64
+            )
+    }
+
+    machine scan_entry(
+        mid: u64,
+        entries: @[SelectedCopyInst],
+        all_rows: @[SelectedCopyInst],
+        vs: @[RegisterFieldVreg],
+        params: @[StructuralParameterInfo],
+        locs: @[ParameterLocationRow],
+        l_insts: @[LegalPlaceUsageInst],
+        l_terms: @[LegalPlaceTerminator],
+        arg_pool: @[StructuralPlaceArg],
+        index: u64,
+        h_out: @mutable [HoistedRegisterField],
+        h_count: u64,
+        f_out: @mutable [ForwardedRegisterField],
+        f_count: u64
+    ) -> CollectRegisterFieldsResult
+        requires index <= entries.length && h_count <= h_out.length && f_count <= f_out.length
+        ensures result.hoisted_count <= h_out.length && result.forwarded_count <= f_out.length
+        terminates by entries.length - index {
+        transition index >= entries.length {
+            true -> CollectRegisterFieldsResult { hoisted_count: h_count, forwarded_count: f_count },
+            false -> {
+                let copy: ParameterFragmentCopyResult = verified_parameter_fragment_copy(entries, index, all_rows, vs, params, locs);
+                transition !copy.valid || copy.parameter_index >= params.length {
+                    true -> scan_entry(mid, entries, all_rows, vs, params, locs, l_insts, l_terms, arg_pool, index + 1u64, h_out, h_count, f_out, f_count),
+                    false -> {
+                        let param_ok: bool8 = params[copy.parameter_index].module_type_matches_contract && place_is_immutable(
+                            l_insts,
+                            l_terms,
+                            arg_pool,
+                            copy.place
+                        );
+                        transition !param_ok {
+                            true ->
+                                scan_entry(mid, entries, all_rows, vs, params, locs, l_insts, l_terms, arg_pool, index + 1u64, h_out, h_count, f_out, f_count),
+                            false -> {
+                                let collected: CollectRegisterFieldsResult = collect_matching_reads(
+                                    mid,
+                                    copy.place,
+                                    copy.byte_offset,
+                                    copy.register_id,
+                                    l_insts,
+                                    0u64,
+                                    false,
+                                    0u64,
+                                    h_out,
+                                    h_count,
+                                    f_out,
+                                    f_count
+                                );
+                                scan_entry(
+                                    mid,
+                                    entries,
+                                    all_rows,
+                                    vs,
+                                    params,
+                                    locs,
+                                    l_insts,
+                                    l_terms,
+                                    arg_pool,
+                                    index + 1u64,
+                                    h_out,
+                                    collected.hoisted_count,
+                                    f_out,
+                                    collected.forwarded_count
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine collect_matching_reads(
+        mid: u64,
+        place: u64,
+        byte_offset: u32,
+        register_id: u64,
+        l_insts: @[LegalPlaceUsageInst],
+        index: u64,
+        has_first: bool8,
+        first_value: u64,
+        h_out: @mutable [HoistedRegisterField],
+        h_count: u64,
+        f_out: @mutable [ForwardedRegisterField],
+        f_count: u64
+    ) -> CollectRegisterFieldsResult
+        requires index <= l_insts.length && h_count <= h_out.length && f_count <= f_out.length
+        ensures result.hoisted_count <= h_out.length && result.forwarded_count <= f_out.length
+        terminates by l_insts.length - index {
+        transition index >= l_insts.length {
+            true -> CollectRegisterFieldsResult { hoisted_count: h_count, forwarded_count: f_count },
+            false -> {
+                let row: LegalPlaceUsageInst = l_insts[index];
+                transition !matching_full_word_field_read(row, place, byte_offset) {
+                    true ->
+                        collect_matching_reads(
+                            mid,
+                            place,
+                            byte_offset,
+                            register_id,
+                            l_insts,
+                            index + 1u64,
+                            has_first,
+                            first_value,
+                            h_out,
+                            h_count,
+                            f_out,
+                            f_count
+                        ),
+                    false ->
+                        match !has_first {
+                            true -> {
+                                let next_h: u64 = match h_count < h_out.length {
+                                    true -> {
+                                        h_out[h_count] = HoistedRegisterField {
+                                            machine_id: mid,
+                                            register_id: register_id,
+                                            first_value_id: row.result_value_id
+                                        };
+                                        h_count + 1u64
+                                    },
+                                    false -> h_count
+                                };
+                                collect_matching_reads(
+                                    mid,
+                                    place,
+                                    byte_offset,
+                                    register_id,
+                                    l_insts,
+                                    index + 1u64,
+                                    true,
+                                    row.result_value_id,
+                                    h_out,
+                                    next_h,
+                                    f_out,
+                                    f_count
+                                )
+                            },
+                            false -> {
+                                let next_f: u64 = match f_count < f_out.length {
+                                    true -> {
+                                        f_out[f_count] = ForwardedRegisterField {
+                                            machine_id: mid,
+                                            value_id: row.result_value_id,
+                                            first_value_id: first_value
+                                        };
+                                        f_count + 1u64
+                                    },
+                                    false -> f_count
+                                };
+                                collect_matching_reads(
+                                    mid,
+                                    place,
+                                    byte_offset,
+                                    register_id,
+                                    l_insts,
+                                    index + 1u64,
+                                    true,
+                                    first_value,
+                                    h_out,
+                                    h_count,
+                                    f_out,
+                                    next_f
+                                )
+                            }
+                        }
+                }
+            }
+        }
+    }
+}

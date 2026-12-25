@@ -8,6 +8,8 @@
 // - Selected instruction provenance obligation auditing (O(N log N) heapsort + dedup + binary search)
 // - Stage 00 -> Stage 02 -> Stage 04 -> Stage 06 `SealedIndexOrder` 1-to-1 correspondence
 
+use fact_transport/facts/contracts.omg as fc;
+
 public const EXACT_ADD: u8 = 0u8;
 public const EXACT_SUBTRACT: u8 = 1u8;
 public const EXACT_MULTIPLY: u8 = 2u8;
@@ -2450,6 +2452,100 @@ public machine checked_exact_definition(
     }
 }
 
+public data CheckedExactDefinitionsResult [copy] {
+    status: u8;
+    start_index: u64;
+    end_index: u64;
+}
+
+machine exact_def_type_eq(
+    left: @ExactDefinitionRecord,
+    right: @ExactDefinitionRecord
+) -> bool8 {
+    left.scalar_type_id == right.scalar_type_id && left.is_fixed_integer == right.is_fixed_integer && left.is_signed == right.is_signed && left.bit_width == right.bit_width
+}
+
+machine exact_def_run_end(
+    definitions: @[ExactDefinitionRecord],
+    count: u64,
+    cursor: u64,
+    machine_id: u64,
+    obligation_id: u64,
+    accepted_fact: @[u8; 32]
+) -> u64
+    requires count <= definitions.length && cursor <= count
+    ensures result >= cursor && result <= count
+    terminates by count - cursor {
+    transition cursor < count {
+        false -> cursor,
+        true ->
+            match exact_def_key_eq(@definitions[cursor], machine_id, obligation_id, accepted_fact) {
+                true -> exact_def_run_end(definitions, count, cursor + 1u64, machine_id, obligation_id, accepted_fact),
+                false -> cursor
+            }
+    }
+}
+
+machine exact_def_run_agrees_on_type(
+    definitions: @[ExactDefinitionRecord],
+    first_index: u64,
+    cursor: u64,
+    end_index: u64
+) -> bool8
+    requires first_index < end_index && end_index <= definitions.length && cursor <= end_index
+    terminates by end_index - cursor {
+    transition cursor >= end_index {
+        true -> true,
+        false ->
+            match exact_def_type_eq(@definitions[cursor], @definitions[first_index]) {
+                true -> exact_def_run_agrees_on_type(definitions, first_index, cursor + 1u64, end_index),
+                false -> false
+            }
+    }
+}
+
+// Mirrors `selected_tokens.rs::checked_exact_definitions_word` (`881cfc61`):
+// multiple inlined copies sharing one proof key are accepted iff every row
+// agrees on the result word type and satisfies signedness verification.
+public machine checked_exact_definitions_word(
+    definitions: @[ExactDefinitionRecord],
+    count: u64,
+    machine_id: u64,
+    obligation_id: u64,
+    accepted_fact: @[u8; 32],
+    selected_kind: u8
+) -> CheckedExactDefinitionsResult
+    requires count <= definitions.length
+    ensures result.start_index <= result.end_index && result.end_index <= count {
+    match selected_kind > SELECTED_EXACT_SHIFT_RIGHT_U64 || digest32_is_zero(accepted_fact) {
+        true -> CheckedExactDefinitionsResult {
+                status: EXACT_DEF_ERR_INVALID_KIND,
+                start_index: 0u64,
+                end_index: 0u64
+            },
+        false -> {
+            let start: u64 = exact_def_lower_bound(definitions, 0u64, count, machine_id, obligation_id, accepted_fact);
+            match start < count && exact_def_key_eq(@definitions[start], machine_id, obligation_id, accepted_fact) {
+                false -> CheckedExactDefinitionsResult { status: EXACT_DEF_NONE, start_index: start, end_index: start },
+                true -> {
+                    let end: u64 = exact_def_run_end(definitions, count, start + 1u64, machine_id, obligation_id, accepted_fact);
+                    match !exact_def_run_agrees_on_type(definitions, start, start + 1u64, end) {
+                        true -> CheckedExactDefinitionsResult {
+                                status: EXACT_DEF_ERR_AMBIGUOUS,
+                                start_index: start,
+                                end_index: end
+                            },
+                        false -> {
+                            let status: u8 = exact_word_status(@definitions[start], selected_kind);
+                            CheckedExactDefinitionsResult { status: status, start_index: start, end_index: end }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 // Mirrors `fact_transport.rs::temporary_exact_result` (`#18828`).
 public machine temporary_exact_result(
     definitions: @[ExactDefinitionRecord],
@@ -2475,11 +2571,9 @@ public machine temporary_exact_result(
     }
 }
 
-// Mirrors `fact_transport.rs::audit_selected_word` (`#18828`).
-// Returns `true` when the selected word operation is valid (or backed by a non-exact
-// origin) and `false` after recording a `SilentSubstitution` violation when an exact
-// definition is ambiguous, not a fixed integer word, has incompatible signedness, or has
-// an invalid selected opcode tag.
+// Mirrors `fact_transport.rs::audit_selected_word` (`#18828`, `881cfc61`).
+// Accepts agreeing duplicate inlined definitions while rejecting conflicting types,
+// non-integer words, incompatible signedness, or invalid selected opcode tags.
 public machine audit_selected_word(
     definitions: @[ExactDefinitionRecord],
     count: u64,
@@ -2493,7 +2587,7 @@ public machine audit_selected_word(
     violation_count: @mutable u64
 ) -> bool8
     requires count <= definitions.length {
-    let checked: CheckedExactDefinitionResult = checked_exact_definition(definitions, count, machine_id, obligation_id, accepted_fact, selected_kind);
+    let checked: CheckedExactDefinitionsResult = checked_exact_definitions_word(definitions, count, machine_id, obligation_id, accepted_fact, selected_kind);
     match selected_family_matches(operator_kind, selected_kind) && (checked.status == EXACT_DEF_NONE || checked.status == EXACT_DEF_MATCH) {
         true -> true,
         false -> {
@@ -3492,6 +3586,123 @@ public machine verify_backed_non_exact_token(
     }
 }
 
+data SelectedCandidateMatch [copy] {
+    found: bool8;
+    token: SelectedExactTokenRecord;
+}
+
+machine token_run_end(
+    tokens: @[ExactOperationTokenRecord],
+    count: u64,
+    cursor: u64,
+    key_record: @ExactOperationTokenRecord
+) -> u64
+    requires count <= tokens.length && cursor <= count
+    ensures result >= cursor && result <= count
+    terminates by count - cursor {
+    transition cursor < count {
+        false -> cursor,
+        true ->
+            match token_key_eq(@tokens[cursor], key_record) {
+                true -> token_run_end(tokens, count, cursor + 1u64, key_record),
+                false -> cursor
+            }
+    }
+}
+
+// Mirrors `exact_tokens.rs::reconcile_selected_tokens_with_provenance` (`881cfc61`):
+// scans every upstream token sharing one proof key and selects the highest-ranked
+// operand match (`4` Exact, `3` Commuted, `1` operator-changed/other), failing closed
+// when no candidate restores cleanly against `sorted_constants`.
+machine rank_and_restore_best_candidate(
+    sorted_upstream: @[ExactOperationTokenRecord],
+    cursor: u64,
+    end_index: u64,
+    selected_token: @SelectedExactTokenRecord,
+    sorted_constants: @[IntegerConstantRecord],
+    constant_count: u64,
+    has_best: bool8,
+    best_rank: u8,
+    best_token: SelectedExactTokenRecord
+) -> SelectedCandidateMatch
+    requires end_index <= sorted_upstream.length && cursor <= end_index && constant_count <= sorted_constants.length
+    terminates by end_index - cursor {
+    transition cursor >= end_index {
+        true -> SelectedCandidateMatch { found: has_best, token: best_token },
+        false -> {
+            let source: @ExactOperationTokenRecord = @sorted_upstream[cursor];
+            mutable attempt: SelectedExactTokenRecord = $selected_token;
+            match !restore_selected_operands(source, @mutable attempt, sorted_constants, constant_count) {
+                true ->
+                    rank_and_restore_best_candidate(
+                        sorted_upstream,
+                        cursor + 1u64,
+                        end_index,
+                        selected_token,
+                        sorted_constants,
+                        constant_count,
+                        has_best,
+                        best_rank,
+                        best_token
+                    ),
+                false -> {
+                    let rank: u8 = match attempt.record.operator_kind != source.operator_kind {
+                        true -> 1u8,
+                        false -> {
+                            let match_kind: u8 = check_exact_operands(
+                                source.operator_kind,
+                                source.has_left_value,
+                                source.left_value_id,
+                                source.has_right_value,
+                                source.right_value_id,
+                                attempt.record.has_left_value,
+                                attempt.record.left_value_id,
+                                attempt.record.has_right_value,
+                                attempt.record.right_value_id
+                            );
+                            match {
+                                match_kind == OPERAND_EXACT -> 4u8,
+                                match_kind == OPERAND_COMMUTED -> 3u8,
+                                _ -> 1u8
+                            }
+                        }
+                    };
+                    transition rank == 4u8 {
+                        true -> SelectedCandidateMatch { found: true, token: attempt },
+                        false ->
+                            match !has_best || rank > best_rank {
+                                true ->
+                                    rank_and_restore_best_candidate(
+                                        sorted_upstream,
+                                        cursor + 1u64,
+                                        end_index,
+                                        selected_token,
+                                        sorted_constants,
+                                        constant_count,
+                                        true,
+                                        rank,
+                                        attempt
+                                    ),
+                                false ->
+                                    rank_and_restore_best_candidate(
+                                        sorted_upstream,
+                                        cursor + 1u64,
+                                        end_index,
+                                        selected_token,
+                                        sorted_constants,
+                                        constant_count,
+                                        has_best,
+                                        best_rank,
+                                        best_token
+                                    )
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
 machine reconcile_selected_loop(
     sorted_upstream: @[ExactOperationTokenRecord],
     upstream_count: u64,
@@ -3519,8 +3730,9 @@ machine reconcile_selected_loop(
         false -> remaining_count,
         true -> {
             mutable candidate: SelectedExactTokenRecord = selected_tokens[selected_index];
-            let orig_idx: u64 = token_lower_bound(sorted_upstream, upstream_count, @candidate.record);
-            let has_original: bool8 = orig_idx < upstream_count && token_key_eq(@sorted_upstream[orig_idx], @candidate.record);
+            let orig_start: u64 = token_lower_bound(sorted_upstream, upstream_count, @candidate.record);
+            let orig_end: u64 = token_run_end(sorted_upstream, upstream_count, orig_start, @candidate.record);
+            let has_original: bool8 = orig_start < orig_end;
             let next_remaining: u64 = match !digest32_is_zero(@candidate.record.accepted_fact) && !has_original {
                 true -> {
                     let backed_start: u64 = backed_fact_lower_bound(
@@ -3561,10 +3773,21 @@ machine reconcile_selected_loop(
                 },
                 false ->
                     match has_original {
-                        true ->
-                            match restore_selected_operands(@sorted_upstream[orig_idx], @mutable candidate, sorted_constants, constant_count) {
+                        true -> {
+                            let best_match: SelectedCandidateMatch = rank_and_restore_best_candidate(
+                                sorted_upstream,
+                                orig_start,
+                                orig_end,
+                                @candidate,
+                                sorted_constants,
+                                constant_count,
+                                false,
+                                0u8,
+                                candidate
+                            );
+                            match best_match.found {
                                 true -> {
-                                    remaining_downstream_scratch[remaining_count] = candidate.record;
+                                    remaining_downstream_scratch[remaining_count] = best_match.token.record;
                                     remaining_count + 1u64
                                 },
                                 false -> {
@@ -3573,7 +3796,8 @@ machine reconcile_selected_loop(
                                     report.silent_substitution_violations = sat_inc_u64(report.silent_substitution_violations);
                                     remaining_count
                                 }
-                            },
+                            }
+                        },
                         false -> {
                             remaining_downstream_scratch[remaining_count] = candidate.record;
                             remaining_count + 1u64
@@ -4007,6 +4231,169 @@ public machine loop_header_siblings_disjoint(
                         }
                     }
                 }
+        }
+    }
+}
+
+// --- Verifier-side inlined provenance (`881cfc61` Fix #4) & singleton constants (Fix #5) ---
+
+public data InlinedEdgeOriginRecord [copy] {
+    edge_id: u64;
+    origin_machine_id: u64;
+    origin_edge_id: u64;
+}
+
+public data InlinedObligationOriginRecord [copy] {
+    origin_machine_id: u64;
+    origin_obligation_id: u64;
+}
+
+public data ResolvedEdgeMachine [copy] {
+    has_origin: bool8;
+    origin_machine_id: u64;
+}
+
+machine find_inlined_edge_origin_machine(
+    edge_origins: @[InlinedEdgeOriginRecord],
+    source_machine_id: u64,
+    edge_id: u64,
+    index: u64
+) -> u64
+    requires index <= edge_origins.length
+    terminates by edge_origins.length - index {
+    transition index >= edge_origins.length {
+        true -> source_machine_id,
+        false ->
+            match edge_origins[index].edge_id == edge_id {
+                true -> edge_origins[index].origin_machine_id,
+                false -> find_inlined_edge_origin_machine(edge_origins, source_machine_id, edge_id, index + 1u64)
+            }
+    }
+}
+
+// Mirrors `scalar_graph.rs::attribute_inlined_obligations` edge attribution (`881cfc61`):
+// when all terminator edges agree on one inlined origin machine distinct from
+// `source_machine_id`, return that origin machine; otherwise return `has_origin: false`.
+public machine resolve_inlined_edge_machine(
+    edge_origins: @[InlinedEdgeOriginRecord],
+    source_machine_id: u64,
+    provenance_edges: @[u64]
+) -> ResolvedEdgeMachine {
+    transition provenance_edges.length == 0u64 {
+        true -> ResolvedEdgeMachine { has_origin: false, origin_machine_id: 0u64 },
+        false -> {
+            let first_machine: u64 = find_inlined_edge_origin_machine(edge_origins, source_machine_id, provenance_edges[0u64], 0u64);
+            let all_agree: bool8 = rest_agree(edge_origins, source_machine_id, provenance_edges, first_machine, 1u64);
+            match all_agree && first_machine != source_machine_id {
+                true -> ResolvedEdgeMachine { has_origin: true, origin_machine_id: first_machine },
+                false -> ResolvedEdgeMachine { has_origin: false, origin_machine_id: 0u64 }
+            }
+        }
+    }
+
+    machine rest_agree(
+        origins: @[InlinedEdgeOriginRecord],
+        src_machine: u64,
+        edges: @[u64],
+        expected_machine: u64,
+        index: u64
+    ) -> bool8
+        requires index <= edges.length
+        terminates by edges.length - index {
+        transition index >= edges.length {
+            true -> true,
+            false ->
+                match find_inlined_edge_origin_machine(origins, src_machine, edges[index], 0u64) == expected_machine {
+                    true -> rest_agree(origins, src_machine, edges, expected_machine, index + 1u64),
+                    false -> false
+                }
+        }
+    }
+}
+
+machine inlined_obligation_contains(
+    rows: @[InlinedObligationOriginRecord],
+    machine_id: u64,
+    obligation_id: u64,
+    index: u64
+) -> bool8
+    requires index <= rows.length
+    terminates by rows.length - index {
+    transition index >= rows.length {
+        true -> false,
+        false ->
+            match rows[index].origin_machine_id == machine_id && rows[index].origin_obligation_id == obligation_id {
+                true -> true,
+                false -> inlined_obligation_contains(rows, machine_id, obligation_id, index + 1u64)
+            }
+    }
+}
+
+// Mirrors `provenance.rs::collect_module_obligations` (`881cfc61`):
+// accepts `(machine_id, obligation_id)` when it belongs to a lowered machine's known
+// obligations, OR when it belongs to a Stage 00 inlined callee pruned from
+// `lowered_machines` AND is recorded in both `inlined_obligations` and that callee's
+// own `terminal_obligations` (never accepting unbacked obligations).
+public machine obligation_is_known_with_pruned_callees(
+    lowered_machines: @[u64],
+    inlined_obligations: @[InlinedObligationOriginRecord],
+    terminal_obligations: @[InlinedObligationOriginRecord],
+    machine_id: u64,
+    obligation_id: u64
+) -> bool8 {
+    let backed_in_terminal: bool8 = inlined_obligation_contains(terminal_obligations, machine_id, obligation_id, 0u64);
+    transition !backed_in_terminal {
+        true -> false,
+        false ->
+            match u64_slice_contains(lowered_machines, lowered_machines.length, 0u64, machine_id) {
+                true -> true,
+                false -> inlined_obligation_contains(inlined_obligations, machine_id, obligation_id, 0u64)
+            }
+    }
+}
+
+// Mirrors `legalized_tokens.rs::collect_integer_constants` (`881cfc61` Fix #5):
+// appends independently proved singleton (`min == max`) entry parameter ranges
+// from `facts/contracts.omg` into `constants_out`.
+public machine append_singleton_parameter_constants(
+    machine_id: u64,
+    parameter_ranges: @[|fc|::ExpectedParameterRange],
+    parameter_count: u64,
+    constants_out: @mutable [IntegerConstantRecord],
+    existing_count: u64
+) -> u64
+    requires parameter_count <= parameter_ranges.length && existing_count <= constants_out.length
+    ensures result >= existing_count && result <= constants_out.length {
+    walk(machine_id, parameter_ranges, parameter_count, 0u64, constants_out, existing_count)
+
+    machine walk(
+        mid: u64,
+        ranges: @[|fc|::ExpectedParameterRange],
+        total: u64,
+        index: u64,
+        out: @mutable [IntegerConstantRecord],
+        written: u64
+    ) -> u64
+        requires total <= ranges.length && index <= total && written <= out.length
+        ensures result >= written && result <= out.length
+        terminates by total - index {
+        transition index >= total {
+            true -> written,
+            false -> {
+                let entry: |fc|::ExpectedParameterRange = ranges[index];
+                transition |fc|::contract_range_is_singleton(entry.range) && written < out.length {
+                    true -> {
+                        out[written] = IntegerConstantRecord {
+                            machine_id: mid,
+                            value_id: entry.value_id,
+                            value_hi: entry.range.min_hi,
+                            value_lo: entry.range.min_lo
+                        };
+                        walk(mid, ranges, total, index + 1u64, out, written + 1u64)
+                    },
+                    false -> walk(mid, ranges, total, index + 1u64, out, written)
+                }
+            }
         }
     }
 }

@@ -84,7 +84,7 @@ machine check_address_round_trip(
     requires destination < 32u8 && base < 32u8
     crashes? Trap {
     let range_value: |io|::AppendBytesResult = |io|::append_address_bytes(buffer, 0u64, destination, base, offset);
-    assert_true(range_value.ok && range_value.next_len == |io|::address_word_count(offset) * 4u64 && range_value.next_len <= (|io|::MAX_ADDRESS_BYTES as u64));
+    assert_true(range_value.ok && range_value.next_len == |io|::address_word_count_for(destination, base, offset) * 4u64 && range_value.next_len <= (|io|::MAX_ADDRESS_BYTES as u64));
     let dec: |insp|::OptU64 = |insp|::decode_address_bytes(@buffer[0u64..range_value.next_len], destination, base);
     assert_true(dec.some && dec.value == offset);
 }
@@ -99,8 +99,14 @@ public machine test_offsets_fpcr_and_hosted_sequences(
     check_address_round_trip(@mutable bufs.buf_a[..], 9u8, 31u8, 17u64);
     check_address_round_trip(@mutable bufs.buf_a[..], 9u8, 31u8, 4192u64);
     check_address_round_trip(@mutable bufs.buf_a[..], 9u8, 31u8, 16777215u64);
+    check_address_round_trip(@mutable bufs.buf_a[..], 3u8, 7u8, 16777216u64); // 2 words: movz lsl #16 + add uxtx
+    check_address_round_trip(@mutable bufs.buf_a[..], 3u8, 7u8, 16777217u64); // 3 words: movz + movk lsl #16 + add uxtx
     check_address_round_trip(@mutable bufs.buf_a[..], 3u8, 7u8, 33554431u64);
+    check_address_round_trip(@mutable bufs.buf_a[..], 7u8, 7u8, 33554431u64); // aliasing stays on page steps
     check_address_round_trip(@mutable bufs.buf_a[..], 1u8, 31u8, 4294967295u64);
+    assert_true(|io|::page_step_word_count_for(3u8, 7u8, 4096u64) == 2u64);
+    assert_true(|io|::page_step_word_count_for(3u8, 7u8, 4097u64) == 3u64);
+    assert_true(!|io|::append_offset_step_bytes(@mutable bufs.buf_a[..], 0u64, 0u32, 3u8, 7u8, 16777216u64).ok);
 
     // FPCR save/restore: direct displacement (24), page-stepped (65544), max (u32::MAX - 7), unaligned rejection.
     let s24: |io|::AppendBytesResult = |fc|::encode_save_fpcr_to_sp_displacement(24u32, @mutable bufs.buf_a[..]);

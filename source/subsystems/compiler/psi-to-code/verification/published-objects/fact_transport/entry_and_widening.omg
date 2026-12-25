@@ -36,7 +36,19 @@ public const MEM_ORIGIN_BLOCK: u8 = 1u8;
 public const MEM_ORIGIN_OTHER: u8 = 0u8;
 
 public const SCALAR_KIND_INTEGER: u8 = 1u8;
+public const SCALAR_KIND_BOOLEAN: u8 = 2u8;
+public const SCALAR_KIND_IEEE_FLOAT: u8 = 3u8;
+public const SCALAR_KIND_CALLABLE: u8 = 4u8;
 public const SCALAR_KIND_OTHER: u8 = 0u8;
+
+public const NORM_KIND_OTHER: u8 = 0u8;
+public const NORM_KIND_SIGN_EXTEND_I8: u8 = 1u8;
+public const NORM_KIND_SIGN_EXTEND_I16: u8 = 2u8;
+public const NORM_KIND_SIGN_EXTEND_I32: u8 = 3u8;
+public const NORM_KIND_ZERO_EXTEND_U8: u8 = 4u8;
+public const NORM_KIND_ZERO_EXTEND_U16: u8 = 5u8;
+public const NORM_KIND_ZERO_EXTEND_U32: u8 = 6u8;
+public const NORM_KIND_EXTEND_WORD: u8 = 7u8;
 
 public const CONV_KIND_OTHER: u8 = 0u8;
 public const CONV_KIND_INTEGER_WIDEN: u8 = 1u8;
@@ -1003,6 +1015,319 @@ public machine collect_widening_and_exact_cast_aliases(
                         }
                     }
                 }
+            }
+        }
+    }
+}
+
+// --- Per-register external-entry normalization taint (`widening.rs`, `881cfc61`) ---
+
+public data SelectedTaintInst [copy] {
+    norm_kind: u8;
+    ext_signed: bool8;
+    ext_bits: u16;
+    operand_count: u8;
+    op0_vreg: u64;
+    op0_reads: bool8;
+    op0_writes: bool8;
+    op0_class: u16;
+    op1_vreg: u64;
+    op1_reads: bool8;
+    op1_writes: bool8;
+    op1_class: u16;
+}
+
+public data SelectedTaintEdge [copy] {
+    arg_vreg: u64;
+    param_vreg: u64;
+}
+
+public data TaintedExactOperandUse [copy] {
+    vreg_id: u64;
+    source_value: u64;
+    has_carrier: bool8;
+    carrier_type: IntegerTypeTag;
+    carrier_def_site: u64;
+}
+
+public machine is_narrow_or_boolean_entry_scalar(
+    vreg: SelectedVregInfo
+) -> bool8 {
+    transition {
+        vreg.scalar_kind == SCALAR_KIND_INTEGER -> vreg.scalar_bits != 64u16,
+        vreg.scalar_kind == SCALAR_KIND_BOOLEAN || vreg.scalar_kind == SCALAR_KIND_IEEE_FLOAT || vreg.scalar_kind == SCALAR_KIND_CALLABLE -> true,
+        _ -> false
+    }
+}
+
+machine find_vreg_for_taint(
+    vregs: @[SelectedVregInfo],
+    vreg_id: u64,
+    index: u64
+) -> u64
+    requires index <= vregs.length
+    ensures result <= vregs.length
+    terminates by vregs.length - index {
+    transition index >= vregs.length {
+        true -> vregs.length,
+        false ->
+            match vregs[index].vreg_id == vreg_id {
+                true -> index,
+                false -> find_vreg_for_taint(vregs, vreg_id, index + 1u64)
+            }
+    }
+}
+
+public machine instruction_strictly_normalizes_narrow_scalar(
+    inst: SelectedTaintInst,
+    vregs: @[SelectedVregInfo]
+) -> bool8 {
+    let shape_ok: bool8 = inst.operand_count == 2u8 && inst.op0_reads && !inst.op0_writes && inst.op1_writes && !inst.op1_reads && inst.op0_class == inst.op1_class;
+    transition !shape_ok {
+        true -> false,
+        false -> {
+            let src_idx: u64 = find_vreg_for_taint(vregs, inst.op0_vreg, 0u64);
+            let dst_idx: u64 = find_vreg_for_taint(vregs, inst.op1_vreg, 0u64);
+            transition src_idx >= vregs.length || dst_idx >= vregs.length {
+                true -> false,
+                false -> {
+                    let src_reg: SelectedVregInfo = vregs[src_idx];
+                    let dst_reg: SelectedVregInfo = vregs[dst_idx];
+                    let regs_match: bool8 = src_reg.scalar_kind == dst_reg.scalar_kind && src_reg.scalar_signed == dst_reg.scalar_signed && src_reg.scalar_bits == dst_reg.scalar_bits
+                        && src_reg.scalar_is_address == dst_reg.scalar_is_address;
+                    transition !regs_match {
+                        true -> false,
+                        false ->
+                            match {
+                                src_reg.scalar_kind == SCALAR_KIND_BOOLEAN ->
+                                    inst.norm_kind == NORM_KIND_ZERO_EXTEND_U8 || (inst.norm_kind == NORM_KIND_EXTEND_WORD && !inst.ext_signed
+                                        && inst.ext_bits == 8u16),
+                                src_reg.scalar_kind == SCALAR_KIND_INTEGER && src_reg.scalar_signed && src_reg.scalar_bits == 8u16 ->
+                                    inst.norm_kind == NORM_KIND_SIGN_EXTEND_I8,
+                                src_reg.scalar_kind == SCALAR_KIND_INTEGER && src_reg.scalar_signed && src_reg.scalar_bits == 16u16 ->
+                                    inst.norm_kind == NORM_KIND_SIGN_EXTEND_I16,
+                                src_reg.scalar_kind == SCALAR_KIND_INTEGER && src_reg.scalar_signed && src_reg.scalar_bits == 32u16 ->
+                                    inst.norm_kind == NORM_KIND_SIGN_EXTEND_I32,
+                                src_reg.scalar_kind == SCALAR_KIND_INTEGER && !src_reg.scalar_signed && src_reg.scalar_bits == 8u16 ->
+                                    inst.norm_kind == NORM_KIND_ZERO_EXTEND_U8,
+                                src_reg.scalar_kind == SCALAR_KIND_INTEGER && !src_reg.scalar_signed && src_reg.scalar_bits == 16u16 ->
+                                    inst.norm_kind == NORM_KIND_ZERO_EXTEND_U16,
+                                src_reg.scalar_kind == SCALAR_KIND_INTEGER && !src_reg.scalar_signed && src_reg.scalar_bits == 32u16 ->
+                                    inst.norm_kind == NORM_KIND_ZERO_EXTEND_U32,
+                                src_reg.scalar_kind == SCALAR_KIND_INTEGER && src_reg.scalar_bits > 0u16 ->
+                                    inst.norm_kind == NORM_KIND_EXTEND_WORD && inst.ext_signed == src_reg.scalar_signed && inst.ext_bits == src_reg.scalar_bits,
+                                _ -> false
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Computes fail-closed unnormalized external-entry-parameter taint into `tainted_out`
+// indexed by `vreg_id`. Returns `false` if any `vreg_id >= tainted_out.length`.
+public machine compute_unnormalized_entry_taint(
+    vregs: @[SelectedVregInfo],
+    insts: @[SelectedTaintInst],
+    edges: @[SelectedTaintEdge],
+    tainted_out: @mutable [bool8]
+) -> bool8 {
+    clear_taint(tainted_out, 0u64);
+    let seeded: u64 = seed_entry_params(vregs, tainted_out, 0u64, 0u64);
+    transition seeded == 2u64 {
+        true -> false,
+        false ->
+            match seeded == 0u64 {
+                true -> true,
+                false -> propagate(vregs, insts, edges, tainted_out, tainted_out.length)
+            }
+    }
+
+    machine clear_taint(
+        buf: @mutable [bool8],
+        index: u64
+    )
+        requires index <= buf.length
+        terminates by buf.length - index {
+        transition index >= buf.length {
+            true -> {},
+            false -> {
+                buf[index] = false;
+                clear_taint(buf, index + 1u64)
+            }
+        }
+    }
+
+    // Returns 0 = ok, no seeds; 1 = ok, has seeds; 2 = vreg_id out of bounds.
+    machine seed_entry_params(
+        vs: @[SelectedVregInfo],
+        buf: @mutable [bool8],
+        index: u64,
+        state: u64
+    ) -> u64
+        requires index <= vs.length
+        terminates by vs.length - index {
+        transition index >= vs.length {
+            true -> state,
+            false -> {
+                let row: SelectedVregInfo = vs[index];
+                transition row.vreg_id >= buf.length {
+                    true -> 2u64,
+                    false ->
+                        match row.origin_kind == VREG_ORIGIN_ENTRY_PARAM && is_narrow_or_boolean_entry_scalar(row) {
+                            true -> {
+                                buf[row.vreg_id] = true;
+                                seed_entry_params(vs, buf, index + 1u64, 1u64)
+                            },
+                            false -> seed_entry_params(vs, buf, index + 1u64, state)
+                        }
+                }
+            }
+        }
+    }
+
+    machine propagate(
+        vs: @[SelectedVregInfo],
+        is: @[SelectedTaintInst],
+        es: @[SelectedTaintEdge],
+        buf: @mutable [bool8],
+        fuel: u64
+    ) -> bool8
+        terminates by fuel {
+        transition fuel == 0u64 {
+            true -> true,
+            false -> {
+                let inst_changed: bool8 = step_insts(vs, is, buf, 0u64, false);
+                let edge_changed: bool8 = step_edges(es, buf, 0u64, false);
+                match inst_changed || edge_changed {
+                    true -> propagate(vs, is, es, buf, fuel - 1u64),
+                    false -> true
+                }
+            }
+        }
+    }
+
+    machine step_insts(
+        vs: @[SelectedVregInfo],
+        is: @[SelectedTaintInst],
+        buf: @mutable [bool8],
+        index: u64,
+        changed: bool8
+    ) -> bool8
+        requires index <= is.length
+        terminates by is.length - index {
+        transition index >= is.length {
+            true -> changed,
+            false -> {
+                let inst: SelectedTaintInst = is[index];
+                let r0: bool8 = inst.operand_count >= 1u8 && inst.op0_reads && inst.op0_vreg < buf.length && buf[inst.op0_vreg];
+                let r1: bool8 = inst.operand_count >= 2u8 && inst.op1_reads && inst.op1_vreg < buf.length && buf[inst.op1_vreg];
+                let reads_tainted: bool8 = r0 || r1;
+                transition !reads_tainted || instruction_strictly_normalizes_narrow_scalar(inst, vs) {
+                    true -> step_insts(vs, is, buf, index + 1u64, changed),
+                    false -> {
+                        mutable next_changed: bool8 = changed;
+                        match inst.operand_count >= 1u8 && inst.op0_writes && inst.op0_vreg < buf.length && !buf[inst.op0_vreg] {
+                            true -> {
+                                buf[inst.op0_vreg] = true;
+                                next_changed = true;
+                            },
+                            false -> {}
+                        };
+                        match inst.operand_count >= 2u8 && inst.op1_writes && inst.op1_vreg < buf.length && !buf[inst.op1_vreg] {
+                            true -> {
+                                buf[inst.op1_vreg] = true;
+                                next_changed = true;
+                            },
+                            false -> {}
+                        };
+                        step_insts(vs, is, buf, index + 1u64, next_changed)
+                    }
+                }
+            }
+        }
+    }
+
+    machine step_edges(
+        es: @[SelectedTaintEdge],
+        buf: @mutable [bool8],
+        index: u64,
+        changed: bool8
+    ) -> bool8
+        requires index <= es.length
+        terminates by es.length - index {
+        transition index >= es.length {
+            true -> changed,
+            false -> {
+                let edge: SelectedTaintEdge = es[index];
+                let should_taint: bool8 = edge.arg_vreg < buf.length && edge.param_vreg < buf.length && buf[edge.arg_vreg] && !buf[edge.param_vreg];
+                match should_taint {
+                    true -> {
+                        buf[edge.param_vreg] = true;
+                        step_edges(es, buf, index + 1u64, true)
+                    },
+                    false -> step_edges(es, buf, index + 1u64, changed)
+                }
+            }
+        }
+    }
+}
+
+// Reconciles `widening.rs::collect` (`881cfc61`): instead of discarding an
+// entire external entry function when `requires_entry_integer_normalization`
+// is set, strips only carriers tainted by unnormalized narrow entry parameters.
+public machine collect_widening_and_exact_cast_aliases_with_taint(
+    machine_id: u64,
+    requires_entry_integer_normalization: bool8,
+    vregs: @[SelectedVregInfo],
+    taint_insts: @[SelectedTaintInst],
+    taint_edges: @[SelectedTaintEdge],
+    tainted_scratch: @mutable [bool8],
+    insts: @[WideningInstRow],
+    defs: @[LegalizedDefRow],
+    exact_uses: @[TaintedExactOperandUse],
+    filtered_uses_scratch: @mutable [ExactOperandUse],
+    single_edges: @[SingleEdgeBinding],
+    evidence: @[VerifiedCastEvidence],
+    aliases_out: @mutable [WideningAliasRow]
+) -> u64
+    requires exact_uses.length <= filtered_uses_scratch.length
+    ensures result <= aliases_out.length {
+    let taint_ok: bool8 = match requires_entry_integer_normalization {
+        true -> compute_unnormalized_entry_taint(vregs, taint_insts, taint_edges, tainted_scratch),
+        false -> true
+    };
+    transition !taint_ok {
+        true -> 0u64,
+        false -> {
+            let filtered_len: u64 = filter_uses(exact_uses, requires_entry_integer_normalization, @tainted_scratch[..], filtered_uses_scratch, 0u64);
+            collect_widening_and_exact_cast_aliases(machine_id, false, insts, defs, @filtered_uses_scratch[..filtered_len], single_edges, evidence, aliases_out)
+        }
+    }
+
+    machine filter_uses(
+        uses: @[TaintedExactOperandUse],
+        check_taint: bool8,
+        tainted: @[bool8],
+        out: @mutable [ExactOperandUse],
+        index: u64
+    ) -> u64
+        requires uses.length <= out.length && index <= uses.length
+        ensures result == uses.length
+        terminates by uses.length - index {
+        transition index >= uses.length {
+            true -> uses.length,
+            false -> {
+                let row: TaintedExactOperandUse = uses[index];
+                let is_tainted: bool8 = check_taint && (row.vreg_id >= tainted.length || tainted[row.vreg_id]);
+                out[index] = ExactOperandUse {
+                    source_value: row.source_value,
+                    has_carrier: row.has_carrier && !is_tainted,
+                    carrier_type: row.carrier_type,
+                    carrier_def_site: row.carrier_def_site
+                };
+                filter_uses(uses, check_taint, tainted, out, index + 1u64)
             }
         }
     }

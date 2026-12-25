@@ -4,6 +4,7 @@ use {backend_target}/alpha_abi.omg as abi;
 use {bound_framed_machine}/bound_framed_machine_program.omg as bound;
 use {native_machine_forms}/literals.omg;
 use {native_machine_forms}/opcodes.omg as machine_forms;
+use lowering/binding.omg as ab;
 use lowering/frame.omg;
 use selection/operations.omg;
 use tape.omg;
@@ -2540,6 +2541,1212 @@ public machine emit_indirect_dispatch_stub(
                                 step(table, out, targets, wk_kind, wk_a, wk_b, nsp + 3u64, budget - 1u64)
                             }
                         }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// =========================================================================
+// Peephole optimization and constant-pool compaction (`encoding.rs`, `0ee328bc`)
+// =========================================================================
+
+public const ALPHA_FIRST_STAGING: u8 = 128u8;
+public const ALPHA_FIRST_CONSTANT_POOL: u8 = 32u8;
+const ALPHA_FRAME_REG: u8 = 1u8;
+const ALPHA_STRIDE_REG: u8 = 2u8;
+const ALPHA_SCRATCH_REG: u8 = 3u8;
+const ALPHA_ADDRESS_REG: u8 = 8u8;
+const ALPHA_WORD_BYTES: u64 = 8u64;
+const ALPHA_MAX_DEADNESS_SCAN: u64 = 32u64;
+
+public data AlphaFrameCache [copy] {
+    has_r3: bool8;
+    r3_disp: u64;
+    has_r8: bool8;
+    r8_disp: u64;
+}
+
+public data OptAlphaInst [copy] {
+    has: bool8;
+    inst: |ab|::AlphaInst;
+}
+
+public data FoldIdentityResult [copy] {
+    matched: bool8;
+    emits: bool8;
+    inst: |ab|::AlphaInst;
+}
+
+public data ForwardAluResult [copy] {
+    matched: bool8;
+    first_out: |ab|::AlphaInst;
+    has_second: bool8;
+    second_out: |ab|::AlphaInst;
+}
+
+public data AlphaCompactResult [copy] {
+    ok: bool8;
+    startup_len: u64;
+    code_len: u64;
+}
+
+data AlphaConstRank [copy] {
+    count: u64;
+    bits: u64;
+}
+
+public machine empty_frame_cache(
+) -> AlphaFrameCache {
+    AlphaFrameCache { has_r3: false, r3_disp: 0u64, has_r8: false, r8_disp: 0u64 }
+}
+
+machine reg_eq(
+    left: |ab|::AlphaReg,
+    right: |ab|::AlphaReg
+) -> bool8 {
+    left.is_value == right.is_value && (
+        match left.is_value {
+            true -> left.value_id == right.value_id,
+            false -> left.reg_num == right.reg_num
+        }
+    )
+}
+
+machine reg_is_num(
+    reg: |ab|::AlphaReg,
+    number: u8
+) -> bool8 {
+    !reg.is_value && reg.reg_num == number
+}
+
+public machine is_scratch_or_staging(
+    reg: |ab|::AlphaReg
+) -> bool8 {
+    !reg.is_value && ((reg.reg_num >= 3u8 && reg.reg_num <= 15u8) || reg.reg_num >= ALPHA_FIRST_STAGING)
+}
+
+public machine is_staging_register(
+    reg: |ab|::AlphaReg
+) -> bool8 {
+    !reg.is_value && reg.reg_num >= ALPHA_FIRST_STAGING
+}
+
+machine alpha_inst_is_alu(
+    kind: u8
+) -> bool8 {
+    kind == |ab|::INST_ADD || kind == |ab|::INST_SUB || kind == |ab|::INST_MUL || kind == |ab|::INST_DIV || kind == |ab|::INST_MOD
+}
+
+machine alpha_alu_is_commutative(
+    kind: u8
+) -> bool8 {
+    kind == |ab|::INST_ADD || kind == |ab|::INST_MUL
+}
+
+public machine is_fallthrough_jump(
+    target_label_kind: u8,
+    target_id: u64,
+    rest: @[|ab|::AlphaInst],
+    start: u64
+) -> bool8
+    requires start <= rest.length
+    terminates by rest.length - start {
+    transition start < rest.length {
+        false -> false,
+        true -> {
+            let candidate: |ab|::AlphaInst = rest[start];
+            transition candidate.kind == |ab|::INST_LABEL {
+                false -> false,
+                true ->
+                    match candidate.label_kind == target_label_kind && candidate.imm == target_id {
+                        true -> true,
+                        false -> is_fallthrough_jump(target_label_kind, target_id, rest, start + 1u64)
+                    }
+            }
+        }
+    }
+}
+
+public machine is_dead_in_block(
+    reg: |ab|::AlphaReg,
+    rest: @[|ab|::AlphaInst],
+    start: u64,
+    in_runtime_helper: bool8
+) -> bool8 {
+    transition !is_scratch_or_staging(reg) || start >= rest.length {
+        true -> false,
+        false -> {
+            let remaining: u64 = rest.length - start;
+            let span: u64 = match remaining < ALPHA_MAX_DEADNESS_SCAN {
+                true -> remaining,
+                false -> ALPHA_MAX_DEADNESS_SCAN
+            };
+            scan_dead(reg, is_staging_register(reg), rest, start, start + span, in_runtime_helper)
+        }
+    }
+
+    machine scan_dead(
+        target: |ab|::AlphaReg,
+        staging: bool8,
+        code: @[|ab|::AlphaInst],
+        index: u64,
+        limit: u64,
+        in_helper: bool8
+    ) -> bool8
+        requires limit <= code.length && index <= limit
+        terminates by limit - index {
+        transition index < limit {
+            false -> false,
+            true -> {
+                let inst: |ab|::AlphaInst = code[index];
+                let kind: u8 = inst.kind;
+                transition {
+                    kind == |ab|::INST_IMM || kind == |ab|::INST_READ ->
+                        match reg_eq(inst.dst, target) {
+                            true -> true,
+                            false -> scan_dead(target, staging, code, index + 1u64, limit, in_helper)
+                        },
+                    kind == |ab|::INST_MOV || kind == |ab|::INST_LOAD || kind == |ab|::INST_LOAD_BYTE ->
+                        match reg_eq(inst.src, target) {
+                            true -> false,
+                            false ->
+                                match reg_eq(inst.dst, target) {
+                                    true -> true,
+                                    false -> scan_dead(target, staging, code, index + 1u64, limit, in_helper)
+                                }
+                        },
+                    alpha_inst_is_alu(kind) || kind == |ab|::INST_STORE || kind == |ab|::INST_STORE_BYTE ->
+                        match reg_eq(inst.dst, target) || reg_eq(inst.src, target) {
+                            true -> false,
+                            false -> scan_dead(target, staging, code, index + 1u64, limit, in_helper)
+                        },
+                    kind == |ab|::INST_WRITE ->
+                        match reg_eq(inst.dst, target) {
+                            true -> false,
+                            false -> scan_dead(target, staging, code, index + 1u64, limit, in_helper)
+                        },
+                    kind == |ab|::INST_HALT -> !reg_eq(inst.dst, target),
+                    kind == |ab|::INST_TRAP -> true,
+                    kind == |ab|::INST_RETURN -> !in_helper,
+                    kind == |ab|::INST_CALL && inst.label_kind == |ab|::LABEL_FUNCTION -> !in_helper,
+                    kind == |ab|::INST_CALL && inst.label_kind == |ab|::LABEL_INDIRECT_DISPATCH -> staging && !in_helper,
+                    (kind == |ab|::INST_JUMP || kind == |ab|::INST_LABEL) && (inst.label_kind == |ab|::LABEL_BLOCK || inst.label_kind == |ab|::LABEL_FUNCTION) ->
+                        staging && !in_helper,
+                    _ -> false
+                }
+            }
+        }
+    }
+}
+
+public machine update_frame_address_cache(
+    inst: |ab|::AlphaInst,
+    cache: @mutable AlphaFrameCache
+) {
+    let kind: u8 = inst.kind;
+    transition {
+        kind == |ab|::INST_LABEL || kind == |ab|::INST_JUMP || kind == |ab|::INST_JUMP_ZERO || kind == |ab|::INST_JUMP_LESS || kind == |ab|::INST_JUMP_EQUAL || kind == |ab|::INST_CALL || kind == |ab|::INST_RETURN || kind == |ab|::INST_TRAP || kind == |ab|::INST_HALT || kind == |ab|::INST_ENTER_FRAME || kind == |ab|::INST_LEAVE_FRAME || kind == |ab|::INST_LOCAL_ADDRESS || kind == |ab|::INST_INCOMING_STACK_ADDRESS -> {
+            cache.has_r3 = false;
+            cache.has_r8 = false;
+        },
+        kind == |ab|::INST_STORE || kind == |ab|::INST_STORE_BYTE || kind == |ab|::INST_WRITE -> {},
+        kind == |ab|::INST_IMM || kind == |ab|::INST_MOV || kind == |ab|::INST_ADD || kind == |ab|::INST_SUB || kind == |ab|::INST_MUL || kind == |ab|::INST_DIV || kind == |ab|::INST_MOD || kind == |ab|::INST_LOAD || kind == |ab|::INST_LOAD_BYTE || kind == |ab|::INST_READ -> {
+            let clears_both: bool8 = reg_is_num(inst.dst, ALPHA_FRAME_REG);
+            cache.has_r3 = cache.has_r3 && !clears_both && !reg_is_num(inst.dst, ALPHA_SCRATCH_REG);
+            cache.has_r8 = cache.has_r8 && !clears_both && !reg_is_num(inst.dst, ALPHA_ADDRESS_REG);
+        },
+        _ -> {
+            cache.has_r3 = false;
+            cache.has_r8 = false;
+        }
+    }
+}
+
+public machine try_fold_dead_scratch_identity(
+    scratch: |ab|::AlphaReg,
+    bits: u64,
+    next_inst: |ab|::AlphaInst
+) -> FoldIdentityResult {
+    let no_match: FoldIdentityResult = FoldIdentityResult { matched: false, emits: false, inst: |ab|::inst_op0(0u8) };
+    let target: |ab|::AlphaReg = next_inst.dst;
+    let source: |ab|::AlphaReg = next_inst.src;
+    let kind: u8 = next_inst.kind;
+    let non_reserved: bool8 = !reg_is_num(target, ALPHA_FRAME_REG) && !reg_is_num(target, ALPHA_STRIDE_REG);
+    transition !reg_eq(source, scratch) || reg_eq(target, scratch) {
+        true -> no_match,
+        false ->
+            match {
+                (kind == |ab|::INST_ADD || kind == |ab|::INST_SUB) && bits == 0u64 ->
+                    FoldIdentityResult { matched: true, emits: false, inst: |ab|::inst_op0(0u8) },
+                kind == |ab|::INST_MUL && bits == 1u64 -> FoldIdentityResult { matched: true, emits: false, inst: |ab|::inst_op0(0u8) },
+                kind == |ab|::INST_MUL && bits == 0u64 && non_reserved ->
+                    FoldIdentityResult {
+                        matched: true,
+                        emits: true,
+                        inst: |ab|::inst_reg_imm(|ab|::INST_IMM, target, 0u64)
+                    },
+                kind == |ab|::INST_DIV && bits == 1u64 -> FoldIdentityResult { matched: true, emits: false, inst: |ab|::inst_op0(0u8) },
+                kind == |ab|::INST_MOD && bits == 1u64 && non_reserved ->
+                    FoldIdentityResult {
+                        matched: true,
+                        emits: true,
+                        inst: |ab|::inst_reg_imm(|ab|::INST_IMM, target, 0u64)
+                    },
+                _ -> no_match
+            }
+    }
+}
+
+// Mirrors Rust `encoding.rs::try_forward_dead_scratch_alu` including the
+// `0ee328bc` self-operand fix: when `op_src == scratch` and `target != left`,
+// emit `Mov(target, left); Op(target, target)` rather than dropping the copy.
+public machine try_forward_dead_scratch_alu(
+    first: |ab|::AlphaInst,
+    second: |ab|::AlphaInst,
+    third: |ab|::AlphaInst,
+    after: @[|ab|::AlphaInst],
+    after_start: u64,
+    in_runtime_helper: bool8
+) -> ForwardAluResult {
+    let empty_inst: |ab|::AlphaInst = |ab|::inst_op0(0u8);
+    let no_match: ForwardAluResult = ForwardAluResult {
+        matched: false,
+        first_out: empty_inst,
+        has_second: false,
+        second_out: empty_inst
+    };
+    let target: |ab|::AlphaReg = third.dst;
+    let scratch: |ab|::AlphaReg = third.src;
+    let header_ok: bool8 = third.kind == |ab|::INST_MOV && is_scratch_or_staging(scratch) && !reg_eq(target, scratch) && !reg_is_num(target, ALPHA_FRAME_REG)
+        && !reg_is_num(target, ALPHA_STRIDE_REG) && alpha_inst_is_alu(second.kind) && reg_eq(second.dst, scratch) && is_dead_in_block(
+        scratch,
+        after,
+        after_start,
+        in_runtime_helper
+    );
+    transition !header_ok {
+        true -> no_match,
+        false -> forward_alu_from_first(first, second.kind, second.src, scratch, target, empty_inst, no_match)
+    }
+
+    machine forward_alu_from_first(
+        init_inst: |ab|::AlphaInst,
+        op_kind: u8,
+        op_src: |ab|::AlphaReg,
+        scratch_reg: |ab|::AlphaReg,
+        dst_reg: |ab|::AlphaReg,
+        zero_inst: |ab|::AlphaInst,
+        miss: ForwardAluResult
+    ) -> ForwardAluResult {
+        let commutative: bool8 = alpha_alu_is_commutative(op_kind);
+        transition {
+            init_inst.kind == |ab|::INST_MOV && reg_eq(init_inst.dst, scratch_reg) -> {
+                let left: |ab|::AlphaReg = init_inst.src;
+                transition {
+                    reg_eq(op_src, scratch_reg) ->
+                        match reg_eq(dst_reg, left) {
+                            true ->
+                                ForwardAluResult {
+                                    matched: true,
+                                    first_out: |ab|::inst_reg2(op_kind, dst_reg, dst_reg),
+                                    has_second: false,
+                                    second_out: zero_inst
+                                },
+                            false ->
+                                ForwardAluResult {
+                                    matched: true,
+                                    first_out: |ab|::inst_reg2(|ab|::INST_MOV, dst_reg, left),
+                                    has_second: true,
+                                    second_out: |ab|::inst_reg2(op_kind, dst_reg, dst_reg)
+                                }
+                        },
+                    reg_eq(dst_reg, left) ->
+                        ForwardAluResult {
+                            matched: true,
+                            first_out: |ab|::inst_reg2(op_kind, dst_reg, op_src),
+                            has_second: false,
+                            second_out: zero_inst
+                        },
+                    !reg_eq(dst_reg, op_src) ->
+                        ForwardAluResult {
+                            matched: true,
+                            first_out: |ab|::inst_reg2(|ab|::INST_MOV, dst_reg, left),
+                            has_second: true,
+                            second_out: |ab|::inst_reg2(op_kind, dst_reg, op_src)
+                        },
+                    commutative ->
+                        ForwardAluResult {
+                            matched: true,
+                            first_out: |ab|::inst_reg2(op_kind, dst_reg, left),
+                            has_second: false,
+                            second_out: zero_inst
+                        },
+                    _ -> miss
+                }
+            },
+            (init_inst.kind == |ab|::INST_IMM || init_inst.kind == |ab|::INST_LOAD || init_inst.kind == |ab|::INST_LOAD_BYTE) && reg_eq(init_inst.dst, scratch_reg) && !reg_eq(op_src, scratch_reg) && !reg_eq(dst_reg, op_src) ->
+                ForwardAluResult {
+                    matched: true,
+                    first_out: retarget_alpha_inst_dst(init_inst, dst_reg),
+                    has_second: true,
+                    second_out: |ab|::inst_reg2(op_kind, dst_reg, op_src)
+                },
+            _ -> miss
+        }
+    }
+
+    machine retarget_alpha_inst_dst(
+        inst: |ab|::AlphaInst,
+        new_dst: |ab|::AlphaReg
+    ) -> |ab|::AlphaInst {
+        |ab|::AlphaInst {
+            kind: inst.kind,
+            label_kind: inst.label_kind,
+            dst: new_dst,
+            src: inst.src,
+            imm: inst.imm
+        }
+    }
+}
+
+public machine forward_dead_scratch(
+    inst: |ab|::AlphaInst,
+    scratch: |ab|::AlphaReg,
+    target: |ab|::AlphaReg
+) -> OptAlphaInst {
+    let eligible: bool8 = (inst.kind == |ab|::INST_IMM || inst.kind == |ab|::INST_MOV || inst.kind == |ab|::INST_LOAD || inst.kind == |ab|::INST_LOAD_BYTE)
+        && reg_eq(inst.dst, scratch);
+    transition eligible {
+        false -> OptAlphaInst { has: false, inst: |ab|::inst_op0(0u8) },
+        true -> OptAlphaInst {
+                has: true,
+                inst: |ab|::AlphaInst {
+                    kind: inst.kind,
+                    label_kind: inst.label_kind,
+                    dst: target,
+                    src: inst.src,
+                    imm: inst.imm
+                }
+            }
+    }
+}
+
+public machine fold_constant_operand(
+    inst: |ab|::AlphaInst,
+    scratch: |ab|::AlphaReg,
+    const_reg: |ab|::AlphaReg
+) -> OptAlphaInst {
+    let kind: u8 = inst.kind;
+    let miss: OptAlphaInst = OptAlphaInst { has: false, inst: |ab|::inst_op0(0u8) };
+    transition {
+        (alpha_inst_is_alu(kind) || kind == |ab|::INST_MOV || kind == |ab|::INST_STORE || kind == |ab|::INST_STORE_BYTE) && reg_eq(inst.src, scratch) && !reg_eq(inst.dst, scratch) ->
+            OptAlphaInst {
+                has: true,
+                inst: |ab|::AlphaInst {
+                    kind: kind,
+                    label_kind: inst.label_kind,
+                    dst: inst.dst,
+                    src: const_reg,
+                    imm: inst.imm
+                }
+            },
+        (kind == |ab|::INST_WRITE || kind == |ab|::INST_HALT) && reg_eq(inst.dst, scratch) ->
+            OptAlphaInst {
+                has: true,
+                inst: |ab|::AlphaInst {
+                    kind: kind,
+                    label_kind: inst.label_kind,
+                    dst: const_reg,
+                    src: inst.src,
+                    imm: inst.imm
+                }
+            },
+        _ -> miss
+    }
+}
+
+machine update_helper_region(
+    label_kind: u8,
+    in_helper: bool8
+) -> bool8 {
+    transition {
+        label_kind == |ab|::LABEL_FUNCTION || label_kind == |ab|::LABEL_INDIRECT_DISPATCH || label_kind == |ab|::LABEL_INDIRECT_DISPATCH_NODE -> false,
+        _ -> in_helper
+    }
+}
+
+machine push_alpha_inst(
+    out: @mutable [|ab|::AlphaInst],
+    written: u64,
+    inst: |ab|::AlphaInst
+) -> u64 {
+    transition written < out.length {
+        true -> {
+            out[written] = inst;
+            written + 1u64
+        },
+        false ->
+            match out.length < 18446744073709551615u64 {
+                true -> out.length + 1u64,
+                false -> out.length
+            }
+    }
+}
+
+data FrameFoldStep [copy] {
+    disp: u64;
+    next_index: u64;
+}
+
+data PeepholeStepOutcome [copy] {
+    next_index: u64;
+    next_written: u64;
+    next_in_helper: bool8;
+}
+
+machine fold_frame_offsets(
+    code: @[|ab|::AlphaInst],
+    initial_dst: |ab|::AlphaReg,
+    disp: u64,
+    index: u64,
+    in_runtime_helper: bool8
+) -> FrameFoldStep
+    requires index <= code.length
+    ensures result.next_index >= index && result.next_index <= code.length
+    terminates by code.length - index {
+    transition index >= code.length {
+        true -> FrameFoldStep { disp: disp, next_index: index },
+        false -> {
+            let candidate: |ab|::AlphaInst = code[index];
+            let is_stride_add: bool8 = candidate.kind == |ab|::INST_ADD && reg_eq(candidate.dst, initial_dst) && reg_is_num(candidate.src, ALPHA_STRIDE_REG);
+            let is_stride_sub: bool8 = candidate.kind == |ab|::INST_SUB && reg_eq(candidate.dst, initial_dst) && reg_is_num(candidate.src, ALPHA_STRIDE_REG);
+            transition {
+                is_stride_add -> fold_frame_offsets(code, initial_dst, disp +% ALPHA_WORD_BYTES, index + 1u64, in_runtime_helper),
+                is_stride_sub -> fold_frame_offsets(code, initial_dst, disp -% ALPHA_WORD_BYTES, index + 1u64, in_runtime_helper),
+                candidate.kind == |ab|::INST_IMM && !reg_eq(candidate.dst, initial_dst) && !reg_is_num(candidate.dst, ALPHA_FRAME_REG) && is_scratch_or_staging(candidate.dst) -> {
+                    transition code.length >= 2u64 && index <= code.length - 2u64 {
+                        true -> {
+                            transition is_dead_in_block(candidate.dst, code, index + 2u64, in_runtime_helper) {
+                                true -> {
+                                    let following: |ab|::AlphaInst = code[index + 1u64];
+                                    transition {
+                                        following.kind == |ab|::INST_ADD && reg_eq(following.dst, initial_dst) && reg_eq(following.src, candidate.dst) ->
+                                            fold_frame_offsets(code, initial_dst, disp +% candidate.imm, index + 2u64, in_runtime_helper),
+                                        following.kind == |ab|::INST_SUB && reg_eq(following.dst, initial_dst) && reg_eq(following.src, candidate.dst) ->
+                                            fold_frame_offsets(code, initial_dst, disp -% candidate.imm, index + 2u64, in_runtime_helper),
+                                        _ -> FrameFoldStep { disp: disp, next_index: index }
+                                    }
+                                },
+                                false -> FrameFoldStep { disp: disp, next_index: index }
+                            }
+                        },
+                        false -> FrameFoldStep { disp: disp, next_index: index }
+                    }
+                },
+                _ -> FrameFoldStep { disp: disp, next_index: index }
+            }
+        }
+    }
+}
+
+machine fold_imm_strides(
+    code: @[|ab|::AlphaInst],
+    imm_dst: |ab|::AlphaReg,
+    folded_value: u64,
+    index: u64
+) -> FrameFoldStep
+    requires index <= code.length
+    ensures result.next_index >= index && result.next_index <= code.length
+    terminates by code.length - index {
+    transition index >= code.length {
+        true -> FrameFoldStep { disp: folded_value, next_index: index },
+        false -> {
+            let candidate: |ab|::AlphaInst = code[index];
+            transition {
+                candidate.kind == |ab|::INST_ADD && reg_eq(candidate.dst, imm_dst) && reg_is_num(candidate.src, ALPHA_STRIDE_REG) ->
+                    fold_imm_strides(code, imm_dst, folded_value +% ALPHA_WORD_BYTES, index + 1u64),
+                candidate.kind == |ab|::INST_SUB && reg_eq(candidate.dst, imm_dst) && reg_is_num(candidate.src, ALPHA_STRIDE_REG) ->
+                    fold_imm_strides(code, imm_dst, folded_value -% ALPHA_WORD_BYTES, index + 1u64),
+                _ -> FrameFoldStep { disp: folded_value, next_index: index }
+            }
+        }
+    }
+}
+
+machine set_frame_cache_slot(
+    cache: @mutable AlphaFrameCache,
+    reg: |ab|::AlphaReg,
+    disp: u64
+) {
+    match reg_is_num(reg, ALPHA_SCRATCH_REG) {
+        true -> {
+            cache.has_r3 = true;
+            cache.r3_disp = disp;
+        },
+        false ->
+            match reg_is_num(reg, ALPHA_ADDRESS_REG) {
+                true -> {
+                    cache.has_r8 = true;
+                    cache.r8_disp = disp;
+                },
+                false -> {}
+            }
+    };
+}
+
+// Single straight-line peephole pass matching `encoding.rs::peephole_pass`.
+// Returns the number of instructions written to `out`, or `out.length + 1` on overflow.
+public machine peephole_pass(
+    code: @[|ab|::AlphaInst],
+    out: @mutable [|ab|::AlphaInst]
+) -> u64 {
+    mutable cache: AlphaFrameCache = empty_frame_cache();
+    step(code, out, @mutable cache, 0u64, 0u64, false)
+
+    machine step(
+        src: @[|ab|::AlphaInst],
+        dst: @mutable [|ab|::AlphaInst],
+        frame_cache: @mutable AlphaFrameCache,
+        index: u64,
+        written: u64,
+        in_helper: bool8
+    ) -> u64
+        requires index <= src.length
+        terminates by src.length - index {
+        transition index >= src.length {
+            true -> written,
+            false -> {
+                let outcome: PeepholeStepOutcome = step_one(src, dst, frame_cache, index, written, in_helper);
+                step(src, dst, frame_cache, outcome.next_index, outcome.next_written, outcome.next_in_helper)
+            }
+        }
+    }
+
+    machine step_one(
+        src: @[|ab|::AlphaInst],
+        dst: @mutable [|ab|::AlphaInst],
+        frame_cache: @mutable AlphaFrameCache,
+        index: u64,
+        written: u64,
+        in_helper: bool8
+    ) -> PeepholeStepOutcome
+        requires index < src.length
+        ensures result.next_index > index && result.next_index <= src.length {
+        let inst: |ab|::AlphaInst = src[index];
+        transition {
+            inst.kind == |ab|::INST_LABEL -> {
+                frame_cache.has_r3 = false;
+                frame_cache.has_r8 = false;
+                let next_w: u64 = push_alpha_inst(dst, written, inst);
+                PeepholeStepOutcome {
+                    next_index: index + 1u64,
+                    next_written: next_w,
+                    next_in_helper: update_helper_region(inst.label_kind, in_helper)
+                }
+            },
+            inst.kind == |ab|::INST_JUMP && is_fallthrough_jump(inst.label_kind, inst.imm, src, index + 1u64) ->
+                PeepholeStepOutcome {
+                    next_index: index + 1u64,
+                    next_written: written,
+                    next_in_helper: in_helper
+                },
+            inst.kind == |ab|::INST_MOV && reg_eq(inst.dst, inst.src) ->
+                PeepholeStepOutcome {
+                    next_index: index + 1u64,
+                    next_written: written,
+                    next_in_helper: in_helper
+                },
+            _ -> step_rewrite(src, dst, frame_cache, inst, index, written, in_helper)
+        }
+    }
+
+    machine step_rewrite(
+        src: @[|ab|::AlphaInst],
+        dst: @mutable [|ab|::AlphaInst],
+        frame_cache: @mutable AlphaFrameCache,
+        inst: |ab|::AlphaInst,
+        index: u64,
+        written: u64,
+        in_helper: bool8
+    ) -> PeepholeStepOutcome
+        requires index < src.length
+        ensures result.next_index > index && result.next_index <= src.length {
+        transition inst.kind == |ab|::INST_IMM && !reg_is_num(inst.dst, ALPHA_FRAME_REG) && src.length >= 2u64 && index <= src.length - 2u64 {
+            true -> {
+                let next_inst: |ab|::AlphaInst = src[index + 1u64];
+                transition next_inst.kind == |ab|::INST_ADD && reg_eq(next_inst.dst, inst.dst) && reg_is_num(next_inst.src, ALPHA_FRAME_REG) {
+                    true -> step_frame_address(src, dst, frame_cache, inst, index, written, in_helper),
+                    false -> step_non_frame(src, dst, frame_cache, inst, index, written, in_helper)
+                }
+            },
+            false -> step_non_frame(src, dst, frame_cache, inst, index, written, in_helper)
+        }
+    }
+
+    machine step_frame_address(
+        src: @[|ab|::AlphaInst],
+        dst: @mutable [|ab|::AlphaInst],
+        frame_cache: @mutable AlphaFrameCache,
+        inst: |ab|::AlphaInst,
+        index: u64,
+        written: u64,
+        in_helper: bool8
+    ) -> PeepholeStepOutcome
+        requires index < src.length && src.length - index >= 2u64
+        ensures result.next_index > index && result.next_index <= src.length {
+        let initial_dst: |ab|::AlphaReg = inst.dst;
+        let start_next: u64 = index + 2u64;
+        let folded: FrameFoldStep = fold_frame_offsets(src, initial_dst, inst.imm, start_next, in_helper);
+        let disp: u64 = folded.disp;
+        let has_cached: bool8 = (reg_is_num(initial_dst, ALPHA_SCRATCH_REG) && frame_cache.has_r3) || (reg_is_num(initial_dst, ALPHA_ADDRESS_REG)
+            && frame_cache.has_r8);
+        let prev: u64 = match reg_is_num(initial_dst, ALPHA_SCRATCH_REG) {
+            true -> frame_cache.r3_disp,
+            false -> frame_cache.r8_disp
+        };
+        transition {
+            has_cached && disp == prev -> PeepholeStepOutcome {
+                    next_index: folded.next_index,
+                    next_written: written,
+                    next_in_helper: in_helper
+                },
+            has_cached && disp == (prev +% ALPHA_WORD_BYTES) -> {
+                set_frame_cache_slot(frame_cache, initial_dst, disp);
+                let next_w: u64 = push_alpha_inst(dst, written, |ab|::inst_reg2(|ab|::INST_ADD, initial_dst, |ab|::reg_fixed(ALPHA_STRIDE_REG)));
+                PeepholeStepOutcome {
+                    next_index: folded.next_index,
+                    next_written: next_w,
+                    next_in_helper: in_helper
+                }
+            },
+            has_cached && disp == (prev -% ALPHA_WORD_BYTES) -> {
+                set_frame_cache_slot(frame_cache, initial_dst, disp);
+                let next_w: u64 = push_alpha_inst(dst, written, |ab|::inst_reg2(|ab|::INST_SUB, initial_dst, |ab|::reg_fixed(ALPHA_STRIDE_REG)));
+                PeepholeStepOutcome {
+                    next_index: folded.next_index,
+                    next_written: next_w,
+                    next_in_helper: in_helper
+                }
+            },
+            _ -> {
+                let can_retarget: bool8 = is_scratch_or_staging(initial_dst) && folded.next_index < src.length && src[folded.next_index].kind == |ab|::INST_MOV
+                    && reg_eq(src[folded.next_index].src, initial_dst) && !reg_eq(src[folded.next_index].dst, initial_dst) && !reg_is_num(
+                    src[folded.next_index].dst,
+                    ALPHA_FRAME_REG
+                ) && is_dead_in_block(initial_dst, src, folded.next_index + 1u64, in_helper);
+                let final_dst: |ab|::AlphaReg = match can_retarget {
+                    true -> src[folded.next_index].dst,
+                    false -> initial_dst
+                };
+                let advance_to: u64 = match can_retarget {
+                    true -> folded.next_index + 1u64,
+                    false -> folded.next_index
+                };
+                let next_w: u64 = match disp == 0u64 {
+                    true -> push_alpha_inst(dst, written, |ab|::inst_reg2(|ab|::INST_MOV, final_dst, |ab|::reg_fixed(ALPHA_FRAME_REG))),
+                    false -> {
+                        let w1: u64 = push_alpha_inst(dst, written, |ab|::inst_reg_imm(|ab|::INST_IMM, final_dst, disp));
+                        push_alpha_inst(dst, w1, |ab|::inst_reg2(|ab|::INST_ADD, final_dst, |ab|::reg_fixed(ALPHA_FRAME_REG)))
+                    }
+                };
+                set_frame_cache_slot(frame_cache, final_dst, disp);
+                PeepholeStepOutcome {
+                    next_index: advance_to,
+                    next_written: next_w,
+                    next_in_helper: in_helper
+                }
+            }
+        }
+    }
+
+    machine step_non_frame(
+        src: @[|ab|::AlphaInst],
+        dst: @mutable [|ab|::AlphaInst],
+        frame_cache: @mutable AlphaFrameCache,
+        inst: |ab|::AlphaInst,
+        index: u64,
+        written: u64,
+        in_helper: bool8
+    ) -> PeepholeStepOutcome
+        requires index < src.length
+        ensures result.next_index > index && result.next_index <= src.length {
+        let imm_fold_ok: bool8 = inst.kind == |ab|::INST_IMM && !reg_is_num(inst.dst, ALPHA_FRAME_REG) && !reg_is_num(inst.dst, ALPHA_STRIDE_REG);
+        let imm_folded: FrameFoldStep = match imm_fold_ok {
+            true -> fold_imm_strides(src, inst.dst, inst.imm, index + 1u64),
+            false -> FrameFoldStep { disp: inst.imm, next_index: index + 1u64 }
+        };
+        transition imm_fold_ok && imm_folded.next_index > index + 1u64 {
+            true -> {
+                let folded_inst: |ab|::AlphaInst = |ab|::inst_reg_imm(|ab|::INST_IMM, inst.dst, imm_folded.disp);
+                update_frame_address_cache(folded_inst, frame_cache);
+                let next_w: u64 = push_alpha_inst(dst, written, folded_inst);
+                PeepholeStepOutcome {
+                    next_index: imm_folded.next_index,
+                    next_written: next_w,
+                    next_in_helper: in_helper
+                }
+            },
+            false -> step_ident_alu_fwd(src, dst, frame_cache, inst, index, written, in_helper)
+        }
+    }
+
+    machine step_ident_alu_fwd(
+        src: @[|ab|::AlphaInst],
+        dst: @mutable [|ab|::AlphaInst],
+        frame_cache: @mutable AlphaFrameCache,
+        inst: |ab|::AlphaInst,
+        index: u64,
+        written: u64,
+        in_helper: bool8
+    ) -> PeepholeStepOutcome
+        requires index < src.length
+        ensures result.next_index > index && result.next_index <= src.length {
+        transition inst.kind == |ab|::INST_IMM && is_scratch_or_staging(inst.dst) && src.length >= 2u64 && index <= src.length - 2u64 {
+            true -> {
+                let next_inst: |ab|::AlphaInst = src[index + 1u64];
+                transition is_dead_in_block(inst.dst, src, index + 2u64, in_helper) {
+                    true -> {
+                        let ident: FoldIdentityResult = try_fold_dead_scratch_identity(inst.dst, inst.imm, next_inst);
+                        transition ident.matched {
+                            true -> {
+                                frame_cache.has_r3 = frame_cache.has_r3 && !reg_is_num(inst.dst, ALPHA_SCRATCH_REG);
+                                frame_cache.has_r8 = frame_cache.has_r8 && !reg_is_num(inst.dst, ALPHA_ADDRESS_REG);
+                                let next_w: u64 = match ident.emits {
+                                    true -> {
+                                        update_frame_address_cache(ident.inst, frame_cache);
+                                        push_alpha_inst(dst, written, ident.inst)
+                                    },
+                                    false -> written
+                                };
+                                PeepholeStepOutcome {
+                                    next_index: index + 2u64,
+                                    next_written: next_w,
+                                    next_in_helper: in_helper
+                                }
+                            },
+                            false -> step_alu_and_fwd(src, dst, frame_cache, inst, index, written, in_helper)
+                        }
+                    },
+                    false -> step_alu_and_fwd(src, dst, frame_cache, inst, index, written, in_helper)
+                }
+            },
+            false -> step_alu_and_fwd(src, dst, frame_cache, inst, index, written, in_helper)
+        }
+    }
+
+    machine step_alu_and_fwd(
+        src: @[|ab|::AlphaInst],
+        dst: @mutable [|ab|::AlphaInst],
+        frame_cache: @mutable AlphaFrameCache,
+        inst: |ab|::AlphaInst,
+        index: u64,
+        written: u64,
+        in_helper: bool8
+    ) -> PeepholeStepOutcome
+        requires index < src.length
+        ensures result.next_index > index && result.next_index <= src.length {
+        transition src.length >= 3u64 && index <= src.length - 3u64 {
+            true -> {
+                let alu_fwd: ForwardAluResult = try_forward_dead_scratch_alu(inst, src[index + 1u64], src[index + 2u64], src, index + 3u64, in_helper);
+                transition alu_fwd.matched {
+                    true -> {
+                        update_frame_address_cache(alu_fwd.first_out, frame_cache);
+                        let w1: u64 = push_alpha_inst(dst, written, alu_fwd.first_out);
+                        let w2: u64 = match alu_fwd.has_second {
+                            true -> {
+                                update_frame_address_cache(alu_fwd.second_out, frame_cache);
+                                push_alpha_inst(dst, w1, alu_fwd.second_out)
+                            },
+                            false -> w1
+                        };
+                        PeepholeStepOutcome {
+                            next_index: index + 3u64,
+                            next_written: w2,
+                            next_in_helper: in_helper
+                        }
+                    },
+                    false -> step_simple_fwd(src, dst, frame_cache, inst, index, written, in_helper)
+                }
+            },
+            false -> step_simple_fwd(src, dst, frame_cache, inst, index, written, in_helper)
+        }
+    }
+
+    machine step_simple_fwd(
+        src: @[|ab|::AlphaInst],
+        dst: @mutable [|ab|::AlphaInst],
+        frame_cache: @mutable AlphaFrameCache,
+        inst: |ab|::AlphaInst,
+        index: u64,
+        written: u64,
+        in_helper: bool8
+    ) -> PeepholeStepOutcome
+        requires index < src.length
+        ensures result.next_index > index && result.next_index <= src.length {
+        transition src.length >= 2u64 && index <= src.length - 2u64 {
+            true -> {
+                let next_inst: |ab|::AlphaInst = src[index + 1u64];
+                transition next_inst.kind == |ab|::INST_MOV && is_scratch_or_staging(next_inst.src) && !reg_eq(next_inst.dst, next_inst.src) && is_dead_in_block(
+                        next_inst.src,
+                        src,
+                        index + 2u64,
+                        in_helper
+                    ) {
+                    true -> {
+                        let fwd: OptAlphaInst = forward_dead_scratch(inst, next_inst.src, next_inst.dst);
+                        transition fwd.has {
+                            true -> {
+                                let next_w: u64 = match fwd.inst.kind == |ab|::INST_MOV && reg_eq(fwd.inst.dst, fwd.inst.src) {
+                                    true -> written,
+                                    false -> {
+                                        update_frame_address_cache(fwd.inst, frame_cache);
+                                        push_alpha_inst(dst, written, fwd.inst)
+                                    }
+                                };
+                                PeepholeStepOutcome {
+                                    next_index: index + 2u64,
+                                    next_written: next_w,
+                                    next_in_helper: in_helper
+                                }
+                            },
+                            false -> {
+                                update_frame_address_cache(inst, frame_cache);
+                                let next_w: u64 = push_alpha_inst(dst, written, inst);
+                                PeepholeStepOutcome {
+                                    next_index: index + 1u64,
+                                    next_written: next_w,
+                                    next_in_helper: in_helper
+                                }
+                            }
+                        }
+                    },
+                    false -> {
+                        update_frame_address_cache(inst, frame_cache);
+                        let next_w: u64 = push_alpha_inst(dst, written, inst);
+                        PeepholeStepOutcome {
+                            next_index: index + 1u64,
+                            next_written: next_w,
+                            next_in_helper: in_helper
+                        }
+                    }
+                }
+            },
+            false -> {
+                update_frame_address_cache(inst, frame_cache);
+                let next_w: u64 = push_alpha_inst(dst, written, inst);
+                PeepholeStepOutcome {
+                    next_index: index + 1u64,
+                    next_written: next_w,
+                    next_in_helper: in_helper
+                }
+            }
+        }
+    }
+}
+
+// Mirrors Rust `encoding.rs::Tape::compact_code` using caller-owned scratch slices
+// (zero fixed-capacity arrays or hash maps).
+public machine compact_code(
+    input: @[|ab|::AlphaInst],
+    pass1_buf: @mutable [|ab|::AlphaInst],
+    const_vals_buf: @mutable [u64],
+    pool_vals_buf: @mutable [u64],
+    pool_regs_buf: @mutable [u8],
+    startup_out: @mutable [|ab|::AlphaInst],
+    compacted_out: @mutable [|ab|::AlphaInst]
+) -> AlphaCompactResult {
+    let pass1_len: u64 = peephole_pass(input, pass1_buf);
+    transition pass1_len > pass1_buf.length {
+        true -> AlphaCompactResult { ok: false, startup_len: 0u64, code_len: 0u64 },
+        false -> {
+            mutable used_pool: [bool8; 96];
+            mark_used_pool_regs(@pass1_buf[..pass1_len], @mutable used_pool[..], 0u64);
+            let imm_count: u64 = collect_imms(@pass1_buf[..pass1_len], const_vals_buf, 0u64, 0u64);
+            let startup_len: u64 = build_pool(@const_vals_buf[..imm_count], @used_pool[..], pool_vals_buf, pool_regs_buf, startup_out);
+            let pool_len: u64 = match pool_vals_buf.length > 0u64 && pool_regs_buf.length > 0u64 && startup_len < pool_vals_buf.length && startup_len < pool_regs_buf.length {
+                true -> startup_len + 1u64,
+                false -> 0u64
+            };
+            let code_len: u64 = rewrite_with_pool(
+                @pass1_buf[..pass1_len],
+                @pool_vals_buf[..pool_len],
+                @pool_regs_buf[..pool_len],
+                compacted_out,
+                0u64,
+                0u64,
+                false
+            );
+            AlphaCompactResult { ok: true, startup_len: startup_len, code_len: code_len }
+        }
+    }
+
+    machine mark_used_pool_regs(
+        code: @[|ab|::AlphaInst],
+        used: @mutable [bool8],
+        index: u64
+    )
+        requires index <= code.length && used.length == 96u64
+        terminates by code.length - index {
+        transition index < code.length {
+            false -> {},
+            true -> {
+                let inst: |ab|::AlphaInst = code[index];
+                mark_one(used, inst.dst);
+                mark_one(used, inst.src);
+                mark_used_pool_regs(code, used, index + 1u64)
+            }
+        }
+    }
+
+    machine mark_one(
+        used: @mutable [bool8],
+        reg: |ab|::AlphaReg
+    )
+        requires used.length == 96u64 {
+        match !reg.is_value && reg.reg_num >= ALPHA_FIRST_CONSTANT_POOL && reg.reg_num < ALPHA_FIRST_STAGING {
+            true -> {
+                used[(reg.reg_num - ALPHA_FIRST_CONSTANT_POOL) as u64] = true;
+            },
+            false -> {}
+        };
+    }
+
+    machine collect_imms(
+        code: @[|ab|::AlphaInst],
+        vals: @mutable [u64],
+        index: u64,
+        count: u64
+    ) -> u64
+        requires index <= code.length && count <= vals.length
+        ensures result <= vals.length
+        terminates by code.length - index {
+        transition index < code.length {
+            false -> count,
+            true -> {
+                let inst: |ab|::AlphaInst = code[index];
+                let next_count: u64 = match inst.kind == |ab|::INST_IMM && inst.imm != ALPHA_WORD_BYTES && count < vals.length {
+                    true -> {
+                        vals[count] = inst.imm;
+                        count + 1u64
+                    },
+                    false -> count
+                };
+                collect_imms(code, vals, index + 1u64, next_count)
+            }
+        }
+    }
+
+    machine count_occurrences(
+        vals: @[u64],
+        needle: u64,
+        index: u64,
+        acc: u64
+    ) -> u64
+        requires index <= vals.length && acc <= index
+        ensures result <= vals.length
+        terminates by vals.length - index {
+        transition index < vals.length {
+            false -> acc,
+            true -> {
+                let next_acc: u64 = match vals[index] == needle {
+                    true -> acc + 1u64,
+                    false -> acc
+                };
+                count_occurrences(vals, needle, index + 1u64, next_acc)
+            }
+        }
+    }
+
+    machine already_in_pool(
+        pool_vals: @[u64],
+        pool_len: u64,
+        needle: u64,
+        index: u64
+    ) -> bool8
+        requires pool_len <= pool_vals.length && index <= pool_len
+        terminates by pool_len - index {
+        transition index < pool_len {
+            false -> false,
+            true ->
+                match pool_vals[index] == needle {
+                    true -> true,
+                    false -> already_in_pool(pool_vals, pool_len, needle, index + 1u64)
+                }
+        }
+    }
+
+    machine find_best_const(
+        vals: @[u64],
+        pool_vals: @[u64],
+        pool_len: u64,
+        index: u64,
+        best_count: u64,
+        best_bits: u64
+    ) -> AlphaConstRank
+        requires pool_len <= pool_vals.length && index <= vals.length
+        terminates by vals.length - index {
+        transition index < vals.length {
+            false -> AlphaConstRank { count: best_count, bits: best_bits },
+            true -> {
+                let bits: u64 = vals[index];
+                let skip: bool8 = already_in_pool(pool_vals, pool_len, bits, 0u64);
+                let occ: u64 = match skip {
+                    true -> 0u64,
+                    false -> count_occurrences(vals, bits, 0u64, 0u64)
+                };
+                let better: bool8 = occ >= 2u64 && (occ > best_count || (occ == best_count && bits < best_bits));
+                match better {
+                    true -> find_best_const(vals, pool_vals, pool_len, index + 1u64, occ, bits),
+                    false -> find_best_const(vals, pool_vals, pool_len, index + 1u64, best_count, best_bits)
+                }
+            }
+        }
+    }
+
+    machine find_next_free_pool_reg(
+        used: @[bool8],
+        slot: u64
+    ) -> u64
+        requires used.length == 96u64 && slot <= 96u64
+        ensures result >= slot && result <= 96u64
+        terminates by 96u64 - slot {
+        transition slot < 96u64 {
+            false -> 96u64,
+            true ->
+                match !used[slot] {
+                    true -> slot,
+                    false -> find_next_free_pool_reg(used, slot + 1u64)
+                }
+        }
+    }
+
+    machine build_pool(
+        vals: @[u64],
+        used: @[bool8],
+        pool_vals: @mutable [u64],
+        pool_regs: @mutable [u8],
+        startup: @mutable [|ab|::AlphaInst]
+    ) -> u64
+        requires used.length == 96u64 {
+        transition pool_vals.length == 0u64 || pool_regs.length == 0u64 {
+            true -> 0u64,
+            false -> {
+                pool_vals[0u64] = ALPHA_WORD_BYTES;
+                pool_regs[0u64] = ALPHA_STRIDE_REG;
+                fill_pool(vals, used, pool_vals, pool_regs, startup, 0u64, 1u64, 0u64)
+            }
+        }
+    }
+
+    machine fill_pool(
+        vals: @[u64],
+        used: @[bool8],
+        pool_vals: @mutable [u64],
+        pool_regs: @mutable [u8],
+        startup: @mutable [|ab|::AlphaInst],
+        next_slot: u64,
+        pool_len: u64,
+        startup_len: u64
+    ) -> u64
+        requires used.length == 96u64 && next_slot <= 96u64 && pool_len <= pool_vals.length && pool_len <= pool_regs.length
+        terminates by 96u64 - next_slot {
+        let free_slot: u64 = find_next_free_pool_reg(used, next_slot);
+        transition free_slot >= 96u64 || pool_len >= pool_vals.length || pool_len >= pool_regs.length || startup_len >= startup.length {
+            true -> startup_len,
+            false -> {
+                let best: AlphaConstRank = find_best_const(vals, @pool_vals[..pool_len], pool_len, 0u64, 0u64, 0u64);
+                transition best.count < 2u64 {
+                    true -> startup_len,
+                    false -> {
+                        let reg_num: u8 = ((ALPHA_FIRST_CONSTANT_POOL as u64) + free_slot) as u8;
+                        pool_vals[pool_len] = best.bits;
+                        pool_regs[pool_len] = reg_num;
+                        startup[startup_len] = |ab|::inst_reg_imm(|ab|::INST_IMM, |ab|::reg_fixed(reg_num), best.bits);
+                        fill_pool(vals, used, pool_vals, pool_regs, startup, free_slot + 1u64, pool_len + 1u64, startup_len + 1u64)
+                    }
+                }
+            }
+        }
+    }
+
+    machine lookup_pool_reg(
+        pool_vals: @[u64],
+        pool_regs: @[u8],
+        bits: u64,
+        index: u64
+    ) -> u8
+        requires pool_vals.length == pool_regs.length && index <= pool_vals.length
+        terminates by pool_vals.length - index {
+        transition index < pool_vals.length {
+            false -> 255u8,
+            true ->
+                match pool_vals[index] == bits {
+                    true -> pool_regs[index],
+                    false -> lookup_pool_reg(pool_vals, pool_regs, bits, index + 1u64)
+                }
+        }
+    }
+
+    machine rewrite_with_pool(
+        code: @[|ab|::AlphaInst],
+        pool_vals: @[u64],
+        pool_regs: @[u8],
+        out: @mutable [|ab|::AlphaInst],
+        index: u64,
+        written: u64,
+        in_helper: bool8
+    ) -> u64
+        requires pool_vals.length == pool_regs.length && index <= code.length
+        terminates by code.length - index {
+        transition index >= code.length {
+            true -> written,
+            false -> {
+                let inst: |ab|::AlphaInst = code[index];
+                transition {
+                    inst.kind == |ab|::INST_LABEL -> {
+                        let next_w: u64 = push_alpha_inst(out, written, inst);
+                        rewrite_with_pool(code, pool_vals, pool_regs, out, index + 1u64, next_w, update_helper_region(inst.label_kind, in_helper))
+                    },
+                    inst.kind == |ab|::INST_JUMP && is_fallthrough_jump(inst.label_kind, inst.imm, code, index + 1u64) ->
+                        rewrite_with_pool(code, pool_vals, pool_regs, out, index + 1u64, written, in_helper),
+                    inst.kind == |ab|::INST_MOV && reg_eq(inst.dst, inst.src) ->
+                        rewrite_with_pool(code, pool_vals, pool_regs, out, index + 1u64, written, in_helper),
+                    inst.kind == |ab|::INST_IMM -> {
+                        let const_num: u8 = lookup_pool_reg(pool_vals, pool_regs, inst.imm, 0u64);
+                        transition const_num == 255u8 {
+                            true -> {
+                                let next_w: u64 = push_alpha_inst(out, written, inst);
+                                rewrite_with_pool(code, pool_vals, pool_regs, out, index + 1u64, next_w, in_helper)
+                            },
+                            false -> {
+                                let const_reg: |ab|::AlphaReg = |ab|::reg_fixed(const_num);
+                                let can_fold: bool8 = is_scratch_or_staging(inst.dst) && index + 1u64 < code.length && (code[index + 1u64].kind == |ab|::INST_HALT
+                                    || is_dead_in_block(inst.dst, code, index + 2u64, in_helper));
+                                let folded: OptAlphaInst = match can_fold {
+                                    true -> fold_constant_operand(code[index + 1u64], inst.dst, const_reg),
+                                    false -> OptAlphaInst { has: false, inst: |ab|::inst_op0(0u8) }
+                                };
+                                transition folded.has {
+                                    true -> {
+                                        let next_w: u64 = push_alpha_inst(out, written, folded.inst);
+                                        rewrite_with_pool(code, pool_vals, pool_regs, out, index + 2u64, next_w, in_helper)
+                                    },
+                                    false -> {
+                                        let next_w: u64 = match reg_eq(inst.dst, const_reg) {
+                                            true -> written,
+                                            false -> push_alpha_inst(out, written, |ab|::inst_reg2(|ab|::INST_MOV, inst.dst, const_reg))
+                                        };
+                                        rewrite_with_pool(code, pool_vals, pool_regs, out, index + 1u64, next_w, in_helper)
+                                    }
+                                }
+                            }
+                        }
+                    },
+                    _ -> {
+                        let next_w: u64 = push_alpha_inst(out, written, inst);
+                        rewrite_with_pool(code, pool_vals, pool_regs, out, index + 1u64, next_w, in_helper)
                     }
                 }
             }

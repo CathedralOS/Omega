@@ -1,0 +1,1079 @@
+// Independent contract fact extraction for `FactTransportAccounting`.
+// Mirrors `source-rust/subsystems/compiler/psi-to-code/verification/published-objects/src/fact_transport/facts/contracts.rs`.
+//
+// Derives entry parameter bounds, return bounds, and canonicalized parameter
+// orderings directly from flat arena-indexed proposition/term records without
+// calling any compiler producer, using zero fixed-capacity arrays or hash maps.
+
+public const ORDER_EMPTY: u8 = 0u8;
+public const ORDER_LESS: u8 = 1u8;
+public const ORDER_EQUAL: u8 = 2u8;
+public const ORDER_LESS_OR_EQUAL: u8 = 3u8;
+public const ORDER_GREATER: u8 = 4u8;
+public const ORDER_NOT_EQUAL: u8 = 5u8;
+public const ORDER_GREATER_OR_EQUAL: u8 = 6u8;
+public const ORDER_ALL: u8 = 7u8;
+
+public const SCALAR_CLASS_OTHER: u8 = 0u8;
+public const SCALAR_CLASS_INTEGER: u8 = 1u8;
+public const SCALAR_CLASS_BOOLEAN: u8 = 2u8;
+
+public const TERM_OTHER: u8 = 0u8;
+public const TERM_SCALAR_VALUE: u8 = 1u8;
+public const TERM_SCALAR_INTEGER: u8 = 2u8;
+public const TERM_SCALAR_BOOLEAN: u8 = 3u8;
+public const TERM_SCALAR_INTEGER_WIDEN: u8 = 4u8;
+public const TERM_SCALAR_BOOLEAN_NOT: u8 = 5u8;
+public const TERM_SCALAR_INT_LESS_THAN: u8 = 6u8;
+public const TERM_SCALAR_INT_LESS_OR_EQUAL: u8 = 7u8;
+public const TERM_SCALAR_INT_EQUAL: u8 = 8u8;
+public const TERM_MATH_VALUE: u8 = 9u8;
+public const TERM_MATH_LITERAL: u8 = 10u8;
+public const TERM_MATH_EMBED: u8 = 11u8;
+
+public const PROP_OTHER: u8 = 0u8;
+public const PROP_CONJUNCTION: u8 = 1u8;
+public const PROP_EQUAL: u8 = 2u8;
+public const PROP_LESS_THAN: u8 = 3u8;
+public const PROP_LESS_OR_EQUAL: u8 = 4u8;
+public const PROP_MATH_EQUAL: u8 = 5u8;
+public const PROP_MATH_LESS_THAN: u8 = 6u8;
+public const PROP_MATH_LESS_OR_EQUAL: u8 = 7u8;
+
+const I128_MIN_HI: i64 = -9223372036854775807i64 - 1i64;
+const I128_MAX_HI: i64 = 9223372036854775807i64;
+const U64_MAX_VALUE: u64 = 18446744073709551615u64;
+
+public data ContractRange128 [copy] {
+    min_hi: i64;
+    min_lo: u64;
+    max_hi: i64;
+    max_lo: u64;
+}
+
+public data ContractParameterDecl [copy] {
+    value_id: u64;
+    scalar_class: u8;
+    is_signed: bool8;
+    bit_width: u16;
+}
+
+public data ContractTermNode [copy] {
+    kind: u8;
+    value_id: u64;
+    int_hi: i64;
+    int_lo: u64;
+    int_fits_i128: bool8;
+    bool_flag: bool8;
+    left_index: u64;
+    right_index: u64;
+}
+
+public data ContractPropositionNode [copy] {
+    kind: u8;
+    left_index: u64;
+    right_index: u64;
+    children_start: u64;
+    children_len: u64;
+}
+
+public data ExpectedParameterRange [copy] {
+    value_id: u64;
+    range: ContractRange128;
+}
+
+public data ExpectedParameterOrder [copy] {
+    first_value_id: u64;
+    second_value_id: u64;
+    order: u8;
+}
+
+public data ExpectedMachineFactsResult [copy] {
+    ok: bool8;
+    parameter_count: u64;
+    order_count: u64;
+    has_return_range: bool8;
+    return_range: ContractRange128;
+}
+
+data ContractOperand [copy] {
+    kind: u8;
+    value_id: u64;
+    const_hi: i64;
+    const_lo: u64;
+}
+
+const OPERAND_NONE: u8 = 0u8;
+const OPERAND_VALUE: u8 = 1u8;
+const OPERAND_CONST: u8 = 2u8;
+
+public data OptionalRange [copy] {
+    present: bool8;
+    range: ContractRange128;
+}
+
+public data ContractBoundSlot [copy] {
+    value_id: u64;
+    present: bool8;
+    range: ContractRange128;
+}
+
+public machine zero_contract_range(
+) -> ContractRange128 {
+    ContractRange128 { min_hi: 0i64, min_lo: 0u64, max_hi: 0i64, max_lo: 0u64 }
+}
+
+public machine contract_i128_less(
+    left_hi: i64,
+    left_lo: u64,
+    right_hi: i64,
+    right_lo: u64
+) -> bool8 {
+    left_hi < right_hi || (left_hi == right_hi && left_lo < right_lo)
+}
+
+public machine contract_i128_eq(
+    left_hi: i64,
+    left_lo: u64,
+    right_hi: i64,
+    right_lo: u64
+) -> bool8 {
+    left_hi == right_hi && left_lo == right_lo
+}
+
+public machine contract_range_is_singleton(
+    range: ContractRange128
+) -> bool8 {
+    range.min_hi == range.max_hi && range.min_lo == range.max_lo
+}
+
+public machine order_reversed(
+    order: u8
+) -> u8 {
+    let less_bit: u8 = match (order & ORDER_GREATER) != 0u8 {
+        true -> ORDER_LESS,
+        false -> 0u8
+    };
+    let equal_bit: u8 = order & ORDER_EQUAL;
+    let greater_bit: u8 = match (order & ORDER_LESS) != 0u8 {
+        true -> ORDER_GREATER,
+        false -> 0u8
+    };
+    less_bit | equal_bit | greater_bit
+}
+
+public machine order_negated(
+    order: u8
+) -> u8 {
+    ORDER_ALL ^ (order & ORDER_ALL)
+}
+
+public machine order_intersect(
+    left: u8,
+    right: u8
+) -> u8 {
+    left & right & ORDER_ALL
+}
+
+machine contract_i128_sub_one(
+    value_hi: i64,
+    value_lo: u64
+) -> OptionalRange {
+    transition value_hi == I128_MIN_HI && value_lo == 0u64 {
+        true -> OptionalRange { present: false, range: zero_contract_range() },
+        false -> {
+            let next_hi: i64 = match value_lo == 0u64 {
+                true -> value_hi - 1i64,
+                false -> value_hi
+            };
+            let next_lo: u64 = match value_lo == 0u64 {
+                true -> U64_MAX_VALUE,
+                false -> value_lo - 1u64
+            };
+            OptionalRange {
+                present: true,
+                range: ContractRange128 {
+                    min_hi: I128_MIN_HI,
+                    min_lo: 0u64,
+                    max_hi: next_hi,
+                    max_lo: next_lo
+                }
+            }
+        }
+    }
+}
+
+machine contract_i128_add_one(
+    value_hi: i64,
+    value_lo: u64
+) -> OptionalRange {
+    transition value_hi == I128_MAX_HI && value_lo == U64_MAX_VALUE {
+        true -> OptionalRange { present: false, range: zero_contract_range() },
+        false -> {
+            let next_hi: i64 = match value_lo == U64_MAX_VALUE {
+                true -> value_hi + 1i64,
+                false -> value_hi
+            };
+            let next_lo: u64 = match value_lo == U64_MAX_VALUE {
+                true -> 0u64,
+                false -> value_lo + 1u64
+            };
+            OptionalRange {
+                present: true,
+                range: ContractRange128 {
+                    min_hi: next_hi,
+                    min_lo: next_lo,
+                    max_hi: I128_MAX_HI,
+                    max_lo: U64_MAX_VALUE
+                }
+            }
+        }
+    }
+}
+
+machine contract_range_intersect(
+    left: ContractRange128,
+    right: ContractRange128
+) -> OptionalRange {
+    let min_use_right: bool8 = contract_i128_less(left.min_hi, left.min_lo, right.min_hi, right.min_lo);
+    let min_hi: i64 = match min_use_right {
+        true -> right.min_hi,
+        false -> left.min_hi
+    };
+    let min_lo: u64 = match min_use_right {
+        true -> right.min_lo,
+        false -> left.min_lo
+    };
+    let max_use_right: bool8 = contract_i128_less(right.max_hi, right.max_lo, left.max_hi, left.max_lo);
+    let max_hi: i64 = match max_use_right {
+        true -> right.max_hi,
+        false -> left.max_hi
+    };
+    let max_lo: u64 = match max_use_right {
+        true -> right.max_lo,
+        false -> left.max_lo
+    };
+    transition contract_i128_less(max_hi, max_lo, min_hi, min_lo) {
+        true -> OptionalRange { present: false, range: zero_contract_range() },
+        false -> OptionalRange {
+                present: true,
+                range: ContractRange128 {
+                    min_hi: min_hi,
+                    min_lo: min_lo,
+                    max_hi: max_hi,
+                    max_lo: max_lo
+                }
+            }
+    }
+}
+
+public machine carrier_range_from_scalar(
+    scalar_class: u8,
+    is_signed: bool8,
+    bit_width: u16
+) -> OptionalRange {
+    transition {
+        scalar_class == SCALAR_CLASS_BOOLEAN ->
+            OptionalRange {
+                present: true,
+                range: ContractRange128 { min_hi: 0i64, min_lo: 0u64, max_hi: 0i64, max_lo: 1u64 }
+            },
+        scalar_class == SCALAR_CLASS_INTEGER && bit_width >= 1u16 && bit_width <= 128u16 -> integer_carrier_range(is_signed, bit_width),
+        _ -> OptionalRange { present: false, range: zero_contract_range() }
+    }
+
+    machine integer_carrier_range(
+        signed: bool8,
+        bits: u16
+    ) -> OptionalRange
+        requires bits >= 1u16 && bits <= 128u16 {
+        transition {
+            signed && bits == 128u16 ->
+                OptionalRange {
+                    present: true,
+                    range: ContractRange128 {
+                        min_hi: I128_MIN_HI,
+                        min_lo: 0u64,
+                        max_hi: I128_MAX_HI,
+                        max_lo: U64_MAX_VALUE
+                    }
+                },
+            signed && bits > 64u16 -> {
+                let hi_bits: u64 = (bits - 65u16) as u64;
+                let max_hi: i64 = ((1u64 << hi_bits) - 1u64) as i64;
+                let min_hi: i64 = -1i64 - max_hi;
+                OptionalRange {
+                    present: true,
+                    range: ContractRange128 {
+                        min_hi: min_hi,
+                        min_lo: 0u64,
+                        max_hi: max_hi,
+                        max_lo: U64_MAX_VALUE
+                    }
+                }
+            },
+            signed && bits == 64u16 ->
+                OptionalRange {
+                    present: true,
+                    range: ContractRange128 {
+                        min_hi: -1i64,
+                        min_lo: 9223372036854775808u64,
+                        max_hi: 0i64,
+                        max_lo: 9223372036854775807u64
+                    }
+                },
+            signed -> {
+                let shift: u64 = (bits - 1u16) as u64;
+                let max_lo: u64 = (1u64 << shift) - 1u64;
+                let min_lo: u64 = (U64_MAX_VALUE - max_lo);
+                OptionalRange {
+                    present: true,
+                    range: ContractRange128 { min_hi: -1i64, min_lo: min_lo, max_hi: 0i64, max_lo: max_lo }
+                }
+            },
+            !signed && bits >= 128u16 -> OptionalRange { present: false, range: zero_contract_range() },
+            !signed && bits > 64u16 -> {
+                let hi_bits: u64 = (bits - 64u16) as u64;
+                let max_hi: i64 = ((1u64 << hi_bits) - 1u64) as i64;
+                OptionalRange {
+                    present: true,
+                    range: ContractRange128 {
+                        min_hi: 0i64,
+                        min_lo: 0u64,
+                        max_hi: max_hi,
+                        max_lo: U64_MAX_VALUE
+                    }
+                }
+            },
+            !signed && bits == 64u16 ->
+                OptionalRange {
+                    present: true,
+                    range: ContractRange128 {
+                        min_hi: 0i64,
+                        min_lo: 0u64,
+                        max_hi: 0i64,
+                        max_lo: U64_MAX_VALUE
+                    }
+                },
+            _ -> {
+                let max_lo: u64 = (1u64 << (bits as u64)) - 1u64;
+                OptionalRange {
+                    present: true,
+                    range: ContractRange128 { min_hi: 0i64, min_lo: 0u64, max_hi: 0i64, max_lo: max_lo }
+                }
+            }
+        }
+    }
+}
+
+machine resolve_scalar_operand(
+    terms: @[ContractTermNode],
+    index: u64,
+    fuel: u64
+) -> ContractOperand
+    terminates by fuel {
+    transition fuel == 0u64 || index >= terms.length {
+        true -> ContractOperand {
+                kind: OPERAND_NONE,
+                value_id: 0u64,
+                const_hi: 0i64,
+                const_lo: 0u64
+            },
+        false -> {
+            let node: ContractTermNode = terms[index];
+            transition {
+                node.kind == TERM_SCALAR_VALUE -> ContractOperand {
+                        kind: OPERAND_VALUE,
+                        value_id: node.value_id,
+                        const_hi: 0i64,
+                        const_lo: 0u64
+                    },
+                node.kind == TERM_SCALAR_INTEGER && node.int_fits_i128 ->
+                    ContractOperand {
+                        kind: OPERAND_CONST,
+                        value_id: 0u64,
+                        const_hi: node.int_hi,
+                        const_lo: node.int_lo
+                    },
+                node.kind == TERM_SCALAR_BOOLEAN ->
+                    ContractOperand {
+                        kind: OPERAND_CONST,
+                        value_id: 0u64,
+                        const_hi: 0i64,
+                        const_lo: match node.bool_flag {
+                            true -> 1u64,
+                            false -> 0u64
+                        }
+                    },
+                node.kind == TERM_SCALAR_INTEGER_WIDEN -> resolve_scalar_operand(terms, node.left_index, fuel - 1u64),
+                _ -> ContractOperand {
+                        kind: OPERAND_NONE,
+                        value_id: 0u64,
+                        const_hi: 0i64,
+                        const_lo: 0u64
+                    }
+            }
+        }
+    }
+}
+
+machine resolve_math_operand(
+    terms: @[ContractTermNode],
+    index: u64,
+    fuel: u64
+) -> ContractOperand
+    terminates by fuel {
+    transition fuel == 0u64 || index >= terms.length {
+        true -> ContractOperand {
+                kind: OPERAND_NONE,
+                value_id: 0u64,
+                const_hi: 0i64,
+                const_lo: 0u64
+            },
+        false -> {
+            let node: ContractTermNode = terms[index];
+            transition {
+                node.kind == TERM_MATH_VALUE -> ContractOperand {
+                        kind: OPERAND_VALUE,
+                        value_id: node.value_id,
+                        const_hi: 0i64,
+                        const_lo: 0u64
+                    },
+                node.kind == TERM_MATH_LITERAL && node.int_fits_i128 ->
+                    ContractOperand {
+                        kind: OPERAND_CONST,
+                        value_id: 0u64,
+                        const_hi: node.int_hi,
+                        const_lo: node.int_lo
+                    },
+                node.kind == TERM_MATH_EMBED -> resolve_scalar_operand(terms, node.left_index, fuel - 1u64),
+                _ -> ContractOperand {
+                        kind: OPERAND_NONE,
+                        value_id: 0u64,
+                        const_hi: 0i64,
+                        const_lo: 0u64
+                    }
+            }
+        }
+    }
+}
+
+machine find_bound_slot(
+    bounds: @[ContractBoundSlot],
+    bound_count: u64,
+    value_id: u64,
+    lo: u64,
+    hi: u64
+) -> u64
+    requires bound_count <= bounds.length && lo <= hi && hi <= bound_count
+    ensures result <= bound_count
+    terminates by hi - lo {
+    transition lo < hi {
+        false -> bound_count,
+        true -> {
+            let mid: u64 = lo + (hi - lo) / 2u64;
+            match bounds[mid].value_id == value_id {
+                true -> mid,
+                false ->
+                    match bounds[mid].value_id < value_id {
+                        true -> find_bound_slot(bounds, bound_count, value_id, mid + 1u64, hi),
+                        false -> find_bound_slot(bounds, bound_count, value_id, lo, mid)
+                    }
+            }
+        }
+    }
+}
+
+machine insert_bound_slots_sorted(
+    slots: @mutable [ContractBoundSlot],
+    count: u64,
+    value_id: u64,
+    range: ContractRange128
+) -> u64
+    requires count < slots.length
+    ensures result == count + 1u64 {
+    shift_right(slots, count, value_id, range)
+
+    machine shift_right(
+        buf: @mutable [ContractBoundSlot],
+        pos: u64,
+        vid: u64,
+        rng: ContractRange128
+    ) -> u64
+        requires pos < buf.length
+        ensures result == pos + 1u64
+        terminates by pos {
+        transition pos == 0u64 || buf[pos - 1u64].value_id <= vid {
+            true -> {
+                buf[pos] = ContractBoundSlot { value_id: vid, present: true, range: rng };
+                pos + 1u64
+            },
+            false -> {
+                let prev: ContractBoundSlot = buf[pos - 1u64];
+                buf[pos] = prev;
+                let _prev_pos: u64 = shift_right(buf, pos - 1u64, vid, rng);
+                pos + 1u64
+            }
+        }
+    }
+}
+
+machine populate_parameter_bounds(
+    params: @[ContractParameterDecl],
+    index: u64,
+    slots: @mutable [ContractBoundSlot],
+    written: u64
+) -> u64
+    requires index <= params.length && written <= slots.length
+    ensures result <= slots.length
+    terminates by params.length - index {
+    transition index >= params.length {
+        true -> written,
+        false -> {
+            let param: ContractParameterDecl = params[index];
+            let carrier: OptionalRange = carrier_range_from_scalar(param.scalar_class, param.is_signed, param.bit_width);
+            transition carrier.present && written < slots.length {
+                true -> {
+                    let next_w: u64 = insert_bound_slots_sorted(slots, written, param.value_id, carrier.range);
+                    populate_parameter_bounds(params, index + 1u64, slots, next_w)
+                },
+                false -> populate_parameter_bounds(params, index + 1u64, slots, written)
+            }
+        }
+    }
+}
+
+machine apply_comparison(
+    left: ContractOperand,
+    right: ContractOperand,
+    order: u8,
+    bounds: @mutable [ContractBoundSlot],
+    bound_count: u64,
+    orders_out: @mutable [ExpectedParameterOrder],
+    order_count: u64
+) -> u64
+    requires bound_count <= bounds.length && order_count <= orders_out.length
+    ensures result <= orders_out.length {
+    transition {
+        left.kind == OPERAND_VALUE && right.kind == OPERAND_VALUE -> {
+            let left_id: u64 = left.value_id;
+            let right_id: u64 = right.value_id;
+            let has_left: bool8 = find_bound_slot(@bounds[..], bound_count, left_id, 0u64, bound_count) < bound_count;
+            let has_right: bool8 = find_bound_slot(@bounds[..], bound_count, right_id, 0u64, bound_count) < bound_count;
+            transition left_id != right_id && has_left && has_right && order_count < orders_out.length {
+                true -> {
+                    let first_id: u64 = match left_id <= right_id {
+                        true -> left_id,
+                        false -> right_id
+                    };
+                    let second_id: u64 = match left_id <= right_id {
+                        true -> right_id,
+                        false -> left_id
+                    };
+                    let canonical_order: u8 = match left_id <= right_id {
+                        true -> order & ORDER_ALL,
+                        false -> order_reversed(order)
+                    };
+                    orders_out[order_count] = ExpectedParameterOrder {
+                        first_value_id: first_id,
+                        second_value_id: second_id,
+                        order: canonical_order
+                    };
+                    order_count + 1u64
+                },
+                false -> order_count
+            }
+        },
+        left.kind == OPERAND_VALUE && right.kind == OPERAND_CONST -> {
+            narrow_bound(left.value_id, right.const_hi, right.const_lo, order, bounds, bound_count);
+            order_count
+        },
+        left.kind == OPERAND_CONST && right.kind == OPERAND_VALUE -> {
+            narrow_bound(right.value_id, left.const_hi, left.const_lo, order_reversed(order), bounds, bound_count);
+            order_count
+        },
+        _ -> order_count
+    }
+
+    machine narrow_bound(
+        target_id: u64,
+        const_hi: i64,
+        const_lo: u64,
+        resolved_order: u8,
+        slots: @mutable [ContractBoundSlot],
+        slot_count: u64
+    )
+        requires slot_count <= slots.length {
+        let narrowed: OptionalRange = match {
+            resolved_order == ORDER_LESS -> contract_i128_sub_one(const_hi, const_lo),
+            resolved_order == ORDER_LESS_OR_EQUAL ->
+                OptionalRange {
+                    present: true,
+                    range: ContractRange128 {
+                        min_hi: I128_MIN_HI,
+                        min_lo: 0u64,
+                        max_hi: const_hi,
+                        max_lo: const_lo
+                    }
+                },
+            resolved_order == ORDER_GREATER -> contract_i128_add_one(const_hi, const_lo),
+            resolved_order == ORDER_GREATER_OR_EQUAL ->
+                OptionalRange {
+                    present: true,
+                    range: ContractRange128 {
+                        min_hi: const_hi,
+                        min_lo: const_lo,
+                        max_hi: I128_MAX_HI,
+                        max_lo: U64_MAX_VALUE
+                    }
+                },
+            resolved_order == ORDER_EQUAL ->
+                OptionalRange {
+                    present: true,
+                    range: ContractRange128 {
+                        min_hi: const_hi,
+                        min_lo: const_lo,
+                        max_hi: const_hi,
+                        max_lo: const_lo
+                    }
+                },
+            _ -> OptionalRange { present: false, range: zero_contract_range() }
+        };
+        transition narrowed.present {
+            false -> {},
+            true -> {
+                let pos: u64 = find_bound_slot(@slots[..], slot_count, target_id, 0u64, slot_count);
+                transition pos < slot_count && slots[pos].present {
+                    true -> {
+                        let intersected: OptionalRange = contract_range_intersect(slots[pos].range, narrowed.range);
+                        slots[pos].present = intersected.present;
+                        slots[pos].range = intersected.range;
+                    },
+                    false -> {}
+                }
+            }
+        }
+    }
+}
+
+machine ingest_boolean_scalar(
+    terms: @[ContractTermNode],
+    term_index: u64,
+    expected_flag: bool8,
+    fuel: u64,
+    bounds: @mutable [ContractBoundSlot],
+    bound_count: u64,
+    orders_out: @mutable [ExpectedParameterOrder],
+    order_count: u64
+) -> u64
+    requires bound_count <= bounds.length && order_count <= orders_out.length
+    ensures result <= orders_out.length
+    terminates by fuel {
+    transition fuel == 0u64 || term_index >= terms.length {
+        true -> order_count,
+        false -> {
+            let node: ContractTermNode = terms[term_index];
+            transition {
+                node.kind == TERM_SCALAR_BOOLEAN_NOT ->
+                    ingest_boolean_scalar(terms, node.left_index, !expected_flag, fuel - 1u64, bounds, bound_count, orders_out, order_count),
+                node.kind == TERM_SCALAR_INT_LESS_THAN || node.kind == TERM_SCALAR_INT_LESS_OR_EQUAL || node.kind == TERM_SCALAR_INT_EQUAL -> {
+                    let base_order: u8 = match {
+                        node.kind == TERM_SCALAR_INT_LESS_THAN -> ORDER_LESS,
+                        node.kind == TERM_SCALAR_INT_LESS_OR_EQUAL -> ORDER_LESS_OR_EQUAL,
+                        _ -> ORDER_EQUAL
+                    };
+                    let effective_order: u8 = match expected_flag {
+                        true -> base_order,
+                        false -> order_negated(base_order)
+                    };
+                    let left: ContractOperand = resolve_scalar_operand(terms, node.left_index, fuel - 1u64);
+                    let right: ContractOperand = resolve_scalar_operand(terms, node.right_index, fuel - 1u64);
+                    apply_comparison(left, right, effective_order, bounds, bound_count, orders_out, order_count)
+                },
+                _ -> order_count
+            }
+        }
+    }
+}
+
+machine push_children_to_stack(
+    children: @[u64],
+    cursor: u64,
+    end: u64,
+    stack: @mutable [u64],
+    stack_top: u64
+) -> u64
+    requires end <= children.length && cursor <= end && stack_top <= stack.length
+    ensures result <= stack.length
+    terminates by end - cursor {
+    transition cursor >= end || stack_top >= stack.length {
+        true -> stack_top,
+        false -> {
+            stack[stack_top] = children[cursor];
+            push_children_to_stack(children, cursor + 1u64, end, stack, stack_top + 1u64)
+        }
+    }
+}
+
+machine ingest_proposition_worklist(
+    propositions: @[ContractPropositionNode],
+    conjunction_children: @[u64],
+    terms: @[ContractTermNode],
+    stack: @mutable [u64],
+    stack_top: u64,
+    fuel: u64,
+    bounds: @mutable [ContractBoundSlot],
+    bound_count: u64,
+    orders_out: @mutable [ExpectedParameterOrder],
+    order_count: u64
+) -> u64
+    requires stack_top <= stack.length && bound_count <= bounds.length && order_count <= orders_out.length
+    ensures result <= orders_out.length
+    terminates by fuel {
+    transition fuel == 0u64 || stack_top == 0u64 {
+        true -> order_count,
+        false -> {
+            let next_top: u64 = stack_top - 1u64;
+            let prop_index: u64 = stack[next_top];
+            transition prop_index >= propositions.length {
+                true ->
+                    ingest_proposition_worklist(
+                        propositions,
+                        conjunction_children,
+                        terms,
+                        stack,
+                        next_top,
+                        fuel - 1u64,
+                        bounds,
+                        bound_count,
+                        orders_out,
+                        order_count
+                    ),
+                false -> {
+                    let prop: ContractPropositionNode = propositions[prop_index];
+                    transition {
+                        prop.kind == PROP_CONJUNCTION -> {
+                            let pushed_top: u64 = match prop.children_start <= conjunction_children.length && prop.children_len <= conjunction_children.length - prop.children_start {
+                                true ->
+                                    push_children_to_stack(conjunction_children, prop.children_start, prop.children_start + prop.children_len, stack, next_top),
+                                false -> next_top
+                            };
+                            ingest_proposition_worklist(
+                                propositions,
+                                conjunction_children,
+                                terms,
+                                stack,
+                                pushed_top,
+                                fuel - 1u64,
+                                bounds,
+                                bound_count,
+                                orders_out,
+                                order_count
+                            )
+                        },
+                        prop.kind == PROP_EQUAL -> {
+                            let after_bool: u64 = ingest_equal_booleans(terms, prop.left_index, prop.right_index, bounds, bound_count, orders_out, order_count);
+                            let left: ContractOperand = resolve_scalar_operand(terms, prop.left_index, terms.length);
+                            let right: ContractOperand = resolve_scalar_operand(terms, prop.right_index, terms.length);
+                            let next_orders: u64 = apply_comparison(left, right, ORDER_EQUAL, bounds, bound_count, orders_out, after_bool);
+                            ingest_proposition_worklist(
+                                propositions,
+                                conjunction_children,
+                                terms,
+                                stack,
+                                next_top,
+                                fuel - 1u64,
+                                bounds,
+                                bound_count,
+                                orders_out,
+                                next_orders
+                            )
+                        },
+                        prop.kind == PROP_LESS_THAN || prop.kind == PROP_LESS_OR_EQUAL -> {
+                            let order: u8 = match prop.kind == PROP_LESS_THAN {
+                                true -> ORDER_LESS,
+                                false -> ORDER_LESS_OR_EQUAL
+                            };
+                            let left: ContractOperand = resolve_scalar_operand(terms, prop.left_index, terms.length);
+                            let right: ContractOperand = resolve_scalar_operand(terms, prop.right_index, terms.length);
+                            let next_orders: u64 = apply_comparison(left, right, order, bounds, bound_count, orders_out, order_count);
+                            ingest_proposition_worklist(
+                                propositions,
+                                conjunction_children,
+                                terms,
+                                stack,
+                                next_top,
+                                fuel - 1u64,
+                                bounds,
+                                bound_count,
+                                orders_out,
+                                next_orders
+                            )
+                        },
+                        prop.kind == PROP_MATH_EQUAL || prop.kind == PROP_MATH_LESS_THAN || prop.kind == PROP_MATH_LESS_OR_EQUAL -> {
+                            let order: u8 = match {
+                                prop.kind == PROP_MATH_EQUAL -> ORDER_EQUAL,
+                                prop.kind == PROP_MATH_LESS_THAN -> ORDER_LESS,
+                                _ -> ORDER_LESS_OR_EQUAL
+                            };
+                            let left: ContractOperand = resolve_math_operand(terms, prop.left_index, terms.length);
+                            let right: ContractOperand = resolve_math_operand(terms, prop.right_index, terms.length);
+                            let next_orders: u64 = apply_comparison(left, right, order, bounds, bound_count, orders_out, order_count);
+                            ingest_proposition_worklist(
+                                propositions,
+                                conjunction_children,
+                                terms,
+                                stack,
+                                next_top,
+                                fuel - 1u64,
+                                bounds,
+                                bound_count,
+                                orders_out,
+                                next_orders
+                            )
+                        },
+                        _ ->
+                            ingest_proposition_worklist(
+                                propositions,
+                                conjunction_children,
+                                terms,
+                                stack,
+                                next_top,
+                                fuel - 1u64,
+                                bounds,
+                                bound_count,
+                                orders_out,
+                                order_count
+                            )
+                    }
+                }
+            }
+        }
+    }
+
+    machine ingest_equal_booleans(
+        ts: @[ContractTermNode],
+        left_index: u64,
+        right_index: u64,
+        slots: @mutable [ContractBoundSlot],
+        slot_count: u64,
+        out_orders: @mutable [ExpectedParameterOrder],
+        cur_orders: u64
+    ) -> u64
+        requires slot_count <= slots.length && cur_orders <= out_orders.length
+        ensures result <= out_orders.length {
+        transition {
+            left_index < ts.length && ts[left_index].kind == TERM_SCALAR_BOOLEAN ->
+                ingest_boolean_scalar(ts, right_index, ts[left_index].bool_flag, ts.length, slots, slot_count, out_orders, cur_orders),
+            right_index < ts.length && ts[right_index].kind == TERM_SCALAR_BOOLEAN ->
+                ingest_boolean_scalar(ts, left_index, ts[right_index].bool_flag, ts.length, slots, slot_count, out_orders, cur_orders),
+            _ -> cur_orders
+        }
+    }
+}
+
+machine order_pair_less(
+    left: ExpectedParameterOrder,
+    right: ExpectedParameterOrder
+) -> bool8 {
+    left.first_value_id < right.first_value_id || (left.first_value_id == right.first_value_id && left.second_value_id < right.second_value_id)
+}
+
+machine sort_and_dedup_orders(
+    orders: @mutable [ExpectedParameterOrder],
+    count: u64
+) -> u64
+    requires count <= orders.length
+    ensures result <= count {
+    transition count <= 1u64 {
+        true -> count,
+        false -> {
+            sort_prefix(orders, count, 1u64);
+            dedup_sorted(orders, count, 1u64, 1u64)
+        }
+    }
+
+    machine sort_prefix(
+        buf: @mutable [ExpectedParameterOrder],
+        total: u64,
+        index: u64
+    )
+        requires total <= buf.length && index <= total
+        terminates by total - index {
+        transition index >= total {
+            true -> {},
+            false -> {
+                let key: ExpectedParameterOrder = buf[index];
+                insert_one(buf, index, key);
+                sort_prefix(buf, total, index + 1u64)
+            }
+        }
+    }
+
+    machine insert_one(
+        buf: @mutable [ExpectedParameterOrder],
+        pos: u64,
+        key: ExpectedParameterOrder
+    )
+        requires pos < buf.length
+        terminates by pos {
+        transition pos == 0u64 || !order_pair_less(key, buf[pos - 1u64]) {
+            true -> {
+                buf[pos] = key;
+            },
+            false -> {
+                let prev: ExpectedParameterOrder = buf[pos - 1u64];
+                buf[pos] = prev;
+                insert_one(buf, pos - 1u64, key)
+            }
+        }
+    }
+
+    machine dedup_sorted(
+        buf: @mutable [ExpectedParameterOrder],
+        total: u64,
+        read_index: u64,
+        write_index: u64
+    ) -> u64
+        requires total <= buf.length && write_index >= 1u64 && write_index <= read_index && read_index <= total
+        ensures result <= total
+        terminates by total - read_index {
+        transition read_index >= total {
+            true -> write_index,
+            false -> {
+                let cur: ExpectedParameterOrder = buf[read_index];
+                let prev: ExpectedParameterOrder = buf[write_index - 1u64];
+                transition cur.first_value_id == prev.first_value_id && cur.second_value_id == prev.second_value_id {
+                    true -> {
+                        buf[write_index - 1u64].order = order_intersect(prev.order, cur.order);
+                        dedup_sorted(buf, total, read_index + 1u64, write_index)
+                    },
+                    false -> {
+                        buf[write_index] = cur;
+                        dedup_sorted(buf, total, read_index + 1u64, write_index + 1u64)
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `contracts.rs::independent_extract_machine_facts` with zero fixed-capacity arrays.
+public machine independent_extract_machine_facts(
+    params: @[ContractParameterDecl],
+    propositions: @[ContractPropositionNode],
+    conjunction_children: @[u64],
+    terms: @[ContractTermNode],
+    requires_roots: @[u64],
+    has_result: bool8,
+    result_decl: ContractParameterDecl,
+    ensures_roots: @[u64],
+    bound_slots_scratch: @mutable [ContractBoundSlot],
+    pending_props_scratch: @mutable [u64],
+    param_ranges_out: @mutable [ExpectedParameterRange],
+    param_orders_out: @mutable [ExpectedParameterOrder]
+) -> ExpectedMachineFactsResult
+    ensures result.parameter_count <= param_ranges_out.length
+    ensures result.order_count <= param_orders_out.length {
+    transition params.length > bound_slots_scratch.length || requires_roots.length > pending_props_scratch.length || ensures_roots.length > pending_props_scratch.length {
+        true -> ExpectedMachineFactsResult {
+                ok: false,
+                parameter_count: 0u64,
+                order_count: 0u64,
+                has_return_range: false,
+                return_range: zero_contract_range()
+            },
+        false -> {
+            let slot_count: u64 = populate_parameter_bounds(params, 0u64, bound_slots_scratch, 0u64);
+            let work_fuel: u64 = match propositions.length <= U64_MAX_VALUE - conjunction_children.length {
+                true -> propositions.length + conjunction_children.length,
+                false -> U64_MAX_VALUE
+            };
+            let raw_orders: u64 = match slot_count > 0u64 && requires_roots.length > 0u64 {
+                true -> {
+                    let top: u64 = push_children_to_stack(requires_roots, 0u64, requires_roots.length, pending_props_scratch, 0u64);
+                    ingest_proposition_worklist(
+                        propositions,
+                        conjunction_children,
+                        terms,
+                        pending_props_scratch,
+                        top,
+                        work_fuel,
+                        bound_slots_scratch,
+                        slot_count,
+                        param_orders_out,
+                        0u64
+                    )
+                },
+                false -> 0u64
+            };
+            let final_orders: u64 = sort_and_dedup_orders(param_orders_out, raw_orders);
+            let param_count: u64 = emit_present_ranges(@bound_slots_scratch[..], slot_count, 0u64, param_ranges_out, 0u64);
+
+            let result_carrier: OptionalRange = match has_result {
+                true -> carrier_range_from_scalar(result_decl.scalar_class, result_decl.is_signed, result_decl.bit_width),
+                false -> OptionalRange { present: false, range: zero_contract_range() }
+            };
+            mutable return_slot: [ContractBoundSlot; 1];
+            mutable ignored_orders: [ExpectedParameterOrder; 1];
+            let final_return: OptionalRange = match result_carrier.present {
+                false -> OptionalRange { present: false, range: zero_contract_range() },
+                true -> {
+                    return_slot[0u64] = ContractBoundSlot {
+                        value_id: result_decl.value_id,
+                        present: true,
+                        range: result_carrier.range
+                    };
+                    let ensured_top: u64 = push_children_to_stack(ensures_roots, 0u64, ensures_roots.length, pending_props_scratch, 0u64);
+                    let _ignored_count: u64 = ingest_proposition_worklist(
+                        propositions,
+                        conjunction_children,
+                        terms,
+                        pending_props_scratch,
+                        ensured_top,
+                        work_fuel,
+                        @mutable return_slot[..],
+                        1u64,
+                        @mutable ignored_orders[..],
+                        0u64
+                    );
+                    OptionalRange {
+                        present: return_slot[0u64].present,
+                        range: return_slot[0u64].range
+                    }
+                }
+            };
+
+            ExpectedMachineFactsResult {
+                ok: true,
+                parameter_count: param_count,
+                order_count: final_orders,
+                has_return_range: final_return.present,
+                return_range: final_return.range
+            }
+        }
+    }
+
+    machine emit_present_ranges(
+        slots: @[ContractBoundSlot],
+        slot_count: u64,
+        cursor: u64,
+        out_ranges: @mutable [ExpectedParameterRange],
+        written: u64
+    ) -> u64
+        requires slot_count <= slots.length && written <= out_ranges.length && cursor <= slot_count
+        ensures result <= out_ranges.length
+        terminates by slot_count - cursor {
+        transition cursor >= slot_count {
+            true -> written,
+            false ->
+                match slots[cursor].present && written < out_ranges.length {
+                    true -> {
+                        out_ranges[written] = ExpectedParameterRange { value_id: slots[cursor].value_id, range: slots[cursor].range };
+                        emit_present_ranges(slots, slot_count, cursor + 1u64, out_ranges, written + 1u64)
+                    },
+                    false -> emit_present_ranges(slots, slot_count, cursor + 1u64, out_ranges, written)
+                }
+        }
+    }
+}
