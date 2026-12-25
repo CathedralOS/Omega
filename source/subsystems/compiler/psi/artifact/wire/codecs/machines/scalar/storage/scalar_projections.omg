@@ -321,7 +321,7 @@ public machine read_scalar_projection(
                 }
             }
         },
-        store && (|local_records|::is_shared(locals, place) || locals.slots[place - 1].requirements.end != 0 || operation.result.id != 0 || !|scalar|::same_type(operation.result.scalar_type, |scalar|::unit_result_type())) ->
+        store && (|local_records|::is_shared(locals, place) || operation.result.id != 0 || !|scalar|::same_type(operation.result.scalar_type, |scalar|::unit_result_type())) ->
             false,
         !readable_field(locals, place, @path, entry) -> false,
         _ -> {

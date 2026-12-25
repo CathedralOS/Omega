@@ -1443,6 +1443,7 @@ public machine mark_write(
             let bit: u64 = home.first +| index;
             transition {
                 index >= home.count -> false,
+                home.block != 0 -> true,
                 bit < 64 -> {
                     locals.written_parameters = locals.written_parameters | (1u64 <<% bit);
                     true
@@ -1507,8 +1508,9 @@ machine record_layout(
         remaining == 0 || remaining > locals.slots.length -> Place { .. },
         _ -> {
             let prior: Place = locals.slots[remaining - 1];
-            transition prior.storage == storage && ((block && prior.byte_view && prior.count == 2) || (!prior.byte_view && ((prior.count != 0
-                    && (block || prior.case_count == 0) && prior.extent == 0) || (block && prior.element.tag != 0 && prior.extent != 0)))) {
+            transition prior.storage == storage && ((block && prior.byte_view && prior.count == 2) || (!prior.byte_view && (((prior.count != 0
+                    || (block && prior.zero_sized)) && (block || prior.case_count == 0) && prior.extent == 0) || (block && prior.element.tag != 0
+                    && prior.extent != 0)))) {
                 true ->
                     Place {
                         storage: storage,
@@ -3171,10 +3173,13 @@ public machine block_parameter(
             mutable row: Place = record_layout(locals, parameter.storage, true, locals.count);
             let start: u64 = locals.case_count;
             let borrowed_view: bool8 = row.byte_view && (parameter.access == |tags|::ACCESS_SHARED_BORROW || (row.view_mutable && parameter.access == |tags|::ACCESS_MUTABLE_BORROW));
+            let borrowed_non_view: bool8 = !row.byte_view && row.referent == 0 && (parameter.access == |tags|::ACCESS_SHARED_BORROW || parameter.access == |tags|::ACCESS_MUTABLE_BORROW);
+            let borrowed_param: bool8 = borrowed_view || borrowed_non_view;
             transition {
                 declaration.block != block || declaration.position as u64 != position || declaration.live -> false,
-                parameter.access != |tags|::ACCESS_OWNED && !borrowed_view -> false,
-                (row.count == 0 && row.element.tag == 0) || row.multiplicity != parameter.multiplicity -> false,
+                parameter.access != |tags|::ACCESS_OWNED && !borrowed_param -> false,
+                (row.count == 0 && row.element.tag == 0 && (!borrowed_param || row.storage == 0)) || (!borrowed_param && row.multiplicity != parameter.multiplicity) || (borrowed_param && parameter.multiplicity != |tags|::MULTIPLICITY_UNRESTRICTED) ->
+                    false,
                 row.referent != 0 && (locals.open_reference != 0 || has_open_views(locals) || row.record_loan || row.count != 1 || row.access != |tags|::ACCESS_MUTABLE_BORROW || row.multiplicity != |tags|::MULTIPLICITY_AFFINE) ->
                     false,
                 !copy_cases(locals, row.first_case, row.case_count) -> false,
@@ -3184,12 +3189,18 @@ public machine block_parameter(
                         false -> start
                     };
                     row.block = block;
-                    match borrowed_view {
+                    match borrowed_param {
                         true -> {
                             locals.readable_parameters = |sets|::set(locals.readable_parameters, id, true);
                             match parameter.access == |tags|::ACCESS_MUTABLE_BORROW {
                                 true -> {
                                     locals.writable_parameters = |sets|::set(locals.writable_parameters, id, true);
+                                    match !row.byte_view {
+                                        true -> {
+                                            locals.addressed = |sets|::set(locals.addressed, id, true);
+                                        },
+                                        false -> {}
+                                    };
                                 },
                                 false -> {}
                             };
@@ -3214,7 +3225,16 @@ public machine block_parameter(
                     parameter.place = id;
                     parameter.count = row.count;
                     locals.slots[id - 1] = row;
-                    activate(locals, id, row);
+                    match borrowed_param {
+                        true -> {
+                            locals.slots[id - 1].order = locals.established + 1;
+                            locals.slots[id - 1].live = true;
+                            locals.established = locals.established + 1;
+                        },
+                        false -> {
+                            activate(locals, id, row);
+                        }
+                    };
                     row.case_count == 0 || bind_sum(locals, id)
                 }
             }
@@ -3540,11 +3560,19 @@ public machine bind_copy(
                 // Copy the descriptor, never its backing. The caller releases
                 // the new reference independently of the borrowed parameter.
                 home.byte_view -> {
-                    transition home.count == 2 && locals.open_reference == 0 && !open_view_conflicts_borrow(locals, source, false) && (is_shared(locals, source)
-                            || (value.byte_literal && (!locals.closed || |sets|::contains (locals.copies, source)))) {
+                    let origin: u64 = match value.origin != 0 {
+                        true -> value.origin,
+                        false -> source
+                    };
+                    let copyable_local_view: bool8 = !value.view_mutable && !home.view_mutable && (is_open_view(locals, source) || !locals.closed
+                        || |sets|::contains (locals.copies, source));
+                    transition home.count == 2 && locals.open_reference == 0 && !open_view_conflicts_borrow(locals, origin, false) && (is_shared(locals, source)
+                            || (value.byte_literal && (!locals.closed || |sets|::contains (locals.copies, source))) || copyable_local_view) {
                         false -> false,
                         true -> {
-                            locals.slots[destination - 1].origin = source;
+                            locals.slots[destination - 1].origin = origin;
+                            locals.slots[destination - 1].origin_first = value.origin_first;
+                            locals.slots[destination - 1].origin_width = value.origin_width;
                             add_open_view(locals, destination)
                         }
                     }
@@ -3807,7 +3835,8 @@ public machine only_shared_immutable_views(
                     false -> {
                         let home: Place = locals.slots[remaining - 1];
                         let root: u64 = view_root(locals, remaining);
-                        transition home.byte_view && !home.view_mutable && root != 0 && is_shared(locals, root) {
+                        transition home.byte_view && !home.view_mutable && root != 0 && root <= locals.slots.length && (is_shared(locals, root)
+                                || (locals.slots[root - 1].live && !|sets|::contains (locals.writable_parameters, root))) {
                             true -> scan(locals, remaining - 1),
                             false -> false
                         }
@@ -3848,7 +3877,7 @@ public machine cyclic_safe_locals(
             true -> true,
             false -> {
                 let home: Place = locals.slots[remaining - 1];
-                let ok: bool8 = home.byte_view || (home.multiplicity != |tags|::MULTIPLICITY_LINEAR && home.extent == 0 && home.referent == 0);
+                let ok: bool8 = home.byte_view || (home.multiplicity != |tags|::MULTIPLICITY_LINEAR && home.referent == 0);
                 transition ok {
                     true -> scan(locals, remaining - 1),
                     false -> false
@@ -4072,16 +4101,19 @@ public machine finish_reference(
     transition {
         place == 0 || place > locals.slots.length -> false,
         locals.slots[place - 1].byte_view -> {
-            transition returning || !is_open_view(locals, place) || !locals.slots[place - 1].live || locals.slots[place - 1].origin == 0 || has_child_view(
-                    locals,
-                    place,
-                    false
-                ) {
+            let closed_immutable: bool8 = !is_open_view(locals, place) && !locals.slots[place - 1].view_mutable && locals.closed;
+            transition returning || (!is_open_view(locals, place) && !closed_immutable) || (!closed_immutable && !locals.slots[place - 1].live)
+                    || locals.slots[place - 1].origin == 0 || has_child_view(locals, place, false) {
                 true -> false,
                 false -> {
                     locals.open_views = |sets|::set(locals.open_views, place, false);
                     consume(locals, place);
-                    locals.slots[place - 1].live = false;
+                    match closed_immutable {
+                        true -> {},
+                        false -> {
+                            locals.slots[place - 1].live = false;
+                        }
+                    };
                     true
                 }
             }
@@ -4154,7 +4186,8 @@ public machine pass_record(
                 !home.live || home.referent != 0 -> false,
                 home.byte_literal -> access == |tags|::ACCESS_SHARED_BORROW && (!locals.closed || |sets|::contains (locals.copies, place)),
                 home.element.tag != 0 && loan -> pass_array(locals, place, access),
-                home.element.tag == 0 && (home.count == 0 || (home.extent != 0 && home.rank == 0 && home.record_element == 0)) -> false,
+                home.element.tag == 0 && ((home.count == 0 && (!loan || home.storage == 0)) || (home.extent != 0 && home.rank == 0 && home.record_element == 0)) ->
+                    false,
                 home.case_count != 0 && !live_sum(locals, place) -> false,
                 // Shared borrows cannot mutate the discriminant or payload; let them flow through the
                 // ordinary borrowed-parameter / copyable / root-ownership checks below without forgetting the case.
@@ -4521,7 +4554,7 @@ public machine cleanup(
                     _ -> {
                         let order: u64 = locals.slots[dest - 1].order;
                         transition {
-                            action.tag == |operands|::TAG_CLEANUP_DISCARD_ROOT && |sets|::contains (roots, dest) && locals.slots[dest - 1].multiplicity != |tags|::MULTIPLICITY_LINEAR ->
+                            action.tag == |operands|::TAG_CLEANUP_DISCARD_ROOT && |sets|::contains (roots, dest) && !open_view_aliases(locals, dest, false) && locals.slots[dest - 1].multiplicity != |tags|::MULTIPLICITY_LINEAR ->
                                 walk(bytes, cursor_position, locals, remaining - 1, allow_retire, order, |sets|::set(roots, dest, false)),
                             action.tag == |operands|::TAG_CLEANUP_RETIRE_HOME && allow_retire && |sets|::contains (locals.retire, dest) && copyable_argument(locals, dest) -> {
                                 consume(locals, dest);

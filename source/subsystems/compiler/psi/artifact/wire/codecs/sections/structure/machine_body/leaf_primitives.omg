@@ -1214,6 +1214,35 @@ machine read_record_field_rows_with_goals(
     }
 }
 
+public machine read_byte_sequence_operand_with_goals(
+    reader: @mutable |wire|::WireReader,
+    bytes: @[u8],
+    keys: @[|prefix|::IdentitySlot],
+    sites: @mutable |evidence|::SiteMatches,
+    operation: u64,
+    goals: @mutable [|evidence|::GoalLink]
+) -> u8 {
+    let operand_tag: |wire|::ReadU8Result = |wire|::read_u8(reader, bytes);
+    transition {
+        operand_tag.status != |codec|::CODEC_OK -> operand_tag.status,
+        operand_tag.value == 1u8 -> {
+            let source_status: u8 = read_structural_argument_with_goals(reader, bytes, keys, sites, operation, goals);
+            match source_status == |codec|::CODEC_OK {
+                true -> skip_fixed_ids(reader, bytes, 2u64),
+                false -> source_status
+            }
+        },
+        operand_tag.value == 2u8 -> {
+            let source_status: u8 = read_structural_argument_with_goals(reader, bytes, keys, sites, operation, goals);
+            match source_status == |codec|::CODEC_OK {
+                true -> |wire|::read_id(reader, bytes).status,
+                false -> source_status
+            }
+        },
+        _ -> |codec|::CODEC_ERR_INVALID_TAG
+    }
+}
+
 public machine skip_byte_sequence_operand(
     reader: @mutable |wire|::WireReader,
     bytes: @[u8],

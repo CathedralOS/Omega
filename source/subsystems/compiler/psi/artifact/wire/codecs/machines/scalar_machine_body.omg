@@ -1302,6 +1302,15 @@ public machine declared_crash(
 // The catalog groups arrivals by owner, then by header. Check each
 // predicate against the actual transferred on its unique incoming jump.
 // Operation seals have already been bound to their checked sites.
+public machine has_proved_invariant_header(
+    bytes: @[u8],
+    spans: @[|proof_crash|::InvariantSpan],
+    owner: u64,
+    target_header: u64
+) -> bool8 {
+    |crash_guards|::has_proved_invariant_header(bytes, spans, owner, target_header)
+}
+
 public machine proves_dispatch_arrival(
     bytes: @[u8],
     spans: @[|proof_crash|::InvariantSpan],
@@ -1314,6 +1323,21 @@ public machine proves_dispatch_arrival(
     arguments: @[u64]
 ) -> bool8 {
     |crash_guards|::proves_dispatch_arrival(bytes, spans, owner, table, block_rows, block_params, body, ops, arguments)
+}
+
+public machine proves_dispatch_arrival_with_rt(
+    bytes: @[u8],
+    spans: @[|proof_crash|::InvariantSpan],
+    owner: u64,
+    table: @ScalarBlocks,
+    block_rows: @[ScalarBlock],
+    block_params: @[ScalarValue],
+    rt_rows: @[RuntimeIndex],
+    body: @ScalarBodyResult,
+    ops: @[ScalarOperation],
+    arguments: @[u64]
+) -> bool8 {
+    |crash_guards|::proves_dispatch_arrival_with_rt(bytes, spans, owner, table, block_rows, block_params, rt_rows, body, ops, arguments)
 }
 
 // A nested operand occupies leaves without allocating wire ValueIds.

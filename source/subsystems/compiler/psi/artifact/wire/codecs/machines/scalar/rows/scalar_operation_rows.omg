@@ -170,6 +170,11 @@ machine read_operations_loop(
                         right: 0,
                         ..
                     };
+                    let policy_integer_op: bool8 = (operation.kind >= |scalar|::WRAPPING_INTEGER_ADD && operation.kind <= |scalar|::SATURATING_INTEGER_MULTIPLY)
+                        || (operation.kind >= |scalar|::INTEGER_BITWISE_AND && operation.kind <= |scalar|::INTEGER_BITWISE_NOT) || (operation.kind >= |structural|::OP_WRAPPING_INTEGER_DIVIDE
+                        && operation.kind <= |structural|::OP_SATURATING_INTEGER_REMAINDER) || operation.kind == |structural|::OP_TRAPPING_INTEGER
+                        || operation.kind == |structural|::OP_PRIMITIVE_SCALAR_READ_PROJECTED || operation.kind == |storage_ops|::OP_ELEMENT_VIEW_READ
+                        || operation.kind == |storage_ops|::OP_ELEMENT_VIEW_READ_PROJECTED;
                     let call: bool8 = |scalar|::direct_call(operation.kind) || operation.kind == |structural|::OP_CALL_STRUCTURAL_SCALAR || |call_operands|::returns_record(operation.kind);
                     transition {
                         operation.has_binding && (boundary || !|scalar|::direct_call(operation.kind)) -> false,
@@ -178,7 +183,8 @@ machine read_operations_loop(
                             false,
                         (call && (site.block != block_id || next_site >= sites.length || boundary != (site.boundary != 0))) || (site.location.tag == |formation|::TAG_CALL_SITE_OPERATION && site.location.id == operation.id) != call || !(match operation.kind == |structural|::OP_ESTABLISH_BYTE_SEQUENCE_LITERAL { true -> |byte_views|::read_byte_sequence_literal(bytes, cursor_position, @mutable operation, locals, block_literals, @mutable table.literal_count), false -> read_operands(bytes, cursor_position, @mutable table.routes, route_rows, @mutable table.runtime_indices, rt_rows, @mutable table.record_results, rr_rows, @mutable operation, site, @mutable table.records, record_rows, arguments, locals, produced, @mutable body.layout, block_id == body.entry_block) }) || !|row_fields|::byte_is(bytes, cursor_position, 0) ->
                             false,
-                        !call && operation.kind != |structural|::OP_SCALAR_STRUCTURAL_FIELD && operation.result.scalar_type.qualifications != 0 -> false,
+                        !call && !policy_integer_op && operation.kind != |structural|::OP_SCALAR_STRUCTURAL_FIELD && operation.result.scalar_type.qualifications != 0 ->
+                            false,
                         !|obligations|::retain(locals, @mutable table.domains, domain_rows, @mutable operation) -> false,
                         !admit_operation_ref(body, table, @rt_rows[..], @domain_rows[..], @route_rows[..], @operation, arguments.length, boundary) -> false,
                         _ -> {
@@ -386,7 +392,7 @@ machine read_non_leaf_operands(
             locals.ordered = locals.ordered || !locals.closed;
             let loan: u64 = locals.open_reference;
             transition {
-                !home.live || home.byte_view || home.extent != 0 || |local_records|::has_open_views(locals) -> false,
+                !home.live || home.byte_view || (home.extent != 0 && home.record_element == 0) || |local_records|::has_open_views(locals) -> false,
                 loan != 0 ->
                     loan <= locals.slots.length && (!locals.closed || locals.slots[loan - 1].joined_loan) && home.referent != 0 && locals.slots[loan - 1].storage == home.storage,
                 home.referent != 0 -> false,

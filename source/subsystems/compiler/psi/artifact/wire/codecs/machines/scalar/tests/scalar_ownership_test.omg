@@ -1545,3 +1545,129 @@ public machine test_sum_array_element_cases_preserved_without_polluting_nested_m
     // Negative twin: unknown case id returns zero.
     |fixtures|::require_true(|homes|::member_case_fields(@locals, elem, 99).case_id == 0);
 }
+
+public machine test_borrowed_block_parameter_and_zero_field_record_twins()
+    satisfies ScalarOwnershipTests::run
+    crashes? Trap {
+    mutable locals: |homes|::Locals;
+    locals.count = 3;
+    locals.slots[0] = |homes|::Place {
+        live: true,
+        storage: 7,
+        zero_sized: true,
+        count: 0,
+        multiplicity: |tags|::MULTIPLICITY_UNRESTRICTED,
+        ..
+    };
+    locals.slots[1] = |homes|::Place { block: 2, position: 0, .. };
+    locals.slots[2] = |homes|::Place { block: 2, position: 1, .. };
+
+    // Positive twin: mutable borrow of a zero-field record as a block parameter succeeds and can be forwarded.
+    mutable mut_param: |inputs|::Input = |inputs|::Input {
+        place: 2,
+        storage: 7,
+        access: |tags|::ACCESS_MUTABLE_BORROW,
+        multiplicity: |tags|::MULTIPLICITY_UNRESTRICTED,
+        ..
+    };
+    |fixtures|::require_true(|homes|::block_parameter(@mutable locals, 2, 0, @mutable mut_param));
+    |fixtures|::require_true(|homes|::pass_record(@mutable locals, 2, |tags|::ACCESS_MUTABLE_BORROW));
+    |fixtures|::require_true(|homes|::pass_record(@mutable locals, 2, |tags|::ACCESS_SHARED_BORROW));
+
+    // Positive twin: shared borrow of a zero-field record as a block parameter succeeds for shared forwarding.
+    mutable shared_param: |inputs|::Input = |inputs|::Input {
+        place: 3,
+        storage: 7,
+        access: |tags|::ACCESS_SHARED_BORROW,
+        multiplicity: |tags|::MULTIPLICITY_UNRESTRICTED,
+        ..
+    };
+    |fixtures|::require_true(|homes|::block_parameter(@mutable locals, 2, 1, @mutable shared_param));
+    |fixtures|::require_true(|homes|::pass_record(@mutable locals, 3, |tags|::ACCESS_SHARED_BORROW));
+
+    // Negative twin 1: cannot upgrade a shared borrowed block parameter to mutable borrow.
+    |fixtures|::require_true(!|homes|::pass_record(@mutable locals, 3, |tags|::ACCESS_MUTABLE_BORROW));
+
+    // Negative twin 2: borrowed block parameter with affine multiplicity is refused.
+    locals.count = 4;
+    locals.slots[3] = |homes|::Place { block: 3, position: 0, .. };
+    mutable bad_mult: |inputs|::Input = |inputs|::Input {
+        place: 4,
+        storage: 7,
+        access: |tags|::ACCESS_SHARED_BORROW,
+        multiplicity: |tags|::MULTIPLICITY_AFFINE,
+        ..
+    };
+    |fixtures|::require_true(!|homes|::block_parameter(@mutable locals, 3, 0, @mutable bad_mult));
+}
+
+public machine test_immutable_local_view_branch_and_sibling_release_twins()
+    satisfies ScalarOwnershipTests::run
+    crashes? Trap {
+    mutable locals: |homes|::Locals;
+    locals.count = 2;
+    locals.slots[0] = |homes|::Place {
+        live: true,
+        storage: 11,
+        count: 4,
+        extent: 4,
+        multiplicity: |tags|::MULTIPLICITY_UNRESTRICTED,
+        ..
+    };
+    locals.slots[1] = |homes|::Place {
+        live: true,
+        byte_view: true,
+        view_mutable: false,
+        origin: 1,
+        storage: 12,
+        ..
+    };
+    locals.open_views = |sets|::single(2);
+
+    // Positive twin: immutable view over live owned local passes only_shared_immutable_views.
+    |fixtures|::require_true(|homes|::only_shared_immutable_views(@locals));
+
+    // Negative twin 1: mutable view fails only_shared_immutable_views.
+    locals.slots[1].view_mutable = true;
+    |fixtures|::require_true(!|homes|::only_shared_immutable_views(@locals));
+
+    // Negative twin 2: immutable view over a writable parameter fails only_shared_immutable_views.
+    locals.slots[1].view_mutable = false;
+    locals.writable_parameters = |sets|::single(1);
+    |fixtures|::require_true(!|homes|::only_shared_immutable_views(@locals));
+    locals.writable_parameters = |sets|::PlaceSet { .. };
+
+    // Positive twin: closed immutable view after branch can be released across sibling branches.
+    |homes|::close_shared_immutable_views(@mutable locals);
+    locals.closed = true;
+    |fixtures|::require_true(|homes|::finish_reference(@mutable locals, 2, false));
+    |fixtures|::require_true(|homes|::finish_reference(@mutable locals, 2, false));
+
+    // Negative twin 3: closed mutable view cannot be released via finish_reference.
+    locals.slots[1].view_mutable = true;
+    |fixtures|::require_true(!|homes|::finish_reference(@mutable locals, 2, false));
+    locals.slots[1].view_mutable = false;
+    // Negative twin 4: view without origin cannot be released.
+    locals.slots[1].origin = 0;
+    |fixtures|::require_true(!|homes|::finish_reference(@mutable locals, 2, false));
+}
+
+public machine test_cyclic_safe_locals_accepts_unrestricted_array_and_refuses_linear()
+    satisfies ScalarOwnershipTests::run
+    crashes? Trap {
+    mutable locals: |homes|::Locals;
+    locals.count = 1;
+    locals.slots[0] = |homes|::Place {
+        live: true,
+        storage: 5,
+        extent: 8,
+        multiplicity: |tags|::MULTIPLICITY_UNRESTRICTED,
+        ..
+    };
+    // Positive twin: non-linear fixed array is cyclic-safe.
+    |fixtures|::require_true(|homes|::cyclic_safe_locals(@locals));
+
+    // Negative twin: linear fixed array is refused in cyclic machines.
+    locals.slots[0].multiplicity = |tags|::MULTIPLICITY_LINEAR;
+    |fixtures|::require_true(!|homes|::cyclic_safe_locals(@locals));
+}

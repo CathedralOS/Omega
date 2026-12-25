@@ -17,6 +17,13 @@ public data Witness [copy] {
     // instead supplies a constructor and an optional Boolean selector.
     actual: |conditions|::Term;
     carrier: |scalar|::ScalarType;
+    // A branch comparison on an incoming conditional edge bounds the
+    // destination parameter against a constant (upper: param <rel> C;
+    // lower: C <rel> param).
+    has_bound: bool8;
+    bound_relation: u8;
+    bound_upper: bool8;
+    bound_constant: |conditions|::Term;
 }
 
 public machine proves(
@@ -180,12 +187,107 @@ machine reduce(
                 _ -> false
             }
         },
+        edge.has_bound && tag >= |proposition|::EQUAL && tag <= |proposition|::LESS_OR_EQUAL -> {
+            let row: |proposition|::Statement = |proposition|::Statement {
+                status: |err|::CODEC_OK,
+                start: start,
+                end: end,
+                tag: tag,
+                operands: operands,
+                rows: 1,
+                ..
+            };
+            let goal: |conditions|::Comparison = |conditions|::comparison(bytes, locals, 0, row);
+            transition {
+                edge.parameter == 0 || !|scalar|::same_type(edge.carrier, goal.ty) -> false,
+                |conditions|::value_id(goal.left) == edge.parameter && goal.right in |conditions|::Term::Constant -> {
+                    values[base] = bound_implies(edge.bound_relation, edge.bound_upper, edge.bound_constant, goal.relation, true, goal.right, goal.ty);
+                    true
+                },
+                |conditions|::value_id(goal.right) == edge.parameter && goal.left in |conditions|::Term::Constant -> {
+                    values[base] = bound_implies(edge.bound_relation, edge.bound_upper, edge.bound_constant, goal.relation, false, goal.left, goal.ty);
+                    true
+                },
+                _ -> false
+            }
+        },
         tag == |proposition|::EQUAL && edge.parameter != 0 -> {
             mutable left: |wire|::WireReader = |wire|::WireReader { offset: operands.left };
             let test: |proposition|::BooleanTest = |proposition|::read_boolean_test(bytes, @mutable left);
             values[base] = edge.expected == test.expected;
             test.value == edge.parameter
         },
+        _ -> false
+    }
+}
+
+machine bound_implies(
+    bound_relation: u8,
+    bound_upper: bool8,
+    bound_constant: |conditions|::Term,
+    goal_relation: u8,
+    goal_upper: bool8,
+    goal_constant: |conditions|::Term,
+    ty: |scalar|::ScalarType
+) -> bool8 {
+    match {
+        bound_relation == |proposition|::EQUAL ->
+            match goal_upper {
+                true ->
+                    |conditions|::closed_comparison(|conditions|::Comparison { relation: goal_relation, ty: ty, left: bound_constant, right: goal_constant }),
+                false ->
+                    |conditions|::closed_comparison(|conditions|::Comparison { relation: goal_relation, ty: ty, left: goal_constant, right: bound_constant })
+            },
+        bound_upper && goal_upper ->
+            match {
+                bound_relation == |proposition|::LESS && (goal_relation == |proposition|::LESS || goal_relation == |proposition|::LESS_OR_EQUAL) ->
+                    |conditions|::closed_comparison(|conditions|::Comparison {
+                        relation: |proposition|::LESS_OR_EQUAL,
+                        ty: ty,
+                        left: bound_constant,
+                        right: goal_constant
+                    }),
+                bound_relation == |proposition|::LESS_OR_EQUAL && goal_relation == |proposition|::LESS_OR_EQUAL ->
+                    |conditions|::closed_comparison(|conditions|::Comparison {
+                        relation: |proposition|::LESS_OR_EQUAL,
+                        ty: ty,
+                        left: bound_constant,
+                        right: goal_constant
+                    }),
+                bound_relation == |proposition|::LESS_OR_EQUAL && goal_relation == |proposition|::LESS ->
+                    |conditions|::closed_comparison(|conditions|::Comparison {
+                        relation: |proposition|::LESS,
+                        ty: ty,
+                        left: bound_constant,
+                        right: goal_constant
+                    }),
+                _ -> false
+            },
+        !bound_upper && !goal_upper ->
+            match {
+                bound_relation == |proposition|::LESS && (goal_relation == |proposition|::LESS || goal_relation == |proposition|::LESS_OR_EQUAL) ->
+                    |conditions|::closed_comparison(|conditions|::Comparison {
+                        relation: |proposition|::LESS_OR_EQUAL,
+                        ty: ty,
+                        left: goal_constant,
+                        right: bound_constant
+                    }),
+                bound_relation == |proposition|::LESS_OR_EQUAL && goal_relation == |proposition|::LESS_OR_EQUAL ->
+                    |conditions|::closed_comparison(|conditions|::Comparison {
+                        relation: |proposition|::LESS_OR_EQUAL,
+                        ty: ty,
+                        left: goal_constant,
+                        right: bound_constant
+                    }),
+                bound_relation == |proposition|::LESS_OR_EQUAL && goal_relation == |proposition|::LESS ->
+                    |conditions|::closed_comparison(|conditions|::Comparison {
+                        relation: |proposition|::LESS,
+                        ty: ty,
+                        left: goal_constant,
+                        right: bound_constant
+                    }),
+                _ -> false
+            },
         _ -> false
     }
 }

@@ -518,7 +518,7 @@ public machine signature(
                                 },
                                 false -> matched_decl
                             };
-                            result_ok && |row_fields|::empty_lists(bytes, cursor_position, 2) && result_origins(
+                            result_ok && skip_formal_qualifications(bytes, cursor_position) && result_origins(
                                 bytes,
                                 cursor_position,
                                 locals,

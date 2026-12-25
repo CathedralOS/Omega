@@ -87,7 +87,7 @@ public machine decode_operation_payload(
         },
         operation_tag <= 20u8 || operation_tag == 33u8 -> decode_operation_kind_low(reader, bytes, keys, sites, operation_tag),
         operation_tag == 138u8 -> decode_select_machine(reader, bytes, selected, edges, scope, descriptors, result.scalar_type),
-        operation_tag == 139u8 -> decode_call_machine(reader, bytes, scope, formals, result, values, keys, sites),
+        operation_tag == 139u8 -> decode_call_machine(reader, bytes, scope, formals, result, values, keys, sites, psi_operation, goals),
         operation_tag == 151u8 || operation_tag == 113u8 || operation_tag == 114u8 ->
             decode_byte_projection(reader, bytes, keys, sites, psi_operation, goals, operation_tag != 151u8),
         operation_tag == 152u8 -> decode_byte_sequence_write(reader, bytes, keys, sites, psi_operation, goals),
@@ -121,8 +121,8 @@ public machine decode_operation_payload(
         operation_tag == 107u8 -> |mb_leaf|::read_structural_arguments_with_goals(reader, bytes, keys, sites, psi_operation, goals),
         operation_tag == 111u8 -> decode_establish_reference_with_storage(reader, bytes, keys, sites, psi_operation, goals),
         operation_tag <= 50u8 -> decode_operation_kind_low(reader, bytes, keys, sites, operation_tag),
-        operation_tag <= 110u8 -> decode_operation_kind_mid(reader, bytes, keys, sites, operation_tag),
-        operation_tag <= 159u8 -> decode_operation_kind_high(reader, bytes, keys, sites, operation_tag),
+        operation_tag <= 110u8 -> decode_operation_kind_mid(reader, bytes, keys, sites, psi_operation, goals, operation_tag),
+        operation_tag <= 159u8 -> decode_operation_kind_high(reader, bytes, keys, sites, psi_operation, goals, operation_tag),
         _ -> |codec|::CODEC_ERR_INVALID_TAG
     }
 }
@@ -198,11 +198,13 @@ machine read_integer_goal(
 // Scalar safety goals, bounds, byte windows and restricted primitive
 // stores end in an obligation ID. Contract requirements and ordinary
 // receiving fields are separate from operation evidence.
-machine read_safety_operands(
+machine read_safety_operands_with_goals(
     reader: @mutable |wire|::WireReader,
     bytes: @[u8],
     keys: @[|prefix|::IdentitySlot],
     sites: @mutable |evidence|::SiteMatches,
+    psi_operation: u64,
+    goals: @mutable [|evidence|::GoalLink],
     operands: u64
 ) -> u8 {
     let status: u8 = |mb_leaf|::skip_fixed_ids(reader, bytes, operands);
@@ -212,7 +214,13 @@ machine read_safety_operands(
             let obligation: |wire|::ReadU64Result = |wire|::read_id(reader, bytes);
             match obligation.status == |codec|::CODEC_OK {
                 true -> {
-                    |evidence|::observe(keys, sites, obligation.value);
+                    let entry_index: u64 = |evidence|::match_index(keys, sites, obligation.value);
+                    match psi_operation != 0 && entry_index < keys.length && entry_index < goals.length {
+                        true -> {
+                            goals[entry_index].psi_operation = psi_operation;
+                        },
+                        false -> {}
+                    };
                 },
                 false -> {}
             };
@@ -252,6 +260,8 @@ machine decode_operation_kind_mid(
     bytes: @[u8],
     keys: @[|prefix|::IdentitySlot],
     sites: @mutable |evidence|::SiteMatches,
+    psi_operation: u64,
+    goals: @mutable [|evidence|::GoalLink],
     operation_tag: u8
 ) -> u8 {
     transition {
@@ -261,12 +271,12 @@ machine decode_operation_kind_mid(
         operation_tag == 85u8 -> |mb_leaf|::skip_canonical_structural_field(reader, bytes),
         operation_tag == 91u8 -> decode_trapping_integer(reader, bytes).inputs.status,
         operation_tag == 94u8 || operation_tag == 103u8 -> |codec|::CODEC_OK,
-        operation_tag == 95u8 -> decode_byte_sequence_concatenation(reader, bytes, keys, sites),
+        operation_tag == 95u8 -> decode_byte_sequence_concatenation(reader, bytes, keys, sites, psi_operation, goals),
         operation_tag == 96u8 -> |mb_leaf|::skip_fixed_ids(reader, bytes, 4u64),
         operation_tag == 99u8 -> decode_float_result_policy(reader, bytes),
         operation_tag == 102u8 -> |mb_leaf|::skip_fixed_ids(reader, bytes, 2u64),
-        operation_tag == 104u8 -> decode_byte_sequence_predicate_op(reader, bytes, keys, sites),
-        operation_tag == 105u8 -> decode_byte_sequence_equal(reader, bytes, keys, sites),
+        operation_tag == 104u8 -> decode_byte_sequence_predicate_op(reader, bytes, keys, sites, psi_operation, goals),
+        operation_tag == 105u8 -> decode_byte_sequence_equal(reader, bytes, keys, sites, psi_operation, goals),
         _ -> |codec|::CODEC_ERR_INVALID_TAG
     }
 }
@@ -277,34 +287,36 @@ machine decode_operation_kind_high(
     bytes: @[u8],
     keys: @[|prefix|::IdentitySlot],
     sites: @mutable |evidence|::SiteMatches,
+    psi_operation: u64,
+    goals: @mutable [|evidence|::GoalLink],
     operation_tag: u8
 ) -> u8 {
     transition {
         operation_tag == 117u8 -> decode_establish_primitive_local(reader, bytes),
         operation_tag == 119u8 -> decode_atomic_fence(reader, bytes),
-        operation_tag == 120u8 -> decode_establish_access_reference(reader, bytes, keys, sites),
+        operation_tag == 120u8 -> decode_establish_access_reference(reader, bytes, keys, sites, psi_operation, goals),
         operation_tag == 121u8 -> decode_register_access(reader, bytes, true),
         operation_tag == 122u8 || operation_tag == 132u8 || operation_tag == 135u8 || operation_tag == 145u8 || operation_tag == 150u8 ->
             |wire|::read_id(reader, bytes).status,
-        operation_tag == 125u8 -> decode_transform_content(reader, bytes, keys, sites),
+        operation_tag == 125u8 -> decode_transform_content(reader, bytes, keys, sites, psi_operation, goals),
         operation_tag == 126u8 -> decode_register_access(reader, bytes, false),
         operation_tag == 127u8 -> decode_establish_activation_claim(reader, bytes),
-        operation_tag == 128u8 -> decode_release_activation_claim(reader, bytes, keys, sites),
-        operation_tag == 129u8 -> decode_split_activation_claim(reader, bytes, keys, sites),
-        operation_tag == 130u8 -> decode_merge_activation_claim(reader, bytes, keys, sites),
-        operation_tag == 133u8 -> decode_global_descriptor_table(reader, bytes, keys, sites),
-        operation_tag == 134u8 -> decode_activate_task_register(reader, bytes, keys, sites),
-        operation_tag == 136u8 -> decode_reload_segment_descriptors(reader, bytes, keys, sites),
+        operation_tag == 128u8 -> decode_release_activation_claim(reader, bytes, keys, sites, psi_operation, goals),
+        operation_tag == 129u8 -> decode_split_activation_claim(reader, bytes, keys, sites, psi_operation, goals),
+        operation_tag == 130u8 -> decode_merge_activation_claim(reader, bytes, keys, sites, psi_operation, goals),
+        operation_tag == 133u8 -> decode_global_descriptor_table(reader, bytes, keys, sites, psi_operation, goals),
+        operation_tag == 134u8 -> decode_activate_task_register(reader, bytes, keys, sites, psi_operation, goals),
+        operation_tag == 136u8 -> decode_reload_segment_descriptors(reader, bytes, keys, sites, psi_operation, goals),
         operation_tag == 137u8 -> decode_read_segment_selector(reader, bytes),
         |packed|::is_packed_operation(operation_tag) -> {
             let operands: |packed|::Operands = |packed|::read_selector(reader, bytes, operation_tag);
             transition operands.status == |codec|::CODEC_OK {
-                true -> |mb_leaf|::skip_fixed_structural_arguments(reader, bytes, keys, sites, operands.count),
+                true -> |mb_leaf|::read_fixed_structural_arguments_with_goals(reader, bytes, keys, sites, psi_operation, goals, operands.count),
                 false -> operands.status
             }
         },
-        operation_tag == 144u8 -> decode_element_view_fixed_array(reader, bytes, keys, sites),
-        operation_tag == 154u8 -> decode_fx_state(reader, bytes, keys, sites),
+        operation_tag == 144u8 -> decode_element_view_fixed_array(reader, bytes, keys, sites, psi_operation, goals),
+        operation_tag == 154u8 -> decode_fx_state(reader, bytes, keys, sites, psi_operation, goals),
         operation_tag == 155u8 -> decode_integer_bit_op(reader, bytes),
         operation_tag == 158u8 -> |mb_leaf|::skip_fixed_ids(reader, bytes, 2u64),
         operation_tag == 159u8 -> |cpu_feature|::skip(reader, bytes),
@@ -397,7 +409,9 @@ machine decode_call_machine(
     result: |mb_fields|::OperationResult,
     values: @mutable [|evidence|::ValueSlot],
     keys: @[|prefix|::IdentitySlot],
-    sites: @mutable |evidence|::SiteMatches
+    sites: @mutable |evidence|::SiteMatches,
+    psi_operation: u64,
+    goals: @mutable [|evidence|::GoalLink]
 ) -> u8 {
     let callee: |wire|::ReadU64Result = |wire|::read_id(reader, bytes);
     let contract: |wire|::ReadU64Result = match callee.status == |codec|::CODEC_OK {
@@ -408,7 +422,7 @@ machine decode_call_machine(
         contract.status != |codec|::CODEC_OK -> contract.status,
         _ ->
             match scope {
-                |cat_root|::CallableScope::Detached -> skip_full_call_arguments_and_routes(reader, bytes, keys, sites),
+                |cat_root|::CallableScope::Detached -> skip_full_call_arguments_and_routes_with_goals(reader, bytes, keys, sites, psi_operation, goals),
                 |cat_root|::CallableScope::Module { contracts, descriptors } -> {
                     let id: u64 = contract.value;
                     transition {
@@ -420,7 +434,7 @@ machine decode_call_machine(
                             transition {
                                 status != |codec|::CODEC_OK -> status,
                                 expected.contract_id != id || !result_matches(bytes, expected, result) -> |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
-                                _ -> read_full_call(reader, bytes, keys, sites, values, expected)
+                                _ -> read_full_call_with_goals(reader, bytes, keys, sites, psi_operation, goals, values, expected)
                             }
                         }
                     }
@@ -466,18 +480,6 @@ machine skip_full_call_arguments_and_routes_with_goals(
 ) -> u8 {
     mutable none: [|evidence|::ValueSlot; 1];
     read_full_call_with_goals(reader, bytes, keys, sites, operation, goals, @mutable none[..0], |contracts|::CallableContractRow { .. })
-}
-
-machine read_full_call(
-    reader: @mutable |wire|::WireReader,
-    bytes: @[u8],
-    keys: @[|prefix|::IdentitySlot],
-    sites: @mutable |evidence|::SiteMatches,
-    values: @mutable [|evidence|::ValueSlot],
-    expected: |contracts|::CallableContractRow
-) -> u8 {
-    mutable empty_goals: [|evidence|::GoalLink; 1];
-    read_full_call_with_goals(reader, bytes, keys, sites, 0u64, @mutable empty_goals[..0], values, expected)
 }
 
 // Direct calls and detached framing walks have no callable contract.
@@ -949,7 +951,7 @@ machine decode_establish_element_view(
                 region_tag.status != |codec|::CODEC_OK -> region_tag.status,
                 region_tag.value == 0u8 -> |codec|::CODEC_OK,
                 region_tag.value == 1u8 -> |mb_leaf|::skip_fixed_ids(reader, bytes, 3u64),
-                region_tag.value == 2u8 -> read_safety_operands(reader, bytes, keys, sites, 1),
+                region_tag.value == 2u8 -> read_safety_operands_with_goals(reader, bytes, keys, sites, psi_operation, goals, 1),
                 _ -> |codec|::CODEC_ERR_INVALID_TAG
             }
         }
@@ -969,7 +971,7 @@ machine decode_element_view_read(
     let source_status: u8 = match {
         first_word.status != |codec|::CODEC_OK -> first_word.status,
         first_word.value != 0u64 -> |codec|::CODEC_OK,
-        _ -> decode_projected_element_view_descriptor(reader, bytes, keys, sites)
+        _ -> decode_projected_element_view_descriptor(reader, bytes, keys, sites, operation, goals)
     };
     transition source_status != |codec|::CODEC_OK {
         true -> source_status,
@@ -984,7 +986,7 @@ machine decode_element_view_read(
                 _ -> {
                     bind_projection(keys, sites, goals, operation, index.value, obligation.value);
                     match projected_element {
-                        true -> |mb_leaf|::skip_nonempty_structural_path(reader, bytes, keys, sites),
+                        true -> |mb_leaf|::read_nonempty_path(reader, bytes, keys, sites, operation, goals),
                         false -> |codec|::CODEC_OK
                     }
                 }
@@ -997,7 +999,9 @@ machine decode_projected_element_view_descriptor(
     reader: @mutable |wire|::WireReader,
     bytes: @[u8],
     keys: @[|prefix|::IdentitySlot],
-    sites: @mutable |evidence|::SiteMatches
+    sites: @mutable |evidence|::SiteMatches,
+    operation: u64,
+    goals: @mutable [|evidence|::GoalLink]
 ) -> u8 {
     let descriptor_count: |wire|::ReadU32Result = |wire|::read_u32(reader, bytes);
     transition {
@@ -1013,7 +1017,7 @@ machine decode_projected_element_view_descriptor(
                         access_tag.status != |codec|::CODEC_OK -> access_tag.status,
                         access_tag.value < 1u8 || access_tag.value > 4u8 -> |codec|::CODEC_ERR_INVALID_TAG,
                         access_tag.value != 2u8 -> |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
-                        _ -> |mb_leaf|::skip_nonempty_structural_path(reader, bytes, keys, sites)
+                        _ -> |mb_leaf|::read_nonempty_path(reader, bytes, keys, sites, operation, goals)
                     }
                 }
             }
@@ -1219,11 +1223,13 @@ machine decode_byte_sequence_concatenation(
     reader: @mutable |wire|::WireReader,
     bytes: @[u8],
     keys: @[|prefix|::IdentitySlot],
-    sites: @mutable |evidence|::SiteMatches
+    sites: @mutable |evidence|::SiteMatches,
+    psi_operation: u64,
+    goals: @mutable [|evidence|::GoalLink]
 ) -> u8 {
-    let left_status: u8 = |mb_leaf|::skip_byte_sequence_operand(reader, bytes, keys, sites);
+    let left_status: u8 = |mb_leaf|::read_byte_sequence_operand_with_goals(reader, bytes, keys, sites, psi_operation, goals);
     let right_status: u8 = match left_status == |codec|::CODEC_OK {
-        true -> |mb_leaf|::skip_byte_sequence_operand(reader, bytes, keys, sites),
+        true -> |mb_leaf|::read_byte_sequence_operand_with_goals(reader, bytes, keys, sites, psi_operation, goals),
         false -> left_status
     };
     match right_status == |codec|::CODEC_OK {
@@ -1240,7 +1246,7 @@ machine decode_element_view_write(
     operation: u64,
     goals: @mutable [|evidence|::GoalLink]
 ) -> u8 {
-    let destination_status: u8 = |mb_leaf|::skip_structural_argument(reader, bytes, keys, sites);
+    let destination_status: u8 = |mb_leaf|::read_structural_argument_with_goals(reader, bytes, keys, sites, operation, goals);
     let path_status: u8 = match destination_status == |codec|::CODEC_OK {
         true -> |mb_leaf|::read_structural_path(reader, bytes, keys, sites, operation, goals),
         false -> destination_status
@@ -1311,9 +1317,11 @@ machine decode_byte_sequence_predicate_op(
     reader: @mutable |wire|::WireReader,
     bytes: @[u8],
     keys: @[|prefix|::IdentitySlot],
-    sites: @mutable |evidence|::SiteMatches
+    sites: @mutable |evidence|::SiteMatches,
+    psi_operation: u64,
+    goals: @mutable [|evidence|::GoalLink]
 ) -> u8 {
-    let operand_status: u8 = |mb_leaf|::skip_byte_sequence_operand(reader, bytes, keys, sites);
+    let operand_status: u8 = |mb_leaf|::read_byte_sequence_operand_with_goals(reader, bytes, keys, sites, psi_operation, goals);
     match operand_status != |codec|::CODEC_OK {
         true -> operand_status,
         false -> |mb_leaf|::skip_byte_sequence_predicate_tag(reader, bytes)
@@ -1324,11 +1332,13 @@ machine decode_byte_sequence_equal(
     reader: @mutable |wire|::WireReader,
     bytes: @[u8],
     keys: @[|prefix|::IdentitySlot],
-    sites: @mutable |evidence|::SiteMatches
+    sites: @mutable |evidence|::SiteMatches,
+    psi_operation: u64,
+    goals: @mutable [|evidence|::GoalLink]
 ) -> u8 {
-    let left_status: u8 = |mb_leaf|::skip_byte_sequence_operand(reader, bytes, keys, sites);
+    let left_status: u8 = |mb_leaf|::read_byte_sequence_operand_with_goals(reader, bytes, keys, sites, psi_operation, goals);
     match left_status == |codec|::CODEC_OK {
-        true -> |mb_leaf|::skip_byte_sequence_operand(reader, bytes, keys, sites),
+        true -> |mb_leaf|::read_byte_sequence_operand_with_goals(reader, bytes, keys, sites, psi_operation, goals),
         false -> left_status
     }
 }
@@ -1354,7 +1364,7 @@ machine decode_establish_reference_with_storage(
                 storage_tag.status != |codec|::CODEC_OK -> storage_tag.status,
                 storage_tag.value == 0u8 -> |codec|::CODEC_OK,
                 storage_tag.value == 1u8 -> |places|::decode_scalar_type_wire(reader, bytes).status,
-                storage_tag.value == 2u8 -> read_safety_operands(reader, bytes, keys, sites, 1),
+                storage_tag.value == 2u8 -> read_safety_operands_with_goals(reader, bytes, keys, sites, psi_operation, goals, 1),
                 _ -> |codec|::CODEC_ERR_MALFORMED_STRUCTURAL
             }
         }
@@ -1375,7 +1385,7 @@ machine decode_restricted_primitive_store(
         false -> destination_status
     };
     match path_status == |codec|::CODEC_OK {
-        true -> read_safety_operands(reader, bytes, keys, sites, 1),
+        true -> read_safety_operands_with_goals(reader, bytes, keys, sites, psi_operation, goals, 1),
         false -> path_status
     }
 }
@@ -1407,9 +1417,11 @@ machine decode_establish_access_reference(
     reader: @mutable |wire|::WireReader,
     bytes: @[u8],
     keys: @[|prefix|::IdentitySlot],
-    sites: @mutable |evidence|::SiteMatches
+    sites: @mutable |evidence|::SiteMatches,
+    psi_operation: u64,
+    goals: @mutable [|evidence|::GoalLink]
 ) -> u8 {
-    let source_status: u8 = |mb_leaf|::skip_structural_argument(reader, bytes, keys, sites);
+    let source_status: u8 = |mb_leaf|::read_structural_argument_with_goals(reader, bytes, keys, sites, psi_operation, goals);
     match source_status != |codec|::CODEC_OK {
         true -> source_status,
         false -> {
@@ -1465,16 +1477,18 @@ machine decode_transform_content(
     reader: @mutable |wire|::WireReader,
     bytes: @[u8],
     keys: @[|prefix|::IdentitySlot],
-    sites: @mutable |evidence|::SiteMatches
+    sites: @mutable |evidence|::SiteMatches,
+    psi_operation: u64,
+    goals: @mutable [|evidence|::GoalLink]
 ) -> u8 {
     let source_count: |wire|::ReadU32Result = |wire|::read_u32(reader, bytes);
     transition {
         source_count.status != |codec|::CODEC_OK -> source_count.status,
         source_count.value != 1u32 -> |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
         _ -> {
-            let source_status: u8 = |mb_leaf|::skip_structural_argument(reader, bytes, keys, sites);
+            let source_status: u8 = |mb_leaf|::read_structural_argument_with_goals(reader, bytes, keys, sites, psi_operation, goals);
             let parents_status: u8 = match source_status == |codec|::CODEC_OK {
-                true -> |mb_leaf|::skip_structural_arguments(reader, bytes, keys, sites),
+                true -> |mb_leaf|::read_structural_arguments_with_goals(reader, bytes, keys, sites, psi_operation, goals),
                 false -> source_status
             };
             match parents_status == |codec|::CODEC_OK {
@@ -1500,9 +1514,11 @@ machine decode_release_activation_claim(
     reader: @mutable |wire|::WireReader,
     bytes: @[u8],
     keys: @[|prefix|::IdentitySlot],
-    sites: @mutable |evidence|::SiteMatches
+    sites: @mutable |evidence|::SiteMatches,
+    psi_operation: u64,
+    goals: @mutable [|evidence|::GoalLink]
 ) -> u8 {
-    let source_status: u8 = |mb_leaf|::skip_structural_argument(reader, bytes, keys, sites);
+    let source_status: u8 = |mb_leaf|::read_structural_argument_with_goals(reader, bytes, keys, sites, psi_operation, goals);
     match source_status == |codec|::CODEC_OK {
         true -> |wire|::read_id(reader, bytes).status,
         false -> source_status
@@ -1513,9 +1529,11 @@ machine decode_split_activation_claim(
     reader: @mutable |wire|::WireReader,
     bytes: @[u8],
     keys: @[|prefix|::IdentitySlot],
-    sites: @mutable |evidence|::SiteMatches
+    sites: @mutable |evidence|::SiteMatches,
+    psi_operation: u64,
+    goals: @mutable [|evidence|::GoalLink]
 ) -> u8 {
-    let source_status: u8 = |mb_leaf|::skip_structural_argument(reader, bytes, keys, sites);
+    let source_status: u8 = |mb_leaf|::read_structural_argument_with_goals(reader, bytes, keys, sites, psi_operation, goals);
     let claim_status: u8 = match source_status == |codec|::CODEC_OK {
         true -> |wire|::read_id(reader, bytes).status,
         false -> source_status
@@ -1534,11 +1552,13 @@ machine decode_merge_activation_claim(
     reader: @mutable |wire|::WireReader,
     bytes: @[u8],
     keys: @[|prefix|::IdentitySlot],
-    sites: @mutable |evidence|::SiteMatches
+    sites: @mutable |evidence|::SiteMatches,
+    psi_operation: u64,
+    goals: @mutable [|evidence|::GoalLink]
 ) -> u8 {
-    let lower_status: u8 = |mb_leaf|::skip_structural_argument(reader, bytes, keys, sites);
+    let lower_status: u8 = |mb_leaf|::read_structural_argument_with_goals(reader, bytes, keys, sites, psi_operation, goals);
     let upper_status: u8 = match lower_status == |codec|::CODEC_OK {
-        true -> |mb_leaf|::skip_structural_argument(reader, bytes, keys, sites),
+        true -> |mb_leaf|::read_structural_argument_with_goals(reader, bytes, keys, sites, psi_operation, goals),
         false -> lower_status
     };
     match upper_status == |codec|::CODEC_OK {
@@ -1551,7 +1571,9 @@ machine decode_global_descriptor_table(
     reader: @mutable |wire|::WireReader,
     bytes: @[u8],
     keys: @[|prefix|::IdentitySlot],
-    sites: @mutable |evidence|::SiteMatches
+    sites: @mutable |evidence|::SiteMatches,
+    psi_operation: u64,
+    goals: @mutable [|evidence|::GoalLink]
 ) -> u8 {
     let service_status: u8 = |wire|::read_id(reader, bytes).status;
     match service_status != |codec|::CODEC_OK {
@@ -1561,7 +1583,7 @@ machine decode_global_descriptor_table(
             transition {
                 operation_tag.status != |codec|::CODEC_OK -> operation_tag.status,
                 operation_tag.value > 1u8 -> |codec|::CODEC_ERR_INVALID_TAG,
-                _ -> |mb_leaf|::skip_structural_argument(reader, bytes, keys, sites)
+                _ -> |mb_leaf|::read_structural_argument_with_goals(reader, bytes, keys, sites, psi_operation, goals)
             }
         }
     }
@@ -1571,7 +1593,9 @@ machine decode_activate_task_register(
     reader: @mutable |wire|::WireReader,
     bytes: @[u8],
     keys: @[|prefix|::IdentitySlot],
-    sites: @mutable |evidence|::SiteMatches
+    sites: @mutable |evidence|::SiteMatches,
+    psi_operation: u64,
+    goals: @mutable [|evidence|::GoalLink]
 ) -> u8 {
     let service_status: u8 = |wire|::read_id(reader, bytes).status;
     let entries_status: u8 = match service_status == |codec|::CODEC_OK {
@@ -1579,11 +1603,11 @@ machine decode_activate_task_register(
         false -> service_status
     };
     let gdt_status: u8 = match entries_status == |codec|::CODEC_OK {
-        true -> |mb_leaf|::skip_structural_argument(reader, bytes, keys, sites),
+        true -> |mb_leaf|::read_structural_argument_with_goals(reader, bytes, keys, sites, psi_operation, goals),
         false -> entries_status
     };
     let task_state_status: u8 = match gdt_status == |codec|::CODEC_OK {
-        true -> |mb_leaf|::skip_structural_argument(reader, bytes, keys, sites),
+        true -> |mb_leaf|::read_structural_argument_with_goals(reader, bytes, keys, sites, psi_operation, goals),
         false -> gdt_status
     };
     let selector_status: u8 = match task_state_status == |codec|::CODEC_OK {
@@ -1591,7 +1615,7 @@ machine decode_activate_task_register(
         false -> task_state_status
     };
     match selector_status == |codec|::CODEC_OK {
-        true -> |mb_leaf|::skip_structural_argument(reader, bytes, keys, sites),
+        true -> |mb_leaf|::read_structural_argument_with_goals(reader, bytes, keys, sites, psi_operation, goals),
         false -> selector_status
     }
 }
@@ -1600,7 +1624,9 @@ machine decode_reload_segment_descriptors(
     reader: @mutable |wire|::WireReader,
     bytes: @[u8],
     keys: @[|prefix|::IdentitySlot],
-    sites: @mutable |evidence|::SiteMatches
+    sites: @mutable |evidence|::SiteMatches,
+    psi_operation: u64,
+    goals: @mutable [|evidence|::GoalLink]
 ) -> u8 {
     let service_status: u8 = |wire|::read_id(reader, bytes).status;
     let entries_status: u8 = match service_status == |codec|::CODEC_OK {
@@ -1615,13 +1641,13 @@ machine decode_reload_segment_descriptors(
                 reload_kind.status != |codec|::CODEC_OK -> reload_kind.status,
                 reload_kind.value > 1u8 -> |codec|::CODEC_ERR_INVALID_TAG,
                 _ -> {
-                    let gdt_status: u8 = |mb_leaf|::skip_structural_argument(reader, bytes, keys, sites);
+                    let gdt_status: u8 = |mb_leaf|::read_structural_argument_with_goals(reader, bytes, keys, sites, psi_operation, goals);
                     let selector_status: u8 = match gdt_status == |codec|::CODEC_OK {
                         true -> |wire|::read_id(reader, bytes).status,
                         false -> gdt_status
                     };
                     match selector_status == |codec|::CODEC_OK {
-                        true -> |mb_leaf|::skip_structural_argument(reader, bytes, keys, sites),
+                        true -> |mb_leaf|::read_structural_argument_with_goals(reader, bytes, keys, sites, psi_operation, goals),
                         false -> selector_status
                     }
                 }
@@ -1656,9 +1682,11 @@ machine decode_element_view_fixed_array(
     reader: @mutable |wire|::WireReader,
     bytes: @[u8],
     keys: @[|prefix|::IdentitySlot],
-    sites: @mutable |evidence|::SiteMatches
+    sites: @mutable |evidence|::SiteMatches,
+    psi_operation: u64,
+    goals: @mutable [|evidence|::GoalLink]
 ) -> u8 {
-    let source_status: u8 = |mb_leaf|::skip_structural_argument(reader, bytes, keys, sites);
+    let source_status: u8 = |mb_leaf|::read_structural_argument_with_goals(reader, bytes, keys, sites, psi_operation, goals);
     let length_status: u8 = match source_status == |codec|::CODEC_OK {
         true -> |wire|::read_id(reader, bytes).status,
         false -> source_status
@@ -1668,7 +1696,7 @@ machine decode_element_view_fixed_array(
         false -> length_status
     };
     match extent_status == |codec|::CODEC_OK {
-        true -> read_safety_operands(reader, bytes, keys, sites, 0),
+        true -> read_safety_operands_with_goals(reader, bytes, keys, sites, psi_operation, goals, 0),
         false -> extent_status
     }
 }
@@ -1682,7 +1710,7 @@ machine decode_byte_projection(
     goals: @mutable [|evidence|::GoalLink],
     subslice: bool8
 ) -> u8 {
-    let status: u8 = |mb_leaf|::skip_structural_argument(reader, bytes, keys, sites);
+    let status: u8 = |mb_leaf|::read_structural_argument_with_goals(reader, bytes, keys, sites, operation, goals);
     transition status != |codec|::CODEC_OK {
         true -> status,
         false -> {
@@ -1759,13 +1787,15 @@ machine decode_fx_state(
     reader: @mutable |wire|::WireReader,
     bytes: @[u8],
     keys: @[|prefix|::IdentitySlot],
-    sites: @mutable |evidence|::SiteMatches
+    sites: @mutable |evidence|::SiteMatches,
+    psi_operation: u64,
+    goals: @mutable [|evidence|::GoalLink]
 ) -> u8 {
     let operation_tag: |wire|::ReadU8Result = |wire|::read_u8(reader, bytes);
     transition {
         operation_tag.status != |codec|::CODEC_OK -> operation_tag.status,
         operation_tag.value > 1u8 -> |codec|::CODEC_ERR_INVALID_TAG,
-        _ -> |mb_leaf|::skip_structural_argument(reader, bytes, keys, sites)
+        _ -> |mb_leaf|::read_structural_argument_with_goals(reader, bytes, keys, sites, psi_operation, goals)
     }
 }
 
