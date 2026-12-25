@@ -4,7 +4,9 @@
 
 use processor_state.omg as proc;
 use vm_and_processor.omg as entry;
+use vm_control_validation.omg as vm_ctrl;
 use vm_dispatch.omg as vm;
+use vm_fast_array_table.omg as vm_arr;
 
 public trait VmAndProcessorTests {
     machine run()
@@ -196,11 +198,11 @@ public machine test_fast_ops_and_edge_swap()
     assert_true(direct_values[5u64] == 2u64);
 
     // FastArrayTableState reuses allocated slots across version turnover.
-    mutable descs: [|vm|::FastArraySlotDescriptor; 4];
+    mutable descs: [|vm_arr|::FastArraySlotDescriptor; 4];
     mutable pres_pool: [bool8; 16];
     mutable val_pool: [u64; 16];
-    let a0: |vm|::FastArrayTableState = |vm|::empty_fast_array_table_state();
-    let a1: |vm|::FastArrayTableState = |vm|::fast_array_table_set_slices(
+    let a0: |vm_arr|::FastArrayTableState = |vm_arr|::empty_fast_array_table_state();
+    let a1: |vm_arr|::FastArrayTableState = |vm_arr|::fast_array_table_set_slices(
         a0,
         @mutable descs[..],
         @mutable pres_pool[..],
@@ -212,7 +214,7 @@ public machine test_fast_ops_and_edge_swap()
         4u64,
         11u64
     );
-    let a2: |vm|::FastArrayTableState = |vm|::fast_array_table_set_slices(
+    let a2: |vm_arr|::FastArrayTableState = |vm_arr|::fast_array_table_set_slices(
         a1,
         @mutable descs[..],
         @mutable pres_pool[..],
@@ -224,12 +226,12 @@ public machine test_fast_ops_and_edge_swap()
         4u64,
         22u64
     );
-    let hit_a: |vm|::FastArrayLookup = |vm|::fast_array_table_get_slices(a2, @descs[..], @pres_pool[..], @val_pool[..], 1u64, 100u64, 1u64, 0u64);
-    let hit_b: |vm|::FastArrayLookup = |vm|::fast_array_table_get_slices(a2, @descs[..], @pres_pool[..], @val_pool[..], 1u64, 100u64, 2u64, 2u64);
+    let hit_a: |vm_arr|::FastArrayLookup = |vm_arr|::fast_array_table_get_slices(a2, @descs[..], @pres_pool[..], @val_pool[..], 1u64, 100u64, 1u64, 0u64);
+    let hit_b: |vm_arr|::FastArrayLookup = |vm_arr|::fast_array_table_get_slices(a2, @descs[..], @pres_pool[..], @val_pool[..], 1u64, 100u64, 2u64, 2u64);
     assert_true(hit_a.found && hit_a.value == 11u64);
     assert_true(hit_b.found && hit_b.value == 22u64);
     assert_true(a2.active_count == 2u64 && a2.allocated_count == 2u64);
-    let a3: |vm|::FastArrayTableState = |vm|::fast_array_table_set_slices(
+    let a3: |vm_arr|::FastArrayTableState = |vm_arr|::fast_array_table_set_slices(
         a2,
         @mutable descs[..],
         @mutable pres_pool[..],
@@ -242,9 +244,9 @@ public machine test_fast_ops_and_edge_swap()
         33u64
     );
     assert_true(a3.active_count == 1u64 && a3.allocated_count == 2u64);
-    let stale_a: |vm|::FastArrayLookup = |vm|::fast_array_table_get_slices(a3, @descs[..], @pres_pool[..], @val_pool[..], 2u64, 100u64, 1u64, 0u64);
-    let stale_b: |vm|::FastArrayLookup = |vm|::fast_array_table_get_slices(a3, @descs[..], @pres_pool[..], @val_pool[..], 2u64, 100u64, 2u64, 2u64);
-    let fresh_b: |vm|::FastArrayLookup = |vm|::fast_array_table_get_slices(a3, @descs[..], @pres_pool[..], @val_pool[..], 2u64, 100u64, 2u64, 1u64);
+    let stale_a: |vm_arr|::FastArrayLookup = |vm_arr|::fast_array_table_get_slices(a3, @descs[..], @pres_pool[..], @val_pool[..], 2u64, 100u64, 1u64, 0u64);
+    let stale_b: |vm_arr|::FastArrayLookup = |vm_arr|::fast_array_table_get_slices(a3, @descs[..], @pres_pool[..], @val_pool[..], 2u64, 100u64, 2u64, 2u64);
+    let fresh_b: |vm_arr|::FastArrayLookup = |vm_arr|::fast_array_table_get_slices(a3, @descs[..], @pres_pool[..], @val_pool[..], 2u64, 100u64, 2u64, 1u64);
     assert_true(!stale_a.found && !stale_b.found);
     assert_true(fresh_b.found && fresh_b.value == 33u64);
 }
@@ -409,24 +411,24 @@ public machine test_processor_state_and_descriptors()
 public machine test_lazy_vm_control_validation()
     satisfies VmAndProcessorTests::run
     crashes? Trap {
-    let header_ok: |vm|::VmControlMachineHeader = |vm|::VmControlMachineHeader {
+    let header_ok: |vm_ctrl|::VmControlMachineHeader = |vm_ctrl|::VmControlMachineHeader {
         source_id: 10u64,
         source_entry_block_id: 1u64,
         code_id: 10u64,
         code_entry_block_id: 1u64,
         block_entry_claims_empty: true
     };
-    let callees: [|vm|::VmControlCalleeSummary; 1] = [|vm|::VmControlCalleeSummary { machine_id: 20u64, entry_claims_empty: true, content_entry_claims_empty: true, block_entry_claims_empty: true, struct_params_start: 0u64, struct_params_len: 1u64 }];
-    let struct_params: [|vm|::VmControlStructParam; 1] = [|vm|::VmControlStructParam { access: 1u8, structural_type: 500u64 }];
-    let struct_args: [|vm|::VmControlStructArg; 1] = [|vm|::VmControlStructArg { path_empty: true, access: 1u8, place: 7u64 }];
-    let fast_pairs: [|vm|::VmControlFastStructPair; 1] = [|vm|::VmControlFastStructPair { place: 7u64, structural_type: 500u64 }];
+    let callees: [|vm_ctrl|::VmControlCalleeSummary; 1] = [|vm_ctrl|::VmControlCalleeSummary { machine_id: 20u64, entry_claims_empty: true, content_entry_claims_empty: true, block_entry_claims_empty: true, struct_params_start: 0u64, struct_params_len: 1u64 }];
+    let struct_params: [|vm_ctrl|::VmControlStructParam; 1] = [|vm_ctrl|::VmControlStructParam { access: 1u8, structural_type: 500u64 }];
+    let struct_args: [|vm_ctrl|::VmControlStructArg; 1] = [|vm_ctrl|::VmControlStructArg { path_empty: true, access: 1u8, place: 7u64 }];
+    let fast_pairs: [|vm_ctrl|::VmControlFastStructPair; 1] = [|vm_ctrl|::VmControlFastStructPair { place: 7u64, structural_type: 500u64 }];
     let value_ids: [u64; 2] = [1u64, 2u64];
     let arg_slots: [u64; 2] = [0u64, 1u64];
 
-    let src_ops: [|vm|::VmControlSourceOp; 2] = [
-        |vm|::VmControlSourceOp {
+    let src_ops: [|vm_ctrl|::VmControlSourceOp; 2] = [
+        |vm_ctrl|::VmControlSourceOp {
             op_id: 100u64,
-            kind: |vm|::PSI_OP_CALL,
+            kind: |vm_ctrl|::PSI_OP_CALL,
             has_suspension_crossing: false,
             has_loan_completion: false,
             callee_id: 20u64,
@@ -439,9 +441,9 @@ public machine test_lazy_vm_control_validation()
             struct_args_start: 0u64,
             struct_args_len: 0u64
         },
-        |vm|::VmControlSourceOp {
+        |vm_ctrl|::VmControlSourceOp {
             op_id: 101u64,
-            kind: |vm|::PSI_OP_CALL_UNIT,
+            kind: |vm_ctrl|::PSI_OP_CALL_UNIT,
             has_suspension_crossing: false,
             has_loan_completion: false,
             callee_id: 20u64,
@@ -455,9 +457,9 @@ public machine test_lazy_vm_control_validation()
             struct_args_len: 1u64
         }
     ];
-    let fast_ops: [|vm|::VmControlFastOp; 2] = [
-        |vm|::VmControlFastOp {
-            kind: |vm|::FAST_OP_PURE_SCALAR_CALL,
+    let fast_ops: [|vm_ctrl|::VmControlFastOp; 2] = [
+        |vm_ctrl|::VmControlFastOp {
+            kind: |vm_ctrl|::FAST_OP_PURE_SCALAR_CALL,
             callee_idx: 0u64,
             has_dst: true,
             dst_slot: 2u64,
@@ -467,8 +469,8 @@ public machine test_lazy_vm_control_validation()
             struct_pairs_start: 0u64,
             struct_pairs_len: 0u64
         },
-        |vm|::VmControlFastOp {
-            kind: |vm|::FAST_OP_BORROWED_UNIT_CALL,
+        |vm_ctrl|::VmControlFastOp {
+            kind: |vm_ctrl|::FAST_OP_BORROWED_UNIT_CALL,
             callee_idx: 0u64,
             has_dst: false,
             dst_slot: 0u64,
@@ -479,85 +481,85 @@ public machine test_lazy_vm_control_validation()
             struct_pairs_len: 1u64
         }
     ];
-    let empty_edge: |vm|::VmControlEdgeRef = |vm|::VmControlEdgeRef {
+    let empty_edge: |vm_ctrl|::VmControlEdgeRef = |vm_ctrl|::VmControlEdgeRef {
         edge_id: 0u64,
         target_block_id: 0u64,
         cleanup_actions_empty: true,
         args_start: 0u64,
         args_len: 0u64
     };
-    let empty_fast_edge: |vm|::VmControlFastEdgeRef = |vm|::VmControlFastEdgeRef {
+    let empty_fast_edge: |vm_ctrl|::VmControlFastEdgeRef = |vm_ctrl|::VmControlFastEdgeRef {
         edge_id: 0u64,
         target_block_id: 0u64,
         target_block_idx: 0u64,
         arg_slots_start: 0u64,
         arg_slots_len: 0u64
     };
-    let true_edge: |vm|::VmControlEdgeRef = |vm|::VmControlEdgeRef {
+    let true_edge: |vm_ctrl|::VmControlEdgeRef = |vm_ctrl|::VmControlEdgeRef {
         edge_id: 11u64,
         target_block_id: 2u64,
         cleanup_actions_empty: true,
         args_start: 0u64,
         args_len: 1u64
     };
-    let false_edge: |vm|::VmControlEdgeRef = |vm|::VmControlEdgeRef {
+    let false_edge: |vm_ctrl|::VmControlEdgeRef = |vm_ctrl|::VmControlEdgeRef {
         edge_id: 12u64,
         target_block_id: 2u64,
         cleanup_actions_empty: true,
         args_start: 1u64,
         args_len: 1u64
     };
-    let fast_true_edge: |vm|::VmControlFastEdgeRef = |vm|::VmControlFastEdgeRef {
+    let fast_true_edge: |vm_ctrl|::VmControlFastEdgeRef = |vm_ctrl|::VmControlFastEdgeRef {
         edge_id: 11u64,
         target_block_id: 2u64,
         target_block_idx: 1u64,
         arg_slots_start: 0u64,
         arg_slots_len: 1u64
     };
-    let fast_false_edge: |vm|::VmControlFastEdgeRef = |vm|::VmControlFastEdgeRef {
+    let fast_false_edge: |vm_ctrl|::VmControlFastEdgeRef = |vm_ctrl|::VmControlFastEdgeRef {
         edge_id: 12u64,
         target_block_id: 2u64,
         target_block_idx: 1u64,
         arg_slots_start: 1u64,
         arg_slots_len: 1u64
     };
-    let src_blocks: [|vm|::VmControlSourceBlock; 2] = [
-        |vm|::VmControlSourceBlock {
+    let src_blocks: [|vm_ctrl|::VmControlSourceBlock; 2] = [
+        |vm_ctrl|::VmControlSourceBlock {
             block_id: 1u64,
             has_assembly_exit: false,
             ops_start: 0u64,
             ops_len: 2u64,
-            term_kind: |vm|::PSI_TERM_CONDITIONAL,
+            term_kind: |vm_ctrl|::PSI_TERM_CONDITIONAL,
             term_value_id: 3u64,
             term_cleanup_empty: true,
             true_edge: true_edge,
             false_edge: false_edge
         },
-        |vm|::VmControlSourceBlock {
+        |vm_ctrl|::VmControlSourceBlock {
             block_id: 2u64,
             has_assembly_exit: false,
             ops_start: 2u64,
             ops_len: 0u64,
-            term_kind: |vm|::PSI_TERM_RETURN_SCALAR,
+            term_kind: |vm_ctrl|::PSI_TERM_RETURN_SCALAR,
             term_value_id: 3u64,
             term_cleanup_empty: true,
             true_edge: empty_edge,
             false_edge: empty_edge
         }
     ];
-    let fast_blocks: [|vm|::VmControlFastBlock; 2] = [
-        |vm|::VmControlFastBlock {
+    let fast_blocks: [|vm_ctrl|::VmControlFastBlock; 2] = [
+        |vm_ctrl|::VmControlFastBlock {
             ops_start: 0u64,
             ops_len: 2u64,
-            term_kind: |vm|::FAST_TERM_CONDITIONAL,
+            term_kind: |vm_ctrl|::FAST_TERM_CONDITIONAL,
             term_slot: 2u64,
             true_edge: fast_true_edge,
             false_edge: fast_false_edge
         },
-        |vm|::VmControlFastBlock {
+        |vm_ctrl|::VmControlFastBlock {
             ops_start: 2u64,
             ops_len: 0u64,
-            term_kind: |vm|::FAST_TERM_RETURN_SCALAR,
+            term_kind: |vm_ctrl|::FAST_TERM_RETURN_SCALAR,
             term_slot: 2u64,
             true_edge: empty_fast_edge,
             false_edge: empty_fast_edge
@@ -565,7 +567,7 @@ public machine test_lazy_vm_control_validation()
     ];
 
     // Valid lazy VM control translation passes.
-    assert_true(|vm|::validate_compiled_machine_control(
+    assert_true(|vm_ctrl|::validate_compiled_machine_control(
         header_ok,
         @src_blocks[..],
         @fast_blocks[..],
@@ -581,9 +583,9 @@ public machine test_lazy_vm_control_validation()
     ));
 
     // Suspension crossing on a fast op is rejected.
-    mutable susp_ops: [|vm|::VmControlSourceOp; 2] = src_ops;
+    mutable susp_ops: [|vm_ctrl|::VmControlSourceOp; 2] = src_ops;
     susp_ops[0u64].has_suspension_crossing = true;
-    assert_true(!|vm|::validate_compiled_machine_control(
+    assert_true(!|vm_ctrl|::validate_compiled_machine_control(
         header_ok,
         @src_blocks[..],
         @fast_blocks[..],
@@ -599,9 +601,9 @@ public machine test_lazy_vm_control_validation()
     ));
 
     // Assembly exit requires FAST_TERM_GENERIC (rejects FAST_TERM_RETURN_SCALAR).
-    mutable asm_blocks: [|vm|::VmControlSourceBlock; 2] = src_blocks;
+    mutable asm_blocks: [|vm_ctrl|::VmControlSourceBlock; 2] = src_blocks;
     asm_blocks[1u64].has_assembly_exit = true;
-    assert_true(!|vm|::validate_compiled_machine_control(
+    assert_true(!|vm_ctrl|::validate_compiled_machine_control(
         header_ok,
         @asm_blocks[..],
         @fast_blocks[..],
@@ -617,9 +619,9 @@ public machine test_lazy_vm_control_validation()
     ));
 
     // Corrupted false-arm edge target is rejected.
-    mutable bad_edge_blocks: [|vm|::VmControlFastBlock; 2] = fast_blocks;
+    mutable bad_edge_blocks: [|vm_ctrl|::VmControlFastBlock; 2] = fast_blocks;
     bad_edge_blocks[0u64].false_edge.target_block_idx = 0u64;
-    assert_true(!|vm|::validate_compiled_machine_control(
+    assert_true(!|vm_ctrl|::validate_compiled_machine_control(
         header_ok,
         @src_blocks[..],
         @bad_edge_blocks[..],
@@ -635,9 +637,9 @@ public machine test_lazy_vm_control_validation()
     ));
 
     // Borrowed-unit call with non-empty structural path is rejected.
-    mutable bad_struct_args: [|vm|::VmControlStructArg; 1] = struct_args;
+    mutable bad_struct_args: [|vm_ctrl|::VmControlStructArg; 1] = struct_args;
     bad_struct_args[0u64].path_empty = false;
-    assert_true(!|vm|::validate_compiled_machine_control(
+    assert_true(!|vm_ctrl|::validate_compiled_machine_control(
         header_ok,
         @src_blocks[..],
         @fast_blocks[..],
@@ -743,20 +745,20 @@ machine init_slots_and_cyclic_edge(
 }
 
 machine populate_eight_fast_arrays(
-    state: |vm|::FastArrayTableState,
-    descriptors: @mutable [|vm|::FastArraySlotDescriptor],
+    state: |vm_arr|::FastArrayTableState,
+    descriptors: @mutable [|vm_arr|::FastArraySlotDescriptor],
     present_pool: @mutable [bool8],
     value_pool: @mutable [u64],
     field_index: u64,
     total_fields: u64
-) -> |vm|::FastArrayTableState
+) -> |vm_arr|::FastArrayTableState
     requires field_index <= total_fields
     requires total_fields <= 16u64
     terminates by total_fields - field_index {
     transition field_index < total_fields {
         false -> state,
         true -> {
-            let next_state: |vm|::FastArrayTableState = |entry|::fast_array_table_set_slices(
+            let next_state: |vm_arr|::FastArrayTableState = |entry|::fast_array_table_set_slices(
                 state,
                 descriptors,
                 present_pool,
@@ -906,11 +908,11 @@ public machine test_vm_dispatch_unbounded_slices()
     assert_true(values_20[0u64] == 21u64 && values_20[1u64] == 10u64 && values_20[11u64] == 20u64);
 
     // 4. Fast array table with 8 arrays (> legacy 4) of length 10 (> legacy 4) and version turnover reuse.
-    mutable array_descs_8: [|vm|::FastArraySlotDescriptor; 8];
+    mutable array_descs_8: [|vm_arr|::FastArraySlotDescriptor; 8];
     mutable array_present_80: [bool8; 80];
     mutable array_values_80: [u64; 80];
-    let arr_state_0: |vm|::FastArrayTableState = |vm|::empty_fast_array_table_state();
-    let arr_state_1: |vm|::FastArrayTableState = populate_eight_fast_arrays(
+    let arr_state_0: |vm_arr|::FastArrayTableState = |vm_arr|::empty_fast_array_table_state();
+    let arr_state_1: |vm_arr|::FastArrayTableState = populate_eight_fast_arrays(
         arr_state_0,
         @mutable array_descs_8[..],
         @mutable array_present_80[..],
@@ -919,7 +921,7 @@ public machine test_vm_dispatch_unbounded_slices()
         8u64
     );
     assert_true(arr_state_1.active_count == 8u64 && arr_state_1.allocated_count == 8u64 && arr_state_1.element_pool_used == 80u64);
-    let hit_7: |vm|::FastArrayLookup = |entry|::fast_array_table_get_slices(
+    let hit_7: |vm_arr|::FastArrayLookup = |entry|::fast_array_table_get_slices(
         arr_state_1,
         @array_descs_8[..],
         @array_present_80[..],
@@ -931,7 +933,7 @@ public machine test_vm_dispatch_unbounded_slices()
     );
     assert_true(hit_7.found && hit_7.value == 907u64);
     // Version turnover resets active_count & element_pool_used while retaining allocated_count watermark.
-    let arr_state_2: |vm|::FastArrayTableState = |entry|::fast_array_table_set_slices(
+    let arr_state_2: |vm_arr|::FastArrayTableState = |entry|::fast_array_table_set_slices(
         arr_state_1,
         @mutable array_descs_8[..],
         @mutable array_present_80[..],
@@ -945,7 +947,7 @@ public machine test_vm_dispatch_unbounded_slices()
     );
     assert_true(arr_state_2.active_count == 1u64 && arr_state_2.allocated_count == 8u64 && arr_state_2.element_pool_used == 10u64);
     assert_true(!|entry|::fast_array_table_get_slices(arr_state_2, @array_descs_8[..], @array_present_80[..], @array_values_80[..], 2u64, 777u64, 107u64, 9u64).found);
-    let hit_v2: |vm|::FastArrayLookup = |entry|::fast_array_table_get_slices(
+    let hit_v2: |vm_arr|::FastArrayLookup = |entry|::fast_array_table_get_slices(
         arr_state_2,
         @array_descs_8[..],
         @array_present_80[..],
@@ -1176,11 +1178,11 @@ public machine test_vm_and_processor_hardening_invariants()
     assert_true(short_swap_flow == |vm|::FLOW_FALLBACK && values_2[0u64] == 200u64 && values_2[1u64] == 100u64);
 
     // 4. Fast array table miss returns zeroed value (no stale payload leakage) and resets element_pool_used on empty-descriptor version turnover.
-    mutable descs_1: [|vm|::FastArraySlotDescriptor; 1];
+    mutable descs_1: [|vm_arr|::FastArraySlotDescriptor; 1];
     mutable pres_4: [bool8; 4];
     mutable vals_4: [u64; 4] = [0xdeadbeefu64, 0xfeedfaceu64, 0x1111u64, 0x2222u64];
-    let st_v1: |vm|::FastArrayTableState = |entry|::fast_array_table_set_slices(
-        |vm|::empty_fast_array_table_state(),
+    let st_v1: |vm_arr|::FastArrayTableState = |entry|::fast_array_table_set_slices(
+        |vm_arr|::empty_fast_array_table_state(),
         @mutable descs_1[..],
         @mutable pres_4[..],
         @mutable vals_4[..],
@@ -1191,9 +1193,9 @@ public machine test_vm_and_processor_hardening_invariants()
         4u64,
         123u64
     );
-    let miss_slice: |vm|::FastArrayLookup = |entry|::fast_array_table_get_slices(st_v1, @descs_1[..], @pres_4[..], @vals_4[..], 1u64, 55u64, 7u64, 1u64);
+    let miss_slice: |vm_arr|::FastArrayLookup = |entry|::fast_array_table_get_slices(st_v1, @descs_1[..], @pres_4[..], @vals_4[..], 1u64, 55u64, 7u64, 1u64);
     assert_true(!miss_slice.found && miss_slice.value == 0u64);
-    let st_v2_empty: |vm|::FastArrayTableState = |entry|::fast_array_table_set_slices(
+    let st_v2_empty: |vm_arr|::FastArrayTableState = |entry|::fast_array_table_set_slices(
         st_v1,
         @mutable descs_1[0u64..0u64],
         @mutable pres_4[..],
