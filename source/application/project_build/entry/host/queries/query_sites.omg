@@ -28,7 +28,49 @@ public machine ordinary(
     }
 }
 
-machine ordinary_with_pairs(
+const PAIRED_SMALL: u64 = 64u64;
+const PAIRED_MEDIUM: u64 = 1024u64;
+
+machine ordinary_with_pairs_in(
+    publication: @|source|::Companions,
+    sites: @[|requests|::Site],
+    requested: |requests|::Site,
+    count: u64,
+    pair_count: u64,
+    paired: @mutable [bool8]
+) -> u64
+    requires count <= publication.calls.length && sites.length <= paired.length {
+    transition mark_pairs(publication, sites, @mutable paired[..sites.length], 0, pair_count) {
+        false -> 0,
+        true -> scan(@publication.calls[..count], sites, @paired[..sites.length], requested, 0, 0, 0)
+    }
+}
+
+machine ordinary_with_pairs_small(
+    publication: @|source|::Companions,
+    sites: @[|requests|::Site],
+    requested: |requests|::Site,
+    count: u64,
+    pair_count: u64
+) -> u64
+    requires count <= publication.calls.length && sites.length <= PAIRED_SMALL {
+    mutable paired: [bool8; PAIRED_SMALL];
+    ordinary_with_pairs_in(publication, sites, requested, count, pair_count, @mutable paired[..])
+}
+
+machine ordinary_with_pairs_medium(
+    publication: @|source|::Companions,
+    sites: @[|requests|::Site],
+    requested: |requests|::Site,
+    count: u64,
+    pair_count: u64
+) -> u64
+    requires count <= publication.calls.length && sites.length <= PAIRED_MEDIUM {
+    mutable paired: [bool8; PAIRED_MEDIUM];
+    ordinary_with_pairs_in(publication, sites, requested, count, pair_count, @mutable paired[..])
+}
+
+machine ordinary_with_pairs_large(
     publication: @|source|::Companions,
     sites: @[|requests|::Site],
     requested: |requests|::Site,
@@ -37,9 +79,21 @@ machine ordinary_with_pairs(
 ) -> u64
     requires count <= publication.calls.length && sites.length <= |publish|::BUILD_MAX_CALL_SITES {
     mutable paired: [bool8; |publish|::BUILD_MAX_CALL_SITES];
-    transition mark_pairs(publication, sites, @mutable paired[..sites.length], 0, pair_count) {
-        false -> 0,
-        true -> scan(@publication.calls[..count], sites, @paired[..sites.length], requested, 0, 0, 0)
+    ordinary_with_pairs_in(publication, sites, requested, count, pair_count, @mutable paired[..])
+}
+
+machine ordinary_with_pairs(
+    publication: @|source|::Companions,
+    sites: @[|requests|::Site],
+    requested: |requests|::Site,
+    count: u64,
+    pair_count: u64
+) -> u64
+    requires count <= publication.calls.length && sites.length <= |publish|::BUILD_MAX_CALL_SITES {
+    transition {
+        sites.length <= PAIRED_SMALL -> ordinary_with_pairs_small(publication, sites, requested, count, pair_count),
+        sites.length <= PAIRED_MEDIUM -> ordinary_with_pairs_medium(publication, sites, requested, count, pair_count),
+        _ -> ordinary_with_pairs_large(publication, sites, requested, count, pair_count)
     }
 }
 

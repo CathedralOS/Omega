@@ -7,6 +7,7 @@
 // (Reject / Incomplete / InternalFailure, exits 1..3) to stdout per
 // `wiki/spec/build/compiler_request.md`.
 
+use {build_input_trees}/staged_output_tree.omg as tree;
 use {compiler_alpha}/alpha.omg as compiler;
 use {pm_bundled_build_store}/member.omg;
 use {pm_dependency_declarations_edit}/identity.omg;
@@ -324,7 +325,10 @@ machine collect_package_snapshots(
     remaining_rows: u64,
     catalog_files: @mutable [|compiler|::SourceFile],
     members: @mutable [|member|::Entry],
-    snapshot: @mutable |ownership|::Snapshot,
+    snapshot_start: u64,
+    snapshot_end: u64,
+    snapshot_rows: @mutable [|tree|::TreeEntryRef],
+    snapshot_count: @mutable u64,
     current: SnapshotCollectResult
 ) -> SnapshotCollectResult
     requires limit <= bytes.length && current.cursor <= limit
@@ -343,7 +347,10 @@ machine collect_package_snapshots(
                 limit,
                 catalog_files,
                 members,
-                snapshot,
+                snapshot_start,
+                snapshot_end,
+                snapshot_rows,
+                snapshot_count,
                 current
             );
             transition next.status == EXTRACT_OK {
@@ -358,7 +365,10 @@ machine collect_package_snapshots(
                         remaining_rows - 1u64,
                         catalog_files,
                         members,
-                        snapshot,
+                        snapshot_start,
+                        snapshot_end,
+                        snapshot_rows,
+                        snapshot_count,
                         next
                     )
             }
@@ -374,7 +384,10 @@ machine collect_snapshot(
     limit: u64,
     catalog_files: @mutable [|compiler|::SourceFile],
     members: @mutable [|member|::Entry],
-    snapshot: @mutable |ownership|::Snapshot,
+    snapshot_start: u64,
+    snapshot_end: u64,
+    snapshot_rows: @mutable [|tree|::TreeEntryRef],
+    snapshot_count: @mutable u64,
     current: SnapshotCollectResult
 ) -> SnapshotCollectResult
     requires limit <= bytes.length && current.cursor <= limit
@@ -393,7 +406,8 @@ machine collect_snapshot(
         // The Build store accepts directories and regular files only.
         // Never follow a link or give its target text to the evaluator.
         authored && row.kind == |standalone|::SNAPSHOT_SYMBOLIC_LINK -> snapshot_failure(current, EXTRACT_UNSUPPORTED_SEMANTICS, row.path_start),
-        !|ownership|::retain(snapshot, row) -> snapshot_failure(current, EXTRACT_UNSUPPORTED_SEMANTICS, row.path_start),
+        !|ownership|::retain_row(snapshot_start, snapshot_end, snapshot_rows, snapshot_count, row) ->
+            snapshot_failure(current, EXTRACT_UNSUPPORTED_SEMANTICS, row.path_start),
         authored && current.member_count >= members.length -> snapshot_failure(current, EXTRACT_UNSUPPORTED_SEMANTICS, row.path_start),
         _ -> {
             let file: |member|::Entry = |member|::Entry {
@@ -451,6 +465,156 @@ machine collect_snapshot(
     }
 }
 
+const SNAPSHOT_ROWS_SMALL: u64 = 32u64;
+const SNAPSHOT_ROWS_MEDIUM: u64 = 512u64;
+const OWNERS_SMALL: u64 = 32u64;
+const OWNERS_MEDIUM: u64 = 512u64;
+
+machine collect_anonymous_package_in(
+    bytes: @[u8],
+    package_index: u32,
+    header: |standalone|::PackageHeader,
+    limit: u64,
+    catalog_files: @mutable [|compiler|::SourceFile],
+    graph: @[OwnerDependencies],
+    keys: @mutable [[u8; 32]],
+    builds: @mutable BuildSources,
+    snapshot_rows: @mutable [|tree|::TreeEntryRef],
+    current: SnapshotCollectResult
+) -> SnapshotCollectResult
+    requires limit <= bytes.length && current.cursor <= limit
+    requires current.file_count <= catalog_files.length && current.member_count <= builds.members.length
+    ensures result.cursor <= limit && result.file_count <= catalog_files.length && result.member_count <= builds.members.length
+    reaches none {
+    mutable snapshot_count: u64 = 0u64;
+    mutable initial: SnapshotCollectResult = current;
+    initial.cursor = header.snapshots_start;
+    initial.previous = |standalone|::SnapshotRow { .. };
+    initial.entry = |member|::EntryPath::Missing;
+    let collected: SnapshotCollectResult = collect_package_snapshots(
+        bytes,
+        package_index,
+        true,
+        header.build_kind == |standalone|::BUILD_LOCAL,
+        limit,
+        header.snapshot_count as u64,
+        catalog_files,
+        @mutable builds.members[..],
+        current.cursor,
+        header.role_offset,
+        snapshot_rows,
+        @mutable snapshot_count,
+        initial
+    );
+    let slot: u64 = package_index as u64;
+    transition {
+        collected.status != EXTRACT_OK -> collected,
+        (collected.entry in |member|::EntryPath::Build) != (header.build_kind == |standalone|::BUILD_LOCAL) ->
+            snapshot_failure(collected, EXTRACT_REJECT_SUBJECT, header.build_offset),
+        slot >= builds.owners.length || slot >= graph.length || slot >= keys.length ->
+            snapshot_failure(collected, EXTRACT_UNSUPPORTED_SEMANTICS, current.cursor),
+        _ -> {
+            builds.owners[slot] = BuildRange {
+                product: graph[slot].product,
+                build: graph[slot].build,
+                origin: header.origin,
+                resolution: header.resolution,
+                key: keys[slot],
+                first: current.member_count,
+                end: collected.member_count,
+                entry: collected.entry
+            };
+            transition {
+                collected.cursor != limit -> collected,
+                snapshot_count > snapshot_rows.length -> snapshot_failure(collected, EXTRACT_REJECT_SUBJECT, current.cursor),
+                !|ownership|::bind_rows(bytes, current.cursor, header.role_offset, @snapshot_rows[..snapshot_count], builds, keys, slot) ->
+                    snapshot_failure(collected, EXTRACT_REJECT_SUBJECT, current.cursor),
+                _ -> collected
+            }
+        }
+    }
+}
+
+machine collect_anonymous_package_small(
+    bytes: @[u8],
+    package_index: u32,
+    header: |standalone|::PackageHeader,
+    limit: u64,
+    catalog_files: @mutable [|compiler|::SourceFile],
+    graph: @[OwnerDependencies],
+    keys: @mutable [[u8; 32]],
+    builds: @mutable BuildSources,
+    current: SnapshotCollectResult
+) -> SnapshotCollectResult
+    requires limit <= bytes.length && current.cursor <= limit
+    requires current.file_count <= catalog_files.length && current.member_count <= builds.members.length
+    ensures result.cursor <= limit && result.file_count <= catalog_files.length && result.member_count <= builds.members.length
+    reaches none {
+    mutable snapshot_rows: [|tree|::TreeEntryRef; SNAPSHOT_ROWS_SMALL];
+    collect_anonymous_package_in(bytes, package_index, header, limit, catalog_files, graph, keys, builds, @mutable snapshot_rows[..], current)
+}
+
+machine collect_anonymous_package_medium(
+    bytes: @[u8],
+    package_index: u32,
+    header: |standalone|::PackageHeader,
+    limit: u64,
+    catalog_files: @mutable [|compiler|::SourceFile],
+    graph: @[OwnerDependencies],
+    keys: @mutable [[u8; 32]],
+    builds: @mutable BuildSources,
+    current: SnapshotCollectResult
+) -> SnapshotCollectResult
+    requires limit <= bytes.length && current.cursor <= limit
+    requires current.file_count <= catalog_files.length && current.member_count <= builds.members.length
+    ensures result.cursor <= limit && result.file_count <= catalog_files.length && result.member_count <= builds.members.length
+    reaches none {
+    mutable snapshot_rows: [|tree|::TreeEntryRef; SNAPSHOT_ROWS_MEDIUM];
+    collect_anonymous_package_in(bytes, package_index, header, limit, catalog_files, graph, keys, builds, @mutable snapshot_rows[..], current)
+}
+
+machine collect_anonymous_package_large(
+    bytes: @[u8],
+    package_index: u32,
+    header: |standalone|::PackageHeader,
+    limit: u64,
+    catalog_files: @mutable [|compiler|::SourceFile],
+    graph: @[OwnerDependencies],
+    keys: @mutable [[u8; 32]],
+    builds: @mutable BuildSources,
+    current: SnapshotCollectResult
+) -> SnapshotCollectResult
+    requires limit <= bytes.length && current.cursor <= limit
+    requires current.file_count <= catalog_files.length && current.member_count <= builds.members.length
+    ensures result.cursor <= limit && result.file_count <= catalog_files.length && result.member_count <= builds.members.length
+    reaches none {
+    mutable snapshot_rows: [|tree|::TreeEntryRef; ALPHA_MAX_BUILD_MEMBERS];
+    collect_anonymous_package_in(bytes, package_index, header, limit, catalog_files, graph, keys, builds, @mutable snapshot_rows[..], current)
+}
+
+machine collect_anonymous_package(
+    bytes: @[u8],
+    package_index: u32,
+    header: |standalone|::PackageHeader,
+    limit: u64,
+    catalog_files: @mutable [|compiler|::SourceFile],
+    graph: @[OwnerDependencies],
+    keys: @mutable [[u8; 32]],
+    builds: @mutable BuildSources,
+    current: SnapshotCollectResult
+) -> SnapshotCollectResult
+    requires limit <= bytes.length && current.cursor <= limit
+    requires current.file_count <= catalog_files.length && current.member_count <= builds.members.length
+    ensures result.cursor <= limit && result.file_count <= catalog_files.length && result.member_count <= builds.members.length
+    reaches none {
+    let rows: u64 = header.snapshot_count as u64;
+    transition {
+        rows <= SNAPSHOT_ROWS_SMALL -> collect_anonymous_package_small(bytes, package_index, header, limit, catalog_files, graph, keys, builds, current),
+        rows <= SNAPSHOT_ROWS_MEDIUM -> collect_anonymous_package_medium(bytes, package_index, header, limit, catalog_files, graph, keys, builds, current),
+        _ -> collect_anonymous_package_large(bytes, package_index, header, limit, catalog_files, graph, keys, builds, current)
+    }
+}
+
 machine collect_all_packages(
     bytes: @[u8],
     package_index: u32,
@@ -460,16 +624,14 @@ machine collect_all_packages(
     limit: u64,
     catalog_files: @mutable [|compiler|::SourceFile],
     graph: @[OwnerDependencies],
-    keys: @[[u8; 32]],
-    owners: @mutable [BuildRange],
-    members: @mutable [|member|::Entry],
-    snapshot: @mutable |ownership|::Snapshot,
+    keys: @mutable [[u8; 32]],
+    builds: @mutable BuildSources,
     current: SnapshotCollectResult
 ) -> SnapshotCollectResult
     requires package_index <= package_count
     requires limit <= bytes.length && current.cursor <= limit
-    requires current.file_count <= catalog_files.length && current.member_count <= members.length
-    ensures result.cursor <= limit && result.file_count <= catalog_files.length && result.member_count <= members.length
+    requires current.file_count <= catalog_files.length && current.member_count <= builds.members.length
+    ensures result.cursor <= limit && result.file_count <= catalog_files.length && result.member_count <= builds.members.length
     reaches none
     terminates by package_count - package_index {
     transition package_index == package_count {
@@ -482,20 +644,17 @@ machine collect_all_packages(
                 true -> expected_root_role,
                 false -> |standalone|::ROLE_PACKAGE
             };
+            let is_anonymous: bool8 = header.origin in |standalone|::PackageOrigin::Anonymous;
             transition {
                 !header.complete -> snapshot_failure(current, EXTRACT_MALFORMED, header.malformed_offset),
-                header.owner_kind == |standalone|::OWNER_ANONYMOUS && (!is_root || package_index + 1u32 != package_count) ->
+                (header.owner_kind == |standalone|::OWNER_ANONYMOUS || is_anonymous) && (!is_root || package_index + 1u32 != package_count) ->
                     snapshot_failure(current, EXTRACT_REJECT_SUBJECT, current.cursor),
                 !revision.current -> snapshot_failure(current, EXTRACT_REJECT_SUBJECT, revision.offset),
                 header.role != expected_role -> snapshot_failure(current, EXTRACT_REJECT_SUBJECT, header.role_offset),
+                is_anonymous -> collect_anonymous_package(bytes, package_index, header, limit, catalog_files, graph, keys, builds, current),
                 _ -> {
-                    match header.origin {
-                        |standalone|::PackageOrigin::Anonymous -> {
-                            snapshot.start = current.cursor;
-                            snapshot.end = header.role_offset;
-                        },
-                        |standalone|::PackageOrigin::Named { .. } -> {}
-                    };
+                    mutable empty_rows: [|tree|::TreeEntryRef; 0];
+                    mutable empty_count: u64 = 0u64;
                     mutable initial: SnapshotCollectResult = current;
                     initial.cursor = header.snapshots_start;
                     initial.previous = |standalone|::SnapshotRow { .. };
@@ -508,18 +667,21 @@ machine collect_all_packages(
                         limit,
                         header.snapshot_count as u64,
                         catalog_files,
-                        members,
-                        snapshot,
+                        @mutable builds.members[..],
+                        0u64,
+                        0u64,
+                        @mutable empty_rows[..],
+                        @mutable empty_count,
                         initial
                     );
                     transition {
                         collected.status != EXTRACT_OK -> collected,
                         (collected.entry in |member|::EntryPath::Build) != (header.build_kind == |standalone|::BUILD_LOCAL) ->
                             snapshot_failure(collected, EXTRACT_REJECT_SUBJECT, header.build_offset),
-                        (package_index as u64) >= owners.length || (package_index as u64) >= graph.length || (package_index as u64) >= keys.length ->
+                        (package_index as u64) >= builds.owners.length || (package_index as u64) >= graph.length || (package_index as u64) >= keys.length ->
                             snapshot_failure(collected, EXTRACT_UNSUPPORTED_SEMANTICS, current.cursor),
                         _ -> {
-                            owners[package_index as u64] = BuildRange {
+                            builds.owners[package_index as u64] = BuildRange {
                                 product: graph[package_index as u64].product,
                                 build: graph[package_index as u64].build,
                                 origin: header.origin,
@@ -539,9 +701,7 @@ machine collect_all_packages(
                                 catalog_files,
                                 graph,
                                 keys,
-                                owners,
-                                members,
-                                snapshot,
+                                builds,
                                 collected
                             )
                         }
@@ -829,12 +989,84 @@ machine extract_ocreq_subject(
         && result.build_edge_count <= builds.build_edges.length
     reaches none {
     let count: u64 = structure.package_count as u64;
-    let root: u64 = structure.root_package as u64;
+    transition {
+        count <= OWNERS_SMALL -> extract_ocreq_subject_small(request_bytes, structure, keys, catalog_files, builds, activation_order),
+        count <= OWNERS_MEDIUM -> extract_ocreq_subject_medium(request_bytes, structure, keys, catalog_files, builds, activation_order),
+        _ -> extract_ocreq_subject_large(request_bytes, structure, keys, catalog_files, builds, activation_order)
+    }
+}
+
+machine extract_ocreq_subject_small(
+    request_bytes: @[u8],
+    structure: |standalone|::RequestStructureResult,
+    keys: @mutable [[u8; 32]],
+    catalog_files: @mutable [|compiler|::SourceFile],
+    builds: @mutable BuildSources,
+    activation_order: @mutable [u32]
+) -> SubjectExtraction
+    ensures result.file_count <= catalog_files.length
+        && result.member_count <= builds.members.length
+        && result.edge_count <= builds.product_edges.length
+        && result.build_edge_count <= builds.build_edges.length
+    reaches none {
+    mutable owners: [OwnerDependencies; OWNERS_SMALL];
+    extract_ocreq_subject_in(request_bytes, structure, keys, catalog_files, builds, activation_order, @mutable owners[..])
+}
+
+machine extract_ocreq_subject_medium(
+    request_bytes: @[u8],
+    structure: |standalone|::RequestStructureResult,
+    keys: @mutable [[u8; 32]],
+    catalog_files: @mutable [|compiler|::SourceFile],
+    builds: @mutable BuildSources,
+    activation_order: @mutable [u32]
+) -> SubjectExtraction
+    ensures result.file_count <= catalog_files.length
+        && result.member_count <= builds.members.length
+        && result.edge_count <= builds.product_edges.length
+        && result.build_edge_count <= builds.build_edges.length
+    reaches none {
+    mutable owners: [OwnerDependencies; OWNERS_MEDIUM];
+    extract_ocreq_subject_in(request_bytes, structure, keys, catalog_files, builds, activation_order, @mutable owners[..])
+}
+
+machine extract_ocreq_subject_large(
+    request_bytes: @[u8],
+    structure: |standalone|::RequestStructureResult,
+    keys: @mutable [[u8; 32]],
+    catalog_files: @mutable [|compiler|::SourceFile],
+    builds: @mutable BuildSources,
+    activation_order: @mutable [u32]
+) -> SubjectExtraction
+    ensures result.file_count <= catalog_files.length
+        && result.member_count <= builds.members.length
+        && result.edge_count <= builds.product_edges.length
+        && result.build_edge_count <= builds.build_edges.length
+    reaches none {
     mutable owners: [OwnerDependencies; ALPHA_MAX_OWNERS];
+    extract_ocreq_subject_in(request_bytes, structure, keys, catalog_files, builds, activation_order, @mutable owners[..])
+}
+
+machine extract_ocreq_subject_in(
+    request_bytes: @[u8],
+    structure: |standalone|::RequestStructureResult,
+    keys: @mutable [[u8; 32]],
+    catalog_files: @mutable [|compiler|::SourceFile],
+    builds: @mutable BuildSources,
+    activation_order: @mutable [u32],
+    owners: @mutable [OwnerDependencies]
+) -> SubjectExtraction
+    ensures result.file_count <= catalog_files.length
+        && result.member_count <= builds.members.length
+        && result.edge_count <= builds.product_edges.length
+        && result.build_edge_count <= builds.build_edges.length
+    reaches none {
+    let count: u64 = structure.package_count as u64;
+    let root: u64 = structure.root_package as u64;
     transition {
         !structure.subject_complete || structure.packages_start > structure.packages_end || structure.packages_end > structure.edges_start || structure.edges_start > structure.edges_end || structure.edges_end > request_bytes.length ->
             extraction_failure(EXTRACT_MALFORMED, structure.malformed_offset),
-        count > ALPHA_MAX_OWNERS || count > activation_order.length -> extraction_failure(EXTRACT_UNSUPPORTED_SEMANTICS, 0u64),
+        count > ALPHA_MAX_OWNERS || count > owners.length || count > activation_order.length -> extraction_failure(EXTRACT_UNSUPPORTED_SEMANTICS, 0u64),
         root >= count -> extraction_failure(EXTRACT_REJECT_SUBJECT, structure.edges_end),
         _ -> {
             // The structural decoder has already walked both tables. Validate
@@ -862,10 +1094,6 @@ machine extract_ocreq_subject(
                 owners[root].incoming != 0u64 || !order_dependencies(builds, @mutable owners[..count], @mutable activation_order[..count], 0u64, 1u64) ->
                     extraction_failure(EXTRACT_REJECT_SUBJECT, structure.edges_end),
                 _ -> {
-                    mutable snapshot: |ownership|::Snapshot;
-                    snapshot.start = 0;
-                    snapshot.end = 0;
-                    snapshot.count = 0;
                     let snapshots: SnapshotCollectResult = collect_all_packages(
                         request_bytes,
                         0u32,
@@ -876,9 +1104,7 @@ machine extract_ocreq_subject(
                         catalog_files,
                         @owners[..count],
                         keys,
-                        @mutable builds.owners[..],
-                        @mutable builds.members[..],
-                        @mutable snapshot,
+                        builds,
                         SnapshotCollectResult {
                             status: EXTRACT_OK,
                             cursor: structure.packages_start,
@@ -906,7 +1132,6 @@ machine extract_ocreq_subject(
                     transition {
                         snapshots.status != EXTRACT_OK -> extraction_failure(snapshots.status, snapshots.error_offset),
                         snapshots.cursor != structure.packages_end -> extraction_failure(EXTRACT_MALFORMED, snapshots.cursor),
-                        !|ownership|::bind(request_bytes, @snapshot, builds, keys, root) -> extraction_failure(EXTRACT_REJECT_SUBJECT, snapshot.start),
                         !structure.complete -> extraction_failure(EXTRACT_MALFORMED, structure.malformed_offset),
                         !supports_invocation(request_bytes, structure) -> extraction_failure(EXTRACT_UNSUPPORTED_SEMANTICS, 0u64),
                         !needs_activation && snapshots.root_file_count == 0u64 -> extraction_failure(EXTRACT_EMPTY_SUBJECT, 0u64),

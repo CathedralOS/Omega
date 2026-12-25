@@ -60,9 +60,10 @@ public machine admission_message(
     }
 }
 
-// Admit all executed registrations on the checked registration pages and
-// discover every concrete direct test entry into caller-owned buffers.
-public machine collect_candidates<'a>(
+const CANDIDATE_ROWS_SMALL: u64 = 16u64;
+const CANDIDATE_ROWS_MEDIUM: u64 = 128u64;
+
+machine collect_candidates_in<'a>(
     selected: @[bool8],
     target: u8,
     route: |preflight|::Route,
@@ -80,10 +81,10 @@ public machine collect_candidates<'a>(
     input: |product_pages|::Input<'a>,
     indices: @[u64],
     parsed_scratch: @mutable |syntax|::ParsedText,
+    rows: @mutable [|policy|::AdmittedTestGroupRow],
     roster: @mutable |roster|::Plan
 ) -> DiscoveryOutcome
     crashes? Trap {
-    mutable rows: [|policy|::AdmittedTestGroupRow; 512];
     mutable discovered: [|test_discovery|::Entry; |test_discovery|::ENTRY_CAPACITY];
     roster.group_count = 0;
     roster.count = 0;
@@ -99,7 +100,7 @@ public machine collect_candidates<'a>(
         product,
         binding,
         page,
-        @mutable rows[..],
+        rows,
         input,
         indices,
         parsed_scratch
@@ -135,6 +136,232 @@ public machine collect_candidates<'a>(
                 }
             }
         }
+    }
+}
+
+machine collect_candidates_small<'a>(
+    selected: @[bool8],
+    target: u8,
+    route: |preflight|::Route,
+    session: @|installed|::Session,
+    build_pool: @[u8],
+    build: @|custody|::SourceFile,
+    roots: @|parser|::ParsedRootItems,
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    typed: @|types|::TypedSyntaxSideTable,
+    product_pool: @[u8],
+    file: @|custody|::SourceFile,
+    product: @|frontend|::Stage06Workspace,
+    binding: @|resolution|::ResolvedPage,
+    page: @|typing|::TypedPage,
+    input: |product_pages|::Input<'a>,
+    indices: @[u64],
+    parsed_scratch: @mutable |syntax|::ParsedText,
+    roster: @mutable |roster|::Plan
+) -> DiscoveryOutcome
+    crashes? Trap {
+    mutable rows: [|policy|::AdmittedTestGroupRow; CANDIDATE_ROWS_SMALL];
+    collect_candidates_in(
+        selected,
+        target,
+        route,
+        session,
+        build_pool,
+        build,
+        roots,
+        resolved,
+        typed,
+        product_pool,
+        file,
+        product,
+        binding,
+        page,
+        input,
+        indices,
+        parsed_scratch,
+        @mutable rows[..],
+        roster
+    )
+}
+
+machine collect_candidates_medium<'a>(
+    selected: @[bool8],
+    target: u8,
+    route: |preflight|::Route,
+    session: @|installed|::Session,
+    build_pool: @[u8],
+    build: @|custody|::SourceFile,
+    roots: @|parser|::ParsedRootItems,
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    typed: @|types|::TypedSyntaxSideTable,
+    product_pool: @[u8],
+    file: @|custody|::SourceFile,
+    product: @|frontend|::Stage06Workspace,
+    binding: @|resolution|::ResolvedPage,
+    page: @|typing|::TypedPage,
+    input: |product_pages|::Input<'a>,
+    indices: @[u64],
+    parsed_scratch: @mutable |syntax|::ParsedText,
+    roster: @mutable |roster|::Plan
+) -> DiscoveryOutcome
+    crashes? Trap {
+    mutable rows: [|policy|::AdmittedTestGroupRow; CANDIDATE_ROWS_MEDIUM];
+    collect_candidates_in(
+        selected,
+        target,
+        route,
+        session,
+        build_pool,
+        build,
+        roots,
+        resolved,
+        typed,
+        product_pool,
+        file,
+        product,
+        binding,
+        page,
+        input,
+        indices,
+        parsed_scratch,
+        @mutable rows[..],
+        roster
+    )
+}
+
+machine collect_candidates_large<'a>(
+    selected: @[bool8],
+    target: u8,
+    route: |preflight|::Route,
+    session: @|installed|::Session,
+    build_pool: @[u8],
+    build: @|custody|::SourceFile,
+    roots: @|parser|::ParsedRootItems,
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    typed: @|types|::TypedSyntaxSideTable,
+    product_pool: @[u8],
+    file: @|custody|::SourceFile,
+    product: @|frontend|::Stage06Workspace,
+    binding: @|resolution|::ResolvedPage,
+    page: @|typing|::TypedPage,
+    input: |product_pages|::Input<'a>,
+    indices: @[u64],
+    parsed_scratch: @mutable |syntax|::ParsedText,
+    roster: @mutable |roster|::Plan
+) -> DiscoveryOutcome
+    crashes? Trap {
+    mutable rows: [|policy|::AdmittedTestGroupRow; 512];
+    collect_candidates_in(
+        selected,
+        target,
+        route,
+        session,
+        build_pool,
+        build,
+        roots,
+        resolved,
+        typed,
+        product_pool,
+        file,
+        product,
+        binding,
+        page,
+        input,
+        indices,
+        parsed_scratch,
+        @mutable rows[..],
+        roster
+    )
+}
+
+// Admit all executed registrations on the checked registration pages and
+// discover every concrete direct test entry into caller-owned buffers.
+public machine collect_candidates<'a>(
+    selected: @[bool8],
+    target: u8,
+    route: |preflight|::Route,
+    session: @|installed|::Session,
+    build_pool: @[u8],
+    build: @|custody|::SourceFile,
+    roots: @|parser|::ParsedRootItems,
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    typed: @|types|::TypedSyntaxSideTable,
+    product_pool: @[u8],
+    file: @|custody|::SourceFile,
+    product: @|frontend|::Stage06Workspace,
+    binding: @|resolution|::ResolvedPage,
+    page: @|typing|::TypedPage,
+    input: |product_pages|::Input<'a>,
+    indices: @[u64],
+    parsed_scratch: @mutable |syntax|::ParsedText,
+    roster: @mutable |roster|::Plan
+) -> DiscoveryOutcome
+    crashes? Trap {
+    let total_count: u64 = session.groups.count;
+    transition {
+        total_count <= CANDIDATE_ROWS_SMALL ->
+            collect_candidates_small(
+                selected,
+                target,
+                route,
+                session,
+                build_pool,
+                build,
+                roots,
+                resolved,
+                typed,
+                product_pool,
+                file,
+                product,
+                binding,
+                page,
+                input,
+                indices,
+                parsed_scratch,
+                roster
+            ),
+        total_count <= CANDIDATE_ROWS_MEDIUM ->
+            collect_candidates_medium(
+                selected,
+                target,
+                route,
+                session,
+                build_pool,
+                build,
+                roots,
+                resolved,
+                typed,
+                product_pool,
+                file,
+                product,
+                binding,
+                page,
+                input,
+                indices,
+                parsed_scratch,
+                roster
+            ),
+        _ ->
+            collect_candidates_large(
+                selected,
+                target,
+                route,
+                session,
+                build_pool,
+                build,
+                roots,
+                resolved,
+                typed,
+                product_pool,
+                file,
+                product,
+                binding,
+                page,
+                input,
+                indices,
+                parsed_scratch,
+                roster
+            )
     }
 }
 

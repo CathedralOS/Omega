@@ -17,14 +17,18 @@ public data Snapshot {
     count: u64;
 }
 
-public machine retain(
-    snapshot: @mutable Snapshot,
+public machine retain_row(
+    start: u64,
+    end: u64,
+    rows: @mutable [|tree|::TreeEntryRef],
+    count: @mutable u64,
     row: |request|::SnapshotRow
 ) -> bool8
     reaches none {
+    let used: u64 = $count;
     transition {
-        snapshot.start == snapshot.end || row.path_start == row.path_end -> true,
-        row.path_start > row.path_end || row.payload_start > row.next || snapshot.count >= snapshot.rows.length -> false,
+        start == end || row.path_start == row.path_end -> true,
+        row.path_start > row.path_end || row.payload_start > row.next || used >= rows.length -> false,
         _ -> {
             let kind: u8 = match row.kind {
                 |request|::SNAPSHOT_DIRECTORY -> |tree|::ENTRY_DIRECTORY,
@@ -35,7 +39,7 @@ public machine retain(
             transition kind == 255 {
                 true -> false,
                 false -> {
-                    snapshot.rows[snapshot.count] = |tree|::TreeEntryRef {
+                    rows[used] = |tree|::TreeEntryRef {
                         path_start: row.path_start,
                         path_len: row.path_end - row.path_start,
                         kind: kind,
@@ -43,12 +47,20 @@ public machine retain(
                         payload_start: row.payload_start,
                         payload_len: row.next - row.payload_start
                     };
-                    snapshot.count = snapshot.count + 1;
+                    $count = used + 1;
                     true
                 }
             }
         }
     }
+}
+
+public machine retain(
+    snapshot: @mutable Snapshot,
+    row: |request|::SnapshotRow
+) -> bool8
+    reaches none {
+    retain_row(snapshot.start, snapshot.end, @mutable snapshot.rows[..], @mutable snapshot.count, row)
 }
 
 machine resolution(
@@ -137,19 +149,24 @@ machine resolve_edges(
     }
 }
 
-machine seal(
+const SEAL_ROWS_SMALL: u64 = 32u64;
+const SEAL_ROWS_MEDIUM: u64 = 512u64;
+
+machine seal_in(
     bytes: @[u8],
-    snapshot: @Snapshot,
+    snapshot_start: u64,
+    snapshot_end: u64,
+    snapshot_rows: @[|tree|::TreeEntryRef],
     owners: @[|entry|::BuildRange],
     product: @[|compiler|::ProductEdge],
     build: @[|compiler|::ProductEdge],
+    rows: @mutable [|owner|::ResolvedDependencyEdgeRow],
     key: @mutable [u8; 32]
 ) -> bool8 {
-    mutable rows: [|owner|::ResolvedDependencyEdgeRow; |entry|::ALPHA_MAX_PRODUCT_EDGES * 2u64];
     let split: u64 = product.length;
     let count: u64 = split +| build.length;
     transition {
-        snapshot.start >= snapshot.end || snapshot.end > bytes.length || snapshot.count > snapshot.rows.length -> false,
+        snapshot_start >= snapshot_end || snapshot_end > bytes.length -> false,
         split > count || count > rows.length || count - split != build.length -> false,
         !resolve_edges(bytes, owners, product, |owner|::DEP_PURPOSE_PRODUCT, @mutable rows[..split], 0) -> false,
         !resolve_edges(bytes, owners, build, |owner|::DEP_PURPOSE_BUILD, @mutable rows[split..count], 0) -> false,
@@ -158,7 +175,7 @@ machine seal(
             let named: [[u8; 32]; 0] = [];
             let result: |owner|::OwnerDigestResult = |owner|::request_owner(
                 @mutable encoder,
-                @bytes[snapshot.start..snapshot.end],
+                @bytes[snapshot_start..snapshot_end],
                 |owner|::BuildProvenance {
                     core: |installed|::snapshot(),
                     default_revision: |installed|::default_build(),
@@ -166,13 +183,104 @@ machine seal(
                 },
                 @named[..],
                 bytes,
-                @snapshot.rows[..snapshot.count],
+                snapshot_rows,
                 @rows[..count]
             );
             transition result.status == |owner|::ANON_OWNER_OK {
                 false -> false,
                 true -> {
                     $key = result.digest;
+                    true
+                }
+            }
+        }
+    }
+}
+
+machine seal_rows_small(
+    bytes: @[u8],
+    snapshot_start: u64,
+    snapshot_end: u64,
+    snapshot_rows: @[|tree|::TreeEntryRef],
+    owners: @[|entry|::BuildRange],
+    product: @[|compiler|::ProductEdge],
+    build: @[|compiler|::ProductEdge],
+    key: @mutable [u8; 32]
+) -> bool8 {
+    mutable rows: [|owner|::ResolvedDependencyEdgeRow; SEAL_ROWS_SMALL];
+    seal_in(bytes, snapshot_start, snapshot_end, snapshot_rows, owners, product, build, @mutable rows[..], key)
+}
+
+machine seal_rows_medium(
+    bytes: @[u8],
+    snapshot_start: u64,
+    snapshot_end: u64,
+    snapshot_rows: @[|tree|::TreeEntryRef],
+    owners: @[|entry|::BuildRange],
+    product: @[|compiler|::ProductEdge],
+    build: @[|compiler|::ProductEdge],
+    key: @mutable [u8; 32]
+) -> bool8 {
+    mutable rows: [|owner|::ResolvedDependencyEdgeRow; SEAL_ROWS_MEDIUM];
+    seal_in(bytes, snapshot_start, snapshot_end, snapshot_rows, owners, product, build, @mutable rows[..], key)
+}
+
+machine seal_rows_large(
+    bytes: @[u8],
+    snapshot_start: u64,
+    snapshot_end: u64,
+    snapshot_rows: @[|tree|::TreeEntryRef],
+    owners: @[|entry|::BuildRange],
+    product: @[|compiler|::ProductEdge],
+    build: @[|compiler|::ProductEdge],
+    key: @mutable [u8; 32]
+) -> bool8 {
+    mutable rows: [|owner|::ResolvedDependencyEdgeRow; |entry|::ALPHA_MAX_PRODUCT_EDGES * 2u64];
+    seal_in(bytes, snapshot_start, snapshot_end, snapshot_rows, owners, product, build, @mutable rows[..], key)
+}
+
+machine seal_rows(
+    bytes: @[u8],
+    snapshot_start: u64,
+    snapshot_end: u64,
+    snapshot_rows: @[|tree|::TreeEntryRef],
+    owners: @[|entry|::BuildRange],
+    product: @[|compiler|::ProductEdge],
+    build: @[|compiler|::ProductEdge],
+    key: @mutable [u8; 32]
+) -> bool8 {
+    let split: u64 = product.length;
+    let count: u64 = split +| build.length;
+    transition {
+        split > count || count - split != build.length -> false,
+        count <= SEAL_ROWS_SMALL -> seal_rows_small(bytes, snapshot_start, snapshot_end, snapshot_rows, owners, product, build, key),
+        count <= SEAL_ROWS_MEDIUM -> seal_rows_medium(bytes, snapshot_start, snapshot_end, snapshot_rows, owners, product, build, key),
+        _ -> seal_rows_large(bytes, snapshot_start, snapshot_end, snapshot_rows, owners, product, build, key)
+    }
+}
+
+public machine bind_rows(
+    bytes: @[u8],
+    snapshot_start: u64,
+    snapshot_end: u64,
+    snapshot_rows: @[|tree|::TreeEntryRef],
+    sources: @mutable |entry|::BuildSources,
+    keys: @mutable [[u8; 32]],
+    root: u64
+) -> bool8 {
+    transition {
+        root >= sources.owners.length || root >= keys.length -> false,
+        sources.owners[root].origin in |request|::PackageOrigin::Named -> true,
+        _ -> {
+            let product: |entry|::EdgeRange = sources.owners[root].product;
+            let build: |entry|::EdgeRange = sources.owners[root].build;
+            transition {
+                product.first > product.end || product.end > sources.product_edges.length -> false,
+                build.first > build.end || build.end > sources.build_edges.length -> false,
+                !seal_rows(bytes, snapshot_start, snapshot_end, snapshot_rows, @sources.owners[..root], @sources.product_edges[product.first..product.end], @sources.build_edges[build.first..build.end], @mutable keys[root]) ->
+                    false,
+                _ -> {
+                    sources.owners[root].key = keys[root];
                     true
                 }
             }
@@ -190,21 +298,7 @@ public machine bind(
     root: u64
 ) -> bool8 {
     transition {
-        root >= sources.owners.length || root >= keys.length -> false,
-        sources.owners[root].origin in |request|::PackageOrigin::Named -> true,
-        _ -> {
-            let product: |entry|::EdgeRange = sources.owners[root].product;
-            let build: |entry|::EdgeRange = sources.owners[root].build;
-            transition {
-                product.first > product.end || product.end > sources.product_edges.length -> false,
-                build.first > build.end || build.end > sources.build_edges.length -> false,
-                !seal(bytes, snapshot, @sources.owners[..root], @sources.product_edges[product.first..product.end], @sources.build_edges[build.first..build.end], @mutable keys[root]) ->
-                    false,
-                _ -> {
-                    sources.owners[root].key = keys[root];
-                    true
-                }
-            }
-        }
+        snapshot.count > snapshot.rows.length -> false,
+        _ -> bind_rows(bytes, snapshot.start, snapshot.end, @snapshot.rows[..snapshot.count], sources, keys, root)
     }
 }

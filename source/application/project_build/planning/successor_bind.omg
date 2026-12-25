@@ -91,7 +91,14 @@ machine mark_deferred(
     }
 }
 
-machine project(
+const PROJECT_ROOTS_SMALL: u64 = 32u64;
+const PROJECT_FILES_SMALL: u64 = 64u64;
+const PROJECT_PACKAGES_SMALL: u64 = 32u64;
+const PROJECT_ROOTS_MEDIUM: u64 = 128u64;
+const PROJECT_FILES_MEDIUM: u64 = 512u64;
+const PROJECT_PACKAGES_MEDIUM: u64 = 256u64;
+
+machine project_in(
     plan: @|planner|::ValidatedBuildPlan,
     plan_buffers: @|planner|::DynamicPlanBuffers,
     children: @|children|::Workspace,
@@ -102,16 +109,16 @@ machine project(
     inputs: @mutable |sources|::Workspace,
     page_additional: @mutable |packed|::Block,
     scratch: @mutable |page_slabs|::Scratch,
-    product_pool: @mutable [u8]
+    product_pool: @mutable [u8],
+    roots: @mutable [|custody|::TextSpan],
+    generations: @mutable [u32],
+    deferred: @mutable [bool8]
 ) -> |pages|::Result
     crashes? Trap {
     let length: u64 = inputs.prepared.byte_count;
     let files: u64 = inputs.prepared.file_count;
     let slots: u64 = plan.dependency_count;
-    mutable roots: [|custody|::TextSpan; |planner|::MAX_MANIFEST_DEPS];
     mutable next: |pages|::Extension;
-    mutable generations: [u32; |scope|::SRC_MAX_FILES];
-    mutable deferred: [bool8; |authored|::PACKAGE_IMPORT_CAPACITY];
     let package_count: u64 = inputs.requests.package_count;
     transition {
         length > product_pool.length || files == 0 || files > inputs.files.length || files > generations.length -> |pages|::Result::Refused,
@@ -120,7 +127,7 @@ machine project(
         !checkout_roots(children, catalog, inventory, bytes.length, @mutable roots[..slots], 0) -> |pages|::Result::Refused,
         !read_pages(entry, inputs, page_additional, @mutable scratch.parsed, @mutable generations[..files], 0) -> |pages|::Result::Refused,
         _ -> {
-            mark_deferred(entry, page_additional, @mutable scratch.parsed, @inputs.requests, @mutable deferred[..], 0);
+            mark_deferred(entry, page_additional, @mutable scratch.parsed, @inputs.requests, deferred, 0);
             let installed: |pages|::Result = |pages|::bind_with_deferred(
                 plan,
                 plan_buffers,
@@ -250,5 +257,136 @@ machine directory_root(
                 }
             }
         }
+    }
+}
+
+machine project_small(
+    plan: @|planner|::ValidatedBuildPlan,
+    plan_buffers: @|planner|::DynamicPlanBuffers,
+    children: @|children|::Workspace,
+    catalog: |libraries|::Catalog,
+    bytes: @[u8],
+    inventory: @[|member|::Entry],
+    entry: @|syntax|::ParsedText,
+    inputs: @mutable |sources|::Workspace,
+    page_additional: @mutable |packed|::Block,
+    scratch: @mutable |page_slabs|::Scratch,
+    product_pool: @mutable [u8]
+) -> |pages|::Result
+    crashes? Trap {
+    mutable roots: [|custody|::TextSpan; PROJECT_ROOTS_SMALL];
+    mutable generations: [u32; PROJECT_FILES_SMALL];
+    mutable deferred: [bool8; PROJECT_PACKAGES_SMALL];
+    project_in(
+        plan,
+        plan_buffers,
+        children,
+        catalog,
+        bytes,
+        inventory,
+        entry,
+        inputs,
+        page_additional,
+        scratch,
+        product_pool,
+        @mutable roots[..],
+        @mutable generations[..],
+        @mutable deferred[..]
+    )
+}
+
+machine project_medium(
+    plan: @|planner|::ValidatedBuildPlan,
+    plan_buffers: @|planner|::DynamicPlanBuffers,
+    children: @|children|::Workspace,
+    catalog: |libraries|::Catalog,
+    bytes: @[u8],
+    inventory: @[|member|::Entry],
+    entry: @|syntax|::ParsedText,
+    inputs: @mutable |sources|::Workspace,
+    page_additional: @mutable |packed|::Block,
+    scratch: @mutable |page_slabs|::Scratch,
+    product_pool: @mutable [u8]
+) -> |pages|::Result
+    crashes? Trap {
+    mutable roots: [|custody|::TextSpan; PROJECT_ROOTS_MEDIUM];
+    mutable generations: [u32; PROJECT_FILES_MEDIUM];
+    mutable deferred: [bool8; PROJECT_PACKAGES_MEDIUM];
+    project_in(
+        plan,
+        plan_buffers,
+        children,
+        catalog,
+        bytes,
+        inventory,
+        entry,
+        inputs,
+        page_additional,
+        scratch,
+        product_pool,
+        @mutable roots[..],
+        @mutable generations[..],
+        @mutable deferred[..]
+    )
+}
+
+machine project_large(
+    plan: @|planner|::ValidatedBuildPlan,
+    plan_buffers: @|planner|::DynamicPlanBuffers,
+    children: @|children|::Workspace,
+    catalog: |libraries|::Catalog,
+    bytes: @[u8],
+    inventory: @[|member|::Entry],
+    entry: @|syntax|::ParsedText,
+    inputs: @mutable |sources|::Workspace,
+    page_additional: @mutable |packed|::Block,
+    scratch: @mutable |page_slabs|::Scratch,
+    product_pool: @mutable [u8]
+) -> |pages|::Result
+    crashes? Trap {
+    mutable roots: [|custody|::TextSpan; |planner|::MAX_MANIFEST_DEPS];
+    mutable generations: [u32; |scope|::SRC_MAX_FILES];
+    mutable deferred: [bool8; |authored|::PACKAGE_IMPORT_CAPACITY];
+    project_in(
+        plan,
+        plan_buffers,
+        children,
+        catalog,
+        bytes,
+        inventory,
+        entry,
+        inputs,
+        page_additional,
+        scratch,
+        product_pool,
+        @mutable roots[..],
+        @mutable generations[..],
+        @mutable deferred[..]
+    )
+}
+
+machine project(
+    plan: @|planner|::ValidatedBuildPlan,
+    plan_buffers: @|planner|::DynamicPlanBuffers,
+    children: @|children|::Workspace,
+    catalog: |libraries|::Catalog,
+    bytes: @[u8],
+    inventory: @[|member|::Entry],
+    entry: @|syntax|::ParsedText,
+    inputs: @mutable |sources|::Workspace,
+    page_additional: @mutable |packed|::Block,
+    scratch: @mutable |page_slabs|::Scratch,
+    product_pool: @mutable [u8]
+) -> |pages|::Result
+    crashes? Trap {
+    let files: u64 = inputs.prepared.file_count;
+    let slots: u64 = plan.dependency_count;
+    let package_count: u64 = inputs.requests.package_count;
+    transition {
+        slots <= PROJECT_ROOTS_SMALL && files <= PROJECT_FILES_SMALL && package_count <= PROJECT_PACKAGES_SMALL ->
+            project_small(plan, plan_buffers, children, catalog, bytes, inventory, entry, inputs, page_additional, scratch, product_pool),
+        slots <= PROJECT_ROOTS_MEDIUM && files <= PROJECT_FILES_MEDIUM && package_count <= PROJECT_PACKAGES_MEDIUM ->
+            project_medium(plan, plan_buffers, children, catalog, bytes, inventory, entry, inputs, page_additional, scratch, product_pool),
+        _ -> project_large(plan, plan_buffers, children, catalog, bytes, inventory, entry, inputs, page_additional, scratch, product_pool)
     }
 }

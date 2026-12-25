@@ -487,7 +487,10 @@ machine finalize_admission(
     }
 }
 
-machine admit_single_page(
+const ADMIT_ROWS_SMALL: u64 = 16u64;
+const ADMIT_ROWS_MEDIUM: u64 = 128u64;
+
+machine admit_single_page_in(
     session: @|installed|::Session,
     build_pool: @[u8],
     build: @|custody|::SourceFile,
@@ -499,10 +502,10 @@ machine admit_single_page(
     product: @|frontend|::Stage06Workspace,
     binding: @|resolution|::ResolvedPage,
     page: @|typing|::TypedPage,
-    output: @mutable [|policy|::AdmittedTestGroupRow]
+    output: @mutable [|policy|::AdmittedTestGroupRow],
+    rows: @mutable [|policy|::AuthoredFormationRow],
+    events: @mutable [|policy|::ExecutedDeclarationEvent]
 ) -> |policy|::DeclarationAdmission {
-    mutable rows: [|policy|::AuthoredFormationRow; 512];
-    mutable events: [|policy|::ExecutedDeclarationEvent; 512];
     let total_count: u64 = session.groups.count;
     let precheck: u8 = check_admit_preconditions(
         session,
@@ -543,7 +546,133 @@ machine admit_single_page(
     }
 }
 
-public machine admit_pages<'a>(
+machine admit_single_page_small(
+    session: @|installed|::Session,
+    build_pool: @[u8],
+    build: @|custody|::SourceFile,
+    roots: @|parser|::ParsedRootItems,
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    typed: @|types|::TypedSyntaxSideTable,
+    product_pool: @[u8],
+    file: @|custody|::SourceFile,
+    product: @|frontend|::Stage06Workspace,
+    binding: @|resolution|::ResolvedPage,
+    page: @|typing|::TypedPage,
+    output: @mutable [|policy|::AdmittedTestGroupRow]
+) -> |policy|::DeclarationAdmission {
+    mutable rows: [|policy|::AuthoredFormationRow; ADMIT_ROWS_SMALL];
+    mutable events: [|policy|::ExecutedDeclarationEvent; ADMIT_ROWS_SMALL];
+    admit_single_page_in(
+        session,
+        build_pool,
+        build,
+        roots,
+        resolved,
+        typed,
+        product_pool,
+        file,
+        product,
+        binding,
+        page,
+        output,
+        @mutable rows[..],
+        @mutable events[..]
+    )
+}
+
+machine admit_single_page_medium(
+    session: @|installed|::Session,
+    build_pool: @[u8],
+    build: @|custody|::SourceFile,
+    roots: @|parser|::ParsedRootItems,
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    typed: @|types|::TypedSyntaxSideTable,
+    product_pool: @[u8],
+    file: @|custody|::SourceFile,
+    product: @|frontend|::Stage06Workspace,
+    binding: @|resolution|::ResolvedPage,
+    page: @|typing|::TypedPage,
+    output: @mutable [|policy|::AdmittedTestGroupRow]
+) -> |policy|::DeclarationAdmission {
+    mutable rows: [|policy|::AuthoredFormationRow; ADMIT_ROWS_MEDIUM];
+    mutable events: [|policy|::ExecutedDeclarationEvent; ADMIT_ROWS_MEDIUM];
+    admit_single_page_in(
+        session,
+        build_pool,
+        build,
+        roots,
+        resolved,
+        typed,
+        product_pool,
+        file,
+        product,
+        binding,
+        page,
+        output,
+        @mutable rows[..],
+        @mutable events[..]
+    )
+}
+
+machine admit_single_page_large(
+    session: @|installed|::Session,
+    build_pool: @[u8],
+    build: @|custody|::SourceFile,
+    roots: @|parser|::ParsedRootItems,
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    typed: @|types|::TypedSyntaxSideTable,
+    product_pool: @[u8],
+    file: @|custody|::SourceFile,
+    product: @|frontend|::Stage06Workspace,
+    binding: @|resolution|::ResolvedPage,
+    page: @|typing|::TypedPage,
+    output: @mutable [|policy|::AdmittedTestGroupRow]
+) -> |policy|::DeclarationAdmission {
+    mutable rows: [|policy|::AuthoredFormationRow; 512];
+    mutable events: [|policy|::ExecutedDeclarationEvent; 512];
+    admit_single_page_in(
+        session,
+        build_pool,
+        build,
+        roots,
+        resolved,
+        typed,
+        product_pool,
+        file,
+        product,
+        binding,
+        page,
+        output,
+        @mutable rows[..],
+        @mutable events[..]
+    )
+}
+
+machine admit_single_page(
+    session: @|installed|::Session,
+    build_pool: @[u8],
+    build: @|custody|::SourceFile,
+    roots: @|parser|::ParsedRootItems,
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    typed: @|types|::TypedSyntaxSideTable,
+    product_pool: @[u8],
+    file: @|custody|::SourceFile,
+    product: @|frontend|::Stage06Workspace,
+    binding: @|resolution|::ResolvedPage,
+    page: @|typing|::TypedPage,
+    output: @mutable [|policy|::AdmittedTestGroupRow]
+) -> |policy|::DeclarationAdmission {
+    let total_count: u64 = session.groups.count;
+    transition {
+        total_count <= ADMIT_ROWS_SMALL ->
+            admit_single_page_small(session, build_pool, build, roots, resolved, typed, product_pool, file, product, binding, page, output),
+        total_count <= ADMIT_ROWS_MEDIUM ->
+            admit_single_page_medium(session, build_pool, build, roots, resolved, typed, product_pool, file, product, binding, page, output),
+        _ -> admit_single_page_large(session, build_pool, build, roots, resolved, typed, product_pool, file, product, binding, page, output)
+    }
+}
+
+machine admit_pages_in<'a>(
     session: @|installed|::Session,
     build_pool: @[u8],
     build: @|custody|::SourceFile,
@@ -558,10 +687,10 @@ public machine admit_pages<'a>(
     output: @mutable [|policy|::AdmittedTestGroupRow],
     input: |product_pages|::Input<'a>,
     indices: @[u64],
-    parsed_scratch: @mutable |source_syntax|::ParsedText
+    parsed_scratch: @mutable |source_syntax|::ParsedText,
+    rows: @mutable [|policy|::AuthoredFormationRow],
+    events: @mutable [|policy|::ExecutedDeclarationEvent]
 ) -> |policy|::DeclarationAdmission {
-    mutable rows: [|policy|::AuthoredFormationRow; 512];
-    mutable events: [|policy|::ExecutedDeclarationEvent; 512];
     // A conditional call has an authored site even when it never runs.
     // Rejoin every returned event to its own site, in execution order.
     let total_count: u64 = session.groups.count;
@@ -610,6 +739,202 @@ public machine admit_pages<'a>(
             );
             finalize_admission(session, status, @mutable rows[..total_count], @events[..total_count], output)
         }
+    }
+}
+
+machine admit_pages_small<'a>(
+    session: @|installed|::Session,
+    build_pool: @[u8],
+    build: @|custody|::SourceFile,
+    roots: @|parser|::ParsedRootItems,
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    typed: @|types|::TypedSyntaxSideTable,
+    product_pool: @[u8],
+    file: @|custody|::SourceFile,
+    product: @|frontend|::Stage06Workspace,
+    binding: @|resolution|::ResolvedPage,
+    page: @|typing|::TypedPage,
+    output: @mutable [|policy|::AdmittedTestGroupRow],
+    input: |product_pages|::Input<'a>,
+    indices: @[u64],
+    parsed_scratch: @mutable |source_syntax|::ParsedText
+) -> |policy|::DeclarationAdmission {
+    mutable rows: [|policy|::AuthoredFormationRow; ADMIT_ROWS_SMALL];
+    mutable events: [|policy|::ExecutedDeclarationEvent; ADMIT_ROWS_SMALL];
+    admit_pages_in(
+        session,
+        build_pool,
+        build,
+        roots,
+        resolved,
+        typed,
+        product_pool,
+        file,
+        product,
+        binding,
+        page,
+        output,
+        input,
+        indices,
+        parsed_scratch,
+        @mutable rows[..],
+        @mutable events[..]
+    )
+}
+
+machine admit_pages_medium<'a>(
+    session: @|installed|::Session,
+    build_pool: @[u8],
+    build: @|custody|::SourceFile,
+    roots: @|parser|::ParsedRootItems,
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    typed: @|types|::TypedSyntaxSideTable,
+    product_pool: @[u8],
+    file: @|custody|::SourceFile,
+    product: @|frontend|::Stage06Workspace,
+    binding: @|resolution|::ResolvedPage,
+    page: @|typing|::TypedPage,
+    output: @mutable [|policy|::AdmittedTestGroupRow],
+    input: |product_pages|::Input<'a>,
+    indices: @[u64],
+    parsed_scratch: @mutable |source_syntax|::ParsedText
+) -> |policy|::DeclarationAdmission {
+    mutable rows: [|policy|::AuthoredFormationRow; ADMIT_ROWS_MEDIUM];
+    mutable events: [|policy|::ExecutedDeclarationEvent; ADMIT_ROWS_MEDIUM];
+    admit_pages_in(
+        session,
+        build_pool,
+        build,
+        roots,
+        resolved,
+        typed,
+        product_pool,
+        file,
+        product,
+        binding,
+        page,
+        output,
+        input,
+        indices,
+        parsed_scratch,
+        @mutable rows[..],
+        @mutable events[..]
+    )
+}
+
+machine admit_pages_large<'a>(
+    session: @|installed|::Session,
+    build_pool: @[u8],
+    build: @|custody|::SourceFile,
+    roots: @|parser|::ParsedRootItems,
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    typed: @|types|::TypedSyntaxSideTable,
+    product_pool: @[u8],
+    file: @|custody|::SourceFile,
+    product: @|frontend|::Stage06Workspace,
+    binding: @|resolution|::ResolvedPage,
+    page: @|typing|::TypedPage,
+    output: @mutable [|policy|::AdmittedTestGroupRow],
+    input: |product_pages|::Input<'a>,
+    indices: @[u64],
+    parsed_scratch: @mutable |source_syntax|::ParsedText
+) -> |policy|::DeclarationAdmission {
+    mutable rows: [|policy|::AuthoredFormationRow; 512];
+    mutable events: [|policy|::ExecutedDeclarationEvent; 512];
+    admit_pages_in(
+        session,
+        build_pool,
+        build,
+        roots,
+        resolved,
+        typed,
+        product_pool,
+        file,
+        product,
+        binding,
+        page,
+        output,
+        input,
+        indices,
+        parsed_scratch,
+        @mutable rows[..],
+        @mutable events[..]
+    )
+}
+
+public machine admit_pages<'a>(
+    session: @|installed|::Session,
+    build_pool: @[u8],
+    build: @|custody|::SourceFile,
+    roots: @|parser|::ParsedRootItems,
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    typed: @|types|::TypedSyntaxSideTable,
+    product_pool: @[u8],
+    file: @|custody|::SourceFile,
+    product: @|frontend|::Stage06Workspace,
+    binding: @|resolution|::ResolvedPage,
+    page: @|typing|::TypedPage,
+    output: @mutable [|policy|::AdmittedTestGroupRow],
+    input: |product_pages|::Input<'a>,
+    indices: @[u64],
+    parsed_scratch: @mutable |source_syntax|::ParsedText
+) -> |policy|::DeclarationAdmission {
+    let total_count: u64 = session.groups.count;
+    transition {
+        total_count <= ADMIT_ROWS_SMALL ->
+            admit_pages_small(
+                session,
+                build_pool,
+                build,
+                roots,
+                resolved,
+                typed,
+                product_pool,
+                file,
+                product,
+                binding,
+                page,
+                output,
+                input,
+                indices,
+                parsed_scratch
+            ),
+        total_count <= ADMIT_ROWS_MEDIUM ->
+            admit_pages_medium(
+                session,
+                build_pool,
+                build,
+                roots,
+                resolved,
+                typed,
+                product_pool,
+                file,
+                product,
+                binding,
+                page,
+                output,
+                input,
+                indices,
+                parsed_scratch
+            ),
+        _ ->
+            admit_pages_large(
+                session,
+                build_pool,
+                build,
+                roots,
+                resolved,
+                typed,
+                product_pool,
+                file,
+                product,
+                binding,
+                page,
+                output,
+                input,
+                indices,
+                parsed_scratch
+            )
     }
 }
 

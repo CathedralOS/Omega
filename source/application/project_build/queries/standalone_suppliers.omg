@@ -35,6 +35,88 @@ public machine record(
     }
 }
 
+const SUPPLIER_PATH_SMALL: u64 = 512u64;
+const SUPPLIER_PATH_MEDIUM: u64 = 4096u64;
+
+machine has_path_dependency(
+    entries: @[|dependencies|::Dependency],
+    index: u64
+) -> bool8
+    requires index <= entries.length
+    terminates by entries.length - index {
+    transition {
+        index == entries.length -> false,
+        entries[index].source in |dependencies|::Source::Path -> true,
+        _ -> has_path_dependency(entries, index + 1)
+    }
+}
+
+machine owner_base_length(
+    bytes: @[u8],
+    owner: |request|::BuildRange
+) -> u64 {
+    match |suppliers|::directory(bytes, owner) {
+        |suppliers|::Directory::Workspace { path, end as limit,.. } if path <= limit && limit <= bytes.length -> limit - path,
+        _ -> 0u64
+    }
+}
+
+machine stage_bundled_only(
+    bytes: @[u8],
+    sources: @|request|::BuildSources,
+    owner: u32,
+    scope: |suppliers|::Scope,
+    returns: @Returns,
+    host: @|dependencies|::Host,
+    work: @mutable |children|::Workspace,
+    count: u64
+) -> bool8 {
+    mutable normalized: [u8; 0];
+    issue(bytes, sources, owner, scope, returns, host, work, @mutable normalized[..], 0, count)
+}
+
+machine stage_path_small(
+    bytes: @[u8],
+    sources: @|request|::BuildSources,
+    owner: u32,
+    scope: |suppliers|::Scope,
+    returns: @Returns,
+    host: @|dependencies|::Host,
+    work: @mutable |children|::Workspace,
+    count: u64
+) -> bool8 {
+    mutable normalized: [u8; SUPPLIER_PATH_SMALL];
+    issue(bytes, sources, owner, scope, returns, host, work, @mutable normalized[..], 0, count)
+}
+
+machine stage_path_medium(
+    bytes: @[u8],
+    sources: @|request|::BuildSources,
+    owner: u32,
+    scope: |suppliers|::Scope,
+    returns: @Returns,
+    host: @|dependencies|::Host,
+    work: @mutable |children|::Workspace,
+    count: u64
+) -> bool8 {
+    mutable normalized: [u8; SUPPLIER_PATH_MEDIUM];
+    issue(bytes, sources, owner, scope, returns, host, work, @mutable normalized[..], 0, count)
+}
+
+machine stage_path_large(
+    bytes: @[u8],
+    sources: @|request|::BuildSources,
+    owner: u32,
+    scope: |suppliers|::Scope,
+    returns: @Returns,
+    host: @|dependencies|::Host,
+    work: @mutable |children|::Workspace,
+    count: u64
+) -> bool8 {
+    mutable normalized: [u8; |planner|::MAX_MANIFEST_TEXT_BYTES];
+    issue(bytes, sources, owner, scope, returns, host, work, @mutable normalized[..], 0, count)
+}
+
 public machine stage(
     bytes: @[u8],
     sources: @|request|::BuildSources,
@@ -59,9 +141,14 @@ public machine stage(
             transition {
                 range.first > range.end || range.end - range.first != count -> false,
                 count == 0 -> true,
+                !has_path_dependency(@host.dependencies[..count], 0) -> stage_bundled_only(bytes, sources, owner, scope, returns, host, work, count),
                 _ -> {
-                    mutable normalized: [u8; |planner|::MAX_MANIFEST_TEXT_BYTES];
-                    issue(bytes, sources, owner, scope, returns, host, work, @mutable normalized[..], 0, count)
+                    let bound: u64 = owner_base_length(bytes, sources.owners[index]) +| host.used +| 2u64;
+                    transition {
+                        bound <= SUPPLIER_PATH_SMALL -> stage_path_small(bytes, sources, owner, scope, returns, host, work, count),
+                        bound <= SUPPLIER_PATH_MEDIUM -> stage_path_medium(bytes, sources, owner, scope, returns, host, work, count),
+                        _ -> stage_path_large(bytes, sources, owner, scope, returns, host, work, count)
+                    }
                 }
             }
         }
