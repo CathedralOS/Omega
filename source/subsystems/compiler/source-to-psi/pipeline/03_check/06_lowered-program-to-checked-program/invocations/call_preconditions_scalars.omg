@@ -6,6 +6,7 @@ use {lowered_program_names}/lowered_program_ir.omg as lpir;
 use {checked_program}/checked_program_verdict.omg as cverdict;
 use engine/check_workspace.omg;
 use invocations/call_preconditions_shared.omg as cp_shared;
+use invocations/entry_guards_ext.omg as eg_ext;
 
 // Prove scalar `actual in [minimum, maximum]` via:
 // 1. Natural integer carrier bounds (`u64 >= 0`, `u8 <= 255`, etc.)
@@ -71,18 +72,18 @@ machine scalar_range_extra_holds(
                 },
                 false -> b2
             };
-            (b3.has_min && b3.has_max && b3.min_val >= minimum && b3.max_val <= maximum) || scalar_range_pass2_holds(
+            (b3.has_min && b3.has_max && b3.min_val >= minimum && b3.max_val <= maximum) || (block < workspace.dominators.length && |eg_ext|::eg_eq_disj_proves_range(
                 program,
                 facts,
                 workspace,
                 verdict,
-                caller_machine_idx,
-                block,
+                @s06_doms[block].positive,
+                @s06_doms[block].negative,
                 actual,
-                param_ty,
                 minimum,
                 maximum
-            ) || scalar_range_pass3_holds(program, facts, workspace, verdict, caller_machine_idx, block, actual, param_ty, minimum, maximum)
+            )) || scalar_range_pass2_holds(program, facts, workspace, verdict, caller_machine_idx, block, actual, param_ty, minimum, maximum)
+                || scalar_range_pass3_holds(program, facts, workspace, verdict, caller_machine_idx, block, actual, param_ty, minimum, maximum)
         }
     }
 

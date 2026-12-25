@@ -1709,7 +1709,16 @@ public machine admits(
                     positive.limit,
                     true
                 ) || not_equal_by_branch(program, facts, history, verdict, call, guard.carrier, subject, value, branches, negative, negative.limit, false)
-                    || |eg_ext|::eg_caller_not_equal_holds(program, facts, caller_machine_idx, passed, value))
+                    || |eg_ext|::eg_caller_not_equal_holds(program, facts, caller_machine_idx, passed, value) || |eg_ext|::eg_eq_disj_proves_not_equal(
+                    program,
+                    facts,
+                    workspace,
+                    verdict,
+                    positive,
+                    negative,
+                    passed,
+                    value
+                ))
             },
             _ -> dominates(program, facts, history, verdict, call, guard, branches, positive, positive.limit)
         }

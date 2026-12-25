@@ -99,4 +99,5 @@ machine build(
     _ = builder.tests.group::<|shard1_tests|::Shard1Pass11Tests::run>();
     _ = builder.tests.group::<|shard1_tests|::Shard1Pass12Tests::run>();
     _ = builder.tests.group::<|shard1_tests|::Shard1Pass13Tests::run>();
+    _ = builder.tests.group::<|shard1_tests|::Shard1Pass14Tests::run>();
 }
