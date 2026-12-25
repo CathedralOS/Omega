@@ -1735,10 +1735,10 @@ and subject commitment still need semantic validation. The assigned OCOUT header
 outcome-code, coordinate-space, phase, and scalar-resource tables are embedded
 there as projections with the canonical failure-frame encoder. The contract's
 lexical `Reject` codes 2–9 and the named declaration, entry, and literal
-refusals 10–12 are assigned and implemented in D; the syntax `Reject`
+refusals 10–12 are assigned and implemented in Omega-in-Epsilon; the syntax `Reject`
 inventory, the remaining checking codes, and the `Incomplete` coverage
 provisions are assigned in the contract and still need producer wiring and
-the semantic phases over the decoded fields under OMEGA-D/OMEGA-C in
+the semantic phases over the decoded fields tracked in
 GitHub issues and [bootstrap/CONTRACT.md](../../CONTRACT.md).
 A raw-single-file stdin convention cannot replace the sealed request.
 [Build execution](../../../wiki/spec/build/execution.md) owns the admitted checkpoint,
@@ -2707,9 +2707,9 @@ multi-unit compilation of `boundary trait` / `reaches` / `blocks?` /
 `terminates?` / `blocks? |h|::w()` with positive and negative twins on a
 seed-built Alpha Epsilon evaluator.
 
-`asm machine` declarations are outside the Stage-0 bootstrap subset and report
+`asm machine` declarations are outside the Omega-in-Epsilon subset and report
 `Incomplete`. Native SIMD providers stay isolated outside the Alpha bootstrap
-closure and are compiled by Stage 1 (`omega0`) and the product compiler.
+closure and are compiled by Omega-in-Omega.
 
 ### Top-level scalar constants and `Console` / `ProcessExit` entry lowering
 

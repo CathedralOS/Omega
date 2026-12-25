@@ -1,8 +1,8 @@
-# Checking Omega programs (Stage 0 check-light)
+# Checking Omega programs in Omega-in-Epsilon
 
 [Compiler map](../README.md) · [Name resolution](../resolution/) · [Alpha emission](../alpha/)
 
-[OmegaScalarCompiler](../scalar_compilation.epsilon) performs Stage-0 check-light type, layout, resolution, and lowering validation before Alpha emission. Per [bootstrap/CONTRACT.md](../../../CONTRACT.md) and [bootstrap/omega/SUBSET.md](../../SUBSET.md), Stage 0 parses unmodified Omega contract/proof syntax (`requires`, `ensures`, `terminates`, domain qualifications, mathematical `let` definitions) without duplicating static proof, data-invariant, arithmetic-overflow, slice-bounds, termination, borrow-conflict, or call-write-history checkers — Stage 1 (`omega0`) enforces full Omega static proofs and borrow/move safety during self-compilation and negative testing.
+[OmegaScalarCompiler](../scalar_compilation.epsilon) performs check-light type, layout, resolution, and lowering validation before Alpha emission. Per [bootstrap/CONTRACT.md](../../../CONTRACT.md) and [bootstrap/omega/SUBSET.md](../../SUBSET.md), Omega-in-Epsilon parses unmodified Omega contract/proof syntax (`requires`, `ensures`, `terminates`, domain qualifications, mathematical `let` definitions) without duplicating static proof, data-invariant, arithmetic-overflow, slice-bounds, termination, borrow-conflict, or call-write-history checkers — Omega-in-Omega enforces full Omega static proofs and borrow/move safety during self-compilation and negative testing.
 
 | Question | Start here |
 | --- | --- |

@@ -26,7 +26,7 @@ still accepts the retired arm-level `return expression?` with scalar lookahead
 for `pattern ->`. Under the ratified
 [expression-arm contract](../LANGUAGE.md#8-machines-states-and-transitions),
 arms return expression values directly and forward call results; migrating the
-parser, checker, executor, and reference model is tracked under **OMEGA-D** in
+parser, checker, executor, and reference model is tracked in
 GitHub issues. Parse results wrap only the
 AST node with no extra cursor or span copies. This library defines no `main`;
 [`bootstrap/epsilon/interpreter.delta`](../interpreter.delta) appends `main` to

@@ -131,12 +131,13 @@ consumer disappears or takes over its checks and packing directly.
 
 The tape inventory covers all of `bootstrap/`. Only the Beta compiler and
 Gamma evaluator have bound tapes today. Keep generated outputs outside that
-tree. For each [OMEGA-C](../../TASKS_BOOTSTRAP.md) step, record the exact
+tree. For each [bootstrap contract](../../bootstrap/CONTRACT.md) step, record the exact
 product source set, producer, tape, semantics, resource limits, observations,
 construction evidence and trust assumptions with the edge. Extend the existing
 Omega environment helper to verify that binding before materialization, add
 the path to the inventory and test substitution and truncation at the consuming
-gate. D produces `omega0`, which builds `omega`. The self-rebuild and product
+gate. Omega-in-Epsilon produces the first Alpha-hosted Omega-in-Omega compiler,
+which then compiles Omega-in-Omega itself. The self-rebuild and product
 acceptance and refusal runs supply separate evidence.
 
 The retired `verify-lattice.sh`, `test-paths.sh`, old bootstrap-role wrapper,

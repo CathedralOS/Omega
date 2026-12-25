@@ -1,5 +1,5 @@
-// Build-supplied service declarations have coordinates. Stage-0 check-light
-// retains only the build-replay descriptor records; Stage 1 (omega0) enforces
+// Build-supplied service declarations have coordinates. Omega-in-Epsilon
+// retains only the build-replay descriptor records; Omega-in-Omega enforces
 // inter-package service-reach ceilings.
 data GroundServiceReference {
     case Unexecuted;

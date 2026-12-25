@@ -28,20 +28,20 @@ versus compiled execution, VM versus native targets, and repository
 organization. They may implement and adopt those changes within this mandate;
 an architecture experiment does not need a separate owner ruling merely because
 it differs from the existing chain. Product Omega's required semantics remain
-binding in Stage 1+ (`omega0`, `omega`, and the Rust comparator).
+binding in Omega-in-Omega and the Rust comparator.
 
-**Stage-0 (`bootstrap/omega`) feature freeze:** Expanding the Omega language
+**Omega-in-Epsilon (`bootstrap/omega`) feature freeze:** Expanding the Omega language
 surface supported by `bootstrap/omega/compiler/`, widening
 [SUBSET.md](omega/SUBSET.md), or adding static proof, bounds, termination, or
 borrow checkers in Epsilon is **not** delegated. Any such expansion requires an
 explicit owner ruling (surface directly to the owners or open a GitHub
-issue). Stage 0 is a
+issue). Omega-in-Epsilon is a
 check-light, sound-lowering compiler: it parses unmodified Omega contract and
 termination annotations, performs the resolution and type/layout analysis
 required to emit sound Alpha code, and delegates full static proof and safety
-enforcement to Stage 1 (`omega0`) compiling the unmodified product source
+enforcement to Omega-in-Omega compiling the unmodified product source
 closure and passing its negative rejection suites. Simplifying `source/` to
-stay within the frozen Stage-0 subset and removing redundant proof-checking
+stay within the frozen Omega-in-Epsilon subset and removing redundant proof-checking
 machinery from `bootstrap/omega/compiler/` are explicitly authorized without an
 owner ruling.
 
@@ -165,7 +165,7 @@ features or static proof/checker rules to `bootstrap/omega/compiler/`** by
 surfacing them directly to the owners or opening a GitHub issue, with
 evidence (including why `source/` cannot stay within the frozen subset),
 alternatives and a recommendation. Routine architecture choices, removing
-redundant Stage-0 checker bloat, simplifying `source/` to fit the subset,
+redundant Omega-in-Epsilon checker bloat, simplifying `source/` to fit the subset,
 documented accelerators and lifting arbitrary private capacity limits already
 authorized here are not owner questions. Do not claim guarantees unsupported by
 the actual execution route. Continue independent work while genuine owner

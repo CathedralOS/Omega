@@ -130,7 +130,7 @@ machine OmegaScalarCompiler::check_owned_value(@mutable self, source: @[u8], own
         }
     }
     // A fixed field of a readable owned parameter or local has no restoration
-    // debt in Stage-0 check-light; borrowed storage and write-only places still
+    // debt in Omega-in-Epsilon; borrowed storage and write-only places still
     // require ordinary admission.
     machine owned_field(root: i32) {
         transition (root < 278528) && (self.place_writable[expression] < 2) &&
@@ -163,13 +163,13 @@ machine OmegaScalarCompiler::root_live(@mutable self, slot: i32) -> i32 {
     return self.range_live(slot, 0, 0);
 }
 
-// Stage-0 check-light: skip static moved-range liveness rejections.
-// Stage 1 (omega0) enforces full move and liveness checking.
+// Omega-in-Epsilon skips static moved-range liveness rejections.
+// Omega-in-Omega enforces full move and liveness checking.
 machine OmegaScalarCompiler::range_live(@mutable self, slot: i32, offset: i32, extent: i32) -> i32 {
     return 1;
 }
 
-// Stage-0 check-light: skip moved-range arm rewinding; Stage 1 enforces move safety.
+// Omega-in-Epsilon skips moved-range arm rewinding; Omega-in-Omega enforces move safety.
 machine OmegaScalarCompiler::rewind_moved_arm(@mutable self, start: i32) {}
 
 machine OmegaScalarCompiler::unrewind_moved_arm(@mutable self, start: i32, end: i32) {}
@@ -255,7 +255,7 @@ machine OmegaScalarCompiler::view_call_backing(@mutable self, target: i32, first
     }
 }
 
-// Stage-0 check-light: skip static view-origin/loan-retention checks on locals.
+// Omega-in-Epsilon skips static view-origin/loan-retention checks on locals.
 machine OmegaScalarCompiler::check_local_initial_value(@mutable self, source: @[u8], owner: i32, state: i32,
     before: i32, local: OmegaLocalDataStatementSyntax, kind: i32) -> i32 {
     return self.check_owned_value(source, owner, state, before, local.initial_value, kind, 0);

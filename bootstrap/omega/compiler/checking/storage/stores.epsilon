@@ -86,8 +86,7 @@ machine OmegaScalarCompiler::check_store_operands(@mutable self, source: @[u8], 
             _ -> 0
         }
     }
-    // Stage-0 check-light: static move-liveness and field-invariant checks are
-    // enforced by Stage 1 (omega0).
+    // Static move-liveness and field-invariant checks are enforced by Omega-in-Omega.
     machine destination() {
         return 1;
     }

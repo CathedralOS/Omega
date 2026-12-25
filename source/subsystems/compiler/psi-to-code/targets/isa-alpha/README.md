@@ -93,5 +93,5 @@ and 8,192 instructions. Each function can receive up to 64 arguments (the first
 eight in R16 through R23, with overflow words passed in 8-byte stack slots
 below the callee's entry `R1`). The source bridge has separate tables for 1,024
 parameters and 1,024 argument references across the entire program. The
-[bootstrap roadmap](../../../../../../TASKS_BOOTSTRAP.md) tracks the remaining
+[bootstrap overview](../../../../../../bootstrap/README.md) tracks the remaining
 compiler construction work.
