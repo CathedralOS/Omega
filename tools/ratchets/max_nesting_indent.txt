@@ -844,7 +844,6 @@
 56 source/subsystems/compiler/psi/semantics/structural/store/structural_claims.omg
 56 source/subsystems/compiler/psi/semantics/structural/substitution-clauses/sufficient_goal.omg
 56 source/subsystems/compiler/psi/semantics/structural/substitution-clauses/terms.omg
-96 source/subsystems/compiler/psi/semantics/structural/substitution/substitution.omg
 56 source/subsystems/compiler/psi/semantics/supply/module-analyses/machine_slots.omg
 60 source/subsystems/compiler/psi/semantics/supply/packages-and-issuance/package_requirements_and_owned.omg
 72 source/subsystems/compiler/psi/semantics/supply/packages/construction/owned.omg
@@ -931,12 +930,10 @@
 52 source/subsystems/compiler/source-to-psi/pipeline/00_ingest/02_syntax-trees-to-symbol-resolved-trees/names/body_expression_symbols/body_expression_symbols.omg
 56 source/subsystems/compiler/source-to-psi/pipeline/00_ingest/02_syntax-trees-to-symbol-resolved-trees/names/body_expression_symbols/expressions/expression_path_receivers.omg
 56 source/subsystems/compiler/source-to-psi/pipeline/00_ingest/02_syntax-trees-to-symbol-resolved-trees/names/clause_resolution/contracts/contract_and_case_guards.omg
-96 source/subsystems/compiler/source-to-psi/pipeline/00_ingest/02_syntax-trees-to-symbol-resolved-trees/names/clause_resolution/contracts/contract_value_symbols.omg
 68 source/subsystems/compiler/source-to-psi/pipeline/00_ingest/02_syntax-trees-to-symbol-resolved-trees/names/clause_resolution/domains/domain_zero_gates.omg
 52 source/subsystems/compiler/source-to-psi/pipeline/00_ingest/02_syntax-trees-to-symbol-resolved-trees/names/clause_resolution/math/mathematical_binders_and_clauses.omg
 64 source/subsystems/compiler/source-to-psi/pipeline/00_ingest/02_syntax-trees-to-symbol-resolved-trees/names/clause_resolution/math/proposition_and_math_scope.omg
 72 source/subsystems/compiler/source-to-psi/pipeline/00_ingest/02_syntax-trees-to-symbol-resolved-trees/names/declaration_targets_and_domains/domain_homes_and_static_namespaces.omg
-96 source/subsystems/compiler/source-to-psi/pipeline/00_ingest/02_syntax-trees-to-symbol-resolved-trees/names/declaration_targets_and_domains/static_argument_and_build_routing.omg
 76 source/subsystems/compiler/source-to-psi/pipeline/00_ingest/02_syntax-trees-to-symbol-resolved-trees/names/namespace_resolution/declaration_and_trait_scopes.omg
 84 source/subsystems/compiler/source-to-psi/pipeline/00_ingest/02_syntax-trees-to-symbol-resolved-trees/names/namespace_validation/evidence_and_imports.omg
 64 source/subsystems/compiler/source-to-psi/pipeline/00_ingest/02_syntax-trees-to-symbol-resolved-trees/names/namespace_validation/member_and_public_namespaces.omg
@@ -965,7 +962,6 @@
 52 source/subsystems/compiler/source-to-psi/pipeline/01_analyze/04_typed-trees-to-prepared-typed-trees/passes/applications/call_sites/call_sites.omg
 60 source/subsystems/compiler/source-to-psi/pipeline/01_analyze/04_typed-trees-to-prepared-typed-trees/passes/applications/provider_methods/provider_methods.omg
 56 source/subsystems/compiler/source-to-psi/pipeline/01_analyze/04_typed-trees-to-prepared-typed-trees/passes/applications/specialization_applications/application_dispatch.omg
-96 source/subsystems/compiler/source-to-psi/pipeline/01_analyze/04_typed-trees-to-prepared-typed-trees/passes/conformances/conformances_and_binders.omg
 52 source/subsystems/compiler/source-to-psi/pipeline/01_analyze/04_typed-trees-to-prepared-typed-trees/passes/conformances/default_arguments.omg
 68 source/subsystems/compiler/source-to-psi/pipeline/01_analyze/04_typed-trees-to-prepared-typed-trees/passes/domains/integer_families.omg
 92 source/subsystems/compiler/source-to-psi/pipeline/01_analyze/04_typed-trees-to-prepared-typed-trees/passes/domains/quotients_and_propositions.omg
@@ -1008,7 +1004,6 @@
 56 source/subsystems/compiler/source-to-psi/pipeline/02_lower/05_prepared-typed-trees-to-lowered-program/read/bodies/body_expressions/binary.omg
 60 source/subsystems/compiler/source-to-psi/pipeline/02_lower/05_prepared-typed-trees-to-lowered-program/read/bodies/body_expressions/read.omg
 72 source/subsystems/compiler/source-to-psi/pipeline/02_lower/05_prepared-typed-trees-to-lowered-program/read/bodies/bytes_comparisons_and_identity_type/bytes_and_comparisons.omg
-96 source/subsystems/compiler/source-to-psi/pipeline/02_lower/05_prepared-typed-trees-to-lowered-program/read/bodies/expression_binary_and_erased/binary.omg
 56 source/subsystems/compiler/source-to-psi/pipeline/02_lower/05_prepared-typed-trees-to-lowered-program/read/bodies/expression_binary_and_erased/expressions.omg
 80 source/subsystems/compiler/source-to-psi/pipeline/02_lower/05_prepared-typed-trees-to-lowered-program/read/bodies/float_and_reflection/float_meaning.omg
 64 source/subsystems/compiler/source-to-psi/pipeline/02_lower/05_prepared-typed-trees-to-lowered-program/read/bodies/float_and_reflection/reflection.omg

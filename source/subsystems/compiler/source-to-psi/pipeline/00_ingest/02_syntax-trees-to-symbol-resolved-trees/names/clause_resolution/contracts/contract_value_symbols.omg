@@ -89,53 +89,20 @@ public machine should_resolve_contract_result_data(
 public machine classify_contract_expr_action(
     expr_kind: u8
 ) -> u8 {
-    match expr_kind == EXPR_LITERAL_OR_BLOCK {
-        true -> ACTION_DONE,
-        false ->
-            match expr_kind == EXPR_ATOMIC_BORROW_UNARY {
-                true -> ACTION_ONE_CHILD,
-                false ->
-                    match expr_kind == EXPR_BINARY_INDEXED_RANGE {
-                        true -> ACTION_TWO_CHILDREN,
-                        false ->
-                            match expr_kind == EXPR_MATCH {
-                                true -> ACTION_MATCH,
-                                false ->
-                                    match expr_kind == EXPR_ARRAY_LITERAL {
-                                        true -> ACTION_ARRAY_LITERAL,
-                                        false ->
-                                            match expr_kind == EXPR_CAST {
-                                                true -> ACTION_CAST,
-                                                false ->
-                                                    match expr_kind == EXPR_CALL {
-                                                        true -> ACTION_CALL_BY_HANDLES,
-                                                        false ->
-                                                            match expr_kind == EXPR_MEMBER {
-                                                                true -> ACTION_MEMBER,
-                                                                false ->
-                                                                    match expr_kind == EXPR_MEMBERSHIP {
-                                                                        true -> ACTION_MEMBERSHIP,
-                                                                        false ->
-                                                                            match expr_kind == EXPR_STRUCT_LITERAL {
-                                                                                true -> ACTION_STRUCT_LITERAL,
-                                                                                false ->
-                                                                                    match expr_kind == EXPR_REQUIREMENT_BINDING {
-                                                                                        true -> ACTION_REQUIREMENT_BINDING,
-                                                                                        false ->
-                                                                                            match expr_kind == EXPR_TYPE_OR_ZERO {
-                                                                                                true -> ACTION_TYPE_REF,
-                                                                                                false -> ACTION_NAME
-                                                                                            }
-                                                                                    }
-                                                                            }
-                                                                    }
-                                                            }
-                                                    }
-                                            }
-                                    }
-                            }
-                    }
-            }
+    match {
+        expr_kind == EXPR_LITERAL_OR_BLOCK -> ACTION_DONE,
+        expr_kind == EXPR_ATOMIC_BORROW_UNARY -> ACTION_ONE_CHILD,
+        expr_kind == EXPR_BINARY_INDEXED_RANGE -> ACTION_TWO_CHILDREN,
+        expr_kind == EXPR_MATCH -> ACTION_MATCH,
+        expr_kind == EXPR_ARRAY_LITERAL -> ACTION_ARRAY_LITERAL,
+        expr_kind == EXPR_CAST -> ACTION_CAST,
+        expr_kind == EXPR_CALL -> ACTION_CALL_BY_HANDLES,
+        expr_kind == EXPR_MEMBER -> ACTION_MEMBER,
+        expr_kind == EXPR_MEMBERSHIP -> ACTION_MEMBERSHIP,
+        expr_kind == EXPR_STRUCT_LITERAL -> ACTION_STRUCT_LITERAL,
+        expr_kind == EXPR_REQUIREMENT_BINDING -> ACTION_REQUIREMENT_BINDING,
+        expr_kind == EXPR_TYPE_OR_ZERO -> ACTION_TYPE_REF,
+        _ -> ACTION_NAME
     }
 }
 

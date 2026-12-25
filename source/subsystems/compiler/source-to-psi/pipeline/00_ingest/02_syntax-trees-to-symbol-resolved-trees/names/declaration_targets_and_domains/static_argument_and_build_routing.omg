@@ -81,115 +81,75 @@ public data ScopeChainNode [copy] {
     lexical_binder_sym: u32;
 }
 
+machine resolve_unqualified_machine_or_fallback(
+    inp: StaticArgResolutionInputs,
+    fallback_sym: u32
+) -> u32 {
+    match {
+        inp.has_owner && inp.top_machine_entry != CALL_SYM_INVALID -> inp.top_machine_entry,
+        inp.has_owner -> fallback_sym,
+        inp.lexical_machine_status == LOOKUP_AMBIGUOUS -> CALL_SYM_INVALID,
+        _ -> {
+            let local_machine: u32 = match inp.lexical_machine_status == LOOKUP_UNIQUE {
+                true -> inp.lexical_machine_entry,
+                false -> inp.free_machine_entry
+            };
+            match local_machine != CALL_SYM_INVALID {
+                true -> local_machine,
+                false -> fallback_sym
+            }
+        }
+    }
+}
+
+machine resolve_callable_role_argument(
+    inp: StaticArgResolutionInputs
+) -> u32 {
+    match !inp.has_owner && inp.machine_callable_param != CALL_SYM_INVALID {
+        true -> inp.machine_callable_param,
+        false -> resolve_unqualified_machine_or_fallback(inp, inp.top_const)
+    }
+}
+
+machine resolve_declaration_role_argument(
+    inp: StaticArgResolutionInputs
+) -> u32 {
+    let local_param: u32 = match {
+        inp.has_owner -> CALL_SYM_INVALID,
+        inp.machine_type_param != CALL_SYM_INVALID -> inp.machine_type_param,
+        inp.machine_callable_param != CALL_SYM_INVALID -> inp.machine_callable_param,
+        _ -> inp.machine_conformance_param
+    };
+    match {
+        local_param != CALL_SYM_INVALID -> local_param,
+        inp.top_conformance != CALL_SYM_INVALID -> inp.top_conformance,
+        inp.top_const != CALL_SYM_INVALID && inp.top_builtin_or_data != CALL_SYM_INVALID -> CALL_SYM_INVALID,
+        inp.top_const != CALL_SYM_INVALID -> inp.top_const,
+        inp.top_builtin_or_data != CALL_SYM_INVALID -> inp.top_builtin_or_data,
+        _ -> resolve_unqualified_machine_or_fallback(inp, inp.top_trait)
+    }
+}
+
 // Mirrors `calls.rs::resolve_static_machine_argument_symbol`:
 // Role-strict declaration lookup. Under `Declaration` role, a spelling that matches
 // BOTH a `Const` and a `BuiltinType|Data` refuses with `CALL_SYM_INVALID` rather than guessing.
 public machine resolve_static_machine_argument(
     inp: StaticArgResolutionInputs
 ) -> u32 {
-    match inp.role == ROLE_TYPE {
-        true -> inp.top_builtin_or_data,
-        false ->
-            match inp.role == ROLE_VALUE {
-                true ->
-                    match inp.top_value_decl != CALL_SYM_INVALID || !inp.has_owner {
-                        true -> inp.top_value_decl,
-                        false -> inp.owner_data_variant
-                    },
-                false ->
-                    match inp.role == ROLE_IMPLEMENTATION {
-                        true ->
-                            match !inp.has_owner && inp.machine_conformance_param != CALL_SYM_INVALID {
-                                true -> inp.machine_conformance_param,
-                                false -> inp.top_impl_decl
-                            },
-                        false ->
-                            match inp.role == ROLE_CALLABLE {
-                                true ->
-                                    match !inp.has_owner {
-                                        true ->
-                                            match inp.machine_callable_param != CALL_SYM_INVALID {
-                                                true -> inp.machine_callable_param,
-                                                false ->
-                                                    match inp.lexical_machine_status == LOOKUP_AMBIGUOUS {
-                                                        true -> CALL_SYM_INVALID,
-                                                        false -> {
-                                                            let local_m: u32 = match inp.lexical_machine_status == LOOKUP_UNIQUE {
-                                                                true -> inp.lexical_machine_entry,
-                                                                false -> inp.free_machine_entry
-                                                            };
-                                                            match local_m != CALL_SYM_INVALID {
-                                                                true -> local_m,
-                                                                false -> inp.top_const
-                                                            }
-                                                        }
-                                                    }
-                                            },
-                                        false ->
-                                            match inp.top_machine_entry != CALL_SYM_INVALID {
-                                                true -> inp.top_machine_entry,
-                                                false -> inp.top_const
-                                            }
-                                    },
-                                false -> {
-                                    // ROLE_DECLARATION
-                                    let local_param: u32 = match !inp.has_owner {
-                                        false -> CALL_SYM_INVALID,
-                                        true ->
-                                            match inp.machine_type_param != CALL_SYM_INVALID {
-                                                true -> inp.machine_type_param,
-                                                false ->
-                                                    match inp.machine_callable_param != CALL_SYM_INVALID {
-                                                        true -> inp.machine_callable_param,
-                                                        false -> inp.machine_conformance_param
-                                                    }
-                                            }
-                                    };
-                                    match local_param != CALL_SYM_INVALID {
-                                        true -> local_param,
-                                        false ->
-                                            match inp.top_conformance != CALL_SYM_INVALID {
-                                                true -> inp.top_conformance,
-                                                false ->
-                                                    match inp.top_const != CALL_SYM_INVALID && inp.top_builtin_or_data != CALL_SYM_INVALID {
-                                                        true -> CALL_SYM_INVALID,
-                                                        false ->
-                                                            match inp.top_const != CALL_SYM_INVALID {
-                                                                true -> inp.top_const,
-                                                                false ->
-                                                                    match inp.top_builtin_or_data != CALL_SYM_INVALID {
-                                                                        true -> inp.top_builtin_or_data,
-                                                                        false ->
-                                                                            match !inp.has_owner {
-                                                                                true ->
-                                                                                    match inp.lexical_machine_status == LOOKUP_AMBIGUOUS {
-                                                                                        true -> CALL_SYM_INVALID,
-                                                                                        false -> {
-                                                                                            let local_m: u32 = match inp.lexical_machine_status == LOOKUP_UNIQUE {
-                                                                                                true -> inp.lexical_machine_entry,
-                                                                                                false -> inp.free_machine_entry
-                                                                                            };
-                                                                                            match local_m != CALL_SYM_INVALID {
-                                                                                                true -> local_m,
-                                                                                                false -> inp.top_trait
-                                                                                            }
-                                                                                        }
-                                                                                    },
-                                                                                false ->
-                                                                                    match inp.top_machine_entry != CALL_SYM_INVALID {
-                                                                                        true -> inp.top_machine_entry,
-                                                                                        false -> inp.top_trait
-                                                                                    }
-                                                                            }
-                                                                    }
-                                                            }
-                                                    }
-                                            }
-                                    }
-                                }
-                            }
-                    }
-            }
+    match {
+        inp.role == ROLE_TYPE -> inp.top_builtin_or_data,
+        inp.role == ROLE_VALUE ->
+            match inp.top_value_decl != CALL_SYM_INVALID || !inp.has_owner {
+                true -> inp.top_value_decl,
+                false -> inp.owner_data_variant
+            },
+        inp.role == ROLE_IMPLEMENTATION ->
+            match !inp.has_owner && inp.machine_conformance_param != CALL_SYM_INVALID {
+                true -> inp.machine_conformance_param,
+                false -> inp.top_impl_decl
+            },
+        inp.role == ROLE_CALLABLE -> resolve_callable_role_argument(inp),
+        _ -> resolve_declaration_role_argument(inp)
     }
 }
 
