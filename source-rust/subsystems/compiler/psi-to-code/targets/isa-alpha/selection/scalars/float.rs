@@ -801,6 +801,70 @@ impl Selector<'_> {
         ]);
     }
 
+    // Scales `value_reg` by `2^count_reg` (`0 <= count_reg < 64`) in O(log n)
+    // binary exponentiation steps, consuming `count_reg` and clobbering `tmp_reg`.
+    fn emit_pow2_scale(
+        &mut self,
+        value_reg: Register,
+        count_reg: Register,
+        tmp_reg: Register,
+        max_shift: u32,
+    ) {
+        for shift in [32u32, 16, 8, 4, 2, 1] {
+            if shift > max_shift {
+                continue;
+            }
+            let skip = self.label();
+            self.code.extend([
+                Instruction::Imm(tmp_reg, u64::from(shift)),
+                Instruction::JumpLess(count_reg, tmp_reg, skip),
+                Instruction::Sub(count_reg, tmp_reg),
+                Instruction::Imm(tmp_reg, 1u64 << shift),
+                Instruction::Mul(value_reg, tmp_reg),
+                Instruction::Label(skip),
+            ]);
+        }
+    }
+
+    // Normalizes non-zero `sig_reg < target` (where `target = 2^P`) upward by
+    // binary search so `sig_reg` reaches `[target, 2 * target)`, decrementing
+    // `exp_reg` by the exact shift count. When `min_exp` is `Some(floor)`,
+    // stops once `exp_reg == floor`. Clobbers `tmp_reg`.
+    fn emit_normalize_up(
+        &mut self,
+        sig_reg: Register,
+        exp_reg: Register,
+        target: u64,
+        min_exp: Option<u64>,
+        tmp_reg: Register,
+    ) {
+        let target_bits = target.trailing_zeros();
+        for shift in [32u32, 16, 8, 4, 2, 1] {
+            if shift > target_bits {
+                continue;
+            }
+            let threshold = (target >> (shift - 1)) - 1;
+            let skip = self.label();
+            self.code.extend([
+                Instruction::Imm(tmp_reg, threshold),
+                Instruction::JumpLess(tmp_reg, sig_reg, skip),
+            ]);
+            if let Some(floor) = min_exp {
+                self.code.extend([
+                    Instruction::Imm(tmp_reg, floor + u64::from(shift)),
+                    Instruction::JumpLess(exp_reg, tmp_reg, skip),
+                ]);
+            }
+            self.code.extend([
+                Instruction::Imm(tmp_reg, 1u64 << shift),
+                Instruction::Mul(sig_reg, tmp_reg),
+                Instruction::Imm(tmp_reg, u64::from(shift)),
+                Instruction::Sub(exp_reg, tmp_reg),
+                Instruction::Label(skip),
+            ]);
+        }
+    }
+
     fn emit_truncate_to_integer(
         &mut self,
         destination: ValueId,
@@ -838,9 +902,6 @@ impl Selector<'_> {
         let overflow = self.label();
         let in_range = self.label();
         let shift_left = self.label();
-        let shl_loop = self.label();
-        let shr_loop = self.label();
-        let have_mag = self.label();
         let apply_sign = self.label();
         let done = self.label();
 
@@ -909,30 +970,22 @@ impl Selector<'_> {
             Instruction::Add(TEMP4, SCRATCH),
             Instruction::Imm(SCRATCH, u64::from(prec)),
             Instruction::JumpLess(SCRATCH, TEMP3, shift_left),
-            // `e <= prec`: divide `sig` by `2^(prec - e)`.
+            // `e <= prec`: divide `sig` by `2^(prec - e)` via O(log n) binary scaling.
             Instruction::Mov(TEMP5, SCRATCH),
             Instruction::Sub(TEMP5, TEMP3),
             Instruction::Imm(TEMP6, 1),
-            Instruction::Imm(RIGHT_SCRATCH, 1),
-            Instruction::Label(shr_loop),
-            Instruction::JumpZero(TEMP5, have_mag),
-            Instruction::Add(TEMP6, TEMP6),
-            Instruction::Sub(TEMP5, RIGHT_SCRATCH),
-            Instruction::Jump(shr_loop),
-            // `e > prec`: double `sig` `(e - prec)` times (wrapping u64 bit 63 is exact for u64).
+        ]);
+        self.emit_pow2_scale(TEMP6, TEMP5, RIGHT_SCRATCH, prec);
+        self.code.extend([
+            Instruction::Div(TEMP4, TEMP6),
+            Instruction::Jump(apply_sign),
+            // `e > prec`: scale `sig` by `2^(e - prec)` (wrapping u64 bit 63 is exact for u64).
             Instruction::Label(shift_left),
             Instruction::Mov(TEMP5, TEMP3),
             Instruction::Sub(TEMP5, SCRATCH),
-            Instruction::Imm(RIGHT_SCRATCH, 1),
-            Instruction::Label(shl_loop),
-            Instruction::JumpZero(TEMP5, apply_sign),
-            Instruction::Add(TEMP4, TEMP4),
-            Instruction::Sub(TEMP5, RIGHT_SCRATCH),
-            Instruction::Jump(shl_loop),
-            Instruction::Label(have_mag),
-            Instruction::Div(TEMP4, TEMP6),
-            Instruction::Label(apply_sign),
         ]);
+        self.emit_pow2_scale(TEMP4, TEMP5, RIGHT_SCRATCH, u32::from(bits) - prec);
+        self.code.push(Instruction::Label(apply_sign));
         if signed {
             self.code.extend([
                 Instruction::Mov(FLOAT_OUT, TEMP4),
@@ -995,8 +1048,6 @@ impl Selector<'_> {
             IeeeFloatFormat::Binary64 => 1u64 << 52,
         };
         let is_sub = self.label();
-        let sub_loop = self.label();
-        let sub_step = self.label();
         let done = self.label();
         self.code.extend([
             Instruction::Imm(SCRATCH, implicit),
@@ -1009,16 +1060,9 @@ impl Selector<'_> {
             Instruction::Jump(done),
             Instruction::Label(is_sub),
             Instruction::Imm(exp_dst, 1),
-            Instruction::Imm(RIGHT_SCRATCH, 1),
-            Instruction::Label(sub_loop),
-            Instruction::JumpLess(sig_dst, SCRATCH, sub_step),
-            Instruction::Jump(done),
-            Instruction::Label(sub_step),
-            Instruction::Add(sig_dst, sig_dst),
-            Instruction::Sub(exp_dst, RIGHT_SCRATCH),
-            Instruction::Jump(sub_loop),
-            Instruction::Label(done),
         ]);
+        self.emit_normalize_up(sig_dst, exp_dst, implicit, None, RIGHT_SCRATCH);
+        self.code.push(Instruction::Label(done));
     }
 
     // Rounds `mant_reg` according to `rounding`, sign `sign_reg` (`0` = `+`,
@@ -1119,8 +1163,6 @@ impl Selector<'_> {
 
         let is_sub = self.label();
         let sub_underflow = self.label();
-        let sub_sh_loop = self.label();
-        let sub_sh_div = self.label();
         let sub_sticky = self.label();
         let ready_round = self.label();
         let check_ovf = self.label();
@@ -1141,13 +1183,9 @@ impl Selector<'_> {
             Instruction::Imm(SCRATCH, u64::from(prec) + 3),
             Instruction::JumpLess(SCRATCH, TEMP6, sub_underflow),
             Instruction::Imm(TEMP7, 1),
-            Instruction::Imm(RIGHT_SCRATCH, 1),
-            Instruction::Label(sub_sh_loop),
-            Instruction::JumpZero(TEMP6, sub_sh_div),
-            Instruction::Add(TEMP7, TEMP7),
-            Instruction::Sub(TEMP6, RIGHT_SCRATCH),
-            Instruction::Jump(sub_sh_loop),
-            Instruction::Label(sub_sh_div),
+        ]);
+        self.emit_pow2_scale(TEMP7, TEMP6, RIGHT_SCRATCH, prec + 3);
+        self.code.extend([
             Instruction::Mov(SCRATCH, TEMP2),
             Instruction::Mod(SCRATCH, TEMP7),
             Instruction::Div(TEMP2, TEMP7),
@@ -1255,14 +1293,10 @@ impl Selector<'_> {
         let b_sub = self.label();
         let b_unpacked = self.label();
         let sticky_only = self.label();
-        let align_loop = self.label();
-        let align_div = self.label();
         let set_sticky = self.label();
         let aligned = self.label();
         let do_sub = self.label();
         let add_sticky = self.label();
-        let norm_loop = self.label();
-        let check_exp = self.label();
         let pack_round = self.label();
         let check_ovf = self.label();
         let pack_sub = self.label();
@@ -1334,13 +1368,9 @@ impl Selector<'_> {
             Instruction::Imm(SCRATCH, u64::from(prec) + 2),
             Instruction::JumpLess(SCRATCH, TEMP6, sticky_only),
             Instruction::Imm(TEMP7, 1),
-            Instruction::Imm(RIGHT_SCRATCH, 1),
-            Instruction::Label(align_loop),
-            Instruction::JumpZero(TEMP6, align_div),
-            Instruction::Add(TEMP7, TEMP7),
-            Instruction::Sub(TEMP6, RIGHT_SCRATCH),
-            Instruction::Jump(align_loop),
-            Instruction::Label(align_div),
+        ]);
+        self.emit_pow2_scale(TEMP7, TEMP6, RIGHT_SCRATCH, prec + 2);
+        self.code.extend([
             Instruction::Mov(SCRATCH, TEMP4),
             Instruction::Mod(SCRATCH, TEMP7),
             Instruction::Div(TEMP4, TEMP7),
@@ -1381,16 +1411,9 @@ impl Selector<'_> {
             Instruction::Label(do_sub),
             Instruction::Sub(TEMP2, TEMP4),
             Instruction::JumpZero(TEMP2, return_cancel_zero),
-            Instruction::Imm(AUXILIARY, implicit << 3),
-            Instruction::Imm(RIGHT_SCRATCH, 1),
-            Instruction::Label(norm_loop),
-            Instruction::JumpLess(TEMP2, AUXILIARY, check_exp),
-            Instruction::Jump(pack_round),
-            Instruction::Label(check_exp),
-            Instruction::JumpEqual(TEMP5, RIGHT_SCRATCH, pack_round),
-            Instruction::Add(TEMP2, TEMP2),
-            Instruction::Sub(TEMP5, RIGHT_SCRATCH),
-            Instruction::Jump(norm_loop),
+        ]);
+        self.emit_normalize_up(TEMP2, TEMP5, implicit << 3, Some(1), RIGHT_SCRATCH);
+        self.code.extend([
             // Pack and round (`mant = sig / 8`, `grs = sig % 8`, `half = 4`).
             Instruction::Label(pack_round),
             Instruction::Imm(SCRATCH, 8),
